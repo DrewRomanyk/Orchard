@@ -1,27 +1,26 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
-import type { Account, Continue, Id, Message, Phase, Start, Task, WouldBring } from "../api/types.ts";
+import type { Account, Continue, Message, Phase, Start, Task, WouldBring } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Choice, Choices, Tick } from "../components/choice.tsx";
+import { Tick } from "../components/choice.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, More, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { accountName, count, howItEnded, leadAccepts, list, messageWord, modelWord, short, silence, sureSilence } from "../ui/words.ts";
-import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
-import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { AskMeFirst, KeepAgent, usualAgent } from "./ByItself.tsx";
+import { AgentLine, useAgent } from "./AgentLine.tsx";
+import { InWords, notNamed, sentAsks } from "./Asks.tsx";
+import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
+import { AskMeFirst, usualAgent } from "./ByItself.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
-import { LeftOn } from "./Left.tsx";
 import { Limit } from "./Limit.tsx";
 import { Unseen, useAsksAboutUnseen } from "./OutOfSight.tsx";
-import { Through } from "./Plugins.tsx";
+import { NotAccepted } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
 import { WaitList } from "./Waits.tsx";
-import { hasLimits } from "./whatIsLeft.ts";
 
 /** The accepted results of earlier phases that the next worker is told about. */
 function handedOn(task: Task, phase: Phase) {
@@ -44,6 +43,7 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
     ...(phase?.earlier.length ? [["Is told about", <ul className="list-none">{handedOn(task, phase).map((r) => (
       <li key={r.id}>The result of <Inert text={r.from} />, accepted <When at={r.at} /></li>
     ))}</ul>]] as [string, ReactNode][] : []),
+    ...(phase?.save ? [["Newest save", <><code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
     ["Works from", publication ? <>Design r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
     ...(account ? [["Who pays", <Inert text={account.pays} />], ...(phase && account.plugin !== undefined ? [] : [["Can reach", <Inert text={account.reach} />]])] as [string, ReactNode][] : []),
@@ -139,9 +139,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const last = phase.run;
   // After a run it is that one's, and a new run is news of its own.
   const usual = usualAgent(task, project, phase);
-  const [picked, setPicked] = useState<Id>();
-  const chosen = picked ?? usual?.accountId;
-  const [kept, keep] = useState(true);
+  // Whoever goes on in this phase with the same account is asked for the same.
+  const agent = useAgent(`${phase.id} ${last?.generation ?? 0}`, usual, last ? undefined : project);
+  const { accountId: chosen, choosing } = agent;
   const newer = last && phase.newerBase;
   const would = useRead(newer ? paths.read.newerBase(phase.id, newer, phase.save?.number ?? 0) : undefined);
   const [wanted, want] = useState(false);
@@ -173,13 +173,11 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     aside: "the edits that were set aside",
     kept: "the folder that was kept",
     earlier: earlierChanged,
-    agent: () => (picked === undefined ? "the agent that it starts with" : undefined),
+    agent: () => (!agent.picked ? "the agent that it starts with" : undefined),
     waiting: "what the next worker is told",
     without: (_, now) => (now === undefined ? undefined : "which merged code it may not get"),
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
-  // Whoever goes on in this phase with the same account is asked for the same.
-  const choosing = useAsks(`${phase.id} ${last?.generation ?? 0}`, (id) => (usual?.accountId === id ? usual.asks : undefined));
   const asking = choosing.of(chosen);
   const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
@@ -227,7 +225,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           </p>
           <p>
             {phase.save
-              ? <>The next one starts from save {phase.save.number}{brings && " together with what others merged since"}, <code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>
+              ? <>The next one starts from save {phase.save.number}{brings && " together with what others merged since"}.</>
               : `Nothing was saved, so the next one starts from ${brings ? "the newest base branch" : "the beginning"}.`}
           </p>
           {aside && (
@@ -246,30 +244,9 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       )}
       {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
       <Waiting phase={phase} title="The next worker gets this first" />
-      <Told messages={phase.takenUp.slice(-WHOLE)} title="The next worker can also read this">
-        <p className="text-sm text-muted-foreground">A worker before it marked this as handled. You have not accepted a result since.</p>
-        {phase.takenUp.length > WHOLE && (
-          <More title={`${phase.takenUp.length - WHOLE} earlier ${phase.takenUp.length - WHOLE === 1 ? "one" : "ones"}`}>{() => <Messages of={phase.takenUp.slice(0, -WHOLE)} />}</More>
-        )}
-      </Told>
-      <fieldset>
-        <legend className="font-semibold">Which agent {last ? "goes on with it" : "does it"}?</legend>
-        {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
-          : accounts.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p> : (
-          <Choices>
-            {accounts.map((a) => (
-              <Choice key={a.id} group={`account ${phase.id}`} checked={a.id === chosen} disabled={whyNot(a) !== undefined} onChoose={() => setPicked(a.id)} title={<Inert text={a.name} />}>
-                {tooOpen(a, task.review?.whose) ?? <>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></>}
-              </Choice>
-            ))}
-          </Choices>
-        )}
-      </fieldset>
-      {accounts?.filter((a) => (a.available || a.limit) && hasLimits(a)).map((a) => <LeftOn key={a.id} account={a} />)}
-      {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
-      {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
-      <Facts rows={what(account, task, phase)} />
-      {account && <RunsAs account={account} />}
+      <AgentLine id={phase.id} accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
+      {/* The choices ask for all of them. */}
+      {account && !agent.open && <AskAgain account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       <Plan task={task} />
       {phase.startsWithout && (
         <p className="note">
@@ -279,19 +256,15 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </p>
       )}
       {held && <p className="note"><b><Inert text={project!.name} /> is paused.</b> With this tap this task goes on, and the others stay paused.</p>}
-      {account && <p className="text-muted-foreground">{last ? "A new agent" : "An agent"} starts as soon as you tap. It works until it has a result, needs an answer or you stop it.</p>}
-      {phase.leadAcceptsIf && <p className="text-muted-foreground">{leadAccepts(phase.leadAcceptsIf)} <a className="text-primary" href={href(["projects", task.projectId, "accepts"])}>Change who accepts</a></p>}
       {account && <Limit account={account} />}
       {account && <Kept account={account} />}
-      {account && <Through account={account} who="worker" />}
-      {account && <ChooseAsks group={phase.id} phase={phase} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
-      {account && !last && <KeepAgent project={project} kept={kept} keep={keep} />}
+      {account && <NotAccepted account={account} who="worker" />}
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
         const start = { ...chosenAccount(on), ...sentAsks(asking), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...was.pause };
         const then = { say: `${on.name} is working on ${phase.name}`, shows: paths.read.task(task.id), sent: choosing.draft, focus: `phase-${phase.id}` };
-        if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", { ...start, ...(kept && project && !project.agent && { keep: true }) }, then);
+        if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", { ...start, ...(agent.keeps && { keep: true }) }, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
           ...start, save: was.save?.number ?? 0, ...(was.aside ? { setAside: was.aside.ref } : {}),
           ...(brings && was.newer ? { newerBase: was.newer } : {}),
@@ -300,6 +273,18 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         {/* The way will stand behind it: "Start with Claude Code, through T3 Code". */}
         <span>{account?.limit ? "Try anyway" : verb}{account && <> with <Inert text={account.name} /></>}</span>
       </Act>
+      <More title="Details">{() => (
+        <>
+          <Facts rows={what(account, task, phase)} />
+          <Told messages={phase.takenUp.slice(-WHOLE)} title="The next worker can also read this">
+            <p className="text-sm text-muted-foreground">A worker before it marked this as handled. You have not accepted a result since.</p>
+            {phase.takenUp.length > WHOLE && (
+              <More title={`${phase.takenUp.length - WHOLE} earlier ${phase.takenUp.length - WHOLE === 1 ? "one" : "ones"}`}>{() => <Messages of={phase.takenUp.slice(0, -WHOLE)} />}</More>
+            )}
+          </Told>
+          {phase.leadAcceptsIf && <p className="text-muted-foreground">{leadAccepts(phase.leadAcceptsIf)} <a className="text-primary" href={href(["projects", task.projectId, "accepts"])}>Change who accepts</a></p>}
+        </>
+      )}</More>
     </section>
   );
 }

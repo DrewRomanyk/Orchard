@@ -131,7 +131,7 @@ test("approving another design says that the phases come back", async ({ page, o
   await orchard.open("tasks/t-index?show=design");
   const card = page.getByRole("region", { name: `Approve r${next.number}` });
   await expect(card).toContainText("You went on without Review. That was for the design before this one, so approving brings it back.");
-  await card.getByRole("button", { name: "Approve, start later" }).click();
+  await card.getByRole("button", { name: "Start later" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/approve", body: { leftOut: "left-1" } });
   await expect(page.locator(`#phase-${review.id}`)).not.toContainText("Left out by you");
 });

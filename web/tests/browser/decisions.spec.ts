@@ -109,7 +109,7 @@ const CASES: Record<string, Case> = {
     says: /Build has another result/, sends: { earlier: ["res-again"] },
   },
   "approve, when a question it closes changes": {
-    at: "tasks/t-replay?show=design", button: "Approve, start later",
+    at: "tasks/t-replay?show=design", button: "Start later",
     change: (o) => (o.mock.request("req-point")[0].version = 2), within: (page) => page.getByRole("region", { name: "Approve r4" }), says: /questions/, sends: { closes: [{ id: "req-point", version: 2 }] },
   },
   "accept, when a check ran again with the same result": {
@@ -150,7 +150,7 @@ const CASES: Record<string, Case> = {
     change: (o) => o.mock.phase("t-pays-review")[0].run!.generation++, says: /worker/, sends: { generation: 2 },
   },
   approve: {
-    at: "tasks/t-replay?show=design", button: "Approve, start later",
+    at: "tasks/t-replay?show=design", button: "Start later",
     change: (o) => {
       const task = o.mock.task("t-replay");
       Object.assign(task.requests[0]!, { id: "req-other", ask: "Should we stop when the network fails?" });
@@ -249,7 +249,7 @@ const CASES: Record<string, Case> = {
     sends: { generation: 1, waiting: ["m-new"] },
   },
   "approve, when it would stop a worker": {
-    at: "tasks/t-replay?show=design", button: "Approve, start later",
+    at: "tasks/t-replay?show=design", button: "Start later",
     change: (o) => {
       const [phase] = o.mock.phase("t-replay-build");
       phase.status = "working";
@@ -258,7 +258,7 @@ const CASES: Record<string, Case> = {
     within: (page) => page.getByRole("region", { name: "Approve r4" }), says: /work that this stops/, sends: { stops: [{ phaseId: "t-replay-build", generation: 9 }], outdates: [] },
   },
   "approve, when a result arrives": {
-    at: "tasks/t-replay?show=design", button: "Approve, start later",
+    at: "tasks/t-replay?show=design", button: "Start later",
     change: (o) => o.mock.finish(...o.mock.phase("t-replay-build")),
     within: (page) => page.getByRole("region", { name: "Approve r4" }), says: /results that this makes outdated/, sends: { stops: [] },
   },
@@ -1163,7 +1163,7 @@ test("a slow save keeps newer typing and leaves the owner where they went", asyn
   await expect(page.getByText(/was saved while you were editing/)).toHaveCount(0);
   orchard.mock.slow = 0;
   await page.getByRole("button", { name: "Save as a new revision" }).click();
-  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start later" })).toBeVisible();
 });
 
 test("a design shows every word an approval covers", async ({ page, orchard }) => {
@@ -1176,7 +1176,7 @@ test("a design shows every word an approval covers", async ({ page, orchard }) =
   await expect(inspector.locator(".doc")).toContainText("hidden label");
   await page.getByRole("radio", { name: "Exact text" }).check();
   expect(await inspector.locator("pre.exact").innerText()).toBe(source);
-  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start later" })).toBeVisible();
 });
 
 test("a first design can be read exactly before it is approved", async ({ page, orchard }) => {
@@ -1190,7 +1190,7 @@ test("a long design says what is not shown, and cannot be approved before that",
   orchard.mock.addRevision(task, Array.from({ length: 150_000 }, (_, i) => `line ${i}`).join("\n") + "\nRELEASE", "Sam");
   const started = Date.now();
   await orchard.open("tasks/t-logs?show=design");
-  const approve = page.getByRole("button", { name: "Approve, start later" });
+  const approve = page.getByRole("button", { name: "Start later" });
   await expect(approve).toHaveAttribute("aria-disabled", "true");
   expect(Date.now() - started).toBeLessThan(6000);
   await expect(approve).toHaveAccessibleDescription("Show the whole text first.");
@@ -1367,7 +1367,7 @@ test("Approve comes after the comparison", async ({ page, orchard }) => {
   await expect(page.locator(".compared ins").first()).toBeVisible();
   const order = await page.evaluate(() => {
     const change = [...document.querySelectorAll(".compared ins")].at(-1)!;
-    const approve = [...document.querySelectorAll("button")].find((b) => b.textContent === "Approve, start later")!;
+    const approve = [...document.querySelectorAll("button")].find((b) => b.textContent === "Start later")!;
     return change.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING;
   });
   expect(order).toBeTruthy();
@@ -1439,7 +1439,7 @@ test("one tap approves a design and lets its phases start, with the agent that s
   const approve = page.getByRole("region", { name: /^Approve r/ });
   const tap = approve.getByRole("button", { name: "Approve and start" });
   await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
-  await expect(approve.getByRole("button", { name: "Approve, start later" })).toHaveAttribute("aria-disabled", "false");
+  await expect(approve.getByRole("button", { name: "Start later" })).toHaveAttribute("aria-disabled", "false");
   await approve.getByRole("radio", { name: /Claude Code/ }).check();
   await expect(approve).toContainText("start, one after the other, with Claude Code");
   await expect(approve).toContainText("Your Claude plan. Each run uses its limits.");
@@ -1494,7 +1494,7 @@ test("a project's agent stands beside the next approval, and the design can stil
   mock.changed([], [task.projectId]);
   await expect(approve.getByText("Changed while you were here: the agent that it starts with")).toBeVisible();
   await approve.getByRole("button", { name: "I read what changed" }).click();
-  await approve.getByRole("button", { name: "Approve, start later" }).click();
+  await approve.getByRole("button", { name: "Start later" }).click();
   await expect(page.locator("#approved")).toBeFocused();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).not.toHaveProperty("startsItself");

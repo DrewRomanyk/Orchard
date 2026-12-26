@@ -32,7 +32,7 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page.locator("h1")).toHaveText("Quiet hours");
   await expect(page.getByText("First written by My laptop, a connected tool.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start later" })).toBeVisible();
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByText("Read a draft by")).toHaveCount(0);
 });

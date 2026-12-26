@@ -212,7 +212,7 @@ test("approve exactly the revision on screen after a protected edit", async ({ p
   const inspector = page.getByRole("tabpanel");
   await expect(inspector.locator("ins")).toContainText(["the screen says so within one second", "six points"]);
   await audit(page);
-  await approve.getByRole("button", { name: "Approve, start later" }).click();
+  await approve.getByRole("button", { name: "Start later" }).click();
   await expect(inspector).toContainText("Approved r4");
   await overview(page);
   await expect(page.getByText("Design approved at r4")).toBeVisible();
@@ -224,7 +224,7 @@ test("approve exactly the revision on screen after a protected edit", async ({ p
 
 test("a revision that arrives while you read never takes its place", async ({ page, orchard }) => {
   await orchard.open("tasks/t-replay?show=design");
-  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start later" })).toBeVisible();
   const task = orchard.mock.task("t-replay");
   orchard.mock.addRevision(task, task.design.latest.text + "\n## Release\n\nShip it to everyone.\n", "Sam");
   orchard.mock.changed(["t-replay"]);
@@ -247,7 +247,7 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
   await expect(inspector).toContainText("A protected section changed: Scope.");
   await expect(approve).toContainText("Approving stops work that is running now:");
   await expect(approve).toContainText("Review on Claude Code.");
-  await approve.getByRole("button", { name: "Approve, start later" }).click();
+  await approve.getByRole("button", { name: "Start later" }).click();
   await expect(inspector).toContainText("Approved r2");
   await overview(page);
   await expect(page.getByRole("button", { name: /Review Ready to continue/ })).toBeVisible();
@@ -473,7 +473,7 @@ test("offline is plain to see, turns actions off and keeps nothing for later", a
 
 test("the offline message stays in sight in every tab of a task", async ({ page, orchard }) => {
   await orchard.open("tasks/t-replay?show=design");
-  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start later" })).toBeVisible();
   orchard.mock.stop();
   const message = page.getByText("Orchard is not answering.");
   await expect(message).toBeVisible();
@@ -680,7 +680,7 @@ test("write a task from a workflow, then approve its first design", async ({ pag
   // The outcome is written once. In the design it can still be put in other words.
   await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Outcome\n\nYou see the cost of a run\.\n\n## /);
   await page.getByRole("button", { name: "Create task" }).click();
-  await page.getByRole("button", { name: "Approve, start later" }).click();
+  await page.getByRole("button", { name: "Start later" }).click();
   await overview(page);
   await expect(page.getByRole("button", { name: /Build Ready to start/ })).toBeVisible();
 });

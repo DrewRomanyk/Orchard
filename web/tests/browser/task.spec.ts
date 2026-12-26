@@ -171,7 +171,7 @@ test("the overview asks for the approval of a design only while one waits, and t
   await page.getByRole("tab", { name: "Overview" }).click();
   await expect(page.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
   await page.getByRole("tab", { name: "Design" }).click();
-  await page.getByRole("button", { name: "Approve, start later" }).click();
+  await page.getByRole("button", { name: "Start later" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("Approved r1 by Drew");
   await page.getByRole("tab", { name: "Overview" }).click();
   await expect(waits).toHaveCount(0);
@@ -415,7 +415,7 @@ test("what stands beside the task becomes a tab without room, and goes back besi
 test("the revision one was reading is still there after a look at the overview", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-replay?show=design");
-  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start later" })).toBeVisible();
   const tab = (name: string) => page.getByRole("tab", { name });
   const task = mock.task("t-replay");
   const revise = () => {
@@ -433,7 +433,7 @@ test("the revision one was reading is still there after a look at the overview",
   // Whoever asks for the newest by its name gets that one.
   await tab("Overview").click();
   await page.getByRole("button", { name: "Read r5" }).click();
-  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start later" })).toBeVisible();
 });
 
 test("a task can be dropped with its worker, and taken up again", async ({ page, orchard }) => {

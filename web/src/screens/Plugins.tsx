@@ -274,16 +274,21 @@ const WHAT_STARTS = {
   thread: "This one starts. Nothing else starts in this thread after it",
 };
 
-export function Through({ account, who }: { account: Account; who: "worker" | "Lead" | "thread" }) {
+export function Through({ account, who }: { account: Account; who: keyof typeof WHAT_STARTS }) {
   return account.plugin !== undefined && (
     <>
       <FullAccess reach={account.reach} />
-      {account.risk && account.risk.acceptedAt === undefined && (
-        <p className="note">
-          <Inert text={account.risk.says} /> {WHAT_STARTS[who]} until you accept that on <Accounts />.
-        </p>
-      )}
+      <NotAccepted account={account} who={who} />
     </>
+  );
+}
+
+/** What a run through a plugin may leave behind, as long as the owner did not accept it. */
+export function NotAccepted({ account: { plugin, risk }, who }: { account: Account; who: keyof typeof WHAT_STARTS }) {
+  return plugin !== undefined && risk && risk.acceptedAt === undefined && (
+    <p className="note">
+      <Inert text={risk.says} /> {WHAT_STARTS[who]} until you accept that on <Accounts />.
+    </p>
   );
 }
 

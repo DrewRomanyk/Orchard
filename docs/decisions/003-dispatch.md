@@ -60,7 +60,7 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 
 ### What the owner approved beforehand
 
-**Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95), and made the usual way on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Approve, start later” starts nothing. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
+**Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95), and made the usual way on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Start later” only accepts it. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
 
 - **It holds for** the phases, the account, the model and the effort that it names, once each. It says which person is signed in, if the tool does. On a Claude subscription it needs that.
 - **It ends** if the design, the account, the person or what the task waits for changes, also to something stricter, if the task is dropped, or if the owner takes it back. Whatever runs goes on.

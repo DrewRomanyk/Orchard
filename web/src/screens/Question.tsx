@@ -12,8 +12,8 @@ import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
-import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { InWords } from "./Asks.tsx";
+import { AgentWords } from "./AgentLine.tsx";
+import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
 import { accountsChanged, chosenAccount, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
@@ -291,9 +291,7 @@ function GoesOnWith({ account, phase, held }: { account: Account; phase: Phase; 
   const why = notReady(account);
   return (
     <>
-      <p className="text-muted-foreground">
-        <Inert text={phase.name} /> goes on {held ? "once the project does" : "right after"}, again with <Inert text={account.name} />{account.kind !== "stand_in" && phase.run?.asks && <>, asked for <InWords asks={phase.run.asks} account={account.name} /></>}. Who pays: <Inert text={account.pays} />
-      </p>
+      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} asks={phase.run?.asks} />.</p>
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
       {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. It waits until you <a href={href(["accounts"])}>allow it more</a>.</p>}
       <Limit account={account} />
@@ -332,7 +330,6 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           ? <>Asking starts it with <Inert text={account?.name ?? lead.accountId} />.</>
           : "It is at work now and gets this question too. Nothing else starts."} {account && <>Who pays: <Inert text={account.pays} /></>}
       </p>
-      {starts && account && <RunsAs account={account} />}
       {lead.waiting.length > 0 && (
         <>
           <p className="text-muted-foreground">It also has {count(lead.waiting.length, "other question")} that {lead.waiting.length === 1 ? "waits" : "wait"}:</p>

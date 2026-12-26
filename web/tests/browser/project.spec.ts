@@ -329,7 +329,7 @@ More.`, "Lead");
   project(orchard).olderChecks = [{ taskId: "t-logs", title: logs.title, checks: older }];
   mock.changed([], ["prj-orchard"]);
   await expect(approve.getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
-  await expect(approve.getByRole("button", { name: "Approve, start later" })).toHaveAttribute("aria-disabled", "true");
+  await expect(approve.getByRole("button", { name: "Start later" })).toHaveAttribute("aria-disabled", "true");
   await approve.getByRole("button", { name: "I read what changed" }).click();
   delete project(orchard).olderChecks;
   mock.changed([], ["prj-orchard"]);
@@ -377,7 +377,7 @@ test("an approval waits for the project, and neither its late arrival nor the ow
   const held = new Promise<void>((go) => { answer = go; });
   await page.route("**/api/projects", async (route) => { await held; await route.continue(); });
   await orchard.open("tasks/t-logs?show=design");
-  const button = page.getByRole("region", { name: /^Approve r/ }).getByRole("button", { name: "Approve, start later" });
+  const button = page.getByRole("region", { name: /^Approve r/ }).getByRole("button", { name: "Start later" });
   await expect(button).toHaveAttribute("aria-disabled", "true");
   answer();
   await expect(button).toHaveAttribute("aria-disabled", "false");
