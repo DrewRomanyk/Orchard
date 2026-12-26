@@ -56,7 +56,8 @@ const TABLE = [
   [/^scripts\/join(\.test)?\.mjs$/, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
-  [/^scripts\/(check-repo\.mjs|measure\.py)$/, {}],
+  // Its tests always run.
+  [/^scripts\/(check-repo\.mjs|(first-wrong|nearest)(\.test)?\.mjs|near\.mjs|rust-files\.mjs|measure\.py)$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
@@ -75,10 +76,19 @@ export const changedFiles = (folder, since) => [
   ["ls-files", "--others", "--exclude-standard", "-z"],
 ].flatMap(args => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean));
 
-/** `uses` maps each crate to the crates of the workspace that it depends on. */
-export function whatToCheck(files, uses) {
-  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
+/**
+ * `uses` maps each crate to the crates of the workspace that it depends on. `testsWith` says which
+ * programs of tests a file of a journey is part of, see `rust-files.mjs`.
+ */
+export function whatToCheck(files, uses, testsWith = () => []) {
+  const need = { unknown: [], tests: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
   for (const file of files) {
+    // Only the programs that it is part of can break.
+    const tests = file.startsWith("journeys/") && file.endsWith(".rs") ? testsWith(file) : [];
+    if (tests.length > 0) {
+      need.tests.push(...tests);
+      continue;
+    }
     const [pattern, says] = TABLE.find(([pattern]) => pattern.test(file)) ?? [];
     if (!pattern) {
       need.unknown.push(file);
@@ -97,6 +107,9 @@ export function whatToCheck(files, uses) {
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
   }
+  if (need.tests.some(one => one.target === "killed-host")) need.killed = true;
+  // Together with others there is one list of crates, so all their tests run.
+  if (need.rust.size > 0) for (const { crate } of need.tests.splice(0)) need.rust.add(crate);
   // A set also visits what is added on the way.
   for (const name of need.rust) {
     for (const other in uses) if (uses[other].includes(name)) need.rust.add(other);

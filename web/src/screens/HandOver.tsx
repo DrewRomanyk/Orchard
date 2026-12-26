@@ -140,7 +140,7 @@ export function NoLead({ project, accounts }: { project: Project; accounts: Acco
   return (
     <section aria-labelledby="no-lead" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-4">
       <h2 id="no-lead" className="text-lg font-semibold"><Inert text={project.name} /> has no Lead yet</h2>
-      <p>The Lead is an agent that reads the project and proposes tasks. Choose the account for it. That starts nothing.</p>
+      <p>The Lead is an agent that reads the project and proposes tasks. Choose the account for it.</p>
       {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
         : !accounts.length ? <p>No agent tool was found. Look at <a className={LINK} href={href(["accounts"])}>Accounts</a>.</p> : (
           <fieldset disabled={change.busy} className="grid w-full grid-cols-[minmax(0,1fr)] gap-2">
@@ -158,10 +158,10 @@ export function NoLead({ project, accounts }: { project: Project; accounts: Acco
       {account && <Through account={account} who="Lead" />}
       {account && <Kept account={account} />}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
-      {account && <p className="text-muted-foreground">It also sees the questions of workers in this project before you do. It starts only when you tap. You can change that on <a className={LINK} href={href(["projects", project.id])}>the project’s page</a>.</p>}
+      {account && <p className="text-muted-foreground">It also sees the questions of workers in this project before you do.</p>}
       <Act look="go" change={change} shown={shown} off={account ? notReady(account) : "Choose an account first."} {...askingFirst(account)} onAct={(was) => {
         const by = was.accounts.find(({ id }) => id === chosen);
-        if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, startsItself: false }, { say: "The project has a Lead now. Nothing has started.", focus: WISH });
+        if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, startsItself: false }, { say: "The project has a Lead now.", focus: WISH });
       }}>Make it the Lead</Act>
     </section>
   );
