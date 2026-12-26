@@ -3,7 +3,7 @@ call get_brief {}
 call take_messages {}
 run cat src/ledger.js
 say The design says where the money goes, and not how the ledger shows it.
-call request_help {"kind": "clarification", "goal": "Write a refund into the ledger", "situation": "Today the ledger moves the money to the member's credit. A refund to the card could look the same, or it could name the payment that it undoes.", "ask": "Should the line of a refund in the ledger name its payment?", "blocking": true, "safeDefault": "The ledger stays as it is. The phase waits."}
+call request_help {"kind": "clarification", "goal": "Write a refund into the ledger", "situation": "Today the ledger moves the money to the member's credit. A refund to the card could look the same, or it could name the payment that it undoes.", "ask": "Should the line of a refund in the ledger name its payment?", "blocking": true, "safeDefault": "The ledger stays as it is. The task waits."}
 finish
 
 == run 2
