@@ -4,7 +4,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 ## Decision
 
-**Publishing is a tap of the owner, one for each pull request.** Accepting never does it. No worker, no Lead and no kind of artifact has a word for it. On 2026-12-25 we decided that [the owner can give this right away](#a-right-that-the-owner-can-give). The giving is not built, and the tap stays the start.
+**Publishing is a tap of the owner, one for each pull request.** Accepting alone never does it, but since 2026-12-25 [one tap can say both](#one-tap-for-both). No worker, no Lead and no kind of artifact has a word for it. On 2026-12-25 we decided that [the owner can give this right away](#a-right-that-the-owner-can-give). The giving is not built, and the tap stays the start.
 
 **A project first gets a place:** GitHub, `owner/name`, branch. From then on Orchard also reads that branch, and nothing else changes.
 
@@ -32,6 +32,14 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 **The next task starts from the merged state.** Of the two base branches, in the owner's folder and at the place, a start takes the one that contains the other. If neither does, it is refused and names both.
 
 **Why never on top of the base branch of now.** The accepted files are a whole state of the project, without what others merged since. On the newest base, the commit would take all of that out again.
+
+## One tap for both
+
+**Decided by Drew on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). Where the last phase is done and the project has a place, the filled button is “Accept and open the pull request”. They stay two rights, and this button names both. “Only accept” and “as a draft” stand beside it.
+
+- **Beside it stands one line** with the title, the repository, the author and who can read it. It opens to everything that the tap of a pull request shows. What is in the way of it, such as a changed workflow, stands in front.
+- **First everything is compared, then it is accepted, then it is sent.** If something would refuse the pull request, nothing is accepted either.
+- **What is accepted stays accepted,** also if sending fails or the Host dies in between. Then the page says how far it came, as after any other tap.
 
 ## Nothing twice
 

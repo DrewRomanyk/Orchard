@@ -82,6 +82,7 @@ The rule is in [`core`](../../crates/core/src/beforehand.rs).
 - **It ends** like an approval beforehand, and also when another worker takes the phase or the owner reopens earlier work. It is for the person whom the asking run worked for. Where a tool says who that is and Orchard did not know it then, the owner taps Continue.
 - **It counts as a tap,** so a budget that nobody set does not hold it, and one that is used up does.
 - **An answer of the Lead** starts nothing new. The rules above hold for it.
+- **“Ask for changes” is the same right,** also since 2026-12-25. The words of the owner go back with the result, and the phase that made it goes on once.
 
 ### News that an agent waited for
 
