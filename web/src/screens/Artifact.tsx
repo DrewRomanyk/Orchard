@@ -19,6 +19,7 @@ import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { Note, takesNotes } from "./Note.tsx";
+import { beginForm } from "./NewTask.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
@@ -109,10 +110,8 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const unsure = actions.filter(isOpen);
   const notes = task.phaseDetails.find((phase) => takesNotes(phase, task) && !isFinished(phase));
   const beginTask = () => {
-    const key = `new-task ${task.projectId}`;
-    // What the owner began to write there stays.
-    if (host.draft(key) === undefined) host.setDraft(key, { title: "", outcome: `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n` });
-    go(href(["projects", task.projectId, "new"]));
+    beginForm(host, task.projectId, `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n`);
+    go(href(["projects", task.projectId, "write"]));
   };
   const ruled = (action: KindAction) => artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId);
   // What a rule still waits for stays in sight, also while it cannot work.

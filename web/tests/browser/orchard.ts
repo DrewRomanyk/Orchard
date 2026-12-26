@@ -96,6 +96,14 @@ export async function sidebar(page: Page): Promise<Locator> {
   return nav;
 }
 
+/** The menu "New", which this opens. On a phone it stands above the page. Until the projects are here, it cannot name a task. */
+export async function newThings(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
 /**
  * Answers a read as it was when the page first asked, until the returned function is called. Holding back only what the page
  * asks for from now on is not enough: a read that is on its way already would bring the news early. Call it before opening,

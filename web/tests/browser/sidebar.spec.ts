@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { many } from "../../mock/many.ts";
-import { audit, expect, sidebar, test } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -137,13 +137,8 @@ test("back and forward go through Orchard and never out of it", async ({ page, o
   expect(page.url()).toBe(orchard.url);
 });
 
-test("a new task goes to the project one is in, and what is written can go to another one", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-council");
-  await expect(title(page)).toHaveText("Say when a council is worth it");
-  await expect((await sidebar(page)).getByRole("link", { name: "New task" })).toHaveAttribute("href", "#/projects/prj-pack/new");
-  if (phone()) await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.keyboard.press("Alt+KeyN");
+test("what is written in the form for a task can go to another project", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/write");
   await expect(title(page)).toHaveText("Write a task");
   const project = page.getByLabel("Project");
   await expect(project).toHaveValue("prj-pack");
@@ -152,12 +147,12 @@ test("a new task goes to the project one is in, and what is written can go to an
   await expect(project).toHaveValue("prj-pack");
   await project.focus();
   await project.selectOption({ label: "Orchard" });
-  await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new$/);
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\/write$/);
   await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
   await expect(project).toBeFocused();
 
   // Words that are already there are not lost.
-  await page.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await page.goto(`${orchard.url}#/projects/prj-pack/write`);
   await expect(page.getByLabel("Title")).toHaveValue("");
   await page.getByLabel("Title").fill("Another one");
   await project.selectOption({ label: "Orchard" });
@@ -170,33 +165,19 @@ test("a new task goes to the project one is in, and what is written can go to an
   await project.selectOption({ label: "Engineering pack" });
   await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
   // A link leads to a new page, also to the project that was picked before.
-  await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/write`);
   await expect(title(page)).toBeFocused();
-  await page.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await page.goto(`${orchard.url}#/projects/prj-pack/write`);
   await expect(title(page)).toBeFocused();
   expect(orchard.sent()).toEqual([]);
 });
 
-test("the way to a new project comes into sight below many others", async ({ page, orchard }) => {
-  test.skip(phone(), "The drawer is closed while one is there.");
-  many(orchard.mock);
-  await orchard.open();
-  const link = (await sidebar(page)).getByRole("link", { name: "New project" });
-  await expect(link).not.toBeInViewport();
-  await page.goto(`${orchard.url}#/projects/new`);
-  await expect(link).toBeInViewport({ ratio: 1 });
-  // Also when one comes back to it from a page that has no row there.
-  await page.goto(`${orchard.url}#/settings`);
-  await page.locator("[data-slot=projects]").evaluate((list) => (list.scrollTop = 0));
-  await expect(link).not.toBeInViewport();
-  await page.goto(`${orchard.url}#/projects/new`);
-  await expect(link).toBeInViewport({ ratio: 1 });
-});
-
 test("the key for a new task does nothing behind something that covers the page", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late?show=design");
-  // Until the projects are here there is no button, and the key does nothing anywhere. The title can be there before.
-  await expect(page.getByRole("link", { name: "New task" })).toBeVisible();
+  // Until the projects are here the key does nothing anywhere. The title can be there before.
+  await expect((await newThings(page)).getByRole("menuitem", { name: "Task" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+k");
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Alt+KeyN");
@@ -206,17 +187,18 @@ test("the key for a new task does nothing behind something that covers the page"
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
   await page.keyboard.press("Alt+KeyN");
-  await expect(title(page)).toHaveText("Write a task");
+  await expect(title(page)).toHaveText("New task");
 });
 
-test("without a project there is no button for a task", async ({ page, orchard }) => {
+test("without a project there is no way to a task yet", async ({ page, orchard }) => {
   Object.assign(orchard.mock.world, { projects: [], tasks: [] });
   orchard.mock.world.threads.length = 0;
   await orchard.open();
   const nav = await sidebar(page);
-  await expect(nav.getByRole("link", { name: "New project" })).toBeVisible();
-  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Needs you", "All work", "New thread", "New project", "Settings"]);
-  await expect(page.getByRole("link", { name: "New task" })).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Add a project" })).toBeVisible();
+  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Needs you", "All work", "Threads", "Add a project", "Settings"]);
+  if (phone()) await page.keyboard.press("Escape");
+  await expect((await newThings(page)).getByRole("menuitem")).toHaveText(["Thread", "Project"]);
 });
 
 test("each initiative stands under its project with its tasks, and leaves the sidebar once it is complete", async ({ page, orchard }) => {
@@ -281,7 +263,8 @@ test("many initiatives stay usable, and without their list each task stands unde
 test("a new task goes to the project of the initiative one is in", async ({ page, orchard }) => {
   many(orchard.mock, 3, 40, 1);
   await orchard.open("initiatives/p2-i1");
-  await expect((await sidebar(page)).getByRole("link", { name: "New task" })).toHaveAttribute("href", "#/projects/p2/new");
+  await expect(title(page)).toBeVisible();
+  await expect((await newThings(page)).getByRole("menuitem", { name: "Task" })).toHaveAttribute("href", "#/projects/p2/new");
 });
 
 test("what needs the owner is listed without the initiatives, and what is open stays in sight when they arrive", async ({ page, orchard }) => {
@@ -290,7 +273,7 @@ test("what needs the owner is listed without the initiatives, and what is open s
   let go = () => {};
   let free = Promise.resolve();
   await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
-  for (const address of ["projects/new", "tasks/p9-22"]) {
+  for (const address of ["projects/p9", "tasks/p9-22"]) {
     free = new Promise((done) => (go = done));
     await page.goto(`${orchard.url}#/${address}`);
     await page.reload();

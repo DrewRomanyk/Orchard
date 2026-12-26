@@ -150,9 +150,9 @@ test("no task is listed before it is known where, and without the initiatives th
 test("only what needs the owner is amber", async ({ page, orchard }) => {
   await orchard.open("work");
   const pieces = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title }).getByRole("img").locator("span")
-    .evaluateAll((all) => all.map((one) => /bg-(\w+(?:-mark)?)/.exec(one.className)![1]));
+    .evaluateAll((all) => all.map((one) => /bg-(\w+)/.exec(one.className)![1]));
   await expect(page.getByText("Show who pays").last()).toBeVisible();
-  expect(await pieces("Refuse late saves")).toEqual(["needs-mark", "border"]);
+  expect(await pieces("Refuse late saves")).toEqual(["needs", "border"]);
   expect(await pieces("Show who pays")).toEqual(["done", "working"]);
   // Its phase asks something, but the Lead looks at that.
   expect(await pieces("Name branches the same way")).toEqual(["border", "border"]);

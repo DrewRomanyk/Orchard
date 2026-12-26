@@ -3,13 +3,14 @@ import { Shell } from "./app.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
+import { NewTaskPage } from "./screens/Ask.tsx";
 import { HandOverPage } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
 import { KindsPage } from "./screens/Kinds.tsx";
 import { LeadPanel, LeadTalkPage } from "./screens/LeadTalk.tsx";
 import { NeedsPage } from "./screens/Needs.tsx";
-import { NewTaskPage } from "./screens/NewTask.tsx";
+import { WriteTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
@@ -40,7 +41,9 @@ const ROUTES = [
   route("projects", () => <ProjectsPage />),
   route("projects/new", (_, query) => <NewProjectPage thread={query.get("thread") || undefined} />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
-  route("projects/:project/new", ({ project }, query) => <NewTaskPage key={`${query.get("draft")} ${query.get("thread")}`} projectId={project} draft={query.get("draft")} thread={query.get("thread") || undefined} />),
+  route("projects/:project/new", ({ project }, query) => (query.get("draft") === null && !query.get("thread") ? <NewTaskPage projectId={project} />
+    : <WriteTaskPage key={`${query.get("draft")} ${query.get("thread")}`} projectId={project} draft={query.get("draft")} thread={query.get("thread") || undefined} />)),
+  route("projects/:project/write", ({ project }) => <WriteTaskPage projectId={project} draft={null} />),
   route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <LeadTalkPage key={project} id={project} />),
