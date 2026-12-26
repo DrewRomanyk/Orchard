@@ -97,7 +97,7 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
         <Segmented aria-label="View" options={VIEWS} value={view} onValueChange={look} />
         {goals.length > 0 && tasks?.length !== 0 && (
           <div className="ml-auto flex min-w-0 items-center">
-            {goal !== undefined && goal !== NONE && its?.length ? <a href={href(["initiatives", goal])} className="px-2 text-sm text-primary touch:grid touch:min-h-touch touch:place-content-center">Its page</a> : null}
+            {goal !== undefined && goal !== NONE && its?.length ? <a href={href(["initiatives", goal])} className="shrink-0 px-2 text-sm text-primary touch:grid touch:min-h-touch touch:place-content-center">Its page</a> : null}
             <Choice label="Initiative" all="Every initiative" value={goal} options={[...goals, { value: NONE, name: "Without an initiative" }]} onChange={(next) => go(href(path, { initiative: next, panel: query.get("panel") ?? undefined }), { replace: true })} />
           </div>
         )}
