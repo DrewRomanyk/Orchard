@@ -75,7 +75,7 @@ pub struct StartsView {
     pub says: String,
 }
 
-/// The owner answered a question, and the phase that asked goes on because of that tap.
+/// The owner answered a question or sent a result back, and the phase goes on because of that tap.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GoesOnView {
     /// As [`StartsView::number`]. [`Store::ask_first`] takes it back.
@@ -490,11 +490,12 @@ struct On<'a> {
 }
 
 /// The phase that asked goes on, on the account of the run with this generation and for whoever was
-/// signed in to its tool then. The caller made sure that this run is what was on screen.
+/// signed in to its tool then. The caller made sure that this run is what was on screen. `about` is
+/// the request, or the result that was sent back.
 pub(crate) async fn add_answer(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
-    request: &str,
+    about: &str,
     phase: &str,
     generation: i64,
 ) -> Result<()> {
@@ -512,7 +513,7 @@ pub(crate) async fn add_answer(
         account: run.try_get("account")?,
         signed_in: run.try_get("signed_in")?,
         asks: &Asks::from(&run)?,
-        answers: Some(request),
+        answers: Some(about),
     };
     keep(tx, tap, run.try_get("task")?, on, &[(phase, generation)]).await?;
     Ok(())

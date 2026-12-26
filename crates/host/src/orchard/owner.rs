@@ -476,6 +476,59 @@ impl Orchard {
         Ok((view, position))
     }
 
+    /// Everything that a tap on a result does here. Whatever it sends comes after this.
+    pub(super) async fn decide(
+        &self,
+        owner: &str,
+        phase: &str,
+        decision: ResultDecision,
+    ) -> Reply<()> {
+        let turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &decision.request_id);
+        let (view, position) = self.phase_in_task(phase).await?;
+        let result = view.summary.phases[position].result.as_ref();
+        let own = result.is_some_and(|result| result.id == decision.result_id);
+        if !own && !self.store.was_made(tap).await? {
+            return Err(outdated("This phase has another result now."));
+        }
+        let checks = seen_checks(decision.checks);
+        let accepts = decision.decision == Verdict::Accept;
+        let decide = Decide {
+            result: &decision.result_id,
+            commit: &decision.commit,
+            publication: decision.publication,
+            checks: &checks,
+            verdict: if accepts {
+                store::Verdict::Accept {
+                    despite_checks: decision.despite_checks.unwrap_or(false),
+                }
+            } else {
+                store::Verdict::SendBack
+            },
+            note: decision.note.as_deref().unwrap_or_default(),
+        };
+        let done = match &decision.continues {
+            None => self.store.decide(tap, decide).await?,
+            Some(on) => {
+                let goes_on = store::GoesOn {
+                    account: &on.account_id,
+                    asks: &asks::asked(on.asks.as_ref()),
+                    plan: on.plan,
+                };
+                (self.store.send_back_and_go_on(tap, decide, goes_on)).await?
+            }
+        };
+        did(done)?;
+        drop(turn);
+        if accepts {
+            fault::point("accept recorded");
+            // Before anyone hears of it, because the page then says that the branch is there.
+            self.give_result(&decision.result_id).await;
+        }
+        self.changed();
+        Ok(())
+    }
+
     async fn request_view(&self, request: &str) -> Reply<store::RequestView> {
         let request = self.store.request(SPACE, request).await?;
         request.ok_or_else(|| nothing_here("question"))
@@ -888,8 +941,8 @@ impl OwnerDesk for Orchard {
         self.text_of_review(task).await
     }
 
-    async fn pull_request(&self, task: &str) -> Reply<PullRequest> {
-        self.would_send(task).await
+    async fn pull_request(&self, task: &str, accepting: Option<&str>) -> Reply<PullRequest> {
+        self.would_send(task, accepting).await
     }
 
     async fn lead_log(&self, project: &str, part: LogPart) -> Reply<Vec<LogLine>> {
@@ -1822,41 +1875,16 @@ impl OwnerDesk for Orchard {
         &self,
         owner: &str,
         phase: &str,
-        decision: ResultDecision,
+        mut decision: ResultDecision,
     ) -> Reply<Task> {
-        let turn = self.owner_turn.lock().await;
-        let tap = tap(owner, &decision.request_id);
-        let (view, position) = self.phase_in_task(phase).await?;
-        let result = view.summary.phases[position].result.as_ref();
-        let own = result.is_some_and(|result| result.id == decision.result_id);
-        if !own && !self.store.was_made(tap).await? {
-            return Err(outdated("This phase has another result now."));
+        let task = self.task_of(phase).await?;
+        match decision.sends.take() {
+            None => self.decide(owner, phase, decision).await?,
+            Some(then) => {
+                (self.accept_and_send(owner, (&task, phase), decision, then)).await?;
+            }
         }
-        let checks = seen_checks(decision.checks);
-        let accepts = decision.decision == Verdict::Accept;
-        let decide = Decide {
-            result: &decision.result_id,
-            commit: &decision.commit,
-            publication: decision.publication,
-            checks: &checks,
-            verdict: if accepts {
-                store::Verdict::Accept {
-                    despite_checks: decision.despite_checks.unwrap_or(false),
-                }
-            } else {
-                store::Verdict::SendBack
-            },
-            note: decision.note.as_deref().unwrap_or_default(),
-        };
-        did(self.store.decide(tap, decide).await?)?;
-        drop(turn);
-        if accepts {
-            fault::point("accept recorded");
-            // Before anyone hears of it, because the page then says that the branch is there.
-            self.give_result(&decision.result_id).await;
-        }
-        self.changed();
-        self.full_task(&view.summary.id).await
+        self.full_task(&task).await
     }
 
     async fn reopen(&self, owner: &str, phase: &str, reopen: Reopen) -> Reply<Task> {

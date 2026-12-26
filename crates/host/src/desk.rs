@@ -115,8 +115,9 @@ desk! {
         newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
         /// For the owner to copy. This asks nobody.
         review_text(task: &str) -> ReviewText;
-        /// What would be sent. This asks the project's place, and changes nothing there.
-        pull_request(task: &str) -> PullRequest;
+        /// What would be sent. This asks the project's place, and changes nothing there. `accepting`
+        /// is a result that the owner did not accept yet, and then it is as if they had.
+        pull_request(task: &str, accepting: Option<&str>) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
         lead_notes(project: &str) -> Changes;
         lead_talk(project: &str, part: LogPart) -> Vec<LeadMessage>;

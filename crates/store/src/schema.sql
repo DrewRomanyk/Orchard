@@ -2098,7 +2098,8 @@ END;
 -- is for one approval, the newest revision and one version of the plan, and a drop ends it too, so
 -- only the other ends are stored. `at` is a time of the one clock.
 --
--- One with `answers` came with the answer to that request. It lets only the phase go on that asked.
+-- One with `answers` came with the answer to that request, or sent that result back. It lets only the
+-- phase go on that this is from.
 CREATE TABLE IF NOT EXISTS beforehand (
     number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,

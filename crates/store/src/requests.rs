@@ -69,7 +69,7 @@ pub struct Choice<'a> {
     pub note: &'a str,
 }
 
-/// What the owner saw of the run that goes on with their answer.
+/// What the owner saw of the run that goes on with their answer, or with the result they sent back.
 #[derive(Clone, Copy, Debug)]
 pub struct GoesOn<'a> {
     pub account: &'a str,
@@ -79,7 +79,7 @@ pub struct GoesOn<'a> {
 }
 
 impl GoesOn<'_> {
-    async fn is_as_shown(
+    pub(crate) async fn is_as_shown(
         &self,
         tx: &mut SqliteConnection,
         space: &str,

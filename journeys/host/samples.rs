@@ -1594,7 +1594,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ResultDecision",
             json!({"requestId": "1", "resultId": "r", "commit": "c",
-            "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "despiteChecks": true, "decision": "send_back", "note": "n"}),
+            "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "despiteChecks": true, "decision": "send_back", "note": "n",
+            "continues": {"accountId": "a", "asks": {"model": "m"}, "plan": 1},
+            "sends": {"sends": pull_request().sends, "instead": {"id": "s", "tries": 1}, "title": "t",
+                "text": "x", "draft": true}}),
         ),
         (
             "Answer",

@@ -2045,7 +2045,8 @@ sent! {
     /// The words of a pull request at GitHub. Somebody else can have written them.
     struct StaysThere { title: String, text: String, }
 
-    /// Any refusal. Nothing changed. Show `message`, then load the state again.
+    /// Any refusal. Nothing changed, unless `message` says that something did. Show it, then load the
+    /// state again.
     struct Refusal { error: Problem, message: String, }
 
     #[derive(Default)]
@@ -2241,6 +2242,11 @@ pub struct RequestId(String);
 impl RequestId {
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// For the second thing that one tap asks for, so that a repeat of it finds both.
+    pub fn second(&self) -> Self {
+        Self(format!("{}.2", self.0))
     }
 }
 
@@ -2650,6 +2656,22 @@ received! {
         decision: Verdict,
         /// What should change, if it goes back. If it is accepted, what the owner tested themselves.
         note: Option<String>,
+        /// With the same tap that sends it back: the phase goes on once, as soon as it can. Absent
+        /// only records the note.
+        continues: Option<Continues>,
+        /// With the same tap that accepts it: a pull request. Refused, and nothing is accepted, if
+        /// it would not be exactly what `GET /api/tasks/:id/pull-request?result=` said before.
+        sends: Option<SendsThen>,
+    }
+
+    /// As `SendPullRequest`. Once it is accepted it stays so, whatever becomes of this. How far that
+    /// came stands in `Task.pullRequest`.
+    struct SendsThen {
+        sends: Sends,
+        instead: Option<SendingShown>,
+        title: String,
+        text: String,
+        draft: Option<bool>,
     }
 
     /// A check of the project as it was on screen. One that did not run yet waits, with attempt 0.
@@ -2818,7 +2840,7 @@ received! {
     }
 
     /// `Phase.run` on screen, which goes on with the same account, model and effort. Refused if it was
-    /// at work.
+    /// at work. For a result, it is the run that made it.
     struct Continues {
         account_id: Id,
         asks: Option<Asks>,

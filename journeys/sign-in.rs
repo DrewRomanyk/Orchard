@@ -812,7 +812,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/review-text", "review_text x"),
-    ("GET /api/tasks/:id/pull-request", "pull_request x"),
+    ("GET /api/tasks/:id/pull-request", "pull_request x accepted"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
     ("GET /api/initiatives", ""),
     ("GET /api/initiatives/:id", "initiative x"),
