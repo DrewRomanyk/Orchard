@@ -306,7 +306,7 @@ fn an_older_copy_without_approvals_goes_back_as_before() {
     let place = Place::new();
     let orchard = Orchard::start(&place);
     orchard.stop();
-    place.sql("DROP VIEW task_paces; DROP TABLE beforehand_phases; DROP TABLE beforehand");
+    place.rows("DROP VIEW task_paces; DROP TABLE beforehand_phases; DROP TABLE beforehand");
     let number = make_older(&place);
     Orchard::start(&place).stop();
     went_back(&place, &[], &format!("{number}\n"));
