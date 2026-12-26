@@ -26,7 +26,7 @@ Still in force: `web/AGENTS.md`, the keyboard, the phone, dark, and `useShown` w
 A field on top: "What should be done?", with the project beside it. Below, **Needs you** as a table. Then **Being worked on**, one line for each task with what it does right now. Last a single line: "The Lead answered 4 questions for you today. Look through them".
 
 - **Order:** what blocks others, then priority, then the oldest. The owner can choose another one.
-- **In the row:** what is a yes or a choice of two or three is decided there, by the same rules as on its page, if the row has room for all that it rests on (2026-12-26). The rest says "Open" and opens at the right, so the list stays.
+- **In the row:** what is a yes or a choice of two or three is decided there, by the same rules as on its page, if the row has room for all that it rests on. Every result that can be accepted has "Accept" there: the row says in a few words what speaks against it, and then the tap first shows that and asks once more. "Open" stands at the end of every row and opens it at the right, so the list stays (the owner, 2026-12-26).
 - **Priority:** urgent, high, normal, low. A task has its initiative's, and that has its project's, unless it says its own.
 - **What the Lead answered** is a page to go through: one at a time, its question, its answer and the reason. "Fine" and "Correct", with keys, and then the next one.
 

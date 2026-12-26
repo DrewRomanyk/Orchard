@@ -178,7 +178,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
 
 const idOf = (key: string) => `needs-${key.replaceAll(" ", "-")}`;
 
-const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(9.5rem,2fr)]";
+const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(9.5rem,2.2fr)]";
 
 /** Some browsers forget that something is a table once it is laid out another way, so the roles say it again. What needs the owner is the one table with a frame and heads. */
 function Table({ name, heads, framed = false, children }: { name: string; heads: string[]; framed?: boolean; children: ReactNode }) {
@@ -207,7 +207,8 @@ function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting
   const panel = parse(to).query.get("panel");
   const words = <><span className="sr-only">{kind}: </span>{title}</>;
   const draw = (about: ReactNode, quick?: ReactNode) => (
-    <tr role="row" className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WIDE)}>
+    // The question that a button asks makes the row higher. The rest of a double tap then meets the link, and would open it.
+    <tr role="row" onClickCapture={(tap) => { if (tap.detail > 1) { tap.preventDefault(); tap.stopPropagation(); } }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WIDE)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
         <p>{panel === null ? <a id={id} href={to} onClick={open} className={COVERS}>{words}</a> : <PanelLink id={id} panel={panel} onClick={open} className={COVERS}>{words}</PanelLink>}</p>
