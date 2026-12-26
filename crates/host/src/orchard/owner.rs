@@ -11,10 +11,10 @@ use std::{
 use orchard_core::{Budget as Spending, RunFor, phase::Blocker, question::Refused};
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
-    self as store, Accept, Approve, Began, Choice, Completing, Decide, Dropping, LeadSetting,
-    LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Receiver, Refusal as No, Running,
-    Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView,
-    Undoes, Word,
+    self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
+    LeadSetting, LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Receiver,
+    Refusal as No, Running, Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown,
+    Tap, Tapped, TaskView, Undoes, Word,
 };
 
 use super::{
