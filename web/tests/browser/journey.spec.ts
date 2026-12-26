@@ -476,8 +476,8 @@ test("the offline message stays in sight on every page of a task", async ({ page
 
 test("a lost answer is not taken for success, and trying again does nothing twice", async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;
   const add = page.getByRole("button", { name: "Add project" });
   await add.click();
@@ -575,7 +575,7 @@ test("a question can be answered with the keyboard alone", async ({ page, orchar
 });
 
 test("choose a Lead, and read what that allows before it is on", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack");
+  await orchard.open("projects/prj-pack/settings");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(page.getByText("On this account the Lead never starts by itself.")).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
@@ -589,8 +589,9 @@ test("choose a Lead, and read what that allows before it is on", async ({ page, 
 });
 
 test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard");
+  await orchard.open("projects/prj-orchard/settings");
   const lead = page.getByRole("region", { name: "Project Lead" });
+  await lead.getByText("What it did and what it may do").click();
   await expect(lead).toContainText("At work");
   await expect(lead).toContainText("It got 3 questions.");
   await lead.getByText("The Lead’s notes").click();

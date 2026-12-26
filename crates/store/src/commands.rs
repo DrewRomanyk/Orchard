@@ -76,6 +76,14 @@ pub enum Refusal {
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),
+    /// The owner archived the project. It has to be brought back first.
+    ProjectArchived,
+    /// A worker of the project may still be running, so nothing of it is deleted.
+    StillRuns,
+    /// A task of another project waits for one in this one. This is its title.
+    WaitedFor(String),
+    /// Half of a pull request is outside already. This is the title of its task.
+    HalfSent(String),
 }
 
 impl From<Held> for Refusal {
@@ -102,13 +110,18 @@ pub(crate) enum Earlier {
     Refused(Refusal),
 }
 
-/// The task that a change touches, by the ID that the change has. Every tap names it, and so does
-/// everything that a Lead writes. So one guard keeps a dropped task as it is until it is taken up.
+/// What a change touches, by the ID that the change has. Every tap names it, and so does everything
+/// that a Lead writes. So one guard keeps a dropped task as it is until it is taken up, and all of a
+/// archived project until it is brought back.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Touches<'a> {
-    /// None, or nothing of its work: what was said about points outside, stopping a worker, and
-    /// taking it up again.
+    /// Nothing of a project, or stopping a worker, which is possible at any time.
     NoWork,
+    Project(&'a str),
+    Initiative(&'a str),
+    /// A task, but not its work: what was said about points outside, holding it in a pause, and
+    /// taking it up again.
+    Around(&'a str),
     Task(&'a str),
     Phase(&'a str),
     Result(&'a str),
@@ -118,31 +131,49 @@ pub(crate) enum Touches<'a> {
 }
 
 impl Touches<'_> {
-    /// Why nobody can change the task now. `None` also if there is no such task.
+    /// Why nobody can change it now. `None` also if there is no such thing.
     pub async fn refused(self, tx: &mut SqliteConnection, space: &str) -> Result<Option<Refusal>> {
-        let (task, id) = match self {
+        let of_task = "SELECT project, id FROM tasks WHERE space=?1 AND id=?2";
+        let (of, id) = match self {
             Self::NoWork => return Ok(None),
-            Self::Task(id) => ("?2", id),
-            Self::Phase(id) => ("(SELECT task FROM phases WHERE space=?1 AND id=?2)", id),
-            Self::Request(id) => ("(SELECT task FROM requests WHERE space=?1 AND id=?2)", id),
+            Self::Project(id) => ("SELECT ?2, NULL", id),
+            Self::Initiative(id) => (
+                "SELECT project, NULL FROM initiatives WHERE space=?1 AND id=?2",
+                id,
+            ),
+            Self::Around(id) | Self::Task(id) => (of_task, id),
+            Self::Phase(id) => (
+                "SELECT project, task FROM phases WHERE space=?1 AND id=?2",
+                id,
+            ),
+            Self::Request(id) => (
+                "SELECT t.project, t.id FROM requests r JOIN tasks t ON t.space=r.space
+                    AND t.id=r.task WHERE r.space=?1 AND r.id=?2",
+                id,
+            ),
             Self::Result(id) | Self::Accepted(id) => (
-                "(SELECT p.task FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-                    WHERE r.space=?1 AND r.id=?2)",
+                "SELECT p.project, p.task FROM results r JOIN phases p ON p.space=r.space
+                    AND p.id=r.phase WHERE r.space=?1 AND r.id=?2",
                 id,
             ),
         };
-        let (dropped, complete): (bool, Option<String>) = sqlx::query_as(&format!(
-            "SELECT EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task={task}
-                AND taken_up IS NULL),
+        let found: Option<(bool, bool, Option<String>)> = sqlx::query_as(&format!(
+            "WITH touched (project, task) AS ({of})
+            SELECT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=?1 AND j.project=o.project),
+            EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task=o.task AND taken_up IS NULL),
             (SELECT i.name FROM members m JOIN initiatives i
                 ON i.space=m.space AND i.id=m.initiative
-                WHERE m.space=?1 AND m.task={task} AND i.confirmed IS NOT NULL)"
+                WHERE m.space=?1 AND m.task=o.task AND i.confirmed IS NOT NULL)
+            FROM touched o"
         ))
         .bind(space)
         .bind(id)
-        .fetch_one(tx)
+        .fetch_optional(tx)
         .await?;
+        let (archived, dropped, complete) = found.unwrap_or_default();
         Ok(match self {
+            _ if archived => Some(Refusal::ProjectArchived),
+            Self::Around(_) => None,
             _ if dropped => Some(Refusal::Dropped),
             Self::Accepted(_) => None,
             _ => complete.map(Refusal::InitiativeComplete),

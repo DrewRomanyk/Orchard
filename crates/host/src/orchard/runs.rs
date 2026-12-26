@@ -115,6 +115,7 @@ pub enum Why {
     LeadChanged,
     Dropped,
     Paused,
+    Archived,
     /// To the plugin or to its account.
     YesTakenBack,
     TooLate,
@@ -134,6 +135,7 @@ impl Why {
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
+            Self::Archived => "Stopped because you archived its project.",
             // The plugin may not answer, so this must not say that the agent has stopped.
             Self::YesTakenBack => {
                 "Orchard ends this run, because you took back your yes to its account."
@@ -471,6 +473,11 @@ impl Live {
 
     pub fn has(&self, worker: &Worker) -> bool {
         lock(&self.0).contains_key(&key(worker))
+    }
+
+    /// The phases with a run that is not over, also one whose folders are still put in order.
+    pub fn phases(&self) -> Vec<String> {
+        self.all().into_iter().map(|worker| worker.phase).collect()
     }
 
     fn all(&self) -> Vec<Worker> {

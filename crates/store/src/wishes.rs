@@ -753,7 +753,7 @@ impl Store {
     pub async fn decline_wish(&self, tap: Tap<'_>, task: &str, id: &str) -> Result<Tapped<()>> {
         let what = json(&("decline wish", task, id));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = crate::tasks::project_of(&mut tx, tap.space, task).await? else {
@@ -792,7 +792,7 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let what = json(&("put wish away", task, id));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = crate::tasks::project_of(&mut tx, tap.space, task).await? else {
@@ -828,7 +828,7 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let what = json(&("let rule count", task, id, number));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = crate::tasks::project_of(&mut tx, tap.space, task).await? else {
@@ -866,7 +866,10 @@ impl Store {
             new.map(|(right, says, ..)| (name(right.who), right.draft, right.words, says)),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let lead: Option<Option<String>> =

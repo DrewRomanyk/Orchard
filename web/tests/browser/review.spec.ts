@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, more, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, pick, test, type Orchard } from "./orchard.ts";
 
 const LINK = "https://github.com/tide/timer/pull/12";
 const address = (link = LINK) => `projects/prj-orchard/review?link=${encodeURIComponent(link)}`;
@@ -18,7 +18,7 @@ test("pasting a project link looks it up automatically, selects an eligible revi
   place(orchard);
   outside(orchard);
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("link", { name: "Review a pull request" }).click();
+  await pick(page, "Review a pull request");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review a pull request");
   await expect(page.getByRole("button", { name: "Look at it" })).toHaveCount(0);
   await expect(start(page)).toHaveCount(0);

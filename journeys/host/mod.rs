@@ -212,6 +212,11 @@ impl OwnerDesk for Desk {
         Ok(vec![samples::thread_message(None)])
     }
 
+    async fn folders(&self, at: Option<String>) -> Reply<Folders> {
+        self.note(format!("folders {at:?}"));
+        Ok(samples::folders(None))
+    }
+
     async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
         self.note(format!("news {part:?}"));
         Ok(vec![samples::news()])
@@ -232,6 +237,7 @@ impl OwnerDesk for Desk {
         show drafts() -> Vec<Draft> = vec![samples::draft()];
         show kinds() -> Kinds = samples::kinds();
         show artifacts() -> Vec<ArtifactSummary> = vec![samples::artifact_summary(ArtifactState::Known)];
+        show archived_projects() -> Vec<ArchivedProject> = vec![samples::archived_project()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
@@ -262,6 +268,7 @@ impl OwnerDesk for Desk {
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
+        read archiving(project: &str) -> Archiving = samples::archiving();
         read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
         read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
 
@@ -311,6 +318,9 @@ impl OwnerDesk for Desk {
         tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
+        tap archive_project(ArchiveProject) -> Vec<ArchivedProject> = vec![samples::archived_project()];
+        tap bring_project_back(BringProjectBack) -> Project = samples::project(None);
+        tap delete_project(DeleteProject) -> Vec<ArchivedProject> = vec![samples::archived_project()];
         tap choose_task(InPause) -> Task = samples::full_task();
         tap hold_task(InPause) -> Task = samples::full_task();
         tap renew_checks(RenewChecks) -> Task = samples::full_task();

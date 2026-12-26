@@ -83,6 +83,7 @@ impl Host {
             git: "/repo/.git",
             base: "main",
             checks: &[],
+            how_to_try: None,
         };
         let project = done(self.create_project(tap(2), project).await?);
         let only = NewPhase {

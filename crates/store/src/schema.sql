@@ -504,6 +504,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     runs TEXT,
     -- What its program was told besides the input.
     settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings)),
+    -- The project of its task was deleted, and another one still has the artifact.
+    task_gone INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -2224,6 +2226,37 @@ CREATE TABLE IF NOT EXISTS pauses (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS paused_once ON pauses (space, project) WHERE ended_at IS NULL;
+
+-- The owner archived the project, with the tap that began this pause. It is archived as long
+-- as the pause lasts and they did not bring it back, so whatever is out of sight is paused as well.
+CREATE TABLE IF NOT EXISTS archives (
+    pause INTEGER PRIMARY KEY,
+    back_at INTEGER,
+    back_by TEXT,
+    FOREIGN KEY (pause) REFERENCES pauses (number),
+    CHECK ((back_at IS NULL) = (back_by IS NULL))
+) STRICT;
+
+CREATE VIEW IF NOT EXISTS archived_projects AS
+SELECT p.space, p.project, p.number AS pause, p.at, p.by FROM archives r
+JOIN pauses p ON p.number = r.pause WHERE r.back_at IS NULL AND p.ended_at IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS archives_insert AFTER INSERT ON archives BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
+END;
+
+CREATE TRIGGER IF NOT EXISTS archives_update AFTER UPDATE ON archives BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
+END;
+
+-- A project that the owner deleted, until the Host has removed its folders too. `runs` names each of its
+-- runs, because their folders are called after them and nothing else knows them any more.
+CREATE TABLE IF NOT EXISTS deletions (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    runs TEXT NOT NULL CHECK (json_valid(runs)),
+    PRIMARY KEY (space, project)
+) STRICT;
 
 -- What the owner said about one task during a pause: it goes on, or it is held again. The newest word
 -- of that pause counts.

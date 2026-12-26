@@ -358,6 +358,54 @@ export type Approval = {
   startsItself?: ByItself,
 };
 
+/**
+ * Archives the project, with all of `Archiving` as it was on screen. Its workers
+ * stop, and it is paused when it comes back.
+ */
+export type ArchiveProject = {
+  requestId: string,
+  newest: number,
+  stops: Array<SeenWorker>,
+  openTasks: number,
+  pullRequests: Array<SeenPullRequest>,
+  waitedForBy: Array<string>,
+};
+
+/** It is in no list any more, and nothing of it was deleted. */
+export type ArchivedProject = {
+  id: string,
+  name: string,
+  repo: string,
+  base: string,
+  openTasks: number,
+  /** All of its tasks. Deleting the project takes them along. */
+  tasks: number,
+  /** Its tasks with work that is in no branch of the owner's repository. Deleting loses that. */
+  onlyHere: number,
+  /** The pause that began with it. It goes on when the project is back. */
+  pause: number,
+  at: string,
+  by: string,
+};
+
+/** What archiving the project would be about now. All of it goes back with the tap. */
+export type Archiving = {
+  /** The newest pause, also one that ended, or 0. */
+  newest: number,
+  /** Every worker in the project, the Lead last. The tap stops them. */
+  running: Array<RunsNow>,
+  openTasks: number,
+  /** The pull requests that stay open where they are. */
+  pullRequests: Array<OpenRequest>,
+  /** The tasks of other projects that wait for one in this project. */
+  waitedForBy: Array<TaskTitle>,
+  /**
+   * The tasks with a pull request that did not get to its end. The project cannot be archived
+   * before the owner finishes or leaves each of them.
+   */
+  halfSent: Array<TaskTitle>,
+};
+
 export type Artifact = {
   /** The newest 200, the newest one first. */
   entries: Array<ArtifactEntry>,
@@ -734,6 +782,12 @@ export type BringKind = {
   folder: string,
 };
 
+export type BringProjectBack = {
+  requestId: string,
+  /** `ArchivedProject.pause` on screen. */
+  pause: number,
+};
+
 export type Budget = "not_set" | "no_limit" | "left" | "spent";
 
 /** The two amounts an owner can choose in the MVP. */
@@ -1074,6 +1128,17 @@ export type DeclineWish = {
   wish: string,
 };
 
+/** Everything that Orchard has of an archived project goes for good. The owner's repository stays. */
+export type DeleteProject = {
+  requestId: string,
+  /** `ArchivedProject.pause` on screen. */
+  pause: number,
+  /** The name of the project, as the owner typed it. */
+  name: string,
+  /** `ArchivedProject.onlyHere` on screen. */
+  onlyHere: number,
+};
+
 /** Orchard adds the branch itself, after the owner accepted. The worker has no part in it. */
 export type Delivery = {
   state: DeliveryState,
@@ -1268,6 +1333,18 @@ export type FolderRead = {
   /** Absolute real path. */
   folder: string,
   at: ReadAt,
+};
+
+/** What the owner can choose a repository from. */
+export type Folders = {
+  /** The real path of the folder that holds them. */
+  at: string,
+  /** Repositories first, and at most 200. */
+  folders: Array<OneFolder>,
+  /** How many more there are. */
+  more: number,
+  /** The folder around it. */
+  up?: string,
 };
 
 /** What the kinds say about a text that the owner pasted. */
@@ -2231,6 +2308,7 @@ export type NewProject = {
   git: string,
   base: string,
   checks: Array<CheckCommand>,
+  howToTry?: HowToTry,
 };
 
 export type NewRevision = {
@@ -2321,6 +2399,12 @@ export type OlderChecks = {
   checks: Array<CheckCommand>,
 };
 
+export type OneFolder = {
+  name: string,
+  path: string,
+  isRepository: boolean,
+};
+
 /**
  * Why no question and no result ever reaches a Lead by itself, until the owner changes that.
  * - `plan`: the terms of its Claude plan. Only another account helps.
@@ -2335,6 +2419,13 @@ export type OnlyByTap = "plan" | "plugin" | "spent" | "no_budget" | "account_ask
 export type OpenInitiative = {
   requestId: string,
   version: number,
+};
+
+export type OpenRequest = {
+  taskId: string,
+  title: string,
+  number: number,
+  url: string,
 };
 
 /** The owner has the draft before them, so its 30 days begin again. */
@@ -3014,6 +3105,8 @@ export type Reader = {
 export type Refusal = {
   error: Problem,
   message: string,
+  /** It is in the way that the owner archived this project. It can be brought back. */
+  archivedProject?: string,
 };
 
 /** A folder that the owner gave, of which nothing counts. */
@@ -3069,6 +3162,13 @@ export type Repository = {
   git: string,
   /** If not, the owner has to confirm `git` before the folder is connected. */
   inside: boolean,
+  /**
+   * The checks that fit to what stands at the top of the folder. Orchard only read that, so
+   * they count from when the owner takes them.
+   */
+  checks: Array<CheckCommand>,
+  /** How a result can be tried there, found the same way. */
+  howToTry?: HowToTry,
   /** The branch the folder stands on. Absent if it stands on none, or if that cannot be told. */
   branch?: string,
   /** The newest commit of that branch. Absent if it has none yet, or if that cannot be told. */
@@ -3391,6 +3491,11 @@ export type SeenCheck = {
 export type SeenInitiative = {
   id: string,
   version: number,
+};
+
+export type SeenPullRequest = {
+  taskId: string,
+  number: number,
 };
 
 /** A question exactly as it was on screen. */
@@ -4104,12 +4209,16 @@ export type Task = {
   stage: TaskStage,
   /** What still holds it back or will, one line for each point that is not reached. */
   waits: Array<WaitLine>,
+  /** The tasks that it waited for and waits for no more. */
+  followed: Array<string>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
   onlyReads: boolean,
   priority: Ranked,
   initiativeId?: string,
+  /** The account of the agent that worked on it last. Absent if none ever did. */
+  agent?: string,
 };
 
 /** The same, for the page of the task. */
@@ -4170,12 +4279,21 @@ export type TaskSummary = {
   stage: TaskStage,
   /** What still holds it back or will, one line for each point that is not reached. */
   waits: Array<WaitLine>,
+  /** The tasks that it waited for and waits for no more. */
+  followed: Array<string>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
   onlyReads: boolean,
   priority: Ranked,
   initiativeId?: string,
+  /** The account of the agent that worked on it last. Absent if none ever did. */
+  agent?: string,
+};
+
+export type TaskTitle = {
+  taskId: string,
+  title: string,
 };
 
 /**
@@ -4694,6 +4812,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
+  ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
+  Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
@@ -4746,6 +4866,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FinishPullRequest: { shown: "SendingShown", byItself: "ActsThen" },
   FolderKind: ["bundle", "pack", "runner", "kind"],
   FolderRead: { at: "ReadAt" },
+  Folders: { folders: "OneFolder" },
   Found: { found: "FoundArtifact" },
   FromYou: ["everywhere", "place"],
   GoOn: { starts: "SeenStart" },
@@ -4788,7 +4909,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Message: { kind: "MessageKind" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
-  NewProject: { checks: "CheckCommand" },
+  NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
   NewWait: { step: "StepKind", until: "Point" },
   NewsState: ["held", "waiting", "given", "settled", "dismissed"],
   NotPassed: { state: "CheckState" },
@@ -4827,6 +4948,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
   Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative" },
+  Repository: { checks: "CheckCommand", howToTry: "HowToTry" },
   ResultDecision: { checks: "SeenCheck", decision: "Verdict", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },

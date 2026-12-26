@@ -105,6 +105,11 @@ struct Folder {
     folder: String,
 }
 
+#[derive(Deserialize)]
+struct Around {
+    at: Option<String>,
+}
+
 async fn a_panel<D: OwnerDesk>(State(app): Host<D>, Path(address): Given) -> Reply<Response> {
     Ok(panel::closed(&app.desk.panel(&address).await?))
 }
@@ -185,6 +190,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/previews", previews),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
+        show!("/api/projects/{id}/archive", archiving, id),
+        show!("/api/archived-projects", archived_projects),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
         show!("/api/tasks/{id}/review-text", review_text, id),
@@ -245,6 +252,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
                 app.desk.repository(&folder).await.map(Json)
+            },
+        ),
+        read(
+            "/api/folders",
+            async |State(app): Host<D>, Query(Around { at }): Query<Around>| {
+                app.desk.folders(at).await.map(Json)
             },
         ),
         read(
@@ -346,6 +359,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/may-create", set_may_create),
         tap!("/api/projects/{id}/pause", pause),
         tap!("/api/projects/{id}/go-on", go_on),
+        tap!("/api/projects/{id}/archive", archive_project),
+        tap!("/api/projects/{id}/bring-back", bring_project_back),
+        tap!("/api/projects/{id}/delete", delete_project),
         tap!("/api/tasks/{id}/go-on", choose_task),
         tap!("/api/tasks/{id}/hold", hold_task),
         tap!("/api/projects/{id}/trials", try_check),

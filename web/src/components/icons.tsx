@@ -44,3 +44,5 @@ export const ArrowDown = (props: Props) => <Icon {...props}><path d="M8 3v9.5M4 
 export const Square = (props: Props) => <Icon {...props}><rect x="4" y="4" width="8" height="8" rx="1" /></Icon>;
 export const Terminal = (props: Props) => <Icon {...props}><rect x="1.8" y="3" width="12.4" height="10" rx="1.5" /><path d="m4.5 6 2 2-2 2M8.2 10.2h3" /></Icon>;
 export const Again = (props: Props) => <Icon {...props}><path d="M12.8 8a4.8 4.8 0 1 1-1.5-3.5M12.9 2.6v2.7h-2.7" /></Icon>;
+export const Pause = (props: Props) => <Icon {...props}><path d="M6 4v8M10 4v8" /></Icon>;
+export const Archive = (props: Props) => <Icon {...props}><path d="M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9.2h3" /></Icon>;

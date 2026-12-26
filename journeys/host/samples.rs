@@ -405,10 +405,12 @@ pub fn summary() -> TaskSummary {
             until: Point::Merged,
             says: s("Build waits until “Alarms” is merged."),
         }],
+        followed: vec![s("t-4")],
         waited_for_by: vec![s("t-3")],
         only_reads: false,
         priority: ranked(PriorityFrom::Initiative),
         initiative_id: None,
+        agent: None,
     }
 }
 
@@ -424,6 +426,7 @@ pub fn summaries() -> Vec<TaskSummary> {
     all(TaskStage::ALL, |stage| TaskSummary {
         stage,
         initiative_id: Some(s("i-1")),
+        agent: Some(s("codex")),
         ..summary()
     })
 }
@@ -624,11 +627,7 @@ pub fn project(lead: Option<Lead>) -> Project {
         repo: s("/code/orchard"),
         git: s("/code/orchard/.git"),
         base: s("main"),
-        checks: vec![CheckCommand {
-            name: s("test"),
-            command: vec![s("cargo"), s("test")],
-            loopback: None,
-        }],
+        checks: vec![check_command()],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         paused: lead.as_ref().map(|_| paused()),
@@ -707,6 +706,41 @@ pub fn pausing() -> Pausing {
     }
 }
 
+pub fn archiving() -> Archiving {
+    let other = |id: &str, title: &str| TaskTitle {
+        task_id: s(id),
+        title: s(title),
+    };
+    Archiving {
+        newest: 2,
+        running: pausing().running,
+        open_tasks: 3,
+        pull_requests: vec![OpenRequest {
+            task_id: s("t-1"),
+            title: s("Quiet hours"),
+            number: 12,
+            url: s("https://github.com/tide/timer/pull/12"),
+        }],
+        waited_for_by: vec![other("t-7", "Alarms on the watch")],
+        half_sent: vec![other("t-2", "Bells")],
+    }
+}
+
+pub fn archived_project() -> ArchivedProject {
+    ArchivedProject {
+        id: s("tide"),
+        name: s("Tide"),
+        repo: s("/code/tide"),
+        base: s("main"),
+        open_tasks: 3,
+        tasks: 5,
+        only_here: 2,
+        pause: 4,
+        at: s(AT),
+        by: s("Drew"),
+    }
+}
+
 pub fn accept_by(who: AcceptWho) -> AcceptBy {
     AcceptBy {
         phase: s("Review"),
@@ -756,6 +790,14 @@ pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
     WhoAccepts {
         settings: all(SinceSet::ALL, accept_setting),
         only_by_tap: Some(why),
+    }
+}
+
+fn check_command() -> CheckCommand {
+    CheckCommand {
+        name: s("test"),
+        command: vec![s("cargo"), s("test")],
+        loopback: None,
     }
 }
 
@@ -927,6 +969,21 @@ pub fn repository(branch: Option<&str>) -> Repository {
         inside: true,
         branch: branch.map(s),
         commit: branch.map(|_| read_at().commit),
+        checks: vec![check_command()],
+        how_to_try: branch.map(|_| how_to_try()),
+    }
+}
+
+pub fn folders(up: Option<&str>) -> Folders {
+    Folders {
+        at: s("/code"),
+        up: up.map(s),
+        folders: vec![OneFolder {
+            name: s("orchard"),
+            path: s("/code/orchard"),
+            is_repository: true,
+        }],
+        more: 0,
     }
 }
 
@@ -1479,7 +1536,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "NewProject",
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
-            "checks": [{"name": "test", "command": ["true"]}]}),
+            "checks": [{"name": "test", "command": ["true"]}],
+            "howToTry": {"command": ["serve"], "opens": "/"}}),
         ),
         (
             "ChangeProject",
@@ -1653,6 +1711,17 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "PauseProject",
             json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
+        ),
+        (
+            "ArchiveProject",
+            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}], "openTasks": 2,
+            "pullRequests": [{"taskId": "t", "number": 12}], "waitedForBy": ["t-7"]}),
+        ),
+        ("SeenPullRequest", json!({"taskId": "t", "number": 12})),
+        ("BringProjectBack", json!({"requestId": "1", "pause": 1})),
+        (
+            "DeleteProject",
+            json!({"requestId": "1", "pause": 1, "name": "Tide", "onlyHere": 2}),
         ),
         (
             "GoOn",

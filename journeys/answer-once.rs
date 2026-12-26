@@ -322,6 +322,7 @@ impl Team {
             git: "/repo/.git",
             base: "main",
             checks,
+            how_to_try: None,
         };
         Ok(done(self.one.create_project(tap(), project).await?))
     }

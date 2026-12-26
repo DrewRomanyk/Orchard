@@ -21,8 +21,9 @@ export function Works({ phase, view }: { phase: Phase; view: TaskView }) {
   const name = accountName(accounts, run.accountId);
   return (
     <section aria-labelledby={`work-${phase.id}`} className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      <h2 id={`work-${phase.id}`} tabIndex={-1} className="flex flex-wrap items-baseline gap-x-2 text-base font-semibold">
-        <Inert text={account && !account.plugin ? toolWord[account.kind] : name} /> <span className="text-sm font-normal text-muted-foreground">at work since <When at={run.startedAt} /></span>
+      {/* What it wrote begins with the same, for whoever sees it. */}
+      <h2 id={`work-${phase.id}`} tabIndex={-1} className="sr-only">
+        <Inert text={account && !account.plugin ? toolWord[account.kind] : name} /> at work since <When at={run.startedAt} />
       </h2>
       <Unseen phase={phase} task={task} />
       {run.lastSign && <Silence of={name} lastSign={run.lastSign} />}

@@ -130,6 +130,12 @@ export async function asBefore(page: Page, path: string): Promise<{ asked: Promi
   return { asked, hear: () => page.unroute(path) };
 }
 
+/** One of the things that one can do with a page, in its "…". */
+export async function pick(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
 /** The bar at the bottom, with what the owner decides now. */
 export const dock = (page: Page): Locator => page.locator("#dock");
 

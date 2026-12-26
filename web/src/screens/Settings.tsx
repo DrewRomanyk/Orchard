@@ -14,6 +14,7 @@ import { choose, useSettings } from "../ui/settings.ts";
 import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
 import { useHost, useRead, useStatus } from "../ui/use.ts";
 import { clock, stateWord, usualHours } from "../ui/words.ts";
+import { ArchivedProjects } from "./Archived.tsx";
 import { ConnectedToolsSection } from "./ConnectedTools.tsx";
 import { KindsSection } from "./Kinds.tsx";
 
@@ -186,9 +187,9 @@ function Projects() {
         )}
       </Wait>
       <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-        <a href={href(["projects"])} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">All projects</a>
         <a href={href(["projects", "new"])} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Add a project</a>
       </div>
+      <ArchivedProjects />
     </div>
   );
 }

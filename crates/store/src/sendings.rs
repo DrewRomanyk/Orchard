@@ -1158,8 +1158,10 @@ impl Store {
     /// The tasks with one that is half there, and of which something is not known.
     pub async fn unsure_sendings(&self, space: &str) -> Result<Vec<String>> {
         sqlx::query_scalar(
-            "SELECT task FROM sendings WHERE space=? AND state='half'
-            AND 'maybe' IN (branch_there, request_there) ORDER BY rowid",
+            "SELECT s.task FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
+            WHERE s.space=?1 AND s.state='half' AND 'maybe' IN (s.branch_there, s.request_there)
+            AND t.project NOT IN (SELECT project FROM archived_projects WHERE space=?1)
+            ORDER BY s.rowid",
         )
         .bind(space)
         .fetch_all(&self.0)

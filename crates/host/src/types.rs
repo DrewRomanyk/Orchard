@@ -315,6 +315,43 @@ sent! {
         starts: Vec<StartsThen>,
     }
 
+    /// What archiving the project would be about now. All of it goes back with the tap.
+    struct Archiving {
+        /// The newest pause, also one that ended, or 0.
+        newest: i64,
+        /// Every worker in the project, the Lead last. The tap stops them.
+        running: Vec<RunsNow>,
+        open_tasks: i64,
+        /// The pull requests that stay open where they are.
+        pull_requests: Vec<OpenRequest>,
+        /// The tasks of other projects that wait for one in this project.
+        waited_for_by: Vec<TaskTitle>,
+        /// The tasks with a pull request that did not get to its end. The project cannot be archived
+        /// before the owner finishes or leaves each of them.
+        half_sent: Vec<TaskTitle>,
+    }
+
+    struct OpenRequest { task_id: Id, title: String, number: i64, url: String, }
+
+    struct TaskTitle { task_id: Id, title: String, }
+
+    /// It is in no list any more, and nothing of it was deleted.
+    struct ArchivedProject {
+        id: Id,
+        name: String,
+        repo: String,
+        base: String,
+        open_tasks: i64,
+        /// All of its tasks. Deleting the project takes them along.
+        tasks: i64,
+        /// Its tasks with work that is in no branch of the owner's repository. Deleting loses that.
+        only_here: i64,
+        /// The pause that began with it. It goes on when the project is back.
+        pause: i64,
+        at: String,
+        by: String,
+    }
+
     struct RunsNow {
         phase_id: Id,
         generation: i64,
@@ -519,11 +556,35 @@ sent! {
         git: String,
         /// If not, the owner has to confirm `git` before the folder is connected.
         inside: bool,
+        /// The checks that fit to what stands at the top of the folder. Orchard only read that, so
+        /// they count from when the owner takes them.
+        checks: Vec<CheckCommand>,
         ;
+        /// How a result can be tried there, found the same way.
+        how_to_try: HowToTry,
         /// The branch the folder stands on. Absent if it stands on none, or if that cannot be told.
         branch: String,
         /// The newest commit of that branch. Absent if it has none yet, or if that cannot be told.
         commit: String,
+    }
+
+    /// What the owner can choose a repository from.
+    struct Folders {
+        /// The real path of the folder that holds them.
+        at: String,
+        /// Repositories first, and at most 200.
+        folders: Vec<OneFolder>,
+        /// How many more there are.
+        more: i64,
+        ;
+        /// The folder around it.
+        up: String,
+    }
+
+    struct OneFolder {
+        name: String,
+        path: String,
+        is_repository: bool,
     }
 
     /// Questions go to the project's Lead first. It cannot decide a design or give permission.
@@ -575,6 +636,8 @@ sent! {
         stage: TaskStage,
         /// What still holds it back or will, one line for each point that is not reached.
         waits: Vec<WaitLine>,
+        /// The tasks that it waited for and waits for no more.
+        followed: Vec<Id>,
         /// The tasks that wait for this one and are not finished.
         waited_for_by: Vec<Id>,
         /// It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end.
@@ -582,6 +645,8 @@ sent! {
         priority: Ranked,
         ;
         initiative_id: Id,
+        /// The account of the agent that worked on it last. Absent if none ever did.
+        agent: Id,
     }
 
     /// The whole sentence is Orchard's. `on` is the other task, for a link.
@@ -2240,7 +2305,13 @@ sent! {
 
     /// Any refusal. Nothing changed, unless `message` says that something did. Show it, then load the
     /// state again.
-    struct Refusal { error: Problem, message: String, }
+    struct Refusal {
+        error: Problem,
+        message: String,
+        ;
+        /// It is in the way that the owner archived this project. It can be brought back.
+        archived_project: Id,
+    }
 
     #[derive(Default)]
     struct Changed {
@@ -2479,6 +2550,7 @@ received! {
         git: String,
         base: String,
         checks: Vec<CheckCommand>,
+        how_to_try: Option<HowToTry>,
     }
 
     struct ChangeProject {
@@ -2793,6 +2865,36 @@ received! {
         newest: i64,
         /// The workers on screen, to stop all of them now. Absent lets them finish.
         stops: Option<Vec<SeenWorker>>,
+    }
+
+    /// Archives the project, with all of `Archiving` as it was on screen. Its workers
+    /// stop, and it is paused when it comes back.
+    struct ArchiveProject {
+        request_id: RequestId,
+        newest: i64,
+        stops: Vec<SeenWorker>,
+        open_tasks: i64,
+        pull_requests: Vec<SeenPullRequest>,
+        waited_for_by: Vec<Id>,
+    }
+
+    struct SeenPullRequest { task_id: Id, number: i64, }
+
+    struct BringProjectBack {
+        request_id: RequestId,
+        /// `ArchivedProject.pause` on screen.
+        pause: i64,
+    }
+
+    /// Everything that Orchard has of an archived project goes for good. The owner's repository stays.
+    struct DeleteProject {
+        request_id: RequestId,
+        /// `ArchivedProject.pause` on screen.
+        pause: i64,
+        /// The name of the project, as the owner typed it.
+        name: String,
+        /// `ArchivedProject.onlyHere` on screen.
+        only_here: i64,
     }
 
     /// The project goes on, and with it what starts by itself.

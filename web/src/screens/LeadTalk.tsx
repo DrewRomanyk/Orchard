@@ -62,7 +62,7 @@ function WithLead({ project, opened = false }: { project: Project; opened?: bool
           <>
             <ListsWait project={id} />
             {lead ? <Reply project={project} lead={lead} talk={talk} opened={opened} />
-              : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id])}>Choose one on the project’s page</a>, and then you can write to it.</p>}
+              : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id, "settings"])}>Choose one in the project’s settings</a>, and then you can write to it.</p>}
           </>
         } />
       )}
@@ -92,7 +92,7 @@ export function LeadTool({ project: { id, paused }, lead }: { project: Project; 
     <>
       <Tool account={account} asks={lead.asks} who="Lead">
         {account && <Starts account={account} />}
-        <p><a className="text-primary" href={href(["projects", id])}>Change the Lead</a></p>
+        <p><a className="text-primary" href={href(["projects", id, "settings"])}>Change the Lead</a></p>
       </Tool>
       {paused && <Note of="pause">The project is paused.</Note>}
     </>

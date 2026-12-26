@@ -566,6 +566,7 @@ impl Store {
             "SELECT project, message, max(number) AS newest, at FROM proposals WHERE space=?1
             GROUP BY project, message
             HAVING newest NOT IN (SELECT number FROM proposal_decisions WHERE space=?1)
+            AND project NOT IN (SELECT project FROM archived_projects WHERE space=?1)
             ORDER BY newest",
         )
         .bind(space)
@@ -592,6 +593,9 @@ async fn open(
     let Some(shown) = read(tx, space, number).await? else {
         return Ok(Err(Refusal::Missing));
     };
+    if let Some(why) = Touches::Project(&shown.project).refused(tx, space).await? {
+        return Ok(Err(why));
+    }
     let newest: i64 = sqlx::query_scalar(
         "SELECT max(number) FROM proposals WHERE space=? AND project=? AND message IS ?",
     )

@@ -261,6 +261,7 @@ test("a project without a repository on GitHub leads to its settings", async ({ 
   await orchard.open("tasks/t-index?show=pull-request");
   await expect(card(page).getByRole("button", { name: "Open pull request" })).toHaveCount(0);
   await page.getByRole("link", { name: "project settings" }).click();
+  await page.getByRole("button", { name: "Change where it is on GitHub" }).click();
   await expect(page.getByLabel("Repository on GitHub")).toBeVisible();
 });
 
@@ -330,7 +331,7 @@ test("a later result goes onto the open pull request, and opens another one afte
   await expect(part).toContainText("Opening on tide/timer…");
   mock.sent(task);
   await expect(card(page).getByRole("heading", { name: /#7$/ })).toBeVisible();
-  await part.getByText("Details").click();
+  await part.getByText("What was sent").click();
   await expect(part).toContainText("Last commitRecalculate on wake");
 
   // After the later commit, another pull request needs a whole text.

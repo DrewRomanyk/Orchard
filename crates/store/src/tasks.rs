@@ -104,7 +104,10 @@ impl Store {
             Some(Began::Thread(thread)) => json(&(sent, thread)),
         };
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(new.project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let project: bool =

@@ -423,7 +423,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
         </Decide>
       )}
       {sent.state === "half" && may && <Finish task={task} sent={sent} own={own} anew={() => { look(anew(sent)); focusOn(HEAD); }} />}
-      <More title="Details">{() => (
+      <More title="What was sent">{() => (
         <Facts rows={[
           [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
           ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],

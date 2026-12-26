@@ -267,7 +267,7 @@ test("declining creates nothing and leads to the Lead, and a lost answer changes
   const { mock } = orchard;
   mock.proposes();
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("link", { name: "Read its list of new tasks and decide" }).click();
+  await page.getByRole("main").getByRole("link", { name: "New tasks from the Lead" }).click();
   const before = mock.world.tasks.length;
   mock.loseAnswers = true;
   await decide(page).getByRole("button", { name: "Decline the list" }).click();

@@ -233,8 +233,8 @@ test("a project that the owner adds from here is chosen when they come back", as
   await orchard.open("threads/h2/task");
   await page.getByRole("link", { name: "Add a project" }).click();
   await expect(page.getByText("Then you go on with your thread.")).toBeVisible();
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.locator("h1")).toHaveText("Turn into a task");

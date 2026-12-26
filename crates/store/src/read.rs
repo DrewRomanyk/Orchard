@@ -16,7 +16,7 @@ use orchard_core::{
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
-    Named, PluginRun, Steered, Store,
+    Named, PluginRun, Steered, Store, archives,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
     home::{self, Priorities, Step},
@@ -299,6 +299,8 @@ pub struct TaskLine {
     pub stage: Stage,
     /// The other task and a sentence for each point that is not reached.
     pub waits: Vec<(String, Point, String)>,
+    /// The tasks that it waited for and waits for no more, each once.
+    pub followed: Vec<String>,
     pub waited_for_by: Vec<String>,
     /// Behind which its change ships.
     pub flag: Option<String>,
@@ -306,6 +308,10 @@ pub struct TaskLine {
     pub ranked: Ranked,
     /// It reviews a commit of somebody else, so accepted is its end.
     pub only_reads: bool,
+    /// The account of the newest run of the last phase that anybody worked on.
+    pub agent: Option<String>,
+    /// The owner archived its project. Nobody can change it now.
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -712,6 +718,17 @@ pub(crate) async fn how_to_try(
     }))
 }
 
+/// How many tasks of project `j` have a phase that is not done, without those that were dropped.
+macro_rules! open_tasks {
+    () => {
+        "(SELECT count(DISTINCT f.task) FROM phase_facts f WHERE f.space=j.space
+                AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0 AND f.left_out=0
+                AND NOT EXISTS (SELECT 1
+                    FROM drops d WHERE d.space=f.space AND d.task=f.task AND d.taken_up IS NULL))"
+    };
+}
+pub(crate) use open_tasks;
+
 impl Store {
     /// What the owner chose last for the phases of a task: the newest run with a choice of its own,
     /// for each account, among all phases of the project with the same name.
@@ -778,16 +795,15 @@ impl Store {
             .collect())
     }
 
+    /// Without the ones that the owner archived, see [`Store::archived_projects`].
     pub async fn projects(&self, space: &str) -> Result<Vec<ProjectView>> {
         let mut tx = self.0.begin().await?;
-        let rows = sqlx::query(
-            "SELECT j.*, (SELECT count(DISTINCT f.task) FROM phase_facts f WHERE f.space=j.space
-                AND f.project=j.id AND f.task IS NOT NULL AND f.accepted=0 AND f.left_out=0
-                AND NOT EXISTS (SELECT 1
-                    FROM drops d WHERE d.space=f.space AND d.task=f.task AND d.taken_up IS NULL))
-                AS open_tasks
-            FROM projects j WHERE j.space=? ORDER BY j.rowid",
-        )
+        let rows = sqlx::query(concat!(
+            "SELECT j.*, ",
+            open_tasks!(),
+            " AS open_tasks FROM projects j WHERE j.space=?1
+            AND j.id NOT IN (SELECT project FROM archived_projects WHERE space=?1) ORDER BY j.rowid"
+        ))
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
@@ -835,12 +851,15 @@ impl Store {
         Ok(tasks)
     }
 
-    /// What can wait for the owner, all of it from one moment.
+    /// What can wait for the owner, all of it from one moment. Nothing in an archived project does.
     pub async fn inbox(&self, space: &str) -> Result<InboxView> {
         let mut tx = self.0.begin().await?;
-        let tasks = summaries(&mut tx, space, None).await?;
+        let mut tasks = summaries(&mut tx, space, None).await?;
+        let archived = archives::ids(&mut tx, space).await?;
+        tasks.retain(|task| !archived.contains(&task.project));
         let asking = asking(&mut tx, space, &tasks).await?;
-        let paused = pauses::paused(&mut tx, space).await?;
+        let mut paused = pauses::paused(&mut tx, space).await?;
+        paused.retain(|project| !archived.contains(project));
         let priorities = Priorities::read(&mut tx, space).await?;
         let projects: Vec<String> = sqlx::query_scalar("SELECT id FROM projects WHERE space=?")
             .bind(space)
@@ -1237,7 +1256,9 @@ pub(crate) async fn lines(
 ) -> Result<Vec<TaskLine>> {
     let rows = sqlx::query(&format!(
         "SELECT p.id, p.name, p.project, (SELECT r.id FROM results r WHERE r.space=p.space
-                AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0) AS result, {FACTS}
+                AND r.phase=p.id AND r.decision='accepted' AND r.superseded=0) AS result, (SELECT n.account FROM runs n
+                WHERE n.space=p.space AND n.phase=p.id ORDER BY n.generation DESC LIMIT 1) AS agent,
+                {FACTS}
             FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
             WHERE f.space=? AND f.task IS NOT NULL ORDER BY f.position"
     ))
@@ -1260,6 +1281,7 @@ pub(crate) async fn lines(
     let mut members = members(tx, space).await?;
     let priorities = Priorities::read(tx, space).await?;
     let mut phases: BTreeMap<String, Vec<PhaseLine>> = BTreeMap::new();
+    let mut agents: BTreeMap<String, String> = BTreeMap::new();
     for row in &rows {
         let its: &str = row.try_get("project")?;
         if project.is_some_and(|project| project != its) {
@@ -1270,6 +1292,9 @@ pub(crate) async fn lines(
             name: row.try_get("name")?,
             status: status(PhaseFacts::rules(row, Some(&look))?),
         };
+        if let Some(agent) = row.try_get("agent")? {
+            agents.insert(row.try_get("task")?, agent);
+        }
         phases.entry(row.try_get("task")?).or_default().push(line);
     }
     let rows = sqlx::query(
@@ -1296,9 +1321,12 @@ pub(crate) async fn lines(
             phases: phases.remove(&id).unwrap_or_default(),
             stage: look.stage(known),
             waits: look.missing(known),
+            followed: look.followed(known),
             waited_for_by: look.waiters(&id).map(|other| other.id.clone()).collect(),
             flag: known.flag.clone(),
             only_reads: known.only_reads,
+            agent: agents.remove(&id),
+            archived: known.archived,
             initiative,
             id,
         })
@@ -1379,8 +1407,12 @@ impl TaskSummary {
             status: phase.status,
         });
         let waits = self.plan.waits.iter();
-        let waits =
-            waits.filter_map(|one| Some((one.wait.on.clone(), one.wait.until, one.says.clone()?)));
+        let waits: Vec<_> = waits
+            .filter_map(|one| Some((one.wait.on.clone(), one.wait.until, one.says.clone()?)))
+            .collect();
+        let over = (self.plan.waits.iter().map(|one| &one.wait.on))
+            .filter(|on| !waits.iter().any(|(other, ..)| other == *on));
+        let followed: BTreeSet<_> = over.cloned().collect();
         TaskLine {
             id: self.id.clone(),
             project: self.project.clone(),
@@ -1389,12 +1421,16 @@ impl TaskSummary {
             updated_at: self.updated_at.clone(),
             phases: phases.collect(),
             stage: self.plan.stage,
-            waits: waits.collect(),
+            waits,
+            followed: followed.into_iter().collect(),
             waited_for_by: self.plan.waited_for_by.clone(),
             flag: self.plan.flag.clone(),
             initiative: self.initiative.clone(),
             only_reads: self.plan.only_reads,
+            agent: (self.phases.iter().rev())
+                .find_map(|phase| Some(phase.run.as_ref()?.account.clone())),
             ranked: self.ranked,
+            archived: self.plan.archived,
         }
     }
 }

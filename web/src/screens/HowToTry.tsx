@@ -2,19 +2,33 @@ import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { HowToTry, Project, SetHowToTry } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
+import { Fold } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Fields, useEdit } from "../ui/form.tsx";
 import { Act, CommandWords, Facts, Field } from "../ui/parts.tsx";
 import { useNothingShown, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useHost, type Change } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, type Change } from "../ui/use.ts";
 import { joinCommand, splitCommand } from "../ui/words.ts";
 import { cannotWork, howOf, missing, trimmed, typedOf } from "./tryDraft.ts";
 
 const EXAMPLE = "sh -c 'npm ci && exec node_modules/.bin/vite --host 127.0.0.1 --port $PORT'";
 
 /** How the owner opens the page of a result. It is no check, so it is saved by itself and touches no task. */
-export function HowToTryPart({ project, className }: { project: Project; className: string }) {
-  const key = `how to try ${project.id}`;
+export function HowToTryPart({ project }: { project: Project }) {
+  const { howToTry } = project;
+  const [draft] = useDraft(keyOf(project));
+  return (
+    <Fold id="try" name="Trying a result" called="how a result is tried" written={draft !== undefined}
+      says={howToTry ? <code><Inert text={joinCommand(howToTry.command)} /></code> : "Not set up. With it you can open the page of a result before you accept it."}>
+      {() => <Form project={project} />}
+    </Fold>
+  );
+}
+
+const keyOf = ({ id }: Project) => `how to try ${id}`;
+
+function Form({ project }: { project: Project }) {
+  const key = keyOf(project);
   const path = paths.project(project.id) + "/how-to-try";
   const host = useHost();
   const { howToTry } = project;
@@ -31,14 +45,10 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
       done: (answer) => host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p))),
     });
   return (
-    <section aria-labelledby="try" className={className}>
-      <h2 id="try" tabIndex={-1} className="text-lg font-semibold">Trying a result</h2>
-      <p className="text-muted-foreground">
-        If this project has a page, you can open it as a result changes it, before you accept that result. For that, Orchard needs
-        the program that serves the page. Saving it here starts nothing, and it is no check.
-      </p>
+    <>
       <p>
-        Trying a result runs code that an agent wrote. It is closed off from your files and from the internet.
+        Trying a result runs code that an agent wrote. It is closed off from your files and from the internet. Saving the program that
+        serves the page starts nothing, and it is no check.
       </p>
       <ul className="grid list-disc gap-1 pl-5.5 text-muted-foreground">
         <li>The program has to listen on the port that Orchard gives it in <code>PORT</code>, at the address <code>127.0.0.1</code>.</li>
@@ -81,7 +91,7 @@ export function HowToTryPart({ project, className }: { project: Project; classNa
       {howToTry && !outdated && (!written || !command.length) && (
         <Remove was={howToTry} change={remove} onRemove={(was) => send(remove, { was }, "Removed. Nothing can be tried now.", key)} />
       )}
-    </section>
+    </>
   );
 }
 

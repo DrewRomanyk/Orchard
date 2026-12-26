@@ -688,7 +688,7 @@ mod tests {
             pieces.push(first);
             rest = then;
         }
-        assert!(pieces.len() > 1);
+        assert!((2..=3).contains(&pieces.len()), "as few as can be");
         assert_eq!(pieces.concat(), text);
         // The Host finds a token only in one piece.
         let token = "t".repeat(16 * 1024);

@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Priority, Ranked, SetPriority } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Dots } from "../components/icons.tsx";
 import { isField, onTop } from "../ui/focus.ts";
 import { Place } from "../ui/parts.tsx";
@@ -43,7 +43,9 @@ export function usePriorityKey(open: () => void): void {
 }
 
 /** For a menu. `change` belongs to whatever stays when the menu closes. */
-export function PriorityChoices({ of, id, priority: { level, from }, above, change }: Of & { change: Change }) {
+export const PriorityChoices = (props: Of & { change: Change }) => <DropdownMenuGroup><DropdownMenuLabel>Priority</DropdownMenuLabel><Levels {...props} /></DropdownMenuGroup>;
+
+function Levels({ of, id, priority: { level, from }, above, change }: Of & { change: Change }) {
   const own = from === "own" ? level : undefined;
   // Nothing stands above a project, so its normal one is the same as none.
   const levels = above ? LEVELS : LEVELS.filter((one) => one !== "normal" || own === "normal");
@@ -52,31 +54,37 @@ export function PriorityChoices({ of, id, priority: { level, from }, above, chan
     void change.send<unknown, SetPriority>(`${PATHS[of](id)}/priority`, { ...(own && { was: own }), ...(next && { priority: next }) }, { say: next ? `Priority: ${priorityWord[next]}` : above ? `Priority as its ${above}` : "Normal priority" });
   };
   return (
-    <DropdownMenuGroup>
-      <DropdownMenuLabel>Priority</DropdownMenuLabel>
-      <DropdownMenuRadioGroup value={own ?? null} disabled={change.busy} onValueChange={choose}>
-        <DropdownMenuRadioItem value={null}>{above ? <>As its {above}{!own && <span className="ml-auto flex items-center gap-1.5 pl-4 text-muted-foreground"><Bars level={level} />{priorityWord[level]}</span>}</> : <><Bars level="normal" />Normal</>}</DropdownMenuRadioItem>
-        {levels.map((one) => <DropdownMenuRadioItem key={one} value={one}><Bars level={one} />{priorityWord[one]}</DropdownMenuRadioItem>)}
-      </DropdownMenuRadioGroup>
-    </DropdownMenuGroup>
+    <DropdownMenuRadioGroup value={own ?? null} disabled={change.busy} onValueChange={choose}>
+      <DropdownMenuRadioItem value={null}>{above ? <>As its {above}{!own && <span className="ml-auto flex items-center gap-1.5 pl-4 text-muted-foreground"><Bars level={level} />{priorityWord[level]}</span>}</> : <><Bars level="normal" />Normal</>}</DropdownMenuRadioItem>
+      {levels.map((one) => <DropdownMenuRadioItem key={one} value={one}><Bars level={one} />{priorityWord[one]}</DropdownMenuRadioItem>)}
+    </DropdownMenuRadioGroup>
   );
 }
 
 /**
- * "…" beside the name of a project or an initiative. Only here, and in the menu of a task, stands where a priority comes
- * from. `above` is what it takes one from, unless it has its own.
+ * "…" beside the name of a project or an initiative, which P opens too. Only here, and in the menu of a task, stands
+ * where a priority comes from. `above` is what it takes one from, unless it has its own. The priorities are one step
+ * further: `children` come before them and `last` after them.
  */
-export function PriorityMenu(props: Of) {
+export function PriorityMenu({ children, last, ...of }: Of & { children: ReactNode; last?: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [further, go] = useState(false);
   const change = useChange();
-  usePriorityKey(() => setOpen(true));
+  usePriorityKey(() => { setOpen(true); go(true); });
   return (
-    <div className="grid justify-items-end gap-2 font-sans">
-      <DropdownMenu open={open} onOpenChange={setOpen}>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More" title="More (P sets the priority)" aria-keyshortcuts="P" />}><Dots /></DropdownMenuTrigger>
-        <DropdownMenuContent align="end"><PriorityChoices {...props} change={change} /></DropdownMenuContent>
+    <div className="relative font-sans">
+      <DropdownMenu open={open} onOpenChange={(next) => { setOpen(next); if (!next) go(false); }}>
+        <DropdownMenuTrigger id="more" render={<Button variant="ghost" size="icon" aria-label="More" title="More (P sets the priority)" aria-keyshortcuts="P" />}><Dots /></DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {children}
+          <DropdownMenuSub open={further} onOpenChange={go}>
+            <DropdownMenuSubTrigger><Bars level={of.priority.level} />Priority</DropdownMenuSubTrigger>
+            <DropdownMenuSubContent><Levels {...of} change={change} /></DropdownMenuSubContent>
+          </DropdownMenuSub>
+          {last && <><DropdownMenuSeparator />{last}</>}
+        </DropdownMenuContent>
       </DropdownMenu>
-      <Place id={change.place} />
+      <div className="absolute top-full right-0 z-7 mt-2 w-max max-w-[min(24rem,80vw)] empty:hidden"><Place id={change.place} /></div>
     </div>
   );
 }

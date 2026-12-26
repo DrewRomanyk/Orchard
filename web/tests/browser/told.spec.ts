@@ -125,10 +125,11 @@ test("a folder that was kept is named before a new worker starts", async ({ page
   await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("/Users/drew/Orchard/kept/p7-1");
 });
 
-test("what workers reported stands under the project, newest first, with where it came from", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard");
+test("what workers reported stands in its settings, newest first, with where it came from", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/settings");
   const area = page.getByRole("region", { name: "What workers reported" });
   const reports = area.locator("li.item");
+  await area.getByText("2 reports").click();
   await expect(reports).toHaveCount(2);
   await expect(reports.first()).toContainText("cargo was missing and nothing said so.");
   await expect(reports.last()).toContainText("The Lead");
@@ -141,8 +142,9 @@ test("what workers reported stands under the project, newest first, with where i
 test("many reports are shown a few at a time", async ({ page, orchard }) => {
   const [one] = orchard.mock.world.feedback.get("prj-orchard")!;
   orchard.mock.world.feedback.set("prj-orchard", Array.from({ length: 7 }, (_, i) => ({ ...one!, id: `f${i}` })));
-  await orchard.open("projects/prj-orchard");
+  await orchard.open("projects/prj-orchard/settings");
   const area = page.getByRole("region", { name: "What workers reported" });
+  await area.getByText("7 reports").click();
   await expect(area.locator("li.item")).toHaveCount(5);
   await area.getByRole("button", { name: "Show 2 older reports" }).click();
   await expect(area.locator("li.item")).toHaveCount(7);
@@ -280,7 +282,7 @@ test("every place that lets an agent start says if nobody can tell who is signed
   await audit(page);
 
   // Saving this lets questions start the Lead without another tap.
-  await page.goto(`${orchard.url}#/projects/prj-pack`);
+  await page.goto(`${orchard.url}#/projects/prj-pack/settings`);
   await main.getByRole("button", { name: "Change the Lead" }).click();
   const settings = main.locator(".panel").filter({ hasText: "Who sees questions first?" });
   await settings.getByRole("radio", { name: "Codex" }).check();

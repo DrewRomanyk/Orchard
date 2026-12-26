@@ -40,6 +40,7 @@ impl Orchard {
             }
         }
         self.stop_overdue_leads().await;
+        self.remove_deleted().await;
         for worker in self.places.left_over(SPACE) {
             if self.live.has(&worker) || going.contains(&worker) {
                 continue;

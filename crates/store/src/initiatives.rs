@@ -95,7 +95,10 @@ impl Store {
     ) -> Result<Tapped<String>> {
         let what = json(&("initiative", project, aim.fields()));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let exists: bool =
@@ -136,7 +139,7 @@ impl Store {
     ) -> Result<Tapped<i64>> {
         let what = json(&("aim", id, version, aim.fields()));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Initiative(id)).await? {
             return Ok(earlier.into());
         }
         let Some(found) = Found::read(&mut tx, tap.space, id).await? else {
@@ -239,7 +242,7 @@ impl Store {
             (&results, shown.open, shown.unchecked, &waited),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Initiative(id)).await? {
             return Ok(earlier.into());
         }
         let Some(found) = Found::read(&mut tx, space, id).await? else {
@@ -306,7 +309,7 @@ impl Store {
     ) -> Result<Tapped<i64>> {
         let what = json(&("open", id, version));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Initiative(id)).await? {
             return Ok(earlier.into());
         }
         let Some(found) = Found::read(&mut tx, tap.space, id).await? else {
@@ -323,6 +326,7 @@ impl Store {
     }
 
     /// Every initiative of the space, oldest first.
+    /// Without those of an archived project.
     pub async fn initiatives(&self, space: &str) -> Result<Vec<InitiativeView>> {
         self.views(space, None).await
     }
@@ -335,7 +339,8 @@ impl Store {
     async fn views(&self, space: &str, one: Option<&str>) -> Result<Vec<InitiativeView>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
-            "SELECT * FROM initiatives WHERE space=?1 AND (?2 IS NULL OR id=?2) ORDER BY rowid",
+            "SELECT * FROM initiatives WHERE space=?1 AND (id=?2 OR ?2 IS NULL AND project NOT IN
+                (SELECT project FROM archived_projects WHERE space=?1)) ORDER BY rowid",
         )
         .bind(space)
         .bind(one)
@@ -430,7 +435,8 @@ pub(crate) async fn asking(
     let priorities = Priorities::read(tx, space).await?;
     let mut open: Vec<(String, String, Option<i64>)> = sqlx::query_as(
         "SELECT id, project, opened_again FROM initiatives
-        WHERE space=? AND confirmed IS NULL ORDER BY rowid",
+        WHERE space=?1 AND confirmed IS NULL
+        AND project NOT IN (SELECT project FROM archived_projects WHERE space=?1) ORDER BY rowid",
     )
     .bind(space)
     .fetch_all(tx)

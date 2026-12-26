@@ -150,10 +150,10 @@ impl Store {
         new: Option<Priority>,
         was: Option<Priority>,
     ) -> Result<Tapped<()>> {
-        let (table, project, id) = match of {
-            Ranks::Project(id) => ("projects", "id", id),
-            Ranks::Initiative(id) => ("initiatives", "project", id),
-            Ranks::Task(id) => ("tasks", "project", id),
+        let (table, project, id, touches) = match of {
+            Ranks::Project(id) => ("projects", "id", id, Touches::Project(id)),
+            Ranks::Initiative(id) => ("initiatives", "project", id, Touches::Initiative(id)),
+            Ranks::Task(id) => ("tasks", "project", id, Touches::Around(id)),
         };
         let what = json(&(
             "priority",
@@ -163,7 +163,7 @@ impl Store {
             was.map(Priority::name),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, touches).await? {
             return Ok(earlier.into());
         }
         let found: Option<(String, Option<String>)> = sqlx::query_as(&format!(

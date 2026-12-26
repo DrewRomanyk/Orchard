@@ -108,6 +108,14 @@ export class Mock {
   readonly elsewhere = new Map<string, string>();
   /** The branch each folder stands on, if that is not `main`. Nothing stands for none. */
   readonly standsOn = new Map<string, string | undefined>();
+  /** What fits to the files in a folder. */
+  readonly fits = new Map<string, Pick<T.Repository, "checks" | "howToTry">>();
+  /** The folders on this computer, each with those that are repositories. Any other path has none. */
+  readonly folders = new Map<string, { repositories: string[]; others: string[] }>([
+    ["/Users/drew", { repositories: [], others: ["code", "Documents"] }],
+    ["/Users/drew/code", { repositories: ["door-scanner", "guide", "website"], others: ["experiments"] }],
+    ["/Users/drew/code/experiments", { repositories: ["clock"], others: [] }],
+  ]);
   /** The last commit in a folder, if it is another one than usual. */
   readonly commits = new Map<string, string>();
   /** Holds every change for this long. */
@@ -702,6 +710,76 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
+  /** What stands in no list while its project is archived. */
+  readonly archived = new Map<string, { shown: T.ArchivedProject; project: T.Project; tasks: T.Task[]; initiatives: T.InitiativeSummary[] }>();
+
+  #archivedProjects(): T.ArchivedProject[] {
+    return [...this.archived.values()].map(({ shown }) => shown).reverse();
+  }
+
+  #archiving(projectId: string): T.Archiving {
+    const mine = this.world.tasks.filter((task) => task.projectId === projectId);
+    const { running, newest } = this.#pausing(projectId);
+    const sent = mine.flatMap(({ id: taskId, title, pullRequest }) => (pullRequest ? [{ taskId, title, pullRequest }] : []));
+    const elsewhere = new Set(mine.flatMap((task) => task.waitedForBy));
+    return {
+      newest, running, openTasks: this.project(projectId).openTasks,
+      pullRequests: sent.filter(({ pullRequest }) => pullRequest.stands === "open")
+        .map(({ taskId, title, pullRequest }) => ({ taskId, title, number: pullRequest.number!, url: pullRequest.address! })),
+      waitedForBy: this.world.tasks.filter((task) => task.projectId !== projectId && elsewhere.has(task.id)).map(({ id: taskId, title }) => ({ taskId, title })),
+      halfSent: sent.filter(({ pullRequest: { state, letBe } }) => (state === "sending" || state === "half") && !letBe).map(({ taskId, title }) => ({ taskId, title })),
+    };
+  }
+
+  #archive(projectId: string, body: T.ArchiveProject): void {
+    const now = this.#archiving(projectId);
+    const [half] = now.halfSent;
+    if (half) throw new Refused("blocked", `The pull request of “${half.title}” did not get to its end. Finish it or leave it as it is, on the page of that task. Then you can archive the project.`);
+    if (now.openTasks !== body.openTasks || now.pullRequests.length !== body.pullRequests.length || now.waitedForBy.length !== body.waitedForBy.length) throw outdated("Something in this project changed meanwhile. Look at it again.");
+    delete this.project(projectId).paused;
+    this.pause(projectId, body);
+    const { world: w } = this;
+    const take = <V>(all: V[], mine: (one: V) => boolean) => {
+      const own = all.filter(mine);
+      for (const one of own) all.splice(all.indexOf(one), 1);
+      return own;
+    };
+    const project = take(w.projects, ({ id }) => id === projectId)[0]!;
+    const tasks = take(w.tasks, (task) => task.projectId === projectId);
+    const { name, repo, base, openTasks } = project;
+    const onlyHere = tasks.filter(({ onlyReads, phases }) => !onlyReads && phases.some(({ status }) => ["working", "asks", "stopped", "continue", "result", "waits"].includes(status))).length;
+    const shown = { id: projectId, name, repo, base, openTasks, tasks: tasks.length, onlyHere, pause: project.paused!.number, at: iso(), by: w.owner };
+    this.archived.set(projectId, { shown, project, tasks, initiatives: take(w.initiatives, (one) => one.projectId === projectId) });
+    this.changed(tasks.map(({ id }) => id), [projectId]);
+  }
+
+  /** The archived project, as it was on screen. */
+  #ofArchive(projectId: string, pause: number) {
+    const one = this.archived.get(projectId);
+    if (one?.shown.pause !== pause) throw outdated("This project is back, or was archived again since. Look at it again.");
+    return one;
+  }
+
+  #bringProjectBack(projectId: string, { pause }: T.BringProjectBack): void {
+    const { project, tasks, initiatives } = this.#ofArchive(projectId, pause);
+    this.archived.delete(projectId);
+    this.world.projects.push(project);
+    this.world.tasks.push(...tasks);
+    this.world.initiatives.push(...initiatives);
+    this.changed(tasks.map(({ id }) => id), [projectId]);
+  }
+
+  /** Something of it that has not ended yet, so it cannot be deleted. */
+  stillRuns = false;
+
+  #delete(projectId: string, { pause, name, onlyHere }: T.DeleteProject): void {
+    if (this.stillRuns) throw new Refused("busy", "Something of this project is still stopping, so nothing was deleted. Try again in a moment.");
+    const { shown } = this.#ofArchive(projectId, pause);
+    if (shown.name !== name || shown.onlyHere !== onlyHere) throw outdated("This is not the name of the project, or something changed since. Nothing was deleted. Look at it again.");
+    this.archived.delete(projectId);
+    this.changed([], [projectId]);
+  }
+
   #goOn(projectId: string, { pause, starts }: T.GoOn): void {
     this.#samePause(projectId, pause);
     const seen = (all: { phaseId: string; approval: number }[]) => all.map(({ phaseId, approval }) => `${phaseId} ${approval}`).sort().join();
@@ -843,6 +921,8 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE).map(inList);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
+    if (kind === "archived-projects") return this.#archivedProjects();
+    if (kind === "folders") return this.#folders(query.get("at") ?? "/Users/drew/code");
     if (kind === "inbox") return this.#inbox();
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
     if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
@@ -868,6 +948,7 @@ export class Mock {
       if (!id) return w.projects.map((one) => this.#withUnseen(one));
       this.project(id);
       if (part === "pause") return this.#pausing(id);
+      if (part === "archive") return this.#archiving(id);
       if (part === "tasks") return this.#summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "trials") return this.trials(id);
       if (part === "downloads") return this.downloads;
@@ -962,6 +1043,14 @@ export class Mock {
     if (kind === "projects" && (part === "pause" || part === "go-on")) {
       if (!repeat) part === "pause" ? this.pause(id, body) : this.#goOn(id, body);
       return this.project(id);
+    }
+    if (kind === "projects" && (part === "archive" || part === "delete")) {
+      if (!repeat) part === "archive" ? this.#archive(id, body) : this.#delete(id, body);
+      return this.#archivedProjects();
+    }
+    if (kind === "projects" && part === "bring-back") {
+      if (!repeat) this.#bringProjectBack(id, body);
+      return this.#withUnseen(this.project(id));
     }
     if (kind === "projects" && part === "how-to-try") {
       const project = this.project(id);
@@ -1687,17 +1776,27 @@ export class Mock {
     if (folder.includes("without-git")) throw new Refused("not_found", no);
     const top = /^(.*)\/below(?:\/|$)/.exec(folder)?.[1];
     if (top !== undefined) throw new Refused("invalid", `${no} It is inside the one at ${top}. Enter that folder.`);
+    if ([...this.folders.values()].some(({ others }) => others.includes(folder.replace(/\/$/, "").split("/").at(-1)!))) throw new Refused("not_found", no);
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
     const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
-    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
+    return { git: git ?? `${folder}/.git`, inside: !git, ...(this.fits.get(folder) ?? { checks: [] }), ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
+  }
+
+  #folders(at: string): T.Folders {
+    const here = at.replace(/(?<=.)\/+$/, "");
+    const there = this.folders.get(here);
+    if (!there) throw new Refused("not_found", `The folder ${at} cannot be opened.`);
+    const up = here.slice(0, here.lastIndexOf("/")) || "/";
+    const all = (names: string[], isRepository: boolean) => names.map((name) => ({ name, path: `${here}/${name}`, isRepository }));
+    return { at: here, folders: [...all(there.repositories, true), ...all(there.others, false)], more: 0, ...(here !== "/" && { up }) };
   }
 
   #newProject(body: T.NewProject): T.Project {
     if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
     if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
     const id = `prj-${randomUUID()}`;
-    const project: T.Project = { id, priority: usual, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
+    const project: T.Project = { id, priority: usual, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0, ...(body.howToTry && { howToTry: body.howToTry }) };
     project.startsFrom = branches(project);
     this.world.projects.push(project);
     this.changed([], [project.id]);
@@ -2591,12 +2690,14 @@ export class Mock {
     this.changed([phase.taskId]);
   }
 
-  #summary({ id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, initiativeId, phaseDetails }: T.Task): T.TaskSummary {
+  #summary({ id, projectId, title, workflow, updatedAt, stage, waits, followed: known, waitedForBy, onlyReads, initiativeId, phaseDetails, plan }: T.Task): T.TaskSummary {
     const phases = phaseDetails.map(({ id, name, status }): T.PhaseLine => {
       const unseen = status === "working" ? this.unseen.get(id) : undefined;
       return { id, name, status, ...(unseen && { unseen: { since: unseen.since, why: unseen.why } }) };
     });
-    return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, ...(initiativeId !== undefined && { initiativeId }), priority: this.home.ofTask({ id, projectId, ...(initiativeId !== undefined && { initiativeId }) }), phases };
+    const agent = phaseDetails.findLast(({ run }) => run)?.run!.accountId;
+    const followed = plan.waits.length ? [...new Set(plan.waits.map(({ on }) => on))].filter((on) => !waits.some((one) => one.on === on)).sort() : known;
+    return { id, projectId, title, workflow, updatedAt, stage, waits, followed, waitedForBy, onlyReads, ...(agent !== undefined && { agent }), ...(initiativeId !== undefined && { initiativeId }), priority: this.home.ofTask({ id, projectId, ...(initiativeId !== undefined && { initiativeId }) }), phases };
   }
 
   /** The last change first, as the Host gives them. */
