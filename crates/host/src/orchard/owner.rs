@@ -206,6 +206,11 @@ pub(super) fn refused(why: No) -> Refusal {
             "Something of this project is still stopping, so nothing was deleted. Try again in a \
              moment.",
         ),
+        No::EditsNotKept => (
+            Problem::Busy,
+            "Orchard still keeps what a worker left unsaved, so nothing was deleted. Try again in a \
+             moment.",
+        ),
         No::WaitedFor(title) => {
             let words = format!(
                 "“{title}” in another project waits for a task in this one. Take that wait away \
@@ -1509,9 +1514,12 @@ impl OwnerDesk for Orchard {
     ) -> Reply<Vec<ArchivedProject>> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &delete.request_id);
+        // Until the folders are gone nobody looks there, and whoever comes later finds no project.
+        let _alone = self.alone_with(project).await?;
         if self.uses_its_folders(project) {
             return Err(refused(No::StillRuns));
         }
+        self.keep_what_is_left(project).await?;
         let name = delete.name.trim();
         let ending = self.live.phases();
         let lost = delete.only_here;

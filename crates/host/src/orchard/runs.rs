@@ -1167,6 +1167,9 @@ impl Orchard {
 
     /// Keeps what the worker changed after its last save, and says where.
     async fn keep_edits(&self, worker: &Worker) -> Reply<()> {
+        if fault::fails("edits kept") {
+            return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+        }
         let standing = self.standing(worker).await?;
         let copy = self.copy_for(&standing).await?;
         let (folder, keep) = (self.places.work(worker), self.places.kept(worker));
@@ -1216,6 +1219,31 @@ impl Orchard {
             self.say_what_was_kept(worker, &edits).await;
         }
         fault::point("aside recorded");
+        Ok(())
+    }
+
+    /// Before a project is deleted: the edits that could not be kept when a run of it ended, such as on a
+    /// full disk. Without them nobody could say what a deletion loses.
+    pub(super) async fn keep_what_is_left(&self, project: &str) -> Reply<()> {
+        for worker in self.store.not_kept(SPACE, project).await? {
+            // It is still doing that itself.
+            if self.live.has(&worker) {
+                continue;
+            }
+            if let Err(refusal) = self.keep_edits(&worker).await {
+                return Err(Refusal::new(
+                    Problem::Blocked,
+                    format!(
+                        "Orchard could not keep what a worker of this project left unsaved, so \
+                         nothing was deleted. {} Its folder is {}. Set that right and try again.",
+                        sentence(&refusal.message),
+                        self.places.work(&worker).display()
+                    ),
+                ));
+            }
+            self.changed();
+            self.tidy(&worker).await?;
+        }
         Ok(())
     }
 

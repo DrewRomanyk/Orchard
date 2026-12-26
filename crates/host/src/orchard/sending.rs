@@ -1505,6 +1505,7 @@ impl Orchard {
         };
         let settled = self.can_arrive_for(one).is_zero();
         let got = before(one.there);
+        let _held = self.hold_folders(project).await;
         let look = async {
             let (request, copy) = (self.request(&one.what)?, self.copy_of(project).await?);
             runner(move || copy.look(&request, got, settled)).await
@@ -1570,6 +1571,10 @@ impl Orchard {
             let Ok(view) = self.task_view(&task).await else {
                 continue;
             };
+            // The owner can archive its project while the one before is asked about.
+            if !self.is_in_use(&view.summary.project).await {
+                continue;
+            }
             if let Some(one) = &view.sending {
                 // Nobody waits for it. The next look asks again.
                 let _ = self.look_at_sending(&view.summary.project, one).await;
@@ -1786,6 +1791,10 @@ impl Orchard {
             let (tries, last) = known.unwrap_or((0, Instant::now()));
             let pause = Duration::from_secs(60) * 2_u32.pow(tries.min(6));
             if kinds.is_empty() || tries > 0 && last.elapsed() < pause && !fault::waited() {
+                continue;
+            }
+            let now = self.store.unlinked_sendings(SPACE).await?;
+            if !now.iter().any(|now| now.id == one.id) {
                 continue;
             }
             let place = place_of_kinds(&one.host, &one.repository);

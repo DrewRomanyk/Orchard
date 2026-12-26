@@ -28,7 +28,7 @@ export function Choice<T extends string>({ label, all, options, value, onChange 
   const now = options.find((one) => one.value === value);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger aria-label={`${label}: ${plain([now?.name ?? all, ...(now?.detail ? [now.detail] : [])].join(", "))}`} render={<Button variant="ghost" className="max-w-full min-w-0 text-muted-foreground sm:max-w-64" />}>
+      <DropdownMenuTrigger aria-label={`${label}: ${plain([now?.name ?? all, ...(now?.detail ? [now.detail] : [])].join(", "))}`} render={<Button variant="ghost" className="max-w-full min-w-0 shrink text-muted-foreground sm:max-w-64" />}>
         <Shown name={now?.name ?? label} /><ChevronDown />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="max-w-[min(24rem,calc(100vw-1rem))]">

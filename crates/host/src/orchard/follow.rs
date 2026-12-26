@@ -126,6 +126,7 @@ impl Orchard {
         let wanted = Instant::now();
         let turn = self.reading(&format!("{project} pull requests"));
         let _turn = turn.lock().await;
+        let _held = self.hold_folders(project).await;
         let Ok(all) = self.store.open_sendings(SPACE, project).await else {
             return merged;
         };
@@ -147,6 +148,10 @@ impl Orchard {
                 Turn::Ask => {}
                 Turn::Rest => continue,
                 Turn::Stop => return merged,
+            }
+            // The owner can archive it while the one before is asked about.
+            if !self.is_in_use(project).await {
+                return merged;
             }
             let answer = self.how_it_stands(&one.what, number).await;
             let silent = answer.is_err();
