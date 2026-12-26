@@ -1,12 +1,12 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, sidebar, test } from "./orchard.ts";
+import { audit, expect, sidebar, tapRow, test } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
 /** What stands behind "…". */
 const more = async (page: Page, name: "Put away" | "Take it back") => {
   await page.getByRole("button", { name: "More about this thread" }).click();
-  await page.getByRole("menuitem", { name }).click();
+  await tapRow(page.getByRole("menuitem", { name }));
 };
 const NAME = "Should a finished task still show its log?";
 

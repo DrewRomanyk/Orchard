@@ -2,12 +2,12 @@ import { many } from "../../mock/many.ts";
 import { newTasks } from "../../mock/story.ts";
 import { related } from "../../mock/related.ts";
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, more, needsYou, pick, sidebar, test } from "./orchard.ts";
+import { audit, expect, more, needsYou, pick, sidebar, tapRow, test } from "./orchard.ts";
 
 /** Chooses one row of the list of initiatives. */
 async function narrow(page: Page, to: string | RegExp): Promise<void> {
   await page.getByRole("button", { name: "Initiative: " }).click();
-  await page.getByRole("menu", { name: "Initiative: " }).getByRole("menuitemradio", { name: to, exact: true }).click();
+  await tapRow(page.getByRole("menu", { name: "Initiative: " }).getByRole("menuitemradio", { name: to, exact: true }));
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
@@ -215,7 +215,7 @@ test("two initiatives of the same name can be told apart", async ({ page, orchar
   await page.getByRole("button", { name: "Initiative: " }).click();
   const all = page.getByRole("menuitemradio");
   await expect(all).toHaveText(["Every initiative", `${name} Orchard`, `${name} Orchard, complete`, `${name} Engineering pack`, "Without an initiative"]);
-  await all.nth(3).click();
+  await tapRow(all.nth(3));
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(rows(page)).toHaveText(/Say when a council is worth it/);
   await expect(page.getByRole("button", { name: "Initiative: " })).toHaveAccessibleName(`Initiative: ${name}, Engineering pack`);
@@ -313,7 +313,7 @@ test("the names in a filter keep the marks of hidden characters and their direct
   const all = page.getByRole("menuitemradio");
   await expect(all.nth(1).locator(".mark")).toHaveCount(1);
   await expect(all.nth(2).locator(".inert").first()).toHaveCSS("direction", "rtl");
-  await all.nth(1).click();
+  await tapRow(all.nth(1));
   const filter = page.getByRole("button", { name: "Initiative: " });
   await expect(filter.locator(".mark")).toHaveCount(1);
   expect(await filter.getAttribute("aria-label")).not.toContain("\u202E");

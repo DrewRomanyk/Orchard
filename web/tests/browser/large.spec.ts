@@ -100,8 +100,8 @@ test("what stands beside a task fills the window, also below the message that Or
       orchard.mock.stop();
       await expect(page.getByText("Orchard is not answering.")).toBeVisible();
     }
-    await page.evaluate(() => scrollTo(0, 400));
-    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
+    // A page that is still opening can go back to its beginning.
+    await expect.poll(() => page.evaluate(() => { scrollTo(0, 400); return scrollY; })).toBeGreaterThan(100);
     await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 116 : 52 });
   }
 });

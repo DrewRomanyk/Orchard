@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, test as orchardTest, testComponents as test } from "./orchard.ts";
+import { audit, expect, tapRow, test as orchardTest, testComponents as test } from "./orchard.ts";
 
 /** What one can open, how, and what is there then. */
 const OPEN: Record<string, (page: Page) => Promise<Locator>> = {
@@ -101,7 +101,7 @@ test("a menu with several choices stays open and says what is chosen", async ({ 
   await page.getByRole("button", { name: "Show" }).click();
   const done = page.getByRole("menuitemcheckbox", { name: "Done" });
   await expect(done).toHaveAttribute("aria-checked", "false");
-  await done.click();
+  await tapRow(done);
   await expect(done).toHaveAttribute("aria-checked", "true");
 });
 
@@ -112,7 +112,7 @@ test("light or dark follows the system until one is chosen", async ({ page }) =>
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(body).toHaveCSS("background-color", dark);
   await page.getByRole("button", { name: "Show" }).click();
-  await page.getByRole("menuitemradio", { name: "Light", exact: true }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Light", exact: true }));
   await expect(body).toHaveCSS("background-color", light);
 });
 
