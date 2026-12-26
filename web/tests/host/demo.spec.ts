@@ -133,6 +133,12 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await tap(page, "Try it");
   const [tried] = await Promise.all([page.waitForEvent("popup"), main.getByRole("link", { name: "Open the page in a new tab" }).click()]);
   await expect(tried.getByText("water: 233 g")).toBeVisible();
+  await tried.close();
+
+  // One tap accepts it and opens its pull request.
+  await expect(main.getByText(/ goes to tide\/crumb as /)).toBeVisible();
+  await tap(page, "Accept and open the pull request");
+  await expect(main.getByText("#9 at tide/crumb").or(main.getByRole("heading", { name: /#9$/ })).first()).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));
 });
