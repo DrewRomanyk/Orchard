@@ -31,8 +31,21 @@ export type AcceptProposal = {
   flags: Array<AwaitedFlag>,
   /** `Project.startsFrom` on screen. */
   startsFrom: string,
-  /** Each line that starts by itself. The others ask the owner first. */
+  /**
+   * Each line that starts by itself as soon as nothing is in its way. The others ask the owner
+   * first.
+   */
   starts: Array<LineStart>,
+  /**
+   * Present if one of them starts with the usual agent of the project, which neither the Lead
+   * nor the owner named. If the project has another one now, the tap is outdated.
+   */
+  usual?: UsualAgent,
+  /**
+   * `Paused.number` on screen, with `starts`. What starts then waits until the project goes on.
+   * Absent if the project is not paused. If that is different now, the tap is outdated.
+   */
+  pause?: number,
 };
 
 export type AcceptRisk = {
@@ -2959,8 +2972,9 @@ export type ProposalLine = {
   /** Absent if it takes that of its initiative or project. */
   priority?: Priority,
   /**
-   * While the list is open, what the Lead suggests. Once it is accepted, what the owner approved,
-   * and absent for a line that asks them first.
+   * While the list is open, what the tap can let start, and absent if it does not approve the
+   * design. Once the list is accepted, what the owner let start, and absent for a line that asks
+   * them first.
    */
   starts?: ProposalStarts,
   /** The task that it became. */
@@ -2971,10 +2985,18 @@ export type ProposalLine = {
   untouched?: Untouched,
 };
 
-/** Phases by name. The owner chooses the account, or that the line asks them first. */
+/** The owner chooses the account, or that the line asks them first. */
 export type ProposalStarts = {
-  accountId: string,
+  /**
+   * By name: those that the Lead named, or else all of them. The Host decides that, and a tap says
+   * nothing about it.
+   */
   phases: Array<string>,
+  /**
+   * The one that the Lead suggests. Absent if it suggests none, so it is the usual one of the
+   * project. Once the list is accepted, the one that the owner took.
+   */
+  accountId?: string,
 };
 
 /** `open` waits for the owner. A newer list of the Lead takes its place. */
@@ -4524,6 +4546,11 @@ export type UsageLimit = {
   guessed: boolean,
 };
 
+export type UsualAgent = {
+  /** `Project.agent` on screen. */
+  agent?: Agent,
+};
+
 export type Verdict = "accept" | "send_back";
 
 /** Which thing at the host, in a part of it. */
@@ -4835,7 +4862,7 @@ export type WriteToLead = {
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],
-  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart" },
+  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
   Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", byUse: "PaidByUse" },
@@ -5056,6 +5083,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ToolAnswer: { account: "Account" },
   Trial: { check: "CheckCommand", state: "CheckState" },
   TryCheck: { check: "CheckCommand" },
+  UsualAgent: { agent: "Agent" },
   Verdict: ["accept", "send_back"],
   Wait: { step: "StepKind", until: "Point", reads: "PointRead" },
   WaitLine: { until: "Point" },

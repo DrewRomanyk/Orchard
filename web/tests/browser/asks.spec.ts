@@ -160,6 +160,7 @@ test("what starts by itself is asked for exactly what the owner approved, or not
 test("the owner chooses the model for what a list of the Lead starts by itself", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.proposes();
+  mock.project("prj-orchard").agent = { accountId: "acc-codex" };
   await orchard.open("projects/prj-orchard/proposal");
   const starts = page.getByRole("group", { name: "Starts with Codex" });
   await expect(starts).toContainText("Codex, on your ChatGPT plan · Change");
@@ -167,9 +168,9 @@ test("the owner chooses the model for what a list of the Lead starts by itself",
   await starts.getByRole("radio", { name: /GPT Small/ }).check();
   await expect(starts).toContainText("Codex, gpt-small, on your ChatGPT plan · Change");
   await audit(page);
-  await page.getByRole("button", { name: "Accept all 3" }).click();
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
-  expect(orchard.sent().at(-1)!.body.starts).toMatchObject([{ key: "format", accountId: "acc-codex", asks: { model: "gpt-small" } }]);
+  expect(orchard.sent().at(-1)!.body.starts).toMatchObject(["format", "kept"].map((key) => ({ key, accountId: "acc-codex", asks: { model: "gpt-small" } })));
   const made = mock.world.tasks.find((task) => task.title === "Write a month as CSV")!;
   expect(made.startsItself?.asks ?? made.phaseDetails[0]!.run?.asks).toEqual({ model: "gpt-small" });
 });

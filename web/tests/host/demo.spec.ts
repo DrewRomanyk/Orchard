@@ -73,8 +73,12 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   await go("needs-you");
   await needsYou(page, 9);
   await main.getByRole("row").filter({ hasText: "Tell the desk who did not come" }).getByRole("link").click();
-  await tap(page, "Accept all 2");
+  await tap(page, "Accept and start when ready");
   await expect(main.getByRole("link", { name: "Tell the desk who did not come" })).toBeVisible();
+  // Its design was approved with that tap, so its stand-in begins, and nobody taps again.
+  await main.getByRole("link", { name: "Tell the desk who did not come" }).click();
+  await expect(main.getByText("Ready to start")).toHaveCount(0);
+  await expect(main.getByText("Result ready", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
 });
 
 test("a thread gets an answer and becomes a task", async ({ page, start }) => {
