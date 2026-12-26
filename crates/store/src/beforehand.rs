@@ -346,6 +346,34 @@ async fn end(tx: &mut SqliteConnection, number: i64, as_word: &str) -> Result<bo
     Ok(ended.rows_affected() == 1)
 }
 
+/// What the owner took back or changed for more than one yes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Because<'a> {
+    /// What this account may spend.
+    Budget(&'a str),
+}
+
+/// Ends every yes that this counts for and that still waits for something. It stays ended, also if the
+/// owner changes it back.
+pub(crate) async fn end_because(
+    tx: &mut SqliteConnection,
+    space: &str,
+    because: Because<'_>,
+) -> Result<()> {
+    let (word, of, id) = match because {
+        Because::Budget(account) => ("budget", "account=?3", account),
+    };
+    let sql = format!(
+        "UPDATE beforehand SET ended='taken_back', because=?2
+        WHERE space=?1 AND ended IS NULL AND {of} AND EXISTS (SELECT 1 FROM beforehand_phases s
+            WHERE s.number=beforehand.number AND NOT EXISTS (SELECT 1 FROM workers w
+                WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows))"
+    );
+    let end = sqlx::query(&sql).bind(space).bind(word).bind(id);
+    end.execute(tx).await?;
+    Ok(())
+}
+
 /// Everything that holds and has something left, each with its task. What an answer lets go on comes
 /// first.
 async fn given(
@@ -677,7 +705,7 @@ async fn select(
     which: &str,
 ) -> Result<Vec<(String, Beforehand)>> {
     let sql = format!(
-        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.signed_in,
+        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in,
         b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
             JOIN workers w ON w.space=p.space AND w.phase=p.id
@@ -715,8 +743,10 @@ async fn select(
         .fetch_all(&mut *tx)
         .await?;
         let end: Option<&str> = row.try_get("ended")?;
+        let because: Option<&str> = row.try_get("because")?;
         let since = Since {
-            taken_back: end == Some("taken_back"),
+            taken_back: end == Some("taken_back") && because.is_none(),
+            budget: because == Some("budget"),
             account: end == Some("account"),
             signed_in: end == Some("signed_in"),
             dropped: row.try_get("dropped")?,

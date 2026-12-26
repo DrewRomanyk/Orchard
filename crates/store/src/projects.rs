@@ -6,6 +6,7 @@ use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store, Worker,
+    beforehand::{Because, end_because},
     board::tick,
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
@@ -130,6 +131,11 @@ impl Store {
             .bind(account)
             .execute(&mut *tx)
             .await?;
+        // An answer goes with a budget that was never set, because the owner tapped after they saw that.
+        // This is the other way round: they take it back while the answer waits for something.
+        if budget != was && budget == name_of(&BUDGETS, Budget::NotSet) {
+            end_because(&mut tx, tap.space, Because::Budget(account)).await?;
+        }
         tap.record(&mut tx, &what, account, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))

@@ -18,6 +18,8 @@ pub struct Since {
     pub signed_in: bool,
     /// For an answer: earlier work was opened again, so the run that asked does not count any more.
     pub reopened: bool,
+    /// The owner took back what the account may spend. Giving it again brings back no yes from before.
+    pub budget: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +32,7 @@ pub enum Ended {
     Account,
     SignedIn,
     Reopened,
+    Budget,
 }
 
 impl Ended {
@@ -43,6 +46,7 @@ impl Ended {
             Self::Account => "its account was taken away, or a phase started on another one",
             Self::SignedIn => "its tool does not say that the same person is signed in",
             Self::Reopened => "earlier work was opened again",
+            Self::Budget => "you took back what its account may spend",
         }
     }
 }
@@ -63,6 +67,7 @@ pub fn ended(since: Since) -> Option<Ended> {
         (since.account, Ended::Account),
         (since.signed_in, Ended::SignedIn),
         (since.reopened, Ended::Reopened),
+        (since.budget, Ended::Budget),
     ];
     let first = reasons.into_iter().find(|(is, _)| *is);
     first.map(|(_, why)| why)
@@ -84,10 +89,11 @@ mod tests {
             account: place == 5,
             signed_in: place == 6,
             reopened: place == 7,
+            budget: place == 8,
         };
-        use Ended::{Account, Design, Dropped, LeftOut, Reopened, SignedIn, TakenBack, Waits};
+        use Ended::*;
         for (place, why) in [
-            TakenBack, Dropped, LeftOut, Design, Waits, Account, SignedIn, Reopened,
+            TakenBack, Dropped, LeftOut, Design, Waits, Account, SignedIn, Reopened, Budget,
         ]
         .into_iter()
         .enumerate()

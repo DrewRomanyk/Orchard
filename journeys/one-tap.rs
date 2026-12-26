@@ -335,6 +335,54 @@ fn an_answer_waits_for_what_is_in_its_way() {
     orchard.stop();
 }
 
+/// An answer goes with a budget that nobody ever set. But here the owner took it back while the answer
+/// waited, and that is their newer word.
+#[test]
+fn what_the_owner_takes_back_from_an_account_ends_an_answer_that_waits() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let project = orchard.add_project_with(&place, &json!([]));
+    let titles = ["Alarms", "Bells"];
+    let [task, other] = titles.map(|title| orchard.add_task(&project, title));
+    let asks = until_it_asks(&orchard, &place, &task);
+    // The approval of phases waits as well.
+    let (path, body) = by_itself(&orchard, &orchard.task(&other), STAND_IN, &["Verify"]);
+    orchard.tap(&path, &body);
+
+    let limited = |until: &str| {
+        place.rows(&format!(
+            "UPDATE runs SET limited_until={until} RETURNING phase"
+        ))
+    };
+    limited("unixepoch()+3600");
+    let (path, body) = answer_and_go_on(&asks);
+    orchard.tap(&path, &body);
+    let goes_on = || phase(&orchard.task(&task), "Implement")["goesOn"].clone();
+    while goes_on()["stuck"].is_null() {
+        thread::sleep(Duration::from_millis(40));
+    }
+    assert!(text(&goes_on()["stuck"]).contains("limit"));
+
+    let budget = |now: &str, was: &str| {
+        let set = json!({ "budget": now, "was": was });
+        orchard.tap("/api/accounts/stand-in/budget", &set);
+    };
+    budget("not_set", "no_limit");
+    let says = "It does not go on by itself any more, because you took back what its account may \
+                spend.";
+    assert_eq!(goes_on()["says"], says);
+    assert_eq!(orchard.task(&other)["startsItself"]["holds"], false);
+    limited("NULL");
+    stays_with(&orchard, &project, &task, 1);
+    // Giving it again is no yes to this run.
+    budget("no_limit", "not_set");
+    stays_with(&orchard, &project, &task, 1);
+    orchard.resume(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    orchard.stop();
+}
+
 /// A new design goes on where the old one was, with everything that is not accepted.
 #[test]
 fn a_new_design_goes_on_with_what_is_left() {
