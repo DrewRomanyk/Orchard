@@ -16,6 +16,8 @@ import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
 import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
+import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
+import { CameOf } from "./CameOf.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
