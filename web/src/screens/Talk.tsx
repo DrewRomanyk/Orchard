@@ -113,7 +113,7 @@ export function Messages({ to, talk, accounts }: { to: Partner; talk: Line[]; ac
 
   // Only the live messages are refreshed. Of the others, no more is known than an answer, which stays.
   const render = (one: Line, current: boolean) => one.from !== "owner" ? (
-        <Said key={one.n} by={to.is === "Lead" ? `The Lead, with ${accountName(accounts, one.by)}` : accountName(accounts, one.by)}>
+        <Said key={one.n} lead={to.is === "Lead" ? "says" : undefined} by={to.is === "Lead" ? `The Lead, with ${accountName(accounts, one.by)}` : accountName(accounts, one.by)}>
           <p><Inert text={one.text} /></p>
           <p className="text-sm text-muted-foreground"><When at={one.at} />{"read" in one && one.read && <>. It had read <Commit at={one.read} />.</>}</p>
         </Said>

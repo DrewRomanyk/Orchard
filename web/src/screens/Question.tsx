@@ -57,7 +57,7 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
           <b>The Lead reworded this question.</b> The worker’s own question and options are below. Read both{canAnswer && ", and choose which one you answer"}.
         </p>
       )}
-      <Said by={reworded ? "The Lead asks" : "The worker asks"}>
+      <Said lead={reworded ? canAnswer ? "asks" : "says" : undefined} by={reworded ? "The Lead asks" : "The worker asks"}>
         <h4 id={`q-${r.id}`} ref={heading} tabIndex={-1} className="text-lg font-semibold"><Inert text={r.ask} /></h4>
         <p><Inert text={r.situation} /></p>
         {r.requestedScope && <p><b>Asks to be allowed:</b> <Quote text={r.requestedScope} /></p>}
