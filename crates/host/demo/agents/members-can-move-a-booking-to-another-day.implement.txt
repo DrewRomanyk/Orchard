@@ -3,18 +3,16 @@ say I read the brief first, and then how a booking is made today.
 call get_brief {}
 call take_messages {}
 run cat src/bookings.js
-wait 20
 say Moving is not cancelling and booking again. Between the two somebody else could take the place, and the member would have none. So the new place comes first.
 run git log --oneline -5
-wait 25
 say I begin with that rule and its test, without the page.
 apply move-rules
 run node --test
 call save_progress {"note": "The rule is there: the new place first, and if it is full, everything stays as it was.", "handled": "$ids"}
-wait 40
+wait 60
 say Next: which days to offer. The design says the same class, in any of the three gyms.
 run grep -n title src/timetable.js
-wait 35
+wait 60
 apply move-rules move-days
 run node --test
 call attach_evidence {"claim": "A full class is not offered", "method": "node --test", "observed": "With one place taken of one, the list of days is empty"}

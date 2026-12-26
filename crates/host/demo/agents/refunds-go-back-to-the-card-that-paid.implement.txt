@@ -3,17 +3,15 @@ say I read the brief first, and then where the money goes today.
 call get_brief {}
 call take_messages {}
 run cat src/refunds.js
-wait 25
 say Today every refund becomes credit. The payment knows its card already, so the way back is there.
 run node scripts/ledger-balances.js
-wait 35
 apply refund-card
 run node --test
 call save_progress {"note": "Refunds go to the card. Cards that have ended are missing.", "handled": "$ids"}
-wait 45
+wait 70
 say A card can have ended since. The bank would send that money back to us after some days, and nobody would notice.
 run cat src/ledger.js
-wait 45
+wait 80
 apply refund-card ended-card
 run node --test
 call attach_evidence {"claim": "If the card has ended, the money becomes credit", "method": "node --test", "observed": "€24.00 stand on the member's credit, and the gym's account is at 0"}

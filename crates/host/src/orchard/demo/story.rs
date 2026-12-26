@@ -83,6 +83,9 @@ struct ToDo {
     ask: Option<String>,
     /// Who works on it.
     account: String,
+    /// The owner went on after its first phase, without those that look at it once more.
+    #[serde(default)]
+    is_small: bool,
     /// How far it is when the owner sees it first.
     to: Stand,
     /// The same for the small world that tests begin with. Without it, the task is not in there.
@@ -518,6 +521,10 @@ impl Visitor {
             }
             let done = self.wait(&task, position, is_proposed).await?;
             self.accept(&done.phase_details[position]).await?;
+            if told.is_small {
+                self.leave_out_the_rest(&task).await?;
+                break;
+            }
         }
         if to == Stand::Accepted {
             return Ok(());
@@ -640,6 +647,17 @@ impl Visitor {
         };
         let done = self.orchard.decide_result(&self.owner, &phase.id, accept);
         done.await.map(drop)
+    }
+
+    async fn leave_out_the_rest(&self, task: &Task) -> Reply<()> {
+        let id = &task.summary.id;
+        let rest = self.orchard.task(id).await?.rest;
+        let leave = LeaveOut {
+            request_id: Self::tap(),
+            rest: rest.expect("its first phase is accepted"),
+        };
+        self.orchard.leave_out(&self.owner, id, leave).await?;
+        Ok(())
     }
 
     /// Opens the pull request as Orchard suggests it. Gives the ID of what it became.

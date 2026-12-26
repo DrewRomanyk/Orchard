@@ -536,10 +536,10 @@ fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
 fn the_demo_has_things_outside_that_really_change() {
     let orchard = Orchard::demo();
     let began = Instant::now();
-    let of = |title: &str| {
+    let of = |title: &str, kind: &str| {
         let task = orchard.task(&demo_task(&orchard, title));
         let mut all = task["artifacts"].as_array().unwrap().iter();
-        let one = all.find(|one| one["artifact"]["version"].is_string());
+        let one = all.find(|one| one["artifact"]["kindId"] == kind);
         let one = one.unwrap_or_else(|| panic!("{task:#}"));
         format!("/api/artifacts/{}", text(&one["artifact"]["id"]))
     };
@@ -561,7 +561,7 @@ fn the_demo_has_things_outside_that_really_change() {
     };
 
     // The owner switches the flag on, and their rule takes the next step by itself.
-    let flag = of("Show free places before signing in");
+    let flag = of("Show free places before signing in", "orchard/flag-file");
     act(
         &flag,
         "switch",
@@ -590,7 +590,10 @@ fn the_demo_has_things_outside_that_really_change() {
 
     // The Lead left an answer as a draft. Sent, it settles the only open conversation, and the
     // approval comes with it.
-    let pull = of("Send a reminder the evening before a class");
+    let pull = of(
+        "Send a reminder the evening before a class",
+        "orchard/pull-request",
+    );
     let draft = loop {
         let artifact = orchard.get(&pull);
         let mut actions = artifact["actions"].as_array().unwrap().iter();

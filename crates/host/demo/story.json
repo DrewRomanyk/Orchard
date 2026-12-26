@@ -53,6 +53,7 @@
             "Loading the page again gives no more time."
           ],
           "scope": "How a place is held. Paying itself stays as it is.",
+          "is_small": true,
           "initiative": "Book without calling the desk"
         },
         {
@@ -192,6 +193,7 @@
             "Children do not come without an adult."
           ],
           "scope": "Passes for one day, good for all three gyms. The code for the door comes later.",
+          "is_small": true,
           "initiative": "Ready for Mill Road"
         },
         {
@@ -283,6 +285,7 @@
             "It says nothing about the member."
           ],
           "scope": "Refunds from now on. Old ones keep no number.",
+          "is_small": true,
           "initiative": "Money back without paperwork"
         },
         {
