@@ -4757,7 +4757,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Priority: ["low", "normal", "high", "urgent"],
   PriorityFrom: ["own", "initiative", "project", "nobody"],
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
-  Project: { priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  Project: { priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],

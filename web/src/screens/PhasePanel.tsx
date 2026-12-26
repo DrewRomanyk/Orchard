@@ -41,11 +41,13 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
   return (
     <div className="@container flex min-h-full flex-col [--gutter:1rem]">
       <PanelTitle name={task.title} end={<a href={address()} aria-label="Open the whole task" title="Open the whole task" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}>{project ? <Inert text={project.name} /> : "Your decision"}</PanelTitle>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 px-(--gutter) pt-4 pb-10">
+      <div className="px-(--gutter) pt-4 pb-10">
         <Head beside task={task} accounts={accounts} steps={stepsOf(task, project, at)} />
-        {!phase ? <p>This step is not here any more.</p>
-          : at === "ok" && phase.result ? <Result key={phase.id} result={phase.result} phase={phase} view={view} />
-          : <PhaseBody key={phase.id} phase={phase} view={view} log={false} question={named.question ?? null} correct={false} />}
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
+          {!phase ? <p>This step is not here any more.</p>
+            : at === "ok" && phase.result ? <Result key={phase.id} result={phase.result} phase={phase} view={view} />
+            : <PhaseBody key={phase.id} phase={phase} view={view} log={false} question={named.question ?? null} correct={false} />}
+        </div>
       </div>
       <DockPlace />
     </div>
