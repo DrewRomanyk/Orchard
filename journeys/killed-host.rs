@@ -906,9 +906,11 @@ fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
     let other = json!({ "name": "Next", "repo": place.repo(), "git": place.repo().join(".git"),
         "base": "next", "checks": [] });
     let other = text(&host.tap("/api/projects", &other)["id"]).to_owned();
-    let task = host.add_task(&project, "Quiet hours");
-    host.start_phase(&task, "Implement");
-    host.until_status(&task, "Implement", "result");
+    for project in [&project, &other] {
+        let task = host.add_task(project, "Quiet hours");
+        host.start_phase(&task, "Implement");
+        host.until_status(&task, "Implement", "result");
+    }
     let kept = |project: &str| {
         let mut found = Vec::new();
         let mut folders = vec![place.data()];
@@ -923,7 +925,7 @@ fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
         }
         found
     };
-    assert!(!kept(&project).is_empty());
+    assert!(!kept(&project).is_empty() && !kept(&other).is_empty());
     let path = |tap: &str| format!("/api/projects/{project}/{tap}");
     let card = host.get(&path("archive"));
     let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
@@ -931,7 +933,13 @@ fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
     let archived = host.tap(&path("archive"), &seen);
     let body = json!({ "pause": archived[0]["pause"], "name": archived[0]["name"],
         "requestId": new_id() });
-    assert!(host.try_tap(&path("delete"), &body).is_none(), "it died");
+    // What was cut off with the archive takes a moment to end.
+    let deadline = Instant::now() + LONG;
+    while let Some((status, said)) = host.try_tap(&path("delete"), &body) {
+        assert_eq!(status, 503, "{said}");
+        assert!(Instant::now() < deadline, "{said}");
+        sleep(SOON);
+    }
     host.died();
     assert!(!kept(&project).is_empty(), "nothing was removed yet");
 

@@ -695,13 +695,13 @@ impl Store {
     }
 
     /// Whether this attempt still says something: nobody asked for a newer one, and the commit
-    /// is still the current save of some phase that needs this check. Nor in an archived project.
+    /// is still the current save of some phase that needs this check. Also in an archived project,
+    /// where it waits.
     pub async fn check_is_wanted(&self, check: crate::CheckOn<'_>, attempt: i64) -> Result<bool> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM checks c JOIN check_states s USING(space,project,files,name)
             WHERE c.space=? AND c.project=? AND c.files=? AND c.name=? AND c.attempt=?
-            AND c.state='running' AND s.counts
-            AND c.project NOT IN (SELECT project FROM archived_projects r WHERE r.space=c.space))",
+            AND c.state='running' AND s.counts)",
         )
         .bind(check.space)
         .bind(check.project)
