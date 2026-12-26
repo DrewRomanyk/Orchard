@@ -671,40 +671,49 @@ impl Store {
     }
 
     pub async fn action(&self, space: &str, id: &str) -> Result<Option<ActionView>> {
-        let found = self.actions(space, "x.id=?2", id).await?;
+        let found = actions(&mut *self.0.acquire().await?, space, "x.id=?2", id).await?;
         Ok(found.into_iter().next())
-    }
-
-    /// The newest one first.
-    pub async fn actions_of(&self, space: &str, artifact: &str) -> Result<Vec<ActionView>> {
-        self.actions(space, "x.artifact=?2", artifact).await
     }
 
     /// Those that only the owner can bring on: drafts, those of which nobody knows whether they
     /// happened, and requests without an answer or a next try.
     pub async fn open_actions(&self, space: &str) -> Result<Vec<ActionView>> {
         let open = "x.id IN (SELECT o.id FROM actions_for_owner o WHERE o.space=?1) AND ?2=''";
-        self.actions(space, open, "").await
+        actions(&mut *self.0.acquire().await?, space, open, "").await
     }
+}
 
-    async fn actions(&self, space: &str, which: &str, of: &str) -> Result<Vec<ActionView>> {
-        let rows = sqlx::query(&format!(
-            "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs, coalesce(x.task, (SELECT l.task
-                FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
-                AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
-                ORDER BY l.ended IS NOT NULL, l.at, l.id LIMIT 1)) AS for_task
-            FROM artifact_actions x
-            JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
-            LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
-            WHERE x.space=?1 AND {which} ORDER BY x.at DESC, x.rowid DESC LIMIT ?3"
-        ))
-        .bind(space)
-        .bind(of)
-        .bind(MOST_ACTIONS)
-        .fetch_all(&self.0)
-        .await?;
-        rows.iter().map(view).collect()
-    }
+/// The newest one first.
+pub(crate) async fn actions_of(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Vec<ActionView>> {
+    actions(tx, space, "x.artifact=?2", artifact).await
+}
+
+async fn actions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    which: &str,
+    of: &str,
+) -> Result<Vec<ActionView>> {
+    let rows = sqlx::query(&format!(
+        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs, coalesce(x.task, (SELECT l.task
+            FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
+            AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
+            ORDER BY l.ended IS NOT NULL, l.at, l.id LIMIT 1)) AS for_task
+        FROM artifact_actions x
+        JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+        LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
+        WHERE x.space=?1 AND {which} ORDER BY x.at DESC, x.rowid DESC LIMIT ?3"
+    ))
+    .bind(space)
+    .bind(of)
+    .bind(MOST_ACTIONS)
+    .fetch_all(tx)
+    .await?;
+    rows.iter().map(view).collect()
 }
 
 /// Whether this action was done here since a reading that somebody decided on.

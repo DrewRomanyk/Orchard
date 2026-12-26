@@ -500,7 +500,11 @@ async fn an_answer_that_comes_late_counts_for_its_own_try() -> Result<()> {
     post.ends(&second, ActionState::Did).await?;
     let twice = store.end_action("home", &second, end(ActionState::Refused), 3);
     assert!(!twice.await?);
-    let states = store.actions_of("home", &post.ids.artifact).await?;
+    let states = store
+        .artifact("home", &post.ids.artifact)
+        .await?
+        .unwrap()
+        .actions;
     let states: Vec<_> = states.into_iter().map(|one| one.state).collect();
     assert_eq!(states, [ActionState::Did, ActionState::DidNot]);
     // What runs already is no draft any more, so nobody can decline it.

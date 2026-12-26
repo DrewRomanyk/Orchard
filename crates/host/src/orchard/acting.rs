@@ -330,39 +330,39 @@ impl Orchard {
         let there = self.store.action(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("action"))?;
         let whole = self.store.artifact(SPACE, &there.artifact).await?;
-        let whole = whole.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let whole = whole.ok_or_else(|| nothing_here("artifact"))?;
         let kinds = self.all_kinds().await?;
-        let all = self.actions_here(kinds.named(&whole.kind), &whole).await?;
+        let known = kinds.named(&whole.artifact.kind);
+        let all = actions_here(known, &whole.artifact, &whole.actions);
         let one = all.into_iter().find(|one| one.id == id);
         Ok(one.unwrap_or_else(|| shown(there)))
     }
+}
 
-    pub(super) async fn actions_here(
-        &self,
-        known: Option<&Arc<Known>>,
-        there: &store::ArtifactView,
-    ) -> Reply<Vec<ArtifactAction>> {
-        let all = self.store.actions_of(SPACE, &there.id).await?;
-        let tries = all.iter().map(|one| tries(one, &all)).collect::<Vec<_>>();
-        let shown = all.into_iter().zip(tries).map(|(view, tries)| {
-            let same_as = known
-                .filter(|_| view.state == store::ActionState::Asks)
-                .and_then(|known| {
-                    let action = known.action_at(there, &view.action)?;
-                    let given = action.given(&view.input);
-                    known.same_as(there, (&action, &given))
-                });
-            let mut one = ArtifactAction {
-                same_as,
-                ..shown(view)
-            };
-            if let Some(request) = &mut one.request {
-                request.tries = tries;
-            }
-            one
-        });
-        Ok(shown.collect())
-    }
+/// Each with what the owner can still do about it, in the words of its kind.
+pub(super) fn actions_here(
+    known: Option<&Arc<Known>>,
+    there: &store::ArtifactView,
+    all: &[store::ActionView],
+) -> Vec<ArtifactAction> {
+    let shown = all.iter().map(|view| {
+        let same_as = known
+            .filter(|_| view.state == store::ActionState::Asks)
+            .and_then(|known| {
+                let action = known.action_at(there, &view.action)?;
+                let given = action.given(&view.input);
+                known.same_as(there, (&action, &given))
+            });
+        let mut one = ArtifactAction {
+            same_as,
+            ..shown(view.clone())
+        };
+        if let Some(request) = &mut one.request {
+            request.tries = tries(view, all);
+        }
+        one
+    });
+    shown.collect()
 }
 
 /// The words of the kind for exactly this one, as the owner reads them before the yes.
