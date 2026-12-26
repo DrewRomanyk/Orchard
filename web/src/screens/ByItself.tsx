@@ -10,7 +10,7 @@ import { accountName } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
-import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
+import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
 import { Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -37,8 +37,10 @@ export function usualAgent(task: Task, project: Project | undefined, phase?: Pha
 }
 
 /**
- * The same, and where neither the task nor its project has one: the agent that worked last in the project, or the only one
- * that can start. It stays what it was at first, because tasks change all the time while others work, and what stands beside
+ * The same, and where neither the task nor its project has one: the agent of the task in the project that changed last, or
+ * the only one that can start. A list of tasks does not say when each agent worked, and any change of a task counts as its
+ * last one, so this can be another agent than the one that worked last. While a tool has not answered yet, nobody knows
+ * whether another one is the only one. It stays what it was at first, because tasks change all the time while others work, and what stands beside
  * a tap must not. `sure` says that nothing more has to load for that.
  */
 export function useUsual({ task, project, projectUnread, accounts }: Pick<TaskView, "task" | "project" | "projectUnread" | "accounts">, whyNot: (account: Account) => ReactNode, phase?: Phase): { usual: Agent | undefined; sure: boolean } {
@@ -49,7 +51,7 @@ export function useUsual({ task, project, projectUnread, accounts }: Pick<TaskVi
     const can = accounts.filter((a) => whyNot(a) === undefined);
     const last = tasks.value?.filter((one) => one.projectId === task.projectId && accounts.some((a) => a.id === one.agent && (can.includes(a) || a.asking)))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.agent;
-    setFirst({ accountId: last ?? (can.length === 1 ? can[0]!.id : undefined) });
+    setFirst({ accountId: last ?? (can.length === 1 && !accounts.some(({ asking }) => asking) ? can[0]!.id : undefined) });
   }
   return { usual: own ?? (first?.accountId === undefined ? undefined : { accountId: first.accountId }), sure: own !== undefined || first !== undefined };
 }
@@ -61,8 +63,8 @@ export const startingFacts = (task: Task, project: Project | undefined, accounts
 
 /** How to say that one of these changed. `picked` says whether the owner chose the agent themselves. */
 export const startingNames = (chosen: Chosen, picked: boolean) => ({
+  agent: agentChanged({ picked, accountId: chosen.accountId }),
   phases: "which phases can start, or who worked on them", pause: pauseChanged, from: (was: unknown, now: unknown) => (was && now ? BRANCHES_CHANGED : undefined), before: "what you approved to start by itself",
-  agent: () => (picked ? undefined : "the agent that it starts with"),
   without: (was: Without[], now: Without[]) => (now.some(({ id, says, asksFirst }) => chosen.phaseIds.includes(id) && !was.some((one) => one.id === id && one.says === says && one.asksFirst === asksFirst)) ? "which merged code it may not get" : undefined),
   accounts: (was: Terms[] | undefined, now: Terms[] | undefined) => (was && now ? accountsChanged(was, now, chosen.accountId ?? "") : undefined),
 });
@@ -154,7 +156,7 @@ export function Arrange({ view }: { view: TaskView }) {
   const change = useChange();
   const phases = unstarted(task);
   const itself = useStarting(view, phases);
-  const { chosen, agent: { choosing, picked }, usual, sure, not, leaveOut } = itself;
+  const { chosen, agent: { choosing, picked, keeps, receipt }, usual, sure, not, leaveOut } = itself;
   const shown = useShown(accounts && sure && (project || projectUnread) ? { ...startingFacts(task, project, accounts, usual, phases), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
     ...startingNames(chosen, picked), design: designChanged, newest: "the newest revision", plan: "what this task waits for",
   });
@@ -174,8 +176,8 @@ export function Arrange({ view }: { view: TaskView }) {
       <Act look="go" change={change} shown={shown} off={whyNotStarting(task, project, chosen, accounts, choosing)} onAct={(was) => {
         const starts = starting(was, chosen, choosing);
         if (!starts || !was.design) return;
-        void change.send<Task, StartByItself>(paths.task(task.id) + "/start-by-itself", { ...starts, publication: was.design.number, newest: was.newest, plan: was.plan }, {
-          say: (now) => now.startsItself?.says ?? "It has started", shows: paths.read.task(task.id), sent: choosing.draft, focus: "itself",
+        void change.send<Task, StartByItself>(paths.task(task.id) + "/start-by-itself", { ...starts, ...(keeps && { keep: true }), publication: was.design.number, newest: was.newest, plan: was.plan }, {
+          say: (now) => (now.startsItself?.says ?? "It has started.") + receipt(was.accounts?.find(({ id }) => id === chosen.accountId)?.name ?? ""), shows: paths.read.task(task.id), sent: choosing.draft, focus: "itself",
         });
       }}>{chosen.phaseIds.length === 1 ? "Let it start by itself" : "Let them start by themselves"}</Act>
     </div>

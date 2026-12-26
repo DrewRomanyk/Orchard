@@ -531,7 +531,9 @@ test("text from a worker stays text", async ({ page, orchard }) => {
     await expect(page.getByRole("heading", { level: 1 })).toContainText(heading!);
     await expect(page.getByText("[U+202E]evorppa").first()).toBeVisible();
     await audit(page);
-    expect(await page.locator("img, iframe, a[href*=evil], [style]").count()).toBe(0);
+    // Only the page around the bar has a style of its own, which is the height of the bar.
+    expect(await page.locator("img, iframe, a[href*=evil], [style]:not(:has(> #dock))").count()).toBe(0);
+    for (const style of await page.locator("[style]").evaluateAll((all) => all.map((one) => one.getAttribute("style")))) expect(style).toMatch(/^--dock: \d+px;$/);
     expect(await page.content()).not.toMatch(/[\u202E\u0000\u001b]/);
   }
   expect(page.url()).toContain(orchard.url);
@@ -582,7 +584,7 @@ test("choose a Lead, and read what that allows before it is on", async ({ page, 
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(page.getByText("On this account the Lead never starts by itself.")).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await takes(page, /Codex/);
+  await page.getByRole("radio", { name: /Codex/ }).check();
   await expect(page.getByText("a worker’s question may start the Lead on Codex without asking you, up to 10 times without an action from you.")).toBeVisible();
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
   await audit(page);

@@ -28,16 +28,22 @@ export function AgentWords({ account, asks: { model, effort } = {} }: { account:
 
 /**
  * One line that says who works, and behind "Change" what the owner can take instead. It is the same at each start, at an
- * answer and in the Lead's list of new tasks.
+ * answer and in the Lead's list of new tasks. Without `children` there is nobody yet, and the choices stand open. They keep
+ * their place once there is somebody, so a choice made with a key keeps the focus.
  */
-export function Changeable({ children, open, setOpen, choices }: { children: ReactNode; open: boolean; setOpen: (open: boolean) => void; choices: () => ReactNode }) {
+export function Changeable({ children, changes, open, setOpen, choices }: {
+  children?: ReactNode;
+  /** What "Change" changes, where the page has several of them. */
+  changes?: string;
+  open: boolean; setOpen: (open: boolean) => void; choices: () => ReactNode;
+}) {
   const id = useId();
   return (
     <>
-      <p className="text-muted-foreground">
-        {children} · <button type="button" className="link touch:min-h-touch" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
-      </p>
-      {open && <div id={id} className="grid grid-cols-[minmax(0,1fr)] gap-3">{choices()}</div>}
+      {children !== undefined && <p className="text-muted-foreground">
+        {children} · <button type="button" aria-label={changes && `Change ${changes}`} className="link touch:min-h-touch" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>Change</button>
+      </p>}
+      {(open || children === undefined) && <div id={id} className="grid grid-cols-[minmax(0,1fr)] gap-3">{choices()}</div>}
     </>
   );
 }
@@ -106,19 +112,23 @@ export interface AgentChoice {
   keeps: boolean;
   /** Absent if the project has one, and until the owner took another agent. */
   keep?: { name: string; yes: boolean; set: (yes: boolean) => void };
+  /** What to say after the tap about that, or nothing. */
+  receipt: (account: string) => string;
 }
 
 export function useAgent(about: string, { usual, sure }: { usual: Agent | undefined; sure: boolean }, project: Project | undefined): AgentChoice {
   const [picked, pick] = useState<Id>();
   const [opened, setOpen] = useState<boolean>();
-  const [yes, set] = useState(true);
+  // Who was offered an agent takes another one for this task only, unless they say more.
+  const [yes = usual === undefined, set] = useState<boolean>();
   const choosing = useAsks(about, (id) => (id === usual?.accountId ? usual.asks : undefined));
   // Without a usual one the owner has to choose, so everything is there from the start.
   const open = opened ?? (sure && usual === undefined);
   const offers = project !== undefined && !project.agent && picked !== undefined && picked !== usual?.accountId;
+  const keeps = offers && open && yes;
   return {
     sure, accountId: picked ?? usual?.accountId, picked: picked !== undefined, pick, choosing, open, setOpen,
-    keeps: offers && open && yes, ...(offers && { keep: { name: project.name, yes, set } }),
+    keeps, receipt: (account) => (keeps ? ` ${project.name} takes ${account} for new work from now on.` : ""), ...(offers && { keep: { name: project.name, yes, set } }),
   };
 }
 
@@ -141,17 +151,17 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
   const choices = () => (
     <>
       <Agents group={`account ${id}`} accounts={accounts} chosen={accountId} whyNot={whyNot} pick={pick} />
+      {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Take this agent for new work in <Inert text={keep.name} /></span></Tick>}
       {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
       {accounts.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
       {account && <PickAsks key={account.id} alone={alone} group={id} phase={phase} account={account} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />}
-      {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Take this agent for new work in <Inert text={keep.name} /></span></Tick>}
     </>
   );
-  if (!account) return of.sure ? choices() : <p className="text-muted-foreground">Looking who worked here last…</p>;
+  if (!account && !of.sure) return <p className="text-muted-foreground">The agent has not loaded.</p>;
   return (
     <>
-      <Changeable open={open} setOpen={setOpen} choices={choices}><AgentWords account={account} asks={choosing.of(account.id).asks} /></Changeable>
-      <BeforeStart account={account} who="worker" alone={alone} />
+      <Changeable open={open} setOpen={setOpen} choices={choices}>{account && <AgentWords account={account} asks={choosing.of(account.id).asks} />}</Changeable>
+      {account && <BeforeStart account={account} who="worker" alone={alone} />}
     </>
   );
 }

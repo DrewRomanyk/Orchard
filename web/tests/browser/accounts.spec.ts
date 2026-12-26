@@ -112,7 +112,11 @@ test("what is left of the limits stands on Accounts, with its age, and beside St
   await expect(line).not.toContainText("81%");
   await takes(card, /Claude Code/);
   await expect(card.getByText(/% left/)).toHaveCount(0);
+  await expect(card.getByText("Orchard does not know what is left on Claude Code.")).toBeVisible();
+  await takes(card, /Stand-in/);
+  await expect(card.getByText(/what is left/)).toHaveCount(0);
   await takes(card, /Codex/);
+  await expect(card.getByText(/what is left/)).toHaveCount(0);
   await audit(page);
 
   left.set("acc-codex", { limits: [{ name: "Weekly", left: 20 }], readAt: ago(14 * 60) });
@@ -121,8 +125,14 @@ test("what is left of the limits stands on Accounts, with its age, and beside St
 
   left.set("acc-codex", { why: "Codex did not answer in time." });
   orchard.mock.changed();
-  await expect(card.getByText(/left on|% left/)).toHaveCount(0);
+  await expect(card.getByText(/% left/)).toHaveCount(0);
+  await expect(card.getByText("Orchard does not know what is left on Codex.")).toBeVisible();
   await audit(page);
+
+  // Enough is left, and that needs no word.
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 21 }] });
+  orchard.mock.changed();
+  await expect(card.getByText(/what is left|% left/)).toHaveCount(0);
 });
 
 test("nothing on the page waits while a tool hangs over what is left, also with more than one tab", async ({ page, orchard }) => {
