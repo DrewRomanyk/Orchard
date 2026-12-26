@@ -69,15 +69,17 @@ function TheirTitles({ of }: { of: ListWaits }) {
 /**
  * What came from outside, in one line and in the words of the artifact's own page. The inbox only counts it, so its task is
  * read. `kind` stands before it where the row does not name it already, and alone until the news is known.
+ * `others` is what else the same row stands for.
  */
-export function News({ item, kind }: { item: InboxItem; kind?: string }) {
+export function News({ item, kind, others = 0 }: { item: InboxItem; kind?: string; others?: number }) {
   const held = useRead(read.task(item.taskId)).value?.artifacts.find(({ artifact }) => artifact.id === item.artifactId)?.held;
   const last = held?.at(-1);
-  if (!last) return kind;
+  const more = (held?.length ?? 1) - 1 + others;
+  if (!last) return others > 0 ? `${kind} and ${others} more` : kind;
   return (
     <span className="flex min-w-0">
       <span className="line-clamp-1 min-w-0 wrap-anywhere">{kind && `${kind}: `}{last.entry ? <>{last.entry.by && <><Inert text={last.entry.by} />: </>}<Quote text={last.entry.text} /></> : <Inert text={last.says} />}</span>
-      {held!.length > 1 && <span className="shrink-0 whitespace-pre"> and {held!.length - 1} more</span>}
+      {more > 0 && <span className="shrink-0 whitespace-pre"> and {more} more</span>}
     </span>
   );
 }

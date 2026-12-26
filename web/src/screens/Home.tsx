@@ -180,14 +180,14 @@ function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting
   const panel = parse(to).query.get("panel");
   const words = <><span className="sr-only">{kind}: </span>{title}</>;
   const draw = (about: ReactNode, buttons: ReactNode) => (
-    <tr role="row" className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_3.5rem] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WIDE)}>
+    <tr role="row" className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WIDE)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
         <p>{panel === null ? <a id={id} href={to} onClick={open} className={COVERS}>{words}</a> : <PanelLink id={id} panel={panel} onClick={open} className={COVERS}>{words}</PanelLink>}</p>
         <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-foreground"><Inert text={said} /></p>}</div>
       </td>
       <td role="cell" className="hidden truncate p-0 text-sm text-muted-foreground @4xl:block">{project && <Inert text={project.name} />}</td>
-      <td role="cell" className="col-start-2 row-start-1 flex items-center justify-self-end gap-x-1.75 p-0 text-sm text-muted-foreground @4xl:whitespace-nowrap @4xl:col-start-auto @4xl:row-start-auto @4xl:justify-self-start">
+      <td role="cell" className="col-start-2 row-start-1 flex items-center justify-self-end gap-x-1.75 p-0 text-sm @max-3xs:col-span-full @max-3xs:col-start-1 @max-3xs:row-start-4 @max-3xs:justify-self-start text-muted-foreground @4xl:whitespace-nowrap @4xl:col-start-auto @4xl:row-start-auto @4xl:justify-self-start">
         <Bars level={line.priority} /><span className="sr-only">{priorityWord[line.priority]}</span>
         {line.holdsUp > 0 && <span>Blocks {count(line.holdsUp, "task")}</span>}
       </td>
