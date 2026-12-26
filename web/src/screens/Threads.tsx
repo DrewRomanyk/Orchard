@@ -13,6 +13,7 @@ import { ThreadGlyph } from "../frame/Glyph.tsx";
 import { CLEANS_UP, Composer, Field, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
+import { arrive } from "../ui/focus.ts";
 import { Act, More, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
@@ -27,10 +28,10 @@ import { Pays, usePayer } from "./Payer.tsx";
 
 // Where the owner thinks something over with an agent, before it is a task. See docs/decisions/017-threads.md.
 
-const PAGE = "grid max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-5 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7";
+const PAGE = "mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-5 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7";
 const HEADING = "font-sans text-xl font-bold tracking-normal";
 /** As high as the window, so that the field stands at its end. */
-export const TALK = "flex min-h-[calc(100dvh-var(--bar))] w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7";
+export const TALK = "mx-auto flex min-h-[calc(100dvh-var(--bar))] w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7";
 
 export function ThreadsPage() {
   return (
@@ -76,7 +77,7 @@ export function NewThreadPage() {
   const threads = useRead(paths.read.threads);
   return (
     <div className={PAGE}>
-      <Title name="New thread" className="sr-only">New thread</Title>
+      <Title name="New thread" focus={false} className="sr-only">New thread</Title>
       <Wait of={threads} what="your last thread">{([last]) => <Begin last={last} />}</Wait>
     </div>
   );
@@ -93,6 +94,7 @@ function Begin({ last }: { last: Thread | undefined }) {
   const [told, tell] = useDraft<Omit<StartThread, "requestId">>("new-thread sent");
   const over = told !== undefined && !unsure && !sending;
   useEffect(() => { if (over) tell(undefined); }, [over, tell]);
+  useEffect(() => { arrive(document.getElementById("new-thread")); }, []);
   const set = (more: Partial<Draft>) => {
     const next = { ...draft, ...more };
     keep(next.text || next.account !== undefined || next.folder ? next : undefined);
@@ -172,7 +174,7 @@ export function ThreadPage({ id }: { id: string }) {
     <WaitPage of={together({ thread, talk })} name="thread">
       {({ thread, talk }) => (
         <div className={TALK}>
-          <Title name={thread.begins} className="sr-only"><Inert text={thread.begins} /></Title>
+          <Title name={thread.begins} focus={false} className="sr-only"><Inert text={thread.begins} /></Title>
           <Menu thread={thread} accounts={accounts} />
           <Place id="thread-menu" />
           <Became thread={thread} />
@@ -197,7 +199,7 @@ function Menu({ thread, accounts }: { thread: Thread; accounts: Account[] | unde
   const put = () => {
     if (!shown.facts || shown.changed.length) return;
     const { tap } = shown.facts;
-    void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, tap, { say: tap.away ? "Put away. You find it at the end of all threads" : "The thread is back", shows: paths.read.thread(id), focus: "title" });
+    void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, tap, { say: tap.away ? "Put away. You find it at the end of all threads" : "The thread is back", shows: paths.read.thread(id), focus: FIELD });
   };
   return (
     <>
@@ -271,6 +273,7 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   const paying = usePayer({
     about: `${key} ${run.generation}`, accounts, picked: written.told?.accountId ?? picked, before: run, reader: works ? run.accountId : undefined,
   });
+  useEffect(() => { arrive(document.getElementById(FIELD)); }, [id]);
   return (
     <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} done={() => { pick(undefined); paying.choosing.drop(); }}

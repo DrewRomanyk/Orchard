@@ -284,11 +284,12 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
     links: [link("t1")],
     fields: fields.map((one) => ({ ...one, title: one.name, type: "text" as const })),
   });
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), "Waits for its checks at GitHub");
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "failed" }])]), "A check failed at GitHub");
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "review", value: "needed" }])]), "Waits for review at GitHub");
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }])]), "Draft pull request at GitHub");
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }])]), "Ready to merge at GitHub");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), "Checks running");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "failed" }])]), "A check failed");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "review", value: "needed" }])]), "Waiting for approval");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }])]), "Not ready for review yet");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }])]), "Ready to merge");
+  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }])]), "Open pull request");
   assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }], "unknown")]), undefined);
   assert.equal(onItsWay("t2", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), undefined);
   assert.equal(onItsWay("t1", [{

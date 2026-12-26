@@ -81,7 +81,7 @@ time { white-space: nowrap; }
 .warning { position: fixed; z-index: 12; left: var(--side); right: 0; top: 14px; display: grid; justify-items: center; pointer-events: none; padding: 0 16px; }
 .warning .note { pointer-events: auto; max-width: 620px; margin: 0; font-size: .9375rem; box-shadow: 0 10px 30px rgb(0 0 0 / .22); padding: 14px 18px; }
 .warning .link { padding: 4px 0; }
-.page { padding: 16px var(--gutter) 64px; max-width: calc(var(--col-reading) + 2 * var(--gutter)); display: grid; gap: 18px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+.page { width: 100%; margin-inline: auto; padding: 16px var(--gutter) 64px; max-width: calc(var(--col-reading) + 2 * var(--gutter)); display: grid; gap: 18px; align-content: start; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 40rem) { .page { padding-top: 28px; } }
 .page > section { display: grid; gap: 12px; justify-items: start; padding-top: 20px; border-top: 1px solid var(--line); }
 .page > section > * { max-width: 100%; }

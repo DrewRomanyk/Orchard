@@ -61,7 +61,7 @@ export function Trouble({ of: { state, why, whySince, readAt } }: { of: Artifact
 export function ArtifactPage({ taskId, id }: { taskId: string; id: string }) {
   const task = useRead(paths.read.task(taskId));
   return (
-    <div className="grid max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+    <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <p><a href={href(["tasks", taskId])} className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-muted-foreground no-underline hover:text-foreground touch:min-h-touch"><ArrowLeft className="size-4" />{task.value ? <Inert text={task.value.title} /> : "Back to the task"}</a></p>
       <WaitPage of={task} name="task">{(now) => <ArtifactView id={id} task={now} page />}</WaitPage>
     </div>

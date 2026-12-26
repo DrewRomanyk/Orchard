@@ -18,7 +18,7 @@ export const theLead = (project: Project["id"], lead: Lead | undefined): Answers
 
 /** Who pays for the Lead, shown inside the account dialog. */
 export function Starts({ account }: { account: Account }) {
-  return <p className="text-muted-foreground"><Inert text={account.name} /> · <Inert text={account.pays} /></p>;
+  return <p className="text-muted-foreground">Paid by: <Inert text={account.pays} /></p>;
 }
 
 /** What sending to the Lead rests on, wherever that is. */

@@ -29,7 +29,7 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
         const project = projects.find((one) => one.id === projectId);
         if (!project) return <Missing title="This project does not exist" />;
         return (
-          <div className="grid max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+          <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
             <Title name="New task" focus={false} className="sr-only">New task</Title>
             <Ask project={project} projects={projects} pick={(id) => go(href(["projects", id, "new"]), { replace: true })} />
           </div>

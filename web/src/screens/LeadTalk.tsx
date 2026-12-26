@@ -5,6 +5,7 @@ import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Composer, Note, Tool, useWritten } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
+import { arrive } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useChange, useRead } from "../ui/use.ts";
@@ -23,7 +24,7 @@ export function LeadTalkPage({ id }: { id: string }) {
         if (!project) return <Missing title="This project does not exist" />;
         return (
           <div className={TALK}>
-            <Title name={`The Lead of ${project.name}`} className="sr-only">The Lead of <Inert text={project.name} /></Title>
+            <Title name={`The Lead of ${project.name}`} focus={!project.lead} className="sr-only">The Lead of <Inert text={project.name} /></Title>
             <WithLead project={project} />
           </div>
         );
@@ -77,7 +78,9 @@ function Reply({ project, lead, talk, opened }: { project: Project; lead: Lead; 
   const field = useId();
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   useEffect(() => {
-    if (opened && document.activeElement?.matches("[data-panel]")) document.getElementById(field)?.focus({ preventScroll: true });
+    if (opened) {
+      if (document.activeElement?.matches("[data-panel]")) document.getElementById(field)?.focus({ preventScroll: true });
+    } else arrive(document.getElementById(field));
   }, [opened, field]);
   return (
     <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={field} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}

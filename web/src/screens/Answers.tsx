@@ -48,14 +48,14 @@ function Through({ answered }: { answered: InboxItem[] }) {
   });
   if (!item) {
     return (
-      <div className="grid max-w-[calc(var(--col-reading)+2*var(--gutter))] justify-items-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+      <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] justify-items-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
         <Title name="The Lead’s answers" className="font-sans text-xl font-bold">{all.length ? "That was all" : "Nothing to look through"}</Title>
         <a href={NEEDS_YOU} className={buttonVariants({ className: "no-underline" })}>Back to Home</a>
       </div>
     );
   }
   return (
-    <div className="grid max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-3 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+    <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-3 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="flex items-center gap-1 text-sm text-muted-foreground">
         <span className="mr-1">{at + 1} of {all.length}</span>
         <Button variant="ghost" size="icon" aria-label="The one before" title="The one before (←)" disabled={at === 0} focusableWhenDisabled onClick={() => step(at - 1)}><ArrowLeft /></Button>

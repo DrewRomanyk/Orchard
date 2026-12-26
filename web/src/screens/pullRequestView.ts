@@ -210,7 +210,7 @@ export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rule
   const reviewState = fieldOf(artifact, "review");
   if (awaitingNames.length > 0 && (reviewState === "needed" || askedWithout > 0 || reviewsAwaited > 0)) {
     parts.push(awaitingNames.length === 1 ? `Waiting for ${awaitingNames[0]}'s approval` : `Waiting for ${list(awaitingNames)}`);
-  } else if (reviewState === "needed") {
+  } else if (reviewState === "needed" || askedWithout > 0 || reviewsAwaited > 0) {
     parts.push("Waiting for approval");
   }
 
@@ -257,32 +257,13 @@ export function flagSummary(artifact: Pick<Artifact, "fields" | "news" | "rules"
 export const saidOfFlag = (artifact: Pick<Artifact, "fields">, name: string): boolean =>
   name === "state" || (name === "percent" && fieldOf(artifact, "targeting") === "fractional");
 
-/** One-line live status for an accepted task that is on its way, derived from its linked artifacts when known. */
+/** One-line live status for an accepted task that is on its way, using `prNextStep` and `flagSummary` as the single source of wording. */
 export function onItsWay(taskId: string, artifacts: ArtifactSummary[] | undefined): string | undefined {
   const linked = artifacts?.filter((one) => one.state === "known" && one.links.some((link) => link.taskId === taskId)) ?? [];
   const pr = linked.find((one) => one.kindId === "orchard/pull-request" && prState(one) !== "merged" && prState(one) !== "closed");
   if (pr) {
-    const state = prState(pr);
-    if (state === "draft") return "Draft pull request at GitHub";
-    if (state === "open") {
-      if (fieldOf(pr, "in_queue") === true) return "In the merge queue at GitHub";
-      if (fieldOf(pr, "conflicts") === true) return "Has merge conflicts at GitHub";
-      const checks = fieldOf(pr, "checks");
-      if (checks === "failed") return "A check failed at GitHub";
-      if (checks === "waiting") return "Waits for its checks at GitHub";
-      const changesRequested = typeof fieldOf(pr, "changes_requested") === "number" ? Number(fieldOf(pr, "changes_requested")) : 0;
-      if (changesRequested > 0) return "Changes requested at GitHub";
-      const review = fieldOf(pr, "review");
-      const awaited = typeof fieldOf(pr, "reviews_awaited") === "number" ? Number(fieldOf(pr, "reviews_awaited")) : 0;
-      const askedWithout = typeof fieldOf(pr, "asked_without_approval") === "number" ? Number(fieldOf(pr, "asked_without_approval")) : 0;
-      if (review === "needed" || awaited > 0 || askedWithout > 0) return "Waits for review at GitHub";
-      const openConversations = typeof fieldOf(pr, "open_conversations") === "number" ? Number(fieldOf(pr, "open_conversations")) : 0;
-      if (openConversations > 0) return `${count(openConversations, "open conversation")} at GitHub`;
-      const merge = fieldOf(pr, "merge");
-      if (merge === "ready") return "Ready to merge at GitHub";
-      if (merge === "needs_update") return "Needs update from base at GitHub";
-      return "Open pull request at GitHub";
-    }
+    const step = prNextStep({ fields: pr.fields, actions: [], rules: [] }, undefined);
+    return step !== undefined ? step.replace(/\.$/, "") : prState(pr) === "open" ? "Open pull request" : undefined;
   }
   const flag = linked.find((one) => one.kindId === "orchard/flag-file");
   return flag ? flagSummary({ fields: flag.fields, news: [], rules: [] }) : undefined;

@@ -3,6 +3,7 @@ import { cn } from "cn";
 import { Button } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
 import { Menu, Search } from "../components/icons.tsx";
+import { plain } from "../text/inert.ts";
 import { OneLine } from "../text/Text.tsx";
 import { landed } from "../ui/focus.ts";
 import { BarEndPlace } from "./Bar.tsx";
@@ -22,7 +23,7 @@ export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?
         {shown.map((step, i) => (
           <li key={step.to} className={cn("flex min-w-0 items-center gap-2", step === last ? "shrink" : "max-w-56 shrink-[2]")}>
             {i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}
-            {step === last && !step.above ? <span aria-current="page" className="min-w-0 font-semibold"><Name of={step} /></span> : <Up step={step} />}
+            {step === last && !step.above ? <span aria-current="page" title={plain(step.name)} className="min-w-0 font-semibold"><Name of={step} /></span> : <Up step={step} />}
           </li>
         ))}
       </ol>
@@ -33,7 +34,7 @@ export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?
 
 const Up = ({ step }: { step: Step }) => <a href={step.to} className="flex min-h-8 min-w-0 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch"><Name of={step} /></a>;
 
-const Name = ({ of: { name, own } }: { of: Step }) => (own ? <span className="block truncate">{name}</span> : <OneLine text={name} />);
+const Name = ({ of: { name, own } }: { of: Step }) => (own ? <span title={name} className="block truncate">{name}</span> : <OneLine text={name} />);
 
 /** What a small screen has instead of the sidebar, which it opens as a drawer. */
 export function TopBar({ place, steps, searching, needs, target, onSearch, children }: { place: string; steps: Step[]; searching: boolean; needs: number | undefined; target: string | undefined; onSearch: () => void; children: ReactNode }) {
@@ -73,7 +74,7 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-sm">
           {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}<Up step={step} /></Fragment>)}
         </nav>
-      ) : <p className="min-w-0 flex-1 px-1.5 font-semibold">{here && <Name of={here} />}</p>}
+      ) : <p title={here && plain(here.name)} className="min-w-0 flex-1 px-1.5 font-semibold">{here && <Name of={here} />}</p>}
       <BarEndPlace />
       {/* What belongs to the page needs the room. Both are in the sidebar too. */}
       <div className="flex gap-1 [:not(:empty)+&]:hidden"><Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button><New target={target} look="ghost" /></div>

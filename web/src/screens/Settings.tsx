@@ -208,7 +208,7 @@ export function SettingsPage({ section }: { section?: Section }) {
   const active = section ?? "appearance";
   const [title, Page] = PAGES[active];
   return (
-    <div className="grid max-w-[calc(var(--col-table)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] items-start gap-10 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7 min-[56rem]:grid-cols-[13rem_minmax(0,1fr)]">
+    <div className="mx-auto grid w-full max-w-[calc(var(--col-table)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] items-start gap-10 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7 min-[56rem]:grid-cols-[13rem_minmax(0,1fr)]">
       <div className={cn("grid gap-5 min-[56rem]:sticky min-[56rem]:top-7", section && "max-[56rem]:hidden")}>
         {section ? <p className={cn(HEADING, "px-2.5 min-[56rem]:hidden")}>Settings</p> : <Title name="Settings" className={cn(HEADING, "min-[56rem]:sr-only")}>Settings</Title>}
         <nav aria-label="Settings" className="grid gap-0.5 max-[56rem]:gap-0 max-[56rem]:divide-y max-[56rem]:divide-border max-[56rem]:rounded-lg max-[56rem]:border max-[56rem]:border-border max-[56rem]:bg-background">

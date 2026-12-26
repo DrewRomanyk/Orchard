@@ -55,7 +55,7 @@ export function ProposalPage({ id, message }: { id: Id; message: number | undefi
         const project = projects.find((one) => one.id === id);
         if (!project) return <Missing title="This project does not exist" />;
         return (
-          <div className="grid max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-5 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+          <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-5 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
             {list ? <List list={list} project={project} initiatives={initiatives} /> : (
               <div className="grid gap-1">
                 <Title name="New tasks from the Lead" className="font-sans text-xl font-bold tracking-normal">No new tasks from the Lead</Title>

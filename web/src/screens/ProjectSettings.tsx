@@ -62,7 +62,7 @@ function Form({ project }: { project: Project }) {
   const elsewhere = running && !now.checks.some((c) => runsAlike(commandOf(c), running.check) && now.base.trim() === running.base) ? running : undefined;
   return (
     <div className="min-h-[calc(100dvh-var(--bar))] bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
-      <div className="grid max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-9">
+      <div className="mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-9">
         <Title name={`Settings of ${project.name}`} className="sr-only">Settings of <Inert text={project.name} /></Title>
         {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn(AFTER_SAVING); }} drop={() => { set(undefined); focusOn("main"); }} />}
         <Group id="workflow" name="Workflow">
@@ -175,7 +175,7 @@ function SaveBar({ children }: { children: ReactNode }) {
   useHandsOver(box, "main");
   return (
     <div ref={box} id={SAVE} role="group" aria-label="Save" tabIndex={-1} className="sticky bottom-0 z-2 mt-9 border-t border-border bg-background py-3">
-      <div className="flex max-w-(--col-reading) flex-wrap items-center justify-end gap-x-4 gap-y-2">{children}</div>
+      <div className="mx-auto flex w-full max-w-(--col-reading) flex-wrap items-center justify-end gap-x-4 gap-y-2">{children}</div>
     </div>
   );
 }

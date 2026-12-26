@@ -144,7 +144,7 @@ function KindDetail({ kind }: { kind: Kind }) {
   const extras = extraOverrideActions(kind);
   const hasActions = kind.actions.length > 0 || hidden.length > 0 || extras.length > 0;
   return (
-    <div className="grid max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-7 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
+    <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-7 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       {/* Header: name, version, and what this artifact type is for. */}
       <header className="grid gap-2">
         <div className="flex items-start gap-3">
