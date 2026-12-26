@@ -51,7 +51,7 @@ export function TopBar({ place, here, searching, needs, target, onSearch, childr
         </DialogTrigger>
         <DialogContent
           showCloseButton={false}
-          className="inset-y-0 left-0 block h-dvh max-h-none w-[min(20rem,88vw)] max-w-none translate-none gap-0 overflow-hidden rounded-none border-y-0 border-l-0 p-0 transition-[translate] data-starting-style:-translate-x-full data-starting-style:scale-100 data-starting-style:opacity-100 data-ending-style:-translate-x-full data-ending-style:scale-100 data-ending-style:opacity-100"
+          className="inset-y-0 left-0 block h-dvh max-h-none w-[min(19rem,86vw)] max-w-none translate-none gap-0 overflow-hidden rounded-none border-y-0 border-l-0 p-0 transition-[translate] data-starting-style:-translate-x-full data-starting-style:scale-100 data-starting-style:opacity-100 data-ending-style:-translate-x-full data-ending-style:scale-100 data-ending-style:opacity-100"
           // A page or the search takes the focus itself. Otherwise it goes back to the button.
           finalFocus={() => (left.current === "search" ? false : left.current ? landed() ?? true : true)}
           onClick={(event) => {
