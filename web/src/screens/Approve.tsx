@@ -11,7 +11,7 @@ import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
-import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, undecided } from "./facts.ts";
+import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 
@@ -45,7 +45,8 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
   const shown = useShown(known && (itself.sure || !begins) ? now : undefined, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
-    checks: CHECKS, ...startingNames(chosen, picked || !begins),
+    // Where the project loads only later, its checks are news only if they are others than the ones that count.
+    checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked || !begins),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.

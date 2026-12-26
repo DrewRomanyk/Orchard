@@ -287,6 +287,9 @@ test("an agent whose news came meanwhile stands beside the tap that lets it go o
   await expect(card(page)).not.toContainText("starts nothing");
   await audit(page);
   await card(page).getByRole("button", { name: "Let this task go on" }).click();
+  await expect(page.getByRole("region", { name: "This task goes on" })).toBeVisible();
+  mock.startApproved(mock.task("t-logs"));
+  mock.changed(["t-logs"]);
   await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
   expect(mock.task("t-logs").phaseDetails[0]!.run!.generation).toBe(2);
 });
