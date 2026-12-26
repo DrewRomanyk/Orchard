@@ -586,7 +586,7 @@ fn accepting_the_last_result_opens_its_pull_request() {
     assert_eq!(code, 400, "{why}");
     assert!(why.contains("already sent with something else"), "{why}");
     let done = orchard.task(&task);
-    assert_eq!(phase(&done, LAST)["result"]["decision"]["accepted"], true);
+    assert_eq!(phase(&done, LAST)["result"]["decision"]["kind"], "accepted");
     assert_eq!(
         (done["stage"].as_str(), last.opened()),
         (Some("on_its_way"), 1)
