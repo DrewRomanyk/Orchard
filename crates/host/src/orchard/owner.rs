@@ -14,9 +14,9 @@ use orchard_core::{
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Began, Choice, Completing, Decide, Dropping, LeadSetting,
-    LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Ranks, Receiver, Refusal as No, Running,
-    Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView,
-    Undoes, Word,
+    LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Ranks, Receiver, Refusal as No,
+    Running, Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped,
+    TaskView, Undoes, Word,
 };
 
 use super::{
@@ -781,7 +781,10 @@ impl OwnerDesk for Orchard {
     async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &sort.request_id);
-        did(self.store.sort_home(tap, show::by_sorted(sort.sorted)).await?)?;
+        did(self
+            .store
+            .sort_home(tap, show::by_sorted(sort.sorted))
+            .await?)?;
         self.changed();
         self.inbox().await
     }

@@ -1,9 +1,9 @@
 import { many } from "../../mock/many.ts";
-import type { Locator, Page } from "@playwright/test";
-import { asBefore, audit, expect, sidebar, test } from "./orchard.ts";
+import type { Page } from "@playwright/test";
+import { audit, expect, needsYou, sidebar, test } from "./orchard.ts";
 
 /** Chooses one row of a list that narrows another one. */
-async function narrow(page: Page, list: "Project" | "Kind" | "Initiative", to: string | RegExp): Promise<void> {
+async function narrow(page: Page, list: "Project" | "Initiative", to: string | RegExp): Promise<void> {
   await page.getByRole("button", { name: `${list}: ` }).click();
   await page.getByRole("menu", { name: `${list}: ` }).getByRole("menuitemradio", { name: to, exact: true }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -203,81 +203,6 @@ test("by state, every row names its project", async ({ page, orchard }) => {
   await expect(rows.filter({ hasText: "Keep unfinished edits" }).getByRole("paragraph")).toHaveText(["Build: has a question"]);
 });
 
-test("what needs you is a table that says where first", async ({ page, orchard }) => {
-  await orchard.open();
-  const table = page.getByRole("table", { name: "Needs you" });
-  await expect(table.getByRole("columnheader")).toHaveText(["Where", "Task", "What you decide", "Waiting since"]);
-  const row = table.getByRole("row").filter({ hasText: "Say when a council" });
-  await expect(row.getByRole("cell").first()).toHaveText("Engineering pack");
-  await expect(row.getByRole("rowheader")).toHaveText("Say when a council is worth it");
-  await expect(row.getByRole("cell").last()).toHaveText(/\d\d:\d\d$/);
-  const [where, task, decide] = await Promise.all([row.getByRole("cell").first(), row.getByRole("rowheader"), row.getByRole("link")].map((one) => one.boundingBox()));
-  // Beside each other, or below each other on a phone.
-  const [a, b, c] = [where!, task!, decide!].map((box) => (phone() ? box.y : box.x));
-  expect(a!).toBeLessThan(b!);
-  expect(b!).toBeLessThan(c!);
-});
-
-test("what needs you can be narrowed to a project and a kind, and Back finds it again", async ({ page, orchard }) => {
-  await orchard.open("needs-you");
-  const table = page.getByRole("table", { name: "Needs you" });
-  const rows = table.getByRole("rowheader");
-  const kind = page.getByRole("button", { name: "Kind: " });
-  const said = page.getByRole("main").getByRole("status");
-  await expect(rows).toHaveCount(8);
-  await expect(said).toHaveText("8 in all");
-  for (const [name, n] of [["Questions", 3], ["Results", 1], ["Designs", 2], ["Work to start", 2]] as const) {
-    await narrow(page, "Kind", `${name} (${n})`);
-    await expect(rows).toHaveCount(n);
-    await expect(said).toHaveText(`${n} of 8`);
-    await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(name === "Questions" ? 1 : 0);
-  }
-  await narrow(page, "Kind", "Questions (3)");
-  await narrow(page, "Project", "Engineering pack");
-  await expect(rows).toHaveText(["Say when a council is worth it"]);
-  await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(0);
-  expect(page.url()).toMatch(/#\/needs-you\?kind=question&project=/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  await audit(page);
-  await table.getByRole("link").click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Say when a council is worth it");
-  await page.goBack();
-  await expect(rows).toHaveCount(1);
-  await expect(kind).toHaveText("Questions (3)");
-  await narrow(page, "Kind", "Results (1)");
-  await expect(table).toHaveCount(0);
-  await page.getByRole("link", { name: "Show everything that needs you" }).click();
-  await expect(rows).toHaveCount(8);
-  await page.goto(`${orchard.url}#/needs-you?kind=constructor&project=gone`);
-  await expect(rows).toHaveCount(8);
-});
-
-for (const colorScheme of ["light", "dark"] as const) {
-  test(`each kind has the sign its rows have, also when it is chosen, ${colorScheme}`, async ({ page, orchard }) => {
-    await page.emulateMedia({ colorScheme });
-    await orchard.open("needs-you");
-    const sign = (of: Locator) => of.locator("svg:has(circle) path").getAttribute("d");
-    const row = (what: string) => page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: what });
-    const kind = page.getByRole("button", { name: "Kind: " });
-    const signs = { "Questions (3)": "How long should", "Results (1)": "Review the result", "Designs (2)": "r1 is ready to read", "Work to start (2)": "Start Build" };
-    const expected = await Promise.all(Object.values(signs).map((what) => sign(row(what))));
-    expect(new Set(expected).size).toBe(4);
-    await kind.focus();
-    await page.keyboard.press("Enter");
-    const options = page.getByRole("menu", { name: "Kind: " }).getByRole("menuitemradio");
-    await expect(options).toHaveText(["Every kind", ...Object.keys(signs)]);
-    await audit(page);
-    expect(await Promise.all(Object.keys(signs).map((name) => sign(options.filter({ hasText: name }))))).toEqual(expected);
-    // By keyboard alone.
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Enter");
-    await expect(kind).toHaveText("Results (1)");
-    await expect(kind).toBeFocused();
-    expect(await sign(kind)).toBe(expected[1]);
-  });
-}
-
 test("a task moves when its state changes, and nothing says that the owner has to act", async ({ page, orchard }) => {
   await orchard.open("work?state=working");
   const rows = page.getByRole("main").getByRole("listitem");
@@ -303,15 +228,16 @@ test("1200 tasks can be read and used", async ({ page, orchard }) => {
   await page.goBack();
   await expect(last).toBeInViewport();
   expect(Math.abs(await page.evaluate(() => scrollY) - there)).toBeLessThan(200);
-  await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("60 things need you");
-  await audit(page);
   // A long name is cut with its dots, inside the list.
   await page.getByRole("button", { name: "Project: " }).click();
   const long = page.getByRole("menuitemradio", { name: /^A project with a name/ });
   await expect(long).toBeVisible();
   const cut = await long.locator(".inert").evaluate((el) => [el.scrollWidth > el.clientWidth, el.getBoundingClientRect().right < el.closest("[role=menu]")!.getBoundingClientRect().right]);
   expect(cut).toEqual([true, true]);
+  await page.keyboard.press("Escape");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await needsYou(page, 60);
+  await audit(page);
 });
 
 test("a phase whose question the Lead looks at is not said to ask the owner", async ({ page, orchard }) => {
@@ -340,30 +266,13 @@ test("the names of projects in a filter keep the marks of hidden characters and 
   expect(await filter.getAttribute("aria-label")).not.toContain("\u202E");
 });
 
-test("answers of the Lead come a few at a time", async ({ page, orchard }) => {
-  many(orchard.mock, 2, 40);
-  await orchard.open();
-  const lead = page.getByRole("region", { name: "What the Lead takes care of" });
-  const answers = lead.getByRole("row").filter({ hasText: "The Lead answered" });
-  // Those it still looks at come first, because there the owner can step in.
-  const looks = lead.getByRole("row").filter({ hasText: "The Lead is looking at it" });
-  await expect(looks).toHaveCount(4);
-  await expect(answers).toHaveCount(1);
-  await lead.getByRole("button", { name: "Show 20 more of 70" }).click();
-  await expect(looks).toHaveCount(4);
-  await expect(answers).toHaveCount(21);
-  await expect(answers.nth(1).getByRole("link").first()).toBeFocused();
-});
-
 test("with nothing to do the page says where the rest is", async ({ page, orchard }) => {
   orchard.mock.world.tasks = orchard.mock.world.tasks.filter((task) => task.id === "t-pays");
   await orchard.open();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing needs you");
-  // There is nothing to narrow down.
-  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
-  await expect(page.getByText("0 in all")).toHaveCount(0);
-  await page.getByRole("main").getByRole("link", { name: "All work" }).click();
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(1);
+  await needsYou(page, 0);
+  await expect(page.getByRole("table", { name: "Needs you" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "What should be done?" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("link")).toHaveText("Show who pays before every start");
 });
 
 test("an initiative shows its goal and its tasks, and is found from its project, its tasks and the search", async ({ page, orchard }) => {
@@ -394,32 +303,14 @@ test("an initiative that asks whether it is complete needs the owner, who comple
   const [initiative] = mock.initiatives;
   for (const id of ["t-aside", "t-late"]) mock.task(id).stage = "dropped";
   await orchard.open();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("6 things need you");
+  await needsYou(page, 6);
   initiative!.state = "asks";
-  // Neither a number nor "None" before the list of initiatives says which one it is.
-  let go = () => {};
-  const free = new Promise<void>((done) => (go = done));
-  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
-  await orchard.open("needs-you?kind=initiative");
-  await page.reload();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("7 things need you");
-  await expect(page.getByText("Loading initiatives…")).toBeVisible();
-  await expect(page.getByRole("main")).not.toContainText("None");
-  await expect(page.getByText("0 of 7")).toHaveCount(0);
-  go();
-  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("columnheader").nth(1)).toHaveText("Initiative");
-  await page.unroute("**/api/initiatives");
-  await page.getByRole("button", { name: "Kind: " }).click();
-  await page.getByRole("menuitemradio", { name: "Every kind" }).click();
-  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("columnheader").nth(1)).toHaveText("Task or initiative");
-  await expect((await sidebar(page)).getByRole("link", { name: /^Needs you/ })).toContainText("7");
+  mock.changed();
+  await needsYou(page, 7);
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toContainText("7");
   if (phone()) await page.keyboard.press("Escape");
   // It holds up nothing, so it comes last.
-  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("row").last()).toContainText("Is this initiative complete?");
-  await narrow(page, "Kind", "Initiatives (1)");
-  await expect(page.getByRole("status").filter({ hasText: "1 of 7" })).toBeVisible();
-  await audit(page);
-  await page.getByRole("link", { name: /^Is this initiative complete\?/ }).click();
+  await page.getByRole("table", { name: "Needs you" }).getByRole("row").last().getByRole("link", { name: /^Initiative: / }).click();
   const card = page.getByRole("region", { name: "Is this initiative complete?" });
   await expect(card).toContainText("DoneList every journey in one index");
   await expect(card).toContainText(/Dropped.*Refuse late saves/);
@@ -436,141 +327,20 @@ test("an initiative that asks whether it is complete needs the owner, who comple
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/initiatives/i-handoff/reopen", body: { version: 2 } });
 });
 
-test("a message that waits for the Lead needs the owner, whose tap starts it for exactly what they saw", async ({ page, orchard }) => {
+test("a message that waits for the Lead needs the owner, who starts it beside the list", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  await needsYou(page, 8);
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("9 things need you");
-  await expect((await sidebar(page)).getByRole("link", { name: /^Needs you/ })).toContainText("9");
+  await needsYou(page, 9);
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toContainText("9");
   if (phone()) await page.keyboard.press("Escape");
-  const table = page.getByRole("table", { name: "Needs you" });
-  await expect(table.getByRole("columnheader").nth(1)).toHaveText("Task or Lead");
-  await narrow(page, "Kind", "Messages to a Lead (1)");
-  await expect(page.getByRole("status").filter({ hasText: "1 of 9" })).toBeVisible();
-  const row = table.getByRole("row").last();
-  await expect(row).toContainText("Your message to the Lead of “Engineering pack” waits.");
-  await expect(row).toContainText("Start the Lead with Claude Code to get an answer.");
-  await expect(row).toContainText("You wrote: “Is the review skill still too long?”");
-  await expect(row).toContainText("This starts an agent, the Lead, on the account Claude Code. Who pays: Your Claude plan.");
-  await audit(page);
-  // A second one arrives, so the tap would send more than the owner read.
-  mock.leftForLead("prj-pack", "And who uses it?");
-  const button = row.getByRole("button", { name: "Start the Lead" });
-  await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
-  await expect(row).toContainText("The last of 2 that wait: “And who uses it?”");
-  await row.getByRole("button", { name: "I read what changed" }).click();
-  await button.click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { accountId: "acc-claude", generation: 0, working: false, newest: 2, reviewed: false } });
-  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("text");
-  // It ended without an answer, so the same messages wait again. Its log comes first now.
-  const lead = mock.project("prj-pack").lead!;
-  Object.assign(lead, { status: "stopped", needsReview: true });
-  Object.assign(lead.run!, { endedAt: new Date().toISOString(), ending: "stopped", detail: "You stopped it." });
-  for (const one of mock.world.leadTalk.get("prj-pack")!) one.state = "waits";
-  mock.changed([], ["prj-pack"]);
-  await expect(button).toHaveAccessibleDescription("First confirm that you looked at the Lead’s log.");
-  await row.getByText("The log of its last run").click();
-  await expect(row).toContainText("Started for your message.");
-  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).scrollIntoViewIfNeeded();
-  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).check();
-  await button.click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ generation: 1, reviewed: true });
-});
-
-test("the row of a Lead waits for the project, says how the last run ended and why nothing can start", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  const lead = mock.project("prj-pack").lead!;
-  const at = new Date().toISOString();
-  const run = { generation: 3, accountId: "acc-claude", startedAt: at, publication: 0, revision: 0 };
-  Object.assign(lead, { status: "working", run });
-  mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  const { asked, hear } = await asBefore(page, "**/api/projects");
-  await orchard.open("needs-you");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  await asked;
-  // The run ends without an answer. The inbox says so first, and the project is late.
-  Object.assign(lead, { status: "idle", run: { ...run, endedAt: at, ending: "failed", detail: "It broke." } });
-  mock.changed([], ["prj-pack"]);
-  const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
-  const button = row.getByRole("button", { name: "Start the Lead" });
-  await expect(button).toHaveAccessibleDescription("Off until everything has loaded.");
-  await expect(row).not.toContainText("The Lead is at work");
-  await hear();
-  mock.changed([], ["prj-pack"]);
-  await expect(button).toHaveAccessibleDescription("");
-  await expect(row.getByRole("group", { name: "What changed" })).toHaveCount(0);
-  // It is not the first start.
-  await expect(row).toContainText(/The Lead’s last run failed at \d\d:\d\d\. It broke\./);
-  await audit(page);
-  // Nothing can start while nobody is signed in there, and the Host says why.
-  const claude = mock.world.accounts.find((one) => one.id === "acc-claude")!;
-  Object.assign(claude, { available: false, why: "Claude Code is not signed in. Run claude in a terminal." });
-  mock.changed();
-  await row.getByRole("button", { name: "I read what changed" }).click();
-  await expect(button).toHaveAccessibleDescription("Claude Code is not signed in. Run claude in a terminal.");
-  // At its limit the owner may still try.
-  Object.assign(claude, { limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
-  mock.changed();
-  await row.getByRole("button", { name: "I read what changed" }).click();
-  await expect(row).toContainText("is at its usage limit");
-  await row.getByRole("button", { name: "Try anyway with Claude Code" }).click();
-  await expect(row).toHaveCount(0);
-  expect(mock.project("prj-pack").lead!.run!.generation).toBe(4);
-});
-
-test("starting the Lead is refused if another window was first, and a lost answer never starts it twice", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  const lead = mock.project("prj-pack").lead!;
-  mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  const { asked, hear } = await asBefore(page, "**/api/projects");
-  // Nothing but the refusal lets the page hear of it.
-  await page.route("**/lead/messages", async (route) => { if (route.request().method() === "POST") await hear(); await route.fallback(); });
-  await orchard.open("needs-you");
-  await asked;
-  const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
-  const button = row.getByRole("button", { name: "Start the Lead" });
-  await expect(button).toHaveAccessibleDescription("");
-  // Another window started it, it ended without an answer, and this page has not heard of it yet.
-  const at = new Date().toISOString();
-  lead.run = { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "finished", publication: 0, revision: 0 };
-  await button.click();
-  await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
-  await row.getByRole("button", { name: "I read what changed" }).click();
-  await expect(row).toContainText("The Lead’s last run finished at");
-  // The tap does not arrive, and then only its answer does not.
-  mock.up = false;
-  await button.click();
-  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
-  mock.up = true;
-  await expect(button).toHaveAccessibleDescription("");
-  mock.loseAnswers = true;
-  await button.click();
-  await expect(row).toHaveCount(0);
-  mock.loseAnswers = false;
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  // The row went by itself, and the focus is not lost with it.
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  expect(lead.run.generation).toBe(2);
-});
-
-test("an answer that is lost only after the row has gone leaves the focus on the heading", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  const heading = page.getByRole("heading", { level: 1 });
-  await page.route("**/lead/messages", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    await route.fetch();
-    await expect(heading).toBeFocused();
-    await route.abort();
-  });
-  await orchard.open("needs-you");
-  await page.getByRole("row").filter({ hasText: "Your message to the Lead" }).getByRole("button", { name: "Start the Lead" }).click();
-  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
-  await expect(heading).toBeFocused();
+  await page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: "Lead: Your message to the Lead waits" }).click();
+  await expect(page.getByText("Is the review skill still too long?")).toBeVisible();
+  await page.getByRole("button", { name: "Start the Lead" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { accountId: "acc-claude", newest: 1 } });
+  if (phone()) await page.goBack();
+  await needsYou(page, 8);
 });
 
 test("completing an initiative with open work names each task, stops their workers and needs a yes for exactly that", async ({ page, orchard }) => {

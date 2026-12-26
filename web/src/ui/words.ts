@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
+import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -56,6 +56,8 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   news: "News to read",
   dropped: "Dropped",
 };
+
+export const priorityWord: Record<Priority, string> = { urgent: "Urgent", high: "High", normal: "Normal", low: "Low" };
 
 /** What a thread is at, if there is anything to say. */
 export const threadWord = ({ status, waits, unread }: Pick<Thread, "status" | "waits" | "unread">): string | undefined =>
@@ -266,6 +268,13 @@ export function silence(sure: number): string | undefined {
   const minutes = Math.floor(sure / 60_000);
   if (!(minutes >= 5)) return undefined;
   return minutes < 60 ? count(minutes, "minute") : count(Math.floor(minutes / 60), "hour");
+}
+
+/** How long something waits or runs, in the largest unit that fits. */
+export function howLong(since: string, now = Date.now()): string {
+  const minutes = Math.floor((now - Date.parse(since)) / 60_000);
+  if (Number.isNaN(minutes)) return "";
+  return minutes < 1 ? "now" : minutes < 60 ? `${minutes} min` : minutes < 48 * 60 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 60 / 24)} days`;
 }
 
 /** How this browser's language writes the time. */

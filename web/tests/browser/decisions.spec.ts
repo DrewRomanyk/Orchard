@@ -1449,21 +1449,6 @@ test("the keyboard never reaches the overview while another tab hides it", async
   }
 });
 
-test("questions and results come first, and one task stays together", async ({ page, orchard }) => {
-  await orchard.open();
-  const needs = page.getByRole("table", { name: "Needs you" });
-  await expect(needs.getByRole("link", { name: "Start Build" })).toBeVisible();
-  const links = await needs.getByRole("link").allTextContents();
-  const about = needs.getByRole("row").filter({ hasText: "Replay an approval after a restart" });
-  await expect(about.getByRole("link")).toHaveText(["Question: Should the journey also stop between the receipt and the message?", "Read and approve the design"]);
-  // Its second item stands right after its first one, and not among the others that can wait.
-  const design = links.findIndex((text) => text.startsWith("Question: Should the journey")) + 1;
-  expect(links[design]).toBe("Read and approve the design");
-  const holdsUp = links.filter((_, at) => at !== design).map((text) => /^(Question:|Review the result)/.test(text));
-  expect(holdsUp).toEqual([true, true, true, true, false, false, false]);
-  await expect(page.getByText("3 questions and 1 result hold up work, so they come first.")).toBeVisible();
-});
-
 test("a log from another day keeps its columns apart", async ({ page, orchard }) => {
   for (const line of orchard.mock.world.logs.get("t-drafts-build")!) line.at = "2026-11-28T22:44:00Z";
   await orchard.open("tasks/t-drafts?show=log");

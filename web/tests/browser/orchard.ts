@@ -86,6 +86,12 @@ async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (
   expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
 }
 
+/** Home says that so many things need the owner. */
+export async function needsYou(page: Page, many: number): Promise<void> {
+  await expect(page.locator("h1")).toHaveText(many ? "Needs you" : "Nothing needs you");
+  if (many) await expect(page.locator("main [data-slot=many]")).toHaveText(String(many));
+}
+
 /** The sidebar. On a phone it is in a drawer, which this opens. */
 export async function sidebar(page: Page): Promise<Locator> {
   const nav = page.getByRole("navigation", { name: "Orchard" });

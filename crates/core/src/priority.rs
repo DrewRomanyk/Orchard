@@ -81,7 +81,7 @@ pub enum Sorted {
 
 /// What the place of something in the list rests on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Weight<'a> {
+pub struct Turn<'a> {
     pub holds_up: usize,
     pub priority: Priority,
     /// As ISO 8601 in UTC, always with as many digits. What nobody can date stands last.
@@ -89,7 +89,7 @@ pub struct Weight<'a> {
 }
 
 impl Sorted {
-    pub fn compare(self, a: Weight<'_>, b: Weight<'_>) -> Ordering {
+    pub fn compare(self, a: Turn<'_>, b: Turn<'_>) -> Ordering {
         let holds_up = || b.holds_up.cmp(&a.holds_up);
         let priority = || b.priority.cmp(&a.priority);
         let oldest = || (a.since.is_none(), a.since).cmp(&(b.since.is_none(), b.since));
@@ -103,7 +103,9 @@ impl Sorted {
 
 /// How many tasks stand still behind each one, also those behind these. `waits` has the task that
 /// waits and the one that it waits for.
-pub fn held_up<'a>(waits: impl IntoIterator<Item = (&'a str, &'a str)>) -> BTreeMap<&'a str, usize> {
+pub fn held_up<'a>(
+    waits: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> BTreeMap<&'a str, usize> {
     let mut behind: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for (waits, on) in waits {
         behind.entry(on).or_default().insert(waits);
@@ -140,7 +142,10 @@ mod tests {
             assert_eq!(ranked, Ranked { priority, by });
         }
         for (priority, name) in Priority::NAMES {
-            assert_eq!((priority.name(), Priority::named(name)), (name, Some(priority)));
+            assert_eq!(
+                (priority.name(), Priority::named(name)),
+                (name, Some(priority))
+            );
         }
         assert_eq!(Priority::named("someday"), None);
     }
@@ -148,7 +153,7 @@ mod tests {
     #[test]
     fn what_holds_up_others_stands_first_and_the_owner_can_choose_otherwise() {
         let one = |name, holds_up, priority, since| {
-            let weight = Weight {
+            let weight = Turn {
                 holds_up,
                 priority,
                 since,
@@ -187,7 +192,10 @@ mod tests {
     fn a_task_holds_up_also_what_stands_behind_those_that_wait_for_it() {
         let waits = [("b", "a"), ("c", "b"), ("d", "a"), ("d", "c"), ("x", "y")];
         let found = held_up(waits);
-        assert_eq!(found, BTreeMap::from([("a", 3), ("b", 2), ("c", 1), ("y", 1)]));
+        assert_eq!(
+            found,
+            BTreeMap::from([("a", 3), ("b", 2), ("c", 1), ("y", 1)])
+        );
         // Orchard refuses a circle, and an old one must not hang the page.
         assert_eq!(held_up([("a", "b"), ("b", "a")])["a"], 1);
     }

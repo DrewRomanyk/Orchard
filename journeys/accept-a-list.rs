@@ -276,15 +276,19 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     assert_eq!(first.summary.workflow, "Build a change");
     assert_eq!(first.text, "How Write a month as CSV works");
     assert_eq!(first.revisions[0].author, "codex", "the Lead wrote it");
-    assert_eq!(first.summary.publication.unwrap().by, "drew");
+    assert_eq!(first.summary.publication.as_ref().unwrap().by, "drew");
     let second = store.task("home", button).await?.unwrap();
     assert!(second.summary.publication.is_none(), "it is a draft");
-    let ranked = [&first, &second].map(|task| (task.summary.ranked.priority, task.summary.ranked.by));
+    let ranked =
+        [&first.summary, &second.summary].map(|task| (task.ranked.priority, task.ranked.by));
     let expected = [
         (Priority::Normal, SaidBy::Nobody),
         (Priority::High, SaidBy::Own),
     ];
-    assert_eq!(ranked, expected, "what the Lead proposed and the owner accepted");
+    assert_eq!(
+        ranked, expected,
+        "what the Lead proposed and the owner accepted"
+    );
     let waits = &second.summary.plan.waits;
     assert_eq!((&waits[0].wait.on, waits[0].by_owner), (format, true));
 

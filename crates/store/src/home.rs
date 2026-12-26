@@ -102,7 +102,9 @@ pub(crate) async fn sorted(tx: &mut SqliteConnection, space: &str) -> Result<Sor
         .bind(space)
         .fetch_optional(tx)
         .await?;
-    let known = SORTED.iter().find(|(_, name)| chosen.as_deref() == Some(name));
+    let known = SORTED
+        .iter()
+        .find(|(_, name)| chosen.as_deref() == Some(name));
     Ok(known.map_or_else(Sorted::default, |(sorted, _)| *sorted))
 }
 
@@ -129,10 +131,7 @@ pub(crate) async fn steps(
 }
 
 /// The questions that a Lead answered and the owner looked at.
-pub(crate) async fn looked_at(
-    tx: &mut SqliteConnection,
-    space: &str,
-) -> Result<BTreeSet<String>> {
+pub(crate) async fn looked_at(tx: &mut SqliteConnection, space: &str) -> Result<BTreeSet<String>> {
     let rows: Vec<String> = sqlx::query_scalar("SELECT request FROM looked_at WHERE space=?")
         .bind(space)
         .fetch_all(tx)

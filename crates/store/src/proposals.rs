@@ -570,12 +570,14 @@ impl Store {
         .bind(space)
         .fetch_all(&self.0)
         .await?;
-        let open = open.into_iter().map(|(project, message, number, at)| OpenList {
-            project,
-            message,
-            number,
-            at,
-        });
+        let open = open
+            .into_iter()
+            .map(|(project, message, number, at)| OpenList {
+                project,
+                message,
+                number,
+                at,
+            });
         Ok(open.collect())
     }
 }
@@ -823,7 +825,7 @@ async fn create(
             .bind(&made.0)
             .bind(&shown.project)
             .bind(initiative)
-            .execute(tx)
+            .execute(&mut *tx)
             .await?;
     }
     let priority = line.priority.as_deref().and_then(Priority::named);

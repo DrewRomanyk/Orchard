@@ -457,7 +457,9 @@ pub(crate) async fn asking(
     };
     let asks = open.into_iter().map(|(id, project, _)| AskingInitiative {
         ranked: priorities.of_initiative(&id, &project),
-        since: known.get(&*id).and_then(|all| all.iter().filter_map(ended).max()),
+        since: known
+            .get(&*id)
+            .and_then(|all| all.iter().filter_map(ended).max()),
         id,
         project,
     });

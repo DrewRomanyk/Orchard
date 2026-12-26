@@ -13,6 +13,7 @@ import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { count, dayOf, initiativeWord, withoutOf } from "../ui/words.ts";
+import { PriorityMenu } from "./Priority.tsx";
 import { WorkRow } from "./Work.tsx";
 
 const SIGN: Record<Exclude<InitiativeState, "asks">, State> = {
@@ -48,7 +49,10 @@ function Page({ initiative, project, tasks, all, states, inbox, asks }: {
       <div className="grid gap-1">
         <p className="text-sm"><a className="text-primary" href={href(["projects", initiative.projectId])}>{project === undefined ? "Project" : <Inert text={project} />}</a></p>
         <p><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}</Sign></p>
-        <Title name={name} className="font-sans text-xl font-bold tracking-normal"><Inert text={name} /></Title>
+        <div className="flex items-start gap-2">
+          <Title name={name} className="mr-auto font-sans text-xl font-bold tracking-normal"><Inert text={name} /></Title>
+          <PriorityMenu of="initiative" id={initiative.id} priority={initiative.priority} above="project" />
+        </div>
       </div>
       <Facts rows={[
         ["Goal", <Inert text={goal} />],

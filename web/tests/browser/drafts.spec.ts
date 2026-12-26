@@ -27,9 +27,9 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   const lines = Array.from({ length: 60 }, (_, n) => `- Point ${n} of a long design that nobody should have to look for inside of a small field.`);
   leave(mock, { design: ["## Outcome", "", "The log says why.", "", ...lines, "", "## Money", "", "Buy a server."].join("\n") });
   await orchard.open("needs-you?kind=draft");
-  const row = page.getByRole("row", { name: /Read a draft by Claude Code/ });
-  await expect(row).toContainText("The tool says: “Say in the log why a check was skipped”");
-  await expect(row).toContainText("It is thrown away at");
+  const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Draft" });
+  await expect(row).toContainText("Say in the log why a check was skipped");
+  await expect(row).toContainText("Written by Claude Code");
   await expect(row.getByRole("button")).toHaveCount(0);
   await audit(page);
 
@@ -99,7 +99,7 @@ test("the owner throws a draft away, and nothing is created", async ({ page, orc
   leave(mock);
   await orchard.open("projects/prj-orchard/new?draft=1");
   await form(page).away.click();
-  await expect(page).toHaveURL(/#\/needs-you$/);
+  await expect(page).toHaveURL(/#\/home$/);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/drafts/1/throw-away" });
   expect(mock.world.tasks.length).toBe(tasks);
   await orchard.open("projects/prj-orchard/new?draft=1");
@@ -120,7 +120,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   mock.changed();
   // A paused project asks for nothing. The page of the tools still has it.
   await orchard.open("needs-you?kind=draft");
-  await expect(page.getByRole("row", { name: /Read a draft/ })).toHaveCount(1);
+  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Draft" })).toHaveCount(1);
   await orchard.open("connected-tools");
   const drafts = page.getByRole("region", { name: "2 drafts for you" });
   await expect(drafts).toContainText("A draft that you don’t open for 30 days is thrown away.");
@@ -238,7 +238,7 @@ test("a form whose “Create task” is on its way is still locked when the owne
   mock.slow = 1500;
   await create.click();
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.locator("h1")).toContainText("need you");
+  await expect(page.locator("h1")).toHaveText("Needs you");
   await page.goBack();
   await expect(title).toBeDisabled();
   await expect(create).toBeDisabled();
@@ -309,7 +309,7 @@ test("throwing a changed draft away asks once, and the template says that it is 
   expect(orchard.sent().filter(({ path }) => path.endsWith("/throw-away"))).toEqual([]);
   await audit(page);
   await away.click();
-  await expect(page).toHaveURL(/#\/needs-you$/);
+  await expect(page).toHaveURL(/#\/home$/);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/drafts/1/throw-away" });
 });
 
@@ -336,7 +336,7 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await expect(tool).toContainText("Every program that you start can use the file of this tool, and then it can leave drafts too.");
   await audit(page);
   await allow.click();
-  await expect(tool).toContainText("It may leave drafts of new tasks. They wait under Needs you, or below if the project is paused.");
+  await expect(tool).toContainText("It may leave drafts of new tasks. They wait on Home, or below if the project is paused.");
   await expect(tool.getByRole("heading", { name: "Claude Code" })).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/readers/e1/drafts", body: { allow: true, choice: 0 } });
   await expect(tool).not.toContainText("thrown away too");

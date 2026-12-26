@@ -9,7 +9,6 @@ import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
-import { Line } from "./Needs.tsx";
 
 // What a connected tool wrote down for the owner: a new task that is only a text. It is read and changed in the form for a
 // new task (NewTask.tsx). Nothing creates a task from a list, because the tool reads what workers wrote.
@@ -17,19 +16,6 @@ import { Line } from "./Needs.tsx";
 export const DAYS = 30;
 
 const pageOf = ({ projectId, number }: Draft) => href(["projects", projectId, "new"], { draft: String(number) });
-
-/** One under "Needs you". Until it is read, only its number is known. */
-export function DraftWaits({ number, draft, project }: { number: number; draft: Draft | undefined; project: Project | undefined }) {
-  return (
-    <Line id={`d-${number}`} to={draft ? pageOf(draft) : NEEDS_YOU} where={project?.name} name="New task" state="approve_design" {...(draft && { at: draft.at })}
-      title={draft ? <>Read a draft by <Inert text={draft.tool} /></> : "Read a draft"}>
-      {draft && <>
-        <p className="text-sm text-muted-foreground">The tool says: <Quote text={draft.title} /></p>
-        <p className="text-sm text-muted-foreground"><Goes draft={draft} /></p>
-      </>}
-    </Line>
-  );
-}
 
 const Goes = ({ draft: { goesAt } }: { draft: Draft }) => <>It is thrown away at <When at={goesAt} />, unless you open it.</>;
 

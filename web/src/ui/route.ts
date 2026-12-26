@@ -18,7 +18,8 @@ export function href(path: string[], params: Params = {}): string {
   return "#/" + path.map(encodeURIComponent).join("/") + (tail && "?" + tail);
 }
 
-export const NEEDS_YOU = href(["needs-you"]);
+/** Home, where all that needs the owner stands. */
+export const NEEDS_YOU = href(["home"]);
 
 /** What stands at the right beside a page, such as "lead.prj-1". routes.tsx says what each one is. */
 const PANEL = "panel";
@@ -29,8 +30,8 @@ export function withPanel(hash: string, panel?: string): string {
   return href(path, { ...Object.fromEntries(query), [PANEL]: panel });
 }
 
-/** The page of what needs the owner is also at the addresses it had before. */
-const same = (hash: string) => (["", "#/", "#/inbox"].includes(hash) ? NEEDS_YOU : hash);
+/** Home is also at the addresses it had before. */
+const same = (hash: string) => (["", "#/", "#/inbox", "#/needs-you"].includes(hash) ? NEEDS_YOU : hash);
 
 /** Also reads an address typed by hand, in which a "%" may stand for nothing. */
 export function parse(hash: string): Place {

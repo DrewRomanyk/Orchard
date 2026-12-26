@@ -1353,6 +1353,7 @@ impl TaskSummary {
             flag: self.plan.flag.clone(),
             initiative: self.initiative.clone(),
             only_reads: self.plan.only_reads,
+            ranked: self.ranked,
         }
     }
 }

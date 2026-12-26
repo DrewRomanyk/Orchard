@@ -724,10 +724,10 @@ test("a result that is with the Lead asks for nothing, and the owner can still h
   build.checks.forEach((c) => (c.state = "pass"));
   build.result!.offer = { with: "lead" };
   await orchard.open("needs-you");
-  const its = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("row", { name: /The result of Build/ });
-  await expect(its).toContainText("The Lead is looking at it");
+  const its = page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: task.title });
+  await expect(its).toContainText("The Lead looks at its result");
   await audit(page);
-  await its.getByRole("link", { name: /The result of Build/ }).click();
+  await its.getByRole("link").click();
   await expect(page.locator("#main header p").first()).toHaveText("The Lead is looking at a resultCodex");
   await expect(page.getByRole("button", { name: "Build With the Lead" })).toBeVisible();
   const result = page.getByRole("article", { name: "Result of Build" });

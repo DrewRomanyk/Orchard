@@ -90,7 +90,7 @@ for (const theme of ["Lake", "Stone"]) {
 }
 
 test("12 or 24 hours counts for every time, also in another tab", async ({ page, orchard }) => {
-  await orchard.open("needs-you");
+  await orchard.open("tasks/t-aside");
   const times = page.locator("time");
   const all = async () => { await expect(times.first()).toBeVisible(); return times.allTextContents(); };
   for (const time of await all()) expect(time).toMatch(/\d\d:\d\d$/);

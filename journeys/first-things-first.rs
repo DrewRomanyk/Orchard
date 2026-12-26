@@ -146,7 +146,10 @@ fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
     let question = text(&task["requests"][0]["id"]);
     orchard.until(&works, BUILD, |phase| {
         let log = orchard.log(phase);
-        log.as_array().unwrap().iter().any(|line| line["kind"] == "said")
+        log.as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line["kind"] == "said")
     });
 
     let item = |inbox: &Value, kind: &str| {
@@ -204,7 +207,11 @@ async fn data_of_number_46_gets_priorities_and_a_tap_counts_once() -> sqlx::Resu
     let again = set(once, Ranks::Task(&task), high, None).await?;
     assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
     assert_eq!(ranked().await?, (Priority::Low, SaidBy::Own));
-    for nobody in [Ranks::Project("p9"), Ranks::Initiative(&task), Ranks::Task("t9")] {
+    for nobody in [
+        Ranks::Project("p9"),
+        Ranks::Initiative(&task),
+        Ranks::Task("t9"),
+    ] {
         let missing = set(desk::tap(), nobody, high, None).await?;
         assert_eq!(missing, Tapped::Refused(Refusal::Missing));
     }

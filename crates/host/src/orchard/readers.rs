@@ -355,9 +355,10 @@ impl ReaderDesk for Orchard {
             let need = match line.of {
                 LineOf::Item => (items.get(&*line.id)).and_then(|item| {
                     let task = tasks.get(&*item.task_id)?;
-                    let by_lead = task.requests.iter().any(|one| {
-                        Some(&one.id) == item.request_id.as_ref() && one.worded.by_lead
-                    });
+                    let by_lead = task
+                        .requests
+                        .iter()
+                        .any(|one| Some(&one.id) == item.request_id.as_ref() && one.worded.by_lead);
                     let (what, said) = asked(item, by_lead)?;
                     // A connected tool can reach all that the owner can, so like a Lead it hears nothing of it.
                     let said = said.filter(|_| !strange.contains(&task.id));
@@ -515,11 +516,7 @@ impl Orchard {
     /// Everything that needs the owner, with the tasks that it is about.
     pub(super) async fn needs(&self) -> Reply<(store::InboxView, Inbox)> {
         let known = self.store.inbox(SPACE).await?;
-        let items = show::inbox(
-            &known,
-            &self.around(None).await?,
-            &self.half_sent().await?,
-        );
+        let items = show::inbox(&known, &self.around(None).await?, &self.half_sent().await?);
         let talks = self.store.threads(SPACE).await?;
         let more = show::More {
             leads: self.store.leads_to_start(SPACE).await?,
@@ -527,9 +524,7 @@ impl Orchard {
             drafts: self.store.drafts(SPACE).await?,
             plugins: self.holding_plugins(),
             kinds: self.standing_kinds().await?,
-            threads: (talks.into_iter())
-                .filter(threads::needs_a_tap)
-                .collect(),
+            threads: (talks.into_iter()).filter(threads::needs_a_tap).collect(),
         };
         let inbox = show::needs(&known, items, more);
         Ok((known, inbox))

@@ -136,9 +136,9 @@ test("an answer leaves an open menu its focus", async ({ page, orchard }) => {
   await orchard.open("needs-you");
   const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
   await expect(row).toBeVisible();
-  const answers = await hold(page, "**/lead/messages");
-  await row.getByRole("button", { name: "Start the Lead" }).click();
-  const button = page.getByRole("button", { name: /^Kind:/ });
+  const answers = await hold(page, "**/answer");
+  await page.getByRole("button", { name: /, suggested$/ }).click();
+  const button = page.getByRole("button", { name: /^Order:/ });
   await button.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu");

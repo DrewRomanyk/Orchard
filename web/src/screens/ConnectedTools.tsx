@@ -5,7 +5,7 @@ import { cardVariants } from "../components/card.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
 import { Act, Field, Summary, Title, ToCopy, Unsure, Wait, When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
+import { NEEDS_YOU } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { count, inShell } from "../ui/words.ts";
@@ -121,7 +121,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
   if (mayDraft) {
     return (
       <>
-        <p><b>It may leave drafts of new tasks.</b> They wait under <a href={href(["needs-you"], { kind: "draft" })} className="text-primary">Needs you</a>, or below if the project is paused. At most 5 wait at once. If you end this, those that are there stay.</p>
+        <p><b>It may leave drafts of new tasks.</b> They wait on <a href={NEEDS_YOU} className="text-primary">Home</a>, or below if the project is paused. At most 5 wait at once. If you end this, those that are there stay.</p>
         <Act change={change} shown={shown} onAct={set(false)}><span>No more drafts from <Inert text={name} /></span></Act>
       </>
     );

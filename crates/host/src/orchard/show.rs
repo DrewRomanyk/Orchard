@@ -14,7 +14,7 @@ use orchard_core::{
     initiative::Standing,
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
-    priority::{self, Weight, held_up},
+    priority::{self, Turn, held_up},
     question::{Kind, State},
     review::Word as Says,
     wait::{Step, accepted},
@@ -1631,7 +1631,10 @@ pub fn inbox(
         item.kind != InboxKind::LeadAnswered
             || request.is_none_or(|request| !known.looked_at.contains(request))
     });
-    for item in items.iter_mut().filter(|item| item.kind == InboxKind::Working) {
+    for item in items
+        .iter_mut()
+        .filter(|item| item.kind == InboxKind::Working)
+    {
         let phase = item.phase_id.as_ref();
         item.step = phase.and_then(|phase| known.steps.get(phase)).map(step);
     }
@@ -1739,7 +1742,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
             waits_in(&task.project, item.kind == InboxKind::Question);
         }
     }
-    let weights = Weights::of(known);
+    let weights = Turns::of(known);
     // Two of the same weight keep an order that is the same at each look.
     items.sort_by(|a, b| {
         let [one, other] = [a, b].map(|item| weights.of_item(item));
@@ -1770,12 +1773,12 @@ fn count(n: usize) -> i64 {
 }
 
 /// What the place of each item in the list rests on.
-struct Weights<'a> {
+struct Turns<'a> {
     held_up: BTreeMap<&'a str, usize>,
     tasks: BTreeMap<&'a str, priority::Priority>,
 }
 
-impl<'a> Weights<'a> {
+impl<'a> Turns<'a> {
     /// A task that is done or dropped holds up nothing, and neither does a point that is reached.
     fn of(known: &'a store::InboxView) -> Self {
         let open = known.tasks.iter();
@@ -1795,9 +1798,9 @@ impl<'a> Weights<'a> {
         }
     }
 
-    fn of_item<'b>(&self, item: &'b InboxItem) -> Weight<'b> {
+    fn of_item<'b>(&self, item: &'b InboxItem) -> Turn<'b> {
         let task = &*item.task_id;
-        Weight {
+        Turn {
             holds_up: self.held_up.get(task).copied().unwrap_or(0),
             priority: self.tasks.get(task).copied().unwrap_or_default(),
             since: Some(&item.at),
@@ -1808,12 +1811,12 @@ impl<'a> Weights<'a> {
 /// Everything that needs the owner and is not held by a pause, in the order that they chose.
 fn lines(
     known: &store::InboxView,
-    weights: &Weights<'_>,
+    weights: &Turns<'_>,
     items: &[InboxItem],
     asking: &[&store::AskingInitiative],
     more: &More,
 ) -> Vec<InboxLine> {
-    let line = |of, id: &str, weight: Weight<'_>| InboxLine {
+    let line = |of, id: &str, weight: Turn<'_>| InboxLine {
         of,
         id: id.into(),
         priority: priority(weight.priority),
@@ -1821,25 +1824,33 @@ fn lines(
         message: None,
         since: weight.since.map(Into::into),
     };
-    let in_project = |project: &str| Weight {
-        priority: known.projects.get(project).copied().unwrap_or_default().priority,
-        ..Weight::default()
+    let in_project = |project: &str| Turn {
+        priority: known
+            .projects
+            .get(project)
+            .copied()
+            .unwrap_or_default()
+            .priority,
+        ..Turn::default()
     };
     let mut lines = Vec::new();
-    for item in items.iter().filter(|item| item.section == Section::NeedsYou) {
+    for item in items
+        .iter()
+        .filter(|item| item.section == Section::NeedsYou)
+    {
         lines.push(line(LineOf::Item, &item.id, weights.of_item(item)));
     }
     for one in asking {
         let since = one.since.map(moment);
-        let weight = Weight {
+        let weight = Turn {
             priority: one.ranked.priority,
             since: since.as_deref(),
-            ..Weight::default()
+            ..Turn::default()
         };
         lines.push(line(LineOf::Initiative, &one.id, weight));
     }
     for one in &more.proposals {
-        let weight = Weight {
+        let weight = Turn {
             since: Some(&one.at),
             ..in_project(&one.project)
         };
@@ -1849,28 +1860,28 @@ fn lines(
         });
     }
     for (project, since) in &more.leads {
-        let weight = Weight {
+        let weight = Turn {
             since: Some(since),
             ..in_project(project)
         };
         lines.push(line(LineOf::Lead, project, weight));
     }
     for draft in &more.drafts {
-        let weight = Weight {
+        let weight = Turn {
             since: Some(&draft.at),
             ..in_project(&draft.project)
         };
         lines.push(line(LineOf::Draft, &draft.number.to_string(), weight));
     }
     for one in &more.threads {
-        let weight = Weight {
+        let weight = Turn {
             since: one.waits.as_deref(),
-            ..Weight::default()
+            ..Turn::default()
         };
         lines.push(line(LineOf::Thread, &one.id, weight));
     }
     lines.sort_by(|a, b| {
-        let [one, other] = [a, b].map(|line| Weight {
+        let [one, other] = [a, b].map(|line| Turn {
             holds_up: usize::try_from(line.holds_up).unwrap_or(0),
             priority: by_priority(line.priority),
             since: line.since.as_deref(),

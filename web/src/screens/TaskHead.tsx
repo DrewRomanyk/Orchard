@@ -10,6 +10,7 @@ import { accountName, isStopping, phaseWord } from "../ui/words.ts";
 import { FromThread } from "./HandOver.tsx";
 import { nextOf } from "./Next.tsx";
 import { AtNow } from "./OutOfSight.tsx";
+import { PriorityMenu } from "./Priority.tsx";
 
 /** What the inbox says about this task. Nothing until it is here, because only it knows whether something needs the owner. */
 function useAbout(task: Task) {
@@ -39,7 +40,10 @@ export function Head({ task, project, accounts }: { task: Task; project: Project
         )}
         {state && by && <span className="text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}
       </p>
-      <Title name={task.title} className="font-sans text-xl font-bold tracking-normal"><Inert text={task.title} /></Title>
+      <div className="flex w-full items-start gap-2">
+        <Title name={task.title} className="mr-auto font-sans text-xl font-bold tracking-normal"><Inert text={task.title} /></Title>
+        <PriorityMenu of="task" id={task.id} priority={task.priority} above={task.initiativeId === undefined ? "project" : "initiative"} />
+      </div>
       <p className="max-w-[66ch] text-muted-foreground"><Inert text={task.outcome} /></p>
       {task.draftedBy !== undefined && <p className="max-w-[66ch] text-muted-foreground">First written by <Inert text={task.draftedBy} />, a connected tool. The brief of each worker says so too.</p>}
       {task.cameFrom && <p className="max-w-[66ch] text-muted-foreground">From the thread <FromThread from={task.cameFrom} /></p>}

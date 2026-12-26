@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { many } from "../../mock/many.ts";
-import { audit, expect, newThings, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, sidebar, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -18,7 +18,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 test("what needs you is listed, and everything quiet is folded under its state", async ({ page, orchard }) => {
   await orchard.open();
   const nav = await sidebar(page);
-  await expect(nav.getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
+  await expect(nav.getByRole("link", { name: /^Home/ })).toHaveText("Home8");
   const project = nav.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Orchard", exact: true }) });
   await expect(project.getByRole("link")).toHaveText([
     "Orchard", "Write the first-run guide, design to approve", "Keep long logs readable, ready to start",
@@ -133,7 +133,7 @@ test("back and forward go through Orchard and never out of it", async ({ page, o
     await expect.poll(() => page.url()).not.toBe(before);
   }
   if (phone()) await page.keyboard.press("Escape");
-  await expect(title(page)).toHaveText("8 things need you");
+  await needsYou(page, 8);
   expect(page.url()).toBe(orchard.url);
 });
 
@@ -196,7 +196,7 @@ test("without a project there is no way to a task yet", async ({ page, orchard }
   await orchard.open();
   const nav = await sidebar(page);
   await expect(nav.getByRole("link", { name: "Add a project" })).toBeVisible();
-  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Needs you", "All work", "Threads", "Add a project", "Settings"]);
+  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Home", "All work", "Threads", "Add a project", "Settings"]);
   if (phone()) await page.keyboard.press("Escape");
   await expect((await newThings(page)).getByRole("menuitem")).toHaveText(["Thread", "Project"]);
 });
