@@ -194,6 +194,43 @@ fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
     assert_eq!(phase(&task, BUILD)["status"], "continue");
 }
 
+/// The whole program over data that it wrote before anything had a priority.
+#[test]
+fn data_of_number_44_arrives_with_priorities_that_work() {
+    let place = Place::new();
+    std::fs::create_dir_all(place.data()).unwrap();
+    let private = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    std::fs::set_permissions(place.data(), private).unwrap();
+    place.new_database(include_str!("from-44.sql"));
+    let orchard = Orchard::start(&place);
+    let tasks = orchard.get("/api/tasks");
+    let old = &tasks[0];
+    let nobody = json!({"level": "normal", "from": "nobody"});
+    assert_eq!(old["priority"], nobody);
+    assert_eq!(orchard.get("/api/inbox")["sorted"], "blocking");
+
+    // What was there before gets the priority of its project, and what is new stands in the order.
+    let project = text(&old["projectId"]);
+    let high = json!({"level": "high", "from": "own"});
+    let of_project = format!("projects/{project}");
+    assert_eq!(rank(&orchard, &of_project, None, Some("high")), high);
+    let oldest = design(&orchard, project, "Oldest");
+    design(&orchard, project, "Newest");
+    let mine = |orchard: &Orchard| {
+        let inbox = orchard.get("/api/inbox");
+        let titles = first(&inbox).into_iter().map(str::to_owned);
+        titles.collect::<Vec<_>>()
+    };
+    assert_eq!(mine(&orchard), ["Oldest", "Newest"]);
+    rank(&orchard, &format!("tasks/{oldest}"), None, Some("low"));
+    assert_eq!(mine(&orchard), ["Newest", "Oldest"]);
+    orchard.stop();
+    let orchard = Orchard::start(&place);
+    assert_eq!(mine(&orchard), ["Newest", "Oldest"]);
+    let of_old = orchard.task(text(&old["id"]))["priority"].clone();
+    assert_eq!(of_old, json!({"level": "high", "from": "project"}));
+}
+
 /// Before 50 nothing had a priority.
 #[tokio::test]
 async fn data_of_number_46_gets_priorities_and_a_tap_counts_once() -> sqlx::Result<()> {

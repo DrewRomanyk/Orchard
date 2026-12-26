@@ -9,7 +9,10 @@ import type { Work } from "./Sidebar.tsx";
 // What needs the owner, one line for each decision, in the order of the Host. Nothing here sorts anything.
 
 export interface Waiting {
-  /** Another one for each decision: a phase that asks for something else has another line. */
+  /**
+   * What the decision is about, never which one of them it is. A list or a result that takes the place of another keeps its key,
+   * so the row that the owner looks at says that it changed. With another key it would be a new row, whose button works at once.
+   */
   key: string;
   line: InboxLine;
   /** Where one decides about it: in the panel beside Home, or on a page of its own. */
@@ -36,10 +39,10 @@ export function linesOf({ inbox, projects, tasks, initiatives, threads, drafts }
   const named = (id: string | undefined) => projects?.find((one) => one.id === id);
   return inbox.lines.flatMap((line): Waiting | Waiting[] => {
     const { of, id, message } = line;
-    const key = [of, id, message, line.since].filter((one) => one !== undefined).join(" ");
+    const key = [of, id, message].filter((one) => one !== undefined).join(" ");
     if (of === "item") {
       const item = inbox.items.find((one) => one.id === id && one.section === "needs_you");
-      return item ? { key: `${key} ${item.kind}`, line, item, to: openAt(item), project: named(tasks?.find((task) => task.id === item.taskId)?.projectId) } : [];
+      return item ? { key: item.phaseId !== undefined && (item.kind === "question" || item.kind === "result") ? `${item.phaseId} ${item.kind}` : `${key} ${item.kind}`, line, item, to: openAt(item), project: named(tasks?.find((task) => task.id === item.taskId)?.projectId) } : [];
     }
     if (of === "initiative") {
       const initiative = initiatives?.find((one) => one.id === id);

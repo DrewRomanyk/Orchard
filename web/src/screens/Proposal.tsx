@@ -18,7 +18,9 @@ import { whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, chosenAccount, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
+import { Level } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
+import { ownPriority } from "./quick.ts";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
 export const listAt = ({ projectId, message }: ListWaits) => href(["projects", projectId, "proposal"], { message });
@@ -105,7 +107,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
       </Said>
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
         {list.tasks.map((line) => (
-          <Task key={line.key} line={line} list={list} initiative={initiatives?.find((one) => one.id === line.initiativeId)}>
+          <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)}>
             <Design line={line} cut={cut(line)} open={open} showAll={() => setFull({ ...full, [at(line.key)]: true })} />
             {list.state === "accepted" && line.starts && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
             {open && <Starting line={line} group={at(line.key)} accounts={accounts} starter={starter(line)} disabled={change.busy} choose={(next) => setChosen({ ...chosen, [at(line.key)]: next })} />}
@@ -135,14 +137,15 @@ function Decided({ list }: { list: Proposal }) {
 
 const ToTheLead = ({ project, children }: { project: Id; children: ReactNode }) => <a className="text-primary" href={href(["projects", project, "lead"])}>{children}</a>;
 
-function Task({ line, list, initiative, children }: { line: ProposalLine; list: Proposal; initiative: InitiativeSummary | undefined; children: ReactNode }) {
+function Task({ line, list, project, initiative, children }: { line: ProposalLine; list: Proposal; project: Project; initiative: InitiativeSummary | undefined; children: ReactNode }) {
   const id = useId();
   const { title, outcome, workflow, flag, waits, taskId, initiativeId, cameFrom } = line;
+  const priority = ownPriority(line, project);
   return (
     <li>
       <section className={cardVariants()} aria-labelledby={id}>
         <div className="grid gap-1">
-          <h2 id={id} className="text-lg font-semibold">{taskId === undefined ? <Inert text={title} /> : <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>}</h2>
+          <div className="flex flex-wrap items-center gap-x-3"><h2 id={id} className="text-lg font-semibold">{taskId === undefined ? <Inert text={title} /> : <a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>}</h2>{priority && <Level level={priority} />}</div>
           <p><Inert text={outcome} /></p>
           {cameFrom && <p className="text-muted-foreground">From the thread <FromThread from={cameFrom} /></p>}
         </div>
