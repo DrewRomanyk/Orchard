@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
 
+// While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
+test.use({ serviceWorkers: "block" });
+
 const LINK = "https://github.com/tide/timer/pull/12";
 const address = (link = LINK) => `projects/prj-orchard/review?link=${encodeURIComponent(link)}`;
 const place = ({ mock }: Orchard) => { mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" }; };

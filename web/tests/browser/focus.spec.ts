@@ -331,3 +331,23 @@ test("a question whose button is gone gives its focus to the title", async ({ pa
   await closeSearch(page);
   await expect(title(page)).toBeFocused();
 });
+
+test("a click gives the focus to its button also where the browser does not, as in Safari", async ({ page, orchard }) => {
+  await page.addInitScript(() => addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur();
+  }, true));
+  await orchard.open("tasks/t-council");
+  await page.getByRole("radio", { name: /Yes, always/ }).check();
+  await expect(page.getByRole("radio", { name: /Yes, always/ })).toBeFocused();
+  const refusal = await hold(page, "**/api/requests/*/answer");
+  const record = page.getByRole("button", { name: "Answer and continue" });
+  await record.click();
+  await expect(record).toBeFocused();
+  // A tap is no reason to draw the ring that a keyboard needs.
+  expect(await record.evaluate((el) => el.matches(":focus-visible"))).toBe(false);
+  await search(page, "late");
+  await closeSearch(page);
+  await expect(record).toBeFocused();
+  refusal();
+});
