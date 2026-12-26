@@ -23,13 +23,13 @@ export function PacksPage({ params }: { params: URLSearchParams }) {
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-1">
-        <Title name="Packs and bundles" className="font-sans text-xl font-bold tracking-normal">Packs and bundles</Title>
+        <Title name="Workflows" className="font-sans text-xl font-bold tracking-normal">Workflows</Title>
         <p className="text-muted-foreground">
           A pack brings workflows for new tasks and skills. A skill is a text for agents: a worker gets those of its phase, and always Orchard’s own “work-on-orchard” first. Here you see them word for word. They change on disk, not on this page.
         </p>
         <p className="text-muted-foreground">You accept the result of every phase, unless you let the Lead of a project do it. A workflow can only suggest that.</p>
       </div>
-      <Wait of={all} what="packs and bundles">
+      <Wait of={all} what="workflows">
         {({ packs, bundles }) => (
           <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-border">
             {bundles.refused.length > 0 && <LeftOut refused={bundles.refused} />}
