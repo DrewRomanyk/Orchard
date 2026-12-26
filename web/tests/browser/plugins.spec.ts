@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { about, audit, dock, expect, more, needsYou, standing, test, type Orchard } from "./orchard.ts";
+import { about, audit, dock, expect, more, needsYou, standing, test, type Orchard, takes } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -61,7 +61,7 @@ test("the owner agrees to a plugin, takes its account and accepts how a run on i
   // The same sentence stands at the start, and what the owner has not accepted.
   await page.goto(`${orchard.url}#/tasks/t-logs`);
   const card = page.getByRole("region", { name: "Start Build" });
-  await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  await takes(card, /Codex through t3-code/);
   await expect(card).toContainText(FULL);
   await expect(card).toContainText("This one starts. Nothing else starts in this task after it until you accept that on Accounts.");
   await dock(page).getByRole("button", { name: "Start with Codex through t3-code" }).click();
@@ -352,7 +352,7 @@ test("a start is for the confirmation of the account that was on screen", async 
   account.risk!.acceptedAt = "2026-12-23T10:00:00Z";
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  await takes(card, /Codex through t3-code/);
   const go = dock(page).getByRole("button", { name: "Start with Codex through t3-code" });
   // The owner confirms it again on another device, and this page has not heard of it yet.
   account.signedIn = "confirmed-1";
@@ -375,14 +375,14 @@ test("a list of a plugin that leaves models out helps, and another name still go
   orchard.mock.cutBy.set(account.id, "T3 Code");
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  await takes(card, /Codex through t3-code/);
   const chosen = card.getByRole("region", { name: "Model and effort" });
   await expect(chosen).toContainText("T3 Code does not list all models. You can write another name.");
   await chosen.getByRole("radio", { name: "<b>Large</b> gpt-large" }).check();
   const efforts = chosen.getByRole("radiogroup", { name: "Effort" });
   await efforts.getByRole("radio", { name: "high" }).check();
   await expect(efforts.getByRole("radio", { name: "medium" })).toHaveCount(0);
-  await expect(card).toContainText("Codex through t3-code, gpt-large, high effort. Who pays: The plugin says: your ChatGPT plan, within its limits.");
+  await expect(card).toContainText("Codex through t3-code, gpt-large, high effort. Who pays: The plugin says: your ChatGPT plan, within its limits · Change");
   await audit(page);
   await chosen.getByRole("radio", { name: /Another one/ }).check();
   await chosen.getByLabel("Its name").fill("gpt-older");
@@ -403,14 +403,14 @@ test("a start notices that the owner took a risk back", async ({ page, orchard }
   Object.assign(account.risk!, { number: 1, acceptedAt: "2026-12-23T10:00:00Z" });
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  await takes(card, /Codex through t3-code/);
   account.risk = { number: 2, says: account.risk!.says };
   orchard.mock.changed();
   await expect(dock(page).getByRole("button", { name: "Start with Codex through t3-code" })).toHaveAttribute("aria-disabled", "true");
 
   // The owner's yes to the design also counts there, for exactly this account.
   const offer = await more(page, "Let phases start by themselves…");
-  await offer.getByRole("radio", { name: /Codex through t3-code/ }).check();
+  await takes(offer, /Codex through t3-code/);
   await expect(offer).toContainText(FULL);
   await expect(page.getByRole("button", { name: "Let them start by themselves" })).toHaveAttribute("aria-disabled", "false");
 });

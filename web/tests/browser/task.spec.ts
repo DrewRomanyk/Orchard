@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { LogLine } from "../../src/api/types.ts";
-import { about, audit, dock, expect, more, standing, step, test, styled, type Orchard } from "./orchard.ts";
+import { about, audit, dock, expect, more, standing, step, test, styled, type Orchard, takes } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -291,8 +291,8 @@ test("the button says who starts, with room for the way, on a small phone with l
   orchard.mock.world.accounts[1]!.name = "Claude Code, through T3 Code";
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  await start.getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(start).toContainText("Claude Code, through T3 Code, on your Claude plan.");
+  await takes(start, /Claude Code/);
+  await expect(start).toContainText("Claude Code, through T3 Code, on your Claude plan · Change");
   const go = dock(page).getByRole("button", { name: "Start with Claude Code, through T3 Code" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
   const [inside, around] = [(await go.boundingBox())!, (await dock(page).boundingBox())!];
@@ -853,12 +853,15 @@ test("the field for the worker is the last thing on the page, and what stands be
   await orchard.open("tasks/t-pays");
   const log = page.getByRole("log", { name: "What the worker did" });
   // One line needs no other one above it, and what is only between the worker and Orchard is one line.
-  await expect(log.getByText(/^Worked/).filter({ visible: true })).toHaveCount(0);
   await expect(log.getByText("Ran git log")).toBeVisible();
+  await expect(log.getByText(/^Worked/).filter({ visible: true })).toHaveCount(0);
   await expect(log.getByText(/Connected\. Tools/)).toHaveCount(0);
   await log.getByText("Read the brief").click();
   await expect(log.getByText("Connected. Tools: get_brief, take_messages")).toBeVisible();
   await expect(log.getByText("Called orchard take_messages")).toBeVisible();
+
+  // A paragraph has the same room as in a thread.
+  expect(await log.locator("details").first().evaluate((el) => getComputedStyle(el).marginTop)).toBe("0px");
 
   const beside = page.getByRole("region", { name: "Beside this task" });
   await expect(beside.getByRole("listitem")).toHaveCount(2);

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, needsYou, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, needsYou, sidebar, test, type Orchard, takes } from "./orchard.ts";
 
 const AT = "projects/prj-orchard/proposal";
 const PATH = "/api/projects/prj-orchard/proposals";
@@ -38,7 +38,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     // What the tap approves is open. A draft is one tap away.
     const [format, kept, button] = [line(page, "Write a month as CSV"), line(page, "Name the kept edits in the export"), line(page, "Export button")];
     await expect(format).toContainText("A month becomes one CSV file.");
-    await expect(format.getByRole("radio", { name: /By themselves with Codex · The Lead suggests this/ })).toBeChecked();
+    await expect(format).toContainText("Build and Review start by themselves with Codex, on your ChatGPT plan · Change");
+    await format.getByRole("button", { name: "Change" }).click();
+    await expect(format.getByRole("radio", { name: /^Codex · The Lead suggests this/ })).toBeChecked();
     await expect(kept).toContainText("It asks you before each start.");
     await expect(kept.getByRole("link", { name: "Nothing is lost when a worker stops" })).toHaveAttribute("href", "#/initiatives/i-handoff");
     await expect(button).toContainText("Build waits until “Write a month as CSV” is merged. Why: “It calls the code that writes the file.” It is in this list too.");
@@ -58,9 +60,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     const starts = decide(page).getByRole("group", { name: "Starts with Codex" });
     await expect(starts).toContainText("This starts 2 agents on Codex without another tap.");
     await expect(starts.getByRole("listitem")).toHaveText(["“Write a month as CSV”: Build starts right after your tap. Review starts once the phase before is accepted."]);
-    await expect(starts).toContainText("Your ChatGPT plan.");
+    await expect(starts).toContainText("Codex, on your ChatGPT plan · Change");
     await expect(decide(page)).toContainText("For a task it all ends if its design, its flag, what it waits for or the account changes.");
-    await expect(starts).toContainText("Runs asOrchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
+    await expect(starts).toContainText("Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
     await expect(starts).toContainText("Changes files" + "Build of “Write a month as CSV”");
     await expect(format).toContainText("Build and review. Pack: engineering");
     await expect(format).not.toContainText("not Orchard’s own");
@@ -87,11 +89,11 @@ test("the owner chooses who starts each task, and nothing starts where they want
   await orchard.open(AT);
   const format = line(page, "Write a month as CSV");
   // One without a budget can be chosen, and the page says what it waits for.
-  await format.getByRole("radio", { name: /By themselves with Claude Code/ }).check();
+  await takes(format, /Claude Code/);
   await expect(decide(page)).toContainText("Nothing starts before you decide what Claude Code may spend.");
-  await format.getByRole("radio", { name: /By themselves with Stand-in/ }).check();
+  await takes(format, /Stand-in/);
   await expect(decide(page).getByRole("group", { name: /^Starts with/ })).toHaveAccessibleName("Starts with Stand-in");
-  await format.getByRole("radio", { name: /Ask me first/ }).check();
+  await takes(format, /Ask me first/);
   await expect(decide(page)).toContainText("Nothing starts. Each task asks you first.");
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
@@ -110,7 +112,7 @@ test("a budget that goes away is read first, and the list can still be accepted"
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
   await expect(accept(page)).toHaveAccessibleDescription("");
   await expect(decide(page)).toContainText("Nothing starts before you decide what Codex may spend.");
-  await line(page, "Write a month as CSV").getByRole("radio", { name: /Ask me first/ }).check();
+  await takes(line(page, "Write a month as CSV"), /Ask me first/);
   await expect(accept(page)).toHaveAccessibleDescription("");
   // What an account costs that nothing uses here is no news.
   mock.world.accounts.find(({ id }) => id === "acc-codex")!.pays = "Your own card.";
@@ -181,10 +183,11 @@ test("nothing can start by itself on a tool that does not say who is signed in",
   delete mock.world.accounts.find(({ id }) => id === "acc-codex")!.runsAs;
   await orchard.open(AT);
   const format = line(page, "Write a month as CSV");
-  await expect(format.getByRole("radio", { name: /By themselves with Codex/ })).toBeDisabled();
+  await format.getByRole("button", { name: "Change" }).click();
+  await expect(format.getByRole("radio", { name: /^Codex/ })).toBeDisabled();
   await expect(format).toContainText("This tool does not say who is signed in at the moment.");
   await expect(accept(page)).toHaveAccessibleDescription(/^“Write a month as CSV” cannot start by itself\. This tool does not say/);
-  await format.getByRole("radio", { name: /Ask me first/ }).check();
+  await takes(format, /Ask me first/);
   await expect(page.getByRole("main")).toContainText("Nothing starts by itself. You decide at the end.");
   await expect(accept(page)).toHaveAccessibleDescription("");
 });
@@ -208,6 +211,7 @@ test("only one of the two taps is possible at a time, and the focus stays when a
   for (const what of ["button", "choice"]) {
     const next = mock.proposes();
     await expect(page.getByText("Needs your decision")).toBeVisible();
+    if (what === "choice") await line(page, "Write a month as CSV").getByRole("button", { name: "Change" }).click();
     await (what === "button" ? decline : line(page, "Write a month as CSV").getByRole("radio", { name: /Ask me first/ })).focus();
     next.state = "declined";
     mock.changed([], ["prj-orchard"]);
@@ -220,13 +224,13 @@ test("a newer list is never accepted by a tap that was meant for the older one",
   const { mock } = orchard;
   const list = mock.proposes();
   await orchard.open(AT);
-  await line(page, "Write a month as CSV").getByRole("radio", { name: /Ask me first/ }).check();
+  await takes(line(page, "Write a month as CSV"), /Ask me first/);
   mock.proposes({ tasks: list.tasks.map((one) => (one.key === "format" ? { ...one, outcome: "A month and a week." } : one)) });
   await expect(changed(page).first()).toContainText("the list, because the Lead sent a new one");
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
   await expect(decide(page).getByRole("button", { name: "Decline the list" })).toHaveAccessibleDescription("Off until you have read what changed.");
   // What they chose for the old list says nothing about this one.
-  await expect(line(page, "Write a month as CSV").getByRole("radio", { name: /By themselves with Codex/ })).toBeChecked();
+  await expect(line(page, "Write a month as CSV")).toContainText("start by themselves with Codex, on your ChatGPT plan");
   await expect(line(page, "Write a month as CSV")).toContainText("A month and a week.");
   await changed(page).first().getByRole("button", { name: "I read what changed" }).click();
   await accept(page).click();
