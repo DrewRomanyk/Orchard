@@ -266,17 +266,18 @@ fn a_folder_with_something_that_no_save_can_hold_is_kept_and_named() {
     let id = text(&phase(&view, BUILD)["id"]).to_owned();
     let kept = place.data().join(format!("kept/{id}-1"));
     let began = Instant::now();
-    let implement = loop {
+    // The line in the log comes right after the folder is written down.
+    let log = loop {
         let view = orchard.task(&task);
         let implement = phase(&view, BUILD);
-        if implement["run"]["kept"] == json!(kept) {
-            break implement.clone();
+        let log = orchard.log_text(implement);
+        if implement["run"]["kept"] == json!(kept) && log.contains(kept.to_str().unwrap()) {
+            break log;
         }
-        assert!(began.elapsed().as_secs() < 20, "{implement}");
+        assert!(began.elapsed().as_secs() < 20, "{implement}\n{log}");
         sleep(Duration::from_millis(40));
     };
     assert!(kept.join("inner/only-here.txt").is_file());
-    let log = orchard.log_text(&implement);
     assert_eq!(log.matches(kept.to_str().unwrap()).count(), 1, "{log}");
     orchard.stop();
 }
