@@ -29,8 +29,8 @@ export function TestIt({ result, how, phase, open, onOpen }: { result: PhaseResu
     }
   };
   return (
-    <Collapsible ref={box} open={open} onOpenChange={onOpen}>
-      <CollapsibleTrigger id={`test-${phase.id}`}>Test it yourself</CollapsibleTrigger>
+    <Collapsible ref={box} className="-my-2" open={open} onOpenChange={onOpen}>
+      <CollapsibleTrigger id={`test-${phase.id}`}>Test it in a folder of your own</CollapsibleTrigger>
       <CollapsibleContent>
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2">
           <p>

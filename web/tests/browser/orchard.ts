@@ -86,6 +86,13 @@ async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (
   expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
 }
 
+/** Adds rules of a test to the page. The page's policy refuses a style tag. They stay until it loads again. */
+export const styled = (page: Page, rules: string): Promise<void> => page.evaluate((text) => {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(text);
+  document.adoptedStyleSheets = [sheet];
+}, rules);
+
 /** Home says that so many things need the owner. */
 export async function needsYou(page: Page, many: number): Promise<void> {
   await expect(page.locator("#needs")).toHaveText(many ? "Needs you" : "Nothing needs you");

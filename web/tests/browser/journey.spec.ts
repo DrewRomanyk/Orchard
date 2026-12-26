@@ -335,7 +335,7 @@ test("what the worker did not show leads to a test of one's own, and what that s
   await orchard.open("tasks/t-late");
   await expect(result(page).getByText("What the worker did not show")).toBeVisible();
   await result(page).getByRole("button", { name: "See how to test it yourself" }).click();
-  await expect(result(page).getByRole("button", { name: "Test it yourself", exact: true })).toBeFocused();
+  await expect(result(page).getByRole("button", { name: "Test it in a folder of your own", exact: true })).toBeFocused();
   await expect(result(page).getByRole("button", { name: "Copy the command" })).toBeVisible();
 
   const window = await more(page, "Say what you tested yourself…");

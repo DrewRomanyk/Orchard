@@ -150,7 +150,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             ) : <Head task={task} accounts={accounts} steps={stepsOf(task, project, at, panel)} />}
             {/* It stays while its changes or its checks are open, so that nothing the owner chose is lost. */}
             <Covered value={covers}>
-            <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6 [&_details+details]:-mt-4">
+            <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6 [&_details:not(details_*)]:-my-2">
               <Place id="task" />
               {dropped && <Dropped task={task} />}
               <PausedTask task={task} project={project} />
