@@ -8,10 +8,11 @@ import { Textarea } from "../components/textarea.tsx";
 import { Covered, Decide, Uncover, Ways } from "../frame/Bar.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, When } from "../ui/parts.tsx";
-import { both, same, useConfirmed, useShown } from "../ui/shown.ts";
+import { both, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
-import { accountName, checkWord, isFinished, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
+import { accountName, isFinished, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
+import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
 import { goesOn, wentOn } from "./answer.ts";
 import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
@@ -25,17 +26,6 @@ import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 import { TestIt } from "./TestIt.tsx";
 import { TryIt } from "./TryIt.tsx";
-
-function doubt(checks: Check[]): string | undefined {
-  const named = (states: Check["state"][]) => checks.filter((c) => states.includes(c.state)).map((c) => c.name);
-  const parts = [
-    [named(["fail"]), "failed"],
-    [named(["running"]), "still running"],
-    [named(["waiting", "cancelled", "skipped", "unknown"]), "without a result"],
-  ] as const;
-  const said = parts.filter(([names]) => names.length).map(([names, word]) => `${list(names)} ${word}`);
-  return said.length ? list(said) : undefined;
-}
 
 /** What a phase made, for the owner to decide: what it says, what shows it, what changed, and what follows a yes. */
 export function Result({ result, phase, view }: { result: PhaseResult; phase: Phase; view: TaskView }) {
@@ -188,27 +178,6 @@ function ChecksThen({ then, now }: { then: SeenCheck[]; now: Check[] }) {
   return <p className="text-sm text-muted-foreground">{then.length ? <>The checks at that moment: <Inert text={list(said)} />.</> : "This task had no checks at that moment."}</p>;
 }
 
-type States = SeenCheck[];
-
-export function checksChanged(was: States, now: States): string {
-  const names = [...new Set([...was, ...now].map((c) => c.name))];
-  const find = (checks: States, name: string) => checks.find((c) => c.name === name);
-  const word = (check: States[number] | undefined) => (check ? checkWord[check.state].toLowerCase() : "not needed");
-  return list(names.flatMap((name) => {
-    const [a, b] = [find(was, name), find(now, name)];
-    return a?.state !== b?.state ? [`${name} (${word(a)}, now ${word(b)})`] : a?.attempt !== b?.attempt ? [`${name} (ran again, ${word(b)})`] : [];
-  })) || "the order of the checks";
-}
-
-/** Whether checks only went on or passed. One that still waits, now with its number, went on. Any other end is news, and so is a check that ran again. */
-export function onlyPassed(was: States, now: States): boolean {
-  return was.length === now.length && was.every((a, n) => {
-    const b = now[n]!;
-    const goesOn = a.state === "waiting" ? b.attempt - a.attempt <= 1 : a.state === "running" && b.attempt === a.attempt;
-    return same(a, b) || (a.name === b.name && goesOn && (b.state === "running" || b.state === "pass" || b.state === a.state));
-  });
-}
-
 /** What the owner tried themselves, for one result. */
 const useTested = (phase: Phase, result: PhaseResult) => useWords(`tested ${phase.id}`, result.id);
 
@@ -284,9 +253,6 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const sending = useShown<Read>(isReady(one) ? factsOf(one.of) : undefined, SENDS);
   const all = both(about, sending);
   const shown = sends ? all : about;
-  // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.
-  const [despite, setDespite] = useConfirmed(shown);
-  const problem = doubt(checks);
   type Was = Pick<NonNullable<typeof about.facts>, "result" | "checks">;
   const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) =>
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
@@ -297,10 +263,11 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     send(was, { decision: "accept", ...more, ...(own && { note: own }), ...(goes && { sends: goes }) },
       goes ? "Accepted, and Orchard is sending it" : task.review ? "Review accepted" : `Accepted commit ${short(was.result.commit)}`, goes ? one.key : `tested ${phase.id}`);
   };
-  const leave = () => { setDespite(false); setReturning(undefined); focusOn(`r-${phase.id}`); };
+  const leave = () => { yes.leave(); setReturning(undefined); focusOn(`r-${phase.id}`); };
   // It can appear where the tap was that led here. The rest of a double click does not take that back.
   const goBack = <Button variant="outline" onClick={(tap) => { if (tap.detail < 2) leave(); }}>Go back</Button>;
   const label = !sends ? (task.review ? "Accept review" : "Accept") : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
+  const yes = useAccept({ id: `d-${phase.id}`, shown, checks, label, accept });
   const next = <Follows view={view} />;
   // Beside its own changes or checks the owner accepts it only if the page has nothing else to say that a yes rests on.
   const covered = useContext(Covered);
@@ -329,15 +296,11 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
             (now) => `Sent back. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(), key)}>Ask for changes</Act>
       </Decide>
     );
-  } else if (despite && problem) {
+  } else if (yes.asked) {
     dock = (
-      <Decide above={(
-        <p id={`d-${phase.id}`} tabIndex={-1}>
-          <b>The checks do not support this commit.</b> <Inert text={problem} />. If you accept it anyway, that stays on record.
-        </p>
-      )}>
+      <Decide above={yes.asked}>
         {goBack}
-        <Act look="stop" change={change} shown={shown} off={sends && isReady(one) && one.off} onAct={(was) => accept(was, { despiteChecks: true })}>{label} despite the checks</Act>
+        <Act {...yes.act} change={change} shown={shown} off={sends && isReady(one) && one.off} />
       </Decide>
     );
   } else {
@@ -345,11 +308,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     const failed = !covered && checks.some((c) => c.state === "fail");
     const changes = <Button variant={failed ? "default" : "outline"} onClick={() => setReturning(result.id)}>Ask for changes</Button>;
     const button = (
-      <Act look={failed ? "plain" : "go"} change={change} shown={shown} off={sends && isReady(one) && one.off} late="Still asking GitHub…" onAct={(was) => {
-        if (was.checks.every((c) => c.state === "pass")) return accept(was);
-        setDespite(true);
-        focusOn(`d-${phase.id}`);
-      }}>{label}{failed ? " despite the checks…" : problem ? "…" : ""}</Act>
+      <Act {...yes.act} look={failed ? "plain" : "go"} change={change} shown={shown} off={sends && isReady(one) && one.off} late="Still asking GitHub…" />
     );
     const ways: Partial<Record<Way, string>> = {
       open: isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : "Accept and open the pull request",

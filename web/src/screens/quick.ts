@@ -1,8 +1,9 @@
-import type { Account, HelpOption, HelpRequest, Phase, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
+import type { Account, Check, Finding, HelpOption, HelpRequest, Phase, PhaseResult, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
+import { count, steeredSays } from "../ui/words.ts";
 import { olderOf } from "./facts.ts";
 
-// Which decisions are short enough for a row of Home. The row draws every word that they rest on, and none of it is cut. Whatever
-// has more to read opens beside it.
+// Which decisions can be made in a row of Home. An answer and a list are, if the row can draw every word that they rest on. A
+// result always is: the row says in short what speaks against it, and all of that before it takes the yes.
 
 /** A label that fits on a button. */
 const SHORT = 28;
@@ -28,7 +29,8 @@ export function inRow(request: HelpRequest, task: Pick<Task, "stage" | "design">
 export const plainStart = ({ startsWithout }: Pick<Phase, "startsWithout">, project: Pick<Project, "paused"> | undefined, { available, asking, limit, kept, plugin, byUse, budget }: Account): boolean =>
   project !== undefined && !project.paused && startsWithout === undefined && available && !asking && !limit && !kept && plugin === undefined && byUse === undefined && budget !== "spent";
 
-const bare = (text: string) => text.trim().replace(/\.$/, "").trimEnd().toLowerCase();
+const bareEnd = (text: string) => text.trim().replace(/\.$/, "").trimEnd();
+const bare = (text: string) => bareEnd(text).toLowerCase();
 
 /** The answer that is suggested, if the suggestion is exactly one of them. "No strong opinion" does not suggest "No". */
 export function suggested({ options, recommendation }: Pick<HelpRequest, "options" | "recommendation">): HelpOption | undefined {
@@ -39,13 +41,49 @@ export function suggested({ options, recommendation }: Pick<HelpRequest, "option
 /** The suggestion in its own words, if it says more than one of the answers. */
 export const reasoned = (request: Pick<HelpRequest, "options" | "recommendation">) => (suggested(request) ? undefined : request.recommendation);
 
-/** Its summary is short, its checks all passed, and nobody has anything to add to it: no gap, no finding, no word of the Lead or a reviewer. */
-export function plainResult({ status, result, checks }: Pick<Phase, "status" | "result" | "checks">, task: Task, project: Project | undefined): boolean {
-  return status === "result" && result !== undefined && !result.decision && task.stage !== "dropped"
-    && task.design.publication?.number === result.publication && result.summary.length <= WORDS
-    && checks.length > 0 && checks.every(({ state, commit }) => state === "pass" && commit === result.commit)
-    && result.gaps.length === 0 && !result.findings?.length && !result.review && !result.offer && result.steered?.word !== "yes"
-    && project !== undefined && olderOf(task, project) === undefined;
+/** The result that the owner can accept now. One for an older approval, or that the worker goes on from, can only be opened. */
+export const acceptable = ({ status, result }: Pick<Phase, "status" | "result">, { stage, design }: Pick<Task, "stage" | "design">): PhaseResult | undefined =>
+  (status === "result" && result && !result.decision && result.offer?.with !== "lead" && stage !== "dropped" && design.publication?.number === result.publication ? result : undefined);
+
+/** How the checks ended, in a few words. The first part says of how many. */
+export function checksInShort(checks: Pick<Check, "state">[]): string {
+  const all = checks.length;
+  const many = (...states: Check["state"][]) => checks.filter(({ state }) => states.includes(state)).length;
+  const [failed, running, passed] = [many("fail"), many("running"), many("pass")];
+  if (all === 0) return "No checks";
+  if (all === 1) return failed ? "The check failed" : running ? "The check still runs" : passed ? "The check passed" : "The check has no result";
+  if (passed === all) return `All ${all} checks passed`;
+  const parts = ([[failed, "failed"], [running, "still running"], [all - failed - running - passed, "without a result"]] as const).filter(([n]) => n > 0);
+  return parts.map(([n, how], i) => `${n}${i === 0 ? ` of ${all} checks` : ""} ${how}`).join(", ");
+}
+
+/** What has to be read before a yes in the row: `all` of it, and in a `few` words what the row does not say already. */
+export interface Against { few?: string; title?: string; all: (string | Finding)[] }
+
+function foundInShort(findings: Finding[]): string {
+  const blocks = findings.filter(({ weight }) => weight === "blocks").length;
+  const that = `that ${blocks === 1 ? "blocks" : "block"}`;
+  return `The reviewer found ${count(findings.length, "problem")}${blocks === 0 ? "" : blocks === findings.length ? ` ${that}` : `, ${blocks} ${that}`}`;
+}
+
+/** The row cuts a summary that is longer than this, so nobody says yes to it before they had the rest. */
+export const isCut = ({ summary }: Pick<PhaseResult, "summary">): boolean => summary.length > WORDS;
+
+export function against(result: PhaseResult, checks: unknown[], task: Pick<Task, "id" | "design">, project: Project | undefined): Against[] {
+  const { gaps, findings = [], review, offer, steered } = result;
+  const { design } = task;
+  const found: (Against | false | undefined)[] = [
+    isCut(result) && { title: "What the worker says it made", all: [result.summary] },
+    checks.length === 0 && { all: ["This task has no checks, so nothing but the worker’s word supports this result."] },
+    findings.length > 0 ? { few: foundInShort(findings), title: "What the reviewer found", all: findings }
+      : review?.word === "findings" && { few: "The review says: findings", all: ["Something has to be repaired or could not be checked."] },
+    gaps.length > 0 && { few: `The ${review ? "reviewer" : "agent"} names ${count(gaps.length, "gap")}`, title: review ? "What the review could not check" : "What the worker did not show", all: gaps },
+    offer?.because !== undefined && { few: offer.note || offer.repair ? "The Lead leaves it to you" : bareEnd(offer.because), title: "Why you have this, and not the Lead", all: [offer.because, offer.note, offer.repair].filter((one) => one !== undefined && one !== "") as string[] },
+    steered?.word === "yes" && { few: "Somebody also wrote to this agent", all: [steeredSays(steered)] },
+    design.edit && { few: "A newer design waits for you", all: [`r${design.latest.number} of the design waits for you. This was made with r${result.revision}.`] },
+    olderOf(task, project) && { few: "The project has other checks now", all: ["The project has other checks now. This task keeps those from its first approval."] },
+  ];
+  return found.filter((one) => one !== false && one !== undefined);
 }
 
 /** The titles and their priorities say it all: no design is approved with it, and nothing starts. */

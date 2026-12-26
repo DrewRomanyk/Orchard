@@ -26,6 +26,23 @@ const WEIGHT_BADGE: Record<Weight, { label: string; className: string }> = {
   small: { label: "Small", className: "bg-muted text-muted-foreground" },
 };
 
+/** Where a finding is and how much it weighs, which stands before its words. */
+export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding, "place" | "weight"> }) {
+  const badge = WEIGHT_BADGE[weight];
+  return (
+    <>
+      {place ? (
+        <span className="font-mono text-xs wrap-anywhere">
+          <OneName text={place.file} />{place.line !== undefined && <span className="text-muted-foreground">:{place.line}</span>}
+        </span>
+      ) : (
+        <span className="text-xs font-medium text-muted-foreground">General</span>
+      )}
+      <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", badge.className)}>{badge.label}</span>
+    </>
+  );
+}
+
 /** A single GitHub-style review comment: file, line, surrounding code lines, and comment words. */
 export function FindingCard({ finding, changes, action, body }: {
   finding: Finding;
@@ -33,21 +50,13 @@ export function FindingCard({ finding, changes, action, body }: {
   action?: ReactNode;
   body?: ReactNode;
 }) {
-  const { place, weight, text, evidence } = finding;
+  const { place, text, evidence } = finding;
   const snippet = place?.line !== undefined ? diffSnippet(changes, place.file, place.line) : undefined;
-  const badge = WEIGHT_BADGE[weight];
   return (
     <div className="overflow-clip rounded-lg border border-border bg-background">
       <div className="flex items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {place ? (
-            <span className="font-mono text-xs wrap-anywhere">
-              <OneName text={place.file} />{place.line !== undefined && <span className="text-muted-foreground">:{place.line}</span>}
-            </span>
-          ) : (
-            <span className="text-xs font-medium text-muted-foreground">General</span>
-          )}
-          <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", badge.className)}>{badge.label}</span>
+          <FoundAt finding={finding} />
         </div>
         {action && <div className="shrink-0">{action}</div>}
       </div>

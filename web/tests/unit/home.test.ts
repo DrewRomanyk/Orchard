@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Mock } from "../../mock/server.ts";
-import type { Inbox } from "../../src/api/types.ts";
+import type { Check, Inbox, Phase, PhaseResult, Project, Task, Weight } from "../../src/api/types.ts";
 import { keepPlaces, linesOf, nextOf } from "../../src/frame/lines.ts";
-import { inRow, ownPriority, plainList, plainResult, plainStart, reasoned, suggested } from "../../src/screens/quick.ts";
+import { acceptable, against, checksInShort, inRow, ownPriority, plainList, plainStart, reasoned, suggested } from "../../src/screens/quick.ts";
 import { howLong } from "../../src/ui/words.ts";
 
 test("what was decided keeps its place, so nothing else comes under the finger", () => {
@@ -101,15 +101,55 @@ test("a new task shows its priority unless it is the normal one that it would ha
   assert.equal(ownPriority({ priority: "normal", initiativeId: "i1" }, normal), "normal", "the initiative can have another one");
 });
 
-test("a result whose summary is long is only opened", () => {
+test("a result is accepted in its row whatever speaks against it, unless the Host would refuse that", () => {
+  const of = (change: (phase: Phase, task: Task) => void = () => {}) => {
+    const [phase, task] = new Mock().phase("t-late-build");
+    change(phase, task);
+    return acceptable(phase, task)?.id;
+  };
+  assert.equal(of(), "res-late", "a check failed, and the agent names gaps");
+  assert.equal(of((phase) => { phase.result!.summary = "x".repeat(2000); }), "res-late");
+  assert.equal(of((phase) => { phase.result!.offer = { with: "owner", because: "A check failed." }; }), "res-late");
+  assert.equal(of((phase) => { phase.result!.offer = { with: "lead" }; }), undefined);
+  assert.equal(of((phase) => { phase.status = "working"; }), undefined, "the worker goes on from it");
+  assert.equal(of((phase) => { phase.result!.decision = { kind: "accepted" } as never; }), undefined);
+  assert.equal(of((_, task) => { task.stage = "dropped"; }), undefined);
+  assert.equal(of((_, task) => { task.design.publication!.number++; }), undefined, "the design was approved again");
+});
+
+test("how the checks ended is said in a few words, and only passed ones pass", () => {
+  const of = (...states: Check["state"][]) => checksInShort(states.map((state) => ({ state })));
+  assert.deepEqual([of(), of("pass"), of("fail"), of("running"), of("waiting")], ["No checks", "The check passed", "The check failed", "The check still runs", "The check has no result"]);
+  assert.equal(of("pass", "pass"), "All 2 checks passed");
+  assert.equal(of("pass", "fail", "pass"), "1 of 3 checks failed");
+  assert.equal(of("fail", "running", "unknown", "cancelled", "pass"), "1 of 5 checks failed, 1 still running, 2 without a result");
+});
+
+test("whatever speaks against a result is named in its row, and nothing else is", () => {
   const mock = new Mock();
   const [phase, task] = mock.phase("t-late-build");
-  const project = mock.world.projects.find(({ id }) => id === task.projectId);
-  Object.assign(phase.result!, { gaps: [], summary: "Short." });
-  for (const check of phase.checks) Object.assign(check, { state: "pass", commit: phase.result!.commit });
-  assert.equal(plainResult(phase, task, project), true);
-  phase.result!.summary = "x".repeat(321);
-  assert.equal(plainResult(phase, task, project), false);
+  const project = mock.project(task.projectId);
+  const result = { ...phase.result!, gaps: [] };
+  const few = (change: Partial<PhaseResult>, its = task, where: Project = project) => against({ ...result, ...change }, phase.checks, its, where).map(({ few }) => few);
+  assert.deepEqual(few({}), []);
+  assert.deepEqual(few({ review: { word: "clear", generation: 1 }, offer: { with: "owner" }, steered: { word: "unknown", products: ["A"], plugins: ["a"] } }), [], "none of these is a word against it");
+  assert.deepEqual(few({ gaps: ["One."] }), ["The agent names 1 gap"]);
+  assert.deepEqual(few({ gaps: ["One.", "Two."], review: { word: "findings", generation: 1 } }), ["The review says: findings", "The reviewer names 2 gaps"]);
+  const found = (...weights: Weight[]) => few({ findings: weights.map((weight) => ({ weight, text: "It is slow.", evidence: "" })), review: { word: "findings", generation: 1 } });
+  assert.deepEqual([found("small"), found("blocks"), found("blocks", "blocks"), found("blocks", "matters", "small"), found("blocks", "blocks", "small")].flat(), [
+    "The reviewer found 1 problem", "The reviewer found 1 problem that blocks", "The reviewer found 2 problems that block", "The reviewer found 3 problems, 1 that blocks", "The reviewer found 3 problems, 2 that block",
+  ]);
+  const summary = "x".repeat(320);
+  assert.deepEqual(few({ summary }), [], "all of it stands in the row");
+  assert.deepEqual(against({ ...result, summary: `${summary}y` }, phase.checks, task, project), [{ title: "What the worker says it made", all: [`${summary}y`] }]);
+  assert.deepEqual(few({ offer: { with: "owner", because: "The project has no Lead." } }), ["The project has no Lead"]);
+  assert.deepEqual(few({ offer: { with: "owner", because: "It did not say yes.", note: "Look at the prices." } }), ["The Lead leaves it to you"]);
+  assert.deepEqual(few({ steered: { word: "yes", products: ["A"], plugins: ["a"] } }), ["Somebody also wrote to this agent"]);
+  assert.deepEqual(few({}, { ...task, design: { ...task.design, edit: { protectedSections: [], otherSections: [], closes: [] } } }), ["A newer design waits for you"]);
+  assert.deepEqual(few({}, task, { ...project, olderChecks: [{ taskId: task.id } as never] }), ["The project has other checks now"]);
+  const [none] = against(result, [], task, project);
+  assert.equal(none!.few, undefined, "how the checks ended says it already");
+  assert.match(String(none!.all[0]), /no checks/);
 });
 
 test("how long something waits is said in one unit", () => {
