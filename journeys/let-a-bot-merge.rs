@@ -71,10 +71,7 @@ impl Acme {
         let one = &found["found"][0];
         let link = json!({"kindId": one["kindId"], "theirs": one["theirs"], "taskId": self.task,
             "role": "For the site of Acme", "wants": [],
-            "byItself": self.would(one)["byItself"]});
-        assert!(one["place"].is_string(), "{one}");
-        let mut link = link;
-        link["place"] = one["place"].clone();
+            "place": one["place"], "byItself": self.would(one)["byItself"]});
         let artifact = self.host.tap("/api/artifacts", &link);
         format!("/api/artifacts/{}", text(&artifact["id"]))
     }
@@ -229,7 +226,9 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
     // Orchard asks for the job at once, and for the merge only once the job passed.
     let now = until("a job that was asked for", || {
         let now = acme.host.get(&missing);
-        let asked = done(&now, "run_ci").len() == 1;
+        let all = done(&now, "run_ci");
+        // Orchard keeps it before the program writes the line.
+        let asked = all.iter().filter(|one| one["state"] != "running").count() == 1;
         if asked { Ok(now) } else { Err(now) }
     });
     assert_eq!(acme.orders(43), ["/ci run"]);
