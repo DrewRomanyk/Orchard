@@ -90,6 +90,8 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
+const walking = () => walk;
+
 /** The tabs of a task are still the same place. */
 const spot = ({ path, query }: Pick<Place, "path" | "query">) => `${path.join("/")} ${query.get("panel") ?? ""}`;
 
@@ -106,7 +108,7 @@ export function nextOf(all: string[], at: string, waiting: string[]): string | u
 
 /** Whether the owner is on their way through what Home listed. */
 export function useWalk(): Walking | undefined {
-  const now = useSyncExternalStore(subscribe, () => walk);
+  const now = useSyncExternalStore(subscribe, walking, walking);
   const place = usePlace();
   return now?.place === spot(place) ? now : undefined;
 }

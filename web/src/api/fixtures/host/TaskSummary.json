@@ -58,6 +58,10 @@
         "status": "waits"
       }
     ],
+    "priority": {
+      "from": "initiative",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "stage": "open",
     "title": "Quiet hours",
@@ -134,6 +138,10 @@
         "status": "waits"
       }
     ],
+    "priority": {
+      "from": "initiative",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "stage": "open",
     "title": "Quiet hours",
@@ -210,6 +218,10 @@
         "status": "waits"
       }
     ],
+    "priority": {
+      "from": "initiative",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "stage": "on_its_way",
     "title": "Quiet hours",
@@ -286,6 +298,10 @@
         "status": "waits"
       }
     ],
+    "priority": {
+      "from": "initiative",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "stage": "done",
     "title": "Quiet hours",
@@ -362,6 +378,10 @@
         "status": "waits"
       }
     ],
+    "priority": {
+      "from": "initiative",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "stage": "dropped",
     "title": "Quiet hours",

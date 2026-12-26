@@ -96,7 +96,7 @@ impl Desk {
         let asks = all.iter().filter(|one| one.standing == Standing::Asks);
         let asks: BTreeSet<_> = asks.map(|one| &*one.id).collect();
         let inbox = self.store.inbox("home").await?;
-        let named: BTreeSet<_> = inbox.asking.iter().map(|(id, _)| &**id).collect();
+        let named: BTreeSet<_> = inbox.asking.iter().map(|one| &*one.id).collect();
         assert_eq!(named, asks);
         let listed = all.into_iter().find(|listed| listed.id == initiative);
         let warning = one.warning.clone();
