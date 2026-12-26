@@ -73,6 +73,9 @@ const leadWasStopped = (o: Orchard) => {
   });
 };
 
+/** Another window changed the base branch of the project, or its branch outside. */
+const startsElsewhere = (o: Orchard) => (o.mock.project("prj-orchard").startsFrom = "elsewhere");
+
 const note = (text: string) => ({ id: "m-new", kind: "note" as const, text, at: "2026-12-21T09:00:00Z" });
 
 test("a start says why nobody knows where it begins", async ({ page, orchard }) => {
@@ -163,6 +166,23 @@ const CASES: Record<string, Case> = {
     // The same option IDs, so only the version tells the wordings apart.
     change: (o) => Object.assign(o.mock.request("req-keep")[0], { version: 3, ask: "Delete the kept edits now?" }),
     says: /question/, then: { ready: answers(/For 30 days/) }, sends: { version: 3, responseId: "keep-2b" },
+  },
+  "approve and start, when the project starts from another branch": {
+    at: "tasks/t-guide?show=design", ready: pick(/Codex/), button: "Approve and start",
+    change: startsElsewhere, says: /branches that work in this project starts from/, sends: { startsItself: { accountId: "acc-codex", startsFrom: "elsewhere" } },
+  },
+  "answer, when the project starts from another branch": {
+    at: "tasks/t-aside", ready: answers(/For 30 days/), button: "Answer and continue",
+    change: startsElsewhere, says: /branches that work in this project starts from/, sends: { continues: { accountId: "acc-codex", startsFrom: "elsewhere" } },
+  },
+  "ask for changes, when the project starts from another branch": {
+    at: "tasks/t-late",
+    ready: async (page) => {
+      await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+      await page.getByLabel("What should change?").fill("Fix the first typo.");
+    },
+    button: "Ask for changes", change: startsElsewhere, within: dock, says: /branches that work in this project starts from/,
+    sends: { decision: "send_back", continues: { startsFrom: "elsewhere" } },
   },
   "ask the Lead": {
     at: "tasks/t-council", ready: askLead, button: "Ask the Lead",
@@ -882,6 +902,28 @@ test("a pause that ends or a merge that is missing since has to be read before w
   const { continues } = orchard.sent()[0]!.body as { continues: object };
   expect(continues).toMatchObject({ without: "“Alarms” is merged, but not here." });
   expect(continues).not.toHaveProperty("pause");
+});
+
+test("a task that waits for its last worker to end says so, and says it once", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase, task] = mock.phase("t-drafts-build");
+  const why = "Orchard has not confirmed yet that the last worker stopped.";
+  Object.assign(phase, { handoffBlocked: why, goesOn: { number: 1001, accountId: "acc-codex", holds: true, says: "It goes on with Codex." } });
+  await orchard.open("tasks/t-drafts");
+  const goes = page.getByRole("region", { name: "Continue Build" });
+  await expect(goes.getByRole("heading")).toHaveText("It goes on with Codex.");
+  await expect(goes.getByText(why)).toHaveCount(1);
+  await audit(page);
+  phase.goesOn!.stuck = why;
+  mock.changed([task.id]);
+  await expect(goes).toContainText(`It could not go on yet: ${why} Orchard tries again.`);
+  await expect(goes.getByText(why)).toHaveCount(1);
+  await expect(dock(page).getByRole("button", { name: /^Continue/ })).toHaveAccessibleDescription("Not possible yet. The reason is above.");
+  // Another reason hides neither of them.
+  phase.goesOn!.stuck = "Codex has reached its limit for now.";
+  mock.changed([task.id]);
+  await expect(goes).toContainText("Codex has reached its limit for now.");
+  await expect(goes.getByText(why)).toHaveCount(1);
 });
 
 test("a new suggestion keeps the owner's words but has to be read", async ({ page, orchard }) => {

@@ -237,6 +237,8 @@ async fn lay_ready(copy: &Path, new: &Path, newer: String) -> Reply<()> {
     })
     .await??;
     before_upgrade::copy_whole(copy, &new.join("copy")).await?;
+    // The copy that stays is untouched. Only what goes in its place starts nothing by itself.
+    orchard_store::end_approvals(&new.join("copy").join(DATABASE)).await?;
     blocking(rustix::fs::sync).await
 }
 

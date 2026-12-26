@@ -1621,6 +1621,8 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
         "continues" => json!({ "accountId": STAND_IN, "plan": 99, "newest": 99 }),
         "instead" => json!({ "id": "s99", "tries": 1 }),
+        // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
+        "sends" if right.is_none() => return vec![],
         _ => json!(1),
     };
     let Some(right) = right else {
@@ -1635,8 +1637,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         Value::String(text) if text == "not_set" => vec![json!("left")],
         Value::String(text) if text == "high" => vec![json!("low"), Value::Null],
         // Without the draft the owner does it on their own, and the draft goes on waiting. Without the
-        // unsure one they do not try it again, and are told that nobody knows.
-        Value::String(text) if ["proposal", "againOf"].contains(&field) => {
+        // unsure one they do not try it again, and are told that nobody knows. A page can leave out
+        // where the work starts.
+        Value::String(text) if ["proposal", "againOf", "startsFrom"].contains(&field) => {
             vec![json!(format!("{text}0"))]
         }
         Value::String(text) => vec![json!(format!("{text}0")), Value::Null],
@@ -1790,6 +1793,42 @@ fn tap_a_pull_request(taps: &mut Taps, place: &Place, project: &str, upstream: &
     let path = format!("/api/tasks/{task}/wish/decline");
     let said = taps.tap("POST /api/tasks/:id/wish/decline", &path, &no);
     assert_eq!(said["wish"], Value::Null);
+}
+
+/// “Accept and open the pull request”, when something else would leave than what was on screen.
+fn accept_and_send_another(orchard: &Orchard, project: &str) {
+    let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "All of it");
+    let last = "Review";
+    for name in ["Implement", "Verify", last] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        orchard.until_checked(&task, name);
+        if name != last {
+            orchard.accept(&task, name, true);
+        }
+    }
+    let shown = orchard.task(&task);
+    let result = &phase(&shown, last)["result"]["id"];
+    let would = format!("/api/tasks/{task}/pull-request?result={}", text(result));
+    let sends = orchard.get(&would)["sends"].clone();
+    let (path, body) = decide(&shown, last, "accept");
+    let mut differs = 0;
+    for wrong in wrong("sends", Some(&sends)) {
+        // A result that is not the one of this tap makes no sense, and is no older screen.
+        if wrong.is_null() || wrong["resultId"] != sends["resultId"] {
+            continue;
+        }
+        let mut old = body.clone();
+        old["sends"] = json!({ "sends": wrong, "title": "All of it", "text": "" });
+        let (status, said) = orchard.refused(&path, &old);
+        assert_eq!(status, 409, "{wrong}: {said}");
+        differs += 1;
+    }
+    assert!(differs > 8, "{sends}");
+    let shown = orchard.task(&task);
+    assert_eq!(phase(&shown, last)["result"]["decision"], Value::Null);
+    assert_eq!(shown["pullRequest"], Value::Null);
+    orchard.accept(&task, last, true);
 }
 
 /// Somebody else opened a pull request at the project's place.
@@ -2717,6 +2756,7 @@ finish
         json!({
             "accountId": STAND_IN, "phases": seen_phases(task, &["Verify"]), "signedIn": STAND_IN,
             "before": before.unwrap_or_else(|| json!({ "number": 0, "holds": false })),
+            "startsFrom": orchard.starts_from(task),
         })
     };
     approve["startsItself"] = later(&task);
@@ -2787,7 +2827,8 @@ finish
     taps.tap("POST /api/projects/:id/lead/stop", &path, &stop);
     // Together with a yes that the phase goes on, each part of that is what was on screen too.
     let (path, body) = answer_and_go_on(&task);
-    let continues = paused_too(body["continues"].clone());
+    let mut continues = paused_too(body["continues"].clone());
+    continues["startsFrom"] = orchard.starts_from(&task);
     for wrong in wrong("continues", Some(&continues)) {
         let mut old = body.clone();
         old["continues"] = wrong;
@@ -2865,6 +2906,7 @@ finish
     place.script("implement", QUICK);
     tap_who_accepts(&mut taps, &place);
     tap_a_pull_request(&mut taps, &place, &project, &upstream);
+    accept_and_send_another(taps.orchard, &project);
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
     tap_who_may_open(&mut taps.left);

@@ -86,7 +86,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       {running.length > 0 && (
         <>
           <p><b>Approving stops work that is running now:</b></p>
-          <ul className="pl-4.5">{running.map((p) => <li key={p.id}><Inert text={p.name} /> on <Inert text={accountName(accounts, p.accountId)} />. It waits until you continue it.</li>)}</ul>
+          <ul className="pl-4.5">{running.map((p) => <li key={p.id}><Inert text={p.name} /> on <Inert text={accountName(accounts, p.accountId)} />. {begins && chosen.phaseIds.includes(p.id) ? "It then goes on by itself, with the agent below." : "It waits until you continue it."}</li>)}</ul>
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}

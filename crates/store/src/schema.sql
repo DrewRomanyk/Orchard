@@ -2186,6 +2186,8 @@ CREATE TABLE IF NOT EXISTS beforehand (
     asked_effort TEXT,
     answers TEXT,
     without TEXT,
+    -- What the owner took back, if `ended` is 'taken_back' and it was not this yes itself.
+    because TEXT CHECK (because IN ('budget', 'starts_from')),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
 ) STRICT;

@@ -359,6 +359,7 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
             newest: 1,
             pause: PauseShown::default(),
             without: None,
+            starts_from: None,
         };
         let high = Asks {
             model: None,
@@ -485,6 +486,7 @@ async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> 
         newest: 1,
         pause: PauseShown::default(),
         without: None,
+        starts_from: None,
     };
     done(store.answer_and_go_on(tap(), choice, receiver, on).await?);
     let who = Some("another gateway");

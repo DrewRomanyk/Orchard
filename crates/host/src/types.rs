@@ -291,6 +291,9 @@ sent! {
         /// The one check that runs in the project now. Those of its other tasks wait for it. Absent
         /// if none runs.
         running_check: RunningCheck,
+        /// Changes with the base branch and with the branch outside. Only to be sent back with a tap that
+        /// lets work start later. The Host always says it.
+        starts_from: String,
     }
 
     /// Only the owner's own taps start anything in a paused project. Everything that would ask them
@@ -2821,6 +2824,8 @@ received! {
         asks: Option<Asks>,
         /// It becomes `Project.agent`, unless there is one by then.
         keep: Option<bool>,
+        /// `Project.startsFrom` on screen. Compared if it is there.
+        starts_from: Option<String>,
     }
 
     /// The same for a design that is approved already, and only for phases without a worker so far.
@@ -2843,6 +2848,8 @@ received! {
         /// `Task.plan.version` on screen.
         plan: i64,
         asks: Option<Asks>,
+        /// As in `ByItself`.
+        starts_from: Option<String>,
     }
 
     /// Nothing of this starts by itself any more.
@@ -3214,6 +3221,8 @@ received! {
         /// Both as in `Start`.
         pause: Option<i64>,
         pace: Option<i64>,
+        /// As in `ByItself`.
+        starts_from: Option<String>,
     }
 
     struct Take { request_id: RequestId, version: i64, }

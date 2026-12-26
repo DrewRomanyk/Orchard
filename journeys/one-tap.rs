@@ -50,7 +50,7 @@ fn approve_and_start(orchard: &Orchard, task: &Value) -> (String, Value) {
     body["requestId"] = new_id().into();
     body["startsItself"] = json!({
         "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
-        "phases": seen_phases(task, &phases),
+        "phases": seen_phases(task, &phases), "startsFrom": orchard.starts_from(task),
         "before": before.unwrap_or_else(|| json!({ "number": 0, "holds": false })), "keep": true,
     });
     (format!("/api/tasks/{}/approve", id(task)), body)
@@ -339,6 +339,54 @@ fn an_answer_waits_for_what_is_in_its_way() {
     orchard.stop();
 }
 
+/// An answer goes with a budget that nobody ever set. But here the owner took it back while the answer
+/// waited, and that is their newer word.
+#[test]
+fn what_the_owner_takes_back_from_an_account_ends_an_answer_that_waits() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let project = orchard.add_project_with(&place, &json!([]));
+    let titles = ["Alarms", "Bells"];
+    let [task, other] = titles.map(|title| orchard.add_task(&project, title));
+    let asks = until_it_asks(&orchard, &place, &task);
+    // The approval of phases waits as well.
+    let (path, body) = by_itself(&orchard, &orchard.task(&other), STAND_IN, &["Verify"]);
+    orchard.tap(&path, &body);
+
+    let limited = |until: &str| {
+        place.rows(&format!(
+            "UPDATE runs SET limited_until={until} RETURNING phase"
+        ))
+    };
+    limited("unixepoch()+3600");
+    let (path, body) = answer_and_go_on(&asks);
+    orchard.tap(&path, &body);
+    let goes_on = || phase(&orchard.task(&task), "Implement")["goesOn"].clone();
+    while goes_on()["stuck"].is_null() {
+        thread::sleep(Duration::from_millis(40));
+    }
+    assert!(text(&goes_on()["stuck"]).contains("limit"));
+
+    let budget = |now: &str, was: &str| {
+        let set = json!({ "budget": now, "was": was });
+        orchard.tap("/api/accounts/stand-in/budget", &set);
+    };
+    budget("not_set", "no_limit");
+    let says = "It does not go on by itself any more, because you took back what its account may \
+                spend.";
+    assert_eq!(goes_on()["says"], says);
+    assert_eq!(orchard.task(&other)["startsItself"]["holds"], false);
+    limited("NULL");
+    stays_with(&orchard, &project, &task, 1);
+    // Giving it again is no yes to this run.
+    budget("no_limit", "not_set");
+    stays_with(&orchard, &project, &task, 1);
+    orchard.resume(&task, "Implement");
+    orchard.until_status(&task, "Implement", "result");
+    orchard.stop();
+}
+
 /// A new design goes on where the old one was, with everything that is not accepted.
 #[test]
 fn a_new_design_goes_on_with_what_is_left() {
@@ -418,6 +466,92 @@ fn an_answer_from_before_an_edit_starts_nothing() {
     let shown = orchard.task(&task);
     assert_eq!(open_question(&shown)["state"], "open");
     stays_with(&orchard, &project, &task, 1);
+    orchard.stop();
+}
+
+/// The branch that the work would start from, or that its merges are looked for in, is another one now.
+#[test]
+fn a_yes_counts_only_for_the_branches_that_were_on_screen() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    place.git(&["branch", "next"]);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let settings = |base: &str, was: &str| {
+        let path = format!("/api/projects/{project}/settings");
+        let named = |base: &str| json!({ "name": "Bells", "base": base, "checks": [] });
+        let mut body = named(base);
+        body["was"] = named(was);
+        orchard.tap(&path, &body);
+    };
+    let name = orchard.get("/api/projects")[0]["name"].clone();
+    assert_eq!(name, "Bells");
+    let outside = |now: Value, was: Value| {
+        let mut body = json!({});
+        for (part, value) in [("upstream", now), ("was", was)] {
+            if !value.is_null() {
+                body[part] = value;
+            }
+        }
+        orchard.tap(&format!("/api/projects/{project}/upstream"), &body);
+    };
+    let asks = orchard.add_task(&project, "Alarms");
+    let shown = until_it_asks(&orchard, &place, &asks);
+    let unstarted = new_task(&orchard, &project);
+    let late = |orchard: &Orchard| {
+        let mut answer = answer_and_go_on(&shown);
+        answer.1["continues"]["startsFrom"] = orchard.starts_from(&shown);
+        [answer, approve_and_start(orchard, &unstarted)]
+    };
+
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
+
+    // The tap comes from a page that is older than the change.
+    let taps = late(&orchard);
+    settings("next", "main");
+    for tap in &taps {
+        is_late(&orchard, tap);
+    }
+    let taps = late(&orchard);
+    let github = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    outside(github.clone(), Value::Null);
+    for tap in &taps {
+        is_late(&orchard, tap);
+    }
+    assert_eq!(ran(&orchard.task(id(&unstarted)), "Implement"), 0);
+
+    // The change comes while the yes waits. The pause keeps both here until then.
+    let waits = |change: &dyn Fn()| {
+        let paused = orchard.get("/api/projects")[0]["paused"]["number"].clone();
+        assert_eq!(paused, Value::Null);
+        let newest = orchard.get(&format!("/api/projects/{project}/pause"))["newest"].clone();
+        let pause = format!("/api/projects/{project}/pause");
+        let number = orchard.tap(&pause, &json!({ "newest": newest }))["paused"]["number"].clone();
+        let task = new_task(&orchard, &project);
+        let tap = in_the_pause(&number, &task, approve_and_start(&orchard, &task));
+        orchard.tap(&tap.0, &tap.1);
+        assert_eq!(orchard.task(id(&task))["startsItself"]["holds"], true);
+        change();
+        let ended = orchard.task(id(&task))["startsItself"].clone();
+        assert_eq!(ended["holds"], false);
+        let says = text(&ended["says"]);
+        assert!(
+            says.contains("you changed where its project's work starts"),
+            "{says}"
+        );
+        let on = json!({ "pause": number, "starts": [] });
+        orchard.tap(&format!("/api/projects/{project}/go-on"), &on);
+        stays_with(&orchard, &project, id(&task), 0);
+    };
+    waits(&|| outside(Value::Null, github.clone()));
+    // Back and forth is no way to bring it back.
+    waits(&|| {
+        settings("main", "next");
+        settings("next", "main");
+    });
+    stays_with(&orchard, &project, &asks, 1);
     orchard.stop();
 }
 
@@ -662,6 +796,7 @@ fn what_is_sent_back_goes_on_once() {
         body["requestId"] = new_id().into();
         body["note"] = "Ring once.".into();
         body["continues"] = goes_on(&shown, "Implement");
+        body["continues"]["startsFrom"] = orchard.starts_from(&shown);
         (path, body)
     };
 
@@ -672,6 +807,7 @@ fn what_is_sent_back_goes_on_once() {
         ("/continues/plan", json!(7)),
         ("/continues/newest", json!(7)),
         ("/continues/signedIn", json!("somebody else")),
+        ("/continues/startsFrom", json!("another branch")),
         ("/note", json!(" ")),
     ];
     for (part, wrong) in wrong {
