@@ -27,15 +27,11 @@ const CHARACTERS: usize = 60_000;
 
 /// The store says the same about a worker or a Lead, which a thread does not have.
 fn about_a_thread(refusal: Refusal) -> Refusal {
-    let why = if refusal.message == show::blocked(Blocked::NotReviewed) {
-        "The last run did not end normally, and it had its own logins. Look at what it did and say \
-         so first."
-    } else if refusal.message == show::blocked(Blocked::NotStopped) {
-        "Orchard has not confirmed yet that the last run ended, so nothing was sent. If this takes \
-         longer than a minute, the end of its log says what may still run."
-    } else {
+    if refusal.message != show::blocked(Blocked::NotStopped) {
         return refusal;
-    };
+    }
+    let why = "Orchard has not confirmed yet that the last run ended, so nothing was sent. If this \
+               takes longer than a minute, the end of its log says what may still run.";
     Refusal::new(Problem::Blocked, why)
 }
 
@@ -163,7 +159,6 @@ impl Orchard {
         let shown = TalkShown {
             generation: write.generation,
             working: write.working,
-            reviewed: write.reviewed,
             newest: write.newest,
         };
         let order = self.order(&account, 0, 0, &asks);
@@ -313,7 +308,6 @@ fn shown(view: &ThreadView) -> Thread {
         waits: view.waits.clone().filter(|_| needs_a_tap(view)),
         away: view.away.clone(),
         is_ending: view.is_ending,
-        needs_review: view.needs_review,
         unread: view.unread,
         run: show::run(&view.run),
         became: (view.became.iter())
@@ -428,7 +422,6 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
         unread: false,
         status,
         is_ending,
-        needs_review: false,
         run: store::RunView {
             generation: 1,
             account: "codex".into(),

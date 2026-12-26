@@ -152,7 +152,6 @@ pub fn phase() -> Phase {
         lead_accepts_if: None,
         status: PhaseStatus::Ready,
         base_moved: false,
-        needs_review: false,
         went_ahead: false,
         history: vec![],
         checks: vec![],
@@ -912,7 +911,6 @@ pub fn lead(status: LeadStatus) -> Lead {
         status,
         had: 9,
         is_ending: false,
-        needs_review: status == LeadStatus::Stopped,
         waiting: vec![Message {
             id: s("m-3"),
             kind: MessageKind::Question,
@@ -1096,7 +1094,6 @@ pub fn thread(status: LeadStatus) -> Thread {
         waits: stopped.then(|| s(AT)),
         away: (status == LeadStatus::Idle).then(|| s(AT)),
         is_ending: false,
-        needs_review: stopped,
         unread: !stopped,
         run: run(),
         became: match stopped {
@@ -1370,7 +1367,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteInThread",
             json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
-            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
+            "generation": 2, "working": false, "newest": 4}),
         ),
         ("SeeThread", json!({"requestId": "1", "newest": 4})),
         (
@@ -1585,7 +1582,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x", "newerBase": "c9",
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9",
             "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),
         (
@@ -1629,7 +1626,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2},
-            "generation": 2, "working": false, "newest": 4, "reviewed": true, "pause": 1}),
+            "generation": 2, "working": false, "newest": 4, "pause": 1}),
         ),
         (
             "AcceptProposal",
@@ -1644,7 +1641,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AskLead",
             json!({"requestId": "1", "version": 1, "accountId": "codex", "signedIn": "m1", "generation": 2,
-            "working": false, "waiting": ["m1"], "reviewed": true, "pause": 1}),
+            "working": false, "waiting": ["m1"], "pause": 1}),
         ),
     ])
 }

@@ -457,7 +457,6 @@ async fn news_is_told_to_the_lead_once_and_never_starts_it() -> Result<()> {
         let version = store.request("home", &question).await?.unwrap().version;
         let shown = LeadShown {
             generation,
-            reviewed: true,
             ..LeadShown::default()
         };
         let asked = store.ask_lead(tap(), &question, version, shown, "base", order);
@@ -571,7 +570,6 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
         generation,
         working,
         newest,
-        reviewed: false,
     };
     assert_eq!(
         done(write(tap(), Some("Which?"), shown(1, true, 2)).await?),
@@ -611,16 +609,8 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
     );
     let start = store.start_lead("home", project, "base", order.policy, order.reach);
     assert_eq!(start.await?, LeadStarted::NothingWaits);
-    let unseen = write(tap(), None, shown(1, false, 5)).await?;
-    assert_eq!(
-        unseen,
-        Tapped::Refused(Refusal::Handoff(Blocked::NotReviewed))
-    );
-    let looked = TalkShown {
-        reviewed: true,
-        ..shown(1, false, 5)
-    };
-    let second = done(write(tap(), None, looked).await?).unwrap().worker;
+    let second = write(tap(), None, shown(1, false, 5)).await?;
+    let second = done(second).unwrap().worker;
     let read = store.talk_for_lead(&second, 1).await?.unwrap();
     assert_eq!(
         (read.lines.len(), read.left_out, read.more),
@@ -695,7 +685,6 @@ async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
         generation: 1,
         working: true,
         newest: 11,
-        reviewed: false,
     };
     assert_eq!(done(write("And now?", shown).await?), None);
     store.talk_for_lead(&lead, 9).await?;
@@ -732,7 +721,6 @@ async fn a_pile_of_messages_is_read_in_parts() -> Result<()> {
             generation: n.min(1),
             working: n > 0,
             newest: n,
-            reviewed: false,
         };
         let says = (n + 1).to_string();
         let write = store.write_to_lead(

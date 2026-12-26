@@ -8,13 +8,14 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    beforehand::add_answer,
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     leads::route_question,
     results::{Receiver, outdate_proposal},
     runs::{Ending, close_run},
     values::{PhaseFacts, from_json, json, new_id},
-    workers::{Progress, Saving, Worker, ended_with, save_in},
+    workers::{Asks, Progress, Saving, Worker, ended_with, save_in},
 };
 
 /// What a question says, as plain text or simple Markdown. A Lead can change all of it.
@@ -66,6 +67,40 @@ pub struct Choice<'a> {
     /// `None` means none of these, which needs a note.
     pub response: Option<&'a str>,
     pub note: &'a str,
+}
+
+/// What the owner saw of the run that goes on with their answer.
+#[derive(Clone, Copy, Debug)]
+pub struct GoesOn<'a> {
+    pub account: &'a str,
+    pub asks: &'a Asks,
+    /// See [`crate::PlanView::version`].
+    pub plan: i64,
+}
+
+impl GoesOn<'_> {
+    async fn is_as_shown(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        phase: &str,
+        generation: i64,
+    ) -> Result<bool> {
+        let run = sqlx::query(
+            "SELECT r.account, r.asked_model, r.asked_effort, l.version FROM runs r
+            JOIN phases p ON p.space=r.space AND p.id=r.phase
+            JOIN plans l ON l.space=p.space AND l.task=p.task
+            WHERE r.space=? AND r.phase=? AND r.generation=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .fetch_optional(tx)
+        .await?;
+        let Some(run) = run else { return Ok(false) };
+        let is = (run.try_get("account")?, run.try_get("version")?);
+        Ok(is == (self.account, self.plan) && Asks::from(&run)? == *self.asks)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,19 +204,44 @@ impl Store {
     }
 
     /// The owner answers, or replaces what the Lead answered. The phase gets the decision in the
-    /// same step, for its next worker. This starts nothing and permits nothing else. `outdates` is
-    /// the result that nobody decided yet, if the phase has one.
+    /// same step, for its next worker. This starts nothing and permits nothing else.
     pub async fn answer(
         &self,
         tap: Tap<'_>,
         choice: Choice<'_>,
         receiver: Receiver<'_>,
     ) -> Result<Tapped<Receipt>> {
+        self.answered(tap, choice, receiver, None).await
+    }
+
+    /// The same, and the phase goes on once, as soon as it can. The Host does that with
+    /// [`Store::start_approved`].
+    pub async fn answer_and_go_on(
+        &self,
+        tap: Tap<'_>,
+        choice: Choice<'_>,
+        receiver: Receiver<'_>,
+        goes_on: GoesOn<'_>,
+    ) -> Result<Tapped<Receipt>> {
+        self.answered(tap, choice, receiver, Some(goes_on)).await
+    }
+
+    async fn answered(
+        &self,
+        tap: Tap<'_>,
+        choice: Choice<'_>,
+        receiver: Receiver<'_>,
+        goes_on: Option<GoesOn<'_>>,
+    ) -> Result<Tapped<Receipt>> {
         let what = json(&(
             ("answer", choice.request, choice.version),
             (choice.publication, choice.response, choice.note),
             receiver,
         ));
+        let what = match goes_on {
+            None => what,
+            Some(on) => on.asks.with(json(&(what, "goes on", on.account, on.plan))),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Request(choice.request))
@@ -198,7 +258,15 @@ impl Store {
             basis: "",
             choice,
         };
-        let is_there = (receiver.is_there(&mut tx, tap.space, &found.phase)).await?;
+        let is_there = (receiver.is_there(&mut tx, tap.space, &found.phase)).await?
+            && match goes_on {
+                None => true,
+                Some(on) => {
+                    !receiver.working
+                        && (on.is_as_shown(&mut tx, tap.space, &found.phase, receiver.generation))
+                            .await?
+                }
+            };
         let receipt = match said.record(&mut tx, tap.space, &found).await? {
             Answered::Recorded(receipt) => receipt,
             Answered::Refused(why) => return Ok(Refusal::Answer(why).into()),
@@ -209,6 +277,10 @@ impl Store {
         };
         if !is_there {
             return Ok(Refusal::Outdated.into());
+        }
+        if goes_on.is_some() {
+            let last = receiver.generation;
+            add_answer(&mut tx, tap, choice.request, &found.phase, last).await?;
         }
         tap.record(&mut tx, &what, choice.request, Some(&found.project))
             .await?;

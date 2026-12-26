@@ -217,7 +217,6 @@ async fn a_message_that_lands_during_a_blocked_handoff_reaches_the_next_worker()
     assert_eq!(hosts.one.lease(&old, on(CLAUDE)).await?, None);
 
     hosts.two.confirm_stopped(&old).await?;
-    hosts.two.confirm_reviewed(&old, "drew").await?;
     let new = new_worker(replace(&hosts.two, &old).await?);
     let batch = hosts.one.lease(&new, on(CLAUDE)).await?.unwrap();
     assert_eq!((batch.ids[0], batch.ids.len()), (ids[0], 2));
@@ -284,7 +283,7 @@ async fn the_next_worker_continues_from_the_last_save() -> Result<()> {
 }
 
 #[tokio::test]
-async fn a_worker_with_its_own_logins_is_stopped_and_then_reviewed() -> Result<()> {
+async fn a_worker_with_its_own_logins_is_replaced_only_once_it_stopped() -> Result<()> {
     let hosts = Hosts::open().await?;
     let old = hosts.one.start("home", "verify", OwnLogins).await?.unwrap();
     let host = &hosts.two;
@@ -292,11 +291,7 @@ async fn a_worker_with_its_own_logins_is_stopped_and_then_reviewed() -> Result<(
     host.fence(&old).await?;
     let blocked = Replaced::Blocked(Blocked::NotStopped);
     assert_eq!(replace(host, &old).await?, blocked);
-    assert!(!host.confirm_reviewed(&old, "drew").await?, "too early");
     assert!(host.confirm_stopped(&old).await?);
-    let blocked = Replaced::Blocked(Blocked::NotReviewed);
-    assert_eq!(replace(host, &old).await?, blocked);
-    assert!(host.confirm_reviewed(&old, "drew").await?);
     let by_owner = Asker::Owner;
     let next = host.replace(&old, by_owner, on(CLAUDE), OwnLogins).await?;
     let next = new_worker(next);
@@ -426,16 +421,3 @@ async fn a_restarted_host_finds_its_worker() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn a_handoff_review_needs_a_name() -> Result<()> {
-    let hosts = Hosts::open().await?;
-    let old = hosts.one.start("home", "verify", OwnLogins).await?.unwrap();
-    hosts.one.fence(&old).await?;
-    hosts.one.confirm_stopped(&old).await?;
-    for name in ["", " \n"] {
-        assert!(hosts.one.confirm_reviewed(&old, name).await.is_err());
-    }
-    let blocked = Replaced::Blocked(Blocked::NotReviewed);
-    assert_eq!(replace(&hosts.two, &old).await?, blocked);
-    Ok(())
-}

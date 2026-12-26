@@ -1086,7 +1086,6 @@ pub fn approval(task: &Value) -> Value {
 pub fn resume(task: &Value, name: &str) -> (String, Value) {
     let phase = phase(task, name);
     let (_, mut body) = start(task, name);
-    body["reviewed"] = false.into();
     body["save"] = phase["save"]["number"].as_i64().unwrap_or(0).into();
     if let Some(aside) = phase["run"]["setAside"]["ref"].as_str() {
         body["setAside"] = aside.into();

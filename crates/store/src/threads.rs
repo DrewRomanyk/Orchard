@@ -83,8 +83,6 @@ pub struct ThreadView {
     pub status: LeadStatus,
     /// Something of its newest run is left, so no other one can start yet.
     pub is_ending: bool,
-    /// The next run needs the owner's word that they looked at what this one did.
-    pub needs_review: bool,
     /// The newest one. It says on which account, and with what the owner chose.
     pub run: RunView,
     /// What that run reads.
@@ -210,7 +208,7 @@ impl Store {
             (
                 shown.generation,
                 shown.working,
-                shown.reviewed,
+                LOOKED,
                 shown.newest,
             ),
         ));
@@ -234,7 +232,7 @@ impl Store {
         .bind(&phase)
         .fetch_one(&mut *tx)
         .await?;
-        let mut run = Newest::read(&mut tx, space, &phase, order.account).await?;
+        let run = Newest::read(&mut tx, space, &phase, order.account).await?;
         let generation = run.worker.as_ref().map_or(0, |last| last.generation);
         let working = run.last == LastRun::Working;
         if (generation, working, newest) != (shown.generation, shown.working, shown.newest) {
@@ -257,10 +255,6 @@ impl Store {
         }
         let mut handed = None;
         if !working {
-            if let Some(old) = run.worker.as_ref().filter(|_| shown.reviewed) {
-                review(&mut tx, old, tap.owner).await?;
-                run = Newest::read(&mut tx, space, &phase, order.account).await?;
-            }
             if let Err(why) = may_start_for_owner(answer, run.last, run.settled) {
                 return Ok(Refusal::Handoff(why).into());
             }
@@ -599,10 +593,10 @@ async fn phase_of(tx: &mut SqliteConnection, space: &str, thread: &str) -> Resul
 
 /// With their newest runs. Each has one, because it began with it.
 const THREADS: &str = concat!(
-    "SELECT t.id, r.*, 0 AS revision, w.state, w.automatic, ",
+    "SELECT t.id, r.*, 0 AS revision, w.state, w.automatic, w.own_logins, ",
     settled!(),
     " AS settled,
-        w.own_logins=1 AND w.reviewed_by IS NULL AS unseen, n.seq AS newest, n.at,
+        n.seq AS newest, n.at,
         (SELECT says FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             ORDER BY m.seq LIMIT 1) AS begins,
         (SELECT m.at FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
@@ -674,7 +668,6 @@ impl ThreadView {
             away: row.try_get("away")?,
             is_ending: status != LeadStatus::Working && !run.settled,
             unread: row.try_get("unread")?,
-            needs_review: status == LeadStatus::Stopped && row.try_get("unseen")?,
             status,
             run,
             reads: FolderRead::from(row)?,

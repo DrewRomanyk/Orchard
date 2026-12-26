@@ -1448,7 +1448,6 @@ finish
     );
     let task_now = orchard.task(&task);
     let (path, mut body) = resume(&task_now, BUILD);
-    body["reviewed"] = true.into();
     orchard.tap(&path, &body);
     orchard.until_status(&task, BUILD, "result");
     orchard.until_checked(&task, BUILD);
@@ -2171,7 +2170,7 @@ fn tap_a_thread(taps: &mut Taps, place: &Place) {
     let path = format!("/api/threads/{}", text(&thread["id"]));
     let write = json!({
         "text": "It was fast.", "accountId": STAND_IN, "generation": 1, "working": true,
-        "newest": 1, "reviewed": false,
+        "newest": 1,
     });
     let route = "POST /api/threads/:id/messages";
     let told = taps.tap(route, &format!("{path}/messages"), &write);
@@ -2463,7 +2462,7 @@ finish
     let question = format!("/api/requests/{}", text(&open_question(&task)["id"]));
     let ask = json!({
         "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
-        "reviewed": false, "pause": number,
+        "pause": number,
     });
     let path = format!("{question}/ask-lead");
     taps.tap("POST /api/requests/:id/ask-lead", &path, &ask);
@@ -2471,7 +2470,7 @@ finish
     let path = format!("{project}/lead/messages");
     let write = json!({
         "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
-        "newest": 0, "reviewed": false,
+        "newest": 0,
     });
     taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
     tap_a_thread(&mut taps, &place);
@@ -2727,7 +2726,7 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     let alarms = orchard.add_task(&project, "Alarms");
     let ask = json!({
         "text": "I want to export a month.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
-        "working": false, "newest": 0, "reviewed": false,
+        "working": false, "newest": 0,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
     let lead = lead_at_work(&place);
@@ -3025,7 +3024,7 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
     let alarms = orchard.add_task(&project, "Alarms");
     let ask = json!({
         "text": "I want to export a month.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
-        "working": false, "newest": 0, "reviewed": false,
+        "working": false, "newest": 0,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
     let lead = lead_at_work(&place);
@@ -3149,7 +3148,7 @@ hang
     let write = |text: &str, generation: i64, newest: i64| {
         json!({
             "text": text, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": generation, "working": false,
-            "newest": newest, "reviewed": false,
+            "newest": newest,
         })
     };
     assert_eq!(orchard.get(&path), json!([]));
@@ -3210,7 +3209,7 @@ fn a_stopped_lead_is_shown_as_ending_until_its_edits_are_kept() {
     let write = |text: &str, generation: i64, newest: i64| {
         json!({
             "text": text, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": generation, "working": false,
-            "newest": newest, "reviewed": false,
+            "newest": newest,
         })
     };
     orchard.tap(&path, &write("What is left?", 0, 0));
@@ -3301,7 +3300,6 @@ fn the_owner_learns_that_a_message_waits_for_their_tap() {
     let newest = orchard.get(&path)[0]["n"].clone();
     let start = json!({
         "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "newest": newest,
-        "reviewed": false,
     });
     orchard.tap(&path, &start);
     let began = Instant::now();
@@ -3349,7 +3347,6 @@ finish
     let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
     let ask = json!({
         "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
-        "reviewed": false,
     });
     place.sql("UPDATE accounts SET budget='spent'");
     assert_eq!(orchard.refused(&path, &ask).0, 422);
@@ -3547,7 +3544,7 @@ fn a_design_names_what_still_has_the_words_of_its_template() {
     orchard.add_lead(&project);
     let says = json!({
         "text": "Plan it.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
-        "working": false, "newest": 0, "reviewed": false,
+        "working": false, "newest": 0,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &says);
     let line = |key: &str, design: &str| {

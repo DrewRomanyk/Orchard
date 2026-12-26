@@ -43,7 +43,7 @@ fn at(thread: &Value, what: &str) -> String {
 fn write(thread: &Value, says: Option<&str>) -> Value {
     let mut body = json!({
         "accountId": STAND_IN, "signedIn": STAND_IN, "generation": thread["run"]["generation"],
-        "working": thread["status"] == "working", "newest": thread["newest"], "reviewed": false,
+        "working": thread["status"] == "working", "newest": thread["newest"],
     });
     if let Some(says) = says {
         body["text"] = says.into();
@@ -836,7 +836,7 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
     let hand = |says: Option<&str>, thread: &str, newest: i64| {
         let mut body = json!({
             "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false,
-            "newest": 0, "reviewed": false, "thread": { "threadId": thread, "newest": newest },
+            "newest": 0, "thread": { "threadId": thread, "newest": newest },
         });
         if let Some(says) = says {
             body["text"] = says.into();

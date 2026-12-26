@@ -855,20 +855,6 @@ impl Store {
         Ok(lines)
     }
 
-    /// The Lead's newest run ended badly with logins of its own, and nobody looked at it yet.
-    pub async fn lead_needs_review(&self, space: &str, project: &str) -> Result<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM phases p JOIN workers w ON w.space=p.space
-                AND w.phase=p.id AND w.state='fenced' AND w.own_logins=1 AND w.reviewed_by IS NULL
-            JOIN runs r USING(space,phase,generation)
-            WHERE p.space=? AND p.project=? AND p.task IS NULL AND r.ending IS NOT 'finished')",
-        )
-        .bind(space)
-        .bind(project)
-        .fetch_one(&self.0)
-        .await
-    }
-
     /// What a commit or a set of unfinished edits of a phase should be compared with: where the
     /// work on it began. `None` if the phase has no such commit or reference.
     pub async fn compared_with(
