@@ -922,7 +922,10 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
         json!([]),
         "whatever the thread says"
     );
-    let accept = json!({ "proposal": sent["proposal"], "starts": [], "base": "main", "flags": [] });
+    let accept = json!({
+        "proposal": sent["proposal"], "starts": [], "base": "main", "flags": [],
+        "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
+    });
     let accepted = orchard.tap(&format!("{lists}/accept"), &accept);
     let task = orchard.task(text(&line(&accepted)["taskId"]));
     assert_eq!(task["cameFrom"], from);
