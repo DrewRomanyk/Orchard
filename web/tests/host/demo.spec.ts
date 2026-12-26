@@ -161,8 +161,8 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await expect(page.getByLabel("Title")).toHaveValue("Show the day pass as a code for the door");
   await decide("Accept and open the pull request");
   await expect(main.getByText("#214 at ridgeline/web").or(main.getByRole("heading", { name: /#214$/ })).first()).toBeVisible();
-  // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
-  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));
+  // While it goes out, the page asks once more what would, and Orchard says that it goes out right now, or that this result is decided already.
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^(422 .*\/pull-request|409 .*\/pull-request\?result=\w+)$/.test(what)));
 });
 
 test("somebody else's pull request gets a review", async ({ page, start }) => {
