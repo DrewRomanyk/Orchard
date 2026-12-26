@@ -2,15 +2,17 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
-import { Button, buttonVariants } from "../components/button.tsx";
-import { ArrowLeft, ArrowRight, Plus, Search as SearchIcon } from "../components/icons.tsx";
+import { Button } from "../components/button.tsx";
+import { ArrowLeft, ArrowRight, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
 import { OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
 import { useKeepPlace, useRead } from "../ui/use.ts";
 import { stateWord, threadWord } from "../ui/words.ts";
 import { cn } from "cn";
-import { Glyph, Logo, ThreadGlyph } from "./Glyph.tsx";
-import { NEW_TASK_KEYS, SEARCH_KEYS } from "./Search.tsx";
+import { Glyph, Logo, NeedsNumber, ThreadGlyph } from "./Glyph.tsx";
+import { New } from "./New.tsx";
+import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
+import { PanelLink } from "./SidePanel.tsx";
 import { homeOf, isQuiet, live, QUIET, statesOf, type State } from "./state.ts";
 
 /** Where the owner is, as far as the sidebar knows it. */
@@ -69,18 +71,56 @@ export function useWork() {
 }
 export type Work = ReturnType<typeof useWork>;
 
-/** The project the owner is in, or else the first one. */
-export const newTaskIn = ({ projects, tasks, initiatives }: Work, here: Here): string | undefined => {
+/** The project the owner is in. */
+const projectOf = ({ projects, tasks, initiatives }: Work, here: Here): string | undefined => {
   const near = here.project ?? tasks?.find((task) => task.id === here.task)?.projectId ?? initiatives.value?.find((one) => one.id === here.initiative)?.projectId;
-  return projects?.find((project) => project.id === near)?.id ?? projects?.[0]?.id;
+  return projects?.find((project) => project.id === near)?.id;
 };
+
+/** That project, or else the first one. */
+export const newTaskIn = (work: Work, here: Here): string | undefined => projectOf(work, here) ?? work.projects?.[0]?.id;
 
 const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-touch";
 
-export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Here; folds: Folds; onSearch: () => void }) {
+/** The pages of the sidebar that belong to no project, in both of its forms. */
+const PLACES = [
+  { name: "Needs you", to: NEEDS_YOU, icon: Home, pages: ["needs-you"] },
+  { name: "All work", to: href(["work"]), icon: List, pages: ["work"] },
+  { name: "Threads", to: href(["threads"]), icon: Talk, pages: ["threads", "new-thread"] },
+];
+const SETTINGS = { name: "Settings", to: href(["settings"]), icon: Gear, pages: ["settings"] };
+
+const Fold = ({ folded, onFold }: { folded: boolean; onFold: () => void }) => {
+  const what = folded ? "Show the sidebar" : "Hide the sidebar";
+  return <Button id="fold" variant="ghost" size="icon" aria-label={what} title={`${what} (${SIDEBAR_KEYS})`} aria-keyshortcuts="Meta+B Control+B" onClick={onFold}><SidebarIcon /></Button>;
+};
+
+/** What stays of the sidebar while it is folded. */
+export function Rail({ work, here, onSearch, onFold }: { work: Work; here: Here; onSearch: () => void; onFold: () => void }) {
+  const row = ({ name, to, icon: Icon, pages }: typeof SETTINGS) => {
+    const needs = to === NEEDS_YOU && work.needs ? work.needs : undefined;
+    return (
+      <a key={name} href={to} title={name} aria-label={needs ? `${name}, ${needs}` : name} aria-current={pages.includes(here.page) ? "page" : undefined}
+        className="relative grid size-8 place-items-center rounded-md border border-transparent text-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background touch:size-touch">
+        <Icon className="size-4" />{needs && <NeedsNumber n={needs} className="absolute -top-1.5 left-4" />}
+      </a>
+    );
+  };
+  return (
+    <nav aria-label="Orchard" className="flex h-full flex-col items-center gap-1.5 bg-muted pt-2.25 pb-2 font-sans text-base text-foreground">
+      <Fold folded onFold={onFold} />
+      <Button variant="ghost" size="icon" onClick={onSearch} aria-label="Search" title={`Search (${SEARCH_KEYS})`} aria-keyshortcuts="Meta+K Control+K"><SearchIcon /></Button>
+      <New target={newTaskIn(work, here)} look="ghost" side="right" />
+      {PLACES.map(row)}
+      <div className="mt-auto">{row(SETTINGS)}</div>
+    </nav>
+  );
+}
+
+/** Without `onFold` it stands in a drawer, which closes by itself. */
+export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; here: Here; folds: Folds; onSearch: () => void; onFold?: () => void }) {
   const { projects, states, needs, homes, placed, at: listed } = work;
   const initiatives = work.initiatives.value ?? [];
-  const target = newTaskIn(work, here);
   const open = here.task === undefined ? undefined : states?.get(here.task);
   const box = useRef<HTMLDivElement>(null);
   const home = here.task === undefined ? undefined : homes?.get(here.task);
@@ -142,49 +182,41 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
     WORK,
   );
 
-  const page = (...names: string[]) => (names.includes(here.page) ? "page" : undefined);
+  const near = projectOf(work, here);
+  const row = ({ name, to, icon: Icon, pages }: typeof SETTINGS) => (
+    <a key={name} href={to} aria-current={pages.includes(here.page) ? "page" : undefined} className={ROW}>
+      <Icon className="size-4 shrink-0 text-muted-foreground" />{name}{to === NEEDS_YOU && needs ? <NeedsNumber n={needs} className="ml-auto" /> : null}
+    </a>
+  );
   return (
     <nav aria-label="Orchard" className="flex h-full flex-col bg-muted font-sans text-base text-foreground">
       <div className="flex items-center gap-0.5 pt-2.25 pr-2.5 pb-2 pl-3">
         <a href={NEEDS_YOU} className="mr-auto flex min-h-8 items-center gap-2.25 rounded-sm pr-2 text-[1rem] font-bold tracking-tight text-foreground no-underline touch:min-h-touch"><Logo />Orchard</a>
         <Steps />
+        {onFold && <Fold folded={false} onFold={onFold} />}
       </div>
-      <div className="px-2.5 pb-1.5">
-        <Button variant="outline" onClick={onSearch} aria-keyshortcuts="Meta+K Control+K" className="w-full justify-start gap-2 border-border px-2.5 text-base font-normal text-muted-foreground">
+      <div className="flex gap-1.5 px-2.5 pb-1.5">
+        <Button variant="outline" onClick={onSearch} aria-keyshortcuts="Meta+K Control+K" className="min-w-0 flex-1 justify-start gap-2 border-border px-2.5 text-base font-normal text-muted-foreground">
           <SearchIcon />Search<kbd aria-hidden="true" className="ml-auto font-sans text-xs">{SEARCH_KEYS}</kbd>
         </Button>
+        <New target={newTaskIn(work, here)} />
       </div>
-      {target !== undefined && (
-        <div className="px-2.5 pb-1.5">
-          <a href={href(["projects", target, "new"])} aria-keyshortcuts="Alt+N" className={cn(buttonVariants({ variant: "outline" }), "flex min-h-8.5 justify-start gap-2 border-primary px-2.5 text-base text-primary no-underline")}>
-            <Plus />New task<kbd aria-hidden="true" className="ml-auto font-sans text-xs font-normal text-muted-foreground">{NEW_TASK_KEYS}</kbd>
-          </a>
-        </div>
-      )}
-      <div className="px-2 pb-2">
-        <a href={NEEDS_YOU} aria-current={page("needs-you")} className={ROW}>
-          Needs you
-          {needs ? <span className="ml-auto min-w-5 rounded-full bg-count px-1.5 text-center text-xs leading-5 font-bold text-count-foreground">{needs}</span> : null}
-        </a>
-        <a href={href(["work"])} aria-current={page("work")} className={ROW}>All work</a>
-      </div>
+      <div className="px-2 pb-2">{PLACES.map(row)}</div>
       <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border" data-slot="projects">
         <Threads all={work.threads} here={here} />
         <ul className="list-none">
           {projects?.map((one) => (
             <li key={one.id} className="border-b border-border p-2">
-              <ProjectRow project={one} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
+              <ProjectRow project={one} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
               {states && homes && <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />}
               {states && homes && <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />}
             </li>
           ))}
         </ul>
-        <div className="p-2">
-          <a href={href(["projects", "new"])} aria-current={here.page === "new-project" ? "page" : undefined} className={cn(ROW, "text-muted-foreground")}><Plus className="size-4 shrink-0" />New project</a>
-        </div>
+        {projects?.length === 0 && <div className="p-2"><a href={href(["projects", "new"])} className={ROW}><Plus className="size-4 shrink-0" />Add a project</a></div>}
       </div>
       <div className="border-t border-border p-2">
-        <a href={href(["settings"])} aria-current={page("settings")} className={ROW}>Settings</a>
+        {row(SETTINGS)}
       </div>
     </nav>
   );
@@ -193,32 +225,21 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
 /** So many stand here. The others are one tap away, unless there is something new or something to do in them. */
 const RECENT = 5;
 
-/** Talks that belong to no project. A new answer is bold until the owner had it on screen. One that they put away only stands here while it is open. */
+/** The last talks that belong to no project. A new answer is bold until the owner had it on screen. One that they put away only stands here while it is open. */
 function Threads({ all = [], here }: { all?: Thread[] | undefined; here: Here }) {
-  const id = useId();
   const shown = all.filter(({ away, id }) => away === undefined || id === here.thread).filter((one, i) => i < RECENT || one.id === here.thread || threadWord(one) !== undefined);
-  return (
-    <section aria-labelledby={id} className="border-b border-border p-2">
-      <div className="flex items-center">
-        <p id={id} className="flex-1 px-2 text-sm text-muted-foreground">Threads</p>
-        <a href={href(["threads", "new"])} aria-current={here.page === "new-thread" ? "page" : undefined} title="New thread"
-          className={cn(ROW, "w-auto px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Plus className="size-4" /><span className="sr-only">New thread</span></a>
-      </div>
-      {shown.length > 0 && (
-        <ul aria-labelledby={id} className="list-none">
-          {shown.map((one) => (
-            <li key={one.id}>
-              <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
-                <ThreadGlyph thread={one} />
-                <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
-                {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
-      {all.length > 0 && <a href={href(["threads"])} aria-current={here.page === "threads" ? "page" : undefined} className={cn(ROW, "text-muted-foreground")}>All threads</a>}
-    </section>
+  return shown.length > 0 && (
+    <ul aria-label="Threads" className="list-none border-b border-border p-2">
+      {shown.map((one) => (
+        <li key={one.id}>
+          <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
+            <ThreadGlyph thread={one} />
+            <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
+            {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
+          </a>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -244,12 +265,16 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
   );
 }
 
-function ProjectRow({ project, current }: { project: Project; current: "page" | "true" | undefined }) {
+/** Where the owner is `near`, the project's Lead is one tap away, beside whatever is open. */
+function ProjectRow({ project, near, current }: { project: Project; near: boolean; current: "page" | "true" | undefined }) {
   return (
-    <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "font-bold")}>
-      <OneLine text={project.name} className="flex-1" />
-      {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
-    </a>
+    <div className="flex">
+      <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "min-w-0 flex-1 font-bold")}>
+        <OneLine text={project.name} className="flex-1" />
+        {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
+      </a>
+      {near && project.lead && <PanelLink panel={`lead.${project.id}`} aria-label="Ask the Lead" title="Ask the Lead" className={cn(ROW, "w-auto shrink-0 px-1.75 text-muted-foreground touch:min-w-touch touch:justify-center")}><Talk className="size-4" /></PanelLink>}
+    </div>
   );
 }
 

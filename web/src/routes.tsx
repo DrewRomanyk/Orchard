@@ -1,12 +1,13 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
+import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
 import { HandOverPage } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
 import { KindsPage } from "./screens/Kinds.tsx";
-import { LeadTalkPage } from "./screens/LeadTalk.tsx";
+import { LeadPanel, LeadTalkPage } from "./screens/LeadTalk.tsx";
 import { NeedsPage } from "./screens/Needs.tsx";
 import { NewTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
@@ -20,7 +21,7 @@ import { TaskPage } from "./screens/Task.tsx";
 import { NewThreadPage, ThreadPage, ThreadsPage } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
-import { returnToSpot, usePlace, type Place } from "./ui/route.ts";
+import { returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
 
 type Names<Path extends string> = Path extends `${infer One}/${infer Rest}` ? Names<One> | Names<Rest> : Path extends `:${infer Name}` ? Name : never;
 type Draw<Name extends string> = (names: Record<Name, string>, query: URLSearchParams) => ReactNode;
@@ -43,7 +44,7 @@ const ROUTES = [
   route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <LeadTalkPage key={project} id={project} />),
-  route("projects/:project/proposal", ({ project }, query) => <ProposalPage key={`${project} ${query.get("message")}`} id={project} message={query.has("message") ? Number(query.get("message")) : undefined} />),
+  route("projects/:project/proposal", ({ project }, query) => <ProposalPage key={`${project} ${query.get("message")}`} id={project} message={Number(query.get("message")) || undefined} />),
   route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
   route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),
@@ -60,6 +61,19 @@ const ROUTES = [
   route("settings", () => <SettingsPage />),
 ];
 
+/** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. */
+const PANELS: Record<string, { name: string; draw: (of: string) => ReactNode }> = {
+  lead: { name: "The Lead", draw: (project) => <LeadPanel key={project} id={project} /> },
+};
+
+function panelIn({ hash, query }: Place): Panel | undefined {
+  const at = query.get("panel");
+  const [, kind = "", of = ""] = /^([a-z-]+)\.(.+)$/.exec(at ?? "") ?? [];
+  if (at === null || hash.length > LONGEST || !Object.hasOwn(PANELS, kind)) return undefined;
+  const { name, draw } = PANELS[kind]!;
+  return { at, name, body: draw(of) };
+}
+
 /** Orchard's own addresses are far shorter. A longer one is not worth asking the Host about. */
 const LONGEST = 1000;
 
@@ -73,7 +87,14 @@ function draw({ hash, path, query }: Place): ReactNode {
 /** The page that belongs to the address, inside the frame. */
 export function Pages() {
   const place = usePlace();
+  const [panel, room] = [panelIn(place), useRoomForPanel()];
+  const last = useRef<string>(undefined);
   // Runs after the new page took the focus, so a row the owner comes back to gets it.
-  useEffect(returnToSpot, [place]);
-  return <Shell>{draw(place)}</Shell>;
+  useEffect(() => {
+    const page = withPanel(place.hash);
+    const stayed = room && last.current === page;
+    last.current = page;
+    return returnToSpot(stayed);
+  }, [place]);
+  return <Shell panel={panel}>{panel && !room ? <PanelPage key={panel.at} panel={panel} /> : draw(place)}</Shell>;
 }

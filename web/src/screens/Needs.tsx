@@ -21,7 +21,7 @@ import { LeadWaits } from "./LeadWaits.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { DraftWaits } from "./Drafts.tsx";
 import { Holding } from "./Plugins.tsx";
-import { ListWaits } from "./Proposal.tsx";
+import { WaitingList } from "./Proposal.tsx";
 import { Chosen, TakeOver } from "./Question.tsx";
 
 /** What stops work until the owner has read and decided. Everything else can wait for a good moment. */
@@ -65,7 +65,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const shown = needs?.filter(fits);
   const completes = asks.filter((one) => (kind === undefined || kind === "initiative") && (only === undefined || one.projectId === only));
   const talks = inbox.value?.leads.filter((project) => (kind === undefined || kind === "lead") && (only === undefined || project === only)) ?? [];
-  const lists = inbox.value?.proposals.filter(({ projectId }) => (kind === undefined || kind === "list") && (only === undefined || projectId === only)) ?? [];
+  const lists = inbox.value?.proposals.filter((one) => (kind === undefined || kind === "list") && (only === undefined || one.projectId === only)) ?? [];
   // They belong to no project. The one that waits the longest comes first.
   const threads = (work.threads ?? []).filter((one) => inbox.value?.threads.includes(one.id) && (kind === undefined || kind === "thread") && only === undefined)
     .sort((a, b) => (a.waits ?? "").localeCompare(b.waits ?? ""));
@@ -117,7 +117,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
             {many > 0 ? (
               <Things name={{ "aria-label": "Needs you" }} of={about.map((one, i) => (i ? one.replace(/^[IT]/, (first) => first.toLowerCase()) : one)).join(" or ")} what="What you decide" at="Waiting since">
                 {byTask(shown!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}
-                {lists.map((one) => <ListWaits key={`${one.projectId} ${one.message}`} of={one} project={work.projects?.find(({ id }) => id === one.projectId)} />)}
+                {lists.map((of) => <WaitingList key={`${of.projectId} ${of.message}`} of={of} project={work.projects?.find((one) => one.id === of.projectId)} />)}
                 {left.map(({ number, draft }) => <DraftWaits key={number} number={number} draft={draft} project={work.projects?.find((one) => one.id === draft?.projectId)} />)}
                 {talks.map((id) => <LeadWaits key={id} id={id} project={work.projects?.find((one) => one.id === id)} />)}
                 {threads.map((one) => <ThreadWaits key={one.id} thread={one} />)}
