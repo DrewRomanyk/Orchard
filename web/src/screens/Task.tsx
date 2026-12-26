@@ -265,11 +265,9 @@ export function Body({ phase, view, question, correct }: { phase: Phase; view: T
   const named = mine.find((r) => r.id === question && r.state !== "open");
   const older = mine.filter((r) => r.state !== "open" && r !== named).reverse();
   const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
-  // On a phone the panel is the page, and its title the only heading above this one.
-  const Name = view.beside ? "h2" : "h3";
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3.5" id="phase">
-      <Name className="sr-only"><Inert text={phase.name} /></Name>
+      <h3 className="sr-only"><Inert text={phase.name} /></h3>
       <Place id={`phase ${phase.id}`} />
       {/* Before the first approval that is the only reason there is, and the card above says it. */}
       {phase.status === "blocked" && task.design.publication && !dropped && !heldByOthers(phase, task) && <p className="note">{phase.blockedBy ? <Inert text={phase.blockedBy} /> : "Something before it is not finished."}</p>}
