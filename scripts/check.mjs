@@ -3,12 +3,14 @@
 //   node scripts/check.mjs                    everything that needs no browser
 //   node scripts/check.mjs --changed [base]   only what the changes since `base` need
 //   --browser                                 also the browser tests that belong to it
-//   --verbose                                 also the output of what passed
+//   --verbose                                 also the output of what passed, and all of what failed
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { brief } from "./first-wrong.mjs";
 import { changedFiles, EVERY_KIND, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
@@ -24,7 +26,7 @@ if (positionals.length > (flags.changed ? 1 : 0)) {
 }
 
 let compared;
-const { packages } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
+const { packages, target_directory } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
 const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
 const need = whatToCheck(flags.changed ? filesSince(positionals[0]) : ["everything"], uses);
 const long = need.killed || need.rust.length === packages.length;
@@ -71,6 +73,7 @@ const step = (name, command, more = {}) => steps.push({ name, command, after: []
 const python = ["uv", "run", "--python", "3.13.12"];
 
 step("Repository", [process.execPath, "scripts/check-repo.mjs"]);
+step("Script: first wrong", [process.execPath, "--test", "scripts/first-wrong.test.mjs"]);
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
 // Before the others, because the tests take the longest.
@@ -165,7 +168,9 @@ function run(one) {
     one.is = code === 0 ? "pass" : "FAIL";
     one.took = seconds(from);
     const said = Buffer.concat(output).toString();
-    if (code !== 0 || flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
+    if (code !== 0) one.wrong = brief(said).line;
+    if (flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
+    else if (code !== 0) console.log(`\n${one.name}: ${one.wrong}\n\n== ${one.name}: ${one.command.join(" ")}\n${short(one, said)}`);
     let test;
     for (const line of said.split("\n")) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;
@@ -183,6 +188,21 @@ function run(one) {
     child.stderr.destroy();
     ended(code);
   }, 5000).unref());
+}
+
+/** What somebody has to read. The rest is in a file, because an agent pays for each line that it sees. */
+function short(one, said) {
+  const { text, isCut } = brief(said);
+  if (!isCut) return text;
+  const folder = join(target_directory, "check");
+  const file = join(folder, one.name.replaceAll(/[^\w-]+/g, "-") + ".log");
+  try {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, said);
+  } catch {
+    return said;
+  }
+  return `${text}\n\nThis is a part. All of it is in ${file}`;
 }
 
 let stopped = false;
@@ -219,6 +239,8 @@ function next() {
 function end() {
   console.log(`\nAll of it, ${seconds(started).trim()}:`);
   for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
+  const wrong = steps.filter(one => one.wrong);
+  if (wrong.length > 0) console.log(`\nWrong:\n${wrong.map(one => `  ${one.name}: ${one.wrong}`).join("\n")}`);
   if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
   process.exitCode = steps.every(one => one.is === "pass") ? 0 : 1;
 }
