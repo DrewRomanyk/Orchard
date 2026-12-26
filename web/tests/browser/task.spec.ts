@@ -122,7 +122,7 @@ for (const [address, has] of [
   ["t-late?view=changes", "crates/store/src/saves.rs"], ["t-late?beside=changes", "crates/store/src/saves.rs"], ["t-late?view=checks", "Recovery journey"],
   ["t-late?beside=checks&phase=t-late-build", "Recovery journey"], ["t-late?show=log", "Oldest line first"], ["t-late?view=log", "Oldest line first"], ["t-pays?beside=log&phase=t-pays-build", "Oldest line first"],
   ["t-late?view=design", "Approved r1"], ["t-late?view=overview", "Late saves are refused"], ["t-late?phase=t-late-build", "Late saves are refused"], ["t-replay?show=design&rev=3", "Approved r3"],
-  ["t-aside?question=req-keep", "How long should set-aside edits be kept?"], ["t-index?phase=t-index-build&question=req-sort", "Your decision for"], ["t-drafts?show=changes&of=refs/orchard/aside/t-drafts-build/1", "Unfinished edits"],
+  ["t-aside?question=req-keep", "How long should set-aside edits be kept?"], ["t-index?phase=t-index-build&question=req-sort", "The Lead answered"], ["t-drafts?show=changes&of=refs/orchard/aside/t-drafts-build/1", "Unfinished edits"],
 ] as const) {
   test(`the address ${address} still leads there`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);
