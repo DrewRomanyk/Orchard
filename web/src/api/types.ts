@@ -20,6 +20,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/session            {code}    Session
  * DELETE /api/session
  * GET    /api/inbox                        Inbox
+ * POST   /api/inbox/sorted       SortInbox → Inbox  On every device
+ * POST   /api/inbox/looked-at    LookedAt → Inbox  The owner looked at these answers of the Lead. Decides nothing
  * GET    /api/projects                     Project[]
  * POST   /api/projects           NewProject → Project
  * GET    /api/repository?folder=x          Repository  To look at before connecting that folder or letting a thread read it
@@ -28,6 +30,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
  * POST   /api/projects/:id/settings ChangeProject → Project
+ * POST   /api/projects/:id/priority SetPriority → Project  Starts nothing, like the next two
  * POST   /api/projects/:id/upstream SetUpstream → Project
  * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
  * POST   /api/projects/:id/pause PauseProject → Project  From then on only the owner's taps start anything in it
@@ -56,6 +59,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/initiatives/:id ChangeInitiative → Initiative
  * POST   /api/initiatives/:id/complete Complete → Initiative  Drops the open tasks and stops their workers
  * POST   /api/initiatives/:id/reopen OpenInitiative → Initiative
+ * POST   /api/initiatives/:id/priority SetPriority → Initiative
+ * POST   /api/tasks/:id/priority SetPriority → Task
  * POST   /api/tasks/:id/initiative MoveTask → Task
  * POST   /api/tasks/:id/waits SetPlan → Task  The flag and all waits
  * POST   /api/tasks/:id/points SayPoint → Task  The owner says by hand that it is merged, for example

@@ -15,6 +15,7 @@ import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
 import { PhaseUnseen } from "./OutOfSight.tsx";
 import { PauseArea } from "./Pause.tsx";
+import { PriorityMenu } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
 export function ProjectsPage() {
@@ -64,6 +65,7 @@ export function ProjectPage({ id }: { id: string }) {
                 {/* Only at its place on GitHub can somebody have opened one. */}
                 {project.upstream && <a className="btn plain" href={href(["projects", id, "review"])}>Review a pull request</a>}
                 <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
+                <PriorityMenu of="project" id={id} priority={project.priority} />
               </div>
             </div>
             <PauseArea key={id} project={project} tasks={tasks.value} />

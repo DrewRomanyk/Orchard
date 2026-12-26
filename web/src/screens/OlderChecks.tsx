@@ -3,11 +3,9 @@ import type { CheckCommand, OlderChecks as Older, Project, RenewChecks, Task } f
 import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost } from "../ui/use.ts";
+import { olderOf } from "./facts.ts";
 import { CommandLine } from "./ProjectSettings.tsx";
 import type { TaskView } from "./Task.tsx";
-
-/** The checks of a task that keeps older ones than its project has now. */
-export const olderOf = (task: Task, project: Project | undefined): Older | undefined => project?.olderChecks?.find((o) => o.taskId === task.id);
 
 /** The checks that count for a task. */
 const countsFor = (task: Task, project: Project): CheckCommand[] => olderOf(task, project)?.checks ?? project.checks;

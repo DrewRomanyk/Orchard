@@ -53,7 +53,7 @@ test("an answer is bold and has a dot until a page showed it, on every device", 
   await expect((await row(page, "h1")).locator("[data-unread]")).toHaveCount(0);
   await expect(await row(page, "h1")).toHaveAccessibleName("Should a finished task still show its log?");
   // It is an answer and no question, so nothing needs the owner.
-  await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
   await (await row(page, "h2")).click();
   await expect.poll(() => sentTo(orchard, "/h2/seen").map(({ newest }) => newest)).toEqual([4]);
   await expect(await row(page, "h2")).toHaveAccessibleName("Why do people leave the first run?");
@@ -115,11 +115,11 @@ test("a message to an agent at work starts nothing, and one that it left starts 
 
   died(orchard, "h1");
   await expect(page.getByText("Not read yet")).toHaveCount(2);
-  await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you9");
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");
   await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\? ?, your message waits$/);
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/needs-you`);
-  await page.getByRole("main").getByRole("link", { name: "Should a finished task still show its log?" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Thread: Should a finished task still show its log?" }).click();
   // How it ended stands above, so nothing is left to confirm.
   await expect(page.getByText(/^It .*Orchard ended while it ran\.$/)).toBeVisible();
   await send(page).click();
@@ -127,7 +127,7 @@ test("a message to an agent at work starts nothing, and one that it left starts 
   const [, , last] = sentTo(orchard, "/h1/messages");
   expect(last).toEqual(expect.objectContaining({ generation: 2, reviewed: true }));
   expect(last).not.toHaveProperty("text");
-  await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
 });
 
 test("another account answers from here on, and only the one that was on screen", async ({ page, orchard }) => {

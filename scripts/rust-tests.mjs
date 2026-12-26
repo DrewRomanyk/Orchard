@@ -76,6 +76,9 @@ const programs = built.filter(one => one.profile.test && !flags.without.includes
   const tests = names().filter(name => !ignored.has(name));
   return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size };
 });
+// Those that somebody named, because one that is empty here would look like a pass.
+const empty = programs.filter(one => one.tests.length === 0 && which.includes(one.name));
+for (const { name } of empty) console.log(`Not tried: ${name} has no test that runs on this computer by itself.`);
 const tests = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}` })));
 // One that nobody has timed yet can be long.
 tests.sort((a, b) => (before[b.is] ?? Infinity) - (before[a.is] ?? Infinity) || 0);
@@ -153,7 +156,7 @@ const names = (some) => some.map(test => "    " + test.is).join("\n");
 const [cut, wrong] = [failed.filter(test => test.isCut), failed.filter(test => !test.isCut)];
 if (wrong.length > 0) console.log(`\nfailures:\n${names(wrong)}`);
 if (stopped) console.log(`\n${stopped} stopped this. ${tests.length - ran.length} never began. These still ran:\n${names(cut)}`);
-const isGood = !stopped && failed.length === 0 && tests.length > 0;
+const isGood = !stopped && failed.length === 0 && tests.length + empty.length > 0;
 console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored} ignored; 0 measured; 0 filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
 process.exitCode = isGood ? 0 : 1;
 

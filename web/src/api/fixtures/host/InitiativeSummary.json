@@ -3,6 +3,10 @@
     "goal": "Nobody is woken.",
     "id": "i-1",
     "name": "Quiet nights",
+    "priority": {
+      "from": "project",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "reachedWhen": "A week without an alert at night.",
     "running": [
@@ -21,6 +25,10 @@
     "goal": "Nobody is woken.",
     "id": "i-1",
     "name": "Quiet nights",
+    "priority": {
+      "from": "project",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "reachedWhen": "A week without an alert at night.",
     "running": [
@@ -39,6 +47,10 @@
     "goal": "Nobody is woken.",
     "id": "i-1",
     "name": "Quiet nights",
+    "priority": {
+      "from": "project",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "reachedWhen": "A week without an alert at night.",
     "running": [
@@ -57,6 +69,10 @@
     "goal": "Nobody is woken.",
     "id": "i-1",
     "name": "Quiet nights",
+    "priority": {
+      "from": "project",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "reachedWhen": "A week without an alert at night.",
     "running": [
@@ -77,6 +93,10 @@
     "goal": "Nobody is woken.",
     "id": "i-1",
     "name": "Quiet nights",
+    "priority": {
+      "from": "project",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "reachedWhen": "A week without an alert at night.",
     "running": [
@@ -98,6 +118,10 @@
     "goal": "Nobody is woken.",
     "id": "i-1",
     "name": "Quiet nights",
+    "priority": {
+      "from": "project",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "reachedWhen": "A week without an alert at night.",
     "running": [

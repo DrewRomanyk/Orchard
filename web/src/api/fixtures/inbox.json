@@ -142,5 +142,64 @@
   "proposals": [],
   "threads": [],
   "drafts": [],
-  "paused": []
+  "paused": [],
+  "sorted": "blocking",
+  "lines": [
+    {
+      "of": "item",
+      "id": "t-replay 4",
+      "priority": "normal",
+      "holdsUp": 0,
+      "since": "2026-12-21T22:10:00.000Z"
+    },
+    {
+      "of": "item",
+      "id": "t-drafts 2",
+      "priority": "normal",
+      "holdsUp": 0,
+      "since": "2026-12-21T22:14:00.000Z"
+    },
+    {
+      "of": "item",
+      "id": "t-council 11",
+      "priority": "normal",
+      "holdsUp": 0,
+      "since": "2026-12-21T22:28:00.000Z"
+    },
+    {
+      "of": "item",
+      "id": "t-replay 3",
+      "priority": "normal",
+      "holdsUp": 0,
+      "since": "2026-12-21T22:30:00.000Z"
+    },
+    {
+      "of": "item",
+      "id": "t-late 1",
+      "priority": "normal",
+      "holdsUp": 0,
+      "since": "2026-12-21T22:31:00.000Z"
+    },
+    {
+      "of": "item",
+      "id": "t-aside 0",
+      "priority": "normal",
+      "holdsUp": 0,
+      "since": "2026-12-21T22:39:00.000Z"
+    },
+    {
+      "of": "item",
+      "id": "t-logs 5",
+      "priority": "normal",
+      "holdsUp": 0,
+      "since": "2026-12-21T22:40:00.000Z"
+    },
+    {
+      "of": "item",
+      "id": "t-guide 8",
+      "priority": "normal",
+      "holdsUp": 0,
+      "since": "2026-12-21T22:42:00.000Z"
+    }
+  ]
 }

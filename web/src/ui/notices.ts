@@ -73,7 +73,7 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
       title: "Draft of a task",
       // Its words are those of a tool that reads what workers write, so they wait for the page.
       body: "A connected tool wrote down a new task for you",
-      to: href(["needs-you"], { kind: "draft" }),
+      to: NEEDS_YOU,
     })),
     ...leads.map((id) => ({
       thing: JSON.stringify(["lead", id]),

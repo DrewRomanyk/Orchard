@@ -1,10 +1,8 @@
 import * as paths from "../api/paths.ts";
-import type { Account, Lead, LeadMessage, Paused, Project } from "../api/types.ts";
-import { CLEANS_UP, Send, type Answers, type Payer } from "../talk/Composer.tsx";
+import type { Account, Lead, Paused, Project } from "../api/types.ts";
+import { CLEANS_UP, type Answers, type Payer } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
-import { useChange } from "../ui/use.ts";
 import { accountsChanged, terms } from "./facts.ts";
-import { Limit, useAccounts } from "./Limit.tsx";
 
 // The Lead of a project, as whom the owner writes to.
 
@@ -34,16 +32,3 @@ export const toLead = (paused: Paused | undefined, lead: Lead, account: Account 
     of: ({ accounts: [was] }) => was,
   },
 });
-
-/** Starts the Lead for the messages that wait, where one does not write. */
-export function StartLead({ project, paused, lead, talk, focus }: { project: string; paused: Paused | undefined; lead: Lead; talk: LeadMessage[]; focus: string }) {
-  const account = useAccounts().value?.find((one) => one.id === lead.accountId);
-  const change = useChange();
-  return (
-    <>
-      {account && <Starts account={account} />}
-      {account && <Limit account={account} />}
-      <Send to={theLead(project, lead)} talk={talk} focus={focus} change={change} {...toLead(paused, lead, account)} />
-    </>
-  );
-}

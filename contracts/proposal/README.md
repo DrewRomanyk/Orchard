@@ -13,6 +13,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. |
 | `waits`, `flag` | As in [waits](../waits/README.md) |
+| `priority` | `urgent`, `high`, `normal` or `low`, only if the owner said how important the task is. Without it, the task has that of its initiative or project. The page shows it beside the title, and the tap accepts it with the list. |
 | `thread` | The [thread that the task comes from](../../docs/decisions/017-threads.md#turning-it-into-a-task), by the `threadId` that `take_messages` gave |
 
 The Host refuses the whole list, and says which line and why, if

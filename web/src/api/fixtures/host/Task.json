@@ -84,6 +84,10 @@
       "waits": [],
       "words": []
     },
+    "priority": {
+      "from": "initiative",
+      "level": "high"
+    },
     "projectId": "pr-1",
     "requests": [],
     "stage": "open",
@@ -806,6 +810,10 @@
           "resultId": "r-1"
         }
       ]
+    },
+    "priority": {
+      "from": "initiative",
+      "level": "high"
     },
     "projectId": "pr-1",
     "pullRequest": {

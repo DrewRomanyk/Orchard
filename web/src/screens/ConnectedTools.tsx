@@ -10,7 +10,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
 import { Act, Field, Summary, ToCopy, Unsure, Wait, When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
+import { NEEDS_YOU } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { count, inShell } from "../ui/words.ts";
@@ -186,7 +186,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
     return (
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
         <p className="text-sm text-muted-foreground">
-          Can leave task drafts under <a href={href(["needs-you"], { kind: "draft" })} className="text-primary">Needs you</a>.
+          Can leave task drafts on <a href={NEEDS_YOU} className="text-primary">Home</a>.
         </p>
         <Act change={change} shown={shown} onAct={set(false)}>
           <span>Stop drafts<span className="sr-only"> from <Inert text={name} /></span></span>
