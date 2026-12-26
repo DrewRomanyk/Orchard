@@ -4,16 +4,17 @@ import type { Account, Check, Finding, Phase, PhaseResult, Project, ResultDecisi
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Textarea } from "../components/textarea.tsx";
-import { Doc, Inert, OneName, Prose, Said } from "../text/Text.tsx";
+import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { same, useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useWords } from "../ui/use.ts";
-import { accountName, checkWord, count, list, modelWord, short, steeredSays, toolWord, weightWord } from "../ui/words.ts";
+import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
+import { accountName, checkWord, count, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
 import { approved, designChanged, isHeld, olderOf, steeredChanged } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
+import { FindingCard } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
 import { TestIt } from "./TestIt.tsx";
 import { TryIt } from "./TryIt.tsx";
@@ -76,7 +77,6 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const waits = open && current && !overtaken && task.stage !== "dropped";
   const withLead = waits && result.offer?.with === "lead";
   const found = result.findings ?? [];
-  const heavy = found.some((one) => one.weight !== "small");
   return (
     <article className={cardVariants({ tone: open && current && !overtaken && !withLead && !isHeld(task, view.project) ? "needs" : "calm" })} aria-labelledby={`r-${phase.id}`}>
       <div className="grid gap-0.5">
@@ -110,7 +110,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         )}
       </div>
       {/* Right below the checks, because a green one says nothing about these. */}
-      {found.length > 0 && <div className={waits && heavy ? "note" : ""}><Findings found={found} /></div>}
+      {found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} />}
       {result.gaps.length ? (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
           {waits && !result.review && <p><b>The worker did not show everything.</b> A check above may cover this, or nothing does.</p>}
@@ -141,26 +141,18 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
 }
 
 /** The Host sorts them and has looked at each place. What stands there is the reviewer's word. */
-function Findings({ found }: { found: Finding[] }) {
-  const id = useId();
-  const weights = [...new Set(found.map((one) => one.weight))];
+function Findings({ found, phase, commit }: { found: Finding[]; phase: Phase; commit: string }) {
+  const needsDiff = found.some((one) => one.place?.line !== undefined);
+  const changes = useRead(needsDiff ? paths.read.changes(phase.id, commit) : undefined).value;
   return (
-    <Said by="What the review found">
-      {weights.map((weight) => (
-        <div key={weight} className="grid grid-cols-[minmax(0,1fr)] gap-1">
-          <p id={`${id}-${weight}`} className="font-semibold">{weightWord[weight]}</p>
-          <ul aria-labelledby={`${id}-${weight}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
-            {found.filter((one) => one.weight === weight).map(({ place, text, evidence }, i) => (
-              <li key={i}>
-                {place && <p className="wrap-anywhere"><code><OneName text={place.file} /></code>{place.line !== undefined && `, line ${place.line}`}</p>}
-                <p><Prose text={text} /></p>
-                <p className="text-sm text-muted-foreground">How it knows: <Prose text={evidence} /></p>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </Said>
+    <section aria-label="Review findings" className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
+      <h5 className="font-semibold">Findings ({found.length})</h5>
+      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2.5">
+        {found.map((finding, i) => (
+          <li key={i}><FindingCard finding={finding} changes={changes} /></li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -302,7 +294,7 @@ function Decision({ result, phase, view, checks, back, onBack }: Parameters<type
   // An older pull request may still be on the page, so it is the next step only if no phase is.
   const focus = (now: Task) => {
     const next = nextOf(now);
-    return next ? [`next-${phase.id}`, `begin-${next.id}`, `phase-${phase.id}`] : ["pull-request", `phase-${phase.id}`];
+    return next ? [`next-${phase.id}`, `begin-${next.id}`, `phase-${phase.id}`] : now.review ? ["review-text", `phase-${phase.id}`] : ["pull-request", `phase-${phase.id}`];
   };
   const send = (was: NonNullable<typeof shown.facts>, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks">, say: string) =>
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
@@ -310,7 +302,7 @@ function Decision({ result, phase, view, checks, back, onBack }: Parameters<type
     }, { say, shows: paths.read.task(task.id), focus, ...(body.note === undefined ? {} : { sent: body.decision === "accept" ? testedKey : key }) });
   const own = tested.text.trim();
   const accept = (was: NonNullable<typeof shown.facts>, more: Pick<ResultDecision, "despiteChecks"> = {}) =>
-    send(was, { decision: "accept", ...more, ...(own && { note: own }) }, `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
+    send(was, { decision: "accept", ...more, ...(own && { note: own }) }, task.review ? "Review accepted." : `Accepted commit ${short(was.result.commit)}. Nothing has started.`);
   const leave = () => {
     setDespite(false);
     onBack(false);
@@ -365,14 +357,16 @@ function Decision({ result, phase, view, checks, back, onBack }: Parameters<type
           setDespite(true);
           focusOn(`d-${phase.id}`);
         }}>
-          Accept commit {commit}{problem ? "…" : ""}
+          {task.review ? "Accept review" : `Accept commit ${commit}`}{problem ? "…" : ""}
         </Act>
         <Button variant="outline" onClick={() => { onBack(true); focusOn(`d-${phase.id}`); }}>Send back…</Button>
       </div>
-      <p className="text-sm text-muted-foreground">
-        {phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository.</>}{" "}
-        It merges nothing and starts nothing.
-      </p>
+      {!task.review && (
+        <p className="text-sm text-muted-foreground">
+          {phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository.</>}{" "}
+          It merges nothing and starts nothing.
+        </p>
+      )}
       {!telling && <p><Button variant="link" className="h-auto px-0" onClick={() => setTells(true)}>Say what you tested yourself</Button></p>}
     </div>
   );

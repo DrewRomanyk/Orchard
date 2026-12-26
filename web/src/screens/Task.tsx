@@ -187,7 +187,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
           <TabsContent value={OVERVIEW} keepMounted className={`grid items-start gap-x-6.5 gap-y-5 ${wide && !aside ? "grid-cols-[minmax(0,45rem)_minmax(0,16rem)] justify-between" : "max-w-180 grid-cols-[minmax(0,1fr)]"}`}>
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
             {dropped && <Dropped task={task} />}
-            {task.review && <Reviews of={task.review} />}
+            {task.review && <Reviews of={task.review} projectId={task.projectId} />}
             <PausedTask task={task} project={project} />
             {needsApproval && (
               <section className={cardVariants({ tone: isHeld(task, project) ? "calm" : "needs" })} aria-labelledby="design-waits">
@@ -201,7 +201,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             {phase && !dropped && <PhaseWaits phase={phase} />}
             <ArtifactsPart task={task} chosen={artifact} open={openArtifact} to={(one) => address({ artifact: one })} />
             <LeftOutPart task={task} />
-            <ReviewTextPart task={task} open={params.has("text")} look={(open) => go(address({ text: open ? "1" : undefined }), open ? { opened: true } : { replace: true })} />
+            <ReviewTextPart task={task} />
             <PullRequestPart task={task} project={project} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} chosen={artifact} open={openArtifact} to={(one) => address({ artifact: one })} />
             {/* The card that starts a worker says itself what the plan says. */}
             {!held && !(phase && begins(phase)) && <WaitsFor task={task} />}
