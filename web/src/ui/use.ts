@@ -58,6 +58,18 @@ export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   return loaded;
 }
 
+/** Whether each of these was answered or refused, for what has to appear in one piece. */
+export function useAnswered(paths: Read<unknown>[]): boolean {
+  const host = useHost();
+  const all = paths.join(" ");
+  const snapshot = () => paths.every((path) => { const { value, refusal } = host.peek(path); return value !== undefined || refusal !== undefined; });
+  useEffect(() => {
+    const ends = all.split(" ").filter(Boolean).map((path) => host.watch(path));
+    return () => ends.forEach((end) => end());
+  }, [host, all]);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
 /** Whether GitHub is being asked for this now, or was asked last without an answer. */
 export function useLook(path: Read<unknown> | undefined) {
   const host = useHost();

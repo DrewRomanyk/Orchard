@@ -14,7 +14,7 @@ import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
@@ -32,8 +32,14 @@ import { checksChanged, onlyPassed } from "./Result.tsx";
 
 export function HomePage() {
   const work = useWork();
-  const lines = useLines(work);
   const inbox = work.inbox;
+  // The row of a list grows with what the list says. So the page waits for the lists it begins with, and for none that comes later.
+  const [whole, setWhole] = useState(false);
+  const read = useAnswered(inbox?.proposals.map(({ projectId }) => paths.read.proposals(projectId)) ?? []);
+  if (!whole && inbox && read) setWhole(true);
+  const all = useLines(work);
+  const lines = whole ? all : undefined;
+  const early = inbox !== undefined && !whole;
   const answered = inbox?.items.filter((item) => item.kind === "lead_answered").length ?? 0;
   return (
     <div className="min-h-dvh bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
@@ -41,13 +47,13 @@ export function HomePage() {
         <Title name="Home" className="sr-only">Home</Title>
         {work.projects?.length ? <div className="mx-auto w-full max-w-(--col-reading)"><Field projects={work.projects} /></div> : null}
         <NeedsYou work={work} lines={lines} />
-        <AtWork work={work} />
-        {answered > 0 && (
+        {!early && <AtWork work={work} />}
+        {!early && answered > 0 && (
           <a href={href(["answers"])} className="group flex items-center gap-x-2.5 px-1.5 py-1 text-sm text-muted-foreground no-underline touch:min-h-touch">
             <LeadFace asks={false} /><span>The Lead answered {count(answered, "question")} for you. <span className="font-semibold text-primary group-hover:underline">Look through {answered === 1 ? "it" : "them"}</span></span>
           </a>
         )}
-        <PausedThere projects={work.projects} only={undefined} />
+        {!early && <PausedThere projects={work.projects} only={undefined} />}
       </div>
     </div>
   );
@@ -110,7 +116,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
   const { inbox, projects } = work;
   const above = (inbox?.plugins ?? 0) + (inbox?.kinds.length ?? 0);
   // The Host's inbox is enough to name all of it.
-  const here: Loaded<unknown> = lines ? { value: lines } : work.all;
+  const here: Loaded<unknown> = lines ? { value: lines } : inbox ? {} : work.all;
   const none = lines !== undefined && order.length + above === 0;
   const set = (key: string, change: (was: Taken | undefined) => Taken | undefined) => take((all) => {
     const next = new Map(all);
