@@ -873,9 +873,7 @@ impl Orchard {
     pub fn until_status(&self, task: &str, name: &str, status: &str) -> Value {
         self.until(task, name, |phase| {
             // A run that is over still has to be cleaned up before the next one can start.
-            let settled = phase
-                .get("handoffBlocked")
-                .is_none_or(|why| why.as_str().unwrap().contains("own logins"));
+            let settled = phase.get("handoffBlocked").is_none();
             phase["status"] == status && (status == "working" || settled)
         })
     }
@@ -985,6 +983,43 @@ pub fn open_question(task: &Value) -> &Value {
     question
 }
 
+/// Asks something that only the owner decides.
+pub const ASKS: &str = r#"
+call request_help {"kind": "decision", "goal": "g", "situation": "s", "ask": "Which one?", "subjectRevision": "publication-1", "designRef": {"artifactRef": "scope", "revision": "publication-1"}, "recommendation": "The first", "options": [{"label": "The first", "consequence": "It is quick."}, {"label": "The second", "consequence": "It lasts."}], "blocking": true, "safeDefault": "Wait."}
+finish
+"#;
+
+/// “Answer and continue”, with the first option.
+pub fn answer_and_go_on(task: &Value) -> (String, Value) {
+    let (path, mut body) = answer(task, open_question(task));
+    body["requestId"] = new_id().into();
+    body["continues"] = goes_on(task, "Implement");
+    (path, body)
+}
+
+/// The same phase goes on with the tap that this is a part of.
+pub fn goes_on(task: &Value, name: &str) -> Value {
+    let phase = phase(task, name);
+    let mut on = json!({
+        "accountId": phase["run"]["accountId"], "signedIn": STAND_IN,
+        "plan": task["plan"]["version"], "newest": task["design"]["latest"]["number"],
+    });
+    if let Some(without) = phase.get("startsWithout") {
+        on["without"] = without["says"].clone();
+    }
+    on
+}
+
+/// These phases with their newest generation, as a yes to more than one start sends them.
+pub fn seen_phases(task: &Value, names: &[&str]) -> Vec<Value> {
+    let seen = |name: &&str| {
+        let phase = phase(task, name);
+        let generation = phase["run"]["generation"].as_i64().unwrap_or(0);
+        json!({ "phaseId": phase["id"], "generation": generation })
+    };
+    names.iter().map(seen).collect()
+}
+
 /// Who gets the owner's words now, for a note or an answer.
 pub fn receiver(phase: &Value) -> Value {
     let mut receiver = json!({
@@ -1092,7 +1127,6 @@ pub fn approval(task: &Value) -> Value {
 pub fn resume(task: &Value, name: &str) -> (String, Value) {
     let phase = phase(task, name);
     let (_, mut body) = start(task, name);
-    body["reviewed"] = false.into();
     body["save"] = phase["save"]["number"].as_i64().unwrap_or(0).into();
     if let Some(aside) = phase["run"]["setAside"]["ref"].as_str() {
         body["setAside"] = aside.into();

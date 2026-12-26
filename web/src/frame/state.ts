@@ -99,3 +99,10 @@ export function groupOf(state: State, about: InboxItem[]): Group {
 export const groupColor: Record<Group, string> = { needs: "text-needs", working: "text-working", on_its_way: "text-done", waiting: "", done: "text-done" };
 /** The edge of a card. */
 export const groupEdge = (group: Group): string => (group === "needs" ? "border-needs" : "border-border");
+
+/** The step that a task is at. While the inbox has not said what that is, it has no color. */
+export const stepColor = (state: State | undefined): string =>
+  (!state || state === "waiting" || state === "dropped" ? "bg-muted text-foreground" : state === "working" ? "bg-working-soft text-working" : isQuiet(state) ? "bg-done-soft text-done" : "bg-needs-soft text-needs");
+
+/** For words that lead to what needs the owner. */
+export const NEEDS_WORD = "text-needs";

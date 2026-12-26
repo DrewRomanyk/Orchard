@@ -25,7 +25,7 @@ use crate::{
     left_out::{LeftOut, Rest, left_out, rest},
     pauses::{self, For, PauseView},
     plugins::steered,
-    projects::{budget_named, kind_named},
+    projects::{Agent, budget_named, kind_named},
     requests::{Receipt, Wording, kind_of},
     results::{CheckShown, Finding},
     reviews::{ReviewView, review},
@@ -114,6 +114,8 @@ pub struct ProjectView {
     /// Tasks with a phase that is not done, without those that were dropped.
     pub open_tasks: i64,
     pub lead: Option<LeadView>,
+    /// See [`Store::choose_agent`].
+    pub agent: Option<Agent>,
     pub pause: PauseView,
     pub ranked: Ranked,
 }
@@ -182,6 +184,8 @@ pub struct LeadView {
 pub struct RunView {
     pub generation: i64,
     pub account: String,
+    /// As [`crate::ByItself::signed_in`], when the Host launched it.
+    pub signed_in: Option<String>,
     /// The approval it worked from and the revision that approved, or 0 for a Lead.
     pub publication: i64,
     pub revision: i64,
@@ -198,6 +202,8 @@ pub struct RunView {
     /// Orchard started it by itself, and not the owner: a Lead, or a phase that the owner approved
     /// beforehand.
     pub automatic: bool,
+    /// It could reach outside with logins of its own.
+    pub own_logins: bool,
     /// What the owner chose for it, and not what answered.
     pub asks: Asks,
     /// What the tool or the plugin named, in that order. Nothing if Orchard looked after the run
@@ -424,9 +430,7 @@ pub struct PhaseView {
     /// Where the work that counts started. For a phase that did not start, where it will, if
     /// the phase before it decides that.
     pub base: Option<String>,
-    /// Continue needs the owner to look at what the last worker did with its own logins.
-    pub needs_review: bool,
-    /// Why a new worker cannot start yet, other than a missing review.
+    /// Why a new worker cannot start yet.
     pub blocked: Option<Blocked>,
     /// Newest first.
     pub runs: Vec<RunView>,
@@ -540,6 +544,8 @@ pub struct RequestView {
     pub project: String,
     pub task: String,
     pub phase: String,
+    /// The run that asked.
+    pub generation: i64,
     pub kind: Kind,
     pub state: State,
     /// Goes up when the wording changes or someone else has the question. Every action on it
@@ -824,6 +830,7 @@ impl Store {
                 open_tasks: row.try_get("open_tasks")?,
                 ranked: priorities.of_project(&id),
                 lead,
+                agent: Agent::from(&row)?,
                 id,
             });
         }
@@ -1348,7 +1355,7 @@ async fn lead(
     };
     let skip = lead.may_take(tx, open, For::Lead(project)).await?.err();
     let run = sqlx::query(concat!(
-        "SELECT r.*, 0 AS revision, w.automatic, ",
+        "SELECT r.*, 0 AS revision, w.automatic, w.own_logins, ",
         settled!(),
         " AS settled, ",
         models!(),
@@ -1380,7 +1387,7 @@ async fn lead(
         status: match lead.last {
             LastRun::Working => LeadStatus::Working,
             LastRun::Never | LastRun::Finished => LeadStatus::Idle,
-            LastRun::Limited { .. } | LastRun::Failed { .. } => LeadStatus::Stopped,
+            LastRun::Limited | LastRun::Failed => LeadStatus::Stopped,
         },
         is_ending: lead.last != LastRun::Working && !lead.settled,
         run: run.as_ref().map(RunView::from).transpose()?,
@@ -1436,6 +1443,7 @@ impl RunView {
         Ok(Self {
             generation: row.try_get("generation")?,
             account: row.try_get("account")?,
+            signed_in: row.try_get("signed_in")?,
             publication: row.try_get("publication")?,
             revision: row.try_get("revision")?,
             base: row.try_get("base")?,
@@ -1449,6 +1457,7 @@ impl RunView {
                 .map(|(reference, files)| SetAside { reference, files }),
             settled: row.try_get("settled")?,
             automatic: row.try_get("automatic")?,
+            own_logins: row.try_get("own_logins")?,
             asks: Asks::from(row)?,
             models: named(row.try_get("models")?)?,
         })
@@ -1604,7 +1613,7 @@ async fn phase_summaries(
     look: &Look<'_>,
 ) -> Result<BTreeMap<String, Vec<PhaseSummary>>> {
     let rows = sqlx::query(concat!(
-        "SELECT r.*, b.revision, w.automatic, ",
+        "SELECT r.*, b.revision, w.automatic, w.own_logins, ",
         settled!(),
         " AS settled, ",
         models!(),
@@ -1726,6 +1735,7 @@ async fn requests(
             project: row.try_get("project")?,
             task: row.try_get("task")?,
             phase: row.try_get("phase")?,
+            generation: row.try_get("generation")?,
             kind: kind_of(row)?,
             state: match row.try_get("state")? {
                 "open" => State::Open,
@@ -1830,7 +1840,7 @@ async fn by_phase<T>(
 }
 
 const RUNS: &str = concat!(
-    "SELECT r.*, b.revision, w.automatic, ",
+    "SELECT r.*, b.revision, w.automatic, w.own_logins, ",
     settled!(),
     " AS settled, ",
     models!(),
@@ -1924,8 +1934,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
     let rows = sqlx::query(
         "SELECT f.*, p.purpose, p.proof, p.read_only, p.review, p.skills, s.note AS save_note, s.at AS save_at,
-        w.state='fenced' AS fenced, w.own_logins, w.stopped, w.reviewed_by IS NOT NULL AS reviewed,
-        w.automatic,
+        w.state='fenced' AS fenced, w.own_logins, w.stopped, w.automatic,
         (SELECT o.let_go FROM ran_on o WHERE o.space=f.space AND o.phase=f.phase
             AND o.generation=f.generation) AS had_process,
         r.aside_files IS NOT NULL AS edits_kept,
@@ -1976,13 +1985,8 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             review: row.try_get("review")?,
             skills: from_json(row.try_get("skills")?)?,
             base: facts.started_from,
-            needs_review: old.is_some_and(|old| old.own_logins && !old.reviewed),
             blocked: (old.and_then(|old| {
-                let reviewed = Fenced {
-                    reviewed: true,
-                    ..old
-                };
-                may_replace(reviewed, Disposition::EligibleForDispatch, Asker::Owner).err()
+                may_replace(old, Disposition::EligibleForDispatch, Asker::Owner).err()
             }))
             .or(other_runs.then_some(Blocked::OtherPhaseRuns)),
             runs: runs.remove(&id).unwrap_or_default(),
@@ -2016,7 +2020,6 @@ fn fenced(row: &SqliteRow) -> Result<Fenced> {
     Ok(Fenced {
         own_logins: row.try_get("own_logins")?,
         stopped: row.try_get("stopped")?,
-        reviewed: row.try_get("reviewed")?,
         automatic: row.try_get("automatic")?,
         had_process: row.try_get("had_process")?,
         edits_kept: row.try_get("edits_kept")?,

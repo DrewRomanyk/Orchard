@@ -125,7 +125,7 @@ test("a message to an agent at work starts nothing, and one that it left starts 
   await page.getByRole("button", { name: "Send it now" }).click();
   await works(page);
   const [, , last] = sentTo(orchard, "/h1/messages");
-  expect(last).toEqual(expect.objectContaining({ generation: 2, reviewed: true }));
+  expect(last).toEqual(expect.objectContaining({ generation: 2 }));
   expect(last).not.toHaveProperty("text");
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
 });
@@ -213,7 +213,7 @@ test("the owner stops an agent, and what they wrote waits", async ({ page, orcha
 /** From another device: the owner writes in this thread, which starts an agent on that account. */
 const startsElsewhere = (orchard: Orchard, id: string, accountId: string) => {
   const one = orchard.mock.thread(id);
-  expect(orchard.mock.threads.write(one, { text: "From my phone.", accountId, generation: one.run.generation, working: false, newest: one.talk.at(-1)!.n, reviewed: false })).toBeUndefined();
+  expect(orchard.mock.threads.write(one, { text: "From my phone.", accountId, generation: one.run.generation, working: false, newest: one.talk.at(-1)!.n })).toBeUndefined();
   orchard.mock.changed([], [], [id]);
 };
 

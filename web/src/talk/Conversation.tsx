@@ -11,7 +11,7 @@ import { Inert, LeadFace, OneLine } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
-import { accountName, count, howItEnded, isOver, took } from "../ui/words.ts";
+import { accountName, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
@@ -33,9 +33,6 @@ export interface Partner {
   atWork: boolean;
   run: Run | undefined;
 }
-
-/** Names one run, so that having read its log counts for no other. */
-export const logOf = (path: Read<LogLine[]>, run: Run) => `${path} ${run.generation}`;
 
 const NOTHING: LogLine[] = [];
 const SILENT: Line[] = [];
@@ -100,7 +97,6 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
     ]);
     return done.includes(true);
   };
-  const ready = loaded.value !== undefined && !loaded.behind;
   return (
     <>
       <div ref={box} className="flex-1 [overflow-anchor:none]">
@@ -125,7 +121,6 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
             )}
           </>
         ) : <p className="quiet" aria-busy="true">Loading what was said…</p>}
-        {run && isOver(run) && ready && <Seen key={logOf(log, run)} run={logOf(log, run)} />}
       </div>
       <div className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-4 z-1 h-0"}>
         {away && <Button variant="outline" size="sm" className="absolute -top-9 left-1/2 -translate-x-1/2 rounded-lg bg-popover shadow-pop" onClick={down}><ArrowDown />Latest</Button>}
@@ -185,18 +180,6 @@ function Older({ load, byItself }: { load: () => Promise<boolean>; byItself: boo
         : <Button variant="outline" size="sm" onClick={start}>Load what is older</Button>}
     </div>
   );
-}
-
-/** Stands below the last line. Once it is on screen, the owner has had the end of the log in front of them. */
-function Seen({ run }: { run: string }) {
-  const host = useHost();
-  const mark = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const look = new IntersectionObserver((all) => { if (all.some((one) => one.isIntersecting)) host.sawEnd(run); });
-    look.observe(mark.current!);
-    return () => look.disconnect();
-  }, [host, run]);
-  return <span ref={mark} className="block h-px" />;
 }
 
 function OneRow({ row, to, accounts, project, opened }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean }) {

@@ -29,8 +29,8 @@ use crate::{
     values::{PhaseFacts, json},
     who_accepts::in_force,
     workers::{
-        Asks, Handed, Order, Progress, Reach, Saving, Worker, follow, insert_worker, is_active,
-        review, save_in, with_pause,
+        Asks, Handed, LOOKED, Order, Progress, Reach, Saving, Worker, follow, insert_worker,
+        is_active, save_in, with_pause,
     },
 };
 
@@ -56,8 +56,6 @@ pub struct LeadShown<'a> {
     pub generation: i64,
     /// That run was going on. The question then goes to it, and nothing starts.
     pub working: bool,
-    /// They say they looked at what that run did with its own logins.
-    pub reviewed: bool,
     /// The questions that waited for its next run. See [`crate::LeadView::waiting`].
     pub waiting: &'a [i64],
 }
@@ -207,7 +205,7 @@ impl Store {
         let waiting: BTreeSet<_> = shown.waiting.iter().copied().collect();
         let what = json(&(
             ("ask-lead", request, version, order.account),
-            (shown.generation, shown.working, shown.reviewed, &waiting),
+            (shown.generation, shown.working, LOOKED, &waiting),
         ));
         let what = with_pause(what, order.pause);
         let mut tx = self.write().await?;
@@ -223,7 +221,7 @@ impl Store {
         if asks_for_stranger(&mut tx, tap.space, request).await? {
             return Ok(Refusal::NotForLeads.into());
         }
-        let Some(mut lead) = Lead::read(&mut tx, tap.space, &found.project).await? else {
+        let Some(lead) = Lead::read(&mut tx, tap.space, &found.project).await? else {
             return Ok(Refusal::NoLead.into());
         };
         if end_overdue(&mut tx, tap.space, Some(&lead.phase))
@@ -275,12 +273,6 @@ impl Store {
             .await?;
         let mut handed = None;
         if !working {
-            if let Some(old) = lead.worker.as_ref().filter(|_| shown.reviewed) {
-                review(&mut tx, old, tap.owner).await?;
-                lead = Lead::read(&mut tx, tap.space, &found.project)
-                    .await?
-                    .expect("found above");
-            }
             if let Err(why) = may_start_for_owner(answer, lead.last, lead.settled) {
                 return Ok(Refusal::Handoff(why).into());
             }
@@ -784,12 +776,12 @@ impl Newest {
         phase: &str,
         account: &str,
     ) -> Result<Self> {
-        type Run = (i64, String, bool, bool, Option<String>, bool, String, bool);
+        type Run = (i64, String, bool, Option<String>, bool, String, bool);
         let run: Option<Run> = sqlx::query_as(concat!(
             "SELECT generation, state, ",
             settled!(),
             ",
-            own_logins=0 OR reviewed_by IS NOT NULL, ending, limited_until IS NOT NULL, account,
+            ending, limited_until IS NOT NULL, account,
             NOT EXISTS (SELECT 1 FROM unproven_ends u WHERE u.space=w.space
                 AND u.phase=w.phase AND u.generation=w.generation)
             FROM workers w JOIN runs r USING(space,phase,generation)
@@ -800,8 +792,7 @@ impl Newest {
         .bind(phase)
         .fetch_optional(tx)
         .await?;
-        let Some((generation, state, settled, reviewed, ending, limited, ran_on, is_proven)) = run
-        else {
+        let Some((generation, state, settled, ending, limited, ran_on, is_proven)) = run else {
             return Ok(Self {
                 worker: None,
                 ran_on: None,
@@ -815,10 +806,10 @@ impl Newest {
                 _ if state == "active" => LastRun::Working,
                 (Some("finished"), _) => LastRun::Finished,
                 // The owner chose this account since. What the other one did does not count
-                // against it, once it is reviewed.
-                _ if ran_on != account && reviewed => LastRun::Finished,
-                (Some("failed"), true) => LastRun::Limited { reviewed },
-                _ => LastRun::Failed { reviewed },
+                // against it.
+                _ if ran_on != account => LastRun::Finished,
+                (Some("failed"), true) => LastRun::Limited,
+                _ => LastRun::Failed,
             },
             settled,
             is_proven,

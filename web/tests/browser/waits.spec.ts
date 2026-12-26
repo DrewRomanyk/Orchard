@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Task, Wait } from "../../src/api/types.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { about, audit, dock, expect, more, test, type Orchard } from "./orchard.ts";
 
 /** What the Host would say. The mock does not have its rules yet. */
 function waits(orchard: Orchard, id: string, list: (Partial<Wait> & Pick<Wait, "on">)[], says?: string): Task {
@@ -26,7 +26,7 @@ test("a task that is held back says by which others and why, and those say it to
     { on: "t-pays", until: "accepted", says: PAYS },
   ], "Build waits until “Show who pays before every start” is accepted and “Refuse late saves from a stopped worker” is merged.");
   await orchard.open("tasks/t-logs");
-  const card = page.getByRole("region", { name: "What it waits for" });
+  const card = page.getByRole("region", { name: "Waits for this" });
   await expect(card.getByRole("listitem")).toHaveText([
     `${LATE} Why: “Its log is what gets long.” This counts as yours, so the Lead cannot loosen it.`, PAYS,
   ]);
@@ -37,7 +37,8 @@ test("a task that is held back says by which others and why, and those say it to
 
   await card.getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
   await expect(page).toHaveURL(/#\/tasks\/t-late$/);
-  const others = page.getByRole("heading", { name: "Others wait for this" }).locator("..");
+  await expect(page.locator("#main header")).toContainText("Blocks 1 task");
+  const others = (await about(page)).getByRole("definition").filter({ hasText: title });
   await expect(others.getByRole("listitem")).toHaveText(title + LATE);
   await audit(page);
 
@@ -60,15 +61,15 @@ test("a start says which merged code the worker may not get, and holds if that i
   const start = page.getByRole("region", { name: "Start Build" });
   await start.getByRole("radio", { name: "Claude Code" }).check();
   await expect(start.getByText("1 thing that it waited for is there")).toBeVisible();
-  await expect(page.getByRole("region", { name: "What it waits for" }), "the card for the start lists it").toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Waits for this" }), "the card for the start lists it").toHaveCount(0);
   await expect(start).not.toContainText("cannot see whether");
 
   const [build] = mock.task("t-logs").phaseDetails;
   build!.startsWithout = { says: UNSEEN, asksFirst: true };
   mock.changed(["t-logs"]);
   await expect(start.getByText(`${UNSEEN} ${HINT}`, { exact: true })).toBeVisible();
-  await expect(start).toContainText("Changed while you were here: which merged code it may not get");
-  await expect(start.getByRole("button", { name: /^Start with/ })).toHaveAccessibleDescription(/Off until you have read what changed/);
+  await expect(dock(page)).toContainText("Changed while you were here: which merged code it may not get");
+  await expect(dock(page).getByRole("button", { name: /^Start with/ })).toHaveAccessibleDescription(/Off until you have read what changed/);
   await audit(page);
 });
 
@@ -83,7 +84,7 @@ test("that the merge came into the work after all is no news to read", async ({ 
   delete build!.startsWithout;
   mock.changed(["t-logs"]);
   await expect(start.getByText(`${UNSEEN} ${HINT}`, { exact: true })).toHaveCount(0);
-  await expect(start).not.toContainText("Changed while you were here");
+  await expect(dock(page)).not.toContainText("Changed while you were here");
 });
 
 test("the next worker goes on from the older commit, and the page says whose code it does not get", async ({ page, orchard }) => {
@@ -100,7 +101,7 @@ test("the next worker goes on from the older commit, and the page says whose cod
   build!.startsWithout = { says, asksFirst: true };
   mock.changed(["t-logs"]);
   await expect(card.getByText(says, { exact: true })).toBeVisible();
-  await expect(card).toContainText("Changed while you were here: which merged code it may not get");
+  await expect(dock(page)).toContainText("Changed while you were here: which merged code it may not get");
   await audit(page);
 });
 
@@ -110,9 +111,8 @@ test("phases that start by themselves say what they start without, and whether t
   mock.world.accounts.find((a) => a.id === "acc-claude")!.budget = "no_limit";
   const [build, review] = mock.task("t-logs").phaseDetails;
   await orchard.open("tasks/t-logs");
-  await page.getByText("Let phases start by themselves").click();
-  const form = page.getByRole("main").locator("details").filter({ hasText: "Let phases start by themselves" });
-  await form.getByRole("group", { name: "With which agent?" }).getByRole("radio", { name: "Claude Code" }).check();
+  const form = await more(page, "Let phases start by themselves…");
+  await form.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: "Claude Code" }).check();
   const button = page.getByRole("button", { name: /^Let (it|them) start by/ });
   await expect(button).toHaveAttribute("aria-disabled", "false");
   build!.startsWithout = { says: UNSEEN, asksFirst: true };
@@ -135,7 +135,7 @@ test("a merged task does not say that the others are, too", async ({ page, orcha
   waits(orchard, "t-index", [{ on: "t-late", reads: "not_yet" }, { on: "t-guide", step: "merging", until: "design_approved", reads: "dropped" }]);
   mock.task("t-index").stage = "on_its_way";
   await orchard.open("tasks/t-index");
-  const card = page.getByRole("region", { name: "What it waits for" });
+  const card = (await about(page)).getByRole("definition").filter({ hasText: "2 things that" });
   await card.getByText("2 things that it does not wait for any more").click();
   await expect(card.getByRole("listitem")).toHaveText([
     "Build no longer waits until “Refuse late saves from a stopped worker” is merged.", `Merging no longer waits until the design of “${mock.task("t-guide").title}” is approved.`,
@@ -147,14 +147,11 @@ test("a finished task does not list what it waited for", async ({ page, orchard 
   waits(orchard, "t-index", [{ on: "t-late", says: LATE }]);
   await orchard.open("tasks/t-index");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "What it waits for" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Waits for this" })).toHaveCount(0);
 });
 
 /** Opens the list of waits of a task to change it. */
-async function change(page: Page, name = "Let it wait for another task") {
-  await page.getByRole("main").getByText(name, { exact: true }).click();
-  return page.getByRole("main").locator("details").filter({ hasText: name });
-}
+const change = (page: Page, name = "Let it wait for another task") => more(page, `${name}…`);
 const pick = async (form: Locator, title: string) => {
   await form.getByRole("button", { name: /^(Add another task|Choose a task to wait for)$/ }).click();
   const search = form.page().getByRole("dialog", { name: "Task to wait for" });
@@ -183,12 +180,12 @@ test("the owner lets a phase wait for another task, which then frees it", async 
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/waits", body: { version: 0, waits: [{ on: "t-late", step: "phase", phase: "Build", until: "accepted", why: "Both change the log." }] } });
 
   const says = "Build waits until “Refuse late saves from a stopped worker” is accepted.";
-  await expect(page.getByRole("region", { name: "What it waits for" }).getByRole("listitem")).toHaveText(`${says} Why: “Both change the log.” This counts as yours, so the Lead cannot loosen it.`);
+  await expect(page.getByRole("region", { name: "Waits for this" }).getByRole("listitem")).toHaveText(`${says} Why: “Both change the log.” This counts as yours, so the Lead cannot loosen it.`);
   await expect(page.getByRole("region", { name: "Start Build" })).toHaveCount(0);
   expect(mock.task("t-late").waitedForBy).toEqual(["t-logs"]);
 
   // Without the wait it can start again.
-  const again = page.getByRole("main").locator("details").filter({ hasText: "Change what it waits for" });
+  const again = await change(page, "Change what it waits for");
   // Another reason for the same wait does not make it anybody else's.
   await again.getByLabel("Why (optional)").fill("Both change it.");
   await expect(again.getByText("Saving starts nothing.", { exact: true })).toBeVisible();
@@ -208,11 +205,11 @@ test("a phase that starts by itself says which merge it waits for", async ({ pag
   const form = await change(page);
   await pick(form, "Refuse late saves from a stopped worker");
   await form.getByRole("button", SAVE).click();
-  await expect(page.getByRole("region", { name: "What it waits for" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Waits for this" })).toBeVisible();
   // Another list would take back what the owner approved, so that comes after it.
   task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: task.phaseDetails.map((p) => p.id), by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, says: "" };
   mock.changed(["t-logs"], []);
-  const itself = page.getByRole("region", { name: "Starts by itself" });
+  const itself = page.getByRole("region", { name: "Starts by itself", exact: true });
   await expect(itself).toContainText("Build starts by itself with Codex once “Refuse late saves from a stopped worker” is merged. Then Review does too, as soon as it can.");
 });
 
@@ -241,7 +238,7 @@ test("a list that cannot be is refused in the Host's words, and stays as the own
   const form = await change(page);
   await pick(form, "Name branches the same way everywhere");
   await form.getByRole("button", SAVE).click();
-  await expect(page.getByRole("region", { name: "What it waits for" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Waits for this" })).toBeVisible();
 
   await page.goto(`${orchard.url}#/tasks/t-names`);
   const other = await change(page);
@@ -280,7 +277,7 @@ test("a list that changed meanwhile is shown, and the owner says which one count
   await newer.getByRole("button", { name: "Go on with my list" }).click();
   await expect(newer).toHaveCount(0);
   await mine.getByRole("button", SAVE).click();
-  await expect(page.getByRole("region", { name: "What it waits for" })).toContainText(LATE);
+  await expect(page.getByRole("region", { name: "Waits for this" })).toContainText(LATE);
   expect(orchard.sent().at(-1)).toMatchObject({ body: { version: 1, waits: [{ on: "t-late" }] } });
 });
 
@@ -314,7 +311,7 @@ test("the owner says that a result is merged, which frees what waits for it", as
   const form = await change(page);
   await pick(form, "List every journey in one index");
   await form.getByRole("button", SAVE).click();
-  const waits = page.getByRole("region", { name: "What it waits for" });
+  const waits = page.getByRole("region", { name: "Waits for this" });
   await expect(waits).toContainText("Orchard cannot see whether “List every journey in one index” is merged. Say so once it is true.");
   await waits.getByRole("link", { name: "List every journey in one index" }).click();
 
@@ -492,7 +489,7 @@ test("the focus stays on the task if the result is taken back while the owner wr
   task.phaseDetails.at(-1)!.status = "result";
   mock.changed(["t-index"]);
   await expect(merged).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Overview" })).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
 
 test("the search for a task finds words inside a title, tells the projects apart and offers nothing that is over", async ({ page, orchard }) => {

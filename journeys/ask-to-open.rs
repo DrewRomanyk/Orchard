@@ -183,6 +183,76 @@ fn what_a_worker_asks_for_is_in_the_form_of_the_owner_and_leaves_with_their_tap(
     assert_eq!(asks(&orchard), [Value::Null; 0]);
 }
 
+/// The last result waits, with one tap that accepts it and sends its pull request as the page shows it.
+fn last_of(orchard: &Orchard, project: &str) -> (String, String, Value) {
+    let task = orchard.add_task(project, "Alarms");
+    for name in ["Implement", "Verify", "Review"] {
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        if name != "Review" {
+            orchard.accept(&task, name, true);
+        }
+    }
+    let shown = orchard.task(&task);
+    let result = text(&phase(&shown, "Review")["result"]["id"]).to_owned();
+    let would = orchard.get(&format!("{}?result={result}", pull_request(&task)));
+    let (path, mut body) = decide(&shown, "Review", "accept");
+    body["requestId"] = new_id().into();
+    body["sends"] = send_all(&would);
+    body["sends"]["wish"] = would["wish"]["id"].clone();
+    (task, path, body)
+}
+
+#[test]
+fn what_an_agent_asks_for_goes_with_the_tap_that_accepts() {
+    let (desk, orchard, project) = begun(None);
+    let (task, path, body) = last_of(&orchard, &project);
+    assert_eq!(body["sends"]["title"], TITLE);
+    assert_eq!(body["sends"]["wish"], orchard.task(&task)["wish"]["id"]);
+
+    // Whoever did not see it says yes to something else, and nothing is accepted.
+    let mut other = with_id(&body);
+    other["sends"].as_object_mut().unwrap().remove("wish");
+    assert_eq!(orchard.refused(&path, &other).0, 409);
+    assert_eq!(orchard.task(&task)["stage"], "open");
+    nothing_left(&desk);
+
+    orchard.tap(&path, &body);
+    assert_eq!(desk.is_there_once(&orchard, &task)["title"], TITLE);
+    assert_eq!(orchard.task(&task)["wish"], Value::Null);
+    assert_eq!(asks(&orchard), [Value::Null; 0]);
+}
+
+/// A right would open it as soon as everything is accepted, with its own words.
+#[test]
+fn a_right_does_not_come_before_the_owner_who_accepts_and_sends_with_one_tap() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", Some(&wish(TITLE)));
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "accept recorded");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    let (task, path, mut body) = last_of(&orchard, &project);
+    allow(&orchard, &project, ("by_itself", true, false));
+    body["sends"]["title"] = "My own words".into();
+    hold.on();
+    std::thread::scope(|scope| {
+        let tap = scope.spawn(|| orchard.tap(&path, &body));
+        hold.until_there();
+        assert_eq!(orchard.task(&task)["stage"], "on_its_way");
+        // This lets every right look at once.
+        pause(&orchard, &project);
+        go_on(&orchard, &project);
+        stays_so(&orchard, &desk, &task);
+        nothing_left(&desk);
+        hold.go_on();
+        tap.join().unwrap();
+    });
+    let sent = desk.is_there_once(&orchard, &task);
+    assert_eq!(sent["title"], "My own words");
+    assert_eq!(sent["allowedBy"], Value::Null);
+}
+
 /// The words of an agent get into the pull request only if the owner said yes to that, and never into
 /// the commit, whose words count.
 #[test]
@@ -677,7 +747,7 @@ fn a_lead_asks_for_accepted_work_and_a_new_right_opens_nothing_old() {
     allow(&orchard, &project, ("lead", true, false));
     let write = json!({ "text": "Ask for Alarms.", "accountId": "stand-in",
         "signedIn": orchard.signed_in("stand-in"), "generation": 0, "working": false,
-        "newest": 0, "reviewed": false });
+        "newest": 0 });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
     let of_lead = "SELECT phase FROM runs JOIN phases ON id=phase WHERE task IS NULL";
     until("the Lead runs", || !desk.place.rows(of_lead).is_empty());

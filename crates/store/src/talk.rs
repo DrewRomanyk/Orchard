@@ -16,7 +16,7 @@ use crate::{
     projects::dispatch,
     threads::{ReadAt, hand_over, read_for_lead},
     values::{PhaseFacts, json, one_line},
-    workers::{Handed, Order, Worker, review, with_pause},
+    workers::{Handed, LOOKED, Order, Worker, with_pause},
 };
 
 /// How often one run may write to the owner.
@@ -64,8 +64,6 @@ pub struct TalkShown {
     pub generation: i64,
     /// That run was going on. The message then waits for it, and nothing starts.
     pub working: bool,
-    /// They say they looked at what that run did with its own logins.
-    pub reviewed: bool,
     /// The last message on screen, or 0. "Yes, do that" is about that one.
     pub newest: i64,
 }
@@ -253,12 +251,7 @@ impl Store {
         let thread = word.and_then(|word| word.thread);
         let what = json(&(
             ("write-to-lead", project, says, order.account),
-            (
-                shown.generation,
-                shown.working,
-                shown.reviewed,
-                shown.newest,
-            ),
+            (shown.generation, shown.working, LOOKED, shown.newest),
         ));
         let what = match thread {
             None => what,
@@ -282,7 +275,7 @@ impl Store {
         if !known {
             return Ok(Refusal::Missing.into());
         }
-        let Some(mut lead) = Lead::read(&mut tx, space, project).await? else {
+        let Some(lead) = Lead::read(&mut tx, space, project).await? else {
             return Ok(Refusal::NoLead.into());
         };
         if end_overdue(&mut tx, space, Some(&lead.phase)).await?.fenced {
@@ -343,11 +336,6 @@ impl Store {
         }
         let mut handed = None;
         if !working {
-            if let Some(old) = lead.worker.as_ref().filter(|_| shown.reviewed) {
-                review(&mut tx, old, tap.owner).await?;
-                let again = Lead::read(&mut tx, space, project).await?;
-                lead = again.expect("found above");
-            }
             if let Err(why) = may_start_for_owner(answer, lead.last, lead.settled) {
                 return Ok(Refusal::Handoff(why).into());
             }

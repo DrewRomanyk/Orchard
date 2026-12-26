@@ -1,0 +1,23 @@
+import { dock, step } from "../browser/orchard.ts";
+import { expect, test } from "./orchard.ts";
+
+test.use({ prepared: true });
+
+test("words that ask for changes go back with the result, and the worker goes on without another tap", async ({ page, orchard }) => {
+  await orchard.open("needs-you");
+  await page.getByRole("main").getByRole("link", { name: "Result:" }).click();
+  await page.getByRole("link", { name: "Open the whole task" }).click();
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await dock(page).getByRole("textbox").fill("Say the hours in words too.");
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+
+  // The stand-in can be done before one looks, so its next result counts too.
+  await expect(page.getByRole("region", { name: /^(Stand-in at work since|Result of Implement)/ })).toBeVisible();
+  await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, now$/);
+  const [back, ...more] = orchard.sent().filter(({ path }) => path.endsWith("/result"));
+  expect(more).toEqual([]);
+  expect(back!.body).toMatchObject({ decision: "send_back", note: "Say the hours in words too.", continues: { accountId: "stand-in" } });
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/continue")), "nobody taps Continue").toEqual([]);
+  await page.getByText("Details", { exact: true }).click();
+  await expect(page.getByText(/^\d workers so far$/)).toBeVisible();
+});

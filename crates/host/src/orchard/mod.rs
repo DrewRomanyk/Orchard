@@ -176,6 +176,8 @@ pub struct Parts {
     /// The tries that ended half, and of which nobody could find out more after waiting long enough.
     unsure: Mutex<HashMap<String, i64>>,
     creating: may_create::Tries,
+    /// The tasks that the owner accepts and sends with one tap, until the sending is on record.
+    accepting: Mutex<HashSet<String>>,
     /// How often a kind did not find an opened one, and when it was asked last.
     linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,
     /// How asking about each opened pull request went.
@@ -382,6 +384,7 @@ impl Orchard {
             settling: Mutex::default(),
             unsure: Mutex::default(),
             creating: may_create::Tries::default(),
+            accepting: Mutex::default(),
             linking: Mutex::default(),
             followed: Mutex::default(),
             looked: Mutex::default(),
@@ -642,19 +645,16 @@ impl Orchard {
     /// ago. This can take long, so call it before any lock.
     async fn ask_before_start(&self, id: &str) -> Reply<()> {
         if let Some(known) = self.of_plugin(id) {
-            let called = Instant::now();
             // If it is not attached, that is said in a moment, like all that it answers.
             let one = self.plugin_called(&known.plugin).ok();
             // Only a good answer counts for a moment. What was in the way may be settled by now.
             let is_unsure = |one: &Arc<attached::Attached>| {
                 !one.is_fresh() || self.why_no_plugin(&known).is_some()
             };
-            let is_due = one.is_some_and(is_unsure);
-            if is_due && !self.ask_plugin_in_time(&known.plugin, called).await {
-                let why = format!("The plugin {} gave no answer in time.", known.plugin);
-                return Err(Refusal::new(Problem::Blocked, format!("{why} Try again.")));
-            }
-            return Ok(());
+            return match one.is_some_and(is_unsure) {
+                true => self.ask_its_plugin(&known).await,
+                false => Ok(()),
+            };
         }
         if self.tools.is_fresh(id) {
             return Ok(());
@@ -664,12 +664,37 @@ impl Orchard {
 
     /// The same, but an answer from a moment ago is not enough.
     async fn ask_right_now(&self, id: &str) -> Reply<()> {
+        if let Some(known) = self.of_plugin(id) {
+            if self.plugin_called(&known.plugin).is_ok() {
+                self.ask_its_plugin(&known).await?;
+            }
+            let why = self.why_no_plugin(&known);
+            return why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)));
+        }
         let called = Instant::now();
         self.ask_in_time(id).await;
         match self.tools.why_still_unsure(id, called) {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(()),
         }
+    }
+
+    async fn ask_its_plugin(&self, known: &orchard_store::PluginAccount) -> Reply<()> {
+        if self.ask_plugin_in_time(&known.plugin, Instant::now()).await {
+            return Ok(());
+        }
+        let why = format!("The plugin {} gave no answer in time.", known.plugin);
+        Err(Refusal::new(Problem::Blocked, format!("{why} Try again.")))
+    }
+
+    /// Why no worker can start, if the tool or the plugin was asked a moment ago and was not ready.
+    fn just_said_no(&self, id: &str) -> Option<String> {
+        let Some(known) = self.of_plugin(id) else {
+            return self.tools.just_said_no(id);
+        };
+        let one = self.plugin_called(&known.plugin).ok();
+        let why = self.why_no_plugin(&known)?;
+        one.is_none_or(|one| one.is_fresh()).then_some(why)
     }
 
     async fn account(&self, id: &str) -> Reply<AccountView> {

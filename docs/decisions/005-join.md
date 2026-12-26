@@ -51,21 +51,22 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/trials/stop` | `trialId` | |
 | `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design`, and `draft` or `thread` if they began with one. A draft still has to wait then, and a thread stays. |
 | `POST /api/projects/:id/reviews` | `look` `id` `version` `design` `signedIn` `pause` | `checks`, of those that the look offered, `accountId` `asks` |
+| `POST /api/projects/:id/agent` | `was` | `agent` |
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text` `reviewed`, `thread` with the last message of it on screen, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text`, `thread` with the last message of it on screen, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` | `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
-| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` | `revision` `startsItself`, which also carries what the page knew about it |
-| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `before` `signedIn` | `accountId` `phaseIds` `asks` |
+| `POST /api/tasks/:id/approve` | `newest` `publication` `plan` `closes` `stops` `outdates` `leftOut` `startsItself` | `revision` |
+| `POST /api/tasks/:id/start-by-itself` | `publication` `newest` `plan` `phases` `before` `signedIn` `pause` `pace` | `accountId` `asks` |
 | `POST /api/tasks/:id/ask-first` | `number` | |
 | `POST /api/tasks/:id/checks` | `checks` `was` | |
-| `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` |
-| `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` `reviewed` |
+| `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
+| `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
-| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` | `decision` `despiteChecks` `note` |
+| `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
 | `POST /api/phases/:id/preview` | `resultId` `commit` `howToTry` `newest` | |
 | `POST /api/previews/stop` | `previewId` | |
@@ -73,9 +74,9 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/branch` | `resultId` `branch` | |
 | `POST /api/phases/:id/checks` | `commit` `checks` | |
 | `POST /api/phases/:id/checks/stop` | `commit` `name` `attempt` | |
-| `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` | `wording` `responseId` `note` |
+| `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` `continues` | `wording` `responseId` `note` |
 | `POST /api/requests/:id/take` | `version` | |
-| `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `reviewed`, and `pause`, which is compared only if the Lead was not at work |
+| `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
@@ -102,7 +103,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/links/:id/unlink` | `number` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
-| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks` `reviewed`, and `signedIn`, which is compared only if no agent was at work |
+| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/stop` | `generation` | |
 | `POST /api/threads/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/threads/:id/away` | `newest` | `away` |
@@ -137,6 +138,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **The Host compares what the store cannot see:** `signedIn`, `sends`, `problem`, `git`, `fingerprint`, `branch` and the first phase's `baseCommit`.
 - **`plan` is the version of a task's flag and waits,** and `open` and `unchecked` carry [everything known about each task](../../contracts/initiative/README.md#completing-with-open-tasks). `earlier` are the IDs of the accepted results that this phase may know, because a review leaves no files and a replaced result can have the same commit.
 - **`signedIn` is a mark of a person and shows nobody.** The Host asks the tool first and then compares, so a tap is for whoever was signed in on that screen. It is absent if the tool does not say. Two people whom a tool names in no way, such as by an address or a team, look the same. On an account of a plugin it is a mark of the owner's confirmation.
+- **`sends` in a decision about a result is the whole tap of a pull request,** compared before anything is accepted. `GET /api/tasks/:id/pull-request?result=` says what it would be while the result still waits. If anything differs, nothing is accepted and nothing is sent.
 - **Not compared, because nobody decides them:** how the checks of an earlier result ended, which commands this computer has, and what an account may spend, which the store applies to every start.
 - **What only the owner can change does not take back their approval.** If they change the base branch or a flag that a list waits for, the approval to start by itself stays, because that is a later choice of the same person.
 

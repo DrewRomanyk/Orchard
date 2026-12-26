@@ -57,6 +57,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `right-repository` | The same |
 | `review-a-pull-request` | The same |
 | `build-on-others` | The same |
+| `one-tap` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `ask-to-open` | The same, and Node |
 | `private-tools` | The same |

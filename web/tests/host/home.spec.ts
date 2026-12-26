@@ -15,7 +15,7 @@ test("the owner answers in the row, and the Host keeps the order and the priorit
   // What is urgent stands first, and only its own menu says that nobody else gave it that.
   await rows.last().getByRole("link").click();
   if (page.url().includes("panel=")) await page.getByRole("link", { name: "Open the whole task" }).click();
-  await page.getByRole("main").getByRole("button", { name: "More" }).click();
+  await page.getByRole("button", { name: "More about this task" }).click();
   await page.getByRole("menuitemradio", { name: "Urgent" }).click();
   await page.goto(`${orchard.url}#/home`);
   await expect(rows.nth(1)).toContainText("Urgent");

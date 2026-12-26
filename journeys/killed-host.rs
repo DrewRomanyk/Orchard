@@ -262,13 +262,10 @@ impl Story {
                     }
                     let last = implement["run"]["generation"].as_i64().unwrap_or(0);
                     self.write_script(&task, last + 1);
-                    let (path, mut body) = match &*status {
+                    let (path, body) = match &*status {
                         "ready" => start(&task, "Implement"),
                         _ => resume(&task, "Implement"),
                     };
-                    if status != "ready" {
-                        body["reviewed"] = implement["needsReview"].clone();
-                    }
                     self.starts += 1;
                     self.tap(&path, body);
                 }
@@ -1086,8 +1083,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let set = format!("/api/projects/{project}/lead");
     host.tap(&set, &lead);
     let hello = json!({ "text": "Hello.", "accountId": "stand-in", "signedIn": "stand-in",
-        "generation": 0, "working": false, "newest": 0,
-        "reviewed": false });
+        "generation": 0, "working": false, "newest": 0 });
     host.tap(&format!("{set}/messages"), &hello);
     until("the Lead works", &|| agents() == 1);
     let was = host.get("/api/projects")[0]["lead"].clone();

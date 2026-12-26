@@ -545,7 +545,15 @@ impl Orchard {
         who: Option<String>,
         mut told: watch::Receiver<Option<Why>>,
     ) {
-        let (end, remains) = match self.of_plugin(&account) {
+        let known = self.of_plugin(&account);
+        let marks = known.as_ref().and_then(|_| self.mark_of(&account));
+        if let Some(who) = marks.as_ref().or(who.as_ref())
+            && let Err(error) = self.store.runs_for(&worker, who).await
+        {
+            // An answer to it then asks for a tap more.
+            eprintln!("Whom a run works for could not be recorded: {error}");
+        }
+        let (end, remains) = match known {
             Some(known) => self.run_through_plugin(&worker, &known, &mut told).await,
             None => self.run_itself(&worker, &account, who, &mut told).await,
         };

@@ -21,11 +21,12 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, ActionWords, Aim, Allowed, Answered, Approve, ByRule, Choice, Completing, Dropping,
-    Ending, FoundSending, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved,
-    NewSending, NewWish, NewsView, NotNow, PauseShown, Plan, Planned, Receiver, Refusal, Replaced,
-    Report, Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told,
-    Undoes, UpstreamView, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing,
+    Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
+    LinkedSending, Moved, NewSending, NewWish, NewsView, NotNow, PauseShown, Plan, Planned,
+    Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped,
+    ToActFor, ToCreate, Told, Undoes, UpstreamView, Waiting, WaitsFor, Wanted, WantedAction,
+    WarningView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -994,6 +995,7 @@ const STILL: &[(&str, &str)] = &[
     ("go_on", "about a project"),
     ("hold_task", "only holds more back"),
     ("choose_lead", "about a project"),
+    ("choose_agent", "about a project"),
     ("lead_is_not_offered", "about the questions of other tasks"),
     ("set_budget", "about an account"),
     ("set_balanced", "about an account"),
@@ -1041,7 +1043,7 @@ const STILL: &[(&str, &str)] = &[
     ("end_run", "how the last worker ended"),
     ("fence", "how the last worker ended"),
     ("confirm_stopped", "how the last worker ended"),
-    ("confirm_reviewed", "how the last worker ended"),
+    ("runs_for", "how the last worker ended"),
     ("record_unproven_end", "how the last worker ended"),
     ("set_aside", "how the last worker ended"),
     ("record_kept", "how the last worker ended"),
@@ -1300,6 +1302,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         .await?;
     check("start", first == Tapped::Refused(NO)).await?;
     let said = store
+        .start_and_keep(tap(), &of_half, "base", &[], &[], order)
+        .await?;
+    check("start_and_keep", said == Tapped::Refused(NO)).await?;
+    let said = store
         .start_approved("home", &of_asks, "base", order, None)
         .await?;
     let no = Refusal::Handoff(Blocked::AskOwner);
@@ -1313,7 +1319,6 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         base: "base",
         save: 0,
         set_aside: None,
-        reviewed: false,
         earlier: &[],
         waiting: &[],
         newer: None,
@@ -1434,6 +1439,16 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.answer(tap(), choice, none).await?;
     check("answer", said == Tapped::Refused(NO)).await?;
+    let on = GoesOn {
+        account: "codex",
+        asks: &Asks::default(),
+        plan: 0,
+        newest: 1,
+        pause: PauseShown::default(),
+        without: None,
+    };
+    let said = store.answer_and_go_on(tap(), choice, none, on).await?;
+    check("answer_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.take(tap(), &question, 1).await?;
     check("take", said == Tapped::Refused(NO)).await?;
     let shown = LeadShown {

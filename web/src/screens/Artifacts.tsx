@@ -26,15 +26,13 @@ export interface Opens {
 
 /** Stands on the task. */
 export function ArtifactsPart({ task, ...opens }: Opens & { task: Task }) {
-  const dropped = task.stage === "dropped";
-  // That one stands on its own card.
+  // That one stands with its step.
   const all = task.artifacts.filter(({ artifact }) => artifact.id !== task.pullRequest?.artifactId);
-  if (dropped && !all.length) return null;
+  if (!all.length) return null;
   return (
-    <section className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-border pt-4 font-sans text-base" aria-labelledby="artifacts">
-      <h3 id="artifacts" tabIndex={-1} className="font-semibold">Artifacts</h3>
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby="artifacts">
+      <h2 id="artifacts" tabIndex={-1} className="text-title font-semibold">Beside this task</h2>
       <Rows of={all} {...opens} />
-      {!dropped && <More title="Add an artifact">{() => <Add task={task} open={opens.open} />}</More>}
     </section>
   );
 }
@@ -63,7 +61,7 @@ function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: b
     <li className={cn("relative flex min-h-touch items-center gap-3 px-3.5 py-2.5 hover:bg-hover", on && "bg-accent")}>
       <KindIcon icon={icon} />
       <div className="grid min-w-0 flex-1 gap-0.5">
-        <a href={to} onClick={tap} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Inert text={title} /></a>
+        <a href={to} onClick={tap} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Inert text={title} /></a>
         <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
           <span className="sr-only"><Inert text={kind} />.</span>
           {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>
@@ -110,7 +108,7 @@ interface Pasted {
 
 const nameOf = ({ kindId, theirs }: FoundArtifact) => `${kindId} ${theirs}`;
 
-function Add({ task, open }: { task: Task; open: (id: string) => void }) {
+export function Add({ task, open }: { task: Task; open: (id: string) => void }) {
   const [kept, keep] = useDraft<Pasted>(`add-artifact ${task.id}`);
   const { text, asked } = kept ?? { text: "" };
   const kinds = useRead(paths.read.kinds).value;

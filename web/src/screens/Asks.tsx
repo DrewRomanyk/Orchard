@@ -78,25 +78,40 @@ interface Choose {
   alone?: boolean;
 }
 
-/** What is chosen, always in sight, and behind a tap everything that could be. `phase` is where the owner chose before. */
-export function ChooseAsks({ phase, ...choose }: Choose & { phase?: Phase | undefined }) {
-  const { account, asking, onAsk, alone } = choose;
-  const says = useId();
+/** What is chosen, always in sight, and behind a tap everything that could be. */
+export function ChooseAsks(choose: Choose) {
+  const { account, asking, alone } = choose;
   if (account.kind === "stand_in") return null;
-  const before = phase?.chosenBefore?.find((one) => one.accountId === account.id)?.asks;
   return (
     <section aria-label="Model and effort" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
-      <p id={says} tabIndex={-1}>It asks for {asking.asks.model === "" ? "a model that you still have to name" : <InWords asks={asking.asks} account={account.name} />}.</p>
-      {before && !same(before, asking.asks) && (
-        <Button variant="outline" className="h-auto max-w-full whitespace-normal" onClick={() => { onAsk({ asks: before, other: false }); focusOn(says); }}>
-          <span>As before: <InWords asks={before} account={account.name} /></span>
-        </Button>
-      )}
-      {alone && asking.asks.model && <p className="text-sm text-muted-foreground">If <Inert text={account.name} /> does not list this model any more by then, nothing starts and you read why.</p>}
+      <p>It asks for {asking.asks.model === "" ? "a model that you still have to name" : <InWords asks={asking.asks} account={account.name} />}.</p>
+      {alone && <MayGo {...choose} />}
       <More title="Choose the model and the effort">{() => <Offered {...choose} />}</More>
     </section>
   );
 }
+
+/** The same without saying it, because it stands right above. `phase` is where the owner chose before. */
+export function PickAsks({ phase, ...choose }: Choose & { phase?: Phase | undefined }) {
+  const { account, asking, onAsk, alone } = choose;
+  const here = useId();
+  if (account.kind === "stand_in") return null;
+  const before = phase?.chosenBefore?.find((one) => one.accountId === account.id)?.asks;
+  return (
+    <section id={here} tabIndex={-1} aria-label="Model and effort" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
+      {before && !same(before, asking.asks) && (
+        <Button variant="outline" className="h-auto max-w-full whitespace-normal" onClick={() => { onAsk({ asks: before, other: false }); focusOn(here); }}>
+          <span>As before: <InWords asks={before} account={account.name} /></span>
+        </Button>
+      )}
+      <Offered {...choose} />
+      {alone && <MayGo {...choose} />}
+    </section>
+  );
+}
+
+const MayGo = ({ account, asking }: Choose) => Boolean(asking.asks.model)
+  && <p className="text-sm text-muted-foreground">If <Inert text={account.name} /> does not list this model any more by then, nothing starts and you read why.</p>;
 
 function Offered(choose: Choose) {
   const { account } = choose;

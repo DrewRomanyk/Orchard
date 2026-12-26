@@ -1,4 +1,4 @@
-import { expect, needsYou, sidebar, test } from "./orchard.ts";
+import { expect, needsYou, sidebar, step, test } from "./orchard.ts";
 
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
 type Address = [address: string, heading: string, place: string | undefined];
@@ -71,7 +71,7 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/projects/", "Projects", "Settings"],
     ["#/projects/new", "Which repository?", undefined],
     ["#/projects/prj-orchard/new", "New task", undefined],
-    ["#/tasks/t-late?phase=t-late-build&show=changes", "Refuse late saves from a stopped worker", "Refuse late saves"],
+    ["#/tasks/t-late?phase=t-late-build&show=changes", "Changes", "Refuse late saves"],
     ["#/accounts", "Accounts", "Settings"],
     ["#/packs", "Workflows", "Settings"],
   ],
@@ -99,24 +99,24 @@ test("back and forward go through a project, a task and what needs you", async (
   await orchard.open("home");
   const title = page.getByRole("heading", { level: 1 });
   const way: [address: string, heading: string][] = [["#/home", "Home"]];
-  const step = async (address: string, heading: string) => {
+  const opens = async (address: string, heading: string) => {
     way.push([address, heading]);
     await expect(title).toHaveText(heading);
     await expect(title).toBeFocused();
     expect(page.url()).toBe(orchard.url + address);
   };
   await (await sidebar(page)).getByRole("link", { name: "Settings" }).click();
-  await step("#/settings", "Settings");
+  await opens("#/settings", "Settings");
   await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Projects" }).click();
-  await step("#/settings/projects", "Projects");
+  await opens("#/settings/projects", "Projects");
   await page.getByRole("main").getByRole("link", { name: /^Orchard/ }).click();
-  await step("#/projects/prj-orchard/settings", "Settings of Orchard");
+  await opens("#/projects/prj-orchard/settings", "Settings of Orchard");
   await (await sidebar(page)).getByRole("link", { name: "Orchard", exact: true }).last().click();
-  await step("#/projects/prj-orchard", "Orchard");
+  await opens("#/projects/prj-orchard", "Orchard");
   await page.getByRole("main").getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
-  await step("#/tasks/t-late", "Refuse late saves from a stopped worker");
+  await opens("#/tasks/t-late", "Refuse late saves from a stopped worker");
   await (await sidebar(page)).getByRole("link", { name: /^Home/ }).click();
-  await step("#/home", "Home");
+  await opens("#/home", "Home");
 
   for (const [address, heading] of way.slice(0, -1).reverse()) {
     await page.goBack();
@@ -163,43 +163,30 @@ test("a code opened later is gone from the address before the page is drawn for 
   expect(page.url()).toBe(orchard.url);
 });
 
-test("after loading the page again, Back still leads from a tab to the overview", async ({ page, orchard }) => {
+test("after loading the page again, Back still leads from the changes to the result", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
-  const tab = (name: string) => page.getByRole("tab", { name, selected: true });
-  await page.getByRole("tab", { name: "Changes" }).click();
-  await expect(tab("Changes")).toBeVisible();
+  const title = page.locator("h1");
+  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(title).toHaveText("Changes");
   const steps = await page.evaluate(() => history.length);
   await page.reload();
-  await page.getByRole("tab", { name: "Overview" }).click();
-  await expect(tab("Overview")).toBeVisible();
+  await expect(title).toHaveText("Changes");
+  await page.goBack();
+  await expect(title).toHaveText("Refuse late saves from a stopped worker");
   await page.goForward();
-  await expect(tab("Changes")).toBeVisible();
+  await expect(title).toHaveText("Changes");
   expect(await page.evaluate(() => history.length)).toBe(steps);
 });
 
-test("the overview opens for the phase that was chosen in another tab", async ({ page, orchard }) => {
+test("the changes of a phase lead back to that phase, and its step to the phase itself", async ({ page, orchard }) => {
   await orchard.open("tasks/t-pays");
-  await page.getByRole("tab", { name: "Changes" }).click();
-  await page.getByRole("button", { name: /^Build/ }).click();
-  await expect(page.getByRole("tab", { name: "Changes", selected: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Build: changes" })).toBeAttached();
-  await page.getByRole("tab", { name: "Overview" }).click();
-  await expect(page.getByRole("button", { name: /^Build/ })).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByRole("article", { name: "Result of Build" })).toBeVisible();
-});
-
-test("opening another phase leaves the page where it is", async ({ page, orchard }) => {
-  // Small enough that there is something to scroll.
-  await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
-  await orchard.open("tasks/t-pays");
-  const build = page.getByRole("button", { name: /^Build/ });
-  await expect(build).toHaveAttribute("aria-expanded", "false");
-  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
-  // Further down, the test's own click would scroll it clear of the bar on top.
-  await page.evaluate(() => scrollTo(0, 60));
-  await build.click();
-  await expect(build).toHaveAttribute("aria-expanded", "true");
-  expect(await page.evaluate(() => scrollY)).toBe(60);
+  await step(page, "Build").click();
+  await expect(step(page, "Build")).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(page.locator("h1")).toHaveText("Changes");
+  expect(page.url()).toContain("phase=t-pays-build");
+  await page.goBack();
+  await expect(page.getByRole("region", { name: "Result of Build" })).toBeVisible();
 });
 
 test("a query before the # changes nothing", async ({ page, orchard }) => {
@@ -211,7 +198,7 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   page.on("request", (request) => { if (/changes|design/.test(request.url())) asked.push(request.url().slice(orchard.url.length - 1)); });
   const changes = "#/tasks/t-late?show=changes&of=a41f09c2be70";
   const rightChanges = async () => {
-    await expect(page.getByRole("tabpanel")).toContainText("crates/store/src/saves.rs");
+    await expect(page.getByRole("main")).toContainText("crates/store/src/saves.rs");
     expect(new Set(asked.splice(0))).toEqual(new Set(["/api/phases/t-late-build/changes?of=a41f09c2be70"]));
     expect(page.url()).toBe(orchard.url + changes);
   };
@@ -225,9 +212,9 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   await rightChanges();
 
   await page.goto(`${orchard.url}?via=test#/tasks/t-late?show=design`);
-  await expect(page.getByRole("tab", { name: "Design", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(step(page, "Design")).toHaveAttribute("aria-current", "page");
   await page.reload();
-  await expect(page.getByRole("tab", { name: "Design", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(step(page, "Design")).toHaveAttribute("aria-current", "page");
 });
 
 for (const [where, address, heading] of [
@@ -255,9 +242,11 @@ for (const [where, address, heading] of [
 
     // The page still changes the address by itself in the new session, and Back works.
     await page.goto(`${orchard.url}#/tasks/t-pays`);
-    await page.getByRole("button", { name: /^Build/ }).click();
-    await expect(page.getByRole("button", { name: /^Build/ })).toHaveAttribute("aria-expanded", "true");
+    await step(page, "Build").click();
+    await expect(step(page, "Build")).toHaveAttribute("aria-current", "page");
     expect(page.url()).toContain("phase=t-pays-build");
+    await page.goBack();
+    await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
     await page.goBack();
     await expect(title).toHaveText(heading);
   });

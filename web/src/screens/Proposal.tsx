@@ -14,7 +14,7 @@ import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, list as both, stillTemplate } from "../ui/words.ts";
 import { Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
-import { whyNotItself } from "./ByItself.tsx";
+import { Unspent, whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, chosenAccount, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -313,6 +313,7 @@ function Decide({ list, project, accounts, starter, unread, change }: {
             ]} />
             <Limit account={account} />
             <Kept account={account} />
+            <Unspent account={account} />
             <ChooseAsks alone group={`list ${id}`} account={account} asking={choosing.of(id)} onAsk={(next) => choosing.ask(id, next)} />
           </div>
         );

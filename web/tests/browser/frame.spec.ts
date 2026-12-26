@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, needsYou, newThings, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, sidebar, standing, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -202,7 +202,7 @@ test("the Lead takes the place of an artifact beside the task, and gives it back
   await page.getByRole("button", { name: "Close what is beside the task" }).click();
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
   await expect(field(page)).toBeFocused();
-  await page.getByRole("region", { name: "Artifacts" }).getByRole("link", { name: "who-pays" }).click();
+  await page.getByRole("region", { name: "Beside this task" }).getByRole("link", { name: "who-pays" }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(beside).toBeVisible();
 });
@@ -265,14 +265,15 @@ test("the bar on top says where one is, with the way up", async ({ page, orchard
   await orchard.open("tasks/t-late");
   const way = page.getByRole("navigation", { name: "Where you are" });
   if (phone()) {
-    await expect(page.getByRole("banner")).toContainText("Refuse late saves from a stopped worker");
+    // The task itself stands right below, with its name.
+    await expect(page.getByRole("banner")).not.toContainText("Refuse late saves from a stopped worker");
     await expect(way.getByRole("link")).toHaveText(["Orchard", "Nothing is lost when a worker stops"]);
     await audit(page);
     await way.getByRole("link", { name: "Nothing is lost" }).click();
     return expect(title(page)).toHaveText("Nothing is lost when a worker stops");
   }
-  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops", "Refuse late saves from a stopped worker"]);
-  await expect(way.locator("[aria-current=page]")).toHaveText("Refuse late saves from a stopped worker");
+  // The task itself stands right below, with its name.
+  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops"]);
   await way.getByRole("link", { name: "Orchard", exact: true }).click();
   await expect(title(page)).toHaveText("Orchard");
   await expect(way.getByRole("listitem")).toHaveText(["Orchard"]);
@@ -289,11 +290,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await orchard.open("tasks/t-late");
     const main = page.getByRole("main");
-    const state = main.getByText("Build: result ready").first();
+    const state = standing(page).getByText("Result ready");
     await expect(state).toBeVisible();
     // The sign is a disc whose edge has the color of the words beside it, and the number is the same disc.
     const amber = await state.evaluate((it) => getComputedStyle(it).color);
-    const sign = main.locator("header svg.text-needs");
+    const sign = standing(page).locator("svg.text-needs");
     await expect(sign).toHaveCSS("color", amber);
     const fill = await sign.locator("circle").evaluate((it) => getComputedStyle(it).fill);
     const drawn = await sign.innerHTML();

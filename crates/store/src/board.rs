@@ -14,7 +14,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    beforehand::{self, Beforehand, StartsShown, StartsView},
+    beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView},
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -44,6 +44,8 @@ pub struct PlanView {
     pub only_reads: bool,
     /// What the owner approved to start by itself, as long as something of it did not start.
     pub starts: Option<StartsView>,
+    /// By phase, what goes on because the owner answered. Not what went on since.
+    pub goes_on: Vec<(String, GoesOnView)>,
     /// The newest such approval, also if all of it has started.
     pub starts_shown: StartsShown,
     /// Its project is paused, and the owner did not choose this task to go on.
@@ -285,6 +287,7 @@ pub(crate) struct Known {
     pub waits: Vec<(Listed<String>, String)>,
     pub heard: Vec<Heard>,
     beforehand: Option<Beforehand>,
+    answered: Vec<Beforehand>,
     held: bool,
     pace: i64,
     /// It reviews a commit of somebody else.
@@ -451,6 +454,7 @@ impl Board {
                 waits: Vec::new(),
                 heard: Vec::new(),
                 beforehand: None,
+                answered: Vec::new(),
                 held: row.try_get("held")?,
                 pace: row.try_get("pace")?,
                 only_reads: row.try_get("only_reads")?,
@@ -508,6 +512,9 @@ impl Board {
 
         for (task, one) in beforehand::read(tx, space, None).await? {
             tasks[place(&task)?].beforehand = Some(one);
+        }
+        for (task, one) in beforehand::answered(tx, space, None).await? {
+            tasks[place(&task)?].answered.push(one);
         }
 
         let words = sqlx::query("SELECT * FROM words WHERE space=? ORDER BY id")
@@ -725,7 +732,7 @@ impl<'a> Look<'a> {
     /// What the owner approved to start by itself, for the next phase that it is about.
     fn starts(&self, known: &Known) -> Option<StartsView> {
         let one = known.beforehand.as_ref()?;
-        let position = one.phases.first()?.1;
+        let position = one.phases.first()?.position;
         let place = position as usize - 1;
         let says = match one.ended {
             Some(why) => {
@@ -746,7 +753,7 @@ impl<'a> Look<'a> {
                 let before = before.filter(|phase| phase.accepted.is_none());
                 let before = before.map(|phase| &*phase.name);
                 let phases = one.phases.iter();
-                let mut steps = phases.map(|at| &*known.phases[at.1 as usize - 1].name);
+                let mut steps = phases.map(|at| &*known.phases[at.position as usize - 1].name);
                 let step = steps.next()?;
                 let later: Vec<_> = steps.collect();
                 let title = |id: &String| self.title(id);
@@ -771,7 +778,7 @@ impl<'a> Look<'a> {
             account: one.account.clone(),
             by: one.by.clone(),
             at: one.at,
-            phases: one.phases.iter().map(|(id, _)| id.clone()).collect(),
+            phases: one.phases.iter().map(|phase| phase.id.clone()).collect(),
             asks: one.asks.clone(),
             ended: one.ended,
             says,
@@ -815,6 +822,11 @@ impl<'a> Look<'a> {
             words: known.heard.iter().map(|heard| heard.view.clone()).collect(),
             stage: self.stage(known),
             starts: self.starts(known),
+            goes_on: known
+                .answered
+                .iter()
+                .flat_map(Beforehand::goes_on)
+                .collect(),
             starts_shown: (known.beforehand.as_ref())
                 .map_or_else(StartsShown::default, Beforehand::shown),
             held: known.held,

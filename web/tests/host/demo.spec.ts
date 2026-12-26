@@ -116,8 +116,8 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const main = page.getByRole("main");
   await task(page, "Crumb", "Bake more than one loaf");
   await tap(page, "Open pull request");
-  await expect(main.getByText("#8 at tide/crumb")).toBeVisible();
-  await main.getByRole("link", { name: "Bake more than one loaf" }).click();
+  await expect(main.getByRole("heading", { name: /#8$/ })).toBeVisible();
+  await main.getByRole("region", { name: "Bake more than one loaf #8" }).getByRole("button", { name: "All about this pull request" }).click();
   await main.getByText("Conversations and files", { exact: true }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
@@ -140,30 +140,29 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const [tried] = await Promise.all([page.waitForEvent("popup"), main.getByRole("link", { name: "Open the page in a new tab" }).click()]);
   await expect(tried.getByText("water: 233 g")).toBeVisible();
   await tried.close();
-  // The stand-in asked for a pull request on its way. That is no row before all of it is accepted.
-  await expect(main.getByRole("group", { name: "Requested pull request" })).toContainText("Waits for your tap once the task is accepted.");
-  const accept = async () => {
+
+  // The stand-in asked for a pull request on its way. That leaves nothing before all of it is accepted.
+  await expect(main.getByRole("group", { name: "Requested pull request" })).toContainText("requests a pull request");
+  const decide = async (name: string) => {
     // A check can end while the result is on screen, and then the page asks to read that first.
-    const [yes, read] = [page.getByRole("button", { name: /^Accept commit [0-9a-f]{7}$/ }), page.getByRole("button", { name: "I read what changed" })];
+    const [yes, read] = [page.getByRole("button", { name, exact: true }), page.getByRole("button", { name: "I read what changed" })];
     await expect(async () => {
       if (await read.isVisible()) await read.click();
       await expect(yes).toBeEnabled({ timeout: 500 });
     }).toPass({ timeout: 30_000 });
     await yes.click();
   };
-  await accept();
-  for (const phase of ["Verify", "Review"]) {
-    await main.getByRole("button", { name: `${phase} Ready to start` }).click();
-    const begin = page.getByRole("region", { name: `Start ${phase}` });
-    await begin.getByRole("radio", { name: /^Stand-in/ }).check();
-    await begin.getByRole("button", { name: "Start with Stand-in" }).click();
-    await accept();
-  }
-  await go("needs-you");
-  await main.getByRole("link", { name: /^Pull request: / }).click();
+  await decide("Accept");
+  await tap(page, "Start with Stand-in");
+  await expect(page.getByRole("region", { name: "Result of Verify" })).toBeVisible();
+  await decide("Accept");
+  await tap(page, "Start with Stand-in");
+  // One tap accepts the last of it and opens the pull request, with the words of the stand-in that are shown.
+  await expect(main.getByText("Its title and text are filled in below.")).toBeVisible();
+  await main.getByText(/ goes to tide\/crumb as /).click();
   await expect(page.getByLabel("Title")).toHaveValue("Show weights that a scale can show");
-  await tap(page, "Open pull request");
-  await expect(main.getByText("#9 at tide/crumb")).toBeVisible();
+  await decide("Accept and open the pull request");
+  await expect(main.getByText("#9 at tide/crumb").or(main.getByRole("heading", { name: /#9$/ })).first()).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));
 });

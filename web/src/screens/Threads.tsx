@@ -159,8 +159,8 @@ function ThreadTool({ group, accounts, payer, disabled, pick }: { group: string;
   return <Tool account={payer.payer.account} asks={payer.asking.asks} who="thread" disabled={disabled}><Pays group={group} accounts={accounts} payer={payer} pick={pick} /></Tool>;
 }
 
-export const theAgent = ({ id, status, run, needsReview }: Thread): Answers => ({
-  is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run, needsReview,
+export const theAgent = ({ id, status, run }: Thread): Answers => ({
+  is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run,
   stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) },
 });
 

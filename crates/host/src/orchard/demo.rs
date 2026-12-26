@@ -632,6 +632,7 @@ impl Visitor {
             pause: None,
             pace: None,
             asks: None,
+            keep: None,
         };
         self.orchard.start(&self.owner, &phase.id, start).await?;
         Ok(())

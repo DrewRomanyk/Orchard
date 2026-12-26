@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { InitiativeSummary, MoveTask, Task } from "../api/types.ts";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, More } from "../ui/parts.tsx";
+import { Act } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead, type Change } from "../ui/use.ts";
@@ -11,15 +11,14 @@ import { useChange, useRead, type Change } from "../ui/use.ts";
 const over = ({ state }: InitiativeSummary) => state === "completing" || state === "completed";
 const named = (one: InitiativeSummary | undefined) => one && { id: one.id, name: one.name, goal: one.goal };
 
-/** Which initiative of its project a task belongs to, and the way to another one. */
-export function Belongs({ task }: { task: Task }) {
+/** The initiatives of its project, if a task can move between them. */
+export function useBelongs(task: Task): InitiativeSummary[] | undefined {
   const all = useRead(paths.read.initiatives).value?.filter((one) => one.projectId === task.projectId);
   // The task can be newer than the list. Until its initiative has a name, nothing can be said about it.
-  if (!all?.length || (task.initiativeId !== undefined && !all.some((one) => one.id === task.initiativeId))) return null;
-  return <More title={task.initiativeId === undefined ? "Put it into an initiative" : "Move it to another initiative"}>{() => <Move task={task} all={all} />}</More>;
+  return !all?.length || (task.initiativeId !== undefined && !all.some((one) => one.id === task.initiativeId)) ? undefined : all;
 }
 
-function Move({ task, all }: { task: Task; all: InitiativeSummary[] }) {
+export function Move({ task, all }: { task: Task; all: InitiativeSummary[] }) {
   const now = all.find((one) => one.id === task.initiativeId);
   const [chosen, choose] = useState<string | null>();
   // It outlives a choice, so what it sends is never sent twice.

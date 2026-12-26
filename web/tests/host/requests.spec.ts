@@ -1,6 +1,7 @@
 import { readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { more } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /** The demo has a repository of "Acme", where only a bot merges. Each look lets the job of the bot go on. */
@@ -8,9 +9,8 @@ test.use({ demo: true });
 
 /** Orchard opens what was added: beside the task, or on a phone as a page of its own. */
 async function add(page: Page, link: string) {
-  const main = page.getByRole("main");
   const field = page.getByLabel("Paste a link or a path");
-  if (!await field.isVisible()) await main.getByText("Add an artifact").click();
+  if (!await field.isVisible()) await more(page, "Add an artifact…");
   await field.fill(link);
   await page.getByRole("button", { name: "Look what it is" }).click();
   // The owner's rules count as soon as it is there, so this stands before the tap.

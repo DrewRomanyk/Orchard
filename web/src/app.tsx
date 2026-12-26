@@ -47,7 +47,7 @@ function Gate({ pages }: { pages: ReactNode }) {
 export function Shell({ panel, children }: { panel: Panel | undefined; children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
-  const { hash, path } = usePlace();
+  const { hash, path, query } = usePlace();
   const place = path.join("/");
   const here = useMemo(() => placeOf(path), [place]);
   const folds = useFolds();
@@ -55,7 +55,8 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
   const kinds = useRead(path[0] === "kinds" && path[1] !== undefined ? read.kinds : undefined).value;
-  const steps = whereIs(path, work, kinds?.attached);
+  const show = query.get("show") ?? query.get("beside");
+  const steps = whereIs(path, work, show, kinds?.attached);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);
@@ -85,9 +86,9 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
         {wide
           // Not sticky: the browser would scroll the page for what has the focus in there.
           ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
-          : <TopBar place={place} here={steps.at(-1)} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
+          : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         <div className="stage col-start-2">
-          {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work)} />}
+          {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work, show)} />}
           <Offline />
           <Old />
           <Demo />

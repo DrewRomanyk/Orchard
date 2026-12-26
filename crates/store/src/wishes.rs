@@ -94,6 +94,8 @@ pub struct WishView {
     pub how: String,
     /// Why it waits for the owner although a rule of theirs covers it, or empty.
     pub problem: String,
+    /// What its worker handed in, once it did.
+    pub files: Option<String>,
     pub state: WishState,
     pub at: i64,
     /// When it came, on the one clock.
@@ -214,8 +216,8 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
             .bind(row.try_get::<i64, _>("generation")?)
             .fetch_optional(&mut *tx)
             .await?;
-    let problem = match own {
-        Some(own) => kept_for_owner(tx, space, &task, &own).await?,
+    let problem = match &own {
+        Some(own) => kept_for_owner(tx, space, &task, own).await?,
         None => None,
     };
     Ok(WishView {
@@ -227,6 +229,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         why: row.try_get("why")?,
         how: row.try_get("how")?,
         problem: problem.unwrap_or_default(),
+        files: own,
         at: row.try_get("at")?,
         turn: row.try_get("turn")?,
         task,

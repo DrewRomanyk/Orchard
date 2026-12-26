@@ -194,7 +194,6 @@ impl Trial {
             base: ["start", task][at],
             save: view.save.as_ref().map_or(0, |save| save.number),
             set_aside: None,
-            reviewed: false,
             earlier: &[],
             waiting: &waiting,
             newer: None,

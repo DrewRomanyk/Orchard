@@ -1451,8 +1451,7 @@ finish
 "#,
     );
     let task_now = orchard.task(&task);
-    let (path, mut body) = resume(&task_now, BUILD);
-    body["reviewed"] = true.into();
+    let (path, body) = resume(&task_now, BUILD);
     orchard.tap(&path, &body);
     orchard.until_status(&task, BUILD, "result");
     orchard.until_checked(&task, BUILD);
@@ -1607,12 +1606,11 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
         "wish" | "no" => json!("c99"),
-        "phaseIds" => json!("p99"),
         "uses" => json!("a99"),
         "open" | "unchecked" => json!({ "taskId": "t99", "state": "[]" }),
         "opens" => json!({ "id": "i99", "version": 1 }),
         "closes" => json!({ "id": "q99", "version": 1 }),
-        "stops" => json!({ "phaseId": "p99", "generation": 1 }),
+        "stops" | "phases" => json!({ "phaseId": "p99", "generation": 1 }),
         "starts" => json!({ "phaseId": "p99", "approval": 1 }),
         "flags" => json!({ "taskId": "t99", "flag": "new-export" }),
         "pullRequests" => json!({ "taskId": "t99", "number": 1 }),
@@ -1621,6 +1619,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
+        "continues" => json!({ "accountId": STAND_IN, "plan": 99, "newest": 99 }),
         "instead" => json!({ "id": "s99", "tries": 1 }),
         _ => json!(1),
     };
@@ -1684,14 +1683,15 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
                 json!({ "id": "s99", "tries": tries }),
             ]
         }
-        Value::Object(shown) if shown.contains_key("phaseIds") => {
-            let mut wrong = vec![Value::Null];
+        // Without all of it the tap only approves or only answers, which starts nothing.
+        Value::Object(shown) if shown.contains_key("signedIn") => {
+            let mut wrong = vec![];
             for (name, value) in shown {
                 for another in self::wrong(name, Some(value)) {
                     let mut other = right.clone();
                     other[name] = another;
-                    // Each part of it is needed.
-                    if !other[name].is_null() {
+                    // The other parts are needed, so the tap could not even be read.
+                    if name == "signedIn" || !other[name].is_null() {
                         wrong.push(other);
                     }
                 }
@@ -2263,7 +2263,7 @@ fn tap_a_thread(taps: &mut Taps, place: &Place) {
     let path = format!("/api/threads/{}", text(&thread["id"]));
     let write = json!({
         "text": "It was fast.", "accountId": STAND_IN, "generation": 1, "working": true,
-        "newest": 1, "reviewed": false,
+        "newest": 1,
     });
     let route = "POST /api/threads/:id/messages";
     let told = taps.tap(route, &format!("{path}/messages"), &write);
@@ -2676,6 +2676,11 @@ finish
         &path,
         &json!({ "was": try_it }),
     );
+    let agent = json!({ "accountId": STAND_IN });
+    let path = format!("{project}/agent");
+    orchard.tap(&path, &json!({ "agent": agent }));
+    let was = json!({ "was": agent });
+    taps.tap("POST /api/projects/:id/agent", &path, &was);
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
@@ -2705,19 +2710,17 @@ finish
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
-    let task = taps.tap("POST /api/tasks/:id/approve", &path, &approval(&task));
+    let mut approve = approval(&task);
     // A later phase, so nothing starts yet.
-    let shown = approval(&task);
-    let starts = json!({
-        "accountId": STAND_IN, "phaseIds": [task["phaseDetails"][1]["id"]],
-        "before": { "number": 0, "holds": false }, "signedIn": STAND_IN,
-        "publication": shown["publication"], "newest": shown["newest"], "plan": shown["plan"],
-    });
-    let path = format!("/api/tasks/{id}/start-by-itself");
-    let task = taps.tap("POST /api/tasks/:id/start-by-itself", &path, &starts);
-    let ask = json!({ "number": task["startsItself"]["number"] });
-    let path = format!("/api/tasks/{id}/ask-first");
-    taps.tap("POST /api/tasks/:id/ask-first", &path, &ask);
+    let later = |task: &Value| {
+        let before = task.get("startsBefore").cloned();
+        json!({
+            "accountId": STAND_IN, "phases": seen_phases(task, &["Verify"]), "signedIn": STAND_IN,
+            "before": before.unwrap_or_else(|| json!({ "number": 0, "holds": false })),
+        })
+    };
+    approve["startsItself"] = later(&task);
+    taps.tap("POST /api/tasks/:id/approve", &path, &approve);
     let path = format!("{project}/settings");
     taps.tap("POST /api/projects/:id/settings", &path, &settings);
     let path = format!("/api/tasks/{id}/checks");
@@ -2744,13 +2747,27 @@ finish
         assert_eq!(orchard.get("/api/projects")[0]["paused"]["goesOn"], goes_on);
     }
 
+    // A later phase, so nothing starts yet.
+    let task = orchard.task(&id);
+    let shown = approval(&task);
+    let mut starts = later(&task);
+    for part in ["publication", "newest", "plan"] {
+        starts[part] = shown[part].clone();
+    }
+    let path = format!("/api/tasks/{id}/start-by-itself");
+    let route = "POST /api/tasks/:id/start-by-itself";
+    let task = taps.tap(route, &path, &paused_too(starts));
+    let ask = json!({ "number": task["startsItself"]["number"] });
+    let path = format!("/api/tasks/{id}/ask-first");
+    taps.tap("POST /api/tasks/:id/ask-first", &path, &ask);
+
     let (path, body) = start(&orchard.task(&id), BUILD);
     taps.tap("POST /api/phases/:id/start", &path, &paused_too(body));
     let task = orchard.until_status(&id, BUILD, "asks");
     let question = format!("/api/requests/{}", text(&open_question(&task)["id"]));
     let ask = json!({
         "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
-        "reviewed": false, "pause": number,
+        "pause": number,
     });
     let path = format!("{question}/ask-lead");
     taps.tap("POST /api/requests/:id/ask-lead", &path, &ask);
@@ -2758,7 +2775,7 @@ finish
     let path = format!("{project}/lead/messages");
     let write = json!({
         "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
-        "newest": 0, "reviewed": false,
+        "newest": 0,
     });
     taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
     tap_a_thread(&mut taps, &place);
@@ -2768,6 +2785,16 @@ finish
     let stop = json!({ "generation": 1 });
     let path = format!("{project}/lead/stop");
     taps.tap("POST /api/projects/:id/lead/stop", &path, &stop);
+    // Together with a yes that the phase goes on, each part of that is what was on screen too.
+    let (path, body) = answer_and_go_on(&task);
+    let continues = paused_too(body["continues"].clone());
+    for wrong in wrong("continues", Some(&continues)) {
+        let mut old = body.clone();
+        old["continues"] = wrong;
+        if !old["continues"].is_null() {
+            assert_eq!(orchard.refused(&path, &old).0, 409, "{old}");
+        }
+    }
     let (path, body) = answer(&task, open_question(&task));
     let task = taps.tap("POST /api/requests/:id/answer", &path, &body);
 
@@ -3017,7 +3044,7 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     let alarms = orchard.add_task(&project, "Alarms");
     let ask = json!({
         "text": "I want to export a month.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
-        "working": false, "newest": 0, "reviewed": false,
+        "working": false, "newest": 0,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
     let lead = lead_at_work(&place);
@@ -3188,15 +3215,6 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     };
     let elsewhere = orchard.refused("/api/projects/none/proposals/accept", &yes(None));
     assert_eq!(elsewhere, (404, "Orchard has no such list.".into()));
-    let budget = "/api/accounts/stand-in/budget";
-    orchard.tap(budget, &json!({ "budget": "not_set", "was": "no_limit" }));
-    let (_, said) = orchard.refused(&accept, &yes(Some(STAND_IN)));
-    assert!(
-        said.starts_with("Nothing was created. “Write a month as CSV” cannot"),
-        "{said}"
-    );
-    assert!(said.contains("Decide first what"), "{said}");
-    orchard.tap(budget, &json!({ "budget": "no_limit", "was": "not_set" }));
 
     // An older read is outdated, and the last tap below shows that a fresh one never is.
     let settings = format!("/api/projects/{project}/settings");
@@ -3316,7 +3334,7 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
     let alarms = orchard.add_task(&project, "Alarms");
     let ask = json!({
         "text": "I want to export a month.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
-        "working": false, "newest": 0, "reviewed": false,
+        "working": false, "newest": 0,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
     let lead = lead_at_work(&place);
@@ -3382,11 +3400,7 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
             409,
             "This has changed since",
         ),
-        (
-            json!([through]),
-            422,
-            "Nothing was created. “one” cannot start by itself on this account of a plugin",
-        ),
+        (json!([through]), 409, "You confirmed this account again"),
     ] {
         let (is, said) = orchard.refused(&accept, &yes(starts));
         assert!(is == status && said.starts_with(why), "{is}: {said}");
@@ -3440,7 +3454,7 @@ hang
     let write = |text: &str, generation: i64, newest: i64| {
         json!({
             "text": text, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": generation, "working": false,
-            "newest": newest, "reviewed": false,
+            "newest": newest,
         })
     };
     assert_eq!(orchard.get(&path), json!([]));
@@ -3501,7 +3515,7 @@ fn a_stopped_lead_is_shown_as_ending_until_its_edits_are_kept() {
     let write = |text: &str, generation: i64, newest: i64| {
         json!({
             "text": text, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": generation, "working": false,
-            "newest": newest, "reviewed": false,
+            "newest": newest,
         })
     };
     orchard.tap(&path, &write("What is left?", 0, 0));
@@ -3592,7 +3606,6 @@ fn the_owner_learns_that_a_message_waits_for_their_tap() {
     let newest = orchard.get(&path)[0]["n"].clone();
     let start = json!({
         "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "newest": newest,
-        "reviewed": false,
     });
     orchard.tap(&path, &start);
     let began = Instant::now();
@@ -3640,7 +3653,6 @@ finish
     let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
     let ask = json!({
         "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
-        "reviewed": false,
     });
     place.sql("UPDATE accounts SET budget='spent'");
     assert_eq!(orchard.refused(&path, &ask).0, 422);
@@ -3838,7 +3850,7 @@ fn a_design_names_what_still_has_the_words_of_its_template() {
     orchard.add_lead(&project);
     let says = json!({
         "text": "Plan it.", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
-        "working": false, "newest": 0, "reviewed": false,
+        "working": false, "newest": 0,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &says);
     let line = |key: &str, design: &str| {

@@ -26,9 +26,10 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * owner read, and nothing newer. It stays focusable while it cannot be used, so the reason can be
  * read. `off` is that reason. `about` is the ID of a heading
  * that says what it is about, where several buttons have the same name. `sending` is what it says meanwhile, and `late` what it says instead after a
- * few seconds, for something that can take long. `hush` keeps the reason for a screen reader, where nobody has to be told.
+ * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
+ * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, hush = false, className, button: given }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -42,6 +43,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   also?: { name: ReactNode; onAct: (was: T) => void; look?: keyof typeof LOOKS; title?: string }[];
   sending?: string | undefined;
   late?: string | undefined;
+  second?: boolean;
   hush?: boolean;
   className?: string;
   button?: RefObject<HTMLButtonElement | null>;
@@ -89,12 +91,12 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   );
   return (
     <div className="act">
-      <Place id={change.place} />
-      {changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
+      {!second && <Place id={change.place} />}
+      {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
       {reason ? <span className={hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
         : missed && <span className="hint" role="status">The page had just moved this button, so nothing was sent.</span>}
-      {change.busy && <Sending text={sending} late={late} />}
+      {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
   );
 }
@@ -276,10 +278,10 @@ export function Summary({ className, children }: { className?: string; children:
 }
 
 /** What is inside only exists while it is open, so it always starts from the newest state. */
-export function More({ title, children }: { title: ReactNode; children: () => ReactNode }) {
-  const [open, setOpen] = useState(false);
+export function More({ title, open: begins = false, children }: { title: ReactNode; open?: boolean; children: () => ReactNode }) {
+  const [open, setOpen] = useState(begins);
   return (
-    <details onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
+    <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
       <Summary>{title}</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 pt-1 pb-3 pl-5.5 *:max-w-full">{open && children()}</div>
     </details>

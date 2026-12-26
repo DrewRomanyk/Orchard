@@ -8,7 +8,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 
 | # | Question | Picked | Instead of |
 |---|---|---|---|
-| 14 | May a run through a plugin start by itself, or count as surely ended? | No, both need a tap. Such an agent has full access, and T3 Code cannot prove that nothing is left. | Yes |
+| 14 | May a run through a plugin start by itself, or count as surely ended? | Changed by the owner on 2026-12-25: it starts what they approved. It still never counts as surely ended, because T3 Code cannot prove that nothing is left. | No, both need a tap |
 | 32 | May something start by itself on Claude if the tool does not say who is signed in? | No. An approval is for one person's plan. | Yes |
 | 34 | A message to the Lead could not start it at first. May it later? | No, a new tap, on every account. Two reviews found ways in which a kept right started Claude unasked. | Keep the right with the message |
 | 31 | "Ask me first" is tapped when a worker has begun | The worker goes on, and the owner can stop it | End the worker |

@@ -679,12 +679,11 @@ finish
 
     let ask = json!({
         "version": question["version"], "generation": 0, "working": false, "waiting": [],
-        "reviewed": false,
     });
     let id = text(&question["id"]);
     refused((format!("/api/requests/{id}/ask-lead"), ask));
     let write = json!({
-        "text": "Where are we?", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+        "text": "Where are we?", "generation": 0, "working": false, "newest": 0,
     });
     refused((format!("/api/projects/{project}/lead/messages"), write));
     assert_eq!(lead()["run"], Value::Null);
@@ -777,7 +776,7 @@ fn the_owner_chooses_the_model_of_the_lead() {
     assert_eq!(orchard.tap(&path, &new)["lead"]["asks"], new["asks"]);
     let write = json!({
         "accountId": "codex", "signedIn": orchard.signed_in("codex"), "text": "Where are we?",
-        "generation": 0, "working": false, "newest": 0, "reviewed": false,
+        "generation": 0, "working": false, "newest": 0,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
     assert_eq!(lead()["run"]["asks"], new["asks"]);
@@ -828,12 +827,11 @@ fn a_tap_starts_nothing_for_somebody_the_page_did_not_know() {
     only_for_the_one_shown(&path, body);
     // The made-up tool fails at once.
     orchard.until_status(&task, "Implement", "stopped");
-    let (path, mut body) = resume(&orchard.task(&task), "Implement");
-    body["reviewed"] = true.into();
+    let (path, body) = resume(&orchard.task(&task), "Implement");
     only_for_the_one_shown(&path, body);
 
     let write = json!({
-        "text": "Where are we?", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+        "text": "Where are we?", "generation": 0, "working": false, "newest": 0,
     });
     only_for_the_one_shown(&format!("/api/projects/{project}/lead/messages"), write);
     let began = Instant::now();
@@ -846,7 +844,6 @@ fn a_tap_starts_nothing_for_somebody_the_page_did_not_know() {
     let question = orchard.until_status(&asks, "Implement", "asks")["requests"][0].clone();
     let ask = json!({
         "version": question["version"], "generation": 1, "working": false, "waiting": [],
-        "reviewed": true,
     });
     let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
     only_for_the_one_shown(&path, ask);
@@ -928,7 +925,7 @@ fn a_lead_never_starts_for_somebody_who_signs_in_during_the_tap() {
         assert!(ran.lines().all(|line| line == "auth"), "{path}: {ran}");
     };
     let write = json!({
-        "text": "Where are we?", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+        "text": "Where are we?", "generation": 0, "working": false, "newest": 0,
     });
     never_starts(&format!("/api/projects/{project}/lead/messages"), write, 1);
     let task = orchard.add_task(&project, "Alarms");
@@ -936,7 +933,6 @@ fn a_lead_never_starts_for_somebody_who_signs_in_during_the_tap() {
     let question = orchard.until_status(&task, "Implement", "asks")["requests"][0].clone();
     let ask = json!({
         "version": question["version"], "generation": 1, "working": false, "waiting": [],
-        "reviewed": true,
     });
     let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
     never_starts(&path, ask, 2);
@@ -952,7 +948,7 @@ fn a_question_reaches_a_lead_at_work_whoever_is_signed_in() {
     let project = orchard.add_project_with(&place, &json!([]));
     let lead = json!({ "accountId": STAND_IN, "startsItself": false });
     orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
-    let mut ask = json!({ "generation": 0, "working": false, "waiting": [], "reviewed": false });
+    let mut ask = json!({ "generation": 0, "working": false, "waiting": [] });
     orchard.choose(&mut ask, STAND_IN);
     for title in ["Quiet hours", "Alarms"] {
         let task = orchard.add_task(&project, title);
@@ -1004,7 +1000,7 @@ finish
     let mut write = json!({
         "text": "Where are we?", "accountId": "claude",
         "signedIn": orchard.signed_in("claude"), "generation": 0, "working": false,
-        "newest": 0, "reviewed": false,
+        "newest": 0,
     });
     orchard.tap(&path, &write);
     let run = |orchard: &Orchard| orchard.get("/api/projects")[0]["lead"]["run"].clone();
@@ -1043,7 +1039,6 @@ finish
     orchard.choose(&mut write, "claude");
     write["generation"] = 1.into();
     write["newest"] = 1.into();
-    write["reviewed"] = true.into();
     orchard.tap(&path, &write);
     assert_eq!(run(&orchard)["generation"], 2);
 }
@@ -1225,7 +1220,7 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
         let mut body = json!({
             "text": says, "accountId": STAND_IN, "signedIn": STAND_IN,
             "generation": lead["run"]["generation"].as_i64().unwrap_or(0), "working": false,
-            "newest": before.last().map_or(json!(0), |one| one["n"].clone()), "reviewed": false,
+            "newest": before.last().map_or(json!(0), |one| one["n"].clone()),
         });
         if let Some(thread) = thread {
             body["thread"] = thread;

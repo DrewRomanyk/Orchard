@@ -16,6 +16,7 @@ import { Downloads } from "./Downloads.tsx";
 import { FeedbackArea } from "./Feedback.tsx";
 import { HowToTryPart } from "./HowToTry.tsx";
 import { LeadArea } from "./Lead.tsx";
+import { ProjectAgentPart } from "./ProjectAgent.tsx";
 import { UpstreamPart } from "./Upstream.tsx";
 import { added, agree, alike, broughtTo, commandOf, EMPTY, hasEmptyWord, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, wrongChecks, type Draft, type Typed } from "./projectDraft.ts";
 
@@ -117,6 +118,7 @@ function Form({ project }: { project: Project }) {
           </div>
         </Group>
         <Group id="agents" name="Agents">
+          <ProjectAgentPart project={project} />
           <LeadArea project={project} />
           <OwnTools />
           <FeedbackArea project={project.id} />

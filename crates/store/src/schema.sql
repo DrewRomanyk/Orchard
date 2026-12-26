@@ -89,6 +89,10 @@ CREATE TABLE IF NOT EXISTS projects (
     lead_questions INTEGER NOT NULL DEFAULT 0,
     lead_model TEXT,
     lead_effort TEXT,
+    -- What the page proposes for new work. It permits nothing.
+    agent_account TEXT,
+    agent_model TEXT,
+    agent_effort TEXT,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, lead_account) REFERENCES accounts (space, id),
     CHECK (lead_account IS NOT NULL OR lead_starts_itself = 0)
@@ -208,7 +212,8 @@ CREATE TABLE IF NOT EXISTS publications (
 ) STRICT;
 
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
--- means that Orchard started it by itself, without a tap of the owner.
+-- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
+-- more, and only older data has it.
 CREATE TABLE IF NOT EXISTS workers (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -745,6 +750,8 @@ CREATE TABLE IF NOT EXISTS runs (
     aside_ref TEXT,
     asked_model TEXT,
     asked_effort TEXT,
+    -- As in `beforehand`, when the Host launched it. Empty also for a run from before this column.
+    signed_in TEXT,
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
@@ -1317,6 +1324,10 @@ CREATE TRIGGER IF NOT EXISTS action_rules_update AFTER UPDATE ON action_rules BE
 END;
 
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS projects_agent AFTER UPDATE OF agent_account, agent_model, agent_effort ON projects BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
 
@@ -2153,7 +2164,11 @@ END;
 
 -- The owner approved that phases of a task start by themselves. The newest one of a task counts. It
 -- is for one approval, the newest revision and one version of the plan, and a drop ends it too, so
--- only the other two ends are stored. `at` is a time of the one clock.
+-- only the other ends are stored. `at` is a time of the one clock.
+--
+-- One with `answers` came with the answer to that request, or sent that result back. It lets only the
+-- phase go on that this is from. `without` is what the page said then about merges that the next worker
+-- does not start with.
 CREATE TABLE IF NOT EXISTS beforehand (
     number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -2169,16 +2184,20 @@ CREATE TABLE IF NOT EXISTS beforehand (
     ended TEXT CHECK (ended IN ('taken_back', 'account', 'signed_in')),
     asked_model TEXT,
     asked_effort TEXT,
+    answers TEXT,
+    without TEXT,
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS beforehand_by_task ON beforehand (space, task, number);
 
+-- `follows` is the generation of the phase's newest worker then, or 0. Any later worker uses this up.
 CREATE TABLE IF NOT EXISTS beforehand_phases (
     number INTEGER NOT NULL,
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
+    follows INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (number, phase),
     FOREIGN KEY (number) REFERENCES beforehand (number),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)

@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, standing, step, test, type Orchard } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
 
@@ -13,10 +13,12 @@ function accepted({ mock }: Orchard) {
   return task;
 }
 
-const card = (page: Page): Locator => page.getByRole("region", { name: "Pull request" });
+/** Where the page of the task says how it stands with the pull request, and the bar that decides about it. */
+const card = (page: Page): Locator => page.getByRole("main");
 
 async function look(page: Page, orchard: Orchard): Promise<Locator> {
   await orchard.open("tasks/t-index");
+  await expect(step(page, "Pull request")).toHaveAttribute("aria-current", "page");
   await expect(card(page).getByLabel("Title")).toBeVisible();
   return card(page);
 }
@@ -43,7 +45,7 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
 
   await part.getByText("Details · 4 files").click();
   await expect(part).toContainText("list-journeys.mjs2 added, 0 removed, can be run now");
-  const names = part.getByRole("group").filter({ hasText: "2 more files changed" });
+  const names = part.getByRole("group").filter({ hasText: "2 more files changed" }).last();
   await expect(names.getByRole("listitem")).toHaveCount(0);
   await names.getByText("2 more files changed").click();
   await expect(names.getByRole("listitem")).toHaveText(["docs/one.md3 added, 1 removed", "tools/run[U+202E]1 added, 0 removed, can be run now"]);
@@ -73,18 +75,22 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   expect(words).toMatchObject({ title: "One index for all journeys", text: "My own words" });
 
   mock.sent(task);
-  const link = part.getByRole("link", { name: "#7 at tide/timer" });
+  await expect(standing(page)).toContainText("Accepted, on its way");
+  await expect(step(page, "Checks and reviewers")).toHaveAttribute("aria-current", "page");
+  const link = part.getByRole("link", { name: "GitHub" });
   await expect(link).toHaveAttribute("href", "https://github.com/tide/timer/pull/7");
   await expect(part).toContainText("Open");
   await audit(page);
   mock.merged("t-index");
-  await expect(part).toContainText("Merged into next.");
+  // The work can be there in some other way, so that says nothing about the pull request.
+  await expect(step(page, "Merged")).toHaveAttribute("aria-current", "page");
+  await expect(part.getByRole("heading", { name: /#7$/ })).toBeVisible();
   // Somebody took the merge back.
   const merged = task.plan.words.at(-1)!;
   task.plan.words.push({ ...merged, number: merged.number + 1, reached: false });
   task.stage = "on_its_way";
   mock.changed([task.id], [task.projectId]);
-  await expect(part).not.toContainText("Merged into next.");
+  await expect(step(page, "Merged"), "nobody got there yet").toHaveCount(0);
 });
 
 function sends() {
@@ -162,7 +168,7 @@ test("one that did not get to the end is finished with a tap, or tried anew", as
   const { body, path } = orchard.sent().at(-1)!;
   expect([path, body.shown]).toEqual([`${PATH}/finish`, { id: expect.any(String), tries: 1 }]);
   mock.sent(task);
-  await expect(part.getByRole("link", { name: /^#/ })).toHaveText("#7 at tide/timer");
+  await expect(part.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", /tide\/timer\/pull\/7$/);
 });
 
 test("one that waits for the owner stands under what needs them, and leads to its card", async ({ page, orchard }) => {
@@ -197,11 +203,17 @@ test("one that waits for the owner stands under what needs them, and leads to it
   await audit(page);
   await row.click();
   await expect(card(page)).toContainText("Did not finish.");
+  // They leave it as it is, and can still finish it later. Only what they read is left.
+  task.pullRequest!.problem = "Nobody knows whether the pull request was opened. GitHub was slow.";
+  mock.changed([task.id], []);
+  await expect(dock(page)).toContainText("Changed while you were here: how far it came");
+  await expect(dock(page).getByRole("button", { name: "Dismiss" })).toHaveAttribute("aria-disabled", "true");
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await card(page).getByRole("button", { name: "Dismiss" }).click();
   await expect(card(page)).toContainText("Dismissed.");
-  await expect(card(page).getByRole("heading", { name: "Pull request" })).toBeFocused();
   await expect(card(page)).toContainText("Nobody knows whether the pull request was opened.");
-  await expect(card(page).getByRole("button")).toHaveText(["Finish", "Try anew"]);
+  await expect(card(page).getByRole("heading", { name: "Pull request" })).toBeFocused();
+  await expect(dock(page).getByRole("button")).toHaveText(["Try anew", "Finish"]);
   expect(orchard.sent().at(-1)).toMatchObject({ path: `${PATH}/leave`, body: { shown: { tries: 1 }, problem: expect.stringContaining("Nobody knows") } });
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(others.first()).toBeVisible();
@@ -211,7 +223,7 @@ test("one that waits for the owner stands under what needs them, and leads to it
   await card(page).getByRole("button", { name: "Finish" }).click();
   await expect(card(page)).toContainText("Opening on tide/timer…");
   mock.sent(task);
-  await expect(card(page)).toContainText("#7 at tide/timer");
+  await expect(card(page).getByRole("heading", { name: /#7$/ })).toBeVisible();
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(others.first()).toBeVisible();
   await expect(row).toHaveCount(0);
@@ -246,8 +258,8 @@ test("nothing is sent that the owner has not read, and their words stay", async 
 test("a project without a repository on GitHub leads to its settings", async ({ page, orchard }) => {
   accepted(orchard);
   delete orchard.mock.project("prj-orchard").upstream;
-  await orchard.open("tasks/t-index");
-  await expect(card(page)).toHaveCount(0);
+  await orchard.open("tasks/t-index?show=pull-request");
+  await expect(card(page).getByRole("button", { name: "Open pull request" })).toHaveCount(0);
   await page.getByRole("link", { name: "project settings" }).click();
   await page.getByRole("button", { name: "Change where it is on GitHub" }).click();
   await expect(page.getByLabel("Repository on GitHub")).toBeVisible();
@@ -284,7 +296,8 @@ test("a later result goes onto the open pull request, and opens another one afte
   await part.getByRole("button", { name: "Open pull request" }).click();
   await expect(part).toContainText("Opening on tide/timer…");
   mock.sent(task);
-  await expect(part.getByRole("button")).toHaveCount(0);
+  await expect(part.getByRole("heading", { name: /#7$/ })).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: /pull request|latest commit/ })).toHaveCount(0);
   const { commit } = task.pullRequest!;
 
   later(task);
@@ -317,7 +330,7 @@ test("a later result goes onto the open pull request, and opens another one afte
   await part.getByRole("button", { name: "Finish" }).click();
   await expect(part).toContainText("Opening on tide/timer…");
   mock.sent(task);
-  await expect(part).toContainText("#7 at tide/timer");
+  await expect(card(page).getByRole("heading", { name: /#7$/ })).toBeVisible();
   await part.getByText("Details").click();
   await expect(part).toContainText("Last commitRecalculate on wake");
 
@@ -345,7 +358,7 @@ test("a later result goes onto the open pull request, and opens another one afte
   await part.getByRole("button", { name: "Open pull request" }).click();
   await expect(part).toContainText("Opening on tide/timer…");
   mock.sent(task);
-  await expect(part).toContainText("#8 at tide/timer");
+  await expect(part.getByRole("heading", { name: /#8$/ })).toBeVisible();
 
   // The same result again. Others changed what was merged.
   task.pullRequest!.stands = "closed";
@@ -412,7 +425,6 @@ test("what changed behind a refusal is still a change, and a new place or result
   later(task);
   mock.wouldSend = {};
   mock.changed([task.id], [task.projectId]);
-  await expect(part.getByLabel("Title")).toHaveValue("List every journey in one index");
   await expect(part.getByRole("blockquote")).toHaveText(["My title", "My text"]);
   await part.getByLabel("Title").fill("New title,");
   await part.getByRole("button", { name: "Use it here" }).first().click();
@@ -455,22 +467,25 @@ test("the card says what is true of a pull request once the task went on", async
   await says("merge with a merge commit", () => { one.changed = true; });
   one.changed = false;
   // Only an address at the host that it was sent to is a link.
-  await expect(part.getByRole("link")).toHaveCount(0);
-  await says("Closed", () => { one.stands = "closed"; });
+  await expect(part.getByRole("link", { name: "GitHub" })).toHaveCount(0);
+  await says("Closed without merging.", () => { one.stands = "closed"; });
   await says("GitHub says so, but Orchard has not found this work in next yet. If it is in, say so below.", () => { one.stands = "merged"; });
   const word = { point: "merged" as const, resultId: "res-index-r", at: "2026-12-23T11:00:00Z", readAt: "2026-12-23T11:00:00Z", fresh: true, proof: "" };
   await says("Marked as not merged in next, see below.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }]; mock.merged(task.id); });
   expect(task.stage).toBe("on_its_way");
-  await expect(part).not.toContainText("Merged into next.");
-  await says("Merged into next.", () => { task.plan.words.push({ ...word, number: 999, by: "owner", reached: true }); });
+  await expect(step(page, "Merged")).toHaveCount(0);
+  await page.getByText("Who says that it is merged").click();
+  await expect(page.getByRole("region", { name: "Is it merged?" })).toContainText("Counts as not merged.");
+  await says("Who says that it is merged", () => { task.plan.words.push({ ...word, number: 999, by: "owner", reached: true }); });
+  await expect(step(page, "Merged")).toHaveAttribute("aria-current", "page");
   await says("Newer result accepted.", () => { task.plan.words.pop(); later(task); });
   later(task, "res-index-r");
   task.plan.words = [];
   await says("Newer result accepted.", () => { one.stands = "open"; later(task); });
   await says("This attempt will not continue.", () => { one.state = "half"; });
-  await expect(part.getByRole("button")).toHaveText(["Try anew", "Dismiss"]);
+  await expect(dock(page).getByRole("button")).toHaveText(["Dismiss", "Try anew"]);
   await says("Task dropped. Nothing further will be sent.", () => { task.stage = "dropped"; });
-  await expect(part.getByRole("button")).toHaveCount(0);
+  await expect(dock(page).getByRole("button")).toHaveCount(0);
   await says("Close it on GitHub if it should not be merged.", () => { one.state = "opened"; });
 });
 
@@ -481,9 +496,8 @@ test("reopening says before the tap what becomes of the pull request", async ({ 
   await send.click();
   await expect(card(page)).toContainText("Opening on tide/timer…");
   await orchard.open("tasks/t-index?phase=t-index-review");
-  await page.getByText("Reopen this phase").click();
-  await page.getByLabel("What should change?").fill("Look again.");
-  const main = page.getByRole("main");
+  const main = await more(page, "Reopen Review…");
+  await main.getByLabel("What should change?").fill("Look again.");
   await expect(main).toContainText("Orchard is opening this on tide/timer now. Reopening does not stop it.");
   mock.sent(task);
   await expect(main).toContainText("#7 at tide/timer stays open on GitHub. New work can be added onto it.");
@@ -502,7 +516,7 @@ test("reopening says before the tap what becomes of the pull request", async ({ 
   await says({ state: "half" }, "Incomplete pull request stays on GitHub. Reopening ends Finish for this attempt.");
   await page.getByRole("button", { name: "I read what changed" }).click();
   await page.getByRole("button", { name: "Reopen Review" }).click();
-  await expect(page.getByText("Reopen this phase")).toHaveCount(0);
+  await expect(main).toHaveCount(0);
   await expect(card(page).getByRole("button", { name: "Finish" })).toHaveCount(0);
 });
 
@@ -517,21 +531,24 @@ test("toggling Draft switches the main button between Open pull request and Open
   await expect(part.getByRole("button", { name: "Open pull request" })).toBeVisible();
   await draft.check();
   await expect(part.getByRole("button", { name: "Open draft" })).toBeVisible();
+  // It is part of what the owner wrote.
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.locator("#needs")).toBeVisible();
+  await page.goBack();
+  await expect(draft).toBeChecked();
   await audit(page);
   await part.getByRole("button", { name: "Open draft" }).click();
   await expect(part).toContainText("Opening on tide/timer…");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ draft: true, sends: { becomes: { kindId: "orchard/pull-request", opens: true } } });
 
   mock.sent(task);
-  await expect(part).toContainText("Draft");
-  await expect(part).toContainText("#7 at tide/timer");
   await expect(part).toContainText("Linking pull request to this task…");
   await audit(page);
   mock.linked(task);
   await expect(part).not.toContainText("Linking pull request");
-  const row = part.getByRole("link", { name: task.pullRequest!.title });
+  const row = part.getByRole("button", { name: "All about this pull request" });
   await expect(row).toBeVisible();
-  await expect(page.getByRole("region", { name: "Artifacts" }).getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Beside this task" }).getByRole("listitem")).toHaveCount(0);
   await audit(page);
   await row.click();
   await expect(page.getByRole("status").filter({ hasText: "DraftNot ready for review yet." })).toBeVisible();
@@ -580,7 +597,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   await expect(part).toContainText("Opening on tide/timer…");
   expect(orchard.sent().findLast(({ path }) => path.endsWith("/pull-request/finish"))).toMatchObject({ body: { byItself: [{ action: "merge" }] } });
   mock.sent(task);
-  await expect(part).toContainText("#7 at tide/timer");
+  await expect(card(page).getByRole("heading", { name: /#7$/ })).toBeVisible();
   await expect(part).not.toContainText("by themselves");
 
   task.pullRequest!.resultId = "res-older";
@@ -635,7 +652,7 @@ test("one that was open already is linked by Orchard, and the owner still confir
   mock.kindFinds = false;
   mock.sent(task);
   mock.linked(task, false);
-  await part.getByRole("link", { name: task.pullRequest!.title }).click();
+  await part.getByRole("button", { name: "All about this pull request" }).click();
   const asks = page.getByRole("region", { name: "A link that you did not make" });
   await expect(asks).toContainText("Orchard linked this as “The pull request of this work”. Your rules do not count for it before you say that it belongs here.");
   await asks.getByRole("button", { name: "It belongs here" }).click();
@@ -701,7 +718,8 @@ test("where opening one is hidden the page says so, and where nobody knows the p
   await orchard.open("tasks/t-index");
   let part = card(page);
   await expect(part).toContainText("You hid “Open a pull request” of the kind Pull request for github.com/tide/timer, so nobody can use it there. GitHub's program gh can open it instead");
-  await expect(part.getByRole("button")).toHaveText(["Try again"]);
+  await expect(part.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(part.getByRole("button", { name: "Open pull request" })).toHaveCount(0);
   await audit(page);
 
   delete mock.artifacts.kind("orchard/pull-request").override;

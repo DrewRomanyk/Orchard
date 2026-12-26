@@ -61,7 +61,7 @@ pub use artifacts::{
     ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OfEvent, OfKind,
     OwnAction, Seen, ToLook, WholeArtifact,
 };
-pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
+pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
@@ -84,14 +84,14 @@ pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
     Yes,
 };
-pub use projects::{LeadSetting, NewProject, Settings};
+pub use projects::{Agent, LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
     Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
-pub use read::*;
+pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
-pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
+pub use requests::{Answered, Asked, Asking, Choice, GoesOn, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
     Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
@@ -453,6 +453,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
         ("beforehand", "asked_effort", "TEXT"),
+        ("beforehand", "answers", "TEXT"),
+        ("beforehand", "without", "TEXT"),
+        ("beforehand_phases", "follows", "INTEGER NOT NULL DEFAULT 0"),
+        ("runs", "signed_in", "TEXT"),
+        ("projects", "agent_account", "TEXT"),
+        ("projects", "agent_model", "TEXT"),
+        ("projects", "agent_effort", "TEXT"),
         ("projects", "lead_model", "TEXT"),
         ("projects", "lead_effort", "TEXT"),
         (

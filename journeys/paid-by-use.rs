@@ -17,7 +17,9 @@ use std::{
     thread,
 };
 
-use program::{Orchard, Place, approval, keep_account as keep, new_id, phase, resume, start, text};
+use program::{
+    Orchard, Place, approval, keep_account as keep, new_id, phase, resume, seen_phases, start, text,
+};
 use serde_json::{Value, json};
 
 /// Takes each token for some requests. Remembers everything.
@@ -555,7 +557,6 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         // Nothing goes along by itself. The page sends what is on screen.
         let (path, mut body) = resume(&host.task(&task), "Implement");
         host.choose(&mut body, &account);
-        body["reviewed"] = true.into();
         host.tap(&path, &body);
         let after = host.until_status(&task, "Implement", "stopped");
         let after = phase(&after, "Implement");
@@ -1303,7 +1304,7 @@ fn beforehand(host: &Orchard, task: &str, account: &str) -> (String, Value) {
     let shown = host.task(task);
     let approval = approval(&shown);
     let tap = json!({
-        "accountId": account, "phaseIds": [phase(&shown, "Verify")["id"]], "requestId": new_id(),
+        "accountId": account, "phases": seen_phases(&shown, &["Verify"]), "requestId": new_id(),
         "before": { "number": 0, "holds": false }, "signedIn": host.signed_in(account),
         "publication": approval["publication"], "newest": approval["newest"],
         "plan": approval["plan"],

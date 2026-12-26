@@ -159,6 +159,14 @@ macro_rules! samples {
 }
 
 impl OwnerDesk for Desk {
+    async fn pull_request(&self, task: &str, accepting: Option<&str>) -> Reply<PullRequest> {
+        self.note(format!(
+            "pull_request {task} {}",
+            accepting.unwrap_or("accepted")
+        ));
+        Ok(samples::pull_request())
+    }
+
     async fn panel(&self, address: &str) -> Reply<String> {
         match address {
             PANEL => Ok(A_PANEL.into()),
@@ -249,7 +257,6 @@ impl OwnerDesk for Desk {
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
         read review_text(task: &str) -> ReviewText = samples::review_text();
-        read pull_request(task: &str) -> PullRequest = samples::pull_request();
         read thread(thread: &str) -> Thread = samples::thread(LeadStatus::Idle);
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
@@ -300,6 +307,7 @@ impl OwnerDesk for Desk {
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
+        tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
         tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);

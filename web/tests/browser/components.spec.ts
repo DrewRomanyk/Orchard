@@ -116,17 +116,6 @@ test("light or dark follows the system until one is chosen", async ({ page }) =>
   await expect(body).toHaveCSS("background-color", light);
 });
 
-test("one sees which tab is open, also with forced colors", async ({ page }) => {
-  await page.emulateMedia({ forcedColors: "active" });
-  const lines = () => page.getByRole("tablist").first().getByRole("tab").evaluateAll((all) =>
-    all.map((el) => ({ open: el.getAttribute("aria-selected") === "true", line: getComputedStyle(el).borderBottomColor })));
-  // The colors fade for a moment.
-  await expect(async () => {
-    const [open, ...others] = (await lines()).sort((a, b) => Number(b.open) - Number(a.open));
-    for (const one of others) expect(one.line).not.toBe(open!.line);
-  }).toPass({ timeout: 2000 });
-});
-
 test("one sees which of a few choices holds, also with forced colors", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
   const group = page.getByRole("radiogroup", { name: "Show" });
@@ -228,12 +217,7 @@ test("a dialog holds the focus and gives it back", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Send it back" })).toBeFocused();
 });
 
-test("tabs, folds and tooltips work by keyboard", async ({ page }) => {
-  await page.getByRole("tab", { name: "Design" }).focus();
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("tabpanel", { name: "Changes" })).toHaveText("What the worker changed.");
-
+test("folds and tooltips work by keyboard", async ({ page }) => {
   const done = page.getByRole("button", { name: /^Done/ });
   await expect(done).toHaveAttribute("aria-expanded", "false");
   await done.focus();

@@ -99,7 +99,7 @@ export type Account = {
   limit?: UsageLimit,
   /**
    * The plugin that starts its agents. `reach` is then to be read before each start, and not
-   * as a small note. Nothing starts by itself.
+   * as a small note. Only what the owner approved or answered starts by itself.
    */
   plugin?: string,
   /**
@@ -219,6 +219,12 @@ export type Again = {
   minutes: number,
 };
 
+/** An account, and what the owner asks its tool for. */
+export type Agent = {
+  accountId: string,
+  asks?: Asks,
+};
+
 /**
  * - `call`: a tool of an MCP server, also Orchard's own.
  * - `helper`: another agent that this one started.
@@ -303,6 +309,11 @@ export type Answer = {
   generation: number,
   working: boolean,
   outdates?: string,
+  /**
+   * With the same tap: the phase goes on once, as soon as it can. Absent only records the
+   * answer.
+   */
+  continues?: Continues,
 };
 
 export type AnswerKind = "decision" | "interpretation";
@@ -616,10 +627,10 @@ export type ArtifactSummary = {
   whySince?: string,
 };
 
-/** Nothing of the task starts by itself any more. */
+/** Nothing of this starts by itself any more. */
 export type AskFirst = {
   requestId: string,
-  /** `StartsItself.number` on screen. */
+  /** `StartsItself.number` or `GoesOn.number` on screen. */
   number: number,
 };
 
@@ -634,8 +645,6 @@ export type AskLead = {
   /** That run was still going on, so the question goes to it and nothing starts. */
   working: boolean,
   waiting: Array<string>,
-  /** The owner looked at what the Lead's last run did. */
-  reviewed: boolean,
   /**
    * `Paused.number` on screen. Not compared if the Lead was at work. Absent if the project is
    * not paused.
@@ -809,15 +818,24 @@ export type Bundles = {
   attached: Array<Bundle>,
 };
 
-/** Phases without a worker so far, and the account that they start on. */
+/**
+ * The phases that start by themselves, and the account for that. One that had a worker goes on
+ * from its save.
+ */
 export type ByItself = {
   accountId: string,
-  phaseIds: Array<string>,
+  /** Each with `Phase.run.generation` on screen, or 0. */
+  phases: Array<SeenWorker>,
   /** `Account.signedIn` on screen. */
   signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
+  /** Both as in `Start`. */
+  pause?: number,
+  pace?: number,
   asks?: Asks,
+  /** It becomes `Project.agent`, unless there is one by then. */
+  keep?: boolean,
 };
 
 export type CameFrom = {
@@ -1021,8 +1039,6 @@ export type Continue = {
   /** What the next worker gets, as shown. */
   earlier: Array<string>,
   waiting: Array<string>,
-  /** The owner looked at what the last worker did. */
-  reviewed: boolean,
   /** The newest save and set-aside edits on screen. */
   save: number,
   setAside?: string,
@@ -1036,6 +1052,30 @@ export type Continue = {
    * `baseCommit` is this one.
    */
   newerBase?: string,
+};
+
+/**
+ * `Phase.run` on screen, which goes on with the same account, model and effort. Refused if it was
+ * at work, if another run than this one asked or made the result, or if anything of this is another
+ * one by now.
+ */
+export type Continues = {
+  accountId: string,
+  asks?: Asks,
+  /** `Account.signedIn` on screen. */
+  signedIn?: string,
+  /** `Task.plan.version` on screen. */
+  plan: number,
+  /** The newest revision on screen. */
+  newest: number,
+  /**
+   * `Phase.startsWithout.says` on screen. Without it, or if it says something else by then,
+   * nothing goes on that would start without a merge.
+   */
+  without?: string,
+  /** Both as in `Start`. */
+  pause?: number,
+  pace?: number,
 };
 
 export type Corrected = {
@@ -1353,6 +1393,22 @@ export type GoOn = {
 };
 
 /**
+ * The owner answered with Answer and continue, and the phase did not go on yet. Any other start of
+ * it uses this up.
+ */
+export type GoesOn = {
+  /** Send it back with Ask me first. */
+  number: number,
+  accountId: string,
+  /** False once it ended. `says` then has the reason, and the owner can still continue it. */
+  holds: boolean,
+  /** A sentence. */
+  says: string,
+  /** As in `StartsItself`. */
+  stuck?: string,
+};
+
+/**
  * The owner handed the thread to the Lead of this project, up to its message `newest` and with
  * nothing that came after it. Whether the Lead read it is not known.
  */
@@ -1382,6 +1438,8 @@ export type HelpRequest = {
   id: string,
   taskId: string,
   phaseId: string,
+  /** `Run.generation` of the one that asked. Only that one can go on with an answer. */
+  generation: number,
   kind: HelpKind,
   state: HelpState,
   /** Who is expected to answer now. The owner can take it over from the Lead. */
@@ -1933,8 +1991,6 @@ export type Lead = {
   isEnding: boolean,
   /** Questions and results that it got since the owner last did something in the project. */
   had: number,
-  /** Asking it needs the owner to say they looked at what its last run did. */
-  needsReview: boolean,
   /** Questions it has not settled yet. Its next run gets them. */
   waiting: Array<Message>,
   /** What its next run asks its tool for. Absent if the owner chose nothing. */
@@ -2484,8 +2540,6 @@ export type Phase = {
   status: PhaseStatus,
   /** The project's base branch has newer commits than `baseCommit`. */
   baseMoved: boolean,
-  /** Continue needs the owner to say they looked at what the last worker did. */
-  needsReview: boolean,
   /**
    * It began, and now it waits for something in another task. It goes on, and
    * `Task.plan.says` names what is missing.
@@ -2541,6 +2595,8 @@ export type Phase = {
    * that cannot be continued now.
    */
   newerBase?: string,
+  /** Absent if no answer lets it go on by itself, and once it did. */
+  goesOn?: GoesOn,
   run?: Run,
   save?: Save,
   result?: PhaseResult,
@@ -2794,6 +2850,11 @@ export type Project = {
   /** Absent means every question goes to the owner. */
   lead?: Lead,
   /**
+   * What new work in the project runs on unless its task or its phase had another one. It is
+   * only a proposal: each tap still names its own. Absent if the owner chose none yet.
+   */
+  agent?: Agent,
+  /**
    * Tasks under way that keep the checks from their first approval, because the
    * project's changed since. Absent if there are none.
    */
@@ -3037,7 +3098,10 @@ export type Reader = {
   lastUsedAt?: string,
 };
 
-/** Any refusal. Nothing changed. Show `message`, then load the state again. */
+/**
+ * Any refusal. Nothing changed, unless `message` says that something did. Show it, then load the
+ * state again.
+ */
 export type Refusal = {
   error: Problem,
   message: string,
@@ -3137,6 +3201,16 @@ export type ResultDecision = {
   decision: Verdict,
   /** What should change, if it goes back. If it is accepted, what the owner tested themselves. */
   note?: string,
+  /**
+   * With the same tap that sends it back: the phase goes on once, as soon as it can. Absent
+   * only records the note.
+   */
+  continues?: Continues,
+  /**
+   * With the same tap that accepts it: a pull request. Refused, and nothing is accepted, if
+   * it would not be exactly what `GET /api/tasks/:id/pull-request?result=` said before.
+   */
+  sends?: SendsThen,
 };
 
 export type ResultVerdict = "accepted" | "sent_back";
@@ -3277,9 +3351,16 @@ export type Run = {
   generation: number,
   accountId: string,
   startedAt: string,
+  /** It could reach outside with logins of its own, so Orchard cannot know all that it did. */
+  ownLogins: boolean,
   /** The design approval it worked from, and the revision that approved. */
   publication: number,
   revision: number,
+  /**
+   * `Account.signedIn` when it started. Absent if its tool said nothing then, or if the run is
+   * from before Orchard kept that.
+   */
+  signedIn?: string,
   /** Absent if the owner chose nothing. */
   asks?: Asks,
   /**
@@ -3525,6 +3606,19 @@ export type Sends = {
   becomes?: Becomes,
 };
 
+/**
+ * As `SendPullRequest`. Once it is accepted it stays so, whatever becomes of this. How far that
+ * came stands in `Task.pullRequest`.
+ */
+export type SendsThen = {
+  sends: Sends,
+  instead?: SendingShown,
+  title: string,
+  text: string,
+  draft?: boolean,
+  wish?: string,
+};
+
 /** What the owner sent of the task. */
 export type SentPullRequest = {
   /** Send it back with Finish, or with one that comes after it. */
@@ -3612,6 +3706,14 @@ export type SetAccepts = {
   leadAccountId?: string,
   /** The workflow's newest setting on screen, also if it had ended. */
   was?: SeenSetting,
+};
+
+export type SetAgent = {
+  requestId: string,
+  /** Absent takes it away. The page then asks at each start. */
+  agent?: Agent,
+  /** `Project.agent` on screen. */
+  was?: Agent,
 };
 
 export type SetAside = {
@@ -3811,17 +3913,26 @@ export type Start = {
   /** `Task.pace` on screen, with `pause`. */
   pace?: number,
   asks?: Asks,
+  /** As in `ByItself`. */
+  keep?: boolean,
 };
 
-/** The same for a design that is approved already. It takes the place of an earlier one. */
+/**
+ * The same for a design that is approved already, and only for phases without a worker so far.
+ * It takes the place of an earlier one.
+ */
 export type StartByItself = {
   requestId: string,
   accountId: string,
-  phaseIds: Array<string>,
+  /** Each with 0, because none had a worker on screen. */
+  phases: Array<SeenWorker>,
   /** `Account.signedIn` on screen. */
   signedIn?: string,
   /** `Task.startsBefore`, or 0 and false if it is absent. */
   before: StartsShown,
+  /** Both as in `Start`. */
+  pause?: number,
+  pace?: number,
   publication: number,
   /** The newest revision on screen. */
   newest: number,
@@ -3899,7 +4010,7 @@ export type StartsItself = {
   /** Send it back with Ask me first. */
   number: number,
   accountId: string,
-  /** Those that had no worker yet. */
+  /** Those that got no worker since. */
   phaseIds: Array<string>,
   by: string,
   at: string,
@@ -4223,8 +4334,6 @@ export type Thread = {
    * moment. If it takes long, the log says why.
    */
   isEnding: boolean,
-  /** The next run needs the owner to say that they looked at what the last one did. */
-  needsReview: boolean,
   /**
    * An agent wrote something that the owner did not have on screen yet, on any device. Never
    * for the owner's own words.
@@ -4659,8 +4768,6 @@ export type WriteInThread = {
   working: boolean,
   /** `Thread.newest` on screen. */
   newest: number,
-  /** The owner looked at what the last run did. */
-  reviewed: boolean,
 };
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
@@ -4679,8 +4786,6 @@ export type WriteToLead = {
   working: boolean,
   /** The last message on screen, or 0. */
   newest: number,
-  /** The owner looked at what the Lead's last run did. */
-  reviewed: boolean,
   /** As in `AskLead`. */
   pause?: number,
 };
@@ -4698,10 +4803,12 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
+  Agent: { asks: "Asks" },
   AgentDoes: ["command", "read", "edit", "search", "call", "plan", "helper", "thought", "other"],
   AgentStep: { does: "AgentDoes", state: "AgentStepState", edits: "AgentEdit", plan: "AgentTodo" },
   AgentStepState: ["running", "done", "failed"],
   AgentTodo: { state: "AgentStepState" },
+  Answer: { continues: "Continues" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
@@ -4726,7 +4833,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
-  ByItself: { before: "StartsShown", asks: "Asks" },
+  ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangedName: { becomes: "FileKind" },
@@ -4740,6 +4847,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
   ConfirmPlace: { byItself: "ActsThen" },
   Continue: { asks: "Asks" },
+  Continues: { asks: "Asks" },
   CreateChoice: { who: "WhoMay" },
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
@@ -4814,7 +4922,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PartKind: ["extension", "kind", "connector", "runner"],
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen" },
-  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
@@ -4829,7 +4937,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Priority: ["low", "normal", "high", "urgent"],
   PriorityFrom: ["own", "initiative", "project", "nobody"],
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
-  Project: { priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  Project: { priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
@@ -4841,7 +4949,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
   Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative" },
   Repository: { checks: "CheckCommand", howToTry: "HowToTry" },
-  ResultDecision: { checks: "SeenCheck", decision: "Verdict" },
+  ResultDecision: { checks: "SeenCheck", decision: "Verdict", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
   ReviewText: { parts: "ReviewPart" },
@@ -4860,8 +4968,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SendPullRequest: { sends: "Sends", instead: "SendingShown" },
   SendingState: ["sending", "half", "opened"],
   Sends: { notPassed: "NotPassed", becomes: "Becomes" },
+  SendsThen: { sends: "Sends", instead: "SendingShown" },
   SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", becomes: "Becomes", stands: "Stands" },
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
+  SetAgent: { agent: "Agent", was: "Agent" },
   SetBudget: { budget: "BudgetChoice", was: "Budget" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
   SetLead: { was: "LeadShown", asks: "Asks" },
@@ -4878,7 +4988,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Speaker: ["owner", "agent"],
   Stands: ["open", "closed", "merged"],
   Start: { asks: "Asks" },
-  StartByItself: { before: "StartsShown", asks: "Asks" },
+  StartByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   StartPreview: { howToTry: "HowToTry" },
   StartReview: { id: "VersionOf", asks: "Asks" },
   StartThread: { asks: "Asks" },

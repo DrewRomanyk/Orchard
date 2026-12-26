@@ -133,6 +133,20 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..full_task().starts_itself.unwrap()
     };
     add("StartsItself", vec![json(&over), json(&starts)]);
+    let on = full_phase().goes_on.unwrap();
+    let on_time = GoesOn {
+        stuck: None,
+        ..full_phase().goes_on.unwrap()
+    };
+    add("GoesOn", vec![json(&on), json(&on_time)]);
+    let agent = |asks| Agent {
+        account_id: s("codex"),
+        asks,
+    };
+    add(
+        "Agent",
+        vec![json(&agent(None)), json(&agent(Some(asks())))],
+    );
     add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
     add("Wait", waits().iter().map(json).collect());
     add("Word", words().iter().map(json).collect());
@@ -814,6 +828,7 @@ fn the_host_reads_what_the_client_sends() {
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
+            "SetAgent" => reads::<SetAgent>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
@@ -833,7 +848,9 @@ fn the_host_reads_what_the_client_sends() {
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
+            "SendsThen" => reads::<SendsThen>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
+            "Continues" => reads::<Continues>(name, &body, required),
             "Note" => reads::<Note>(name, &body, required),
             "AddBranch" => reads::<AddBranch>(name, &body, required),
             "RunChecks" => reads::<RunChecks>(name, &body, required),
