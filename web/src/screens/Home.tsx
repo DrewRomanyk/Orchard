@@ -14,19 +14,20 @@ import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
+import { focusOn, useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
+import { checksChanged, onlyPassed, useAccept } from "./Accept.tsx";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
 import { Ask } from "./Ask.tsx";
-import { approved, BRANCHES_CHANGED, designChanged } from "./facts.ts";
+import { approved, BRANCHES_CHANGED, designChanged, olderOf, steeredChanged } from "./facts.ts";
 import { COVERS, Long, Now, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
 import { Bars, Level } from "./Priority.tsx";
-import { inRow, ownPriority, plainList, plainResult, reasoned, suggested, TITLES } from "./quick.ts";
-import { checksChanged, onlyPassed } from "./Result.tsx";
+import { acceptable, against, checksInShort, inRow, ownPriority, plainList, reasoned, suggested, TITLES, WORDS } from "./quick.ts";
+import { checksFor } from "./Shown.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
 // One field for what should be done, then what needs the owner, then what is being worked on. See docs/proposals/calm-pages.md.
@@ -177,7 +178,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
 
 const idOf = (key: string) => `needs-${key.replaceAll(" ", "-")}`;
 
-const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(6rem,2fr)]";
+const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(9.5rem,2fr)]";
 
 /** Some browsers forget that something is a table once it is laid out another way, so the roles say it again. What needs the owner is the one table with a frame and heads. */
 function Table({ name, heads, framed = false, children }: { name: string; heads: string[]; framed?: boolean; children: ReactNode }) {
@@ -197,7 +198,7 @@ function Table({ name, heads, framed = false, children }: { name: string; heads:
 const ROW = "oneline relative grid items-center gap-x-3 border-t border-border hover:bg-hover has-aria-[current]:bg-accent";
 
 /** The whole row is the link, so this is no second one. A phone has no room for it. */
-const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "border-border")}>Open<ChevronRight /></span>;
+const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hidden border-border @xl:inline-flex")}>Open<ChevronRight /></span>;
 
 /** All of a row opens what it is about, except for its own buttons. */
 function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting; said: string | undefined; tasks: TaskSummary[] | undefined; open: () => void; decides: Decides }) {
@@ -205,7 +206,7 @@ function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting
   const { kind, state, title, about } = saysOf(one, tasks);
   const panel = parse(to).query.get("panel");
   const words = <><span className="sr-only">{kind}: </span>{title}</>;
-  const draw = (about: ReactNode, buttons: ReactNode) => (
+  const draw = (about: ReactNode, quick?: ReactNode) => (
     <tr role="row" className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WIDE)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
@@ -218,8 +219,8 @@ function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting
         {line.holdsUp > 0 && <span>Blocks {count(line.holdsUp, "task")}</span>}
       </td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @4xl:col-start-auto @4xl:row-start-auto @4xl:text-left">{line.since !== undefined && <Long since={line.since} />}</td>
-      <td role="cell" className={cn("p-0 empty:hidden @xl:col-span-2 @xl:row-start-2 @xl:justify-self-end @4xl:col-span-1 @4xl:row-start-auto @4xl:empty:block", buttons === OPENS ? "hidden @xl:block" : "col-span-full row-start-3 pt-1.5 @xl:pt-0")}>
-        {said === undefined && buttons}
+      <td role="cell" className={cn("flex-wrap items-center justify-end gap-1.5 p-0 @xl:col-span-2 @xl:row-start-2 @xl:flex @xl:max-w-64 @xl:justify-self-end @4xl:col-span-1 @4xl:row-start-auto @4xl:max-w-none", said === undefined && quick ? "col-span-full row-start-3 pt-1.5 @xl:pt-0" : "hidden")}>
+        {said === undefined && quick}{OPENS}
       </td>
     </tr>
   );
@@ -228,27 +229,42 @@ function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting
     return <OfTask item={item} project={project} decides={decides} plainly={plainly} draw={draw} />;
   }
   if (waits) return <OfList message={waits.message} projectId={waits.projectId} project={project} decides={decides} plainly={plainly} draw={draw} />;
-  return draw(plainly, OPENS);
+  return draw(plainly);
 }
 
-/** The row draws what it says and offers. `plainly` is what it says while its decision is not short enough to be made there. */
-interface Draws { decides: Decides; plainly: ReactNode; draw: (about: ReactNode, buttons: ReactNode) => ReactNode }
+/** The row draws what it says and its own buttons, if it has any. "Open" stands beside them in any case. `plainly` is what it says while its decision is not short enough to be made there. */
+interface Draws { decides: Decides; plainly: ReactNode; draw: (about: ReactNode, quick?: ReactNode) => ReactNode }
 
-/** A question or a result. Until all that it rests on is here, or if it needs more words, the row only opens it. */
+/** A question or a result. Until all that it rests on is here, or if the answer needs more words, the row only opens it. */
 function OfTask({ item, project, decides, plainly, draw }: Draws & { item: InboxItem; project: Project | undefined }) {
   const task = useRead(paths.read.task(item.taskId)).value;
   const phase = task?.phaseDetails.find(({ id }) => id === item.phaseId);
   const request = task?.requests.find(({ id }) => id === item.requestId);
-  const result = phase?.result;
   const asks = task && phase && request && inRow(request, task) ? request : undefined;
-  const ready = task && phase && result && plainResult(phase, task, project) ? result : undefined;
+  const ready = task && phase && project && acceptable(phase, task);
   const answer = useAnswerInRow(asks && phase && task && { request: asks, phase, task }, project, decides);
   const accept = useChange();
-  const checks = phase?.checks.map(({ name, state, attempt }) => ({ name, state, attempt })) ?? [];
+  const checks = ready && phase ? checksFor(ready.commit, phase) : [];
+  const speaks = ready && task ? against(ready, checks, task, project) : [];
   const decision = useShown(ready && task && {
-    result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary }, design: approved(task), checks,
+    result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word },
+    design: approved(task), checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
+    steered: ready.steered, offer: ready.offer, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {
     result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
+    steered: steeredChanged, offer: "why you have this, and not the Lead", newest: "the newest revision of the design", older: "the checks of the project",
+  });
+  const asking = `${decides.focus}-asks`;
+  const yes = useAccept({
+    id: asking, shown: decision, checks, label: "Accept",
+    else: speaks.length > 0 && speaks.map(({ title, all }, i) => all.map((one, n) => <p key={`${i} ${n}`}>{title !== undefined && n === 0 && <b className="font-semibold">{title}: </b>}<Inert text={one} /></p>)),
+    accept: (was, more) => {
+      if (!task || !phase) return;
+      decides.hold();
+      void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, decision: "accept", ...more }, {
+        say: "Accepted", shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says("Accepted"),
+      }).then(decides.over);
+    },
   });
   if (asks && answer.offered) {
     const [best, why] = [suggested(asks), reasoned(asks)];
@@ -266,19 +282,24 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
       <Above><Act size="sm" about={decides.focus} change={answer.change} shown={answer.shown} {...first!} also={others}>{first!.name}</Act></Above>,
     );
   }
-  if (ready && task && phase) {
+  if (ready) {
+    const few = [checksInShort(checks), ...speaks.flatMap(({ few }) => few ?? [])];
+    const fine = speaks.length === 0 && checks.every(({ state }) => state === "pass");
     return draw(
-      <><p><Inert text={ready.summary} /></p><p className="font-semibold text-done">{phase.checks.length === 1 ? "The check passed" : `All ${phase.checks.length} checks passed`}</p></>,
-      <Above><Act size="sm" about={decides.focus} change={accept} shown={decision} title={`Commit ${short(ready.commit)}`} onAct={(was) => {
-        decides.hold();
-        void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, decision: "accept" }, {
-          say: "Accepted", shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says("Accepted"),
-        }).then(decides.over);
-      }}>Accept</Act></Above>,
+      <>
+        <p className={ready.summary.length > WORDS ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>
+        {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : "text-foreground")}><Inert text={few.join(" · ")} /></p>}
+      </>,
+      <Above>
+        <div className="flex max-w-full flex-wrap items-end gap-1.5 @xl:justify-end">
+          {yes.asked && <Button variant="outline" size="sm" onClick={(tap) => { if (tap.detail < 2) { yes.leave(); focusOn(decides.focus); } }}>Go back</Button>}
+          <Act {...yes.act} size="sm" about={decides.focus} change={accept} shown={decision} title={`Commit ${short(ready.commit)}`} />
+        </div>
+      </Above>,
     );
   }
   // What was refused may have changed so much that it is only opened now. The reason stays in the row.
-  return draw(<>{plainly}<Place id={answer.change.place} /><Place id={accept.place} /></>, OPENS);
+  return draw(<>{plainly}<Place id={answer.change.place} /><Place id={accept.place} /></>);
 }
 
 function OfList({ projectId, project, message, decides, plainly, draw }: Draws & { projectId: string; project: Project | undefined; message: number | undefined }) {
@@ -288,7 +309,7 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
   const shown = useShown(found && project && { list: { number: found.number, tasks: found.tasks }, from: { base: found.base, startsFrom: project.startsFrom }, flags: found.flags }, {
     list: "the list", from: BRANCHES_CHANGED, flags: "the flag of a task that this list waits for",
   });
-  if (!found) return draw(plainly, OPENS);
+  if (!found) return draw(plainly);
   const { tasks } = found;
   const drawn = tasks.length > TITLES ? tasks.slice(0, TITLES - 1) : tasks;
   const titles = (
@@ -300,7 +321,7 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
       {drawn.length < tasks.length && <li>and {tasks.length - drawn.length} more</li>}
     </ul>
   );
-  if (!project || !plainList(found)) return draw(<>{titles}<Place id={change.place} /></>, OPENS);
+  if (!project || !plainList(found)) return draw(<>{titles}<Place id={change.place} /></>);
   const many = tasks.length;
   return draw(
     titles,

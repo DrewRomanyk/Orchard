@@ -6,7 +6,7 @@ import { list } from "../ui/words.ts";
 // Facts that several decisions rest on, and how to say that they changed.
 
 /** The checks of a task that keeps older ones than its project has now. */
-export const olderOf = (task: Task, project: Project | undefined): OlderChecks | undefined => project?.olderChecks?.find((o) => o.taskId === task.id);
+export const olderOf = (task: Pick<Task, "id">, project: Project | undefined): OlderChecks | undefined => project?.olderChecks?.find((o) => o.taskId === task.id);
 
 export interface Approved {
   number: number;
