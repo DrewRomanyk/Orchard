@@ -901,6 +901,13 @@
       "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "whose": "others_copy"
     },
+    "saidNo": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "w0",
+      "rule": 1,
+      "says": "Orchard opens a pull request by itself."
+    },
     "stage": "open",
     "startsBefore": {
       "holds": true,
@@ -934,6 +941,15 @@
         "until": "merged"
       }
     ],
+    "wish": {
+      "allowed": true,
+      "at": "2026-12-21T22:20:00Z",
+      "by": "lead",
+      "id": "w1",
+      "problem": "No check ran on it.",
+      "state": "asks",
+      "why": "The team reads it there."
+    },
     "workflow": "Build a change"
   }
 ]

@@ -330,8 +330,8 @@ export class Artifacts {
     return all.filter(({ action, shown }, at) => all.findIndex((each) => each.action === action && each.shown === shown) === at);
   }
 
-  #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept): T.ActsThen[] {
-    const { rules } = this.rules(this.#projectOf(taskId));
+  #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept, project = this.#projectOf(taskId)): T.ActsThen[] {
+    const { rules } = this.rules(project);
     const acts = all.flatMap(({ actions, who }) => actions.filter(({ name }) => {
       const rule = counting(rules, { action: name, kindId, artifactId: there?.id ?? "", taskId })?.rule ?? who.get(name);
       return rule?.who === "by_itself";
@@ -372,12 +372,12 @@ export class Artifacts {
   }
 
   /** The kind of a pull request that Orchard opens, if it may run. */
-  becomes(upstream: T.Upstream, taskId: string): T.Becomes | undefined {
+  becomes(upstream: T.Upstream, taskId: string, project?: string): T.Becomes | undefined {
     const one = this.kinds.find(({ id, agreedAt }) => id === PULL && agreedAt !== undefined);
     if (!one) return undefined;
     const here = differentAt(one, one.override?.text, `${upstream.host}/${upstream.repository}`);
     const how = this.opening(upstream);
-    return { kindId: one.id, title: one.title, opens: how !== undefined, ...(how && { shown: how.shown }), byItself: this.#then(taskId, one, [here]) };
+    return { kindId: one.id, title: one.title, opens: how !== undefined, ...(how && { shown: how.shown }), byItself: this.#then(taskId, one, [here], undefined, project) };
   }
 
   /** What Orchard opened stands at its task, and is confirmed only if the owner's tap named its kind. */

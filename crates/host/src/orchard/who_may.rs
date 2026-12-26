@@ -11,6 +11,7 @@ use orchard_core::{
     effective::{Again as OfCoreAgain, Place, Where},
     request::in_the_way,
 };
+use orchard_packs::CREATE;
 use orchard_store::{
     self as store, Allowed, ArtifactView, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
     ToLook,
@@ -57,6 +58,15 @@ pub(super) fn read_all(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> Reply<()
     }
 }
 
+pub(super) fn of_core(who: WhoMay) -> Who {
+    match who {
+        WhoMay::Owner => Who::Owner,
+        WhoMay::Lead => Who::Lead,
+        WhoMay::Worker => Who::Worker,
+        WhoMay::ByItself => Who::ByItself,
+    }
+}
+
 impl Orchard {
     pub(super) async fn show_rules(&self, project: &str) -> Reply<Rules> {
         let all = self.all_kinds().await?;
@@ -89,14 +99,25 @@ impl Orchard {
             (None, Some(artifact)) => RulePlace::Artifact(artifact),
             _ => return refuse("An exception is for a task or for an artifact.".into()),
         };
+        let all = self.all_kinds().await?;
+        // To keep or take back a right always works, also if the kind is broken or gone.
+        let loosens = new.who.is_some_and(|who| who != WhoMay::Owner);
+        let creates = all
+            .named(&new.kind_id)
+            .is_some_and(|known| known.kind.creates.is_some());
+        // Another kind can have an action of its own with this name.
+        if loosens && creates && new.action == CREATE {
+            return refuse(
+                "Who may open something new has its own setting, because that names the place and the \
+                 author."
+                    .into(),
+            );
+        }
         let reach = match place {
             RulePlace::Project => Reach::Project,
             RulePlace::Task(_) => Reach::Task,
             RulePlace::Artifact(_) => Reach::Artifact,
         };
-        let all = self.all_kinds().await?;
-        // To keep or take back a right always works, also if the kind is broken or gone.
-        let loosens = new.who.is_some_and(|who| who != WhoMay::Owner);
         let known = match loosens && !self.store.was_made(tap).await? {
             true => Some(all.usable(&new.kind_id)?),
             false => all.named(&new.kind_id),
@@ -126,12 +147,7 @@ impl Orchard {
         let choice = match new.who {
             None => None,
             Some(who) => Some(Choice {
-                who: match who {
-                    WhoMay::Owner => Who::Owner,
-                    WhoMay::Lead => Who::Lead,
-                    WhoMay::Worker => Who::Worker,
-                    WhoMay::ByItself => Who::ByItself,
-                },
+                who: of_core(who),
                 conditions: match loosens {
                     true => new.conditions.iter().map(condition).collect::<Reply<_>>()?,
                     false => vec![],
@@ -276,13 +292,13 @@ impl Orchard {
         Ok(all)
     }
 
-    /// What the owner's rules let happen by itself for this task at one of these places. It only reads
+    /// What the owner's rules let happen by itself for this project or task at one of these places. It only reads
     /// what the owner chose, so nobody has to look at the artifact for it.
     pub(super) async fn acts_then(
         &self,
         known: &Known,
         places: Vec<Place<'_>>,
-        at: (&str, Option<&str>),
+        at: store::RulesFor<'_>,
     ) -> Reply<Vec<ActsThen>> {
         let mut all = Vec::new();
         for place in places {
@@ -316,7 +332,7 @@ impl Orchard {
             before: None,
         };
         let id = there.as_ref().map(|one| &*one.id);
-        let then = self.acts_then(known, known.places(&of), (task, id)).await?;
+        let then = self.acts_then(known, known.places(&of), store::RulesFor::Task(task, id)).await?;
         Ok((then, of.place))
     }
 
@@ -330,7 +346,7 @@ impl Orchard {
     ) -> Reply<Vec<ActsThen>> {
         let mut all = Vec::new();
         for link in there.links.iter().filter(|link| link.confirmed) {
-            let at = (&*link.task, Some(&*there.id));
+            let at = store::RulesFor::Task(&link.task, Some(&there.id));
             all.extend(self.acts_then(known, vec![Place::At(place)], at).await?);
         }
         Ok(in_order(all))

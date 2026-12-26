@@ -400,6 +400,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         stays: None,
         create: None,
         draft: None,
+        wish: None,
         ..pull_request()
     };
     add(
@@ -529,6 +530,11 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         rests: None,
         ..action_rule()
     };
+    let nobody_yet = MayCreate {
+        now: None,
+        why: None,
+        ..may_create()
+    };
     vec![
         ("Kinds", vec![json(&kinds())]),
         ("Kind", vec![json(&updated), json(&new_kind)]),
@@ -552,6 +558,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("PhaseWait", vec![json(&phase_wait()), json(&wait)]),
         ("ArtifactAction", [actions, vec![json(&action)]].concat()),
         ("Rules", vec![json(&rules())]),
+        ("MayCreate", vec![json(&may_create()), json(&nobody_yet)]),
         ("ActionRule", vec![json(&action_rule()), json(&rule)]),
     ]
 }
@@ -618,6 +625,7 @@ const PARTS: &[&str] = &[
     "ChosenPerson",
     "Condition",
     "ConditionHere",
+    "CreateChoice",
     "FixedInput",
     "InputLimit",
     "InputValue",
@@ -634,6 +642,7 @@ const PARTS: &[&str] = &[
     "KindPlace",
     "KindSetting",
     "KindUse",
+    "MayCreateNow",
     "NeededHere",
     "OverrideProblem",
     "PanelAt",
@@ -692,6 +701,9 @@ const PARTS: &[&str] = &[
     "UsageLimit",
     "WaitLine",
     "WarnedTask",
+    "Wish",
+    "SaidNo",
+    "WishToSend",
     "WithThread",
 ];
 
@@ -844,6 +856,10 @@ fn the_host_reads_what_the_client_sends() {
             "SeeNews" => reads::<SeeNews>(name, &body, required),
             "HandleNews" => reads::<HandleNews>(name, &body, required),
             "SetRule" => reads::<SetRule>(name, &body, required),
+            "SetMayCreate" => reads::<SetMayCreate>(name, &body, required),
+            "DeclineWish" => reads::<DeclineWish>(name, &body, required),
+            "PutWishAway" => reads::<PutWishAway>(name, &body, required),
+            "LetRuleCount" => reads::<LetRuleCount>(name, &body, required),
             "EndRules" => reads::<EndRules>(name, &body, required),
             other => panic!("{other} is not read"),
         }

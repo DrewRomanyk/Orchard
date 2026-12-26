@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     env,
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -18,6 +19,7 @@ use orchard_packs::{
     self as packs, Ask, Find, Follow, Kind as OfPacks, MOST_ASKED, MOST_FOLLOWED, Seen,
     Tone as ToneOfKind,
 };
+use orchard_runner::Held;
 use orchard_store::{
     self as store, About, ArtifactNewsView, ArtifactView, EntryView, Kept, LinkView, LinkedBy,
     NewLink, NewsWaitView, ToLook,
@@ -35,7 +37,7 @@ use super::{
     show::moment,
     who_may::read_all,
 };
-use crate::types::*;
+use crate::{by_use::Token, types::*};
 
 const LONGEST_ID: usize = 500;
 const LONGEST_NAME: usize = 1_000;
@@ -171,6 +173,24 @@ fn environment(path: &str, token: Option<&str>) -> Vec<(String, String)> {
     all
 }
 
+/// Whether a kind has its token from `gh`. Of another program nobody knows whose token it prints.
+pub(super) fn is_of_gh(command: &[String]) -> bool {
+    let program = command.first().map(Path::new);
+    program.and_then(Path::file_name) == Some("gh".as_ref())
+}
+
+/// Whether this command prints the token for this host. Its program takes it for that of the host that
+/// the command names, and would send it there.
+fn is_for(command: &[String], host: &str) -> bool {
+    let mut words = command.iter().map(|word| &**word);
+    let names = words.position(|word| word.starts_with("--hostname") || word == "-h");
+    let named = names.and_then(|at| match command[at].split_once('=') {
+        Some((_, host)) => Some(host),
+        None => command.get(at + 1).map(|host| &**host),
+    });
+    is_of_gh(command) && named.unwrap_or("github.com") == host
+}
+
 impl Orchard {
     /// Runs one question of a kind, with a token of its own if it wants one. Without a token it runs all
     /// the same, because the kind knows best what works without it, such as another server. Nothing of
@@ -180,13 +200,27 @@ impl Orchard {
         known: &Arc<Known>,
         ask: impl FnOnce(&OfPacks, Ask<'_>) -> T + Send + 'static,
     ) -> Result<T, String> {
+        self.ask_kind_with(known, None, ask).await
+    }
+
+    /// The same with the one token that Orchard holds for a place. Nothing else is asked for another one
+    /// then, and `gh` answers its program with this one too.
+    pub(super) async fn ask_kind_with<T: Send + 'static>(
+        &self,
+        known: &Arc<Known>,
+        held: Option<(&str, &Held)>,
+        ask: impl FnOnce(&OfPacks, Ask<'_>) -> T + Send + 'static,
+    ) -> Result<T, String> {
         fault::point("kind asked");
         let agreed = self.still_agreed(known).await;
         agreed.map_err(|why| format!("It could not start: {why}."))?;
         let kind = known.kind.clone();
-        let token = match &kind.token {
-            None => None,
-            Some(command) => match self.tokens.fresh(command).await {
+        let token = match (&kind.token, held) {
+            (None, _) => None,
+            (Some(command), Some((host, held))) => {
+                is_for(command, host).then(|| Token::new(&held.token))
+            }
+            (Some(command), None) => match self.tokens.fresh(command).await {
                 Ok(token) => Some(token),
                 Err(why) => {
                     eprintln!("The kind {} got no token. {why}", kind.name);
@@ -194,7 +228,8 @@ impl Orchard {
                 }
             },
         };
-        let env = environment(&self.options.path, token.as_ref().map(|one| one.text()));
+        let mut env = environment(&self.options.path, token.as_ref().map(|one| one.text()));
+        env.extend(held.map(|(_, held)| (held.name.to_owned(), held.token.clone())));
         let stop = self.artifacts.stop.clone();
         let (orchard, known, host) = (self.clone(), known.clone(), Handle::current());
         let asked = blocking(move || {
@@ -635,7 +670,7 @@ impl Orchard {
         if let Some(here) = here.filter(|one| !one.confirmed)
             && !self.store.was_made(tap).await?
         {
-            let at = (&*here.task, Some(&*there.id));
+            let at = store::RulesFor::Task(&here.task, Some(&there.id));
             let then = self.acts_then(known, known.places(&there.place), at);
             read_all(new.by_itself.as_deref(), &then.await?)?;
         }
@@ -692,7 +727,7 @@ impl Orchard {
         // The owner's yes to such a link is what lets their rules act.
         if let Some(known) = known {
             for link in summary.links.iter_mut().filter(|link| !link.confirmed) {
-                let at = (&*link.task_id, Some(&*there.id));
+                let at = store::RulesFor::Task(&link.task_id, Some(&there.id));
                 let then = self
                     .acts_then(known, known.places(&there.place), at)
                     .await?;
@@ -1057,6 +1092,21 @@ fn moment_of(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_token_goes_only_to_the_host_that_the_kind_names() {
+        let is = |command: &[&str], host| {
+            let command: Vec<_> = command.iter().map(|word| (*word).to_owned()).collect();
+            is_for(&command, host)
+        };
+        let named = ["gh", "auth", "token", "--hostname", "git.example.com"];
+        assert!(is(&named, "git.example.com") && !is(&named, "github.com"));
+        let named = ["/opt/gh", "auth", "token", "--hostname=git.example.com"];
+        assert!(is(&named, "git.example.com") && !is(&named, "github.com"));
+        let bare = ["gh", "auth", "token"];
+        assert!(is(&bare, "github.com") && !is(&bare, "git.example.com"));
+        assert!(!is(&["pass", "github.com"], "github.com") && !is(&[], "github.com"));
+    }
 
     #[test]
     fn a_time_of_a_source_is_the_moment_that_it_names() {
