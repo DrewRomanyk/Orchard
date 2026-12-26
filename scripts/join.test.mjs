@@ -141,6 +141,7 @@ beforeEach(() => {
   write(join(repo, "shared.txt"), "first\n");
   write(join(repo, "types.txt"), "types\n");
   mkdirSync(join(repo, "scripts"));
+  write(join(repo, "scripts/tidy.mjs"), 'console.log("tidy", ...process.argv.slice(2));');
   copyFileSync(fileURLToPath(new URL("join.mjs", import.meta.url)), join(repo, "scripts/join.mjs"));
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
@@ -321,7 +322,7 @@ test("merge needs a passed result of both computers", () => {
   refuses(/Linux did not pass/, "merge", "9");
   assert(!isMerged());
   passedOn("Linux", sha);
-  assert.match(works("merge", "9"), /#9 is merged/);
+  assert.match(works("merge", "9"), /#9 is merged.*\ntidy --all/);
   assert(isMerged());
 });
 

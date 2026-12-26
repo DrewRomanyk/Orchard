@@ -5,7 +5,7 @@
 //   --browser                                 also the browser tests that belong to it
 //   --verbose                                 also the output of what passed
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statfsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -22,6 +22,11 @@ if (positionals.length > (flags.changed ? 1 : 0)) {
   console.error("Usage: node scripts/check.mjs [--changed [base]] [--browser] [--verbose]");
   process.exit(2);
 }
+
+const { bavail, bsize } = statfsSync(cwd);
+const free = bavail * bsize / 2 ** 30;
+if (free < 25) console.error(`Only ${Math.floor(free)} GB free. ${free < 10 ? "Checks need at least 10 GB." : "Aim for 25 GB."} Run node scripts/tidy.mjs to see what can go.`);
+if (free < 10) process.exit(73);
 
 let compared;
 const { packages } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
@@ -104,6 +109,8 @@ if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engi
 else leftOut.push("Skill pack");
 if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/callers.test.mjs"]);
 else leftOut.push("The tests of scripts/callers.mjs");
+if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
+else leftOut.push("The tests of scripts/tidy.mjs");
 if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs"]);
 else leftOut.push("The tests of scripts/join.mjs");
 

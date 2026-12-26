@@ -53,6 +53,7 @@ const TABLE = [
   [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
+  [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
   [/^scripts\/join(\.test)?\.mjs$/, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
@@ -77,7 +78,7 @@ export const changedFiles = (folder, since) => [
 
 /** `uses` maps each crate to the crates of the workspace that it depends on. */
 export function whatToCheck(files, uses) {
-  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
+  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, join: false, tidy: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
   for (const file of files) {
     const [pattern, says] = TABLE.find(([pattern]) => pattern.test(file)) ?? [];
     if (!pattern) {
@@ -92,7 +93,7 @@ export function whatToCheck(files, uses) {
     browser.forEach(name => need.browser.add(name));
   }
   if (need.unknown.length > 0) {
-    need.contracts = need.runners = need.pack = need.callers = need.join = need.web = need.page = need.killed = true;
+    need.contracts = need.runners = need.pack = need.callers = need.join = need.tidy = need.web = need.page = need.killed = true;
     need.kinds = new Set(EVERY_KIND);
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
