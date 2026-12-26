@@ -4,7 +4,7 @@ import type * as T from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { seen } from "../src/text/inert.ts";
-import { isFinished, withoutOf } from "../src/ui/words.ts";
+import { actsMore, isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { onlyByTap, setAccepts } from "./accepts.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
@@ -821,7 +821,7 @@ export class Mock {
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies T.Changes;
     }
     if (kind === "kinds") return this.artifacts.allKinds();
-    if (kind === "artifacts") return !id ? this.artifacts.list() : id === "find" ? this.artifacts.find(query.get("text") ?? "") : this.artifacts.shown(id);
+    if (kind === "artifacts") return !id ? this.artifacts.list() : id === "find" ? this.artifacts.find(query.get("text") ?? "") : id === "would" ? this.artifacts.would(query.get("task") ?? "", query.get("kind") ?? "", query.get("theirs") ?? "", query.get("place") ?? undefined) : this.artifacts.shown(id);
     if (kind === "tasks") {
       if (!id) return this.#summaries(w.tasks);
       const task = this.task(id);
@@ -1158,7 +1158,9 @@ export class Mock {
     const now = this.#proposed(task);
     if (sends.onto && text) throw new Refused("invalid", "The text of a pull request that is open stays as it is. Change it at GitHub.");
     if (sends.onto && draft) throw new Refused("invalid", "Only a pull request that this opens can be a draft.");
-    if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
+    const { becomes, ...rest } = now.sends;
+    const same = JSON.stringify([rest, { ...becomes, byItself: [] }, now.instead]) === JSON.stringify([{ ...sends, becomes: undefined }, { ...sends.becomes, byItself: [] }, instead]);
+    if (!same || actsMore(sends.becomes?.byItself ?? [], becomes?.byItself ?? [])) throw outdated("What would be sent has changed.");
     const given: Record<string, unknown> = { title, text, draft };
     const other = now.create?.fixed.find(({ name, value }) => given[name] !== value);
     if (other) throw new Refused("invalid", `“${other.title}” is always “${other.value === true ? "yes" : other.value === false ? "no" : other.value}” there, as you chose it.`);
@@ -1174,9 +1176,10 @@ export class Mock {
     this.#later(3, () => this.sent(task));
   }
 
-  #finish(task: T.Task, { shown }: T.FinishPullRequest): void {
+  #finish(task: T.Task, { shown, byItself }: T.FinishPullRequest): void {
     const one = task.pullRequest;
     if (one?.state !== "half" || JSON.stringify(one.shown) !== JSON.stringify(shown)) throw outdated("This was replaced by another one.");
+    this.artifacts.read(byItself, one.becomes?.byItself ?? []);
     delete one.problem;
     delete one.becomes;
     Object.assign(one, { state: "sending", letBe: false, shown: { ...shown, tries: shown.tries + 1 } });
@@ -1194,7 +1197,7 @@ export class Mock {
   readonly #becomes = new Set<string>();
   /** Whose choices count for a pull request of this task. For one that is there, only if the owner's yes named that kind. */
   #counts(task: T.Task, upstream: T.Upstream, isThere: boolean): T.Becomes | undefined {
-    const becomes = this.artifacts.becomes(isThere ? { ...upstream, opens: "gh" } : upstream, task.projectId, task.id);
+    const becomes = this.artifacts.becomes(isThere ? { ...upstream, opens: "gh" } : upstream, task.id);
     if (!isThere || !becomes) return becomes;
     const { artifactId } = task.pullRequest ?? {};
     const counts = artifactId === undefined ? this.#becomes.has(task.id) : this.artifacts.get(artifactId).links.some((link) => link.taskId === task.id && link.confirmed);
@@ -1425,6 +1428,11 @@ export class Mock {
     const all = [...this.#planned].flatMap((id) => this.world.tasks.find((task) => task.id === id) ?? []);
     const read = (on: string, point: Waits["until"]) => reads(this.#known(on), point);
     const title = (id: string) => this.task(id).title;
+    const sent = ({ on, until }: Waits) => {
+      const { plan: { flag }, pullRequest: one } = this.task(on);
+      const known = one?.state === "opened" && !one.changed && one.resultId === this.#known(on).result && (until === "merged" || (until === "done" && flag === undefined));
+      return known && (one.stands === "open" || one.stands === "merged") ? one.stands : undefined;
+    };
     const steps = new Map(all.map((task) => {
       const { phaseDetails } = task;
       const accepted = phaseDetails.findIndex((p) => p.status !== "done");
@@ -1432,12 +1440,12 @@ export class Mock {
       const list = this.#listed(task);
       task.plan.waits = task.plan.waits.map(({ says: _, ...wait }, i) => {
         const now = read(wait.on, wait.until);
-        const says = at === undefined || now === "reached" ? undefined : sentence(nameOf(task, Math.max(at, list[i]!.step)), [[list[i]!, now]], title);
+        const says = at === undefined || now === "reached" ? undefined : sentence(nameOf(task, Math.max(at, list[i]!.step)), [[list[i]!, now]], title, sent);
         const seen = this.task(wait.on).plan.words.some((word) => word.by === "repository" && word.reached);
         return { ...wait, reads: now, notInBase: now === "reached" && !["design_approved", "accepted"].includes(wait.until) && !seen, ...(says !== undefined && { says }) };
       });
       task.waits = task.plan.waits.flatMap(({ on, until, says }) => (says === undefined ? [] : [{ on, until, says }]));
-      const says = at === undefined ? undefined : sentence(nameOf(task, at), holding(list, at, read), title);
+      const says = at === undefined ? undefined : sentence(nameOf(task, at), holding(list, at, read), title, sent);
       delete task.plan.says;
       if (says !== undefined) task.plan.says = says;
       const first = phaseDetails[0];

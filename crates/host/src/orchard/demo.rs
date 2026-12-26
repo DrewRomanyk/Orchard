@@ -455,10 +455,16 @@ impl Visitor {
                 let why = known.problems.join(" ");
                 return Err(Refusal::new(Problem::Failed, why));
             };
+            let task_id = &task.summary.id;
+            let place = one.place.as_deref().unwrap_or_default();
+            let then = desk.would_act(task_id, &one.kind_id, &one.theirs, place);
+            let then = then.await?;
             let link = LinkArtifact {
+                by_itself: Some(then.by_itself),
                 request_id: Self::tap(),
                 kind_id: one.kind_id,
                 theirs: one.theirs,
+                place: one.place,
                 task_id: task.summary.id.clone(),
                 role: (*role).into(),
                 wants: vec![],

@@ -233,6 +233,31 @@
       ],
       "minimum": -9007199254740991,
       "maximum": 9007199254740991
+    },
+    "actions": {
+      "description": "Not said by a panel: `actions` of the artifact that it hears",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "input"
+        ],
+        "properties": {
+          "input": {
+            "type": "object",
+            "propertyNames": {
+              "$ref": "#/$defs/name"
+            },
+            "additionalProperties": {
+              "$ref": "#/$defs/value"
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -74,6 +74,9 @@ desk! {
         artifacts() -> Vec<ArtifactSummary>;
         /// Asks the programs of the kinds that may know this text. It keeps nothing.
         find_artifact(text: &str) -> Found;
+        /// What the owner's rules let happen by itself at one that a kind found, once it is linked to
+        /// this task. `place` is where the kind said that it is, and empty if it did not.
+        would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct;
         artifact(artifact: &str) -> Artifact;
         /// Links it to a task and reads it for the first time.
         link_artifact(owner: &str, new: LinkArtifact) -> Artifact;

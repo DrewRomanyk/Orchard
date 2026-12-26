@@ -21,10 +21,10 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, ByRule, Choice, Completing, Dropping,
-    Ending, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved, NewSending,
-    NewsView, NotNow, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving,
-    Shown, Store, TakingUp, Tap, Tapped, ToActFor, Told, Undoes, Waiting, WaitsFor, Wanted,
-    WantedAction, WarningView, Worker,
+    Ending, FoundSending, InitiativeView, LeadShown, LeadStarted, Linked, LinkedSending, Moved,
+    NewSending, NewsView, NotNow, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
+    Rest, Saving, Shown, Store, TakingUp, Tap, Tapped, ToActFor, Told, Undoes, Waiting, WaitsFor,
+    Wanted, WantedAction, WarningView, Worker,
 };
 use sqlx::Result;
 
@@ -1311,7 +1311,13 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("link_artifact", said == Tapped::Refused(NO)).await?;
     let said = store.link_for_agent(&lead, new, 4).await?;
     check("link_for_agent", said == Linked::Refused(NO)).await?;
-    let found = ("letter", "seven", "Alarms", None);
+    let found = FoundSending {
+        kind: "letter",
+        theirs: "seven",
+        place: None,
+        title: "Alarms",
+        link: None,
+    };
     let said = store.link_sending("home", "of half", found, 4).await?;
     check("link_sending", said == LinkedSending::Over).await?;
     assert_eq!(store.unlinked_sendings("home").await?.len(), 0);

@@ -26,7 +26,9 @@ function act({ artifact, action, input, operation, settings }) {
 
 if (asked.question === "find") {
   const id = realpathSync(asked.text);
-  say({ found: { id, title: read(id).title, ...(read(id).board && { place: read(id).board }) } });
+  // `found` stands for a board that gets another name between this question and the first look.
+  const { title, board, found = board } = read(id);
+  say({ found: { id, title, ...(found && { place: found }) } });
 } else if (asked.question === "look") for (const one of asked.artifacts) say(look(one));
 else if (asked.question === "act") say(act(asked));
 else if (asked.question === "did_it") say({ did_not: "Nothing happened." });

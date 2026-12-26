@@ -159,6 +159,7 @@ pub fn request() -> String {
 
 pub fn letter<'a>(theirs: &'a str, task: &'a str) -> NewLink<'a> {
     NewLink {
+        place: None,
         kind: "letter",
         theirs,
         title: "A letter",

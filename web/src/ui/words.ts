@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
+import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -217,6 +217,17 @@ export const short = (commit: string) => plain(commit).slice(0, 7);
 export function list(items: string[]): string {
   return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
+
+/** What rules of the owner let happen without another tap, in one sentence. Two places can have the same title for it. */
+export function actsThen(all: ActsThen[]): string {
+  const titles = [...new Set(all.map(({ title }) => title))];
+  if (!titles.length) return "";
+  return `${list(titles)} can then happen by ${titles.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`;
+}
+
+/** Whether something can happen by itself that the owner did not read. One less is no news to whoever said yes to it. */
+export const actsMore = (read: ActsThen[], now: ActsThen[]): boolean =>
+  now.some(({ action, shown }) => !read.some((one) => one.action === action && one.shown === shown));
 
 /** Whether somebody else wrote to the agents of a result. No more than that: it says nothing about another session that changed the same files. */
 export function steeredSays({ word, products }: Steered): string {

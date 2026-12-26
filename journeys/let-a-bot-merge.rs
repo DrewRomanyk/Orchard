@@ -54,13 +54,24 @@ impl Acme {
         Self { host, task }
     }
 
+    /// What can happen by itself at what was found, as the page says it before the link.
+    fn would(&self, one: &Value) -> Value {
+        let (task, theirs) = (&self.task, text(&one["theirs"]));
+        let mut of = format!("task={task}&kind=orchard%2Fpull-request&theirs={theirs}");
+        if let Some(place) = one["place"].as_str() {
+            of += &format!("&place={place}");
+        }
+        self.host.get(&format!("/api/artifacts/would?{of}"))
+    }
+
     /// Pastes the link and adds what it is to the task, as on the page.
     fn add(&self, number: u32) -> String {
         let link = format!("https://github.com/acme/site/pull/{number}");
         let found = self.host.get(&format!("/api/artifacts/find?text={link}"));
         let one = &found["found"][0];
         let link = json!({"kindId": one["kindId"], "theirs": one["theirs"], "taskId": self.task,
-            "role": "For the site of Acme", "wants": []});
+            "role": "For the site of Acme", "wants": [],
+            "place": one["place"], "byItself": self.would(one)["byItself"]});
         let artifact = self.host.tap("/api/artifacts", &link);
         format!("/api/artifacts/{}", text(&artifact["id"]))
     }
@@ -116,6 +127,34 @@ impl Acme {
 #[test]
 fn the_bot_merges_after_a_fault_of_the_machines_and_the_task_hears_of_a_real_failure() {
     let acme = Acme::demo();
+    // The link says where it is, so the page names what the owner let happen there, and nothing of others.
+    let titles = |one: &Value| -> Vec<String> {
+        let all = acme.would(one)["byItself"].take();
+        let all = all.as_array().unwrap().iter();
+        all.map(|one| text(&one["title"]).to_owned()).collect()
+    };
+    let find = |link: &str| {
+        let of = format!("/api/artifacts/find?text=https://github.com/{link}");
+        acme.host.get(&of)["found"][0].clone()
+    };
+    let mut found = find("acme/site/pull/41");
+    let both = ["Merge with the bot", "Run CI"];
+    assert_eq!(found["place"], "github.com/acme/site");
+    assert_eq!(titles(&found), both);
+    let unread = json!({"kindId": found["kindId"], "theirs": found["theirs"], "taskId": acme.task,
+        "place": found["place"], "role": "For the site of Acme", "wants": []});
+    let (code, why) = acme.host.refused("/api/artifacts", &unread);
+    let no = "Your rules let something else happen by itself now. Look at it again.";
+    assert_eq!((code, &*why), (409, no));
+    // One of the demo itself, and a new one at the same place. Nothing of Acme can happen there.
+    let timer = find("tide/timer/pull/12");
+    assert!(timer["artifactId"].is_string(), "{timer}");
+    assert_eq!(titles(&timer), [""; 0]);
+    let new = json!({"theirs": "github.com/new", "place": timer["place"]});
+    assert_eq!(titles(&new), [""; 0]);
+    // Without a place it can be at any of them.
+    found.as_object_mut().unwrap().remove("place");
+    assert_eq!(titles(&found), both);
     let (flaky, real) = (acme.add(41), acme.add(42));
 
     // Only the machines failed. Nobody is asked, and Orchard says when it asks again.
@@ -187,7 +226,9 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
     // Orchard asks for the job at once, and for the merge only once the job passed.
     let now = until("a job that was asked for", || {
         let now = acme.host.get(&missing);
-        let asked = done(&now, "run_ci").len() == 1;
+        let all = done(&now, "run_ci");
+        // Orchard keeps it before the program writes the line.
+        let asked = all.iter().filter(|one| one["state"] != "running").count() == 1;
         if asked { Ok(now) } else { Err(now) }
     });
     assert_eq!(acme.orders(43), ["/ci run"]);

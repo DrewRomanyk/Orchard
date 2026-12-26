@@ -4,11 +4,11 @@
     {
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
       "ask": {"question": "find", "text": "{folder}/flags.json#menu"},
-      "answers": [{"found": {"id": "{folder}/flags.json#menu", "title": "menu"}}]
+      "answers": [{"found": {"id": "{folder}/flags.json#menu", "title": "menu", "place": "{folder}/flags.json"}}]
     },
     {
       "ask": {"question": "find", "text": "{folder}/flags.json#other"},
-      "answers": [{"found": {"id": "{folder}/flags.json#other", "title": "other"}}]
+      "answers": [{"found": {"id": "{folder}/flags.json#other", "title": "other", "place": "{folder}/flags.json"}}]
     },
     {
       "ask": {"question": "find", "text": "/file"},

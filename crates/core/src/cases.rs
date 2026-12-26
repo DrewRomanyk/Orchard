@@ -10,7 +10,7 @@ use crate::{
     phase::{self, Blocker, Outcome, Status, Worker, went_ahead},
     point::{News, Point, Reading, Source, Stage, Task, Word, number},
     wait::{
-        About, Affected, Flag, Listed, Other, Refused, Step, Wait, check, holding, in_vain,
+        About, Affected, Flag, Listed, Other, Refused, Sent, Step, Wait, check, holding, in_vain,
         lead_may_set, news, sentence, turned,
     },
 };
@@ -214,7 +214,12 @@ fn a_waiting_step_says_what_it_waits_for() {
             let found = known.find(|(name, _)| point(name) == until);
             reading(found.unwrap().1.as_str().unwrap())
         });
-        let says = sentence(&name, &holding, |id| text(&all["titles"], id));
+        let sent = |wait: &Wait<String>| match case["sent"][&wait.on].as_str()? {
+            "open" => Some(Sent::Open),
+            "merged" => Some(Sent::Merged),
+            other => panic!("no such state: {other}"),
+        };
+        let says = sentence(&name, &holding, sent, |id| text(&all["titles"], id));
         assert_eq!(says.as_deref(), case["says"].as_str(), "{}", case["name"]);
         assert_eq!(holding.is_empty(), says.is_none(), "{}", case["name"]);
     }

@@ -57,10 +57,10 @@ export const holding = (waits: Waits[], step: Step, read: (on: string, point: Po
 const and = (all: string[]) => (all.length < 2 ? all.join("") : `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`);
 const REACHED: Record<Point, string> = { design_approved: "approved", accepted: "accepted", merged: "merged", flag_some: "on for some people", flag_everyone: "on for everyone", done: "done" };
 
-function clause(holds: Held[], title: (id: string) => string, which: (now: PointRead) => boolean): string {
-  const named = holds.filter(([w, now]) => which(now) && !holds.some(([other]) => other.on === w.on && at(other.until) > at(w.until)));
+function clause(holds: Held[], title: (id: string) => string, of: (now: PointRead, w: Waits) => Point | undefined): string {
+  const named = holds.filter(([w, now]) => of(now, w) && !holds.some(([other]) => other.on === w.on && at(other.until) > at(w.until)));
   return and(POINTS.flatMap((point) => {
-    const ids = [...new Set(named.filter(([w]) => w.until === point).map(([w]) => w.on))];
+    const ids = [...new Set(named.filter(([w, now]) => of(now, w) === point).map(([w]) => w.on))];
     if (!ids.length) return [];
     const [names, s] = [and(ids.map((id) => `“${title(id)}”`)), ids.length > 1 ? "s" : ""];
     const who = point === "design_approved" ? `the design${s} of ${names}` : ofFlag(point) ? `the flag${s} of ${names}` : names;
@@ -72,17 +72,21 @@ function clause(holds: Held[], title: (id: string) => string, which: (now: Point
 export const startsWithout = (phase: string, branch: string, unseen: string[]): string | undefined =>
   unseen.length ? `${phase} starts from ${branch}, and Orchard cannot see whether ${and(unseen.map((title) => `“${title}”`))} ${unseen.length > 1 ? "are" : "is"} in it.` : undefined;
 
-/** What a waiting step says, or nothing if nothing holds it. */
-export function sentence(step: string, holds: Held[], title: (id: string) => string): string | undefined {
+/** How the pull request that Orchard sent stood at the last look. */
+export type Sent = "open" | "merged";
+
+/** What a waiting step says, or nothing if nothing holds it. `sent` is what a wait for a merge can go by until the base branch has it. */
+export function sentence(step: string, holds: Held[], title: (id: string) => string, sent: (w: Waits) => Sent | undefined = () => undefined): string | undefined {
   if (!holds.length) return undefined;
-  const unseen = clause(holds, title, (now) => now === "unknown");
+  const unknown = (knows?: Sent) => clause(holds, title, (now, w) => (now === "unknown" && sent(w) === knows ? knows ? "merged" : w.until : undefined));
+  const [merged, asked, unseen] = [unknown("merged"), unknown("open"), unknown()];
   const never = [...new Set(holds.flatMap(([w, now]) => (now === "dropped" ? [` “${title(w.on)}” was dropped, so that will not happen.`] : now === "no_flag" ? [` “${title(w.on)}” has no flag, so that will not happen.`] : [])))];
-  return `${step} waits until ${clause(holds, title, () => true)}.${unseen && ` Orchard cannot see whether ${unseen}. Say so once it is true.`}${never.join("")}${never.length ? ` Choose what ${step} waits for instead.` : ""}`;
+  return `${step} waits until ${clause(holds, title, (_, w) => w.until)}.${merged && ` GitHub says that ${merged}. Orchard looks for that in the base branch once a minute.`}${asked && ` Orchard asks GitHub once a minute whether ${asked}.`}${unseen && ` Orchard cannot see whether ${unseen}. Say so once it is true.`}${never.join("")}${never.length ? ` Choose what ${step} waits for instead.` : ""}`;
 }
 
 /** When a step starts by itself. `after` is the phase before it, if that is not accepted yet. `later` are the ones after it that the owner approved too. */
 export function starts(step: string, account: string, after: string | undefined, holds: Held[], later: string[], title: (id: string) => string): string {
-  const once = and([after === undefined ? "" : `${after} is accepted`, clause(holds, title, () => true)].filter(Boolean));
+  const once = and([after === undefined ? "" : `${after} is accepted`, clause(holds, title, (_, w) => w.until)].filter(Boolean));
   const then = later.length ? ` Then ${and(later)} ${later.length === 1 ? "does too, as" : "do too, each as"} soon as it can.` : "";
   return `${step} starts by itself with ${account}${once && ` once ${once}`}.${then}`;
 }

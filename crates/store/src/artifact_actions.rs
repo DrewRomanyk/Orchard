@@ -731,6 +731,7 @@ async fn keep_made(
         let new = NewLink {
             kind: &kind,
             theirs: made.theirs,
+            place: None,
             title: made.title,
             link: made.link,
             task,

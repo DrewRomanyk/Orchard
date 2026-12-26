@@ -20,6 +20,13 @@
     "links": [
       {
         "by": "agent",
+        "byItself": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
         "confirmed": false,
         "id": "link-1",
         "number": 1,
@@ -64,6 +71,13 @@
     "links": [
       {
         "by": "agent",
+        "byItself": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
         "confirmed": false,
         "id": "link-1",
         "number": 1,
@@ -108,6 +122,13 @@
     "links": [
       {
         "by": "agent",
+        "byItself": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
         "confirmed": false,
         "id": "link-1",
         "number": 1,
@@ -152,6 +173,13 @@
     "links": [
       {
         "by": "agent",
+        "byItself": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
         "confirmed": false,
         "id": "link-1",
         "number": 1,
@@ -193,6 +221,13 @@
     "links": [
       {
         "by": "agent",
+        "byItself": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
         "confirmed": false,
         "id": "link-1",
         "number": 1,

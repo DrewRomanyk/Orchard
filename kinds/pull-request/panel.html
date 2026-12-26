@@ -147,17 +147,18 @@ function whatIsLeft({ checks, merge, approvals, changes_requested, open_conversa
   ].filter(Boolean);
 }
 
-function verdict({ fields, data }) {
-  const { state, merge, base, merge_methods = "", in_queue } = fields;
+function verdict({ fields, data, actions }) {
+  const { state, merge, base, in_queue } = fields;
   if (state !== "open") return h("section", { id: "top" }, h("p", { class: "verdict" }, state === "merged" ? `Merged into ${base}` : "Closed without a merge"));
   const left = whatIsLeft(fields, data);
   const may = merge === "ready" || merge === "ready_without_all_checks";
-  const [method = "squash"] = merge_methods.split(", ").filter(Boolean);
+  // How it is merged here only Orchard knows. An older one does not say it, and fills in what the panel leaves out.
+  const method = actions?.merge?.input.method;
   return h("section", { id: "top" },
     h("p", { class: "verdict" }, in_queue ? `In the merge queue${data.queue ? `, at place ${data.queue.position}` : ""}` : may && !left.length ? "Nothing is left. GitHub would merge it now." : left.length ? `${left.length === 1 ? "One thing is" : `${left.length} things are`} left before it can go into ${base}` : "GitHub does not let it merge yet"),
     left.length > 0 && h("ul", { class: "left" }, left.map((each) => h("li", {}, each))),
     h("div", { class: "row" },
-      may && !in_queue && button("merge", "Suggest to merge…", () => orchard.suggest("merge", { method, base, ...(fields.not_passed && { despite: fields.not_passed }) })),
+      may && !in_queue && button("merge", "Suggest to merge…", () => orchard.suggest("merge", { ...(method && { method }), base, ...(fields.not_passed && { despite: fields.not_passed }) })),
       fields.draft && button("ready", "Suggest to end the draft…", () => orchard.suggest("make_ready")),
       button("comment", "Write a comment…", () => orchard.suggest("comment")),
     ));

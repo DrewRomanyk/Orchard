@@ -1622,6 +1622,8 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         return vec![one];
     };
     match right {
+        // One more than there is holds nothing back.
+        Value::Array(_) if field == "byItself" => vec![json!([]), Value::Null],
         Value::Number(n) => vec![json!(n.as_i64().unwrap() + 1)],
         Value::Bool(yes) => vec![json!(!yes)],
         // Leaving it out says that the page showed none.
@@ -1899,7 +1901,13 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         &json!({"after": 1, "files": files}),
     );
     assert_eq!(all["attached"][0].get("override"), None);
-    let new = switch::to_link(&outside, "other", &task);
+    // It never acts here, because no test ran. What the page says of it is a part of the next taps.
+    let rule = json!({"kindId": "example/switch-file", "action": "set_percent", "who": "by_itself",
+        "conditions": [{"field": "test", "is": "passed"}], "input": [{"name": "percent", "is": 50}],
+        "shown": files, "number": 0, "taskId": task});
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    let mut new = switch::to_link(&outside, "other", &task);
+    new["byItself"] = switch::would_act(&orchard, &outside, "other", &task);
     let other = taps.tap("POST /api/artifacts", "/api/artifacts", &new);
     let path = switch::at(&other, "/look");
     taps.tap("POST /api/artifacts/:id/look", &path, &json!({}));
@@ -1907,7 +1915,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let moved = switch::look(&orchard, &other);
     assert_eq!(moved["placeBefore"], "cafe");
     let path = switch::at(&other, "/place");
-    let there = json!({"place": "bakery"});
+    let there = json!({"place": "bakery", "byItself": moved["byItself"]});
     taps.tap("POST /api/artifacts/:id/place", &path, &there);
     let path = switch::at(&other, "/seen");
     taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));
@@ -1944,10 +1952,12 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         (
             format!("/api/links/{}", text(&link["id"])),
             link["number"].clone(),
+            link["byItself"].clone(),
         )
     };
-    let (path, number) = link(&menu);
-    let seen = json!({"number": number, "role": "The switch of the menu", "wants": []});
+    let (path, number, by_itself) = link(&menu);
+    let seen = json!({"number": number, "role": "The switch of the menu", "wants": [],
+        "byItself": by_itself});
     taps.tap("POST /api/links/:id", &path, &seen);
     outside.change("new-menu", |switch| switch["on"] = false.into());
     switch::look(&orchard, &menu);
@@ -1960,7 +1970,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let news: Vec<_> = news.iter().map(|one| &one["id"]).collect();
     let news = json!({"news": news, "send": false});
     taps.tap("POST /api/links/:id/news", &format!("{path}/news"), &news);
-    let (path, number) = link(&menu);
+    let (path, number, _) = link(&menu);
     let path = format!("{path}/unlink");
     taps.tap(
         "POST /api/links/:id/unlink",

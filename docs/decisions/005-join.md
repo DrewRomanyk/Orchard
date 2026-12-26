@@ -86,14 +86,14 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/kinds/:kind/override` | `after` `files` | `text` |
 | `POST /api/kinds/:kind/override/remove` | `after` `files` | |
 | `POST /api/kinds/:kind/people` | | `person` `name` `choose` |
-| `POST /api/artifacts` | | `kindId` `theirs` `taskId` `role` `wants` `phaseId` |
+| `POST /api/artifacts` | `byItself` | `kindId` `theirs` `taskId` `role` `wants` `phaseId`, and `place`, which the first reading is compared with |
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
-| `POST /api/artifacts/:id/place` | `place` | |
+| `POST /api/artifacts/:id/place` | `place` `byItself` | |
 | `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` | `action` `input` |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |
-| `POST /api/links/:id` | `number` | `role` `wants` `phaseId` |
+| `POST /api/links/:id` | `number` `byItself` | `role` `wants` `phaseId` |
 | `POST /api/links/:id/unlink` | `number` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
@@ -119,7 +119,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/leave-out` | `rest` | |
 | `POST /api/tasks/:id/bring-back` | `leftOut` | |
 | `POST /api/tasks/:id/pull-request` | `sends` `instead` | `title` `text` `draft` |
-| `POST /api/tasks/:id/pull-request/finish` | `shown` | |
+| `POST /api/tasks/:id/pull-request/finish` | `shown` | `byItself`, which is compared only if rules of a kind count for it once it is there |
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 
 - **The Host compares what the store cannot see:** `signedIn`, `sends`, `problem`, `git`, `fingerprint`, `branch` and the first phase's `baseCommit`.

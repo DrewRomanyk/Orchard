@@ -68,6 +68,17 @@ pub struct InputValue {
     pub value: Scalar,
 }
 
+/// What a rule of the owner lets happen by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ActsThen {
+    pub action: Id,
+    pub title: String,
+    /// Stands for exactly what it does there, so a yes is one to that.
+    pub shown: String,
+}
+
 /// How a task wants one event. `event` is one of `Kind.events`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -397,6 +408,8 @@ sent! {
         title: String,
         ;
         link: String,
+        /// Where it is, if the kind knows that. As in `ArtifactSummary.place`.
+        place: String,
         /// If Orchard has it already.
         artifact_id: Id,
     }
@@ -460,6 +473,9 @@ sent! {
         /// It was here before. What is different for the owner at `place` lets nobody act until they
         /// confirm it with `ConfirmPlace`.
         place_before: String,
+        /// What the owner's rules let happen by itself once they confirm it, for every task that it
+        /// belongs to. Absent if that is nothing.
+        by_itself: Vec<ActsThen>,
     }
 
     /// Its value is absent if nobody knows it now.
@@ -555,7 +571,13 @@ sent! {
         ;
         /// The news goes only to this phase.
         phase_id: Id,
+        /// What can happen by itself once the owner confirms it. Only at one artifact, and only if there
+        /// is any. `ChangeLink` sends it back.
+        by_itself: Vec<ActsThen>,
     }
+
+    /// What rules of the owner let happen by itself at an artifact as soon as it is linked to a task.
+    struct WouldAct { by_itself: Vec<ActsThen>, }
 
     /// The same, for the page of the task.
     struct TaskArtifact {
@@ -794,6 +816,9 @@ received! {
         request_id: RequestId,
         /// `Artifact.place` on screen.
         place: String,
+        /// `Artifact.by_itself` as on screen. If something else can happen by itself now, the Host
+        /// refuses. Absent like an empty list.
+        by_itself: Option<Vec<ActsThen>>,
     }
 
     /// It also takes back the yes.
@@ -823,11 +848,16 @@ received! {
         request_id: RequestId,
         kind_id: Id,
         theirs: Id,
+        /// `FoundArtifact.place` as on screen. If the first reading says another one, what is different
+        /// there waits for the owner's `ConfirmPlace`.
+        place: Option<String>,
         task_id: Id,
         role: String,
         /// The events that are not here come as the kind suggests.
         wants: Vec<Wanted>,
         phase_id: Option<Id>,
+        /// `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now.
+        by_itself: Option<Vec<ActsThen>>,
     }
 
     /// Also confirms a link that an agent made.
@@ -837,6 +867,8 @@ received! {
         role: String,
         wants: Vec<Wanted>,
         phase_id: Option<Id>,
+        /// `ArtifactLink.byItself` as on screen, for one that is not confirmed yet.
+        by_itself: Option<Vec<ActsThen>>,
     }
 
     struct Unlink { request_id: RequestId, number: i64, }

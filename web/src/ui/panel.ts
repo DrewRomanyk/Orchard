@@ -1,4 +1,5 @@
 import type { Artifact, InputValue } from "../api/types.ts";
+import { possible, starts } from "./kinds.ts";
 
 // What the page and the panel of a kind say to each other: a small part of MCP Apps 2026-01-26, and two words of
 // Orchard's own. contracts/artifact has the list. Everything that a panel says is a stranger's, so nothing in here
@@ -99,8 +100,10 @@ export const looksNow = (look: Look, box: { width: number; height: number }) => 
 /** So much of what happened, the newest first. */
 const NEWS = 20;
 
-/** All that a panel gets to know: its own artifact. Nothing about the task, the owner's rules or any other artifact. */
-export function shown({ title, link, version, state, readAt, fields, entries, actions, news, data }: Artifact) {
+const byName = (input: InputValue[]) => Object.fromEntries(input.map(({ name, value }) => [name, value]));
+
+/** All that a panel gets to know: its own artifact, and what a question about it begins with here. Nothing about the task, the owner's rules or any other artifact. */
+export function shown({ title, link, version, state, readAt, fields, entries, actions, can, news, data }: Artifact) {
   let own: unknown;
   try { own = JSON.parse(data || "null"); } catch { own = null; }
   return {
@@ -109,7 +112,8 @@ export function shown({ title, link, version, state, readAt, fields, entries, ac
     entries: entries.map(({ id, sort, text, by, at, link, place, replyTo, edited, ours, olderVersion }) => ({ id, sort, text, by, at, link, place, replyTo, edited, ours, olderVersion })),
     // The entry itself stands above.
     news: news.slice(0, NEWS).map(({ event, says, at, version, was, is, entry }) => ({ event, says, at, version, was, is, entry: entry?.id })),
-    drafts: actions.filter((one) => one.state === "asks").map(({ id, action, input, why }) => ({ id, action, input: Object.fromEntries(input.map(({ name, value }) => [name, value])), why })),
+    drafts: actions.filter((one) => one.state === "asks").map(({ id, action, input, why }) => ({ id, action, input: byName(input), why })),
+    actions: Object.fromEntries(can.map((one) => [one.name, { input: byName(starts(possible(one, fields), fields)) }])),
     data: own,
   };
 }

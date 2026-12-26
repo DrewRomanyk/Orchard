@@ -8,11 +8,12 @@ use orchard_core::{
         Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, Of, Reach, Standing, Test,
         Value, Values, Who, condition_says, needs, says,
     },
-    effective::{Again as OfCoreAgain, Place},
+    effective::{Again as OfCoreAgain, Place, Where},
     request::in_the_way,
 };
 use orchard_store::{
-    self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor, ToLook,
+    self as store, Allowed, ArtifactView, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
+    ToLook,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -29,6 +30,32 @@ use super::{
     show::moment,
 };
 use crate::types::*;
+
+/// Whether the owner read everything that can happen by itself now. One that ended since is no reason to
+/// refuse, but another one is, and also the same one if it does something else now.
+pub(super) fn has_read(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> bool {
+    let shown = shown.unwrap_or_default();
+    (now.iter()).all(|now| {
+        let mut shown = shown.iter();
+        shown.any(|one| (&one.action, &one.shown) == (&now.action, &now.shown))
+    })
+}
+
+fn in_order(mut all: Vec<ActsThen>) -> Vec<ActsThen> {
+    all.sort_by(|a, b| (&a.title, &a.shown).cmp(&(&b.title, &b.shown)));
+    all.dedup();
+    all
+}
+
+/// For a tap that lets rules act. Whoever asks holds [`Orchard::owner_turn`] until the tap is saved.
+pub(super) fn read_all(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> Reply<()> {
+    match has_read(shown, now) {
+        true => Ok(()),
+        false => Err(outdated(
+            "Your rules let something else happen by itself now.",
+        )),
+    }
+}
 
 impl Orchard {
     pub(super) async fn show_rules(&self, project: &str) -> Reply<Rules> {
@@ -53,6 +80,8 @@ impl Orchard {
 
     pub(super) async fn keep_rule(&self, owner: &str, project: &str, new: SetRule) -> Reply<Rules> {
         let tap = tap(owner, &new.request_id);
+        // A tap that links something is a yes to the rules that its page named.
+        let _turn = self.owner_turn.lock().await;
         let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
         let place = match (&new.task_id, &new.artifact_id) {
             (None, None) => RulePlace::Project,
@@ -245,6 +274,66 @@ impl Orchard {
             });
         }
         Ok(all)
+    }
+
+    /// What the owner's rules let happen by itself for this task at one of these places. It only reads
+    /// what the owner chose, so nobody has to look at the artifact for it.
+    pub(super) async fn acts_then(
+        &self,
+        known: &Known,
+        places: Vec<Place<'_>>,
+        at: (&str, Option<&str>),
+    ) -> Reply<Vec<ActsThen>> {
+        let mut all = Vec::new();
+        for place in places {
+            let of_kind = known.of_kind_in(place);
+            let here = (self.store).by_itself_at(SPACE, at, (&known.kind.name, &of_kind));
+            for rule in here.await? {
+                let title = known.action_in(place, &rule.action).map(|one| one.title);
+                all.push(ActsThen {
+                    title: title.unwrap_or_default(),
+                    action: rule.action,
+                    shown: rule.digest,
+                });
+            }
+        }
+        Ok(in_order(all))
+    }
+
+    /// The same for one that a kind found, whether Orchard has it already or not, and the place that this
+    /// is about. `place` is where the kind said that it is, and counts only if Orchard knows none.
+    pub(super) async fn acts_once_linked(
+        &self,
+        known: &Known,
+        (theirs, place): (&str, Option<&str>),
+        task: &str,
+    ) -> Reply<(Vec<ActsThen>, Option<String>)> {
+        let mut there = self.store.artifacts(SPACE).await?.into_iter();
+        let there = there.find(|one| one.kind == known.kind.name && one.theirs == theirs);
+        let counted = there.as_ref().and_then(|one| one.place.counted());
+        let of = Where {
+            place: counted.or(place).map(Into::into),
+            before: None,
+        };
+        let id = there.as_ref().map(|one| &*one.id);
+        let then = self.acts_then(known, known.places(&of), (task, id)).await?;
+        Ok((then, of.place))
+    }
+
+    /// The same at a place where the artifact is now, once the owner says that this is right. For every
+    /// task that it belongs to, because the yes is for all of them.
+    pub(super) async fn acts_once_there(
+        &self,
+        known: &Known,
+        there: &ArtifactView,
+        place: &str,
+    ) -> Reply<Vec<ActsThen>> {
+        let mut all = Vec::new();
+        for link in there.links.iter().filter(|link| link.confirmed) {
+            let at = (&*link.task, Some(&*there.id));
+            all.extend(self.acts_then(known, vec![Place::At(place)], at).await?);
+        }
+        Ok(in_order(all))
     }
 
     /// What a new rule waits for can be there already, and the last look may be from before.

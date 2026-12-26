@@ -610,6 +610,36 @@ impl Store {
         Ok(all)
     }
 
+    /// The rules that let something happen by itself for a task, at an artifact or where none is yet.
+    /// `kind` is as it is at that place. Whether anything holds them back now is another question.
+    pub async fn by_itself_at(
+        &self,
+        space: &str,
+        (task, artifact): (&str, Option<&str>),
+        kind: (&str, &OfKind),
+    ) -> Result<Vec<RuleView>> {
+        let (name, of_kind) = kind;
+        let mut tx = self.0.begin().await?;
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(vec![]);
+        };
+        let mut all = Vec::new();
+        for (action, act) in of_kind.acts.iter().filter(|(_, act)| !act.may_differ) {
+            let place = Place {
+                space,
+                project: &project,
+                task,
+                artifact: artifact.unwrap_or_default(),
+                action,
+            };
+            let rule = counts(&mut tx, place, name, of_kind).await?;
+            all.extend(
+                rule.filter(|rule| rule.choice.who == Who::ByItself && rule.digest == act.digest),
+            );
+        }
+        Ok(all)
+    }
+
     /// Save an action as running, if the owner's rule allows exactly this now. For a draft that is what
     /// the agent wrote, and otherwise the rule says the input.
     pub async fn begin_by_rule(
