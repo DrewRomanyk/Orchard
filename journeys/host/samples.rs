@@ -1704,6 +1704,10 @@ pub fn proposal(state: ProposalState) -> Proposal {
             task_id: s("t-2"),
             flag: Some(s("new-export")),
         }],
+        message: (!decided).then(|| ListFor {
+            n: 7,
+            text: s("I want to export a month."),
+        }),
         decision: decided.then(|| ProposalDecision {
             by: s("Drew"),
             role: s("owner"),

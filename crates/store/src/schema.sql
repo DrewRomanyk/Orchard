@@ -2183,9 +2183,11 @@ CREATE TRIGGER IF NOT EXISTS pause_words_insert AFTER INSERT ON pause_words BEGI
     INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
 END;
 
--- A list of new tasks that a Lead proposed, see `contracts/proposal`. Nothing changes it later. The
--- newest one of a project is open until the owner decides. `list` is what the Lead sent. `workflows`
--- has each workflow that it names, and `checks` the project's checks, both as they were then.
+-- A list of new tasks that a Lead proposed, see `contracts/proposal`. Nothing changes it later.
+-- `message` is the owner's message that it is for, so that two wishes have two lists. Of those for the
+-- same message the newest one is open until the owner decides, and so for those without a message.
+-- `list` is what the Lead sent. `workflows` has each workflow that it names, and `checks` the
+-- project's checks, both as they were then.
 CREATE TABLE IF NOT EXISTS proposals (
     number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -2198,6 +2200,7 @@ CREATE TABLE IF NOT EXISTS proposals (
     list TEXT NOT NULL CHECK (json_valid(list)),
     workflows TEXT NOT NULL CHECK (json_valid(workflows)),
     checks TEXT NOT NULL CHECK (json_valid(checks)),
+    message INTEGER REFERENCES lead_messages (seq),
     UNIQUE (space, number),
     UNIQUE (space, phase, generation, call),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),

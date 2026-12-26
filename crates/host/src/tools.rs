@@ -177,7 +177,8 @@ impl Tool {
                 roles: LEAD,
                 description: "Read what there is in your project: its open tasks with their phases, \
                     their flag and what they wait for, the newest finished ones, the initiatives that can \
-                    still get tasks, and the workflows and accounts that a new task could use. \
+                    still get tasks, the lists of new tasks that wait for the owner or that they \
+                    decided about last, and the workflows and accounts that a new task could use. \
                     Call it when the owner asks what is left or what comes next, or when a \
                     question depends on another task. It shows this moment, so read it again \
                     instead of keeping it in your notes. If `tasksLeftOut` or `finishedLeftOut` is \
@@ -191,9 +192,11 @@ impl Tool {
                 description: "Propose new tasks for your project as one list. Call it when the \
                     owner asked for work that has no task yet, and call read_plan first, because \
                     it has the IDs that you name here. This creates and starts nothing: the owner \
-                    accepts the whole list with one tap, or declines it. A project has one open \
-                    list, so a newer one replaces it, and you send the whole list again to change \
-                    it. Each wait has either `on`, the ID of a task that exists, or `onNew`, the \
+                    accepts the whole list with one tap, or declines it. `message` is the n of the \
+                    owner's message that the list is for. Each message has a list of its own, and \
+                    a newer list takes the place of the open one for the same message only. So to \
+                    change a list, send the whole of it again with the `message` that read_plan \
+                    shows at it, and give a new wish its own message. Each wait has either `on`, the ID of a task that exists, or `onNew`, the \
                     `key` of another task in this list. With only that and `why`, the first phase \
                     waits until the other task is merged. Give `phase` if and only if `step` is \
                     `phase`. Set `design.accept` to true only for a small task whose text the \

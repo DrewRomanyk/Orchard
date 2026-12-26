@@ -25,7 +25,7 @@ use crate::{
     desk::*,
     hash, own_name, secret,
     types::{
-        AllowReader, Inbox, InboxItem, InboxKind, Problem, Reader, Refusal, Section,
+        AllowReader, Inbox, InboxItem, InboxKind, ListWaits, Problem, Reader, Refusal, Section,
         TakeBackReader, TaskStage,
     },
 };
@@ -395,9 +395,13 @@ impl ReaderDesk for Orchard {
                 page: self.page(place),
             })
         };
-        for project in inbox.proposals {
+        for one in inbox.proposals {
             let what = "The Lead proposes a list of new tasks. Accept or decline it.";
-            let place = format!("projects/{project}/proposal");
+            let project = one.project_id;
+            let place = match one.message {
+                Some(message) => format!("projects/{project}/proposal?message={message}"),
+                None => format!("projects/{project}/proposal"),
+            };
             needs_you.extend(of_project(&mut standing, &project, what, None, &place));
         }
         for project in inbox.leads {
@@ -549,7 +553,12 @@ impl Orchard {
         let talks = self.store.threads(SPACE).await?;
         let more = show::More {
             leads: self.store.leads_to_start(SPACE).await?,
-            proposals: lists.map(|(project, _)| project).collect(),
+            proposals: lists
+                .map(|one| ListWaits {
+                    project_id: one.project,
+                    message: one.message,
+                })
+                .collect(),
             drafts: self.store.drafts(SPACE).await?,
             plugins: self.holding_plugins(),
             kinds: self.standing_kinds().await?,

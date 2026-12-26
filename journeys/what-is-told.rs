@@ -2844,7 +2844,8 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     assert_eq!(count("proposals"), ["2"]);
     assert_eq!(count("tasks"), ["2"], "only the owner's tap makes them");
 
-    assert_eq!(orchard.get("/api/inbox")["proposals"], json!([project]));
+    let waits = json!([{ "projectId": project }]);
+    assert_eq!(orchard.get("/api/inbox")["proposals"], waits);
     let path = format!("/api/projects/{project}/proposals");
     let shown = orchard.get(&path)[0].clone();
     assert_eq!(
@@ -2972,7 +2973,7 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
     assert_eq!(phase(&button, BUILD)["status"], "blocked");
     assert!(button["publication"].is_null(), "its design is a draft");
     let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
-    assert_eq!(plan["lastList"]["state"], "accepted");
+    assert_eq!(plan["lists"][0]["state"], "accepted");
     assert_eq!(plan["tasks"].as_array().unwrap().len(), 3);
 
     // Once it is decided, the read has what the owner chose and no longer what the Lead suggested.

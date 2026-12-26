@@ -201,6 +201,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         inbox_item(Section::NeedsYou, kind, true)
     }));
     add("InboxItem", items.iter().map(json).collect());
+    let lists: Vec<_> = [None, Some(7)]
+        .map(|message| ListWaits {
+            project_id: s("project-1"),
+            message,
+        })
+        .into();
+    add("ListWaits", lists.iter().map(json).collect());
     add(
         "Inbox",
         vec![json(&Inbox {
@@ -209,7 +216,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             plugins: 1,
             kinds: vec!["example/switch-file".into()],
             leads: vec!["project-1".into()],
-            proposals: vec!["project-1".into()],
+            proposals: lists.clone(),
             threads: vec!["h1".into()],
             drafts: vec![7],
             paused: vec![waits_there()],
@@ -225,6 +232,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add(
         "Proposal",
         all(ProposalState::ALL, |state| json(&proposal(state))),
+    );
+    add(
+        "ListFor",
+        vec![json(&proposal(ProposalState::Open).message)],
     );
     let lines = [proposal_line(false), proposal_line(true)];
     add("ProposalLine", lines.iter().map(json).collect());

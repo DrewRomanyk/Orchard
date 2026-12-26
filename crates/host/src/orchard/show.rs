@@ -1611,7 +1611,7 @@ fn may_ask(what: Asks, paused: &[String]) -> bool {
 /// What waits for the owner beside the tasks and initiatives.
 pub struct More {
     pub leads: Vec<Id>,
-    pub proposals: Vec<Id>,
+    pub proposals: Vec<ListWaits>,
     pub drafts: Vec<store::DraftView>,
     pub plugins: usize,
     pub threads: Vec<Id>,
@@ -1644,7 +1644,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
     let asking = known.asking.iter().filter(|(_, project)| may(project));
     let asks: Vec<_> = asking.map(|(id, _)| id.clone()).collect();
     more.leads.retain(|project| may(project));
-    more.proposals.retain(|project| may(project));
+    more.proposals.retain(|one| may(&one.project_id));
     more.drafts.retain(|draft| may(&draft.project));
     for item in &mut items {
         let task = known.tasks.iter().find(|task| task.id == item.task_id);

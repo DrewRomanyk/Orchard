@@ -605,7 +605,7 @@ impl WorkerDesk for Desk {
             finished_left_out: 0,
             initiatives: vec![],
             workflows: vec![],
-            last_list: None,
+            lists: vec![],
             accounts: vec![OfferedAccount {
                 id: "stand-in".into(),
                 name: "Stand-in".into(),

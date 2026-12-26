@@ -175,6 +175,7 @@ pub fn shown(view: ProposalView, tasks: &[TaskLine], packs: &[types::Pack]) -> P
         tasks,
         state: state(&view),
         project_id: view.project,
+        message: view.message.map(|(n, text)| types::ListFor { n, text }),
         account_id: view.account,
         at: view.at,
         why: view.list.why,

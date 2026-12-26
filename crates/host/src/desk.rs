@@ -847,9 +847,8 @@ told! {
         initiatives: Vec<PlannedInitiative>,
         workflows: Vec<OfferedWorkflow>,
         accounts: Vec<OfferedAccount>,
-        /// The newest list of new tasks that a Lead proposed.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        last_list: Option<SentList>,
+        /// The lists of new tasks that wait for the owner, and the last ones that they decided about.
+        lists: Vec<SentList>,
     }
 
     /// What needs the owner in every project, and how each one stands.
@@ -960,7 +959,15 @@ told! {
 
     struct InitiativeToRead { id: Id, name: Words, goal: Words, reached_when: Words, }
 
-    struct SentList { proposal: i64, state: ProposalState, why: String, titles: Vec<String>, }
+    struct SentList {
+        proposal: i64,
+        /// The message of the owner that it is for.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<i64>,
+        state: ProposalState,
+        why: String,
+        titles: Vec<String>,
+    }
 
     struct PlannedTask {
         id: Id,
@@ -1177,7 +1184,7 @@ taken! {
     struct ReplyToOwner { answers: i64, text: String, }
 
     /// See `contracts/proposal`.
-    struct ProposeTasks { why: String, tasks: Vec<ProposedTask>, }
+    struct ProposeTasks { message: Option<i64>, why: String, tasks: Vec<ProposedTask>, }
 
     struct ProposedTask {
         key: String,
