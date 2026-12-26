@@ -849,7 +849,7 @@ test("whoever comes from the sidebar finds what waits to be sent there, and the 
   await (await sidebar(page)).getByRole("link", { name: new RegExp(task.title) }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
   expect(page.url(), "the sidebar opens no artifact by itself").not.toContain("artifact=");
-  const waits = page.getByRole("main").getByRole("region", { name: draft.title });
+  const waits = page.getByRole("main").getByRole("region", { name: `${draft.title}: One index` });
   await expect(waits).toContainText("Something to send");
   await expect(waits).toContainText(draft.why!);
   const read = waits.getByRole("button", { name: "Read and decide" });

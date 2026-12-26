@@ -32,11 +32,11 @@ export function AsksThere({ task, free, artifacts: { chosen, open } }: { task: T
   return each.map((item, i) => {
     const more = there.filter(({ artifactId }) => artifactId === item.artifactId).length - 1;
     return (
-      <section key={item.artifactId} aria-labelledby={`asks-${item.artifactId}`} className={cn(cardVariants({ tone: "needs" }), "flex flex-wrap items-center justify-between")}>
+      <section key={item.artifactId} aria-labelledby={`asks-${i}`} className={cn(cardVariants({ tone: "needs" }), "flex flex-wrap items-center justify-between")}>
         <div className="grid min-w-0 flex-[1_1_16rem] gap-0.5">
           <div className="text-sm"><Sign state={item.kind as State}>{stateWord[item.kind]}</Sign></div>
-          <h2 id={`asks-${item.artifactId}`} className="font-semibold wrap-anywhere"><Inert text={updateWords(item.title)} />{more > 0 && <span className="font-normal text-muted-foreground"> and {more} more</span>}</h2>
-          <p className="line-clamp-2 text-sm wrap-anywhere text-muted-foreground">{item.why ? <Quote text={item.why} /> : <Inert text={updateWords(item.detail)} />}</p>
+          <h2 id={`asks-${i}`} className="font-semibold wrap-anywhere"><Inert text={updateWords(item.title)} />{more > 0 && <span className="font-normal text-muted-foreground"> and {more} more</span>}</h2>
+          <p className="line-clamp-2 text-sm wrap-anywhere text-muted-foreground">{item.detail !== item.why && <Inert text={updateWords(item.detail)} />} {item.why && <Quote text={item.why} />}</p>
         </div>
         <Button variant={i === 0 && free && alone && chosen === undefined ? "default" : "outline"} onClick={() => open(item.artifactId)}>Read and decide</Button>
       </section>
