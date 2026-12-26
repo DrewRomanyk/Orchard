@@ -45,16 +45,19 @@ test("the owner begins a thread, sees who pays, and reads the answer", async ({ 
   await rests(page);
 });
 
-test("an answer is bold until a page showed it, on every device", async ({ page, orchard }) => {
+test("an answer is bold and has a dot until a page showed it, on every device", async ({ page, orchard }) => {
   await orchard.open();
   await expect(await row(page, "h2")).toHaveAccessibleName(/^Why do people leave the first run\? ?, new answer$/);
   await expect((await row(page, "h2")).getByText("Why do people")).toHaveCSS("font-weight", "700");
+  await expect((await row(page, "h2")).locator("[data-unread]")).toBeVisible();
+  await expect((await row(page, "h1")).locator("[data-unread]")).toHaveCount(0);
   await expect(await row(page, "h1")).toHaveAccessibleName("Should a finished task still show its log?");
   // It is an answer and no question, so nothing needs the owner.
   await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
   await (await row(page, "h2")).click();
   await expect.poll(() => sentTo(orchard, "/h2/seen").map(({ newest }) => newest)).toEqual([4]);
   await expect(await row(page, "h2")).toHaveAccessibleName("Why do people leave the first run?");
+  await expect((await row(page, "h2")).locator("[data-unread]")).toHaveCount(0);
   await closeDrawer(page);
   // One that arrives on another page is new again. Another device then shows it.
   await page.goto(`${orchard.url}#/settings`);

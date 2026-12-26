@@ -20,11 +20,12 @@ test("the lines of one step make one, with all that they said of it", () => {
   const { all } = read([
     line(1, "ran", "npm test", { id: "a", state: "running", given: "{}", background: true }),
     line(1, "ran", "ls", { id: "b", state: "running" }),
-    line(3, "ran", "npm test", { id: "a", state: "failed", code: 1, got: "No", more: true }),
+    line(3, "ran", "npm test -- --all", { id: "a", state: "failed", code: 1, got: "No", more: true }),
   ]);
   assert.equal(all.length, 2);
   const [first] = all;
   assert.ok(first?.kind === "step");
+  assert.equal(first.text, "npm test -- --all");
   assert.deepEqual([first.step.state, first.step.given, first.step.got, first.step.code, first.step.background, first.until], ["failed", "{}", "No", 1, true, at(3)]);
   assert.equal(first.whole.length, 1);
   // Two runs can use the same name for a step.
@@ -112,6 +113,8 @@ test("an edit shows only the lines that are others", () => {
   assert.equal(patchOf("a", undefined), "-a");
   const many = Array.from({ length: 1500 }, (_, i) => `line ${i}`).join("\n");
   assert.equal(patchOf(many, many.replaceAll("line", "word")).split("\n").length, 3000);
+  // Too many to compare each with each: all that went, then all that came.
+  assert.equal(patchOf(many, many.replaceAll(/line (\d*[13579])$/gm, "word $1")).split("\n").filter((line) => line.startsWith(" ")).length, 1);
 });
 
 test("a chunk keeps its rows while the list grows at both ends", () => {
@@ -123,6 +126,7 @@ test("a chunk keeps its rows while the list grows at both ends", () => {
   chunks = chunked(chunks, keys(100, 260), 50);
   assert.deepEqual(chunks.slice(0, 2), before.slice(0, 2));
   assert.equal(chunks[2]!.id, before[2]!.id);
+  assert.deepEqual(chunks.map((chunk) => chunk.keys.length), [50, 50, 50, 10]);
   chunks = chunked(chunks, keys(30, 260), 50);
   assert.deepEqual(chunks.map(({ id }) => id), [...new Set(chunks.map(({ id }) => id))]);
   assert.deepEqual(chunks.find(({ id }) => id === before[0]!.id), before[0]);

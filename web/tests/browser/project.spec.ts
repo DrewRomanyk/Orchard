@@ -786,6 +786,20 @@ test("older messages with the Lead come in by themselves, in place, and a page t
   await expect(page.getByText(/older/)).toHaveCount(0);
 });
 
+test("a task of this project that the Lead names is a card below its words, and its words make no other link", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const elsewhere = mock.world.tasks.find((one) => one.projectId !== "prj-orchard" && one.projectId !== undefined)!;
+  mock.world.leadTalk.set("prj-orchard", [
+    { n: 1, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z", text: "How does t-late stand?", state: "answered" },
+    { n: 2, from: "lead", by: "acc-claude", at: "2026-01-01T00:01:00Z", text: `First ${mock.task("t-logs").title}, then t-index. Not t-names-build and not ${elsewhere.title}. [Here](https://evil.example)` },
+  ]);
+  mock.world.logs.delete("lead prj-orchard");
+  await orchard.open("projects/prj-orchard/lead");
+  const cards = page.getByRole("log").getByRole("link");
+  await expect(cards).toHaveCount(2);
+  for (const id of ["t-logs", "t-index"]) await expect(cards.filter({ hasText: mock.task(id).title })).toHaveAttribute("href", `#/tasks/${id}`);
+});
+
 test("an older message to the Lead never shows a state that may be over", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.world.leadTalk.set("prj-orchard", letters(1, 150, "waits"));
