@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, more, styled, test } from "./orchard.ts";
+import { audit, expect, more, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
@@ -333,7 +333,7 @@ test("the page stays where the owner answered, and the question that follows is 
   Object.assign(orchard.mock.artifacts.all.get("art-pull")!, { seen: 5, over: 5 });
   await orchard.open(PULL);
   // Long enough that the page does not end where the draft was. A page that gets too short has to move.
-  await styled(page, "#artifact { padding-bottom: 1500px; }");
+  await page.locator("#artifact").evaluate((all) => { all.style.paddingBottom = "1500px"; });
   const draft = page.getByRole("region", { name: "The worker drafted a reply" });
   // What came is also a line further up, so the page is held by what stands between the two.
   const top = async () => (await page.getByRole("region", { name: "Reviewers" }).boundingBox())!.y;
