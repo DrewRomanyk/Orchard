@@ -1,19 +1,19 @@
 import { type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
-import type { NewProject, Project, Repository, TaskSummary } from "../api/types.ts";
+import type { InboxItem, NewProject, Project, Repository, TaskSummary } from "../api/types.ts";
 import { Sign } from "../frame/Glyph.tsx";
-import { needing } from "../frame/state.ts";
+import { statesOf } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { type Change, useChange, useDemo, useDraft, useRead, useSettled, useUnsure } from "../ui/use.ts";
-import { count, initiativeWord, list, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
+import { count, initiativeWord, list, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
 import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
-import { PhaseUnseen } from "./OutOfSight.tsx";
+import { AtNow } from "./OutOfSight.tsx";
 import { PauseArea } from "./Pause.tsx";
 import { PriorityMenu } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
@@ -75,7 +75,7 @@ export function ProjectPage({ id }: { id: string }) {
               <h2 id="tasks">Tasks</h2>
               <Wait of={placed ? tasks : {}} what="tasks">
                 {(list) => list.length
-                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} needs={needing(inbox?.items.filter((item) => item.taskId === t.id) ?? [])} />)}</ul>
+                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} inbox={inbox?.items} />)}</ul>
                   : <p>No tasks yet. A task is one outcome with a design you approve.</p>}
               </Wait>
             </section>
@@ -147,17 +147,15 @@ function Initiatives({ project }: { project: string }) {
   );
 }
 
-function TaskRow({ task, needs }: { task: TaskSummary; needs: Set<string | undefined> }) {
+/** `inbox` is what it says about all tasks. Before it is here, nobody knows what the task is at. */
+function TaskRow({ task, inbox }: { task: TaskSummary; inbox: InboxItem[] | undefined }) {
+  const about = inbox?.filter((item) => item.taskId === task.id);
+  const state = about && statesOf([task], about).get(task.id);
   return (
     <li className="item">
       <a className="cover" href={href(["tasks", task.id])}><Inert text={task.title} /></a>
-      <ol className="trail">
-        {task.phases.map((p) => {
-          const words = <><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}<PhaseUnseen phase={p} /></>;
-          return needs.has(p.id) ? <li key={p.id} className="is-act"><Sign state="action">{words}</Sign></li> : <li key={p.id} className={`is-${phaseTone[p.status].replace("act", "wait")}`}><span>{words}</span></li>;
-        })}
-      </ol>
-      <p className="quiet">{task.stage === "dropped" && "Dropped. "}Changed <When at={task.updatedAt} /></p>
+      <p className="min-h-5">{state && <Sign state={state}><AtNow task={task} state={state} about={about} /></Sign>}</p>
+      <p className="quiet">Changed <When at={task.updatedAt} /></p>
     </li>
   );
 }
