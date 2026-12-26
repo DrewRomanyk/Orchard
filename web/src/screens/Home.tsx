@@ -68,7 +68,7 @@ const SORTED: Record<Sorted, string> = { blocking: "What blocks others first", p
 function Order({ sorted }: { sorted: Sorted }) {
   const change = useChange();
   return (
-    <div className="ml-auto grid justify-items-end">
+    <div className="ml-auto grid min-w-0 justify-items-end">
       <DropdownMenu>
         <DropdownMenuTrigger aria-label={`Order: ${SORTED[sorted]}`} render={<Button variant="ghost" size="sm" className="text-muted-foreground touch:min-h-touch" />}>{SORTED[sorted]}<ChevronDown /></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -122,7 +122,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
   });
   return (
     <section aria-labelledby="needs" className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      <div className="flex min-h-8 items-center gap-2">
+      <div className="flex min-h-8 flex-wrap items-center gap-2">
         <h2 id="needs" className={HEADING}>{none ? "Nothing needs you" : "Needs you"}</h2>
         {left.length + above > 0 && <span data-slot="many"><NeedsNumber n={left.length + above} /></span>}
         {inbox && order.length > 1 && <Order sorted={inbox.sorted} />}
