@@ -15,7 +15,7 @@ use std::{
 use cuts::cut_short;
 use desk::*;
 use orchard_core::{
-    AccountKind, Budget,
+    AccountKind, RoutePolicy,
     handoff::Blocked,
     phase::{Blocker, Status},
     point::Point,
@@ -120,6 +120,7 @@ struct Screen {
     starts: Starts,
     asks: BTreeMap<&'static str, Asks>,
     kind: AccountKind,
+    policy: RoutePolicy,
     base: String,
     flags: BTreeMap<String, Option<String>>,
 }
@@ -133,6 +134,7 @@ impl Screen {
             starts: starts(),
             asks: BTreeMap::new(),
             kind: AccountKind::Codex,
+            policy: order().policy,
             base,
             flags,
         })
@@ -141,7 +143,7 @@ impl Screen {
     async fn accept(&self, store: &Store, tap: Tap<'_>, number: i64) -> Result<Accepted> {
         let on = StartsOn {
             kind: self.kind,
-            policy: order().policy,
+            policy: self.policy,
             signed_in: Some("drew"),
         };
         let accounts = self.starts.values().map(|account| (*account, on));
@@ -296,19 +298,21 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     Ok(())
 }
 
-/// The case that fails in the contract: the budget is gone in another window.
+/// The case that fails in the contract: the account cannot be used any more.
 #[tokio::test]
 async fn one_line_that_cannot_start_creates_nothing_until_it_asks_first() -> Result<()> {
     let desk = Desk::open().await?;
     let number = desk.sends(&desk.lead().await?, "c1", &example()).await?;
-    let budget = async |now, was| -> Result<()> {
-        done((desk.store.set_budget(tap(), "codex", now, was)).await?);
-        Ok(())
+    let screen = Screen {
+        policy: RoutePolicy {
+            grant_active: false,
+            ..order().policy
+        },
+        ..Screen::of(&desk.store, number).await?
     };
-    budget(Budget::NotSet, Budget::NoLimit).await?;
-    let refused = desk.accepts(tap(), number).await?;
-    let ask = Refusal::Handoff(Blocked::AskOwner);
-    assert_eq!(refused, unfit("format", Unfit::Start(ask)));
+    let refused = screen.accept(&desk.store, tap(), number).await?;
+    let denied = Refusal::Handoff(Blocked::Denied);
+    assert_eq!(refused, unfit("format", Unfit::Start(denied)));
     assert_eq!(
         desk.count().await?,
         0,
@@ -324,7 +328,6 @@ async fn one_line_that_cannot_start_creates_nothing_until_it_asks_first() -> Res
     let none = BTreeMap::new();
     let accept = desk.accepts_with(tap(), number, &none);
     let tasks = done(accept.await?.unwrap());
-    budget(Budget::NoLimit, Budget::NotSet).await?;
     assert!(desk.store.to_start("home").await?.is_empty());
     assert_eq!(desk.phases(&tasks["format"]).await?[0].1, Status::Ready);
     Ok(())

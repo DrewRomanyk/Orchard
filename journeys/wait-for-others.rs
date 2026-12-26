@@ -369,8 +369,11 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
     done(store.revise(tap(), &design.0, "Another", 1).await?);
     done(desk.set(&waits.0, Some("flag"), &[]).await?.unwrap());
     let result = desk.phases(&reopened.0).await?.remove(0).3.unwrap();
+    let view = store.task("home", &reopened.0).await?.unwrap();
+    let save = view.phases[1].save.as_ref().unwrap().number;
     let undoes = Undoes {
         publication: 1,
+        saves: &[(reopened.2.clone(), save)],
         ..Undoes::default()
     };
     done(store.reopen(tap(), &result, undoes, "Again").await?);
@@ -971,8 +974,8 @@ async fn data_of_number_46_keeps_what_was_approved() -> Result<()> {
     desk.store.fence(&run).await?;
     desk.store.confirm_stopped(&run).await?;
     assert!(desk.store.to_start("home").await?.is_empty(), "it ran once");
-    done(desk.start(&task, 0).await?);
-    desk.accept(&task, 0).await?;
+    let handed = done(desk.start(&task, 0).await?);
+    desk.finish(&handed).await?;
     let next = desk.phases(&task).await?.remove(1).0;
     let left = desk.store.to_start("home").await?;
     assert_eq!(
@@ -2604,14 +2607,11 @@ async fn nothing_is_approved_beforehand_on_a_tool_that_should_name_somebody() ->
     Ok(())
 }
 
-/// Whatever the Host says about the account, the store knows that a plugin runs its agent.
+/// The owner's yes counts there as on any other account.
 #[tokio::test]
-async fn nothing_starts_by_itself_through_a_plugin() -> Result<()> {
+async fn what_the_owner_approved_starts_through_a_plugin() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
-    let task = desk.ready("Alarms").await?;
-    done(desk.by_itself(&task, &[0]).await?);
-    assert_eq!(store.to_start("home").await?.len(), 1);
     store.know_plugin("home", "t3-code", "/a").await?;
     sqlx::query(
         "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
@@ -2619,13 +2619,11 @@ async fn nothing_starts_by_itself_through_a_plugin() -> Result<()> {
     )
     .execute(&desk.raw)
     .await?;
-    let phase = desk.phases(&task).await?.remove(0).0;
-    let start = store.start_approved("home", &phase, "base", order(), Some("drew"));
-    let no = Refusal::Handoff(Blocked::Denied);
-    assert_eq!(start.await?.unwrap_err(), no);
-    let no = Refusal::Handoff(Blocked::AskOwner);
-    assert_eq!(desk.by_itself(&task, &[0]).await?, Tapped::Refused(no));
-    done(desk.start(&task, 0).await?);
+    let task = desk.ready("Alarms").await?;
+    assert!(store.to_start("home").await?.is_empty(), "nobody said so");
+    done(desk.by_itself(&task, &[0]).await?);
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    assert!(store.to_start("home").await?.is_empty(), "once");
     Ok(())
 }
 

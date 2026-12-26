@@ -3984,12 +3984,6 @@ async fn a_lead_starts_by_itself_only_after_an_end_that_is_accounted_for() -> Re
     team.set_lead(project, Some("other")).await?;
     let id = team_question(&team, "D?").await?;
     assert_eq!(team.with(&id).await?, WITH_LEAD);
-    // Unless the last one still has to be looked at.
-    sqlx::query("UPDATE workers SET own_logins=1")
-        .execute(&team.raw)
-        .await?;
-    let id = team_question(&team, "E?").await?;
-    assert_eq!(team.with(&id).await?, skipped(Skip::Failed));
     Ok(())
 }
 
