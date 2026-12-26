@@ -26,7 +26,7 @@ for (const which of ["first", "second"]) {
     await page.goto(`${orchard.url}#/needs-you`);
     await main.getByRole("link", { name: "Question:" }).click();
     await page.getByRole("link", { name: "Open task" }).click();
-    const card = page.getByRole("article", { name: "What does a member get who cancels less than two hours before?" });
+    const card = page.getByRole("article", { name: "What does a member get who cancels later?" });
     await card.getByRole("radio").first().check();
     await dock(page).getByRole("button", { name: "Answer and continue" }).click();
     // Nobody taps to continue. The same phase goes on with the same agent.
