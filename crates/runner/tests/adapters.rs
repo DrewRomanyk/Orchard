@@ -1497,7 +1497,10 @@ fn antigravity_output() {
     assert_eq!(failure(ending), Failure::PermissionDenied);
     assert_eq!(lines[0], (LineKind::Orchard, "orchard get_brief".into()));
     let denied = whole_step(&tool, "antigravity-denied.capture.jsonl", "7");
-    assert_eq!((&denied["does"], &denied["state"]), (&"read".into(), &"failed".into()));
+    assert_eq!(
+        (&denied["does"], &denied["state"]),
+        (&"read".into(), &"failed".into())
+    );
     let why = denied["got"].as_str().unwrap();
     assert!(why.contains("user denied permission"), "{why}");
 
