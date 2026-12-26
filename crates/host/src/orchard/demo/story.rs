@@ -745,11 +745,12 @@ impl Visitor {
                         account_id: account.into(),
                         signed_in: signed_in.clone(),
                         asks: None,
-                        generation: before.run.as_ref().map_or(0, |run| run.generation),
+                        generation: before.run.generation,
                         working: false,
                         newest: before.newest,
+                        reviewed: false,
                     };
-                    let id = &before.summary.id;
+                    let id = &before.id;
                     desk.write_in_thread(owner, id, write).await?
                 }
             };
@@ -760,11 +761,8 @@ impl Visitor {
 
     async fn until_answered(&self, thread: &Thread) -> Reply<Thread> {
         for _ in 0..TRIES {
-            let now = OwnerDesk::thread(&self.orchard, &thread.summary.id).await?;
-            let over = now
-                .run
-                .as_ref()
-                .is_some_and(|run| run.ended_at.is_some() && !run.closing);
+            let now = OwnerDesk::thread(&self.orchard, &thread.id).await?;
+            let over = now.status != LeadStatus::Working && !now.is_ending;
             if over && now.newest > thread.newest {
                 return Ok(now);
             }

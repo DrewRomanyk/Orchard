@@ -14,7 +14,7 @@ use std::{
 };
 
 use crate::{data, secret};
-use story::{Story, story};
+use story::story;
 
 /// Everything in `crates/host/demo`.
 mod files {
@@ -280,7 +280,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::*;
+    use super::{story::Story, *};
     use crate::orchard::show::slug;
 
     fn ask(folder: &Path, program: &[&str], question: &Value) -> Value {
@@ -329,6 +329,9 @@ mod tests {
                     "{name}"
                 );
             }
+            // Orchard refuses it otherwise, and the demo would never be ready.
+            let mut clear = text.lines().filter(|line| line.contains("\"review\": \"clear\""));
+            assert!(clear.all(|line| line.contains("\"gaps\": []")), "{name}");
             for patch in text.lines().filter_map(|line| line.strip_prefix("apply ")) {
                 for one in patch.split(' ') {
                     assert!(has(&format!("agents/{one}.patch")), "{name}: {one}");
@@ -497,7 +500,7 @@ mod tests {
             assert_eq!(before["actsAs"].as_str().map(|_| ()), Some(()), "{before}");
             let act = json!({
                 "question": "act", "action": action, "operation": "one", "input": input,
-                "artifact": { "id": id, "version": before["version"], "settings": { "blocked_by": "is blocked by" } },
+                "settings": { "blocked_by": "is blocked by" }, "artifact": { "id": id, "version": before["version"] },
             });
             let did = ask(folder, program, &act);
             assert!(did["did"].is_object(), "{did}");

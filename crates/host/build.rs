@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let dist = Path::new(&env::var("CARGO_MANIFEST_DIR")?).join("../../web/dist");
         println!("cargo:rerun-if-changed={}", dist.display());
         if dist.is_dir() {
-            add(&dist, "", &mut list)?;
+            add(&dist, "/", &mut list)?;
         } else {
             println!("cargo:warning=web/dist is missing, so this build has no web client");
         }
@@ -32,10 +32,10 @@ fn add(folder: &Path, prefix: &str, list: &mut String) -> Result<(), Box<dyn Err
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name().into_string().map_err(|_| "file name")?;
-        let name = format!("{prefix}/{name}");
+        let name = format!("{prefix}{name}");
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            add(&entry.path(), &name, list)?;
+            add(&entry.path(), &format!("{name}/"), list)?;
         } else if kind.is_file() {
             let path = entry.path().canonicalize()?;
             writeln!(list, "    ({name:?}, include_bytes!({path:?})),")?;
