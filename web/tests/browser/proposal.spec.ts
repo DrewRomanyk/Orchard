@@ -39,7 +39,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const [format, kept, button] = [line(page, "Write a month as CSV"), line(page, "Name the kept edits in the export"), line(page, "Export button")];
     await expect(format).toContainText("A month becomes one CSV file.");
     await expect(format).toContainText("Build and Review start by themselves with Codex, on your ChatGPT plan · Change");
-    await format.getByRole("button", { name: "Change" }).click();
+    await format.getByRole("button", { name: "Change the agent of “Write a month as CSV”", exact: true }).click();
     await expect(format.getByRole("radio", { name: /^Codex · The Lead suggests this/ })).toBeChecked();
     await expect(kept).toContainText("It asks you before each start.");
     await expect(kept.getByRole("link", { name: "Nothing is lost when a worker stops" })).toHaveAttribute("href", "#/initiatives/i-handoff");
@@ -61,6 +61,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(starts).toContainText("This starts 2 agents on Codex without another tap.");
     await expect(starts.getByRole("listitem")).toHaveText(["“Write a month as CSV”: Build starts right after your tap. Review starts once the phase before is accepted."]);
     await expect(starts).toContainText("Codex, on your ChatGPT plan · Change");
+    await expect(starts.getByRole("button", { name: "Change what Codex is asked for", exact: true })).toHaveAttribute("aria-expanded", "false");
     await expect(decide(page)).toContainText("For a task it all ends if its design, its flag, what it waits for or the account changes.");
     await expect(starts).toContainText("Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
     await expect(starts).toContainText("Changes files" + "Build of “Write a month as CSV”");

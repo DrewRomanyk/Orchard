@@ -15,7 +15,7 @@ import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { notNamed, sentAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
-import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
+import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 import { WaitList } from "./Waits.tsx";
@@ -173,7 +173,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     aside: "the edits that were set aside",
     kept: "the folder that was kept",
     earlier: earlierChanged,
-    agent: () => (!agent.picked ? "the agent that it starts with" : undefined),
+    agent: agentChanged(agent),
     waiting: "what the next worker is told",
     without: (_, now) => (now === undefined ? undefined : "which merged code it may not get"),
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
@@ -271,7 +271,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
         const start = { ...chosenAccount(on), ...sentAsks(asking), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...was.pause };
-        const then = { say: `${on.name} is working on ${phase.name}`, shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open() };
+        const then = { say: `${on.name} is working on ${phase.name}.${agent.receipt(on.name)}`, shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open() };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", { ...start, ...(agent.keeps && { keep: true }) }, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
           ...start, save: was.save?.number ?? 0, ...(was.aside ? { setAside: was.aside.ref } : {}),

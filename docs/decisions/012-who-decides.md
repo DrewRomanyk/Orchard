@@ -72,7 +72,7 @@ Also with `lead`:
 
 1. No setting is confirmed, or it was taken back.
 2. A named condition does not hold.
-3. A check failed, is missing or still runs. Accepting despite a check is the owner's alone.
+3. A check failed, is missing or still runs. Accepting despite a check is the owner's alone. After a failed one the filled button asks for changes, and accepting stands beside it (2026-12-26).
 4. The Lead wrote any part of it, or nobody can tell who did.
 5. Saying yes to a design would close an open question that only the owner can answer.
 6. A run that started by itself made it. So a phase has either a start by itself or a yes of the Lead.
