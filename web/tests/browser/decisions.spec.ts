@@ -814,7 +814,7 @@ test.describe("while the accounts load", () => {
   test.use({ serviceWorkers: "block" });
   /** The page is connected before it asks for them. Else it says first that Orchard does not answer. */
   const connected = async (page: Page, orchard: Orchard) => {
-    // This page asks for none.
+    // This page asks for none, but Home does, and that can stand there for a moment before. So hold them back first.
     await orchard.open("settings/appearance");
     await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
   };
@@ -822,10 +822,10 @@ test.describe("while the accounts load", () => {
   test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
     const [phase, task] = orchard.mock.phase("t-aside-build");
     phase.run!.signedIn = orchard.mock.world.accounts.find(({ id }) => id === phase.run!.accountId)!.signedIn = "somebody-7";
-    await connected(page, orchard);
     let free = () => undefined as void;
     const late = new Promise<void>((resolve) => { free = resolve; });
     await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
+    await connected(page, orchard);
     await page.goto(`${orchard.url}#/tasks/t-aside`);
     await page.getByRole("radio", { name: /For 30 days/ }).check();
     const goOn = page.getByRole("button", { name: "Answer and continue" });
@@ -845,8 +845,8 @@ test.describe("while the accounts load", () => {
   });
 
   test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
-    await connected(page, orchard);
     await page.route("**/api/accounts", () => undefined);
+    await connected(page, orchard);
     await page.goto(`${orchard.url}#/tasks/t-aside`);
     await page.getByRole("radio", { name: /For 30 days/ }).check();
     await page.getByRole("button", { name: "Answer", exact: true }).click();
