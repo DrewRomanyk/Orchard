@@ -55,6 +55,17 @@ export function useWritten(key: string): Written {
   return { key, text, set, told, tell };
 }
 
+/** What the owner wants of the Lead of whichever project they pick. `open` is the tap that nobody knows the end of, and to which project it went. */
+export function useWish(key: string) {
+  const [text = "", set] = useDraft<string>(key);
+  const [open, keep] = useDraft<{ project: string; told: Told }>(`${key} sent`);
+  const to = (project: string): Written => {
+    const told = open?.project === project ? open.told : undefined;
+    return { key, text: told?.text ?? text, set, told, tell: (told) => keep(told && { project, told }) };
+  };
+  return { text, set, open, to };
+}
+
 /** A thread that goes along with a message to the Lead, as far as the page shows it. `says` is the ID of what tells the owner so. */
 export interface HandedOver { id: string; newest: number; says: string }
 

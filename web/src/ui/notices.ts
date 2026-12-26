@@ -62,11 +62,11 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
       body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.title),
       to: placeOf(item),
     })),
-    ...proposals.map(({ projectId: id, message }) => ({
-      thing: JSON.stringify(["list", id, message]),
-      title: inProject("New tasks", id),
+    ...proposals.map(({ projectId, message }) => ({
+      thing: JSON.stringify(["list", projectId, message]),
+      title: inProject("New tasks", projectId),
       body: "The Lead proposes a list of new tasks",
-      to: href(["projects", id, "proposal"], { message }),
+      to: href(["projects", projectId, "proposal"], { message }),
     })),
     ...drafts.map((number) => ({
       thing: JSON.stringify(["draft", number]),

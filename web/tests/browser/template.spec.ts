@@ -6,7 +6,7 @@ import { audit, expect, test, type Orchard } from "./orchard.ts";
 const approve = (page: Page) => page.getByRole("button", { name: /^Approve r/ });
 /** Straight from the template, with nothing in it but the outcome. */
 const begin = async (page: Page, orchard: Orchard, outcome: string) => {
-  await orchard.open("projects/prj-orchard/new");
+  await orchard.open("projects/prj-orchard/write");
   await page.getByRole("textbox", { name: "Title" }).fill("Ring at noon");
   await page.getByRole("textbox", { name: "Outcome" }).fill(outcome);
   await page.getByRole("radio", { name: /^Build and review/ }).check();

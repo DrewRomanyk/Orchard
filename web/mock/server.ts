@@ -275,7 +275,7 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
-  /** The Lead sends a list of new tasks, which takes the place of the one before. */
+  /** The Lead sends a list of new tasks, which takes the place of the one before it for the same message. */
   proposes(more: Partial<T.Proposal> = {}): T.Proposal {
     const list = { ...newTasks(this.project("prj-orchard"), this.world.packs[0]!), ...more };
     list.tasks = list.tasks.map((line) => ({ ...line, ...untouchedOf(this.#template(({ id }) => id === line.workflow.id), line.design) }));
@@ -537,8 +537,8 @@ export class Mock {
     };
     const asks = this.#asking().filter((id) => may(this.initiative(id).projectId));
     const leads = this.#leadsToStart().filter(may);
-    const proposals = this.world.proposals.filter((list) => list.state === "open" && this.proposals(list.projectId).includes(list) && may(list.projectId))
-      .map(({ projectId, message }) => ({ projectId, ...(message && { message: message.n }) }));
+    const proposals = this.world.projects.flatMap(({ id }) => this.proposals(id).filter(({ state }) => state === "open"))
+      .map(({ projectId, message }): T.ListWaits => ({ projectId, ...(message && { message: message.n }) })).filter(({ projectId }) => may(projectId));
     const drafts = this.world.drafts.filter(({ projectId }) => !this.world.projects.some(({ id }) => id === projectId) || may(projectId)).map(({ number }) => number);
     for (const item of items) if (item.section === "paused") waits(this.task(item.taskId).projectId, item.kind === "question");
     const { attached, missing } = this.world.plugins;
@@ -1638,7 +1638,9 @@ export class Mock {
 
   proposals(projectId: string): T.Proposal[] {
     const { base } = this.project(projectId);
-    return this.world.proposals.filter((one, i, all) => one.projectId === projectId && all.findIndex((other) => other.projectId === projectId && other.message?.n === one.message?.n) === i).map((one) => Object.assign(one, { base }));
+    // The newest for each message: the open ones first, then the last three that the owner decided about.
+    const newest = this.world.proposals.filter((one, i, all) => one.projectId === projectId && all.findIndex((other) => other.projectId === projectId && other.message?.n === one.message?.n) === i);
+    return [...newest.filter(({ state }) => state === "open").reverse(), ...newest.filter(({ state }) => state !== "open").slice(0, 3)].map((one) => Object.assign(one, { base }));
   }
 
   #openList(projectId: string, number: number): T.Proposal {

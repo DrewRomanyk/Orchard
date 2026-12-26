@@ -38,7 +38,7 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   await expect(worker).toContainText("Working: Claude Code");
   await expect(worker).toContainText(/Not seen since \d/);
   await expect(worker).toContainText(ADVICE);
-  await expect(worker).toHaveClass(/border-needs-mark/);
+  await expect(worker).toHaveClass(/border-needs/);
   await expect(page.getByRole("main").locator("header")).toContainText(UNSEEN);
   await expect(worker.getByRole("button", { name: "Stop this worker" })).toBeEnabled();
   await audit(page);
@@ -49,7 +49,7 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   await worker.getByRole("button", { name: "Stop this worker" }).click();
   mock.losesSight(phase, undefined);
   await expect(worker).not.toContainText("Not seen");
-  await expect(worker).not.toHaveClass(/border-needs-mark/);
+  await expect(worker).not.toHaveClass(/border-needs/);
   await expect(page.getByRole("main").locator("header")).not.toContainText("cannot see");
   await expect(worker.getByRole("button", { name: "Stop now" })).toBeEnabled();
   await page.goto(`${orchard.url}#/needs-you`);

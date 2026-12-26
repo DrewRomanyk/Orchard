@@ -36,7 +36,7 @@ async function refuses(page: Page, message: string): Promise<() => void> {
 async function onItsWay(page: Page, orchard: Orchard): Promise<() => void> {
   const arrives = await hold(page, "**/api/tasks/t-late");
   await orchard.open("tasks/t-late");
-  await expect(page.getByRole("link", { name: "New task" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New", exact: true })).toBeVisible();
   await expect(page.getByText("Loading the task…")).toBeVisible();
   return arrives;
 }

@@ -4,7 +4,7 @@ import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, Lead, LeadMessage, Project, SetLead, Thread, ThreadMessage } from "../api/types.ts";
 import { Choice, Choices } from "../components/choice.tsx";
-import { Composer, type Told } from "../talk/Composer.tsx";
+import { Composer, useWish } from "../talk/Composer.tsx";
 import { atBeginning } from "../talk/history.ts";
 import { isWaiting } from "../talk/steps.ts";
 import { Words } from "../talk/Steps.tsx";
@@ -12,7 +12,7 @@ import { Inert, Said } from "../text/Text.tsx";
 import { Act, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useDemo, useDraft, useRead } from "../ui/use.ts";
+import { useChange, useDemo, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
@@ -47,7 +47,7 @@ export function HandOverPage({ id, chosen }: { id: string; chosen: string | unde
 function Where({ thread, talk, projects, chosen }: { thread: Thread; talk: ThreadMessage[]; projects: Project[]; chosen: Project | undefined }) {
   const accounts = useAccounts().value;
   const demo = useDemo();
-  const { open } = useWish(thread.id);
+  const { open } = useWish(aboutThread(thread.id));
   // What was sent went to one project. Until its end is known there is no other one, whatever the address says. Without
   // a Lead it cannot be sent again.
   const under = projects.find(({ id, lead }) => id === open?.project && lead);
@@ -78,15 +78,11 @@ function Where({ thread, talk, projects, chosen }: { thread: Thread; talk: Threa
   );
 }
 
-/** What the owner wants, which is about the thread and stays if they pick another project. `open` is the tap that nobody knows the end of, and to which project it went. There is one for each thread. */
-function useWish(thread: string) {
-  const key = `thread ${thread} task`;
-  const [text = "", set] = useDraft<string>(key);
-  const [open, keep] = useDraft<{ project: string; told: Told }>(`${key} sent`);
-  return { key, text, set, open, keep };
-}
+/** There is one wish for each thread. */
+const aboutThread = (id: string) => `thread ${id} task`;
 
-const WISH = "wish";
+/** The field for a wish. Whoever has just chosen a Lead goes on there. */
+export const WISH = "wish";
 /** What stands beside the button, for whoever does not see the page. */
 const HANDED = "handed";
 
@@ -100,9 +96,7 @@ function ForTheLead({ thread, talk, project, lead, accounts }: {
 function Wish({ thread, talk, project, lead, said, accounts }: {
   thread: Thread; talk: ThreadMessage[]; project: Project; lead: Lead; said: LeadMessage[]; accounts: Account[] | undefined;
 }) {
-  const { key, text, set, open, keep } = useWish(thread.id);
-  const told = open?.project === project.id ? open.told : undefined;
-  const written = { key, text: told?.text ?? text, set, told, tell: (told: Told | undefined) => keep(told && { project: project.id, told }) };
+  const written = useWish(aboutThread(thread.id)).to(project.id);
   const change = useChange(undefined, true);
   // What the Lead writes while the owner is here. What stood there before is on its page.
   const [before] = useState(() => said.at(-1)?.n ?? 0);
@@ -120,12 +114,16 @@ function Wish({ thread, talk, project, lead, said, accounts }: {
         </section>
       )}
       <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} others={said.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id)} lead={lead} accounts={accounts} />
-      {said.some(isWaiting) && <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className={LINK} href={href(["projects", project.id, "lead"])}>its page</a>.</p>}
+      <Also project={project.id} talk={said} />
       <Composer to={theLead(project.id, lead)} talk={said} written={written} change={change} id={WISH} label="What do you want from the Lead?" placeholder="What do you want from the Lead?" done={theirs} next={theirs}
-        {...toLead(project.paused, lead, accounts?.find((one) => one.id === lead.accountId))} thread={{ id: thread.id, newest: last.n, says: HANDED }} tools={<LeadTool project={project.id} lead={lead} />} />
+        {...toLead(project.paused, lead, accounts?.find((one) => one.id === lead.accountId))} thread={{ id: thread.id, newest: last.n, says: HANDED }} tools={<LeadTool project={project} lead={lead} />} />
     </>
   );
 }
+
+/** What else a start gives to the Lead, where one does not see it. */
+export const Also = ({ project, talk }: { project: Project["id"]; talk: LeadMessage[] }) => talk.some(isWaiting) &&
+  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className={LINK} href={href(["projects", project, "lead"])}>its page</a>.</p>;
 
 /** What the Lead gets, and what it does not. After a lost answer that is what was sent, and not what came since. */
 function Handed({ thread, upTo, talk, later, others, lead, accounts }: { thread: Thread; upTo: ThreadMessage | undefined; talk: ThreadMessage[]; later: boolean; others: boolean; lead: Lead; accounts: Account[] | undefined }) {
@@ -143,7 +141,7 @@ function Handed({ thread, upTo, talk, later, others, lead, accounts }: { thread:
   );
 }
 
-function NoLead({ project, accounts }: { project: Project; accounts: Account[] | undefined }) {
+export function NoLead({ project, accounts }: { project: Project; accounts: Account[] | undefined }) {
   const [chosen, choose] = useState<string>();
   const change = useChange();
   const account = accounts?.find(({ id }) => id === chosen);

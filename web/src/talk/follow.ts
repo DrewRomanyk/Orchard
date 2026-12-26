@@ -2,8 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 
 /** A conversation stands on a page of its own, or in a panel that scrolls by itself. */
 export function whatScrolls(inside: Element): Element | Window {
+  let could: Element | undefined;
   for (let one = inside.parentElement; one && one !== document.body; one = one.parentElement) {
-    if (one.scrollHeight > one.clientHeight && /auto|scroll/.test(getComputedStyle(one).overflowY)) return one;
+    const { overflowY, position } = getComputedStyle(one);
+    if (/auto|scroll/.test(overflowY)) {
+      if (one.scrollHeight > one.clientHeight) return one;
+      could ??= one;
+    }
+    // What is fixed to the window never scrolls with the page, also while it is short.
+    if (position === "fixed" && could) return could;
   }
   return window;
 }

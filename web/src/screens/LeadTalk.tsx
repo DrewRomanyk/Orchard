@@ -1,6 +1,7 @@
-import { useId } from "react";
+import { useEffect, useId } from "react";
 import * as paths from "../api/paths.ts";
 import type { Lead, LeadMessage, Project } from "../api/types.ts";
+import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Composer, Tool, useWritten } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -9,19 +10,19 @@ import { href } from "../ui/route.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { ListsWait } from "./Proposal.tsx";
 import { TALK } from "./Threads.tsx";
 
-/** Where the owner and the Lead of a project write to each other. What the Lead writes is a word and decides nothing. */
+// Where the owner and the Lead of a project write to each other. What the Lead writes is a word and decides nothing.
+
 export function LeadTalkPage({ id }: { id: string }) {
-  const projects = useRead(paths.read.projects);
   return (
-    <WaitPage of={projects} name="project">
+    <WaitPage of={useRead(paths.read.projects)} name="project">
       {(projects) => {
         const project = projects.find((one) => one.id === id);
         if (!project) return <Missing title="This project does not exist" />;
         return (
           <div className={TALK}>
-            <p className="text-sm"><a className="text-primary" href={href(["projects", id])}><Inert text={project.name} /></a></p>
             <Title name={`The Lead of ${project.name}`} className="pb-3 font-sans text-lg font-semibold tracking-normal">The Lead of <Inert text={project.name} /></Title>
             <WithLead project={project} />
           </div>
@@ -31,40 +32,69 @@ export function LeadTalkPage({ id }: { id: string }) {
   );
 }
 
-/** The conversation alone, for the page and for a panel beside another one. What it stands in is a column that is as high as it can be. */
-export function WithLead({ project }: { project: Project }) {
+/** The same beside a page of the project or one of its tasks. */
+export function LeadPanel({ id }: { id: string }) {
+  return (
+    <Wait of={useRead(paths.read.projects)} what="the Lead">
+      {(projects) => {
+        const project = projects.find((one) => one.id === id);
+        if (!project) return <PanelTitle name="Not found">This project does not exist</PanelTitle>;
+        return (
+          <div className="flex min-h-[calc(100dvh-var(--panel-top))] flex-col">
+            <PanelTitle name={`The Lead of ${project.name}`}>The Lead of <Inert text={project.name} /></PanelTitle>
+            <div className="flex flex-1 flex-col px-4 pt-3"><WithLead project={project} opened /></div>
+          </div>
+        );
+      }}
+    </Wait>
+  );
+}
+
+/** What it stands in is a column that is as high as it can be. In a panel that the owner just `opened`, the field takes the focus from it. */
+function WithLead({ project, opened = false }: { project: Project; opened?: boolean }) {
   const { id, lead } = project;
   const talk = useRead(paths.read.leadTalk(id));
   const accounts = useAccounts().value;
   return (
     <Wait of={talk} what="what was said">
       {(talk) => (
-        <Conversation key={id} to={theLead(id, lead)} talk={talk} accounts={accounts} project={id}
-          foot={lead ? <Reply project={project} lead={lead} talk={talk} /> : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id])}>Choose one</a>, and then you can write to it.</p>} />
+        <Conversation key={id} to={theLead(id, lead)} talk={talk} accounts={accounts} project={id} foot={
+          <>
+            <ListsWait project={id} />
+            {lead ? <Reply project={project} lead={lead} talk={talk} opened={opened} />
+              : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id])}>Choose one on the project’s page</a>, and then you can write to it.</p>}
+          </>
+        } />
       )}
     </Wait>
   );
 }
 
-function Reply({ project, lead, talk }: { project: Project; lead: Lead; talk: LeadMessage[] }) {
+function Reply({ project, lead, talk, opened }: { project: Project; lead: Lead; talk: LeadMessage[]; opened: boolean }) {
   const written = useWritten(`lead ${project.id}`);
   const change = useChange(undefined, true);
   // The same conversation can stand on the page and beside it.
   const field = useId();
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
+  useEffect(() => {
+    if (opened && document.activeElement?.matches("[data-panel]")) document.getElementById(field)?.focus({ preventScroll: true });
+  }, [opened, field]);
   return (
     <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={field} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}
-      tools={<><LeadTool project={project.id} lead={lead} />{project.paused && <span>The project is paused.</span>}</>} />
+      tools={<LeadTool project={project} lead={lead} />} />
   );
 }
 
 /** Its account is a setting of the project, so here one only sees it. */
-export function LeadTool({ project, lead }: { project: string; lead: Lead }) {
+export function LeadTool({ project: { id, paused }, lead }: { project: Project; lead: Lead }) {
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   return (
-    <Tool account={account} asks={lead.asks} who="Lead">
-      {account && <Starts account={account} />}
-      <p><a className="text-primary" href={href(["projects", project])}>Change the Lead</a></p>
-    </Tool>
+    <>
+      <Tool account={account} asks={lead.asks} who="Lead">
+        {account && <Starts account={account} />}
+        <p><a className="text-primary" href={href(["projects", id])}>Change the Lead</a></p>
+      </Tool>
+      {paused && <span>The project is paused.</span>}
+    </>
   );
 }

@@ -76,7 +76,6 @@ export function NewThreadPage() {
   return (
     <div className={PAGE}>
       <div className="grid gap-1">
-        <p className="text-sm"><a className="text-primary" href={href(["threads"])}>Threads</a></p>
         <Title name="New thread" className={HEADING}>New thread</Title>
       </div>
       <Wait of={threads} what="your last thread">{([last]) => <Begin last={last} />}</Wait>
