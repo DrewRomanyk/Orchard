@@ -49,7 +49,7 @@ pub use artifact_actions::{
     SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
-    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,
+    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink, NewsWaitView,
     TaskNews, ToContinue, Waiting, WaitsFor,
 };
 pub use artifact_moments::{KindProposes, MomentView};

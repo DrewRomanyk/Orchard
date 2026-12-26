@@ -1058,6 +1058,24 @@ const at_acme = {
   },
 };
 
+test("what an action made says where it comes from, and waits for the same yes", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  byItself(artifacts, [["merge", "state", "open"]]);
+  const link = artifacts.get("art-pull").links[0]!;
+  Object.assign(link, { confirmed: false, madeBy: { artifactId: "art-flag", artifact: "who-pays", action: "Open it again" } });
+  await orchard.open(PULL);
+  const card = page.getByRole("region", { name: "A link that you did not make" });
+  await expect(card).toContainText("“Open it again” made this at who-pays, so Orchard linked it. Your rules do not count for it before you say that it belongs here.");
+  await expect(card).toContainText("Merge can then happen by itself, by your rule, also right away.");
+  await audit(page);
+  await card.getByRole("link", { name: "who-pays" }).click();
+  await expect(page.getByRole("heading", { name: "who-pays" })).toBeVisible();
+  await page.goBack();
+  await card.getByRole("button", { name: "It belongs here" }).click();
+  await expect(card).toHaveCount(0);
+  expect(orchard.sent().findLast(({ path }) => path === "/api/links/link-pull")).toMatchObject({ body: { byItself: [{ action: "merge" }] } });
+});
+
 test("only what counts where it is stands before the tap, and all of it if the kind does not say where", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   artifacts.change(["kinds", "orchard/pull-request", "override"], { text: JSON.stringify(at_acme), after: 0, files: "files-of-pull-request" } as never);

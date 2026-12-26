@@ -944,6 +944,11 @@ fn link(view: &LinkView) -> ArtifactLink {
         number: view.number,
         phase_id: view.phase.clone(),
         by_itself: None,
+        made_by: view.made_by.as_ref().map(|from| MadeBy {
+            artifact_id: from.artifact.clone(),
+            artifact: from.of.clone(),
+            action: from.action.clone(),
+        }),
     }
 }
 
