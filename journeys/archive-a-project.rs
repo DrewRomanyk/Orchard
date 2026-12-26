@@ -1006,7 +1006,7 @@ async fn nobody_looks_outside_for_an_archived_project() -> Result<()> {
     desk.archive().await?;
     assert_eq!(counts(&desk).await?, (0, 0));
     // Its program was asked right before that, and answers only now.
-    let proposes = KindProposes {
+    let proposes = [KindProposes {
         action: "send".into(),
         input: Values::new(),
         words: ActionWords {
@@ -1019,8 +1019,8 @@ async fn nobody_looks_outside_for_an_archived_project() -> Result<()> {
             can_be_undone: false,
         },
         why: "It is ready.".into(),
-    };
-    let keep = (desk.store).keep_proposals("home", &moment, &[proposes], "files", 5);
+    }];
+    let keep = (desk.store).keep_proposals("home", &moment, &proposes, "files", 5);
     keep.await?;
     let drafts = desk.store.actions_of("home", &ids.artifact).await?;
     assert!(drafts.is_empty(), "{drafts:?}");
