@@ -11,6 +11,7 @@ import { Again, ArrowLeft, Build, Chart, MoreHorizontal, Outside, Page, PullRequ
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { outcomeSaid, requestSaid } from "../ui/asked.ts";
+import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
@@ -19,11 +20,14 @@ import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "
 import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
 import { CameOf } from "./CameOf.tsx";
+import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { beginForm } from "./NewTask.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
-import { parsePrData, prNextStep, prState, flagSummary, saidOfFlag } from "./pullRequestView.ts";
+import { mergeHelps, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
+import { Reopen } from "./Reopen.tsx";
+import { Window } from "./TaskBar.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
 const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, pull_request: PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, chart: Chart, metric: Chart };
@@ -81,6 +85,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const [choosing, choose] = useState<KindAction>();
   const [came, setCame] = useState<Came>();
   const [unlinking, setUnlinking] = useState(false);
+  const [reopening, setReopening] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -136,11 +141,13 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
     const rule = ruled(action);
     return rule && rule.who !== "owner" ? [{ action, rule }] : [];
   });
-  const nextAction = kind?.agreedAt !== undefined && artifact.state !== "gone"
+  const offered = kind?.agreedAt !== undefined && artifact.state !== "gone"
     ? listed.find((one) => impossible(one, artifact) === undefined && (!state || one.name === (state === "draft" ? "make_ready" : "merge")))
     : undefined;
-  // GitHub may still take a merge that is not ready, so it is there, and quiet.
-  const early = nextAction?.name === "merge" && fields.find(({ name }) => name === "merge")?.value !== "ready";
+  // As in the bar of the task: GitHub may take a merge that is not what helps next, and then it is in the menu.
+  const later = offered?.name === "merge" && !mergeHelps(artifact, pull) ? offered : undefined;
+  const nextAction = later ? undefined : offered;
+  const reopens = state === "open" && task.pullRequest?.artifactId === artifact.id && prWrong(artifact, pull) ? inPull(task) : undefined;
   const lines = linesOf(artifact);
   const freshLines = lines.filter(({ news }) => news.some(({ id, actionId }) => actionId === undefined && id > newest));
   const again = kind?.agreedAt === undefined || artifact.state === "gone" ? undefined : ask;
@@ -170,6 +177,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 font-sans text-base" id="artifact" tabIndex={-1} ref={box}>
       <Place id="artifact" />
+      <Holds box={box} />
 
       {/* The calm frame: head and one-line state first so the owner always knows what they are looking at. */}
       <section className="overflow-hidden rounded-lg border border-border bg-background" aria-label="Artifact overview">
@@ -193,6 +201,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
             <DropdownMenu>
               <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label={`More actions for ${plain(title)}`} title="More actions" />}><MoreHorizontal /></DropdownMenuTrigger>
               <DropdownMenuContent align="end" finalFocus={() => !document.getElementById("leave-artifact")}>
+                {later && <DropdownMenuItem onClick={() => ask({ action: later, input: starts(later, artifact.fields), from: "you" })}><span><Inert text={later.title} />…</span></DropdownMenuItem>}
                 <DropdownMenuItem onClick={beginTask}>Begin another task about this</DropdownMenuItem>
                 {kind && <DropdownMenuItem onClick={() => go(href(["kinds", kind.id]))}>Artifact type settings</DropdownMenuItem>}
                 {here && (
@@ -263,12 +272,20 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">
               {nextAction.says !== nextAction.title ? <Inert text={nextAction.says} /> : "Next action"}
             </p>
-            <Button variant={hasNeeds || early ? "outline" : "default"} onClick={() => ask({ action: nextAction, input: starts(nextAction, artifact.fields), from: "you" })}>
+            <Button variant={hasNeeds ? "outline" : "default"} onClick={() => ask({ action: nextAction, input: starts(nextAction, artifact.fields), from: "you" })}>
               <span><Inert text={nextAction.title} />…</span>
             </Button>
           </div>
         )}
+        {/* Beside the task, its bar can have the same as the filled button. */}
+        {reopens && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
+            <p className="min-w-0 flex-1 text-sm text-muted-foreground">Opens <Inert text={reopens.name} /> again, so an agent can work on it.</p>
+            <Button variant={hasNeeds || !page ? "outline" : "default"} onClick={() => setReopening(true)}>Ask for changes</Button>
+          </div>
+        )}
       </section>
+      {reopens?.result && <Window title={`Reopen ${reopens.name}?`} open={reopening} close={() => setReopening(false)}>{() => <Reopen phase={reopens} task={task} resultId={reopens.result!.id} />}</Window>}
 
       {page && <h2 className="sr-only">All about it</h2>}
       {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}

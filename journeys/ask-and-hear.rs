@@ -679,6 +679,26 @@ async fn a_missing_part_uses_up_no_try_and_a_failed_one_is_a_real_reason() -> Re
     Ok(())
 }
 
+/// Nothing else that comes counts any more, but somebody has to know that this went wrong.
+#[tokio::test]
+async fn a_failure_still_needs_the_owner_once_its_task_is_dropped() -> Result<()> {
+    let world = World::by_itself().await?;
+    let store = &world.desk.store;
+    world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, Some("timed_out")).await?;
+    world.checks.set("failed");
+    world.wait(5);
+    world.look().await?;
+    assert_eq!(world.asks(MERGE).await?, None);
+    assert_eq!(world.told().await?, [told(FAILED, Some("real"))]);
+    assert_eq!(store.news_for_owner("home").await?, [], "its agent gets it");
+    world.desk.drop(&world.task).await?;
+    let news = store.news_for_owner("home").await?;
+    assert_eq!(news.len(), 1);
+    assert_eq!(news[0].failed.map(|(many, _)| many), Some(1));
+    Ok(())
+}
+
 /// B13, B14 and B15
 #[tokio::test]
 async fn a_new_version_waits_for_the_end_of_the_old_request_and_counts_anew() -> Result<()> {

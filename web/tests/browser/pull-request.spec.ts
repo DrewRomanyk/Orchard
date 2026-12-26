@@ -4,6 +4,8 @@ import { audit, dock, expect, more, standing, step, test, type Orchard } from ".
 
 const PATH = "/api/tasks/t-index/pull-request";
 
+const wide = () => test.info().project.name === "desktop";
+
 /** A finished task that is not merged, in a project whose work goes to GitHub. */
 function accepted({ mock }: Orchard) {
   mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
@@ -530,6 +532,36 @@ test("the filled button is what helps now: more work while something is wrong th
   await expect(again).not.toHaveClass(filled);
   await page.getByRole("button", { name: "More about this task" }).click();
   await expect(page.getByRole("menuitem", { name: "Merge…" }), "it stands in one place").toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // GitHub would take it, and somebody still wants changes.
+  one.fields = [...one.fields.filter(({ name }) => name !== "changes_requested"), { name: "changes_requested", title: "Reviewers who want changes first", type: "number", value: 1 }];
+  stands({});
+  await expect(merge).toHaveCount(0);
+  await expect(again).toHaveClass(filled);
+
+  // The pull request itself says the same.
+  await orchard.open(`tasks/t-index?artifact=${one.id}`);
+  const overview = page.getByRole("region", { name: "Artifact overview" });
+  const more = overview.getByRole("button", { name: "Ask for changes" });
+  // On a wide screen the task stands beside it with its own bar, and one filled button is enough.
+  if (wide()) await expect(more).not.toHaveClass(filled);
+  else await expect(more).toHaveClass(filled);
+  await expect(overview.getByRole("button", { name: "Merge…" })).toHaveCount(0);
+  await audit(page);
+  await overview.getByRole("button", { name: /^More actions for / }).click();
+  await page.getByRole("menuitem", { name: "Merge…" }).click();
+  await expect(page.getByRole("dialog").getByRole("heading", { name: /merge/i }).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await overview.getByRole("button", { name: "Ask for changes" }).click();
+  await expect(page.getByRole("dialog", { name: /^Reopen / })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  one.fields = one.fields.filter(({ name }) => name !== "changes_requested");
+  stands({});
+  await expect(overview.getByRole("button", { name: "Merge…" })).toHaveClass(filled);
+  await expect(overview.getByRole("button", { name: "Ask for changes" })).toHaveCount(0);
   expect(orchard.sent()).toEqual([]);
 });
 
