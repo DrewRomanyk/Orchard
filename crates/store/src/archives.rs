@@ -268,8 +268,10 @@ impl Store {
         .await?;
         let acts: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM artifact_actions a
-                JOIN tasks t ON t.space=a.space AND t.id=a.task
-                WHERE a.space=? AND t.project=? AND a.state='running')",
+                JOIN artifact_links l ON l.space=a.space AND l.artifact=a.artifact
+                JOIN tasks t ON t.space=l.space AND t.id=l.task
+                WHERE a.space=? AND t.project=? AND a.state='running'
+                AND (a.task IS NULL OR a.task=t.id))",
         )
         .bind(space)
         .bind(project)
@@ -399,7 +401,8 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     for statement in [
         "UPDATE reviews SET follows=NULL WHERE space=?1 AND follows IN (SELECT value FROM json_each(?2))
             AND task NOT IN (SELECT value FROM json_each(?2))",
-        "UPDATE artifact_actions SET task=NULL WHERE space=?1
+        "UPDATE artifact_actions SET task=NULL, task_gone=1, why=NULL,
+            state=iif(state='asks','outdated',state) WHERE space=?1
             AND task IN (SELECT value FROM json_each(?2))
             AND artifact NOT IN (SELECT value FROM json_each(?3))",
         "UPDATE artifact_actions SET made=NULL WHERE space=?1

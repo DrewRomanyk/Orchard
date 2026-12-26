@@ -13,9 +13,9 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Archiving, Ending, Finished, Left, NewDraft, NewSending, PauseShown, Progress, Receiver,
-    Refusal, Running, Saving, SeenArchiving, SendingState, Stood, Store, TakingUp, Tap, Tapped,
-    There, UpstreamView, Worker,
+    ActionState, Archiving, Ending, Finished, Left, NewDraft, NewSending, PauseShown, Progress,
+    Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, Stood, Store, TakingUp, Tap,
+    Tapped, There, UpstreamView, Worker,
 };
 use sqlx::Result;
 
@@ -69,6 +69,7 @@ trait Archives {
     /// Another project in the same Orchard. The cases go on with the first one.
     async fn elsewhere(&mut self) -> Result<String>;
     async fn in_project<T>(&mut self, project: &str, work: impl AsyncFn(&Desk) -> T) -> T;
+    async fn all_stopped(&self) -> Result<()>;
     async fn sends(&self, task: &str) -> Result<(String, i64)>;
 }
 
@@ -117,6 +118,13 @@ impl Archives for Desk {
         let made = work(self).await;
         self.project = own;
         made
+    }
+
+    /// The Host saw that no worker that was cut off is still there.
+    async fn all_stopped(&self) -> Result<()> {
+        let stopped = "UPDATE workers SET stopped=1 WHERE state<>'active'";
+        sqlx::query(stopped).execute(&self.raw).await?;
+        Ok(())
     }
 
     /// All of the task is accepted, and the owner sends it. It has not arrived yet.
@@ -743,9 +751,7 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     // A worker that was cut off a moment ago can still write.
     let runs = Tapped::Refused(Refusal::StillRuns);
     assert_eq!(delete(&desk.store, shown.pause, &name).await?, runs);
-    sqlx::query("UPDATE workers SET stopped=1 WHERE state<>'active'")
-        .execute(&desk.raw)
-        .await?;
+    desk.all_stopped().await?;
 
     // Nothing starts because what it waited for is gone, also not after its own project comes back.
     let waits = [self::on(&task)];
@@ -819,8 +825,11 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
     let shared = outside::letter("shared", &own);
     let ids = outside::link(&desk.store, "home", shared).await?;
     let project = desk.elsewhere().await?;
-    desk.in_project(&project, async |desk| {
+    let words = r#"{"title":"Send it","changes":"Secret words","protects":"","risk":null,
+        "acts_as":null,"seen_by_others":true,"can_be_undone":false}"#;
+    let made = desk.in_project(&project, async |desk| {
         let task = desk.ready("There").await?;
+        desk.accept(&task, 0).await?;
         for (reviewed, follows) in [(&task, None), (&own, Some(&task))] {
             sqlx::query(
                 "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose,follows)
@@ -834,42 +843,56 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
         outside::link(&desk.store, "home", outside::letter("shared", &task)).await?;
         outside::link(&desk.store, "home", outside::letter("only there", &task)).await?;
         sqlx::query(
-            "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at)
-            VALUES ('home','act',?,'send','{}','1','d','{}','declined','rule',?,1)",
+            "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,
+                task,why,at)
+            SELECT 'home','act',?1,'send','{}','1','d',?2,'asks','agent',?3,'Secret words',1
+            UNION ALL SELECT 'home','tap',id,'send','{}','1','d',?2,'declined','owner',NULL,NULL,1
+            FROM artifacts WHERE theirs='only there'",
         )
         .bind(&ids.artifact)
+        .bind(words)
         .bind(&task)
         .execute(&desk.raw)
         .await?;
         desk.archive().await?;
-        Ok::<_, sqlx::Error>(())
-    })
-    .await?;
+        desk.all_stopped().await?;
+        Ok::<_, sqlx::Error>(desk.phases(&task).await?.remove(0).0)
+    });
+    let phase = made.await?;
     let shown = desk.store.archived_projects("home").await?.remove(0);
     let delete = async |ending: &[String]| {
         let delete = (desk.store).delete_project(tap(), &project, shown.pause, &shown.name, ending);
         delete.await
     };
-    // Something of it still goes on: an action outside, or a run whose folders are put in order.
-    let act = async |state: &str| {
-        let set = "UPDATE artifact_actions SET state=?,operation='o',decided_by='drew'";
-        sqlx::query(set).bind(state).execute(&desk.raw).await
+    // Something of it still goes on: an action outside, also one that the owner tapped without a task,
+    // or a run whose folders are put in order.
+    let act = async |id: &str, state: &str| {
+        let set = "UPDATE artifact_actions SET state=?,operation=id,decided_by='drew' WHERE id=?";
+        sqlx::query(set)
+            .bind(state)
+            .bind(id)
+            .execute(&desk.raw)
+            .await
     };
     let still = Tapped::Refused(Refusal::StillRuns);
-    act("running").await?;
-    assert_eq!(delete(&[]).await?, still);
-    act("did").await?;
+    for (id, before) in [("act", "asks"), ("tap", "declined")] {
+        act(id, "running").await?;
+        assert_eq!(delete(&[]).await?, still, "{id}");
+        act(id, before).await?;
+    }
     assert_eq!(delete(std::slice::from_ref(&phase)).await?, still);
     done(delete(&[]).await?);
     let left: Vec<String> = sqlx::query_scalar("SELECT theirs FROM artifacts")
         .fetch_all(&desk.raw)
         .await?;
     assert_eq!(left, ["shared"]);
-    let act: Option<String> =
-        sqlx::query_scalar("SELECT task FROM artifact_actions WHERE id='act'")
-            .fetch_one(&desk.raw)
-            .await?;
-    assert_eq!(act, None);
+    // Nobody can say yes to its draft any more, and the agents of the other project never read it.
+    let kept = desk.store.actions_of("home", &ids.artifact).await?;
+    let [act] = &*kept else { panic!("{kept:?}") };
+    assert_eq!((&act.task, &act.why), (&None, &None));
+    assert_eq!(act.state, ActionState::Outdated);
+    assert_eq!(act.for_task.as_ref(), Some(&own));
+    assert!(!act.is_for(&own));
     let review: Vec<(String, Option<String>)> = sqlx::query_as("SELECT task, follows FROM reviews")
         .fetch_all(&desk.raw)
         .await?;
@@ -885,6 +908,7 @@ async fn a_crash_while_deleting_leaves_all_or_nothing() -> Result<()> {
     let task = desk.ready("Alarms").await?;
     desk.accept(&task, 0).await?;
     desk.archive().await?;
+    desk.all_stopped().await?;
     let shown = desk.store.archived_projects("home").await?.remove(0);
     let project = desk.project.clone();
     for cuts in 0.. {

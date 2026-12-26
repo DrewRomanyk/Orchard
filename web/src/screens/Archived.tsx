@@ -208,7 +208,7 @@ export function NoProject({ id }: { id: string }) {
   if (!one) return all.value || all.refusal ? <Missing title="This project does not exist" /> : null;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-8 sm:pt-8">
-      <Title name={one.name} className="text-2xl font-semibold tracking-normal"><Inert text={one.name} /> is archived</Title>
+      <Title name={one.name} className="font-sans text-xl font-bold tracking-tight"><Inert text={one.name} /> is archived</Title>
       <p>Archived <When at={one.at} />, with {count(one.tasks, "task")}. It comes back paused, so nothing starts by that.</p>
       <BringBack project={one} />
     </div>

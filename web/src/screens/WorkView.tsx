@@ -173,7 +173,7 @@ function List({ groups, others, names, tasks, place }: { groups: Map<Group, Show
 }
 
 const ROW = "oneline relative grid min-h-10.5 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-2 px-1.5 py-2.25 hover:bg-hover @xl:grid-cols-[1.25rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @xl:items-center @4xl:grid-cols-[1.25rem_minmax(0,34fr)_minmax(0,40fr)_5.5rem_9rem_4rem]";
-const WHAT = "col-span-2 col-start-2 row-start-2 line-clamp-2 wrap-anywhere text-muted-foreground empty:hidden @xl:col-span-1 @xl:col-start-3 @xl:row-start-1 @xl:empty:block";
+const WHAT = "col-span-2 col-start-2 row-start-2 line-clamp-2 wrap-anywhere text-muted-foreground empty:hidden @xl:col-span-1 @xl:col-start-3 @xl:row-start-1 @xl:pr-3 @xl:empty:block";
 const SINCE = "col-start-3 row-start-1 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-4 @4xl:col-start-6";
 
 function Row({ one, tasks, project }: { one: Shown; tasks: TaskSummary[]; project: string | undefined }) {

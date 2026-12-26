@@ -34,7 +34,7 @@ export function NewProjectPage({ thread }: { thread?: string | undefined }) {
   return (
     <div className="min-h-[calc(100dvh-var(--bar))] bg-background px-4 pt-5 font-sans text-base sm:px-8 sm:pt-8">
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] content-start gap-4">
-        <Title name="New project" className="text-2xl font-semibold tracking-normal">Which repository?</Title>
+        <Title name="New project" className="font-sans text-xl font-bold tracking-tight">Which repository?</Title>
         {useDemo() ? (
           <p>
             This is a demo, and it works only in its own projects. To add a repository of yours, stop it and start Orchard

@@ -523,6 +523,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "settings",
             "TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings))",
         ),
+        (
+            "artifact_actions",
+            "task_gone",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1))",
+        ),
         ("artifacts", "place", "TEXT"),
         ("artifacts", "place_before", "TEXT"),
         (

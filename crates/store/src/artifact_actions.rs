@@ -250,6 +250,8 @@ pub struct ActionView {
     pub task: Option<String>,
     /// That one, or else the first that its artifact is linked to.
     pub for_task: Option<String>,
+    /// It was for a task of a deleted project. Only the owner may read what it said.
+    pub task_gone: bool,
     pub why: Option<String>,
     pub at: i64,
     pub decided_by: Option<String>,
@@ -263,6 +265,13 @@ pub struct ActionView {
     pub again_of: Option<String>,
     /// If it only asks for something.
     pub request: Option<AskedView>,
+}
+
+impl ActionView {
+    /// Whether an agent of this task may read it.
+    pub fn is_for(&self, task: &str) -> bool {
+        !self.task_gone && self.for_task.as_deref() == Some(task)
+    }
 }
 
 impl Store {
@@ -785,6 +794,7 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         by: ActionBy::named(row.try_get("by")?)?,
         task: row.try_get("task")?,
         for_task: row.try_get("for_task")?,
+        task_gone: row.try_get("task_gone")?,
         why: row.try_get("why")?,
         at: row.try_get("at")?,
         decided_by: row.try_get("decided_by")?,
