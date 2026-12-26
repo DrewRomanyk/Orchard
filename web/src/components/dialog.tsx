@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { cn } from "cn";
+import { LeavesFocus } from "../ui/focus.ts";
 import { Button } from "./button.tsx";
 import { Close } from "./icons.tsx";
 
@@ -28,6 +29,7 @@ export function DialogContent({
         )}
         {...props}
       >
+        <LeavesFocus />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close render={<Button variant="ghost" size="icon" className="absolute top-3 right-3" aria-label="Close" />}>

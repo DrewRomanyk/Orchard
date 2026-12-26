@@ -6,6 +6,7 @@ import type { Draft, NewTask, Pack, Project, Task, Workflow } from "../api/types
 import { Button } from "../components/button.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
+import { arrive, isUnheard, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, Missing, More, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -93,14 +94,15 @@ function Gone({ projectId, number, project }: { projectId: string; number: numbe
 
 /** The answer to "Create task" never came, and the draft went meanwhile. That says enough, so what that tap itself said goes. */
 function Lost({ at, projectId, project }: { at: string; projectId: string; project: Project | undefined }) {
-  const { troubles } = useContext(VoiceContext);
+  const { say, troubles } = useContext(VoiceContext);
   const box = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     const quiet = () => troubles.drop(at);
     quiet();
-    box.current?.focus({ preventScroll: true });
+    if (!writesElsewhere()) arrive(box.current);
+    if (isUnheard(box.current)) say("The answer got lost, and the draft is gone.");
     return troubles.subscribe(quiet);
-  }, [troubles, at]);
+  }, [say, troubles, at]);
   return (
     <p className="note" role="status" tabIndex={-1} ref={box}>
       The answer got lost, and the draft is gone. Your task was probably created. Look in <a href={href(["projects", projectId])}>{project ? <Inert text={project.name} /> : "the project"}</a>.

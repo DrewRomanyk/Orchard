@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx
 import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, Place, Quote, WaitPage, When } from "../ui/parts.tsx";
+import { arrive } from "../ui/focus.ts";
 import { back, go, href, type Params } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWide, useWords } from "../ui/use.ts";
@@ -144,7 +145,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     // On a window that became wider, the tab only moved beside the task.
     const lost = document.activeElement === document.body;
     if (last.current && !tab && !aside && (lost || opener.current) && !document.activeElement?.matches("[role=tab][aria-selected=true]")) {
-      (opener.current?.checkVisibility() ? opener.current : document.getElementById("overview"))?.focus({ preventScroll: true });
+      arrive(opener.current?.checkVisibility() ? opener.current : document.getElementById("overview"));
     }
     last.current = tab;
   }, [tab, aside]);

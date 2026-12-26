@@ -1,0 +1,48 @@
+import { useEffect } from "react";
+
+// What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
+
+/** Whether somebody types into this. */
+export const isField = (one: Element | null): one is HTMLElement =>
+  one instanceof HTMLTextAreaElement || one instanceof HTMLSelectElement || (one instanceof HTMLInputElement && !["radio", "checkbox", "button"].includes(one.type)) || (one instanceof HTMLElement && one.isContentEditable);
+
+/** What lies on top of the page and has the keyboard. One that is closing does not count any more. */
+const onTop = (): Element | undefined => [...document.querySelectorAll("[role=dialog][data-open], [role=menu][data-open]")].at(-1);
+
+/** Whether the owner writes in another field by now than the one they were in. Nobody can see what they do in a panel's frame, so that counts too. */
+export const writesElsewhere = (from?: Element | null): boolean => {
+  const now = document.activeElement;
+  return now !== from && (isField(now) || now instanceof HTMLIFrameElement);
+};
+
+/** Whether a screen reader says nothing of what comes here, because something above the page hides it. Then `say` has to say it. */
+export const isUnheard = (el: Element | null): boolean => el?.closest("[aria-hidden=true]") != null;
+
+let missed: HTMLElement | undefined;
+
+/** Gives the focus to something that came by itself, unless the owner is in something above it. */
+export function arrive(el: HTMLElement | null | undefined, options: FocusOptions = { preventScroll: true }): void {
+  if (!el) return;
+  const top = onTop();
+  missed = top && !top.contains(el) ? el : undefined;
+  if (!missed) el.focus(options);
+}
+
+/** Where the focus goes once nothing lies above the page and the place that had it is gone: to what came meanwhile, or to the title. */
+export const instead = (): HTMLElement | null => came() ?? title();
+
+const title = () => document.querySelector<HTMLElement>("#main h1");
+
+/** What came while something lay above the page. If nobody can see it by now, the title says where the owner is. */
+export const came = (): HTMLElement | null => (missed && !missed.checkVisibility() ? title() : missed ?? null);
+
+/** Belongs into everything that lies above the page. What had the focus before can be gone when it closes, and nothing would have it then. */
+export function LeavesFocus(): null {
+  useEffect(() => () => void setTimeout(() => {
+    // Also not before one that is still closing has gone, because it decides itself where the focus goes.
+    if (document.querySelector("[role=dialog], [role=menu]")) return;
+    if (document.activeElement === document.body) instead()?.focus({ preventScroll: true });
+    missed = undefined;
+  }), []);
+  return null;
+}
