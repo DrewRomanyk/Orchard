@@ -1389,7 +1389,7 @@ test("a refusal in another tab of the same task does not speak of a page one lef
 test("not now and Back return to the same row and position", async ({ page, orchard }) => {
   await orchard.open();
   for (const leave of ["not now", "back"]) {
-    const row = page.getByRole("link", { name: "Question: Say when a council is worth its cost" });
+    const row = page.getByRole("link", { name: "Question: Say when a council is worth it" });
     await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const before = await page.evaluate(() => scrollY);
     await row.click();

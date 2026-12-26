@@ -163,7 +163,8 @@ function Table({ name, heads, framed = false, children }: { name: string; heads:
   );
 }
 
-const ROW = "relative grid items-center gap-x-3 border-t border-border hover:bg-hover has-aria-[current]:bg-accent";
+/** A line that somebody wrote never begins a new one, so none can look like Orchard's own. */
+const ROW = "oneline relative grid items-center gap-x-3 border-t border-border hover:bg-hover has-aria-[current]:bg-accent";
 const COVERS = "font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid";
 
 /** What the owner is asked for, in one word, and the words of the row. */

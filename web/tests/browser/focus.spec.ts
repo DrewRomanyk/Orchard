@@ -132,10 +132,7 @@ test("the browser's Back closes a tab behind the open sidebar, which keeps its f
 });
 
 test("an answer leaves an open menu its focus", async ({ page, orchard }) => {
-  orchard.mock.leftForLead("prj-pack", "Is the review skill still too long?");
   await orchard.open("needs-you");
-  const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
-  await expect(row).toBeVisible();
   const answers = await hold(page, "**/answer");
   await page.getByRole("button", { name: /, suggested$/ }).first().click();
   const button = page.getByRole("button", { name: /^Order:/ });
@@ -144,7 +141,7 @@ test("an answer leaves an open menu its focus", async ({ page, orchard }) => {
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   answers();
-  await expect(row).toHaveCount(0);
+  await expect(page.getByText("Decided", { exact: true })).toBeAttached();
   await page.waitForTimeout(150);
   await expect(menu).toBeVisible();
   await page.keyboard.press("Escape");

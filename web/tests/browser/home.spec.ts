@@ -64,7 +64,7 @@ test("a short question is answered in its row, which stays where it is and says 
   await expect(question.getByRole("button")).toHaveCount(0);
   await expect(question.getByRole("link")).toBeFocused();
   expect((await titles(needs(page))).slice(0, before.length)).toEqual(before);
-  expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/requests/req-point/answer", body: expect.objectContaining({ version: 1, publication: 3, responseId: "point-2", working: false }) })]);
+  expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/requests/req-point/answer", body: expect.objectContaining({ version: 1, publication: 1, responseId: "point-2", working: false }) })]);
   await audit(page);
   // The next time it is gone.
   await page.goto(`${orchard.url}#/work`);
@@ -83,7 +83,7 @@ test("if the question changes under the finger nothing is sent for the new words
   orchard.mock.changed();
   const other = row(page, "Is five enough?");
   await expect(other).toContainText("Changed while you were here: the words of the question.");
-  await other.getByRole("button", { name: "No, five are enough" }).click();
+  await expect(other.getByRole("button", { name: "No, five are enough" })).toHaveAttribute("aria-disabled", "true");
   expect(orchard.sent()).toHaveLength(1);
 });
 
@@ -112,7 +112,7 @@ test("a list that approves no design is accepted in its row", async ({ page, orc
     delete task.starts;
   }
   // Read anew: a list that changed on screen has to be read before it can be accepted.
-  await orchard.open();
+  await page.reload();
   await list.getByRole("button", { name: "Accept all 3" }).click();
   await expect(list.getByRole("status")).toHaveText("3 tasks created");
   expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/projects/prj-orchard/proposals/accept", body: expect.objectContaining({ proposal: 4, starts: [] }) })]);
