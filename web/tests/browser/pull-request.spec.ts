@@ -330,7 +330,7 @@ test("a later result goes onto the open pull request, and opens another one afte
   await expect(part).toContainText("Opening on tide/timer…");
   mock.sent(task);
   await expect(card(page).getByRole("heading", { name: /#7$/ })).toBeVisible();
-  await part.getByText("Details").click();
+  await part.getByText("What was sent").click();
   await expect(part).toContainText("Last commitRecalculate on wake");
 
   // After the later commit, another pull request needs a whole text.

@@ -169,7 +169,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               {at === "ok" && <ReviewTextPart task={task} />}
               {at !== "design" && <LeftOutPart task={task} />}
               {at !== "design" && <ArtifactsPart task={task} {...artifacts} />}
-              {phase && at !== "design" && <Details phase={phase} view={view} />}
+              {phase && at !== "design" && at !== "pull-request" && <Details phase={phase} view={view} />}
             </div>
             </Covered>
           </div>
