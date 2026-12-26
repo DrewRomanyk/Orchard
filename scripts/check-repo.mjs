@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
@@ -182,6 +183,19 @@ function checkChoice() {
     assert.deepEqual(need.kinds, kinds.toSorted(), files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
+  // One journey needs only itself, and a part of several needs those. Together with other code the crate has to be tested.
+  const journeys = (...files) => whatToCheck(files, uses, file => testsWith(process.cwd(), packages, file));
+  const names = need => need.tests.map(({ target, module }) => [target, module].filter(Boolean).join(" "));
+  const alone = journeys("journeys/answer-once.rs", "README.md");
+  assert.deepEqual([alone.rust, alone.killed, names(alone).length], [[], false, 1]);
+  assert.match(names(alone)[0], /answer.once$/);
+  assert(names(journeys("journeys/desk.rs")).some(name => /wait.for.others$/.test(name)));
+  assert(!names(journeys("journeys/desk.rs")).some(name => /answer.once$/.test(name)));
+  assert(journeys("journeys/program/mod.rs").killed && journeys("journeys/killed-host.rs").killed);
+  assert.deepEqual(journeys("journeys/answer-once.rs", "crates/host/src/feed.rs").rust, some("host", "store"));
+  // The Host's own tests take this one in too.
+  assert.deepEqual(journeys("journeys/older_store.rs").rust, some("host", "store"));
+  assert.deepEqual(journeys("journeys/from-41.sql").rust, some("host", "store"));
   // Rust code that takes in a file from elsewhere has to be tested when that file changes.
   for (const file of execFileSync("git", ["ls-files", "crates", "journeys"], { encoding: "utf8" }).split("\n")) {
     if (!file.endsWith(".rs") || !existsSync(file)) continue;

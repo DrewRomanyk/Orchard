@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { brief } from "./first-wrong.mjs";
+import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
@@ -28,7 +29,7 @@ if (positionals.length > (flags.changed ? 1 : 0)) {
 let compared;
 const { packages, target_directory } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
 const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
-const need = whatToCheck(flags.changed ? filesSince(positionals[0]) : ["everything"], uses);
+const need = whatToCheck(flags.changed ? filesSince(positionals[0]) : ["everything"], uses, file => testsWith(cwd, packages, file));
 const long = need.killed || need.rust.length === packages.length;
 if (flags.changed) {
   const { unknown } = need;
@@ -78,18 +79,20 @@ step("Script: near", [process.execPath, "--test", "scripts/nearest.test.mjs"]);
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
 // Before the others, because the tests take the longest.
-if (need.rust.length > 0) {
-  const chosen = need.rust.length === packages.length ? ["--workspace"] : need.rust.flatMap(name => ["-p", name]);
-  const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, "--all-features", ...args];
+if (need.rust.length > 0 || need.tests.length > 0) {
+  const programs = [...new Set(need.tests.map(one => one.target))].flatMap(name => ["--test", name]);
+  const only = need.tests.flatMap(({ target, module }) => ["--only", [target, module && module + "::"].filter(Boolean).join(" ")]);
+  const chosen = need.rust.length === packages.length || programs.length > 0 ? ["--workspace"] : need.rust.flatMap(name => ["-p", name]);
+  const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, ...programs, "--all-features", ...args];
   step("Rust: build the tests", cargo("test", "--no-run"));
   const after = ["Rust: build the tests"];
   // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
   const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : long ? availableParallelism() : 9;
-  step("Rust: the tests", [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), ...(need.killed ? [] : ["--without", "killed-host"]),
-    ...(flags.verbose ? ["--verbose"] : []), "--", ...chosen, "--all-features"], { after });
+  step("Rust: the tests", [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), ...(need.killed ? [] : ["--without", "killed-host"]), ...only,
+    ...(flags.verbose ? ["--verbose"] : []), "--", ...chosen, ...programs, "--all-features"], { after });
   step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
-  step("Rust: in the documentation", cargo("test", "--doc"), { after });
-  step("Rust: lint", cargo("clippy", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code"), { after });
+  if (programs.length === 0) step("Rust: in the documentation", cargo("test", "--doc"), { after });
+  step("Rust: lint", cargo("clippy", ...(programs.length > 0 ? [] : ["--all-targets"]), "--", "-D", "warnings", "-F", "unsafe-code"), { after });
 }
 
 if (need.contracts) step("Contracts", [...python, "--locked", "scripts/check-contracts.py"]);
@@ -118,6 +121,7 @@ if (need.rust.includes("orchard-host") && !need.killed) {
   leftOut.push("A Host that dies at any moment. If the change can matter there:",
     "  mise exec -- cargo test --locked -p orchard-host --test killed-host");
 }
+if (need.tests.length > 0) leftOut.push("The journeys that this change is no part of");
 const quiet = packages.map(p => p.name).filter(name => !need.rust.includes(name));
 if (quiet.length > 0) leftOut.push(`Rust lint and tests of ${quiet.join(", ")}`);
 
