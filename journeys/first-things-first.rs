@@ -182,6 +182,39 @@ fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
     assert_eq!(phase(&task, BUILD)["status"], "continue");
 }
 
+/// The whole program over data that it wrote before anything had a priority.
+#[test]
+fn data_of_number_44_arrives_with_priorities_that_work() {
+    let place = Place::new();
+    std::fs::create_dir_all(place.data()).unwrap();
+    let private = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    std::fs::set_permissions(place.data(), private).unwrap();
+    place.new_database(include_str!("from-44.sql"));
+    let orchard = Orchard::start(&place);
+    let all = || orchard.get("/api/tasks");
+    let tasks = all().as_array().unwrap().clone();
+    assert!(!tasks.is_empty());
+    let nobody = json!({"level": "normal", "from": "nobody"});
+    assert!(tasks.iter().all(|task| task["priority"] == nobody));
+    let inbox = orchard.get("/api/inbox");
+    assert_eq!(inbox["sorted"], "blocking");
+
+    // The oldest thing that needs the owner goes to the end, and stays there after a restart.
+    let before: Vec<_> = first(&inbox).into_iter().map(str::to_owned).collect();
+    let items = inbox["items"].as_array().unwrap();
+    let id = &inbox["lines"][0]["id"];
+    let item = items.iter().find(|item| item["id"] == *id).unwrap();
+    let task = format!("tasks/{}", text(&item["taskId"]));
+    assert!(before.len() > 1, "{before:?}");
+    let low = json!({"level": "low", "from": "own"});
+    assert_eq!(rank(&orchard, &task, None, Some("low")), low);
+    orchard.stop();
+    let orchard = Orchard::start(&place);
+    let inbox = orchard.get("/api/inbox");
+    assert_ne!(first(&inbox)[0], before[0], "{inbox}");
+    assert_eq!(first(&inbox).last().unwrap(), &before[0], "{inbox}");
+}
+
 /// Before 50 nothing had a priority.
 #[tokio::test]
 async fn data_of_number_46_gets_priorities_and_a_tap_counts_once() -> sqlx::Result<()> {

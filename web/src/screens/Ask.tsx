@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
 import { plain } from "../text/inert.ts";
 import { arrive } from "../ui/focus.ts";
 import { Missing, Title, WaitPage } from "../ui/parts.tsx";
@@ -49,7 +50,7 @@ export function Ask({ project, projects, pick, home = false }: { project: Projec
   useEffect(() => { if (under !== undefined && under !== id) pick(under); }, [under, id, pick]);
   useEffect(() => { if (!home) arrive(document.getElementById(WISH)); }, [home]);
   const theirs = () => (home ? openPanel(`lead.${id}`) : go(href(["projects", id], { panel: `lead.${id}` })));
-  // Home says nothing about a tap before there is something to send.
+  // Before there is something to send, the button only leads into the field, and Home says nothing about a tap.
   const quiet = home && !written.text && !written.told && !change.busy;
   return (
     <>
@@ -58,7 +59,7 @@ export function Ask({ project, projects, pick, home = false }: { project: Projec
           {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
         </select>
       }>
-        {quiet ? null : lead ? talk && <ToLead key={id} project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />
+        {quiet ? <Button variant="outline" className="order-last" onClick={() => document.getElementById(WISH)?.focus()}>Send</Button> : lead ? talk && <ToLead key={id} project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />
           : <NoLead key={id} project={project} accounts={accounts} />}
       </Write>
       {!home && <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={() => {

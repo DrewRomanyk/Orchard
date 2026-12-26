@@ -12,21 +12,21 @@ import { useWork, type Work } from "../frame/Sidebar.tsx";
 import type { State } from "../frame/state.ts";
 import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
-import { Act, Place, Title, Wait } from "../ui/parts.tsx";
+import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
 import { useClock } from "../ui/settings.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useMinute, useRead } from "../ui/use.ts";
-import { count, howLong, list, priorityWord, short } from "../ui/words.ts";
+import { count, howLong, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
 import { Ask } from "./Ask.tsx";
 import { approved, designChanged, worker, workerChanged } from "./facts.ts";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
-import { Bars } from "./Priority.tsx";
+import { Bars, Level } from "./Priority.tsx";
 import { questionChanged, wording } from "./Question.tsx";
-import { inRow, plainList, plainResult, suggested } from "./quick.ts";
+import { inRow, ownPriority, plainList, plainResult, reasoned, suggested, TITLES } from "./quick.ts";
 import { checksChanged, onlyPassed } from "./Result.tsx";
 
 // One field for what should be done, then what needs the owner, then what is being worked on. See docs/proposals/calm-pages.md.
@@ -38,7 +38,7 @@ export function HomePage() {
   const answered = inbox?.items.filter((item) => item.kind === "lead_answered").length ?? 0;
   return (
     <div className="min-h-dvh bg-background px-4 pt-4 pb-16 font-sans text-base sm:px-8 sm:pt-7">
-      <div className="@container mx-auto grid max-w-248 grid-cols-[minmax(0,1fr)] content-start gap-7">
+      <div className="@container mx-auto grid max-w-288 grid-cols-[minmax(0,1fr)] content-start gap-7">
         <Title name="Home" className="sr-only">Home</Title>
         {work.projects?.length ? <Field projects={work.projects} /> : null}
         <NeedsYou work={work} lines={lines} />
@@ -98,7 +98,12 @@ export interface Decides {
 
 function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined }) {
   const [taken, take] = useState<ReadonlyMap<string, Taken>>(new Map());
-  const now = useMemo(() => new Map(lines?.map((one) => [one.key, one])), [lines]);
+  const now = useMemo(() => new Map(lines?.map((one) => {
+    // What was decided keeps its row. If the same thing asks again meanwhile, that is a row of its own.
+    let { key } = one;
+    for (let was = taken.get(key); was?.said !== undefined && was.one.line.since !== one.line.since; was = taken.get(key)) key += " again";
+    return [key, one];
+  })), [lines, taken]);
   const last = useRef<string[]>([]);
   const order = keepPlaces(last.current, [...now.keys()], new Set(taken.keys()));
   useEffect(() => { last.current = order; });
@@ -131,7 +136,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
           <Table framed name="Needs you" heads={["Kind", "Task", "Project", "Urgency", "Since", "Your decision"]}>
             {order.map((key) => {
               const one = taken.get(key)?.one ?? now.get(key)!;
-              return <Row key={key} one={one} said={taken.get(key)?.said} tasks={work.tasks} open={() => beginWalk(left, key, one.to)} decides={{
+              return <Row key={key} id={idOf(key)} one={one} said={taken.get(key)?.said} tasks={work.tasks} open={() => beginWalk(left.map((key) => (taken.get(key)?.one ?? now.get(key)!).key), one.key, one.to)} decides={{
                 hold: () => set(key, () => ({ one })),
                 says: (said) => set(key, () => ({ one, said })),
                 over: () => set(key, (was) => (was?.said === undefined ? undefined : was)),
@@ -147,7 +152,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
 
 const idOf = (key: string) => `needs-${key.replaceAll(" ", "-")}`;
 
-const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,1fr)_5.75rem_8.25rem_3.75rem_minmax(6rem,14rem)]";
+const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_5rem_4.75rem_3.25rem_minmax(6rem,2fr)]";
 
 /** Some browsers forget that something is a table once it is laid out another way, so the roles say it again. What needs the owner is the one table with a frame and heads. */
 function Table({ name, heads, framed = false, children }: { name: string; heads: string[]; framed?: boolean; children: ReactNode }) {
@@ -203,21 +208,20 @@ function saysOf({ line, item, list: waits, thread, draft, initiative }: Waiting,
 const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "border-border")}>Open<ChevronRight /></span>;
 
 /** All of a row opens what it is about, except for its own buttons. */
-function Row({ one, said, tasks, open, decides }: { one: Waiting; said: string | undefined; tasks: TaskSummary[] | undefined; open: () => void; decides: Decides }) {
+function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting; said: string | undefined; tasks: TaskSummary[] | undefined; open: () => void; decides: Decides }) {
   const { line, to, item, project, list: waits } = one;
   const { kind, state, title, about } = saysOf(one, tasks);
   const panel = parse(to).query.get("panel");
-  const id = idOf(one.key);
   const words = <><span className="sr-only">{kind}: </span>{title}</>;
   const draw = (about: ReactNode, buttons: ReactNode) => (
     <tr role="row" className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_3.5rem] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WIDE)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
         <p>{panel === null ? <a id={id} href={to} onClick={open} className={COVERS}>{words}</a> : <PanelLink id={id} panel={panel} onClick={open} className={COVERS}>{words}</PanelLink>}</p>
-        <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-done"><Inert text={said} /></p>}</div>
+        <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-foreground"><Inert text={said} /></p>}</div>
       </td>
       <td role="cell" className="hidden truncate p-0 text-sm text-muted-foreground @4xl:block">{project && <Inert text={project.name} />}</td>
-      <td role="cell" className="col-start-2 row-start-1 flex items-center justify-self-end gap-1.75 p-0 text-sm text-muted-foreground @4xl:col-start-auto @4xl:row-start-auto @4xl:justify-self-start">
+      <td role="cell" className="col-start-2 row-start-1 flex items-center justify-self-end gap-x-1.75 p-0 @4xl:flex-wrap text-sm text-muted-foreground @4xl:col-start-auto @4xl:row-start-auto @4xl:justify-self-start">
         <Bars level={line.priority} /><span className="sr-only">{priorityWord[line.priority]}</span>
         {line.holdsUp > 0 && <span>Blocks {count(line.holdsUp, "task")}</span>}
       </td>
@@ -231,7 +235,7 @@ function Row({ one, said, tasks, open, decides }: { one: Waiting; said: string |
   if (item?.kind === "question" || item?.kind === "result") {
     return <OfTask item={item} project={project} decides={decides} plainly={plainly} draw={draw} />;
   }
-  if (waits) return <OfList message={waits.message} projectId={waits.projectId} decides={decides} plainly={plainly} draw={draw} />;
+  if (waits) return <OfList message={waits.message} projectId={waits.projectId} project={project} decides={decides} plainly={plainly} draw={draw} />;
   return draw(plainly, OPENS);
 }
 
@@ -255,7 +259,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const ready = task && phase && result && plainResult(phase, task, project) ? result : undefined;
   const answer = useChange();
   const receiver = phase && worker(phase);
-  const question = useShown(asks && receiver && { question: wording(asks), receiver }, { question: questionChanged, receiver: workerChanged });
+  const question = useShown(asks && receiver && { question: { id: asks.id, ...wording(asks) }, receiver }, { question: questionChanged, receiver: workerChanged });
   const accept = useChange();
   const checks = phase?.checks.map(({ name, state, attempt }) => ({ name, state, attempt })) ?? [];
   const decision = useShown(ready && task && {
@@ -264,24 +268,32 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
   });
   if (asks && task) {
-    const best = suggested(asks);
+    const [best, why] = [suggested(asks), reasoned(asks)];
     const options = best ? [best, ...asks.options.filter((one) => one !== best)] : asks.options;
     const send = (was: NonNullable<typeof question.facts>, option: (typeof options)[number]) => {
       decides.hold();
-      void answer.send<Task, Answer>(`${paths.request(asks.id)}/answer`, { version: was.question.version, publication: was.question.publication, responseId: option.responseId, ...was.receiver }, {
-        say: `Answered: ${plain(option.label)}`, shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says(option.label),
+      void answer.send<Task, Answer>(`${paths.request(was.question.id)}/answer`, { version: was.question.version, publication: was.question.publication, responseId: option.responseId, ...was.receiver }, {
+        say: `Answered: ${plain(option.label)}`, shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says(`“${option.label}”`),
       }).then(decides.over);
     };
-    const [first, ...others] = options.map((option) => ({ name: <><Inert text={option.label} />{option === best && <span className="sr-only">, suggested</span>}</>, title: plain(option.consequence), ...(option === best && { look: "first" as const }), onAct: (was: NonNullable<typeof question.facts>) => send(was, option) }));
+    const [first, ...others] = options.map((option) => ({ name: <><Inert text={option.label} />{option === best && <span className="sr-only">, suggested</span>}</>, ...(option === best && { look: "first" as const }), onAct: (was: NonNullable<typeof question.facts>) => send(was, option) }));
     return draw(
-      <><p><Inert text={asks.ask} /></p>{asks.leadNote ? <p>The Lead says: “<Inert text={asks.leadNote} />”</p> : best?.consequence && <p className="line-clamp-1"><Inert text={best.consequence} /></p>}</>,
-      <Above><Act size="sm" change={answer} shown={question} {...first!} also={others}>{first!.name}</Act></Above>,
+      <>
+        <p className="text-foreground"><Inert text={asks.ask} /></p>
+        <p><Quote text={asks.situation} /></p>
+        {asks.leadNote !== undefined && <p>The Lead says: <Quote text={asks.leadNote} /></p>}
+        {asks.ownerBecause !== undefined && <p><Inert text={asks.ownerBecause} /></p>}
+        {options.map(({ responseId, label, consequence }) => consequence && <p key={responseId}><b className="font-semibold"><Inert text={label} />:</b> <Inert text={consequence} /></p>)}
+        {why !== undefined && <p>The worker suggests: <Quote text={why} /></p>}
+        <p>If nobody answers: <Quote text={asks.safeDefault} /></p>
+      </>,
+      <Above><Act size="sm" about={decides.focus} change={answer} shown={question} {...first!} also={others}>{first!.name}</Act></Above>,
     );
   }
   if (ready && task && phase) {
     return draw(
-      <><p className="line-clamp-2"><Inert text={ready.summary} /></p><p className="font-semibold text-done">{phase.checks.length === 1 ? "The check passed" : `All ${phase.checks.length} checks passed`}</p></>,
-      <Above><Act size="sm" change={accept} shown={decision} title={`Commit ${short(ready.commit)}`} onAct={(was) => {
+      <><p><Inert text={ready.summary} /></p><p className="font-semibold text-done">{phase.checks.length === 1 ? "The check passed" : `All ${phase.checks.length} checks passed`}</p></>,
+      <Above><Act size="sm" about={decides.focus} change={accept} shown={decision} title={`Commit ${short(ready.commit)}`} onAct={(was) => {
         decides.hold();
         void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, decision: "accept" }, {
           say: "Accepted", shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says("Accepted"),
@@ -293,19 +305,29 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   return draw(<>{plainly}<Place id={answer.place} /><Place id={accept.place} /></>, OPENS);
 }
 
-function OfList({ projectId, message, decides, plainly, draw }: Draws & { projectId: string; message: number | undefined }) {
+function OfList({ projectId, project, message, decides, plainly, draw }: Draws & { projectId: string; project: Project | undefined; message: number | undefined }) {
   const found = useRead(paths.read.proposals(projectId)).value?.find((one) => one.state === "open" && one.message?.n === message);
   const change = useChange();
   const shown = useShown(found && { list: { number: found.number, tasks: found.tasks }, base: found.base, flags: found.flags }, {
     list: "the list", base: "the base branch of the project", flags: "the flag of a task that this list waits for",
   });
   if (!found) return draw(plainly, OPENS);
-  const titles = <p className="line-clamp-3"><Inert text={list(found.tasks.map(({ title }) => `“${title}”`))} /></p>;
+  const { tasks } = found;
+  const drawn = tasks.length > TITLES ? tasks.slice(0, TITLES - 1) : tasks;
+  const titles = (
+    <ul className="list-none pl-0!">
+      {drawn.map((line) => {
+        const priority = ownPriority(line, project);
+        return <li key={line.key} className="flex flex-wrap items-center gap-x-2.5"><Quote text={line.title} />{priority && <Level level={priority} />}</li>;
+      })}
+      {drawn.length < tasks.length && <li>and {tasks.length - drawn.length} more</li>}
+    </ul>
+  );
   if (!plainList(found)) return draw(<>{titles}<Place id={change.place} /></>, OPENS);
-  const many = found.tasks.length;
+  const many = tasks.length;
   return draw(
     titles,
-    <Above><Act size="sm" change={change} shown={shown} title="Their designs stay drafts, and nothing starts" onAct={(was) => {
+    <Above><Act size="sm" about={decides.focus} change={change} shown={shown} title="Their designs stay drafts, and nothing starts" onAct={(was) => {
       decides.hold();
       void change.send<Proposal[], AcceptProposal>(`${paths.project(projectId)}/proposals/accept`, { proposal: was.list.number, base: was.base, flags: was.flags, starts: [] }, {
         say: `${count(many, "task")} created`, shows: paths.read.proposals(projectId), focus: decides.focus, done: () => decides.says(`${count(many, "task")} created`),
@@ -343,7 +365,7 @@ function Running({ item, title }: { item: InboxItem; title: string }) {
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">
         {lead ? <>The Lead looks at its {item.kind}</>
           : !step ? "Begins"
-          : step.kind === "ran" ? <>Runs <Inert text={step.text} /></> : step.kind === "edited" ? <>Changes <Inert text={step.text} /></> : <Inert text={step.text} />}
+          : step.kind === "ran" ? <>Runs <Inert text={step.text} /></> : step.kind === "edited" ? <>Changes <Inert text={step.text} /></> : <><Inert text={item.detail.replace(/^On /, "")} />: <Quote text={step.text} /></>}
       </p></td>
       <td role="cell" className="hidden truncate p-0 text-sm text-muted-foreground @4xl:block">{!lead && <Inert text={item.detail} />}</td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={item.at} /></td>

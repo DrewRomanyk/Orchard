@@ -221,8 +221,7 @@ export function Write({ to, talk, apart, written, change, id, label, look, besid
       {told !== undefined && !change.busy && <p>It is not known whether this arrived. If you send it again, it does not arrive twice.</p>}
       {waits > 0 && !told && apart && (!box || text) && <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className="text-primary" href={href(["projects", apart, "lead"])}>its page</a>.</p>}
       {waits > 0 && !told && !apart && <p>{waits === 1 ? "Your message above has" : `${waits} of your messages above have`} no answer yet. {to.is === "Lead" ? "The Lead gets" : "An agent gets"} {waits === 1 ? "it" : "them"} as soon as you start {to.is === "Lead" ? "it" : "one"}, also without more words.</p>}
-      {box && beside}
-      {children}
+      {box ? <div className="flex w-full flex-wrap items-start justify-between gap-2 *:w-full [&>.act]:order-last [&>.act]:w-auto [&>button]:w-auto [&>select]:order-last [&>select]:w-auto">{beside}{children}</div> : children}
     </section>
   );
 }

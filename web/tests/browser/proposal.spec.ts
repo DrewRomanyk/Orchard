@@ -16,12 +16,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     const { mock } = orchard;
     await orchard.open();
     await needsYou(page, 8);
-    mock.proposes();
+    mock.proposes().tasks[2]!.priority = "high";
     await needsYou(page, 9);
     await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toContainText("9");
     if (test.info().project.name === "phone") await page.keyboard.press("Escape");
     const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").last();
-    await expect(row).toContainText("“Write a month as CSV”, “Name the kept edits in the export” and “Export button”");
+    await expect(row).toContainText("“Write a month as CSV”“Name the kept edits in the export”“Export button”High priority");
     await audit(page);
     await row.getByRole("link", { name: "New tasks: New tasks from the Lead" }).click();
     await expect(title(page)).toHaveText("3 new tasks from the Lead");
@@ -41,6 +41,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(kept.getByRole("link", { name: "Nothing is lost when a worker stops" })).toHaveAttribute("href", "#/initiatives/i-handoff");
     await expect(button).toContainText("Build waits until “Write a month as CSV” is merged. Why: “It calls the code that writes the file.” It is in this list too.");
     await expect(button.getByRole("link", { name: "Open that task" })).toHaveAttribute("href", "#/tasks/t-late");
+    await expect(button).toContainText("High priority");
+    await expect(format).not.toContainText("priority");
     await expect(button).toContainText("Nothing of it starts before you approve its design.");
     await expect(button).not.toContainText("where the button goes on a phone");
     await button.getByText("The draft of its design").click();
