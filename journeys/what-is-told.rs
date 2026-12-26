@@ -1636,6 +1636,8 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
         }
         "instead" => json!({ "id": "s99", "tries": 1 }),
+        // Leaving it out says that nothing starts with the usual agent.
+        "usual" => return vec![json!({ "agent": { "accountId": "a99" } })],
         // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
         "sends" if right.is_none() => return vec![],
         _ => json!(1),
@@ -2282,20 +2284,29 @@ fn lead_at_work(place: &Place) -> Value {
     json!({ "id": rows[0], "run": { "generation": 1 } })
 }
 
-/// The Lead sends two lists. The owner declines the first and accepts the second.
-fn tap_a_list(taps: &mut Taps, place: &Place, project: &str) {
+/// The Lead sends two lists. The owner declines the first and accepts the second, whose last task
+/// starts by itself. It never does here, because it waits for the first one to be merged.
+fn tap_a_list(taps: &mut Taps, place: &Place, project: &str, pause: &Value) {
     let lead = lead_at_work(place);
-    let list: Value =
+    let mut list: Value =
         serde_json::from_str(include_str!("../contracts/proposal/example.json")).unwrap();
-    let mut list = json!({ "why": "Small.", "tasks": [list["tasks"][1]] });
-    list["tasks"][0]["waits"] = json!([]);
+    let tasks = list["tasks"].as_array_mut().unwrap();
+    tasks.truncate(2);
+    tasks[0].as_object_mut().unwrap().remove("starts");
+    tasks[0]["design"]["accept"] = false.into();
+    tasks[1]["design"]["accept"] = true.into();
+    let (list, last) = (json!({ "why": "Small.", "tasks": tasks }), &tasks[1]["key"]);
     let id = project.trim_start_matches("/api/projects/");
+    let shown = taps.orchard.get("/api/projects");
+    let mut shown = shown.as_array().unwrap().iter();
+    let shown = shown.find(|one| one["id"] == id).unwrap();
     for (tap, more, state) in [
         ("decline", json!({}), "declined"),
         (
             "accept",
             json!({
-                "starts": [], "base": "main", "flags": [],
+                "starts": [{ "key": last, "accountId": STAND_IN, "kind": "stand_in", "signedIn": STAND_IN }],
+                "base": "main", "flags": [], "usual": { "agent": shown["agent"] }, "pause": pause,
                 "startsFrom": taps.orchard.starts_from(&json!({ "projectId": id })),
             }),
             "accepted",
@@ -2830,7 +2841,7 @@ finish
     });
     let path = format!("{question}/ask-lead");
     taps.tap("POST /api/requests/:id/ask-lead", &path, &ask);
-    tap_a_list(&mut taps, &place, &project);
+    tap_a_list(&mut taps, &place, &project, number);
     let path = format!("{project}/lead/messages");
     let write = json!({
         "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
