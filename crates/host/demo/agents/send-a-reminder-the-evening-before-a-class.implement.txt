@@ -1,13 +1,4 @@
-say I read the brief first.
-call get_brief {}
-call take_messages {}
-run cat src/timetable.js
-say “The evening before” needs an hour, and the design names none.
-call request_help {"kind": "clarification", "goal": "Send the reminder at the right time", "situation": "Classes begin between 7:30 and 19:00. The design says “the evening before” and that nobody is to be woken up.", "ask": "Which hour counts as the evening before?", "blocking": true, "safeDefault": "No reminder goes out. The phase waits."}
-finish
-
-== run 2
-say Six in the evening, in the time of the gym.
+say I read the brief first. The hour is given, so what is left is who gets a message and who does not.
 call get_brief {}
 call take_messages {}
 apply reminders
@@ -16,4 +7,13 @@ call save_progress {"note": "Reminders are chosen and written. Sending them is t
 call attach_evidence {"claim": "Each reminder goes out once", "method": "node --test", "observed": "Between 17:50 and 18:00 there is one, and between 18:00 and 18:10 none"}
 call attach_evidence {"claim": "Whoever booked that evening gets none", "method": "node --test", "observed": "A booking of 20:00 for the next morning gives an empty list"}
 call finish_phase {"summary": "At six in the evening before, everybody with a place gets one message with the time, the class and how to cancel.", "gaps": ["The summer time change was not tried. On that day the reminder may be an hour off."]}
+finish
+
+== run 2
+say I read your note and look at what is there.
+call get_brief {}
+call take_messages {}
+run node --test
+call save_progress {"note": "Read the note. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "The reminders are as they were. Nothing changed since the last result.", "gaps": ["I could not tell from the note what should be different. Say which message should read otherwise, and how."]}
 finish
