@@ -84,7 +84,7 @@ pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
     Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
-pub use read::*;
+pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, GoesOn, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};

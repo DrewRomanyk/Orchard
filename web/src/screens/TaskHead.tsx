@@ -2,7 +2,7 @@ import * as paths from "../api/paths.ts";
 import type { Account, InboxItem, Phase, Run, Task } from "../api/types.ts";
 import { cn } from "cn";
 import { Glyph, Sign } from "../frame/Glyph.tsx";
-import { inWords, isQuiet, statesOf, unseenIn, type State } from "../frame/state.ts";
+import { inWords, isQuiet, statesOf, stepColor, unseenIn, type State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { useRead } from "../ui/use.ts";
@@ -38,11 +38,11 @@ export function Head({ task, accounts, steps }: { task: Task; accounts: Account[
     <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start text-base">
       {/* The line keeps its place while the inbox loads, so that nothing jumps. */}
       <p className="mb-1.5 flex min-h-5 w-full flex-wrap items-start gap-x-2 text-sm leading-5">
-        {now && <Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign>}
+        {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign></span>}
         {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
         {by && <span className="ml-auto text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}
       </p>
-      <Title name={task.title} className="font-sans text-2xl font-bold tracking-normal text-balance"><Inert text={task.title} /></Title>
+      <Title name={task.title} className="font-sans text-2xl font-semibold tracking-normal text-balance"><Inert text={task.title} /></Title>
       <Way steps={steps} state={now?.state} />
     </header>
   );
@@ -52,8 +52,6 @@ const PILL = "gap-1.5 rounded-full py-0 pr-2.5 pl-1.75 font-semibold";
 
 /** The steps of the task's own workflow and what follows it. What is done leads to what it made. */
 function Way({ steps, state }: { steps: Linked[]; state: State | undefined }) {
-  const color = !state || state === "waiting" || state === "dropped" ? "bg-muted text-foreground"
-    : state === "working" ? "bg-working-soft text-working" : isQuiet(state) ? "bg-done-soft text-done" : "bg-needs-soft text-needs";
   return (
     <ol aria-label="The way of this task" className="mt-5 mb-6.5 flex w-full list-none items-center text-sm font-medium text-muted-foreground">
       {steps.map(({ key, word, is, to, here }, i) => {
@@ -65,11 +63,11 @@ function Way({ steps, state }: { steps: Linked[]; state: State | undefined }) {
             <span className="sr-only">{is === "past" ? ", done" : now ? ", now" : is === "left" ? ", left out" : ", later"}</span>
           </>
         );
-        const looks = cn("flex min-h-7 min-w-0 items-center gap-1.5 text-inherit no-underline touch:min-h-touch", now ? `${PILL} touch:min-h-8 ${color}` : here ? `${PILL} touch:min-h-8 inset-ring inset-ring-input` : "");
+        const looks = cn("relative flex min-h-7 min-w-0 items-center gap-1.5 text-inherit no-underline touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-2", now ? `${PILL} ${stepColor(state)}` : here ? `${PILL} inset-ring inset-ring-input` : "");
         return (
           <li key={key} className={cn("contents", is === "past" && "text-done")}>
             {i > 0 && <span aria-hidden="true" className={cn("mx-2 h-px min-w-1.5 flex-1 @max-[43rem]:mx-1", ["past", "left"].includes(steps[i - 1]!.is) ? "bg-done/45" : "bg-border")} />}
-            {to === undefined ? <span className={looks}>{inside}</span>
+            {to === undefined ? <span aria-current={here ? "page" : undefined} className={looks}>{inside}</span>
               : <a id={key} href={to} aria-current={here ? "page" : now ? "step" : undefined} className={cn(looks, "hover:underline", is === "past" && "text-done")}>{inside}</a>}
           </li>
         );

@@ -15,20 +15,28 @@ const page = {
   /** The owner taps or types. */
   own: () => {},
 };
-const button = { y: 100, scrolled: 0, dataset: {} as Record<string, string> };
+const button = { y: 100, scrolled: 0, says: "Accept", dataset: {} as Record<string, string> };
+/** Two buttons are drawn one after the other: this ends the one there is, and another one comes in its place. */
+let replace = () => {};
 const element = {
   dataset: button.dataset,
+  get textContent() { return button.says; },
   getBoundingClientRect: () => ({ x: 0, y: button.y, width: 80 }),
   parentElement: { scrollLeft: 0, get scrollTop() { return button.scrolled; }, parentElement: null },
 };
 
 let vite: ViteDevServer;
 let isMoved: () => boolean;
+let time = 10_000;
 before(async () => {
   Object.assign(globalThis, {
     standIns: {
       useRef: (current: unknown) => ({ current }),
       useEffect: (effect: () => void) => effect(),
+      useLayoutEffect: (effect: () => () => void) => {
+        let end = effect();
+        replace = () => { end(); end = effect(); };
+      },
       useHost: () => ({ subscribe: (hears: () => void) => ((page.news = hears), () => {}) }),
     },
     addEventListener: (_: string, hears: () => void) => (page.own = hears),
@@ -39,14 +47,16 @@ before(async () => {
     name: "stand-ins",
     enforce: "pre",
     transform: (code, file) => (!file.endsWith("/moved.ts") ? undefined
-      : `const { useRef, useEffect, useHost } = globalThis.standIns;\n${code.replace(/^import .* from "(react|\.\/use\.ts)";$/gm, "")}`),
+      : `const { useRef, useEffect, useLayoutEffect, useHost } = globalThis.standIns;\n${code.replace(/^import .* from "(react|\.\/use\.ts)";$/gm, "")}`),
   });
   const { useMoved } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
   isMoved = useMoved({ current: element as unknown as HTMLElement });
 });
+before(() => { performance.now = () => time; });
 after(() => vite.close());
 beforeEach(() => {
-  Object.assign(button, { y: 100, scrolled: 0 });
+  Object.assign(button, { y: 100, scrolled: 0, says: "Accept" });
+  time += 10_000;
   delete button.dataset.moved;
 });
 const still = (t: TestContext) => t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -68,6 +78,7 @@ test("a tap that comes before the next frame counts for what stood there too", (
   page.news();
   button.y = 40;
   assert.equal(isMoved(), true);
+  t.mock.timers.tick(500);
 });
 
 test("a button that stayed, or that the owner moved, takes the tap at once", (t) => {
@@ -81,5 +92,28 @@ test("a button that stayed, or that the owner moved, takes the tap at once", (t)
   page.own();
   page.news();
   button.y = 300;
+  assert.equal(isMoved(), false, "it follows from the owner's own tap");
+  t.mock.timers.tick(1);
+});
+
+test("a button that does something else since the last news takes no tap for a moment, although it stayed", (t) => {
+  still(t);
+  page.news();
+  button.says = "Accept and open the pull request";
+  page.drawn();
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(500);
+  assert.equal(isMoved(), false);
+});
+
+test("a button that comes in the place of another one takes no tap for a moment, unless the owner called it", (t) => {
+  still(t);
+  replace();
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(500);
+  assert.equal(isMoved(), false);
+  time += 10_000;
+  page.own();
+  replace();
   assert.equal(isMoved(), false, "it follows from the owner's own tap");
 });

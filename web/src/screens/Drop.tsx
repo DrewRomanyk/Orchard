@@ -105,7 +105,7 @@ export function Dropped({ task }: { task: Task }) {
       <Act change={change} shown={shown} onAct={(was) =>
         void change.send<Task, TakeUpTask>(paths.task(task.id) + "/take-up", {
           publication: was.design?.number ?? 0, ...(was.resultId !== undefined && { resultId: was.resultId }), ...opening(was.opens),
-        }, { say: "Taken up again. Nothing has started.", shows: paths.read.task(task.id), focus: "overview" })}>Take it up again</Act>
+        }, { say: "Taken up again. Nothing has started.", shows: paths.read.task(task.id), focus: "title" })}>Take it up again</Act>
     </section>
   );
 }

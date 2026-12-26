@@ -169,6 +169,8 @@ impl Visitor {
                 despite_checks: None,
                 decision: Verdict::Accept,
                 note: None,
+                continues: false,
+                sends: None,
             };
             task = (self.orchard)
                 .decide_result(&self.owner, &phase.id, accept)

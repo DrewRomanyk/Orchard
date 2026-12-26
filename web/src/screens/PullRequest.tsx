@@ -249,7 +249,7 @@ export function WhatGoes({ task, one, busy, again = false }: { task: Task; one: 
       {without && <p className="note"><b>You accepted it<Inert text={without} />.</b>{!onto && ` The text ${says ? "says so" : "does not say so"}.`}</p>}
       {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed when you accepted it:</b> <Inert text={list(sends.notPassed.map((c) => `${c.name} (${checkWord[c.state].toLowerCase()})`))} />.</p>}
       {of.mergedUnsure && <p className="note"><b>Orchard cannot tell whether everything that was merged before is still in <Name of={sends.base} />.</b> Others changed the same lines since.</p>}
-      <Conflicts of={of} />
+      {of.conflicts?.length !== 0 && <Conflicts of={of} />}
       <Unseen title={title} text={text} clear={() => write({ title: seen(title), text: seen(text) })} />
       {becomes && becomes.byItself.length > 0 && <Counts of={becomes} follows={onto ? "Orchard follows it under this task." : "From then on Orchard follows it under this task."} />}
       {written.oldTitle && <OldWords words={{ about: written.about, text: written.title ?? "", old: written.oldTitle }} set={({ text }) => write({ ...(text !== undefined && { title: text.replaceAll("\n", " ") }), oldTitle: "" })} />}
@@ -282,6 +282,7 @@ export function WhatGoes({ task, one, busy, again = false }: { task: Task; one: 
             ...(sends.joined ? [["Brings in", <><Name of={sends.base} /> up to <code>{short(sends.joined)}</code>. The files below are all that this task changes on top of that.</>] as [string, ReactNode]] : []),
           ]} />
           <Files changes={changes} closed />
+          {of.conflicts?.length === 0 && <Conflicts of={of} />}
           {becomes && becomes.byItself.length === 0 && <Counts of={becomes} follows={onto ? "Orchard follows it under this task." : "From then on Orchard follows it under this task."} />}
           {of.create && <Opening of={of.create} place={place} />}
           <p className="text-muted-foreground">It goes as one commit, as you on GitHub{becomes?.opens && <>, and its kind “<Inert text={becomes.title} />” opens the pull request</>}. That may start programs there with the secrets of the repository, before anybody merges. Orchard cannot take it back, and neither the mails about it.{becomes ? "" : " Orchard merges nothing."}</p>

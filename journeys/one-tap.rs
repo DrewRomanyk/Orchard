@@ -1,11 +1,15 @@
 //! One yes is enough. The owner approves a design and its phases start, one after the other. They answer
-//! a question and the same phase goes on. Nobody taps a second time, and nothing starts twice.
+//! a question or send a result back, and the same phase goes on. They accept the last result, and its
+//! pull request opens. Nobody taps a second time, and nothing happens twice.
 
 mod program;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod sending;
 
 use std::{thread, time::Duration};
 
 use program::*;
+use sending::{ended, made_up_github, send_all};
 use serde_json::{Value, json};
 
 const WORKS: &str = r#"
@@ -118,7 +122,11 @@ fn from_the_design_to_the_last_phase_nobody_taps_to_start() {
     while stuck().is_null() {
         thread::sleep(Duration::from_millis(40));
     }
-    assert!(text(&stuck()).starts_with("Decide first what"), "{}", stuck());
+    assert!(
+        text(&stuck()).starts_with("Decide first what"),
+        "{}",
+        stuck()
+    );
     orchard.allow_spending();
     let names = task["phases"].as_array().unwrap().iter();
     for name in names.map(|phase| text(&phase["name"])) {
@@ -196,10 +204,21 @@ fn an_answer_lets_the_same_phase_go_on_once() {
     silent["requestId"] = new_id().into();
     silent.as_object_mut().unwrap().remove("responseId");
     let (status, why) = orchard.refused(&path, &silent);
-    assert_eq!((status, open_question(&orchard.task(&task))["state"].as_str()), (422, Some("open")), "{why}");
+    assert_eq!(
+        (
+            status,
+            open_question(&orchard.task(&task))["state"].as_str()
+        ),
+        (422, Some("open")),
+        "{why}"
+    );
 
     // Every part of it is what was on screen.
-    for (part, wrong) in [("accountId", json!("codex")), ("plan", json!(7)), ("asks", json!({ "effort": "high" }))] {
+    for (part, wrong) in [
+        ("accountId", json!("codex")),
+        ("plan", json!(7)),
+        ("asks", json!({ "effort": "high" })),
+    ] {
         let mut old = body.clone();
         old["requestId"] = new_id().into();
         old["continues"][part] = wrong;
@@ -221,7 +240,11 @@ fn an_answer_lets_the_same_phase_go_on_once() {
     assert_eq!(statuses, [200, 409]);
     let shown = orchard.until_status(&task, "Implement", "result");
     assert_eq!(ran(&shown, "Implement"), 2);
-    assert_eq!(phase(&shown, "Implement")["goesOn"], Value::Null, "it is used up");
+    assert_eq!(
+        phase(&shown, "Implement")["goesOn"],
+        Value::Null,
+        "it is used up"
+    );
     stays_with(&orchard, &project, &task, 2);
 
     // A page from before only records the answer.
@@ -253,9 +276,16 @@ fn an_answer_waits_for_what_is_in_its_way() {
         let (path, body) = answer_and_go_on(asks);
         orchard.tap(&path, &body);
     }
-    assert_eq!(goes_on(&paused)["says"], "It goes on once the project does.");
+    assert_eq!(
+        goes_on(&paused)["says"],
+        "It goes on once the project does."
+    );
     stays_with(&orchard, &project, &paused, 1);
-    assert_eq!(goes_on(&paused)["stuck"], Value::Null, "a pause asks nobody");
+    assert_eq!(
+        goes_on(&paused)["stuck"],
+        Value::Null,
+        "a pause asks nobody"
+    );
     // The owner can take it back, and then it is a tap on Continue again.
     let ask = json!({ "number": goes_on(&taken)["number"] });
     orchard.tap(&format!("/api/tasks/{taken}/ask-first"), &ask);
@@ -269,8 +299,16 @@ fn an_answer_waits_for_what_is_in_its_way() {
         starts.map(seen).collect::<Vec<_>>()
     };
     assert_eq!(named(&starts).len(), 1);
-    assert_eq!(orchard.refused(&go_on, &json!({ "pause": number, "starts": [] })).0, 409);
-    orchard.tap(&go_on, &json!({ "pause": number, "starts": named(&starts) }));
+    assert_eq!(
+        orchard
+            .refused(&go_on, &json!({ "pause": number, "starts": [] }))
+            .0,
+        409
+    );
+    orchard.tap(
+        &go_on,
+        &json!({ "pause": number, "starts": named(&starts) }),
+    );
     let shown = orchard.until_status(&paused, "Implement", "result");
     assert_eq!(ran(&shown, "Implement"), 2);
 
@@ -284,7 +322,10 @@ fn an_answer_waits_for_what_is_in_its_way() {
     let inbox = orchard.get("/api/inbox")["items"].clone();
     let mut inbox = inbox.as_array().unwrap().iter();
     let row = inbox.find(|item| item["taskId"] == spent).unwrap();
-    assert_eq!((&row["section"], &row["detail"]), (&json!("needs_you"), &goes_on(&spent)["stuck"]));
+    assert_eq!(
+        (&row["section"], &row["detail"]),
+        (&json!("needs_you"), &goes_on(&spent)["stuck"])
+    );
     let budget = json!({ "budget": "no_limit", "was": "spent" });
     orchard.tap("/api/accounts/stand-in/budget", &budget);
     let shown = orchard.until_status(&spent, "Implement", "result");
@@ -322,5 +363,224 @@ fn a_new_design_goes_on_with_what_is_left() {
     orchard.tap(&path, &body);
     orchard.until_status(id(&other), "Implement", "stopped");
     stays_with(&orchard, &project, id(&other), 1);
+    orchard.stop();
+}
+
+/// The last result of a task whose work goes to GitHub, and what GitHub was asked.
+struct Last {
+    place: Place,
+    github: std::path::PathBuf,
+}
+
+impl Last {
+    fn new() -> Self {
+        let place = Place::new();
+        let (_, github) = made_up_github(&place);
+        Self { place, github }
+    }
+
+    /// Everything but the last phase is accepted.
+    fn result(&self, orchard: &Orchard) -> String {
+        let project = orchard.add_project_with(&self.place, &json!([]));
+        let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+        let path = format!("/api/projects/{project}/upstream");
+        orchard.tap(&path, &json!({ "upstream": at }));
+        let task = orchard.add_task(&project, "Alarms");
+        for name in ["Implement", "Verify", LAST] {
+            orchard.start_phase(&task, name);
+            orchard.until_status(&task, name, "result");
+            if name != LAST {
+                orchard.accept(&task, name, true);
+            }
+        }
+        task
+    }
+
+    fn opened(&self) -> usize {
+        let asked = std::fs::read_to_string(self.github.join("asked")).unwrap_or_default();
+        asked.matches("POST").count()
+    }
+}
+
+const LAST: &str = "Review";
+
+/// “Accept and open the pull request”, for exactly what the page shows.
+fn accept_and_send(orchard: &Orchard, task: &str) -> (String, Value) {
+    let shown = orchard.task(task);
+    let result = text(&phase(&shown, LAST)["result"]["id"]).to_owned();
+    let would = orchard.get(&format!("/api/tasks/{task}/pull-request?result={result}"));
+    let (path, mut body) = decide(&shown, LAST, "accept");
+    body["requestId"] = new_id().into();
+    body["sends"] = send_all(&would);
+    (path, body)
+}
+
+#[test]
+fn accepting_the_last_result_opens_its_pull_request() {
+    let last = Last::new();
+    let orchard = Orchard::start(&last.place);
+    let task = last.result(&orchard);
+    let status = |name: &str| orchard.until_status(&task, LAST, name);
+
+    // Without the result, there is nothing to send yet. Another one never waited for the owner.
+    let would = format!("/api/tasks/{task}/pull-request");
+    assert_eq!(orchard.try_get(&would).unwrap().0, 409);
+    let earlier = phase(&status("result"), "Implement")["result"]["id"].clone();
+    let other = format!("{would}?result={}", text(&earlier));
+    assert_eq!(orchard.try_get(&other).unwrap().0, 409);
+
+    // Whatever differs from the screen refuses both, and nothing was accepted or sent.
+    let (path, body) = accept_and_send(&orchard, &task);
+    let wrong = [
+        ("/commit", json!("0".repeat(40))),
+        ("/publication", json!(7)),
+        ("/sends/sends/author", json!("Sam <sam@example.com>")),
+        ("/sends/sends/repository", json!("tide/clock")),
+        ("/sends/sends/branch", json!("main")),
+        ("/sends/sends/resultId", earlier),
+        ("/sends/title", json!("")),
+        ("/decision", json!("send_back")),
+    ];
+    for (part, wrong) in wrong {
+        let mut old = body.clone();
+        old["requestId"] = new_id().into();
+        *old.pointer_mut(part).unwrap() = wrong;
+        let (code, why) = orchard.refused(&path, &old);
+        assert!([409, 422].contains(&code), "{part}: {code} {why}");
+        assert!(!why.contains("is accepted"), "{part}: {why}");
+        assert_eq!(
+            phase(&status("result"), LAST)["result"]["decision"],
+            Value::Null,
+            "{part}"
+        );
+    }
+    assert_eq!(orchard.task(&task)["pullRequest"], Value::Null);
+    assert_eq!(last.opened(), 0);
+
+    // Two screens at once, and then the first of them once more.
+    let mut again = body.clone();
+    again["requestId"] = new_id().into();
+    let codes = thread::scope(|scope| {
+        let taps = [&body, &again].map(|body| {
+            let (orchard, path) = (&orchard, &path);
+            scope.spawn(move || orchard.try_tap(path, body).unwrap().0)
+        });
+        taps.map(|tap| tap.join().unwrap())
+    });
+    let mut sorted = codes;
+    sorted.sort_unstable();
+    assert_eq!(sorted, [200, 409]);
+    let sent = ended(&orchard, &task, 1);
+    assert_eq!(
+        (&sent["state"], &sent["number"]),
+        (&json!("opened"), &json!(7)),
+        "{sent}"
+    );
+    assert_eq!(sent["title"], body["sends"]["title"]);
+    let mine = if codes[0] == 200 { &body } else { &again };
+    orchard.tap(&path, mine);
+    // The same tap says one thing only.
+    let mut other = mine.clone();
+    other["sends"]["title"] = "Another".into();
+    assert_eq!(orchard.try_tap(&path, &other).unwrap().0, 422);
+    let done = orchard.task(&task);
+    assert_eq!(phase(&done, LAST)["result"]["decision"]["accepted"], true);
+    assert_eq!(
+        (done["stage"].as_str(), last.opened()),
+        (Some("on_its_way"), 1)
+    );
+    orchard.stop();
+}
+
+/// The yes to the result is kept, whatever becomes of the sending.
+#[test]
+fn what_was_accepted_stays_so_when_nothing_was_sent() {
+    let last = Last::new();
+    let orchard = Orchard::start(&last.place);
+    let task = last.result(&orchard);
+    let (path, body) = accept_and_send(&orchard, &task);
+    orchard.stop();
+    let orchard = Orchard::start_and_die_at(&last.place, Some("accept recorded"));
+    assert_eq!(orchard.try_tap(&path, &body), None);
+    orchard.died();
+
+    // Meanwhile somebody else would be the author. The page never got its answer, and asks again.
+    last.place.git(&["config", "user.name", "Sam"]);
+    let orchard = Orchard::start(&last.place);
+    let (code, why) = orchard.refused(&path, &body);
+    assert_eq!(code, 409, "{why}");
+    assert!(
+        why.starts_with("The result is accepted. Nothing was sent yet: "),
+        "{why}"
+    );
+    let shown = orchard.task(&task);
+    assert_eq!(
+        (shown["stage"].as_str(), &shown["pullRequest"]),
+        (Some("on_its_way"), &Value::Null)
+    );
+
+    // As it was on screen, the same tap goes on where it ended.
+    last.place.git(&["config", "user.name", "Kim"]);
+    orchard.tap(&path, &body);
+    assert_eq!(ended(&orchard, &task, 1)["state"], "opened");
+    orchard.tap(&path, &body);
+    assert_eq!(last.opened(), 1);
+    orchard.stop();
+}
+
+#[test]
+fn what_is_sent_back_goes_on_once() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [task, other] = ["Alarms", "Bells"].map(|title| orchard.add_task(&project, title));
+    let back = |task: &str| {
+        orchard.start_phase(task, "Implement");
+        let shown = orchard.until_status(task, "Implement", "result");
+        let (path, mut body) = decide(&shown, "Implement", "send_back");
+        body["requestId"] = new_id().into();
+        body["note"] = "Ring once.".into();
+        body["continues"] = json!({
+            "accountId": phase(&shown, "Implement")["run"]["accountId"],
+            "plan": shown["plan"]["version"],
+        });
+        (path, body)
+    };
+
+    let (path, body) = back(&task);
+    let wrong = [
+        ("/decision", json!("accept")),
+        ("/continues/accountId", json!("codex")),
+        ("/continues/plan", json!(7)),
+        ("/note", json!(" ")),
+    ];
+    for (part, wrong) in wrong {
+        let mut old = body.clone();
+        old["requestId"] = new_id().into();
+        *old.pointer_mut(part).unwrap() = wrong;
+        let (code, why) = orchard.refused(&path, &old);
+        assert!([409, 422].contains(&code), "{part}: {code} {why}");
+        orchard.until_status(&task, "Implement", "result");
+    }
+    orchard.tap(&path, &body);
+    let again = orchard.until(&task, "Implement", |phase| {
+        phase["status"] == "result" && phase["run"]["generation"] == 2
+    });
+    assert!(
+        orchard
+            .log_text(phase(&again, "Implement"))
+            .contains("Ring once.")
+    );
+    orchard.tap(&path, &body);
+    stays_with(&orchard, &project, &task, 2);
+
+    // Alone, the note waits for the owner to let it go on.
+    let (path, mut only) = back(&other);
+    only.as_object_mut().unwrap().remove("continues");
+    orchard.tap(&path, &only);
+    let shown = orchard.until_status(&other, "Implement", "continue");
+    assert_eq!(phase(&shown, "Implement")["goesOn"], Value::Null);
+    stays_with(&orchard, &project, &other, 1);
     orchard.stop();
 }

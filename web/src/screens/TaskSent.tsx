@@ -34,7 +34,7 @@ export function Sent({ at, view, artifacts, looking, look }: {
       {at !== "pull-request" && sent && <There sent={sent} phase={phase} view={view} artifacts={artifacts} />}
       {at !== "merged" && <PullRequestPart task={task} project={project} looking={looking} look={look} quiet={at === "reviewers"} next={<Follows view={view} />} />}
       {at === "reviewers" && sent && phase && looking === undefined && <Ends task={task} project={project} sent={sent} phase={phase} view={view} />}
-      {at !== "pull-request" && <Merged task={task} />}
+      {at !== "pull-request" && <Merged task={task} folded={at === "reviewers" || task.plan.merged.includes(delivered(task) ?? "")} />}
     </>
   );
 }
@@ -54,7 +54,7 @@ function There({ sent, phase, view, artifacts: { open } }: { sent: SentPullReque
         <Pull className="size-4 shrink-0" />
         <h2 id="there" className="min-w-0 flex-1 truncate text-base font-semibold"><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></h2>
         {waits && <Sign state="action">Needs you</Sign>}
-        {address && <a href={address} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
+        {address && <a href={address} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground no-underline hover:underline touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
         {one && <Button variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(one.artifact.id)}><ChevronRight /></Button>}
       </div>
       <ul className={`${ROWS} border-b-0 [&_button]:px-4`}>

@@ -16,7 +16,7 @@ use orchard_runner::{
     SignIn, Upstream, Words, author,
 };
 use orchard_store::{
-    Arrived, CheckState, CheckView, Decision, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
+    Arrived, CheckState, CheckView, Decided, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
     PhaseView, ProjectView, ResultView, SendingState, SendingView, Stood, TaskView, There as Has,
     UpstreamView, Worked, within,
 };
@@ -581,7 +581,7 @@ impl Orchard {
         };
         phase.status = Status::Done;
         if let Some(own) = &mut phase.result {
-            own.decision = Some(Decision {
+            own.decision = Some(Decided {
                 accepted: true,
                 by: String::new(),
                 at: String::new(),

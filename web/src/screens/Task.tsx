@@ -136,7 +136,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               </div>
             ) : <Head task={task} accounts={accounts} steps={steps} />}
             {/* It stays while its changes or its checks are open, so that nothing the owner chose is lost and they can decide from there. */}
-            <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6">
+            <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6 [&_details+details]:-mt-4">
               <Place id="task" />
               {dropped && <Dropped task={task} />}
               <PausedTask task={task} project={project} />

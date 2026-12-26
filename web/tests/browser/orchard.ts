@@ -121,6 +121,25 @@ export async function asBefore(page: Page, path: string): Promise<{ asked: Promi
   return { asked, hear: () => page.unroute(path) };
 }
 
+/** The bar at the bottom, with what the owner decides now. */
+export const dock = (page: Page): Locator => page.locator("#dock");
+
+/** A step on the way of a task. It is a link, unless nobody got there yet. */
+export const step = (page: Page, name: string): Locator =>
+  page.getByRole("list", { name: "The way of this task" }).getByRole("link", { name: new RegExp(`^${name}, `) });
+
+/** What a task is at, and who worked on it last. */
+export const standing = (page: Page): Locator => page.locator("#main header p").first();
+
+/** Opens the menu of a task, takes this from it, and gives the window that it opens. */
+export async function more(page: Page, name: string | RegExp): Promise<Locator> {
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await page.getByRole("menuitem", { name }).click();
+  const window = page.getByRole("dialog");
+  await expect(window).toBeVisible();
+  return window;
+}
+
 /** What a link in the overview of a task opens: it stands beside the task, or on a phone in its place. */
 export const opened = (page: Page): Locator => page.getByRole(test.info().project.name === "phone" ? "tabpanel" : "complementary");
 

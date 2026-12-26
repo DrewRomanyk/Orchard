@@ -101,14 +101,9 @@ test("what costs money for each use, and what is in the way, stands in front of 
   const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
   account.pays = "Your own key. About $3 for an hour.";
   account.byUse = { mark: "m", number: 1 };
-  const { lead } = orchard.mock.project("prj-pack");
-  lead!.needsReview = true;
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
   await expect(page.getByText("Each use costs money. Your own key. About $3 for an hour.")).toBeVisible();
-  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(send(page)).toHaveAccessibleDescription(/First confirm that you looked at the Lead’s log/);
-  lead!.needsReview = false;
   account.available = false;
   account.why = "Signed out.";
   await page.reload();

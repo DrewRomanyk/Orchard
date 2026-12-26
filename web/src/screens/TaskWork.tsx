@@ -28,7 +28,7 @@ export function Works({ phase, view }: { phase: Phase; view: TaskView }) {
       {run.lastSign && <Silence of={name} lastSign={run.lastSign} />}
       <PhaseLog phase={phase} />
       <Decide above={stopping && <StopNow phase={phase} task={task} cancel={() => { setStopping(false); focusOn(`work-${phase.id}`); }} />}>
-        {!stopping && <div className="min-w-0 flex-1"><Note phase={phase} task={task} field><Button variant="ghost" onClick={() => { setStopping(true); focusOn(`stop-${phase.id}`); }}>Stop it</Button></Note></div>}
+        {!stopping && <div className="min-w-0 flex-1"><Note phase={phase} task={task} field><Button variant="outline" onClick={() => { setStopping(true); focusOn(`stop-${phase.id}`); }}>Stop</Button></Note></div>}
       </Decide>
     </section>
   );

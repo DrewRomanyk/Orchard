@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ChevronRight, Dots, SidePanel } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
+import { NEEDS_WORD } from "../frame/state.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { isField, onTop } from "../ui/focus.ts";
@@ -43,7 +44,8 @@ function NextDecision({ id }: { id: string }) {
   const all = [...new Set(items.map(({ taskId }) => taskId))];
   const at = all.indexOf(id);
   const next = all[(at + 1) % all.length];
-  const to = next === undefined || next === id ? undefined : href(["tasks", next]);
+  // A task that needs nothing is no part of that list.
+  const to = at < 0 || next === undefined || next === id ? undefined : href(["tasks", next]);
   useEffect(() => {
     if (to === undefined) return undefined;
     const press = (event: KeyboardEvent) => {
@@ -54,23 +56,23 @@ function NextDecision({ id }: { id: string }) {
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);
   }, [to]);
-  // From a task that needs nothing it leads to the first that does.
   if (to === undefined) return null;
   return (
-    <a href={to} aria-keyshortcuts="J" title="On to the next decision (J)" aria-label={at < 0 ? `On to what needs you, ${all.length}` : `${at + 1} of ${all.length}, on to the next decision`}
-      className={cn(buttonVariants({ variant: "outline" }), "min-h-7.5 gap-1 border-border pr-1.5 pl-2.25 text-needs no-underline")}>
-      {at < 0 ? all.length : `${at + 1} of ${all.length}`}<ChevronRight />
+    <a href={to} aria-keyshortcuts="J" title="On to the next decision (J)" aria-label={`${at + 1} of ${all.length}, on to the next decision`}
+      className={cn(buttonVariants({ variant: "outline" }), "min-h-7.5 gap-1 border-border pr-1.5 pl-2.25 no-underline", NEEDS_WORD)}>
+      {at + 1} of {all.length}<ChevronRight />
     </a>
   );
 }
 
-interface Item { name: string; title: string; wide?: true; bad?: true; draw: (close: () => void) => ReactNode }
+interface Item { key: string; name: string; title: string; wide?: true; bad?: true; draw: (close: () => void) => ReactNode }
 
 /** Whatever one does to a task now and then. Each opens in a window of its own above the page. */
 function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase | undefined }) {
   const initiatives = useBelongs(task);
-  const [open, setOpen] = useState<Item>();
-  const close = () => setOpen(undefined);
+  // Only which one. What stands in it is drawn from what the Host says now.
+  const [chosen, choose] = useState<string>();
+  const close = () => choose(undefined);
   const goes = task.stage === "open" || task.stage === "on_its_way";
   const running = goes ? task.phaseDetails.filter(isRunning) : [];
   const noted = task.phaseDetails.find((one) => takesNotes(one, task) && !["done", "left_out"].includes(one.status));
@@ -79,22 +81,23 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
   const { publication, edit } = task.design;
   const items: (Item | false | undefined)[][] = [
     [
-      ...running.map((one): Item => ({ name: `Stop ${one.name}…`, title: `Stop ${one.name}?`, draw: (close) => <StopNow phase={one} task={task} cancel={close} /> })),
-      noted && { name: "Leave a note for the worker…", title: `A note for ${noted.name}`, draw: () => <Note phase={noted} task={task} /> },
-      phase?.status === "result" && phase.result && !phase.result.decision && { name: "Say what you tested yourself…", title: "What you tested yourself", draw: (close) => <Tested phase={phase} result={phase.result!} reads={!isSent(task)} close={close} /> },
-      publication && !edit && canStart(task) && !task.startsItself?.holds && { name: "Let phases start by themselves…", title: "Let phases start by themselves", draw: () => <Arrange task={task} project={view.project} accounts={view.accounts} /> },
+      ...running.map((one): Item => ({ key: `stop ${one.id}`, name: `Stop ${one.name}…`, title: `Stop ${one.name}?`, draw: (close) => <StopNow phase={one} task={task} cancel={close} /> })),
+      noted && { key: "note", name: "Leave a note for the worker…", title: `A note for ${noted.name}`, draw: () => <Note phase={noted} task={task} /> },
+      phase?.status === "result" && phase.result && !phase.result.decision && { key: "tested", name: "Say what you tested yourself…", title: "What you tested yourself", draw: (close) => <Tested phase={phase} result={phase.result!} reads={!isSent(task)} close={close} /> },
+      publication && !edit && canStart(task) && !task.startsItself?.holds && { key: "itself", name: "Let phases start by themselves…", title: "Let phases start by themselves", draw: () => <Arrange task={task} project={view.project} accounts={view.accounts} /> },
     ],
     [
-      goes && { name: task.plan.waits.length ? "Change what it waits for…" : "Let it wait for another task…", title: "What it waits for", wide: true, draw: () => <ChangeWaits task={task} /> },
-      task.stage !== "dropped" && initiatives && { name: task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…", title: "Where does this task belong?", draw: () => <Move task={task} all={initiatives} /> },
-      task.stage !== "dropped" && { name: "Add an artifact…", title: "Add an artifact", draw: (close) => <Add task={task} open={(id) => { close(); go(href(["tasks", task.id], { artifact: id })); }} /> },
+      goes && { key: "waits", name: task.plan.waits.length ? "Change what it waits for…" : "Let it wait for another task…", title: "What it waits for", wide: true, draw: () => <ChangeWaits task={task} /> },
+      task.stage !== "dropped" && initiatives && { key: "belongs", name: task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…", title: "Where does this task belong?", draw: () => <Move task={task} all={initiatives} /> },
+      task.stage !== "dropped" && { key: "artifact", name: "Add an artifact…", title: "Add an artifact", draw: (close) => <Add task={task} open={(id) => { close(); go(href(["tasks", task.id], { artifact: id })); }} /> },
     ],
     [
-      without !== undefined && { name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> },
-      again && { name: `Reopen ${again.name}…`, title: `Reopen ${again.name}?`, draw: () => <Reopen phase={again} task={task} resultId={again.result!.id} /> },
-      goes && { name: "Drop this task…", title: "Drop this task?", bad: true, draw: () => <Drop task={task} /> },
+      without !== undefined && { key: "without", name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> },
+      again && { key: "reopen", name: `Reopen ${again.name}…`, title: `Reopen ${again.name}?`, draw: () => <Reopen phase={again} task={task} resultId={again.result!.id} /> },
+      goes && { key: "drop", name: "Drop this task…", title: "Drop this task?", bad: true, draw: () => <Drop task={task} /> },
     ],
   ];
+  const open = items.flat().find((one): one is Item => Boolean(one) && (one as Item).key === chosen);
   const groups = items.map((group) => group.filter((one): one is Item => Boolean(one))).filter((group) => group.length);
   return (
     <>
@@ -104,7 +107,7 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
           {groups.map((group, i) => (
             <div key={i} role="none">
               {i > 0 && <DropdownMenuSeparator />}
-              {group.map((one) => <DropdownMenuItem key={one.name} variant={one.bad ? "destructive" : "default"} onClick={() => setOpen(one)}><Inert text={one.name} /></DropdownMenuItem>)}
+              {group.map((one) => <DropdownMenuItem key={one.key} variant={one.bad ? "destructive" : "default"} onClick={() => choose(one.key)}><Inert text={one.name} /></DropdownMenuItem>)}
             </div>
           ))}
           <DropdownMenuSeparator />

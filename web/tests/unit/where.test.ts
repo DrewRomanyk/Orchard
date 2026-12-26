@@ -10,11 +10,14 @@ const names = (path: string, of = work) => whereIs(path.split("/"), of).map(({ n
 
 test("the bar on top names the way to each page, and only somebody's own words are drawn as such", () => {
   for (const [path, way] of [
-    ["", "Needs you"], ["tasks/t", "Tide / Bells / Ring twice"], ["tasks/alone", "Tide / Rest"], ["initiatives/i", "Tide / Bells"], ["initiatives/i/change", "Tide / Bells / Change"],
+    ["", "Needs you"], ["tasks/t", "Tide / Bells"], ["tasks/alone", "Tide"], ["initiatives/i", "Tide / Bells"], ["initiatives/i/change", "Tide / Bells / Change"],
     ["projects/p", "Projects / Tide"], ["projects/p/write", "Projects / Tide / New task"], ["projects/new", "Projects / New project"], ["threads/h/task", "Threads / Why? / Turn into a task"], ["packs", "Settings / Packs and bundles"],
     // An address that leads nowhere, or whose name has not loaded, promises no way.
     ["tasks", ""], ["tasks/gone", ""], ["projects/gone/lead", ""], ["projects/p/constructor", "Projects / Tide"], ["constructor", ""], ["nowhere", ""],
   ] as const) assert.equal(names(path), way, path);
   assert.equal(names("tasks/t", { initiatives: {} } as never), "");
+  // A task says itself what it is, right below. Its changes are a page of their own.
+  const of = (show: string) => whereIs(["tasks", "t"], work, show).map(({ name }) => name).join(" / ");
+  assert.deepEqual([of("changes"), of("checks"), of("log"), of("constructor")], ["Tide / Bells / Ring twice / Changes", "Tide / Bells / Ring twice / Checks", "Tide / Bells", "Tide / Bells"]);
   assert.deepEqual(whereIs(["projects", "p", "new"], work).map(({ own }) => own ?? false), [true, false, true]);
 });

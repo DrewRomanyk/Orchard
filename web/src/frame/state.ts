@@ -79,3 +79,10 @@ export const phaseWordColor = ({ id }: { id: string }, needs: Set<string | undef
 /** The color of a phase's piece in a row of phases. Whoever uses it also writes the word. */
 export const phaseColor = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
   (needs.has(id) ? "bg-needs" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");
+
+/** The step that a task is at. While the inbox has not said what that is, it has no color. */
+export const stepColor = (state: State | undefined): string =>
+  (!state || state === "waiting" || state === "dropped" ? "bg-muted text-foreground" : state === "working" ? "bg-working-soft text-working" : isQuiet(state) ? "bg-done-soft text-done" : "bg-needs-soft text-needs");
+
+/** For words that lead to what needs the owner. */
+export const NEEDS_WORD = "text-needs";

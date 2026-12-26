@@ -65,12 +65,16 @@ function Tap({ how, newest, result, phase, busy, again }: { how: HowToTry; newes
   if (busy) return null;
   return (
     <ForNow phase={phase}>
-      <p>This runs code that an agent wrote, on this computer, and gives you a link. <span className="text-muted-foreground">It is no check.</span></p>
-      <p className="truncate text-sm text-muted-foreground" title={joinCommand(how.command)}><code><Inert text={joinCommand(how.command)} /></code> at <code>{short(result.commit)}</code></p>
-      <Act change={change} shown={shown} onAct={({ result, howToTry, newest }) =>
-        void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {
-          say: "It is starting", shows: paths.read.previews, focus: idOf(phase),
-        })}>{again ? "Try it again" : "Try it"}</Act>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+        <div className="min-w-0 flex-1 basis-60">
+          <p>This runs code that an agent wrote, on this computer, and gives you a link. <span className="text-muted-foreground">It is no check.</span></p>
+          <p className="truncate text-sm text-muted-foreground [&_*]:whitespace-nowrap" title={joinCommand(how.command)}><code>{short(result.commit)}</code> with <code><Inert text={joinCommand(how.command)} /></code></p>
+        </div>
+        <Act change={change} shown={shown} onAct={({ result, howToTry, newest }) =>
+          void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {
+            say: "It is starting", shows: paths.read.previews, focus: idOf(phase),
+          })}>{again ? "Try it again" : "Try it"}</Act>
+      </div>
     </ForNow>
   );
 }
