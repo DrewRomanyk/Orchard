@@ -18,6 +18,12 @@
 | **Field** | Edge `input`, focus `primary`. Button 34, filled only when there are words. At work and empty: Stop. Chips above, 32, for helpers and commands. | text 16, chips scroll | `Note`, textareas that send |
 | **Panel** | 448, from 352 to 60 %. Address `?panel=`. | whole page | `TaskSide` |
 | **Menu** | Rows 32. Taking away is last. | rows 44 | `Pause`, `Drop` |
+| **Setting row** | At least 54, line between. Name in 600, one short line below, control right. Kept at once, no Save. | control below when it has no room | `Settings`, `ProjectSettings` |
+| **Workflow** | The step row, each step a button: circle 28 with who accepts (you, the Lead, by itself), name, who. The open one stands on `muted` with its fields below. | steps below each other | `Accepts`, `Packs` |
+| **Model picker** | 496. Tool, model, version side by side, plan's rest below. Version is "newest" unless one is chosen. | whole width | `Models` |
+| **Plan's rest** | Bar 6 high, `done`. Percent left, and until when. Fallbacks are a numbered list, empty at first. | below each other | `Left`, `Limit` |
+| **Artifact** | Frame. Head 52: sign, name, number, where it lives, "…". Then a line for each fact, first what is missing. What only informs is gray. | name wraps | `Artifact`, `PullRequest` |
+| **Toast** | 44, one line, "Undo". Goes with the next click. | same | new |
 | **Card of data** | Name, "Raw", pairs. The Lead's proposal is one. | two pairs a row | `Proposal`, `Output` |
 
 ## Rules one does not see
@@ -28,4 +34,9 @@
 - Only the signs of the tools have colors of their own.
 - Back and forward: only in the installed app.
 
-The mock has no banner, error or loading: keep `Place`, `Unsure`, `Wait`, `Act`. Models, a new task, settings, a new project and an artifact follow.
+- **Sending the words makes the task.** No second yes: the Lead says which steps it takes, and "Design it first" changes that. The right to start still comes from the project.
+- **Only what goes outside has a Save:** a changed command such as `/ci go`. It is off until something changed, and saving sends nothing.
+- **Archive has no question, but Undo.** Delete wants the name typed, and never touches the repository.
+- A new workflow or check holds for new tasks. Work that has begun keeps its steps.
+
+The mock has no banner, error or loading: keep `Place`, `Unsure`, `Wait`, `Act`.
