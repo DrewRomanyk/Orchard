@@ -789,13 +789,19 @@ test("words written for one wording wait as an old draft for the next", async ({
 test.describe("while the accounts load", () => {
   // A request can go past `page.route` while the service worker takes the page over, and then they are here at once.
   test.use({ serviceWorkers: "block" });
+  /** The page is connected before it asks for them. Else it says first that Orchard does not answer. */
+  const connected = async (page: Page, orchard: Orchard) => {
+    await orchard.open("projects/prj-orchard/settings");
+    await expect(page.getByLabel("Name", { exact: true })).toBeVisible();
+  };
 
   test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
     const [phase, task] = orchard.mock.phase("t-aside-build");
+    await connected(page, orchard);
     let free = () => undefined as void;
     const late = new Promise<void>((resolve) => { free = resolve; });
     await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
-    await orchard.open("tasks/t-aside");
+    await page.goto(`${orchard.url}#/tasks/t-aside`);
     await page.getByRole("radio", { name: /For 30 days/ }).check();
     const goOn = page.getByRole("button", { name: "Answer and continue" });
     await expect(goOn).toHaveAttribute("aria-disabled", "true");
@@ -814,8 +820,9 @@ test.describe("while the accounts load", () => {
   });
 
   test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
+    await connected(page, orchard);
     await page.route("**/api/accounts", () => undefined);
-    await orchard.open("tasks/t-aside");
+    await page.goto(`${orchard.url}#/tasks/t-aside`);
     await page.getByRole("radio", { name: /For 30 days/ }).check();
     await page.getByRole("button", { name: "Answer", exact: true }).click();
     await expect.poll(() => orchard.sent().length).toBe(1);

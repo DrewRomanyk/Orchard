@@ -58,7 +58,7 @@ function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: b
     <li className={cn("relative flex items-center gap-3 px-3 py-2.5 first:rounded-t-lg last:rounded-b-lg hover:bg-hover", on && "bg-accent")}>
       <KindIcon icon={icon} />
       <div className="grid min-w-0 flex-1 gap-0.5">
-        <a href={to} onClick={tap} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Inert text={title} /></a>
+        <a href={to} onClick={tap} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Inert text={title} /></a>
         <p className="flex min-w-0 flex-wrap gap-x-3 text-sm text-muted-foreground">
           <span className="sr-only"><Inert text={kind} />.</span>
           {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>

@@ -42,7 +42,7 @@ export function Head({ task, accounts, steps, beside = false }: { task: Task; ac
         {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
         {by && accounts && <span className="ml-auto text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}
       </p>
-      {beside ? <h3 id="title-beside" tabIndex={-1} className="text-xl font-semibold text-balance outline-none"><Inert text={task.title} /></h3>
+      {beside ? <h2 id="title-beside" tabIndex={-1} className="text-xl font-semibold text-balance outline-none"><Inert text={task.title} /></h2>
         : <Title name={task.title} className="font-sans text-2xl font-semibold tracking-normal text-balance"><Inert text={task.title} /></Title>}
       <Way steps={steps} state={now?.state} />
     </header>

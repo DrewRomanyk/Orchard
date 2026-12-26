@@ -210,10 +210,10 @@ test("an answer and a refusal leave the field its focus in which the owner write
   await page.keyboard.type("Only if ");
   refusal();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
-  await page.keyboard.type("it breaks");
   // The question reads differently by now. What was written for the one before stands beside the field, and nothing is lost.
-  await expect(own).toHaveValue("it breaks");
   await expect(page.getByRole("blockquote").filter({ hasText: "Only if" })).toBeVisible();
+  await page.keyboard.type("it breaks");
+  await expect(own).toHaveValue("it breaks");
   // The alert is heard where it is, so it is not said twice.
   await expect(said(page)).not.toContainText("Your answer was not recorded.");
 });

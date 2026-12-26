@@ -260,11 +260,16 @@ test("a tap on Stop never decides about the result, however late it comes", asyn
   await expect(accept).toHaveAttribute("aria-disabled", "false");
   await stop(page).scrollIntoViewIfNeeded();
   const at = (await stop(page).boundingBox())!;
-  const before = await accept.boundingBox();
+  const before = (await accept.boundingBox())!;
+  // Less than two pixels, because the page above it does not end on a whole one.
+  const stays = async () => {
+    const now = (await accept.boundingBox())!;
+    expect(Math.hypot(now.x - before.x, now.y - before.y)).toBeLessThan(2);
+  };
   // The Host is not sure, so the link and its line go while the owner's finger is on its way.
   mock.previewIs("starting");
   await expect(part(page)).toContainText("There is no link right now.");
-  expect(await accept.boundingBox()).toEqual(before);
+  await stays();
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await page.mouse.click(at.x + 10, at.y + 4);
   // What stands there by now may open, such as the changes. That decides nothing.
@@ -273,7 +278,7 @@ test("a tap on Stop never decides about the result, however late it comes", asyn
   await expect(part(page)).toContainText("It is being stopped.");
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await page.waitForTimeout(100);
-  expect(await accept.boundingBox()).toEqual(before);
+  await stays();
   expect(orchard.sent().filter((sent) => sent.path.endsWith("/result"))).toEqual([]);
 });
 

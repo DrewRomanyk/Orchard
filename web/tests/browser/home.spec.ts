@@ -255,14 +255,14 @@ test("the owner gives a priority from the menu or with P, and only there stands 
   await page.goto(`${orchard.url}#/tasks/t-guide`);
   await expect(page.locator("h1")).toHaveText("Write the first-run guide");
   await expect(page.locator("#main")).not.toContainText("High");
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "More about this task" }).click();
   await expect(page.getByRole("menuitemradio", { name: /^As its project/ })).toBeChecked();
   await expect(page.getByRole("menuitemradio", { name: /^As its project/ })).toContainText("High");
   await page.getByRole("menuitemradio", { name: "Urgent" }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-guide/priority", body: { priority: "urgent" } });
   expect(orchard.sent().at(-1)!.body).not.toHaveProperty("was");
-  await menu(page, "More", /^As its project/);
+  await menu(page, "More about this task", /^As its project/);
   await expect.poll(() => orchard.sent().at(-1)!.body.was).toBe("urgent");
   expect(orchard.sent().at(-1)!.body).not.toHaveProperty("priority");
 });

@@ -119,7 +119,8 @@ export function openAddress(later: (code: string) => void): string | undefined {
   const first = takeCode();
   arrive();
   addEventListener("click", (event) => {
-    link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]") ?? undefined;
+    // One of the frame can lead to where a link of the page leads too, and is not there to come back to.
+    link = (event.target as Element | null)?.closest<HTMLAnchorElement>("#main a[href]") ?? undefined;
   }, true);
   addEventListener("popstate", () => {
     leave();

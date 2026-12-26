@@ -200,7 +200,7 @@ test("the Lead takes the place of an artifact beside the task, and gives it back
   await page.getByRole("button", { name: "Close what is beside the task" }).click();
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
   await expect(field(page)).toBeFocused();
-  await page.getByRole("region", { name: "Artifacts" }).getByRole("link", { name: "who-pays" }).click();
+  await page.getByRole("region", { name: "Beside this task" }).getByRole("link", { name: "who-pays" }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(beside).toBeVisible();
 });
