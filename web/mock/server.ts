@@ -94,6 +94,11 @@ export class Mock {
   ]);
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
+  /**
+   * Goes away with the next tap of the owner, before anything was done. `up = false` before a tap can hit a read that the page
+   * still waits for. The page then knows that Orchard is away, and takes no tap.
+   */
+  leavesAtTap = false;
   /** Tells no page that something changed. A page that has the news before it knows of the lost answer goes on without a word. */
   loseNews = false;
   /** Folders that belong to a repository somewhere else. */
@@ -788,6 +793,11 @@ export class Mock {
 
       const body = (await read(req)) as Record<string, unknown> & { requestId?: string };
       if (!body.requestId) throw new Refused("invalid", "The change has no ID.");
+      // The page says these by itself.
+      if (this.leavesAtTap && !["seen", "opened"].includes(path.at(-1)!)) {
+        Object.assign(this, { up: false, leavesAtTap: false });
+        return void req.socket.destroy();
+      }
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));

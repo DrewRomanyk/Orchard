@@ -16,7 +16,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 test("a refused folder comes first and says what to do", async ({ page, orchard }) => {
   await orchard.open("settings");
-  await page.getByRole("link", { name: "Packs and bundles" }).click();
+  await page.getByRole("link", { name: "Workflows" }).click();
   await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText("Left out");
   const refused = page.getByRole("region", { name: "Left out" }).getByRole("listitem");
   await expect(refused).toHaveText([
