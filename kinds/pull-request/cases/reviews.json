@@ -97,6 +97,7 @@
                 },
                 "statusCheckRollup": null,
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
@@ -150,6 +151,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "checks_ended_well": false,
               "not_passed": null,
               "merge": "ready",
               "review": "approved",
@@ -157,6 +159,7 @@
               "older_approvals": 1,
               "changes_requested": 0,
               "reviews_awaited": 0,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,
@@ -349,6 +352,7 @@
                 },
                 "statusCheckRollup": null,
                 "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
                 "opinions": {
                   "pageInfo": { "hasNextPage": false, "endCursor": null },
                   "nodes": [
@@ -411,6 +415,7 @@
               "state": "open",
               "draft": false,
               "checks": "none",
+              "checks_ended_well": false,
               "not_passed": null,
               "merge": "ready",
               "review": "needed",
@@ -418,6 +423,7 @@
               "older_approvals": 0,
               "changes_requested": 0,
               "reviews_awaited": 1,
+              "asked_without_approval": 0,
               "open_conversations": 0,
               "conflicts": false,
               "behind": 0,

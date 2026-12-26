@@ -6,15 +6,14 @@ import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { changesSaid, clean, fixedNow, fromWord, impossible, notSo, valueSaid, wrong } from "../ui/kinds.ts";
+import { openRequest, requestNeedsYou, requestSaid } from "../ui/asked.ts";
+import { changesSaid, clean, fixedNow, fromWord, impossible, notSo, valueSaid, versionSaid, wrong } from "../ui/kinds.ts";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
+import { CameOf } from "./CameOf.tsx";
 import { KindInputs } from "./KindInputs.tsx";
 import type { Answered } from "./Panel.tsx";
-
-/** A version is a commit or a long number. Its beginning is enough to tell it from another one. */
-export const versionSaid = (version: string | undefined): string | undefined => (version === undefined ? undefined : version.length > 12 ? version.slice(0, 7) : version);
 
 /** What Orchard asks before anything changes outside: one action, one input, one thing and its version. */
 export interface Question {
@@ -65,8 +64,8 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
   const change = useChange();
   const about = sent.flatMap(({ name, value }) => entryOf(action.input.find((one) => one.name === name), value, artifact) ?? []).map(({ id, text }) => ({ id, text }));
   const shown = useShown(
-    { version: artifact.version ?? "", done: artifact.actions.filter((one) => one.action === action.name && one.state === "did").map((one) => one.id), state: artifact.state, files: action.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null, about },
-    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, done: "this was done meanwhile", state: "whether Orchard can read it", files: "the action itself, or the files of its kind", says: "somebody answered this draft already",
+    { version: artifact.version ?? "", done: artifact.actions.filter((one) => one.action === action.name && (one.state === "did" || one.state === "asked")).map((one) => one.id), state: artifact.state, files: action.shown, says: draft ? { id: draft.id, state: artifact.actions.find((one) => one.id === draft.id)?.state ?? "gone" } : null, about },
+    { version: (_, is) => `there is a newer version, ${versionSaid(is)}`, done: "this was done or asked for meanwhile", state: "whether Orchard can read it", files: "the action itself, or the files of its kind", says: "somebody answered this draft already",
       // Another one is the owner's own choice.
       about: (was, is) => (is.some((one) => was.some(({ id, text }) => id === one.id && text !== one.text)) ? "somebody edited what this is about" : undefined) },
   );
@@ -75,11 +74,12 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
   const read = shown.facts?.done;
   const [seen, see] = useState({ done: read, reading: artifact.reading });
   if (read && !same(read, seen.done)) see({ done: read, reading: artifact.reading });
-  const off = impossible(action, artifact) ?? wrong(action.input, sent, artifact.entries) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
+  const open = openRequest(artifact.actions, action.name);
+  const off = impossible(action, artifact) ?? (open && open.id !== againOf ? open.request!.state === "no_answer" ? "It was asked for already. Say first how that went." : "It was asked for already, and that has no end yet." : undefined) ?? wrong(action.input, sent, artifact.entries) ?? (kind.agreedAt === undefined ? "The program of this kind waits for your yes in Settings." : undefined);
   const fixed = fixedNow(action, artifact.version);
   const afterwards = changesSaid(action.changes, [...named(sent, action.input, artifact), ...fixed.map(({ name, value, valueTitle }) => ({ name, value: valueTitle ?? value }))], [...action.input, ...fixed.map(asInput)]);
   const early = useEarly(answered !== undefined);
-  const became = ({ state, says = "" }: ArtifactAction) => (state === "did" ? says || `Done: ${action.title}` : state === "refused" ? `It was refused: ${says}` : "Nobody knows whether it happened.");
+  const became = ({ state, says = "" }: ArtifactAction) => (state === "did" ? says || `Done: ${action.title}` : state === "asked" ? `“${action.title}” was asked for. It is not done yet.` : state === "refused" ? `It was refused: ${says}` : "Nobody knows whether it happened.");
   const { others, undo } = { others: action.seenByOthers, undo: action.canBeUndone };
   return (
     <>
@@ -100,6 +100,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
         ...(artifact.actsAs ? [["Appears as", <Inert key="b" text={artifact.actsAs} />] as [string, ReactNode]] : []),
         ["Know that", <ul key="c" className="grid list-none gap-1">
           <li>{others ? "Other people see it." : "Nobody else sees it."} {undo ? "You can take it back later." : <b className="font-semibold">It cannot be taken back.</b>}</li>
+          {action.later && <li>{action.from.later === undefined ? "It can take its time, such as in a line." : "This only asks for it."} {action.later.part !== undefined ? <>Orchard follows “<Inert text={action.later.part} />” and says how it went.</> : "Orchard goes on looking and says how it went."}</li>}
           {action.standsInFor && <li>It takes the place of “<Inert text={action.standsInFor} />”.</li>}
           {notSo(action, artifact).map((one) => <li key={one}><b className="font-semibold"><Inert text={one} /></b></li>)}
           {action.unsure && <li><b className="font-semibold"><Inert text={action.unsure} /></b></li>}
@@ -117,7 +118,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
             done: (ended) => {
               const { state, says = "" } = ended;
               tell(became(ended));
-              answered?.({ state: state === "did" || state === "refused" ? state : "unsure", says });
+              answered?.(state === "asked" ? { state, says: says || "It was asked for, and is not done yet." } : { state: state === "did" || state === "refused" ? state : "unsure", says });
               close();
             },
           })}><Inert text={action.title} /></Act>
@@ -198,21 +199,27 @@ export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction;
   );
 }
 
-/** Only the owner can find out what became of it. */
-export function Unsure({ action, of, ask }: { action: ArtifactAction; of: KindAction | undefined; ask: (question: Question) => void }) {
+/** Whether only the owner can go on with it. */
+export const isOpen = ({ state, request }: ArtifactAction): boolean => state === "unsure" || (state === "asked" && request !== undefined && requestNeedsYou(request));
+
+/** Only the owner can find out what became of it, or whether it is worth another try. */
+export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction; of: KindAction | undefined; kind: Kind | undefined; ask: (question: Question) => void; open: (url: string) => void }) {
   const change = useChange();
   const shown = useShown({ id: action.id }, { id: "the action" });
   const settle = (yes: boolean) => ({ id }: { id: string }) => {
     void change.send<ArtifactAction, SettleAction>(`${paths.action(id)}/settle`, { happened: yes }, { say: yes ? "Noted: it happened" : "Noted: it did not happen" });
   };
+  const request = action.state === "asked" ? action.request : undefined;
+  const failed = request?.state === "failed";
+  const again = failed ? { after: action.id } : { againOf: action.id };
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`unsure-${action.id}`}>
-      <h3 id={`unsure-${action.id}`} tabIndex={-1} className="text-lg font-semibold">Did it happen: <Inert text={action.title} />?</h3>
-      <p>Its program ended without an answer. Orchard does not try it again by itself. Look there, and say what you see.{action.says && <> It said: <Quote text={action.says} /></>}</p>
+      <h3 id={`unsure-${action.id}`} tabIndex={-1} className="text-lg font-semibold">{failed ? <>It failed, and there is no try left: <Inert text={action.title} /></> : <>Did it happen: <Inert text={action.title} />?</>}</h3>
+      {request ? <><p><Inert text={`It ${requestSaid(request)}.`} />{!failed && " An answer that comes later still counts."}</p><CameOf request={request} kind={kind} version={action.version} open={open} /></> : <p>Its program ended without an answer. Orchard does not try it again by itself. Look there, and say what you see.{action.says && <> It said: <Quote text={action.says} /></>}</p>}
       <div className="flex flex-wrap items-start gap-2.5">
         <Act change={change} shown={shown} onAct={settle(true)}>It happened</Act>
-        <Act change={change} shown={shown} onAct={settle(false)}>It did not</Act>
-        {of && <button type="button" className="link min-h-8.5 text-sm touch:min-h-touch" onClick={() => ask({ action: of, input: action.input, from: "you", againOf: action.id })}>Try it again…</button>}
+        <Act change={change} shown={shown} onAct={settle(false)}>{failed ? "Leave it" : "It did not"}</Act>
+        {of && <button type="button" className="link min-h-8.5 text-sm touch:min-h-touch" onClick={() => ask({ action: of, input: action.input, from: "you", ...again })}>{request ? "Ask again…" : "Try it again…"}</button>}
       </div>
     </section>
   );

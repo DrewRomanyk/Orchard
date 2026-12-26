@@ -1,6 +1,7 @@
 use serde_json::Value as Json;
 
 use super::*;
+use crate::request::in_the_way;
 
 const NEWS: &str = include_str!("../../../../contracts/artifact/news.json");
 
@@ -176,13 +177,16 @@ const GOOD: Standing = Standing {
     same_grounds: false,
     last_ago: None,
     in_a_row: 0,
+    last: None,
+    at_work: false,
 };
 
 #[test]
 fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
     let now = of([("test", word("passed")), ("percent", number(20.0))]);
     let rule = steps(Who::ByItself, None);
-    let asks = |now: &Values, standing| rule.allows(Asker::Orchard, &Values::new(), now, standing);
+    let asks =
+        |now: &Values, standing| rule.allows(Asker::Orchard, &Values::new(), now, standing, None);
     assert_eq!(asks(&now, GOOD), Ok(of([("percent", number(30.0))])));
     let without = |name: &str| {
         let mut now = now.clone();
@@ -292,7 +296,7 @@ fn an_input_with_a_limit_has_to_be_there() {
             ..steps(Who::Worker, None)
         };
         let nothing = Values::new();
-        let said = rule.allows(Asker::Worker, &nothing, &nothing, GOOD);
+        let said = rule.allows(Asker::Worker, &nothing, &nothing, GOOD, None);
         let no = Err(No::Input("percent".into()));
         assert_eq!(said, if may { Ok(nothing) } else { no });
     }
@@ -307,7 +311,7 @@ fn steps_wait_for_their_hours_and_then_go_on_from_what_they_made() {
         last_ago: Some(ago),
         ..GOOD
     };
-    let asks = |standing| rule.allows(Asker::Orchard, &Values::new(), &now, standing);
+    let asks = |standing| rule.allows(Asker::Orchard, &Values::new(), &now, standing, None);
     assert_eq!(asks(made(24 * HOUR - 1)), Err(No::TooSoon));
     assert!(asks(made(24 * HOUR)).is_ok());
     let same = Standing {
@@ -324,7 +328,7 @@ fn only_whom_the_owner_chose_may_and_only_within_the_limits() {
     let wants = |n| of([("percent", number(n))]);
     for who in [Who::Owner, Who::Lead, Who::Worker, Who::ByItself] {
         for asker in [Asker::Lead, Asker::Worker, Asker::Orchard] {
-            let said = steps(who, None).allows(asker, &wants(25.0), &now, GOOD);
+            let said = steps(who, None).allows(asker, &wants(25.0), &now, GOOD, None);
             let fits = matches!(
                 (who, asker),
                 (Who::Lead, Asker::Lead)
@@ -336,13 +340,13 @@ fn only_whom_the_owner_chose_may_and_only_within_the_limits() {
         }
     }
     let worker = steps(Who::Worker, None);
-    let asks = |n| worker.allows(Asker::Worker, &wants(n), &now, GOOD);
+    let asks = |n| worker.allows(Asker::Worker, &wants(n), &now, GOOD, None);
     assert!(asks(30.0).is_ok());
     for n in [20.0, 19.0, 31.0, 100.0] {
         assert_eq!(asks(n), Err(No::Input("percent".into())), "{n}");
     }
     let other = of([("percent", number(25.0)), ("force", Value::YesNo(true))]);
-    let said = worker.allows(Asker::Worker, &other, &now, GOOD);
+    let said = worker.allows(Asker::Worker, &other, &now, GOOD, None);
     assert_eq!(said, Err(No::Input("force".into())));
     let open = Choice {
         input: [("text".to_owned(), Limit::Open)].into(),
@@ -355,7 +359,7 @@ fn only_whom_the_owner_chose_may_and_only_within_the_limits() {
         ..GOOD
     };
     assert_eq!(
-        open.allows(Asker::Worker, &comment, &now, again),
+        open.allows(Asker::Worker, &comment, &now, again, None),
         Ok(comment)
     );
 }
@@ -539,6 +543,23 @@ fn a_choice_that_makes_no_sense_is_not_saved() {
         with(&|c| c.input = input(Limit::Is(number(101.0)))),
         with(&|c| c.input = input(Limit::Is(word("25")))),
         with(&|c| c.input.clear()),
+        with(&|c| c.conditions = vec![part_is("acme/e2e", "great")]),
+        with(&|c| {
+            c.again = Some(Again {
+                tries: 0,
+                minutes: 5,
+            })
+        }),
+        with(&|c| {
+            c.again = Some(Again {
+                tries: 3,
+                minutes: 0,
+            })
+        }),
+        with(&|c| {
+            c.who = Who::Worker;
+            c.again = Some(Again::default());
+        }),
         with(&|c| {
             c.input
                 .insert("force".into(), Limit::Is(Value::YesNo(true)));
@@ -553,6 +574,190 @@ fn a_choice_that_makes_no_sense_is_not_saved() {
         c.input = input(Limit::Open);
     });
     assert_eq!(check(&agent), Ok(()));
+    let merge = with(&|c| {
+        c.conditions.push(part_is("acme/e2e", "passed"));
+        c.again = Some(Again::default());
+    });
+    assert_eq!(check(&merge), Ok(()));
+}
+
+fn part_is(name: &str, state: &str) -> Condition {
+    Condition {
+        of: Of::Part(name.into()),
+        test: Test::Is(word(state)),
+    }
+}
+
+/// "Run CI" while there is no run of it, which only the first ask can find.
+#[test]
+fn only_a_failed_request_is_asked_for_once_more_and_only_within_its_limit() {
+    let rule = Choice {
+        conditions: vec![
+            part_is("acme/e2e", "missing"),
+            part_is("acme/lint", "passed"),
+        ],
+        input: BTreeMap::new(),
+        ..steps(Who::ByItself, None)
+    };
+    let failed = Last {
+        failed: true,
+        same_version: true,
+        tries: 1,
+        next_in: Some(0),
+    };
+    let again = |last| Standing {
+        acted_on_version: true,
+        same_grounds: true,
+        last: Some(last),
+        ..GOOD
+    };
+    let now = of([
+        ("part acme/e2e", word("failed")),
+        ("part acme/lint", word("passed")),
+    ]);
+    let asks = |now: &Values, standing| {
+        let part = Some("acme/e2e");
+        rule.allows(Asker::Orchard, &Values::new(), now, standing, part)
+    };
+    assert_eq!(asks(&now, again(failed)), Ok(Values::new()));
+    assert_eq!(asks(&now, GOOD), Err(No::Condition(0)));
+    let with = |change: &dyn Fn(&mut Last)| {
+        let mut last = failed;
+        change(&mut last);
+        again(last)
+    };
+    let happened = with(&|last| last.failed = false);
+    assert_eq!(asks(&now, happened), Err(No::Already));
+    let too_soon = with(&|last| last.next_in = Some(1));
+    assert_eq!(asks(&now, too_soon), Err(No::Pause));
+    let ended = with(&|last| last.next_in = None);
+    assert_eq!(asks(&now, ended), Err(No::NoMoreTries));
+    let at_work = Standing {
+        at_work: true,
+        ..again(failed)
+    };
+    assert_eq!(asks(&now, at_work), Err(No::AtWork));
+    let lint = of([("part acme/lint", word("running"))]);
+    assert_eq!(asks(&lint, again(failed)), Err(No::Condition(1)));
+
+    // A test that failed ends it, wherever it stands and whatever else only holds the try up.
+    let mut orders = rule.clone();
+    orders.conditions = vec![
+        part_is("acme/e2e", "missing"),
+        part_is("acme/lint", "passed"),
+        part_is("acme/docs", "passed"),
+        part_is("acme/unit", "passed"),
+    ];
+    let mixed = of([
+        ("part acme/e2e", word("failed")),
+        ("part acme/lint", word("running")),
+        ("part acme/unit", word("failed")),
+    ]);
+    let paused = Standing {
+        paused: true,
+        ..again(failed)
+    };
+    for turn in 0..4 {
+        let all = &orders.conditions;
+        let real = all
+            .iter()
+            .position(|one| *one == part_is("acme/unit", "passed"));
+        for standing in [again(failed), at_work, paused] {
+            let no = orders.allows(
+                Asker::Orchard,
+                &Values::new(),
+                &mixed,
+                standing,
+                Some("acme/e2e"),
+            );
+            let no = no.unwrap_err();
+            assert_eq!(no, No::Condition(real.unwrap()), "{turn}");
+            let why = in_the_way(&orders, Some(&no), None, &mixed);
+            assert_eq!(why, Some(Unmet::Real));
+        }
+        // The pause is over first, because what a failure stirs up can settle in it.
+        let no = orders.allows(Asker::Orchard, &Values::new(), &mixed, too_soon, None);
+        assert_eq!(no, Err(No::Pause));
+        orders.conditions.rotate_left(1);
+    }
+    let not_possible = part_is("acme/unit", "passed");
+    let why = in_the_way(&orders, Some(&No::AtWork), Some(&not_possible), &mixed);
+    assert_eq!(why, Some(Unmet::Real));
+
+    // After a failure other content is a new reason, although nothing that the rule names is new.
+    let fresh = of([
+        ("part acme/e2e", word("missing")),
+        ("part acme/lint", word("passed")),
+    ]);
+    let other = |failed| Standing {
+        acted_on_version: false,
+        ..with(&|last| {
+            last.same_version = false;
+            last.failed = failed;
+            last.next_in = None;
+        })
+    };
+    assert_eq!(asks(&fresh, other(true)), Ok(Values::new()));
+    assert_eq!(asks(&fresh, other(false)), Err(No::Already));
+
+    // An agent has the same limit, and only then the owner answers.
+    let worker = Choice {
+        conditions: vec![],
+        input: BTreeMap::new(),
+        ..steps(Who::Worker, None)
+    };
+    let wants = |tries| {
+        let last = with(&|last| {
+            last.tries = tries;
+            last.next_in = None;
+        });
+        let nothing = Values::new();
+        worker.allows(Asker::Worker, &nothing, &now, last, Some("acme/e2e"))
+    };
+    assert!(wants(2).is_ok());
+    assert_eq!(wants(3), Err(No::NoMoreTries));
+}
+
+#[test]
+fn a_part_that_was_asked_about_is_missing_only_if_the_program_answered() {
+    let part = |version: &str, run: &str, state| Part {
+        name: "e2e".into(),
+        version: version.into(),
+        run: run.into(),
+        state,
+        outcome: None,
+        link: None,
+    };
+    let look = |parts| Look {
+        place: None,
+        title: String::new(),
+        link: None,
+        acts_as: None,
+        reading: Reading {
+            version: "v2".into(),
+            ..Reading::default()
+        },
+        signed: vec![],
+        data: String::new(),
+        parts,
+    };
+    let of_version = |version: &str, runs: Option<Vec<Part>>| {
+        let asked = vec![("e2e".to_owned(), version.to_owned())];
+        let look: Look = look(runs.map(|runs| Followed { asked, runs })).with_parts();
+        look.reading.fields.get("part e2e").cloned()
+    };
+    let state = |runs| of_version("v2", runs);
+    assert_eq!(of_version("v1", Some(vec![])), None);
+    assert_eq!(state(None), None);
+    assert_eq!(state(Some(vec![])), Some(word("missing")));
+    let old = part("v1", "1", PartState::Passed);
+    assert_eq!(state(Some(vec![old.clone()])), Some(word("missing")));
+    let all = vec![
+        old,
+        part("v2", "3", PartState::Running),
+        part("v2", "2", PartState::Failed),
+    ];
+    assert_eq!(state(Some(all)), Some(word("running")));
 }
 
 #[test]
@@ -571,6 +776,26 @@ fn a_choice_and_an_action_read_as_sentences() {
          get it”, at most 50, as soon as “Test” is “All passed”. It does it for exactly the version \
          that it checked, and once for each version, at most every 24 hours."
     );
+    let with_tries = |tries, minutes| {
+        let again = Some(Again { tries, minutes });
+        let said = says(
+            &Choice {
+                again,
+                ..by_itself.clone()
+            },
+            Reach::Task,
+        );
+        said.split_once(" every 24 hours.").unwrap().1.to_owned()
+    };
+    assert_eq!(
+        with_tries(3, 5),
+        " If that fails, it tries again after 5 minutes and then after longer pauses, 3 times in all."
+    );
+    assert_eq!(
+        with_tries(2, 1),
+        " If that fails, it tries once more after a minute."
+    );
+    assert_eq!(with_tries(1, 5), " If that fails, it does not try again.");
     let fixed = Choice {
         conditions: vec![
             test("percent", Test::AtLeast(5.0)),

@@ -36,6 +36,10 @@ name = "hear-of-a-task"
 path = "../../journeys/hear-of-a-task.rs"
 
 [[test]]
+name = "ask-and-hear"
+path = "../../journeys/ask-and-hear.rs"
+
+[[test]]
 name = "act-only-once"
 path = "../../journeys/act-only-once.rs"
 

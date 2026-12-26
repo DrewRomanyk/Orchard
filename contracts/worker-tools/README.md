@@ -35,6 +35,8 @@ What changed there comes with `take_messages` in `artifacts`. Each has an ID for
 
 `propose_action` leaves a [draft](../artifact/README.md#who-may-trigger-it) for the owner. If a rule of theirs lets this agent do it, Orchard looks once more and does it at once, and the answer says how it went. `programSaid` in it can be words of others. A proposal is refused unless `reading` is the present one, so nobody proposes something for a state that they did not see. It is also refused if an input [has to name an entry](../artifact/README.md#an-input-that-names-an-entry) and does not. The same proposal twice is one, and at most ten wait at an artifact. `earlier` in the answer of `read_artifact` says how each stands, and never what the program said about it, because those can be words of others.
 
+**`asked` is no `did`.** Some actions only [ask for something](../artifact/README.md#an-action-whose-outcome-comes-later), such as a comment that makes a bot merge. Their state is `asked`, in the answer of `propose_action` and in `earlier`, and `request` beside it says what became of it: `asked`, `running`, `happened`, `failed` or `no_answer`. Orchard follows it itself and tries it again if the owner's rule says so, so an agent never asks twice. It can wait for the news `request.happened`, `request.failed` and `request.no_answer`. Their `request` says what failed and why, and the link to the job stands in `othersWrote`.
+
 `wait_for` saves and ends the run. It is refused before the brief and the messages were read whole, for an artifact whose news does not come to the phase, and for a `reading` that does not exist. Nothing is saved then, and the run goes on.
 
 ## The word of a review

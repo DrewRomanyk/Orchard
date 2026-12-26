@@ -83,12 +83,17 @@ fn an_override_that_is_refused_names_the_line_and_the_reason() {
     assert_eq!(list[0].at, "Line 8");
     let large = refused(&format!("{WHOLE}{}", " ".repeat(64 * 1024)));
     assert!(large[0].why.contains("64 KiB"));
-    // It works once its other parts are built.
-    assert!(
-        refused(&read("contracts/artifact/overrides/acme.json"))[0]
-            .why
-            .contains("later")
-    );
+    // It works once a kind can open something new.
+    let acme = read("contracts/artifact/overrides/acme.json");
+    let [create] = &refused(&acme)[..] else {
+        panic!("{:?}", refused(&acme))
+    };
+    assert_eq!(create.at, "Line 6, defaults, actions, create");
+    let mut acme: Value = serde_json::from_str(&acme).unwrap();
+    let actions = acme["defaults"]["actions"].as_object_mut().unwrap();
+    actions.remove("create");
+    let acme = parse_override(&pull_request(), &acme.to_string()).unwrap();
+    assert_eq!(rests(&pull_request(), &acme), []);
 }
 
 #[test]

@@ -5,13 +5,27 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-use crate::{effective::Again, wait::and};
+use crate::{
+    effective::{Again, Part, PartState},
+    request::{Last, Unmet, unmet},
+    wait::and,
+};
 
 /// What Orchard says itself about each artifact. No kind can have an event of this name.
 pub const GONE: &str = "gone";
 /// There may be entries that nobody read.
 pub const GAP: &str = "gap";
-pub const OWN_EVENTS: [&str; 2] = [GONE, GAP];
+/// How a request ended. It is one if an action only asks for something, see [`crate::request`].
+pub const HAPPENED: &str = "request.happened";
+pub const FAILED: &str = "request.failed";
+pub const NO_ANSWER: &str = "request.no_answer";
+pub const OWN_EVENTS: [&str; 5] = [GONE, GAP, HAPPENED, FAILED, NO_ANSWER];
+/// Those that only a kind with an action that asks for something can have, in words.
+pub const OF_REQUESTS: [(&str, &str); 3] = [
+    (HAPPENED, "What was asked for here has happened"),
+    (FAILED, "What was asked for here has failed"),
+    (NO_ANSWER, "Nobody answered in time what was asked for here"),
+];
 
 /// Each reading has it, so a rule can name it like a field.
 pub const VERSION: &str = "version";
@@ -92,8 +106,9 @@ impl How {
     /// For one of [`OWN_EVENTS`], which no kind suggests.
     pub fn of_own(event: &str) -> Option<Self> {
         match event {
-            GONE => Some(Self::Wake),
-            GAP => Some(Self::Batch),
+            GONE | FAILED => Some(Self::Wake),
+            GAP | NO_ANSWER => Some(Self::Batch),
+            HAPPENED => Some(Self::Observe),
             _ => None,
         }
     }
@@ -148,6 +163,38 @@ pub struct Look {
     pub signed: Vec<Signed>,
     /// For the panel, as JSON.
     pub data: String,
+    /// `None` if nobody asked about a part, or its program could not tell.
+    pub parts: Option<Followed>,
+}
+
+/// What is known about parts, and about which ones somebody asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Followed {
+    /// Name and version.
+    pub asked: Vec<(String, String)>,
+    /// The newest one of each name first.
+    pub runs: Vec<Part>,
+}
+
+impl Look {
+    /// Puts the state of each part among its values, so that a condition can name it. Only an answer
+    /// about exactly this version says that one is missing.
+    #[must_use]
+    pub fn with_parts(mut self) -> Self {
+        let Some(Followed { asked, runs }) = &self.parts else {
+            return self;
+        };
+        let version = &self.reading.version;
+        for (name, _) in asked.iter().filter(|(_, of)| of == version) {
+            let mut runs = runs.iter();
+            let newest = runs.find(|p| p.name == *name && p.version == *version);
+            let state = newest.map_or(PartState::Missing, |part| part.state);
+            let key = Of::Part(name.clone()).key().into_owned();
+            let state = Value::Text(state.name().into());
+            self.reading.fields.insert(key, state);
+        }
+        self
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -383,6 +430,32 @@ pub enum Test {
 }
 
 impl Condition {
+    pub fn fits(&self, fields: &[Titled]) -> Result<(), String> {
+        if let Of::Part(name) = &self.of {
+            let states = PartState::ALL.map(PartState::name);
+            return match &self.test {
+                Test::Is(Value::Text(state)) if states.contains(&&**state) => Ok(()),
+                _ => Err(format!(
+                    "“{name}” is missing, running, passed, failed or skipped, and nothing else."
+                )),
+            };
+        }
+        let field = titled(fields, &self.of);
+        let Some(one) = field.filter(|one| one.field.of.is_closed()) else {
+            return Err(format!("{} cannot be a condition.", self.of.name()));
+        };
+        let fits = match (one.field.of, &self.test) {
+            (Type::Number, Test::AtLeast(_) | Test::AtMost(_) | Test::Is(Value::Number(_))) => true,
+            (Type::YesNo, Test::Is(Value::YesNo(_))) => true,
+            (Type::Choice, Test::Is(Value::Text(value))) => one.values.contains(value),
+            _ => false,
+        };
+        match fits {
+            true => Ok(()),
+            false => Err(format!("{} cannot be compared with this.", one.title)),
+        }
+    }
+
     /// `None` if nobody knows it now. That is no yes.
     pub fn holds(&self, now: &Values) -> Option<bool> {
         let value = now.get(&*self.of.key())?;
@@ -462,6 +535,18 @@ pub struct Standing {
     pub last_ago: Option<i64>,
     /// Actions here since the last tap of the owner.
     pub in_a_row: i64,
+    /// How the last request for this action went. `None` if there was none, or if it only does things.
+    pub last: Option<Last>,
+    /// A run of its part is at work.
+    pub at_work: bool,
+}
+
+impl Standing {
+    /// By itself this would be a further try for the same content.
+    pub fn is_next_try(&self) -> bool {
+        self.last
+            .is_some_and(|last| last.failed && last.same_version)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -481,16 +566,24 @@ pub enum No {
     TooOften,
     /// The step leads nowhere any more.
     NothingLeft,
+    /// It failed, and the pause before the next try is not over.
+    Pause,
+    /// It failed, and was asked for as often as the owner allows, or another try makes no sense.
+    NoMoreTries,
+    /// Somebody else started a run of what it would ask for.
+    AtWork,
 }
 
 impl Choice {
     /// The exact input that may go now. `wants` is what an agent asked for. By itself there is none.
+    /// `part` is the one that tells how its request went.
     pub fn allows(
         &self,
         asker: Asker,
         wants: &Values,
         now: &Values,
         standing: Standing,
+        part: Option<&str>,
     ) -> Result<Values, No> {
         let theirs = matches!(
             (self.who, asker),
@@ -503,7 +596,30 @@ impl Choice {
         let too_soon = soonest
             .zip(standing.last_ago)
             .is_some_and(|(s, ago)| ago < s);
-        let already = standing.acted_on_version || standing.same_grounds && !self.goes_on();
+        let once_more = by_itself && standing.is_next_try();
+        let failed = standing.last.is_some_and(|last| last.failed);
+        let same_grounds = standing.same_grounds && !failed && !self.goes_on();
+        let already = !once_more && (standing.acted_on_version || same_grounds);
+        let next_in = standing.last.and_then(|last| last.next_in);
+        let limit = self.again.unwrap_or_default().tries;
+        let tried = (standing.last)
+            .is_some_and(|last| last.failed && last.same_version && last.tries >= limit);
+        let no_more = match by_itself {
+            true => once_more && next_in.is_none(),
+            false => tried,
+        };
+        // What the first ask made of its own part says nothing about the next one.
+        let is_its_own = |of: &Of| matches!(of, Of::Part(name) if Some(&**name) == part);
+        let is_unmet = |condition: &Condition| {
+            condition.holds(now) != Some(true) && !(once_more && is_its_own(&condition.of))
+        };
+        // Nobody waits for a try that cannot come any more, whatever else is in its way.
+        if theirs && once_more && next_in == Some(0) {
+            let real = |one: &Condition| is_unmet(one) && unmet(one, now) == Unmet::Real;
+            if let Some(at) = self.conditions.iter().position(real) {
+                return Err(No::Condition(at));
+            }
+        }
         let no = [
             (!theirs, No::NotTheirs),
             (!standing.confirmed, No::NotConfirmed),
@@ -513,12 +629,14 @@ impl Choice {
             (by_itself && already, No::Already),
             (too_soon, No::TooSoon),
             (standing.in_a_row >= IN_A_ROW, No::TooOften),
+            (no_more, No::NoMoreTries),
+            (once_more && next_in > Some(0), No::Pause),
+            (standing.at_work, No::AtWork),
         ];
         if let Some((_, no)) = no.into_iter().find(|(is, _)| *is) {
             return Err(no);
         }
-        let unmet = |condition: &Condition| condition.holds(now) != Some(true);
-        if let Some(at) = self.conditions.iter().position(unmet) {
+        if let Some(at) = self.conditions.iter().position(is_unmet) {
             return Err(No::Condition(at));
         }
         if by_itself {
@@ -789,19 +907,7 @@ pub fn check_choice(choice: &Choice, inputs: &[Input], fields: &[Titled]) -> Res
         return Err("Nothing happens by itself without a condition.".into());
     }
     for condition in &choice.conditions {
-        let field = titled(fields, &condition.of);
-        let Some(one) = field.filter(|one| one.field.of.is_closed()) else {
-            return Err(format!("{} cannot be a condition.", condition.of.name()));
-        };
-        let fits = match (one.field.of, &condition.test) {
-            (Type::Number, Test::AtLeast(_) | Test::AtMost(_) | Test::Is(Value::Number(_))) => true,
-            (Type::YesNo, Test::Is(Value::YesNo(_))) => true,
-            (Type::Choice, Test::Is(Value::Text(value))) => one.values.contains(value),
-            _ => false,
-        };
-        if !fits {
-            return Err(format!("{} cannot be compared with this.", one.title));
-        }
+        condition.fits(fields)?;
     }
     if let Some(other) = (choice.input.keys()).find(|n| !inputs.iter().any(|i| i.name == **n)) {
         return Err(format!("It has no input {other}."));
@@ -828,7 +934,19 @@ pub fn check_choice(choice: &Choice, inputs: &[Input], fields: &[Titled]) -> Res
             return Err(format!("{} cannot have this limit.", input.title));
         }
     }
-    Ok(())
+    match choice.again {
+        None => Ok(()),
+        Some(_) if choice.who != Who::ByItself => {
+            Err("Only what happens by itself is tried again.".into())
+        }
+        Some(again) if !(1..=10).contains(&again.tries) => {
+            Err("The tries have to be 1 to 10.".into())
+        }
+        Some(again) if !(1..=1440).contains(&again.minutes) => {
+            Err("The minutes have to be 1 to 1440.".into())
+        }
+        Some(_) => Ok(()),
+    }
 }
 
 /// Where a choice counts.
@@ -880,7 +998,8 @@ pub fn says(
             };
             return format!(
                 "Orchard does “{action}” by itself{place}{with} as soon as {conditions}. It does it \
-                 for exactly the version that it checked, and once for each version{every}."
+                 for exactly the version that it checked, and once for each version{every}.{}",
+                choice.again.map_or_else(String::new, again_says)
             );
         }
         (Who::Lead, _) => "The Lead",
@@ -895,6 +1014,22 @@ pub fn says(
         all += &format!(", if {conditions}");
     }
     format!("{all}{every}. Otherwise it is a draft for you.")
+}
+
+/// Only for what asks for something, because only that can fail later.
+fn again_says(again: Again) -> String {
+    let minutes = match again.minutes {
+        1 => "a minute".into(),
+        minutes => format!("{minutes} minutes"),
+    };
+    match again.tries {
+        1 => " If that fails, it does not try again.".into(),
+        2 => format!(" If that fails, it tries once more after {minutes}."),
+        tries => format!(
+            " If that fails, it tries again after {minutes} and then after longer pauses, {tries} \
+             times in all."
+        ),
+    }
 }
 
 fn limit_says(limit: &Limit, input: &Input, fields: &[Titled]) -> String {
@@ -934,19 +1069,34 @@ fn limit_says(limit: &Limit, input: &Input, fields: &[Titled]) -> String {
 
 /// Such as “Test” is “passed”.
 pub fn condition_says(condition: &Condition, fields: &[Titled]) -> String {
+    let Needs { title, needs, .. } = needs(condition, fields, &Values::new());
+    format!("“{title}” is {needs}")
+}
+
+/// One condition in words, and what is there now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Needs {
+    pub title: String,
+    pub needs: String,
+    /// `None` if nobody knows it now.
+    pub is: Option<String>,
+}
+
+pub fn needs(condition: &Condition, fields: &[Titled], now: &Values) -> Needs {
     let field = titled(fields, &condition.of);
-    let title = field.map_or(condition.of.name(), |one| &one.title);
-    match &condition.test {
-        Test::Is(Value::Number(n)) => format!("“{title}” is {n}"),
-        Test::Is(value) => {
-            let value = field.map_or_else(
-                || shown(value, &ValueTitles::new()),
-                |one| in_words(value, one.field.of, &one.value_titles),
-            );
-            format!("“{title}” is “{value}”")
-        }
-        Test::AtLeast(n) => format!("“{title}” is at least {n}"),
-        Test::AtMost(n) => format!("“{title}” is at most {n}"),
+    let says = |value: &Value| match field {
+        Some(one) => in_words(value, one.field.of, &one.value_titles),
+        None => shown(value, &ValueTitles::new()),
+    };
+    Needs {
+        title: field.map_or_else(|| condition.of.name().into(), |one| one.title.clone()),
+        needs: match &condition.test {
+            Test::Is(Value::Number(n)) => n.to_string(),
+            Test::Is(value) => format!("“{}”", says(value)),
+            Test::AtLeast(n) => format!("at least {n}"),
+            Test::AtMost(n) => format!("at most {n}"),
+        },
+        is: now.get(&*condition.of.key()).map(says),
     }
 }
 

@@ -5,14 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     artifact::{Choice, Condition, Limit, Of, Test, Value, Values, Who},
-    effective::{Misfit, OfAction, OfField, Overlay, Override, misfits},
+    effective::{Again, Misfit, OfAction, OfField, OfLater, Overlay, Override, misfits},
 };
 use serde::Deserialize;
 use serde_json::Value as Json;
 
 use crate::{
     Checked, check_format, check_line, ensure,
-    kind::{ConditionFile, Kind, count, is_plain, value_of},
+    kind::{Kind, check_minutes, count, is_plain, value_of},
     object_of_this_format,
 };
 
@@ -20,6 +20,9 @@ const LARGEST: usize = 64 * 1024;
 const MOST_ACTIONS: usize = 32;
 const MOST_PLACES: usize = 200;
 const PLACE: usize = 300;
+const PART: usize = 200;
+const MOST_ALSO: usize = 4;
+const MOST_ENDS: usize = 16;
 
 /// Why an override does not fit, and where, such as `Line 4, defaults.actions.merge`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,18 +72,51 @@ struct ActionFile {
     with: BTreeMap<String, Json>,
     #[serde(default)]
     starts: BTreeMap<String, Json>,
+    later: Option<LaterFile>,
     who: Option<WhoFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaterFile {
+    part: Option<String>,
+    also: Option<Vec<String>>,
+    happened: Option<Vec<IfFile>>,
+    failed: Option<Vec<IfFile>>,
+    minutes: Option<u32>,
+    flaky: Option<Vec<String>>,
+    real: Option<Vec<String>>,
+}
+
+/// Only here a condition can be about a part, because no kind knows their names.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct IfFile {
+    field: Option<String>,
+    part: Option<String>,
+    is: Option<Json>,
+    at_least: Option<f64>,
+    at_most: Option<f64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WhoFile {
     may: MayFile,
+    when: Option<String>,
     #[serde(default)]
-    conditions: Vec<ConditionFile>,
+    conditions: Vec<IfFile>,
     #[serde(default)]
     input: BTreeMap<String, LimitFile>,
     every_hours: Option<i64>,
+    again: Option<AgainFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgainFile {
+    tries: Option<u32>,
+    minutes: Option<u32>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -261,8 +297,65 @@ fn action(name: &str, file: ActionFile) -> Result<OfAction, String> {
         does: file.does,
         with: values(&file.with)?,
         starts: values(&file.starts)?,
+        later: file.later.map(later).transpose()?.unwrap_or_default(),
         who,
     })
+}
+
+fn later(file: LaterFile) -> Result<OfLater, String> {
+    let names = |what: &str, all: &Option<Vec<String>>, most: usize| {
+        let all = all.iter().flatten();
+        ensure(all.clone().count() <= most, || {
+            format!("`{what}` has more than {most}")
+        })?;
+        all.clone()
+            .try_for_each(|name| check_line(what, name, PART))
+    };
+    names("also", &file.also, MOST_ALSO)?;
+    names("flaky", &file.flaky, MOST_ENDS)?;
+    names("real", &file.real, MOST_ENDS)?;
+    if let Some(part) = &file.part {
+        check_line("part", part, PART)?;
+    }
+    file.minutes.map_or(Ok(()), check_minutes)?;
+    let read = |what: &str, all: Option<Vec<IfFile>>| all.map(|all| ifs(what, all)).transpose();
+    let read = OfLater {
+        part: file.part,
+        also: file.also,
+        happened: read("happened", file.happened)?,
+        failed: read("failed", file.failed)?,
+        minutes: file.minutes,
+        flaky: file.flaky,
+        real: file.real,
+    };
+    ensure(read != OfLater::default(), || "`later` says nothing".into())?;
+    Ok(read)
+}
+
+fn ifs(what: &str, given: Vec<IfFile>) -> Result<Vec<Condition>, String> {
+    count(what, given.len(), 0, 12)?;
+    let one = |one: IfFile| {
+        let test = match (&one.is, one.at_least, one.at_most) {
+            (Some(value), None, None) => Test::Is(plain(value)?),
+            (None, Some(n), None) => Test::AtLeast(n),
+            (None, None, Some(n)) => Test::AtMost(n),
+            _ => {
+                return Err(format!(
+                    "{what} needs one of is, atLeast and atMost for each"
+                ));
+            }
+        };
+        let of = match (one.field, one.part) {
+            (Some(field), None) => Of::Field(field),
+            (None, Some(part)) => {
+                check_line("part", &part, PART)?;
+                Of::Part(part)
+            }
+            _ => return Err(format!("{what} needs either `field` or `part`")),
+        };
+        Ok(Condition { of, test })
+    };
+    given.into_iter().map(one).collect()
 }
 
 fn choice(file: WhoFile) -> Result<Choice, String> {
@@ -295,35 +388,28 @@ fn choice(file: WhoFile) -> Result<Choice, String> {
         MayFile::Worker => Who::Worker,
         MayFile::ByItself => Who::ByItself,
     };
-    let nothing = file.conditions.is_empty() && input.is_empty() && file.every_hours.is_none();
+    let nothing = file.conditions.is_empty()
+        && input.is_empty()
+        && file.every_hours.is_none()
+        && file.when.is_none()
+        && file.again.is_none();
     ensure(who != Who::Owner || nothing, || {
         "The owner's own tap needs no conditions".into()
     })?;
     Ok(Choice {
         who,
-        conditions: conditions(file.conditions)?,
+        conditions: ifs("who", file.conditions)?,
         input,
         every_hours: file.every_hours,
-        ready: None,
-        again: None,
+        ready: file.when,
+        again: file.again.map(|again| {
+            let usual = Again::default();
+            Again {
+                tries: again.tries.unwrap_or(usual.tries),
+                minutes: again.minutes.unwrap_or(usual.minutes),
+            }
+        }),
     })
-}
-
-fn conditions(given: Vec<ConditionFile>) -> Result<Vec<Condition>, String> {
-    count("who", given.len(), 0, 12)?;
-    let all = given.into_iter().map(|one| {
-        let test = match (one.is, one.at_least, one.at_most) {
-            (Some(value), None, None) => Test::Is(plain(&value)?),
-            (None, Some(n), None) => Test::AtLeast(n),
-            (None, None, Some(n)) => Test::AtMost(n),
-            _ => return Err("who needs one of is, atLeast and atMost for each field".into()),
-        };
-        Ok(Condition {
-            of: Of::Field(one.field),
-            test,
-        })
-    });
-    all.collect()
 }
 
 fn plain(value: &Json) -> Result<Value, String> {
@@ -355,6 +441,9 @@ fn with_line(text: &str, why: String) -> String {
     }
 }
 
+/// Only these keys have one.
+const LISTS: [&str; 6] = ["conditions", "also", "happened", "failed", "flaky", "real"];
+
 /// The line of each key, by its keys from the outside to the inside.
 type Lines = BTreeMap<Vec<String>, usize>;
 
@@ -385,7 +474,8 @@ fn at_line(lines: &Lines, misfit: Misfit) -> NoFit {
 /// say yes to a line that does not count.
 fn lines(text: &str) -> Result<Lines, NoFit> {
     let mut all = Lines::new();
-    let mut path: Vec<Option<String>> = vec![];
+    // The key of each object and list, or its number in a list, and how many it has inside.
+    let mut path: Vec<(String, usize)> = vec![];
     let mut key = None;
     let mut line = 1;
     let mut rest = text;
@@ -393,13 +483,20 @@ fn lines(text: &str) -> Result<Lines, NoFit> {
         match c {
             '\n' => line += 1,
             // serde would fill an object from a list.
-            '[' if key.as_deref() != Some("conditions") => {
+            '[' if key.as_deref().is_none_or(|key| !LISTS.contains(&key)) => {
                 return Err(NoFit {
                     at: format!("Line {line}"),
                     why: "A list has no place here.".into(),
                 });
             }
-            '{' | '[' => path.push(key.take()),
+            '{' | '[' => {
+                let number = path.last_mut().map(|(_, inside)| {
+                    *inside += 1;
+                    inside.to_string()
+                });
+                let name = key.take().or(number);
+                path.push((name.unwrap_or_default(), 0));
+            }
             '}' | ']' => {
                 path.pop();
                 key = None;
@@ -412,8 +509,8 @@ fn lines(text: &str) -> Result<Lines, NoFit> {
                 rest = after;
                 if after.trim_start().starts_with(':') {
                     key = read;
-                    let at = path.iter().flatten().chain(&key).cloned();
-                    let at: Vec<_> = at.collect();
+                    let around = path.iter().skip(1).map(|(name, _)| name);
+                    let at: Vec<_> = around.chain(&key).cloned().collect();
                     if let Some(before) = all.insert(at.clone(), line) {
                         return Err(NoFit {
                             at: format!("Line {line}, {}", at.join(", ")),

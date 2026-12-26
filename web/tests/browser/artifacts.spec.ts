@@ -877,7 +877,8 @@ test("what decides in a dialog is in sight on a phone, and never covers the end 
     await expect(decides).toBeInViewport({ ratio: 1 });
     await ask.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await expect(decides).toBeInViewport({ ratio: 1 });
-    await last.click({ trial: true, position: { x: 2, y: (await last.boundingBox())!.height - 2 } });
+    // Past the round corner, which is no part of it.
+    await last.click({ trial: true, position: { x: 12, y: (await last.boundingBox())!.height - 2 } });
   };
   orchard.mock.artifacts.all.get("art-pull")!.link = `https://example.com/${"a-long-way/".repeat(200)}`;
   await orchard.open(PULL);
