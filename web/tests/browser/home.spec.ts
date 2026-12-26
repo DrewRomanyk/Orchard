@@ -249,9 +249,9 @@ test("the field sends what should be done to the Lead of the chosen project and 
   await orchard.open();
   const field = page.getByLabel("What should be done?");
   await expect(page.locator("h1")).toBeFocused();
-  // Before there is something to send, the button leads into the field.
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(field).toBeFocused();
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await expect(send).toHaveAttribute("aria-disabled", "true");
+  await expect(send).toHaveAccessibleDescription("Write what you want first.");
   expect(orchard.sent()).toEqual([]);
   await audit(page);
   await field.fill("Ring only by day");

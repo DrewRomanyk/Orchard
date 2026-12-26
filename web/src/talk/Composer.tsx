@@ -98,10 +98,10 @@ export const CLEANS_UP = "Orchard still cleans up after the last run. That takes
 
 /** The field that `Note` stands in. */
 const In = createContext("");
-/** What the owner should know before a tap, such as what it costs. The button names it too. */
-const NOTES = ["cost", "limit", "pause"] as const;
-export const Note = ({ of, children }: { of: (typeof NOTES)[number]; children: ReactNode }) => <span id={`${useContext(In)} ${of}`.replaceAll(/\s/g, "-")}>{children}</span>;
-export const notesOf = (id: string) => NOTES.map((of) => `${id} ${of}`.replaceAll(/\s/g, "-")).join(" ");
+/** What the owner should know before a tap, such as what it costs. The button names those that `notesOf` finds. */
+export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; children: ReactNode }) => <span id={`${useContext(In)}-${of}`}>{children}</span>;
+export const notesOf = (id: string, account: Account | undefined, paused?: Paused) =>
+  [account?.byUse !== undefined && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
 
 /** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. */
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, undo, children }: {
@@ -226,7 +226,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text ? undefined : "Send it now";
   return (
     <Act change={change} shown={shown} off={off} hush={idle} look="go" button={tap} {...(says ? { size: "sm" as const } : { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
-      about={[starts && notesOf(focus), starts && reads, thread?.says].filter(Boolean).join(" ")} onAct={(was) => {
+      about={[starts && notesOf(focus, account, paused), starts && reads, thread?.says].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;
       const told = written.told ?? {
