@@ -12,7 +12,10 @@ export interface Orchard {
   url: string;
   /** Signs in and opens an address such as `tasks/t-late`. */
   open: (address?: string) => Promise<void>;
-  /** What the page asked the Host to change, without the sign-in. */
+  /**
+   * What the owner asked the Host to change, without the sign-in. That something was seen, the page reports by itself after a
+   * moment, so it can come between any two of these. Those are in `mock.posts`.
+   */
   sent: () => { path: string; body: Record<string, unknown> }[];
 }
 
@@ -21,7 +24,7 @@ export const test = base.extend<{ orchard: Orchard }>({
   orchard: async ({ page }, use) => {
     const mock = new Mock();
     await strictly(page, mock, undefined, (url) => use({
-      mock, url, sent: () => mock.posts,
+      mock, url, sent: () => mock.posts.filter(({ path }) => !path.endsWith("/seen")),
       open: async (address = "") => {
         await page.goto(`${url}#code=${mock.code}`);
         await expect(page.locator("#main")).toBeVisible();
