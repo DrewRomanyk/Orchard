@@ -186,10 +186,11 @@ test("opening another phase leaves the page where it is", async ({ page, orchard
   const build = page.getByRole("button", { name: /^Build/ });
   await expect(build).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
-  await page.evaluate(() => scrollTo(0, 100));
+  // Further down, the test's own click would scroll it clear of the bar on top.
+  await page.evaluate(() => scrollTo(0, 60));
   await build.click();
   await expect(build).toHaveAttribute("aria-expanded", "true");
-  expect(await page.evaluate(() => scrollY)).toBe(100);
+  expect(await page.evaluate(() => scrollY)).toBe(60);
 });
 
 test("a query before the # changes nothing", async ({ page, orchard }) => {

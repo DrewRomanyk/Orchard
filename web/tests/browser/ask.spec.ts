@@ -97,6 +97,22 @@ test("until the end of a tap is known, the prompt stays with its project and doe
   await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);
 });
 
+test("a tap whose end nobody knows belongs to its project, also once that has no Lead any more", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  orchard.mock.loseAnswers = orchard.mock.loseNews = false;
+  delete orchard.mock.project("prj-pack").lead;
+  orchard.mock.changed([], ["prj-pack"]);
+  await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();
+  await project(page).selectOption("prj-orchard");
+  await expect(wish(page)).toBeEnabled();
+  await expect(wish(page)).toHaveValue("Ring only by day");
+  await expect(page.getByText("It is not known whether this arrived.")).toHaveCount(0);
+});
+
 test("what costs money for each use, and what is in the way, stands in front of the button", async ({ page, orchard }) => {
   const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
   account.pays = "Your own key. About $3 for an hour.";
@@ -112,6 +128,7 @@ test("what costs money for each use, and what is in the way, stands in front of 
   account.available = false;
   account.why = "Signed out.";
   await page.reload();
+  await wish(page).fill("Ring only by day");
   await expect(send(page)).toHaveAccessibleDescription(/Signed out\./);
 });
 

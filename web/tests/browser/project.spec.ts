@@ -451,8 +451,7 @@ test("the owner says where the project is on GitHub, and reads why it cannot be 
 
 test("write to the Lead, which reads it at work, and start it with a message once it is not", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-orchard");
-  await page.getByRole("region", { name: "Project Lead" }).getByRole("link", { name: "Write to the Lead" }).click();
+  await orchard.open("projects/prj-orchard/lead");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("The Lead of Orchard");
   const talk = page.getByRole("log", { name: "What you and the Lead wrote" });
   const field = page.getByRole("textbox", { name: "Give the Lead work, or ask it something" });
@@ -942,7 +941,7 @@ test("somebody new signs in with a command that is there, and is led to a first 
   await page.goto(orchard.url);
   await expect(page.getByText("target/release/orchard link", { exact: true })).toBeVisible();
   await orchard.open();
-  await page.getByRole("link", { name: "Add a project", exact: true }).click();
+  await page.getByRole("main").getByRole("link", { name: "Add a project", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Add a project");
   await expect(page.getByRole("group", { name: "Checks" })).toContainText("sh -c '…'");
   await audit(page);
