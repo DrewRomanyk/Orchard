@@ -18,7 +18,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["key", "title", "outcome", "workflow", "waits", "design"],
+        "required": ["key", "title", "outcome", "workflow", "design"],
         "properties": {
           "key": { "$ref": "#/$defs/ref", "description": "Its name inside this list only." },
           "title": { "type": "string", "pattern": "\\S", "maxLength": 200 },
@@ -34,7 +34,7 @@
           },
           "thread": { "$ref": "#/$defs/ref", "description": "The thread that this task comes from, by the `threadId` that take_messages gave. Left out, it comes from none." },
           "waits": {
-            "description": "The whole list of what it waits for.",
+            "description": "Omit for no waits. Include every dependency when replacing a list.",
             "type": "array",
             "maxItems": 20,
             "uniqueItems": true,
@@ -78,7 +78,7 @@
     "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
     "reason": { "type": "string", "pattern": "\\S", "maxLength": 300 },
     "wait": {
-      "description": "As in a plan. The other task is one that exists, or another one of this list.",
+      "description": "Use exactly one of `on`, `onNew`. Send a task ID in `on` or a key from this list in `onNew`",
       "type": "object",
       "additionalProperties": false,
       "required": ["why"],

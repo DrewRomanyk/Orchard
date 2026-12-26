@@ -44,7 +44,7 @@ def repeated(parts):
 
 encoding = tiktoken.get_encoding("o200k_base")
 runs = sample()
-print("role      tools fields required  words tokens repeats    prompt server tools brief messages (tokens)")
+print("role      tools fields required  words tokens repeats   before calls (words/tokens)   prompt server tools brief messages (tokens)")
 for role in ("worker", "lead", "thread"):
     run = runs[role]
     tools = run["tools"]
@@ -52,8 +52,10 @@ for role in ("worker", "lead", "thread"):
     listed = json.dumps(tools, ensure_ascii=False, separators=(",", ":"))
     parts = [run["prompt"], run["server"], listed, run["get_brief"], run["take_messages"]]
     counts = [len(encoding.encode_ordinary(s)) for s in parts]
-    print(f"{role:8} {len(tools):6} {len(params):6} {sum(params):8} {sum(len(words(s)) for s in parts):6}"
-          f" {sum(counts):6} {repeated(parts):7}   ", *(f"{n:5}" for n in counts))
+    lengths = [len(words(s)) for s in parts]
+    print(f"{role:8} {len(tools):6} {len(params):6} {sum(params):8} {sum(lengths):6}"
+          f" {sum(counts):6} {repeated(parts):7}"
+          f" {sum(lengths[:3]):15} {sum(counts[:3]):10}   ", *(f"{n:5}" for n in counts))
 
 
 # Paper walkthroughs. Count repeated calls but each input path only once per tool.

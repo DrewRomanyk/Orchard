@@ -134,15 +134,17 @@ function checksOnPage(page) {
   return [...table.matchAll(/^\| [^|]+ \| `([^`]+)` \|$/gm)].map(m => m[1]);
 }
 
-// A worker learns the same commands from its skill as the owner does from the page.
+// A worker learns the same commands from the repository as the owner does from the page.
 function checkCommands() {
-  const [page, skill] = ["docs/first-tasks/README.md", "packs/orchard/skills/work-on-orchard/SKILL.md"];
+  const [page, worker] = ["docs/first-tasks/README.md", "docs/first-tasks/worker.md"];
+  const skill = "packs/orchard/skills/work-on-orchard/SKILL.md";
+  assert(read(skill).includes(worker), skill + " must point to " + worker);
   const given = checksOnPage(page);
-  const blocks = [...read(skill).matchAll(/^ *```sh\n([\s\S]*?)^ *```$/gm)];
-  assert.equal(blocks.length, 1, skill + " needs one block with the commands");
+  const blocks = [...read(worker).matchAll(/^ *```sh\n([\s\S]*?)^ *```$/gm)];
+  assert.equal(blocks.length, 1, worker + " needs one block with the commands");
   const told = blocks[0][1].trim().split(/\n\s*/);
   assert(given.length > 0, page + " has to list the checks");
-  assert.deepEqual(told, given, skill + " and " + page + " have to name the same checks");
+  assert.deepEqual(told, given, worker + " and " + page + " have to name the same checks");
 }
 
 // `check.mjs --changed` must never leave out what a change can break.

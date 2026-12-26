@@ -1165,6 +1165,7 @@ async fn every_tool_answers_a_call_that_fits() {
     let lead = [
         ("read_plan", json!({}), "\"accounts\": ["),
         ("propose_tasks", list, "\"proposal\": 1"),
+        ("read_result", json!({"resultId":"r-1"}), "\"part\": 1"),
         ("answer_question", answer, "\"state\": \"answered\""),
         (
             "pass_up",
