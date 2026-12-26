@@ -490,8 +490,8 @@ export function SettingsPage({ section }: { section?: Section }) {
 
   const active: Section = section ?? "appearance";
   return (
-    <div className="grid max-w-5xl grid-cols-[13rem_minmax(0,1fr)] items-start gap-10 px-7 pt-7 pb-20 font-sans text-base lg:gap-12 lg:px-10">
-      <div className="sticky top-7 grid gap-5">
+    <div className="grid max-w-5xl grid-cols-[minmax(0,1fr)] items-start gap-8 px-4 pt-5 pb-20 font-sans text-base min-[56rem]:grid-cols-[13rem_minmax(0,1fr)] min-[56rem]:gap-10 min-[56rem]:px-7 min-[56rem]:pt-7 lg:gap-12 lg:px-10">
+      <div className="hidden min-[56rem]:sticky min-[56rem]:top-7 min-[56rem]:grid min-[56rem]:gap-5">
         {section === undefined ? (
           <Title name="Settings" className="px-2.5 font-sans text-xl font-bold tracking-tight">Settings</Title>
         ) : (
@@ -505,7 +505,7 @@ export function SettingsPage({ section }: { section?: Section }) {
                 key={item.label}
                 href={item.to}
                 aria-current={current ? "page" : undefined}
-                className="flex min-h-8.5 items-center justify-between gap-2 rounded-md border border-transparent px-2.5 py-1.5 text-sm font-medium text-muted-foreground no-underline transition-colors hover:bg-hover hover:text-foreground aria-[current=page]:border-border aria-[current=page]:bg-hover aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+                className="flex min-h-8.5 items-center justify-between gap-2 rounded-md border border-transparent px-2.5 py-1.5 text-sm font-medium text-muted-foreground no-underline transition-colors hover:bg-hover hover:text-foreground aria-[current=page]:border-border aria-[current=page]:bg-hover aria-[current=page]:font-semibold aria-[current=page]:text-foreground touch:min-h-touch"
               >
                 <span>{item.label}</span>
                 {item.outside && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
