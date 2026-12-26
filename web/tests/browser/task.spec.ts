@@ -30,6 +30,7 @@ test("the head names no agent for a phase that nobody has started", async ({ pag
 
 test("what a worker asks stands there word for word, and a long block of code whole", async ({ page, orchard }) => {
   const [request, task] = orchard.mock.request(orchard.mock.world.tasks.flatMap((t) => t.requests).find((r) => r.state === "open" && r.with === "owner")!.id);
+  delete request.original;
   request.situation = "I would delete build/*, dist/* and src/**, lib/**.\n- **not** `keep`";
   await orchard.open(`tasks/${task.id}`);
   await expect(page.getByRole("group", { name: /asks$/ }).getByText(request.situation)).toBeVisible();
@@ -64,7 +65,7 @@ test("only the inbox says that a task needs the owner, also when it is late or r
   const free = new Promise<void>((done) => (go = done));
   await page.route("**/api/inbox", async (route) => { await free; await route.continue(); });
   const now = step(page, "Build");
-  const color = () => now.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const color = () => now.locator("> span").evaluate((el) => getComputedStyle(el).backgroundColor);
   await orchard.open("tasks/t-late");
   await expect(now).toBeVisible();
   const [quiet, title] = [await color(), await page.locator("#main h1").boundingBox()];
