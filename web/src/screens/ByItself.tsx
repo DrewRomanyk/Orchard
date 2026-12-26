@@ -40,8 +40,8 @@ export function usualAgent(task: Task, project: Project | undefined, phase?: Pha
  * The same, and where neither the task nor its project has one: the agent of the task in the project that changed last, or
  * the only one that can start. A list of tasks does not say when each agent worked, and any change of a task counts as its
  * last one, so this can be another agent than the one that worked last. While a tool has not answered yet, nobody knows
- * whether another one is the only one. It stays what it was at first, because tasks change all the time while others work, and what stands beside
- * a tap must not. `sure` says that nothing more has to load for that.
+ * whether another one is the only one. It stays what it was at first, because tasks change all the time while others work,
+ * and what stands beside a tap must not. `sure` says that nothing more has to load for that.
  */
 export function useUsual({ task, project, projectUnread, accounts }: Pick<TaskView, "task" | "project" | "projectUnread" | "accounts">, whyNot: (account: Account) => ReactNode, phase?: Phase): { usual: Agent | undefined; sure: boolean } {
   const own = usualAgent(task, project, phase);
