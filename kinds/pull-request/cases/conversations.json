@@ -99,7 +99,7 @@
                             "fullDatabaseId": "502",
                             "state": "SUBMITTED",
                             "isMinimized": false,
-                            "body": "Yes, for the soups.",
+                            "body": "Yes, for the soups.\n\n<!-- orchard:op-2 -->",
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r502",
                             "createdAt": "2026-12-02T10:00:00Z",
                             "publishedAt": "2026-12-02T10:00:00Z",
@@ -215,6 +215,7 @@
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
           "reading": {
+            "place": "github.com/cafe/shop",
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -426,7 +427,7 @@
                             "fullDatabaseId": "502",
                             "state": "SUBMITTED",
                             "isMinimized": false,
-                            "body": "Yes, for the soups.",
+                            "body": "Yes, for the soups.\n\n<!-- orchard:op-2 -->",
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r502",
                             "createdAt": "2026-12-02T10:00:00Z",
                             "publishedAt": "2026-12-02T10:00:00Z",
@@ -542,6 +543,7 @@
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
           "reading": {
+            "place": "github.com/cafe/shop",
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
@@ -753,7 +755,7 @@
                             "fullDatabaseId": "502",
                             "state": "SUBMITTED",
                             "isMinimized": false,
-                            "body": "Yes, for the soups.",
+                            "body": "Yes, for the soups.\n\n<!-- orchard:op-2 -->",
                             "url": "https://github.com/cafe/shop/pull/12#discussion_r502",
                             "createdAt": "2026-12-02T10:00:00Z",
                             "publishedAt": "2026-12-02T10:00:00Z",
@@ -881,6 +883,7 @@
         {
           "id": "github.com/PR_kwDOAAAB2s4AAAAM",
           "reading": {
+            "place": "github.com/cafe/shop",
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",

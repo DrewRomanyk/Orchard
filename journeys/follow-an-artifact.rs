@@ -12,6 +12,7 @@ use older_store::{Host, done, order};
 use orchard_core::{
     Budget, ExecutionRoute, RoutePolicy, Subscription,
     artifact::{GAP, GONE, How},
+    effective::Where,
     handoff::{Asker, Blocked},
     phase::Status,
 };
@@ -1103,8 +1104,8 @@ const FORTY: &str = "
     END;";
 
 const NEW_IN_41: &str = r#"["action_rules", "artifact_actions", "artifact_entries",
-    "artifact_links", "artifact_moments", "artifact_news", "artifacts", "kind_yes", "link_news",
-    "news_people", "news_waits", "rule_grounds"]"#;
+    "artifact_links", "artifact_moments", "artifact_news", "artifacts", "kind_overrides",
+    "kind_yes", "link_news", "news_people", "news_waits", "rule_grounds"]"#;
 
 /// A store with a task that somebody works on, as version 40 left it.
 async fn forty() -> Result<(Desk, sqlx::SqlitePool)> {
@@ -1142,6 +1143,44 @@ async fn data_from_before_gets_artifacts_and_keeps_its_work() -> Result<()> {
         'automatic_batches','grants','actions','chosen_people','chosen_events','new_commits')";
     let left: i64 = sqlx::query_scalar(old).fetch_one(&raw).await?;
     assert_eq!(left, 0);
+    Ok(())
+}
+
+/// The version right before could do everything but what is different for the owner.
+#[tokio::test]
+async fn data_from_41_keeps_what_was_done_outside() -> Result<()> {
+    let desk = Desk::open().await?;
+    desk.ready("home", "write").await?;
+    let ids = followed(&desk, "home", "write", &first()).await?;
+    let file = desk.dir.path().join("orchard.db");
+    let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", file.display())).await?;
+    sqlx::raw_sql(
+        "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,
+            operation,decided_by,state,by,at)
+            SELECT space,'old',id,'send','{\"pages\":1}',version,'one','{\"title\":\"Send it\",
+                \"changes\":\"\",\"protects\":\"\",\"risk\":null,\"acts_as\":null,
+                \"seen_by_others\":true,\"can_be_undone\":false}','one','Drew','unsure','owner',1
+            FROM artifacts;
+        DROP TABLE kind_overrides;
+        ALTER TABLE artifacts DROP COLUMN place;
+        ALTER TABLE artifacts DROP COLUMN place_before;
+        ALTER TABLE artifact_actions DROP COLUMN runs;
+        ALTER TABLE artifact_actions DROP COLUMN settings;
+        PRAGMA user_version = 41",
+    )
+    .execute(&raw)
+    .await?;
+    let host = Host::open(&file).await?;
+    let old = host.action("home", "old").await?.unwrap();
+    assert_eq!((&*old.action, &*old.runs), ("send", "send"));
+    assert!(old.settings.is_empty() && old.input.len() == 1);
+    let there = host.artifact("home", &ids.artifact).await?.unwrap();
+    assert_eq!(there.artifact.place, Where::default());
+    assert_eq!(host.overrides("home").await?, []);
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&raw)
+        .await?;
+    assert_eq!(version, orchard_store::VERSION);
     Ok(())
 }
 

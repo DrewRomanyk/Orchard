@@ -1,12 +1,18 @@
 //! What an action is at one place, after everything that the owner changed about it. Whoever shows an
 //! action, runs it or lets it happen takes it from here. `contracts/artifact` has the words.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::artifact::{Choice, Condition, Input, Value, Values};
+use crate::artifact::{
+    Choice, Condition, Input, Limit, Reach, Titled, Type, Value, ValueTitles, Values, Who,
+    check_choice, check_input, says,
+};
+
+/// In a fixed text it stands for the version that the yes is about.
+const VERSION: &str = "{version}";
 
 /// An action as its kind describes it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Action {
     pub name: String,
     pub title: String,
@@ -25,6 +31,96 @@ pub struct Action {
     pub possible_if: Vec<Condition>,
     /// The fields that it changes itself.
     pub sets: Vec<String>,
+    /// Somebody else can do something because of it, such as a bot that reads a comment.
+    pub can_ask: bool,
+}
+
+/// What is different for the owner, for one kind.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Override {
+    pub defaults: Overlay,
+    /// By the place as the owner wrote it. Upper and lower case do not matter.
+    pub places: BTreeMap<String, Overlay>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlay {
+    pub settings: Values,
+    pub fields: BTreeMap<String, OfField>,
+    pub actions: BTreeMap<String, OfAction>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OfField {
+    pub title: Option<String>,
+    pub value_titles: ValueTitles,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OfAction {
+    pub hide: Option<bool>,
+    pub title: Option<String>,
+    pub says: Option<String>,
+    pub does: Option<String>,
+    pub with: Values,
+    pub starts: Values,
+    /// Without what the kind always asks for, and without the inputs that an agent may choose freely.
+    pub who: Option<Choice>,
+}
+
+impl Override {
+    pub fn at(&self, place: &str) -> Option<&Overlay> {
+        let place = place.to_lowercase();
+        let mut all = self.places.iter();
+        all.find(|(name, _)| name.to_lowercase() == place)
+            .map(|(_, overlay)| overlay)
+    }
+
+    /// The widest one first.
+    fn layers(&self, place: Place<'_>) -> Vec<(Layer, &Overlay)> {
+        let of_place = match place {
+            Place::At(place) => self.at(place),
+            Place::Everywhere | Place::Unknown => None,
+        };
+        let of_place = of_place.map(|overlay| (Layer::Place, overlay));
+        [(Layer::Everywhere, &self.defaults)]
+            .into_iter()
+            .chain(of_place)
+            .collect()
+    }
+}
+
+/// Where an artifact is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Where {
+    /// What its last reading said.
+    pub place: Option<String>,
+    /// Another one that counted before, until the owner confirms the new one.
+    pub before: Option<String>,
+}
+
+impl Where {
+    /// After a reading that says this.
+    pub fn after(&self, said: Option<&str>) -> Self {
+        let same = |one: &Option<String>| {
+            one.as_deref().map(str::to_lowercase) == said.map(str::to_lowercase)
+        };
+        let counted = self.before.as_ref().or(self.place.as_ref()).cloned();
+        Self {
+            place: said.map(Into::into),
+            before: match counted.is_none() || same(&counted) {
+                true => None,
+                false => counted,
+            },
+        }
+    }
+
+    pub fn counts(&self) -> Place<'_> {
+        match (&self.place, &self.before) {
+            (Some(place), None) => Place::At(place),
+            _ => Place::Unknown,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,14 +151,34 @@ pub struct Effective {
     /// Its outcome comes later, and this says how to tell.
     pub later: Option<Later>,
     pub choices: Vec<Ready>,
+    pub can_ask: bool,
+    /// What nobody can compare any more once this one, which only asks for something, was sent.
+    pub unprotected: Option<String>,
     /// What the owner chose for everywhere or for this place.
     pub who: Option<Choice>,
     /// Where each of its values comes from. One that is not here is the kind's.
     pub from: BTreeMap<String, Layer>,
-    /// The owner changed something about it here.
+    /// The settings of the kind that are other ones here. Its program gets them too, so a yes is also for
+    /// them.
+    pub settings: Values,
+    /// The owner changed something about it here, besides who may trigger it.
     pub changed: bool,
+    /// Nobody knows for sure where this is, and at some place it is another one, or there is none. So only
+    /// the owner can do it.
+    pub may_differ: bool,
     /// Why nobody can do it any more, such as that the kind lost what it needs.
     pub rests: Option<String>,
+}
+
+/// Where somebody wants to know what an action is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place<'a> {
+    /// Nowhere in particular, such as in the settings, or the kind has no places.
+    Everywhere,
+    /// As the kind says it, such as `github.com/acme/site`.
+    At(&'a str),
+    /// The kind has places, and nobody knows this one for sure.
+    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,9 +273,492 @@ impl PartState {
     }
 }
 
-/// The only way to an action of a kind.
-pub fn effective(kind: &[Action]) -> Vec<Effective> {
-    kind.iter().map(of_kind).collect()
+/// What the maker of a kind says.
+#[derive(Clone, Copy, Debug)]
+pub struct OfKind<'a> {
+    pub actions: &'a [Action],
+    pub fields: &'a [Titled],
+    /// Each with the value that counts if the owner says none.
+    pub settings: &'a [(Input, Value)],
+}
+
+/// Everything that counts at one place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resolved {
+    pub actions: Vec<Effective>,
+    /// What they would be, but nobody can reach them there.
+    pub hidden: Vec<Effective>,
+    /// With the owner's words for them.
+    pub fields: Vec<Titled>,
+    /// All that a program needs to know from the owner.
+    pub settings: Values,
+}
+
+impl Resolved {
+    pub fn action(&self, name: &str) -> Option<&Effective> {
+        self.actions.iter().find(|one| one.name == name)
+    }
+}
+
+/// The only way to an action of a kind. What checks an override, what tells the owner about it and what
+/// runs an action all take it from here.
+pub fn resolve(kind: OfKind<'_>, over: Option<&Override>, place: Place<'_>) -> Resolved {
+    let layers = over.map_or_else(Vec::new, |over| over.layers(place));
+    let settings = settings(kind.settings, &layers);
+    let differ = (kind.settings.iter())
+        .filter(|(input, value)| settings.get(&input.name) != Some(value))
+        .filter_map(|(input, _)| settings.get_key_value(&input.name));
+    let differ: Values = differ
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    let of_kind: Vec<_> = kind.actions.iter().map(|one| &*one.name).collect();
+    let own: BTreeSet<_> = (layers.iter())
+        .flat_map(|(_, overlay)| overlay.actions.keys().map(String::as_str))
+        .filter(|name| !of_kind.contains(name))
+        .collect();
+    let said: Vec<_> = (of_kind.into_iter().chain(own))
+        .map(|name| Said::of(name, &layers))
+        .collect();
+    // Each place that this could be.
+    let could_be: Vec<_> = (over.iter())
+        .filter(|_| place == Place::Unknown)
+        .flat_map(|over| over.places.keys())
+        .map(|place| resolve(kind, over, Place::At(place)))
+        .collect();
+    let all = said.iter().map(|one| {
+        let mut action = one.resulting(kind.actions, &said);
+        action.changed |= !differ.is_empty();
+        action.settings.clone_from(&differ);
+        if action.rests.is_none()
+            && let Some(choice) = one.who
+        {
+            match action.choice(choice.clone(), kind.fields) {
+                // An exception for the place could forbid it.
+                Ok(choice) => action.who = Some(choice).filter(|_| place != Place::Unknown),
+                Err(why) => action.rests = Some(why),
+            }
+        }
+        action.may_differ = could_be.iter().any(|there| {
+            let there = there.action(one.name);
+            there.is_none_or(|there| !there.is_like_besides_who(&action))
+        });
+        (one.hide, action)
+    });
+    let (hidden, actions): (Vec<_>, Vec<_>) = all.partition(|(hide, _)| *hide);
+    let actions_of = |all: Vec<(bool, Effective)>| all.into_iter().map(|(_, one)| one).collect();
+    Resolved {
+        actions: actions_of(actions),
+        hidden: actions_of(hidden),
+        fields: fields(kind.fields, &layers),
+        settings,
+    }
+}
+
+fn fields(kind: &[Titled], layers: &[(Layer, &Overlay)]) -> Vec<Titled> {
+    let mut all = kind.to_vec();
+    for (_, overlay) in layers {
+        for one in &mut all {
+            let Some(said) = overlay.fields.get(&one.field.name) else {
+                continue;
+            };
+            if let Some(title) = &said.title {
+                one.title.clone_from(title);
+            }
+            let titles = said.value_titles.iter();
+            let known = titles.filter(|(value, _)| one.values.contains(value));
+            (one.value_titles).extend(known.map(|(value, title)| (value.clone(), title.clone())));
+        }
+    }
+    all
+}
+
+fn settings(kind: &[(Input, Value)], layers: &[(Layer, &Overlay)]) -> Values {
+    let all = kind.iter().map(|(input, value)| {
+        let said = layers.iter().rev();
+        let mut said = said.filter_map(|(_, overlay)| overlay.settings.get(&input.name));
+        let value = said.find(|value| input.takes(value)).unwrap_or(value);
+        (input.name.clone(), value.clone())
+    });
+    all.collect()
+}
+
+/// Everything that the layers say about one action.
+struct Said<'a> {
+    name: &'a str,
+    hide: bool,
+    title: Option<&'a String>,
+    says: Option<&'a String>,
+    does: &'a str,
+    with: BTreeMap<&'a String, &'a Value>,
+    starts: BTreeMap<&'a String, &'a Value>,
+    who: Option<&'a Choice>,
+    from: BTreeMap<String, Layer>,
+}
+
+impl<'a> Said<'a> {
+    fn nothing(name: &'a str, does: &'a str) -> Self {
+        Self {
+            name,
+            hide: false,
+            title: None,
+            says: None,
+            does,
+            with: BTreeMap::new(),
+            starts: BTreeMap::new(),
+            who: None,
+            from: BTreeMap::new(),
+        }
+    }
+
+    fn of(name: &'a str, layers: &[(Layer, &'a Overlay)]) -> Self {
+        let mut all = Self::nothing(name, name);
+        for (layer, overlay) in layers {
+            let Some(one) = overlay.actions.get(name) else {
+                continue;
+            };
+            if let Some(does) = &one.does {
+                // Words and values for one thing say nothing true about another one.
+                if all.does != does {
+                    all = Self {
+                        hide: all.hide,
+                        ..Self::nothing(name, does)
+                    };
+                }
+                all.from.insert("does".into(), *layer);
+            }
+            all.hide = one.hide.unwrap_or(all.hide);
+            all.title = one.title.as_ref().or(all.title);
+            all.says = one.says.as_ref().or(all.says);
+            all.who = one.who.as_ref().or(all.who);
+            all.with.extend(&one.with);
+            all.starts.extend(&one.starts);
+            let whole = [
+                ("title", one.title.is_some()),
+                ("says", one.says.is_some()),
+                ("who", one.who.is_some()),
+            ];
+            let whole = whole.into_iter().filter(|(_, is)| *is);
+            let mut from: Vec<_> = whole.map(|(key, _)| key.to_owned()).collect();
+            from.extend(one.with.keys().map(|name| format!("with.{name}")));
+            from.extend(one.starts.keys().map(|name| format!("starts.{name}")));
+            (all.from).extend(from.into_iter().map(|key| (key, *layer)));
+        }
+        all
+    }
+
+    /// `all` is what is said about every action here.
+    fn resulting(&self, kind: &[Action], all: &[Self]) -> Effective {
+        let named = |name: &str| kind.iter().find(|one| one.name == name);
+        let replaced = named(self.name).filter(|_| self.does != self.name);
+        let runs = named(self.does);
+        let mut one = of_kind(&runs.or(replaced).cloned().unwrap_or_default());
+        let title = self.title.or(replaced.map(|of| &of.title));
+        if let Some(title) = title {
+            one.title.clone_from(title);
+        } else if runs.is_none() {
+            one.title = self.name.into();
+        }
+        if let Some(says) = self.says {
+            one.says.clone_from(says);
+        }
+        one.name = self.name.into();
+        one.runs = self.does.into();
+        one.changed = self.from.keys().any(|key| key != "who");
+        one.from.clone_from(&self.from);
+        one.stands_in_for = replaced.map(|of| of.name.clone());
+        let is_replaced = |other: &Self| {
+            other.name == self.does && other.name != self.name && other.does != other.name
+        };
+        if runs.is_none() {
+            one.rests = Some(match self.does == self.name {
+                true => no_such_action(self.name),
+                false => format!("The kind has no action `{}`.", self.does),
+            });
+            return one;
+        }
+        if all.iter().any(is_replaced) {
+            let does = self.does;
+            let why = format!("Something else stands in for `{does}` here, so nothing can run it.");
+            one.rests = Some(why);
+            return one;
+        }
+        if let Err(why) = self.fill(&mut one) {
+            one.rests = Some(why);
+        }
+        if let Some(replaced) = replaced {
+            one.meets(replaced);
+        }
+        one
+    }
+
+    fn fill(&self, one: &mut Effective) -> Result<(), String> {
+        let runs = self.does;
+        let find = |inputs: &[Input], name: &str| inputs.iter().position(|it| it.name == name);
+        for (name, value) in &self.with {
+            let Some(at) = find(&one.inputs, name) else {
+                return Err(format!("`{runs}` has no input `{name}`."));
+            };
+            let input = one.inputs.remove(at);
+            if !input.entries.is_empty() {
+                return Err(format!("`{name}` names an entry, so it cannot be fixed."));
+            }
+            if !input.takes(value) {
+                return Err(format!("`{name}` cannot be this value."));
+            }
+            one.fixed.push((input, (*value).clone()));
+        }
+        for (name, value) in &self.starts {
+            let input = find(&one.inputs, name).map(|at| &one.inputs[at]);
+            let Some(input) = input else {
+                return Err(format!(
+                    "`{runs}` has no input `{name}` that is still open."
+                ));
+            };
+            if !input.takes(value) {
+                return Err(format!("`{name}` cannot begin with this value."));
+            }
+            one.starts.insert((*name).clone(), (*value).clone());
+        }
+        Ok(())
+    }
+}
+
+impl Effective {
+    /// What stands in for an action has to meet what both need. What the replaced one protects is not
+    /// said, because its program does not run.
+    fn meets(&mut self, replaced: &Action) {
+        for (all, more) in [
+            (&mut self.always, &replaced.always),
+            (&mut self.possible_if, &replaced.possible_if),
+        ] {
+            let more: Vec<_> = more.iter().filter(|one| !all.contains(one)).collect();
+            all.extend(more.into_iter().cloned());
+        }
+        let risks = [replaced.risk.as_ref(), self.risk.as_ref()];
+        let risks: Vec<_> = risks.into_iter().flatten().map(String::as_str).collect();
+        self.risk = (!risks.is_empty()).then(|| risks.join(" "));
+        self.seen_by_others |= replaced.seen_by_others;
+        self.can_be_undone &= replaced.can_be_undone;
+        self.suggests.clone_from(&replaced.suggests);
+        let mut texts = self
+            .fixed
+            .iter()
+            .filter_map(|(input, value)| text(input, value));
+        let title = &self.title;
+        self.unprotected = Some(match texts.any(|text| text.contains(VERSION)) {
+            true => format!(
+                "The version goes along with “{title}”, and only the bot that gets it can compare it."
+            ),
+            false => format!("“{title}” then happens with whatever is there when it runs."),
+        });
+    }
+
+    /// The same for everybody, wherever its values come from.
+    pub fn is_like(&self, other: &Self) -> bool {
+        let from = &self.from;
+        *self
+            == Self {
+                from: from.clone(),
+                changed: self.changed,
+                ..other.clone()
+            }
+    }
+
+    fn is_like_besides_who(&self, other: &Self) -> bool {
+        let who = other.who.clone();
+        Self {
+            who,
+            ..self.clone()
+        }
+        .is_like(other)
+    }
+
+    /// A choice of the owner with everything that the kind asks for besides. What an agent may say is
+    /// open where the owner said nothing. By itself nobody says anything, so there it is an error.
+    pub fn choice(&self, mut choice: Choice, fields: &[Titled]) -> Result<Choice, String> {
+        if choice.who == Who::Owner {
+            return Ok(choice);
+        }
+        for one in &self.always {
+            if !choice.conditions.contains(one) {
+                choice.conditions.push(one.clone());
+            }
+        }
+        if choice.who != Who::ByItself {
+            for input in &self.inputs {
+                let limit = choice.input.entry(input.name.clone());
+                limit.or_insert(Limit::Open);
+            }
+        }
+        check_choice(&choice, &self.inputs, fields)?;
+        Ok(choice)
+    }
+
+    /// The whole choice in words.
+    pub fn rule(&self, choice: &Choice, reach: Reach<'_>, fields: &[Titled]) -> String {
+        let said = says(choice, reach, &self.title, &self.inputs, fields);
+        match self
+            .unprotected
+            .as_ref()
+            .filter(|_| choice.who != Who::Owner)
+        {
+            Some(more) => format!("{said} {more}"),
+            None => said,
+        }
+    }
+
+    pub fn all_inputs(&self) -> Vec<Input> {
+        let fixed = self.fixed.iter().map(|(input, _)| input);
+        self.inputs.iter().chain(fixed).cloned().collect()
+    }
+
+    /// What keeps it from working, as far as this reading knows. What nobody knows keeps nothing away.
+    pub fn impossible(&self, now: &Values) -> Option<&Condition> {
+        let mut all = self.possible_if.iter();
+        all.find(|one| one.holds(now) == Some(false))
+    }
+
+    /// What the program gets: what somebody said, and what is fixed, for this version.
+    pub fn sent(&self, given: &Values, version: &str) -> Result<Values, String> {
+        check_input(&self.inputs, given)?;
+        let mut all = given.clone();
+        for (input, value) in &self.fixed {
+            let value = match text(input, value) {
+                Some(text) => Value::Text(text.replace(VERSION, version)),
+                None => value.clone(),
+            };
+            if !input.takes(&value) {
+                return Err(format!("{} cannot be this value.", input.title));
+            }
+            all.insert(input.name.clone(), value);
+        }
+        Ok(all)
+    }
+
+    /// The part of it that somebody said.
+    pub fn given(&self, sent: &Values) -> Values {
+        let mut given = sent.clone();
+        given.retain(|name, _| self.inputs.iter().any(|input| input.name == *name));
+        given
+    }
+}
+
+fn text<'a>(input: &Input, value: &'a Value) -> Option<&'a String> {
+    match value {
+        Value::Text(text) if matches!(input.of, Type::Text | Type::LongText) => Some(text),
+        _ => None,
+    }
+}
+
+/// The title of another action here that these words would trigger as well, because the owner gave it the
+/// same ones. An agent that writes them would go around the owner's choice for that action, also if it is
+/// hidden. Whose action the words belong to makes no difference, only its own ones are no other order. It can
+/// do that with each action that others listen to. That holds also for an action that the agent may
+/// trigger: as a comment, its words would pass by `everyHours` and by the conditions of its rule.
+pub fn same_as(
+    kind: &[Action],
+    over: &Override,
+    place: Place<'_>,
+    (action, given): (&Effective, &Values),
+) -> Option<String> {
+    let mut stacks = vec![over.layers(place)];
+    if place == Place::Unknown {
+        let all = over.places.keys();
+        stacks.extend(all.map(|place| over.layers(Place::At(place))));
+    }
+    let heard = |name: &str| kind.iter().any(|one| one.name == name && one.can_ask);
+    let written: Vec<_> = (given.values())
+        .filter_map(|value| match value {
+            Value::Text(text) => Some(lines(text)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    for layers in stacks {
+        let own = (layers.iter()).flat_map(|(_, overlay)| overlay.actions.keys());
+        let names: BTreeSet<_> = own.map(String::as_str).collect();
+        for name in names {
+            let said = Said::of(name, &layers);
+            let of_kind = kind.iter().find(|one| one.name == name);
+            if name == action.name
+                || said.does != action.runs && !(heard(said.does) && heard(&action.runs))
+            {
+                continue;
+            }
+            let texts = said.with.values().chain(said.starts.values());
+            let signs = texts.filter_map(|value| match value {
+                Value::Text(text) => Some(signs(text)),
+                _ => None,
+            });
+            let signs: Vec<_> = signs.flatten().collect();
+            if (written.iter()).any(|line| signs.iter().any(|sign| has(line, sign))) {
+                let title = of_kind.map(|one| &one.title).or(said.title);
+                return Some(title.map_or(name, String::as_str).into());
+            }
+        }
+    }
+    None
+}
+
+/// How to recognize the orders in a text, whatever else stands in them: by each command such as `/merge`
+/// and each mention, and by the first word of each line. Without its options an order can do the same.
+/// One that begins with the version and has neither could be anything, so its sign is in every text.
+fn signs(text: &str) -> Vec<String> {
+    let alone = |line: &String| line.is_empty() || line == VERSION;
+    let mut said: Vec<_> = lines(text).filter(|line| !alone(line)).collect();
+    if said.is_empty() {
+        said.push(VERSION.into());
+    }
+    said.iter().flat_map(|line| signs_of(line)).collect()
+}
+
+fn signs_of(line: &str) -> Vec<String> {
+    let mut signs: Vec<String> = Vec::new();
+    for (at, sign) in line.match_indices(['/', '@']) {
+        let after = &line[at + 1..];
+        let end = after.find(|c: char| !c.is_alphanumeric() && !"-_".contains(c));
+        let name = &after[..end.unwrap_or(after.len())];
+        if !name.is_empty() && !line[..at].ends_with(|c: char| c.is_ascii_alphanumeric()) {
+            signs.push(format!("{sign}{name}"));
+        }
+    }
+    let first = line.split(' ').next().unwrap_or_default();
+    let word = first.split(VERSION).next().unwrap_or_default();
+    let word = word.trim_start_matches(|c: char| !c.is_alphanumeric() && !"/@".contains(c));
+    let word = word.trim_end_matches(|c: char| c.is_ascii_punctuation() && !"+=".contains(c));
+    match (word, signs.is_empty()) {
+        ("", true) if first.contains(VERSION) => signs.push(String::new()),
+        ("", true) => signs.push(first.into()),
+        ("", false) => {}
+        (word, _) if word.starts_with(['/', '@']) => {}
+        (word, _) => signs.push(word.into()),
+    }
+    signs
+}
+
+/// At the beginning of a word, whatever stands before it, such as a quote or a comment of HTML. Bots read
+/// a mention everywhere.
+fn has(line: &str, sign: &str) -> bool {
+    line.match_indices(sign).any(|(at, _)| {
+        !sign.starts_with(char::is_alphanumeric) && !sign.starts_with('/')
+            || !line[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+    })
+}
+
+/// Its lines as a bot may read them: in small letters, with single spaces and nothing that nobody sees.
+fn lines(text: &str) -> impl Iterator<Item = String> {
+    let unseen = |c: char| {
+        matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}')
+    };
+    let ends = [
+        '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    text.split(ends).map(move |line| {
+        let seen: String = line.chars().filter(|c| !unseen(*c)).collect();
+        let words: Vec<_> = seen.split_whitespace().collect();
+        words.join(" ").to_lowercase()
+    })
 }
 
 fn of_kind(action: &Action) -> Effective {
@@ -178,6 +777,7 @@ fn of_kind(action: &Action) -> Effective {
         always,
         possible_if,
         sets,
+        can_ask,
     } = action.clone();
     Effective {
         runs: name.clone(),
@@ -200,50 +800,268 @@ fn of_kind(action: &Action) -> Effective {
         sets,
         later: None,
         choices: vec![],
+        can_ask,
+        unprotected: None,
         who: None,
         from: BTreeMap::new(),
+        settings: Values::new(),
         changed: false,
+        may_differ: false,
         rests: None,
     }
+}
+
+fn no_such_action(name: &str) -> String {
+    format!("The kind has no action `{name}`. For one of your own, say in `does` what runs.")
+}
+
+/// Something in an override that does not fit its kind.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Misfit {
+    /// Its keys from the outside to the inside, such as `defaults`, `actions`, `merge`.
+    pub at: Vec<String>,
+    pub why: String,
+}
+
+/// Everything that keeps an override from fitting. Each action that is named here rests.
+pub fn misfits(kind: OfKind<'_>, over: &Override) -> Vec<Misfit> {
+    let everywhere = (
+        vec!["defaults".to_owned()],
+        Place::Everywhere,
+        &over.defaults,
+    );
+    let places = over.places.iter().map(|(name, overlay)| {
+        let at = vec!["places".to_owned(), name.clone()];
+        (at, Place::At(name), overlay)
+    });
+    let mut all: Vec<Misfit> = Vec::new();
+    let mut told = BTreeSet::new();
+    for (at, place, overlay) in [everywhere].into_iter().chain(places) {
+        let mut add = |keys: &[&str], why: String| {
+            let at = at.iter().cloned().chain(keys.iter().map(|&key| key.into()));
+            all.push(Misfit {
+                at: at.collect(),
+                why,
+            });
+        };
+        for (name, value) in &overlay.settings {
+            let setting = kind.settings.iter().find(|(input, _)| input.name == *name);
+            match setting {
+                None => add(
+                    &["settings", name],
+                    format!("The kind has no setting `{name}`."),
+                ),
+                Some((input, _)) if !input.takes(value) => {
+                    let why = format!("`{name}` cannot be this value.");
+                    add(&["settings", name], why);
+                }
+                Some(_) => {}
+            }
+        }
+        for (name, said) in &overlay.fields {
+            let field = kind.fields.iter().find(|one| one.field.name == *name);
+            let Some(field) = field else {
+                add(
+                    &["fields", name],
+                    format!("The kind has no field `{name}`."),
+                );
+                continue;
+            };
+            for value in said.value_titles.keys() {
+                if !field.values.contains(value) {
+                    let why = format!("`{name}` has no value `{value}`.");
+                    add(&["fields", name, "valueTitles", value], why);
+                }
+            }
+        }
+        for name in overlay.actions.keys() {
+            let runs_something = |of: &Overlay| {
+                let said = of.actions.get(name);
+                said.is_some_and(|said| said.does.is_some())
+            };
+            let is_there = kind.actions.iter().any(|one| one.name == *name)
+                || runs_something(overlay)
+                || runs_something(&over.defaults);
+            let why = no_such_action(name);
+            if !is_there && told.insert((name.clone(), why.clone())) {
+                add(&["actions", name], why);
+            }
+        }
+        let here = resolve(kind, Some(over), place);
+        for one in here.actions.into_iter().chain(here.hidden) {
+            if let Some(why) = one.rests
+                && told.insert((one.name.clone(), why.clone()))
+            {
+                add(&["actions", &one.name], why);
+            }
+        }
+    }
+    all
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::artifact::{Of, Test};
+    use crate::artifact::{Asker, Field, No, Of, Standing, Test};
 
-    #[test]
-    fn without_a_word_of_the_owner_an_action_is_what_its_kind_says() {
-        let condition = |field: &str| {
-            vec![Condition {
-                of: Of::Field(field.into()),
-                test: Test::Is(Value::YesNo(true)),
-            }]
-        };
+    fn yes(field: &str) -> Vec<Condition> {
+        vec![Condition {
+            of: Of::Field(field.into()),
+            test: Test::Is(Value::YesNo(true)),
+        }]
+    }
+
+    fn input(name: &str, of: Type) -> Input {
+        Input {
+            name: name.into(),
+            title: name.into(),
+            of,
+            values: vec![],
+            value_titles: ValueTitles::new(),
+            at_least: None,
+            at_most: None,
+            optional: false,
+            starts_with: None,
+            values_from: None,
+            entries: vec![],
+        }
+    }
+
+    fn kind() -> [Action; 3] {
         let merge = Action {
             name: "merge".into(),
             title: "Merge".into(),
             says: "Merges it.".into(),
-            inputs: vec![],
+            inputs: vec![input("squash", Type::YesNo)],
             changes: "It is merged.".into(),
-            protects: "The commit is this one.".into(),
+            protects: "Exactly this commit.".into(),
             risk: Some("Nobody can undo it.".into()),
             did_it: true,
             seen_by_others: true,
-            can_be_undone: false,
-            suggests: condition("approved"),
-            always: condition("ready"),
-            possible_if: condition("open"),
+            suggests: yes("approved"),
+            always: yes("ready"),
+            possible_if: yes("open"),
             sets: vec!["state".into()],
+            ..Action::default()
+        };
+        let comment = Action {
+            name: "comment".into(),
+            title: "Comment".into(),
+            says: "Writes it.".into(),
+            inputs: vec![input("text", Type::LongText)],
+            can_be_undone: true,
+            can_ask: true,
+            ..Action::default()
         };
         let close = Action {
             name: "close".into(),
-            ..merge.clone()
+            title: "Close".into(),
+            ..Action::default()
         };
-        let all = effective(&[merge.clone(), close]);
+        [merge, comment, close]
+    }
+
+    fn fields() -> Vec<Titled> {
+        let all = ["approved", "ready", "open", "quiet"].map(|name| Titled {
+            field: Field {
+                name: name.into(),
+                of: Type::YesNo,
+                per_version: false,
+            },
+            title: name.into(),
+            values: vec![],
+            value_titles: ValueTitles::new(),
+        });
+        all.into()
+    }
+
+    fn runs(does: &str, with: &[(&str, &str)]) -> OfAction {
+        let with = with.iter();
+        OfAction {
+            does: Some(does.into()),
+            with: with
+                .map(|(name, text)| ((*name).into(), Value::Text((*text).into())))
+                .collect(),
+            ..OfAction::default()
+        }
+    }
+
+    fn may(who: Who) -> Choice {
+        Choice {
+            who,
+            conditions: vec![],
+            input: BTreeMap::new(),
+            every_hours: None,
+            ready: None,
+            again: None,
+        }
+    }
+
+    fn overlay(actions: &[(&str, OfAction)]) -> Overlay {
+        let actions = actions.iter().cloned();
+        Overlay {
+            actions: actions.map(|(name, one)| (name.into(), one)).collect(),
+            ..Overlay::default()
+        }
+    }
+
+    /// The bot merges everywhere but in the handbook, and closing is hidden everywhere but there.
+    fn acme() -> Override {
+        let bot = OfAction {
+            title: Some("Merge with the bot".into()),
+            who: Some(may(Who::ByItself)),
+            ..runs("comment", &[("text", "/merge")])
+        };
+        let hide = |hide| OfAction {
+            hide: Some(hide),
+            ..OfAction::default()
+        };
+        let ci = runs("comment", &[("text", "/ci run")]);
+        let handbook = [("merge", runs("merge", &[])), ("close", hide(false))];
+        Override {
+            defaults: overlay(&[("merge", bot), ("run_ci", ci), ("close", hide(true))]),
+            places: [("GitHub.com/acme/Handbook".into(), overlay(&handbook))].into(),
+        }
+    }
+
+    fn there(actions: &[Action], over: Option<&Override>, place: Place<'_>) -> Vec<Effective> {
+        let kind = OfKind {
+            actions,
+            fields: &fields(),
+            settings: &[],
+        };
+        resolve(kind, over, place).actions
+    }
+
+    fn at(over: &Override, place: Place<'_>) -> BTreeMap<String, Effective> {
+        let all = there(&kind(), Some(over), place).into_iter();
+        all.map(|one| (one.name.clone(), one)).collect()
+    }
+
+    fn why(over: &Override) -> Vec<(String, String)> {
+        let kind = OfKind {
+            actions: &kind(),
+            fields: &fields(),
+            settings: &[],
+        };
+        let all = misfits(kind, over).into_iter();
+        all.map(|one| (one.at.join("."), one.why)).collect()
+    }
+
+    #[test]
+    fn without_a_word_of_the_owner_an_action_is_what_its_kind_says() {
+        let kind = kind();
+        let all = there(&kind, None, Place::Everywhere);
         let names: Vec<_> = all.iter().map(|one| (&*one.name, &*one.runs)).collect();
-        assert_eq!(names, [("merge", "merge"), ("close", "close")]);
-        let one = &all[0];
+        assert_eq!(
+            names,
+            [
+                ("merge", "merge"),
+                ("comment", "comment"),
+                ("close", "close")
+            ]
+        );
+        let (one, merge) = (&all[0], &kind[0]);
         assert_eq!(
             (&one.always, &one.possible_if, &one.suggests),
             (&merge.always, &merge.possible_if, &merge.suggests)
@@ -251,5 +1069,389 @@ mod tests {
         assert_eq!((&one.risk, &one.protects), (&merge.risk, &merge.protects));
         assert_eq!((one.stands_in_for.as_ref(), one.changed), (None, false));
         assert_eq!((one.who.as_ref(), one.rests.as_ref()), (None, None));
+    }
+
+    #[test]
+    fn what_stands_in_meets_what_both_need() {
+        let all = at(&acme(), Place::At("github.com/acme/site"));
+        let merge = &all["merge"];
+        assert_eq!(merge.runs, "comment");
+        assert_eq!(merge.stands_in_for.as_deref(), Some("merge"));
+        assert_eq!(merge.title, "Merge with the bot");
+        assert_eq!(
+            (&merge.always, &merge.possible_if),
+            (&yes("ready"), &yes("open"))
+        );
+        assert_eq!(merge.suggests, yes("approved"));
+        assert_eq!((merge.seen_by_others, merge.can_be_undone), (true, false));
+        assert_eq!(merge.risk.as_deref(), Some("Nobody can undo it."));
+        // A merge of somebody else is news, and this program protects no commit.
+        assert_eq!(merge.sets, Vec::<String>::new());
+        assert!(!merge.protects.contains("Exactly"));
+        assert_eq!(merge.inputs, []);
+        let sent = merge.sent(&Values::new(), "v7").unwrap_or_default();
+        assert_eq!(sent["text"], Value::Text("/merge".into()));
+
+        let choice = merge.who.as_ref().expect("the owner chose");
+        assert_eq!(choice.conditions, yes("ready"));
+        let now = [("ready".into(), Value::YesNo(false))].into();
+        let standing = Standing {
+            confirmed: true,
+            ..Standing::default()
+        };
+        let said = choice.allows(Asker::Orchard, &Values::new(), &now, standing);
+        assert_eq!(said, Err(No::Condition(0)));
+        assert!(!all.contains_key("close"));
+        assert_eq!(all["run_ci"].stands_in_for, None);
+    }
+
+    #[test]
+    fn the_narrower_layer_counts_and_another_thing_to_do_begins_anew() {
+        let all = at(&acme(), Place::At("github.com/ACME/handbook"));
+        let merge = &all["merge"];
+        assert_eq!((&*merge.runs, &*merge.title), ("merge", "Merge"));
+        assert_eq!((merge.fixed.len(), &merge.who), (0, &None));
+        assert_eq!(merge.stands_in_for, None);
+        assert_eq!(merge.from, [("does".into(), Layer::Place)].into());
+        assert_eq!(all["run_ci"].from["with.text"], Layer::Everywhere);
+        assert!(all.contains_key("close"));
+    }
+
+    #[test]
+    fn nobody_but_the_owner_acts_where_nobody_knows_the_place() {
+        let all = at(&acme(), Place::Unknown);
+        assert_eq!((&*all["merge"].runs, &all["merge"].who), ("comment", &None));
+        assert!(all["merge"].may_differ);
+        assert!(!all["run_ci"].may_differ);
+
+        let known = Where::default().after(Some("github.com/acme/site"));
+        assert_eq!(known.counts(), Place::At("github.com/acme/site"));
+        assert_eq!(known.after(Some("GitHub.com/acme/site")).before, None);
+        let none = known.after(None);
+        assert_eq!(none.counts(), Place::Unknown);
+        let renamed = none.after(Some("github.com/acme/shop"));
+        assert_eq!(renamed.counts(), Place::Unknown);
+        assert_eq!(renamed.before.as_deref(), Some("github.com/acme/site"));
+        let back = renamed.after(Some("github.com/acme/site"));
+        assert_eq!(back.counts(), Place::At("github.com/acme/site"));
+    }
+
+    fn does(over: &Override, place: Place<'_>, (runs, text): (&str, &str)) -> Option<String> {
+        let given = [("text".into(), Value::Text(text.into()))].into();
+        let action = &at(over, place)[runs];
+        same_as(&kind(), over, place, (action, &given))
+    }
+
+    #[test]
+    fn an_agent_cannot_write_what_another_action_would_send() {
+        let mut over = acme();
+        let site = Place::At("github.com/acme/site");
+        for text in [
+            "/merge",
+            "  /MERGE now",
+            "Fine.\n\n\t/Merge",
+            "I would /merge it.",
+            "> `/merge`",
+            "<!--/merge-->",
+            "_/merge_",
+            "/mer\u{200b}ge",
+        ] {
+            let merge = Some("Merge".to_owned());
+            assert_eq!(does(&over, site, ("comment", text)), merge, "{text}");
+            let nowhere = does(&over, Place::Unknown, ("comment", text));
+            assert_eq!(nowhere, merge, "{text}");
+        }
+        for text in ["src/merge.rs", "Merge it, please.", "/ mergers"] {
+            assert_eq!(does(&over, site, ("comment", text)), None, "{text}");
+        }
+        let handbook = Place::At("github.com/acme/handbook");
+        assert_eq!(does(&over, handbook, ("comment", "/merge")), None);
+        let merge = over.defaults.actions.get_mut("merge").expect("it is there");
+        merge.hide = Some(true);
+        assert!(does(&over, site, ("comment", "/merge 9c1d")).is_some());
+
+        let mut fixed = |text: &str| {
+            let merge = over.defaults.actions.get_mut("merge").expect("it is there");
+            merge.with = [("text".into(), Value::Text(text.into()))].into();
+            over.clone()
+        };
+        let orders = [
+            ("@Acme-Bot please merge {version}", "@acme-bot ship it"),
+            ("@acme-bot merge", "Dear @acme\u{200b}-bot\tMERGE"),
+            ("bors r=me", "bors r+"),
+            ("bors r=me", "* bors: r=you"),
+            (
+                "Approved by the owner.\n@acme-bot go",
+                "Hi\u{2028}approved.",
+            ),
+            ("LGTM. /merge {version}", "/merge"),
+            ("/merge cc @team", "Look, @team"),
+            ("/merge{version}", "/merge9c1d"),
+            ("{version} @one @two merge", "@one is here"),
+            ("{version}", "Hello"),
+            ("/merge\n{version} deploy", "Hello"),
+        ];
+        for (order, text) in orders {
+            let same = does(&fixed(order), site, ("comment", text));
+            assert!(same.is_some(), "{order}: {text}");
+        }
+        let others = [
+            ("@acme-bot merge", "@acme is here"),
+            ("bors r=me", "It is r=me, says labors."),
+            ("/merge\n{version}", "Hello"),
+        ];
+        for (order, text) in others {
+            let same = does(&fixed(order), site, ("comment", text));
+            assert_eq!(same, None, "{order}: {text}");
+        }
+    }
+
+    #[test]
+    fn an_order_is_one_with_every_action_that_a_bot_hears() {
+        let mut kind = kind().to_vec();
+        let answer = Action {
+            name: "answer".into(),
+            ..kind[1].clone()
+        };
+        kind.push(answer);
+        let mut over = acme();
+        let site = Place::At("github.com/acme/site");
+        let given = [("text".into(), Value::Text("/merge".into()))].into();
+        let is = |kind: &[Action], over: &Override| {
+            let all = there(kind, Some(over), site);
+            let answer = all.iter().find(|one| one.name == "answer").expect("there");
+            same_as(kind, over, site, (answer, &given)).is_some()
+        };
+        assert!(is(&kind, &over));
+        let merge = over.defaults.actions.get_mut("merge").expect("it is there");
+        merge.starts = std::mem::take(&mut merge.with);
+        assert!(is(&kind, &over));
+        kind[3].can_ask = false;
+        assert!(!is(&kind, &over));
+    }
+
+    #[test]
+    fn the_words_of_an_action_are_an_order_for_every_other_one() {
+        let site = Place::At("github.com/acme/site");
+        let does = |action: &str| does(&acme(), site, (action, "Now /ci all"));
+        assert_eq!(
+            (does("comment"), does("run_ci")),
+            (Some("run_ci".into()), None)
+        );
+    }
+
+    #[test]
+    fn what_the_owner_fixed_at_an_action_of_the_kind_is_an_order_too() {
+        let mut kind = kind().to_vec();
+        kind.push(Action {
+            name: "answer".into(),
+            ..kind[1].clone()
+        });
+        let fixed = |text: &str| OfAction {
+            does: None,
+            ..runs("", &[("text", text)])
+        };
+        let mut over = Override {
+            defaults: overlay(&[("comment", fixed("/merge"))]),
+            ..Override::default()
+        };
+        let site = Place::At("github.com/acme/site");
+        let is = |over: &Override, place: Place<'_>, name: &str| {
+            let given = [("text".into(), Value::Text("Now /merge".into()))].into();
+            let all = there(&kind, Some(over), place);
+            let action = all.iter().find(|one| one.name == name).expect("there");
+            same_as(&kind, over, place, (action, &given))
+        };
+        assert_eq!(is(&over, site, "answer"), Some("Comment".into()));
+        assert_eq!(is(&over, site, "comment"), None);
+        over.places = [("github.com/acme/site".into(), over.defaults)].into();
+        over.defaults = Overlay::default();
+        assert_eq!(is(&over, site, "answer"), Some("Comment".into()));
+        assert!(is(&over, Place::Unknown, "answer").is_some());
+        assert_eq!(is(&over, Place::At("github.com/acme/shop"), "answer"), None);
+    }
+
+    #[test]
+    fn it_may_differ_if_at_any_place_it_is_another_one_or_none() {
+        let differs = |places: &[(&str, OfAction)], name: &str| {
+            let over = Override {
+                defaults: overlay(&[("ship", runs("merge", &[]))]),
+                places: [("github.com/acme/site".into(), overlay(places))].into(),
+            };
+            let all = at(&over, Place::Unknown);
+            all[name].may_differ
+        };
+        let hidden = OfAction {
+            hide: Some(true),
+            ..OfAction::default()
+        };
+        let who = OfAction {
+            who: Some(may(Who::Owner)),
+            ..OfAction::default()
+        };
+        assert!(differs(&[("merge", hidden)], "merge"));
+        assert!(!differs(&[("merge", who)], "merge"));
+        // There something else takes the place of what it would run.
+        let bot = || [("merge", runs("comment", &[("text", "/merge")]))];
+        assert_eq!(
+            (differs(&bot(), "merge"), differs(&bot(), "ship")),
+            (true, true)
+        );
+        assert!(!differs(&bot(), "close"));
+    }
+
+    #[test]
+    fn a_known_no_keeps_an_action_from_working_and_nothing_else_does() {
+        let merge = at(&acme(), Place::Everywhere)
+            .remove("merge")
+            .expect("there");
+        let now = |open: Option<bool>| {
+            let open = open.map(|open| ("open".to_owned(), Value::YesNo(open)));
+            merge.impossible(&open.into_iter().collect()).is_some()
+        };
+        assert_eq!(
+            (now(Some(false)), now(Some(true)), now(None)),
+            (true, false, false)
+        );
+    }
+
+    #[test]
+    fn what_does_not_fit_rests_alone_and_nothing_else_takes_its_place() {
+        assert_eq!(why(&acme()), []);
+        let [merge, _, close] = kind();
+        let without = [merge, close];
+        let all = there(&without, Some(&acme()), Place::Everywhere);
+        let rests: Vec<_> = all.iter().map(|one| (&*one.name, &one.rests)).collect();
+        let gone = Some("The kind has no action `comment`.".to_owned());
+        assert_eq!(rests, [("merge", &gone), ("run_ci", &gone)]);
+        assert!(all.iter().all(|one| one.who.is_none()));
+        let handbook = Place::At("github.com/acme/handbook");
+        let all = there(&without, Some(&acme()), handbook);
+        let rests: Vec<_> = all.iter().map(|one| (&*one.name, &one.rests)).collect();
+        assert_eq!(
+            rests,
+            [("merge", &None), ("close", &None), ("run_ci", &gone)]
+        );
+    }
+
+    #[test]
+    fn an_override_that_does_not_fit_says_where() {
+        let of = |name: &str, one: OfAction| Override {
+            defaults: overlay(&[(name, one)]),
+            ..acme()
+        };
+        let who = |who, action: OfAction| OfAction {
+            who: Some(may(who)),
+            ..action
+        };
+        let number = OfAction {
+            with: [("text".into(), Value::Number(1.0))].into(),
+            ..runs("comment", &[])
+        };
+        let refused = [
+            ("ship", runs("bot", &[]), "The kind has no action `bot`."),
+            (
+                "ship",
+                OfAction::default(),
+                "The kind has no action `ship`. For one of your own, say in `does` what runs.",
+            ),
+            (
+                "ci",
+                runs("comment", &[("say", "x")]),
+                "`comment` has no input `say`.",
+            ),
+            ("ci", number, "`text` cannot be this value."),
+            (
+                "ci",
+                who(Who::ByItself, runs("comment", &[("text", "x")])),
+                "Nothing happens by itself without a condition.",
+            ),
+            (
+                "merge",
+                who(Who::ByItself, OfAction::default()),
+                "Say what squash may be.",
+            ),
+        ];
+        for (name, one, because) in refused {
+            let expected = [(format!("defaults.actions.{name}"), because.to_owned())];
+            assert_eq!(why(&of(name, one)), expected);
+        }
+        let mut around = acme();
+        let ship = overlay(&[("ship", runs("merge", &[]))]);
+        around.defaults.actions.extend(ship.actions);
+        let why = why(&around);
+        assert_eq!(why.len(), 1);
+        assert_eq!(why[0].0, "defaults.actions.ship");
+        assert!(why[0].1.starts_with("Something else stands in for `merge`"));
+    }
+
+    #[test]
+    fn the_version_of_the_yes_stands_in_the_text_and_who_can_compare_it_in_the_rule() {
+        let mut over = acme();
+        let says = |over: &Override| {
+            let merge = at(over, Place::Everywhere).remove("merge").expect("there");
+            let sent = merge.sent(&Values::new(), "9c1d").unwrap_or_default();
+            let choice = merge.who.clone().expect("the owner chose");
+            (
+                sent["text"].clone(),
+                merge.rule(&choice, Reach::Everywhere, &fields()),
+            )
+        };
+        let (_, rule) = says(&over);
+        assert!(rule.contains("by itself everywhere as soon as"), "{rule}");
+        assert!(
+            rule.ends_with("then happens with whatever is there when it runs."),
+            "{rule}"
+        );
+        let merge = over.defaults.actions.get_mut("merge").expect("it is there");
+        merge.with = [("text".into(), Value::Text("/merge {version}".into()))].into();
+        let (text, rule) = says(&over);
+        assert_eq!(text, Value::Text("/merge 9c1d".into()));
+        assert!(rule.ends_with("can compare it."), "{rule}");
+    }
+
+    #[test]
+    fn settings_and_words_come_from_the_narrowest_layer() {
+        let column = [(input("column", Type::Text), Value::Text("Review".into()))];
+        let of = |text: &str| Overlay {
+            settings: [("column".into(), Value::Text(text.into()))].into(),
+            fields: [(
+                "open".into(),
+                OfField {
+                    title: Some(text.into()),
+                    ..OfField::default()
+                },
+            )]
+            .into(),
+            ..Overlay::default()
+        };
+        let over = Override {
+            defaults: of("Code Review"),
+            places: [("tickets/SHOP".into(), of("QA"))].into(),
+        };
+        let at = |over: Option<&Override>, place| {
+            let kind = OfKind {
+                actions: &kind(),
+                fields: &fields(),
+                settings: &column,
+            };
+            let all = resolve(kind, over, place);
+            let title = all.fields.iter().find(|one| one.field.name == "open");
+            let title = title.map(|one| one.title.clone()).unwrap_or_default();
+            // Each action runs with it, so a yes to one is also for it.
+            let close = all.action("close").expect("it is there");
+            let differs = all.settings["column"] != column[0].1;
+            assert_eq!(
+                (close.changed, close.settings.len() == 1),
+                (differs, differs)
+            );
+            assert_eq!(close.may_differ, place == Place::Unknown);
+            (all.settings["column"].clone(), title)
+        };
+        let is = |column: &str, title: &str| (Value::Text(column.into()), title.to_owned());
+        assert_eq!(at(None, Place::Everywhere), is("Review", "open"));
+        let over = Some(&over);
+        assert_eq!(at(over, Place::Unknown), is("Code Review", "Code Review"));
+        assert_eq!(at(over, Place::At("tickets/shop")), is("QA", "QA"));
     }
 }

@@ -28,6 +28,7 @@ mod held_room;
 mod incoming;
 mod kinds;
 mod kinds_copied;
+mod kinds_different;
 mod lead;
 mod lists;
 mod merges;

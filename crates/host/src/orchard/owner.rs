@@ -590,6 +590,28 @@ impl OwnerDesk for Orchard {
         self.take_back_files(owner, kind, back).await
     }
 
+    async fn look_at_override(
+        &self,
+        _: &str,
+        kind: &str,
+        look: LookAtOverride,
+    ) -> Reply<OverrideLook> {
+        self.would_change(kind, look.text.as_deref()).await
+    }
+
+    async fn set_override(&self, owner: &str, kind: &str, new: SetOverride) -> Reply<Kinds> {
+        self.change_kind(owner, kind, new).await
+    }
+
+    async fn remove_override(
+        &self,
+        owner: &str,
+        kind: &str,
+        remove: RemoveOverride,
+    ) -> Reply<Kinds> {
+        self.change_nothing(owner, kind, remove).await
+    }
+
     async fn choose_person(&self, owner: &str, kind: &str, new: ChoosePerson) -> Reply<Kinds> {
         self.choose(owner, kind, new).await
     }
@@ -622,6 +644,15 @@ impl OwnerDesk for Orchard {
         self.look_now(&all, artifact).await?;
         self.rules_soon(artifact);
         self.show_artifact(&all, artifact).await
+    }
+
+    async fn confirm_place(
+        &self,
+        owner: &str,
+        artifact: &str,
+        confirm: ConfirmPlace,
+    ) -> Reply<Artifact> {
+        self.is_there(owner, artifact, confirm).await
     }
 
     async fn act(&self, owner: &str, artifact: &str, new: ActOnArtifact) -> Reply<ArtifactAction> {
