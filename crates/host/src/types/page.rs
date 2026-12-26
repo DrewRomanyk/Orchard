@@ -199,7 +199,7 @@ const EXACT: u64 = (1 << 53) - 1;
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
 const COUNTED: &str = "added after approval asks attempt choice commits draft drafts everyHours \
-    files generation had id more n newest news number numbers onto openTasks others override pace \
+    files generation had id message more n newest news number numbers onto openTasks others override pace \
     pause plan plugins proposal publication questions reading removed revision rule save setting steering \
     tries unseen version wording wordings working";
 
