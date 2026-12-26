@@ -84,6 +84,14 @@ test("what took the longest last time comes first, and nothing stays behind", ()
   assert.deepEqual(readdirSync(join(root, "target/tmp")), []);
 });
 
+test("only some of a program run, and a word that fits none is no pass", () => {
+  const programs = { one: { ask__a: "true", ask__b: "true", other: "false" }, two: { good: "true" }, twofold: { bad: "false" } };
+  const { status, said } = run(programs, "--only", "one ask__", "--only", "two");
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 3 passed; 0 failed/m);
+  assert.equal(run(programs, "--only", "one gone").status, 1);
+});
+
 test("something that a test leaves behind holds nothing up, and the programs are there for it", () => {
   const began = Date.now();
   const { status, said } = run({ one: { good: "sleep 5 & [ -x \"$ORCHARD_OWN_PROGRAMS/orchard\" ]" } });

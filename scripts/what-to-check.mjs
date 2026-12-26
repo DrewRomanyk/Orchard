@@ -23,6 +23,7 @@ export const READS_THE_PAGE = ["-p", "orchard-host", "-p", "orchard-packs", "--l
  * `rust` names crates. Those that depend on them are added. `browser` names files of web/tests.
  * `kinds` names those whose own tests run.
  * `page` is for `READS_THE_PAGE`, unless `rust` has all of it.
+ * `tests` are single journeys, for changes that touch nothing else in Rust.
  * `killed` is for `killed-host`, which takes the longest by far. So it only runs for what a Host
  * needs that comes back after its death.
  */
@@ -76,10 +77,19 @@ export const changedFiles = (folder, since) => [
   ["ls-files", "--others", "--exclude-standard", "-z"],
 ].flatMap(args => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean));
 
-/** `uses` maps each crate to the crates of the workspace that it depends on. */
-export function whatToCheck(files, uses) {
-  const need = { unknown: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
+/**
+ * `uses` maps each crate to the crates of the workspace that it depends on. `testsWith` says which tests a file
+ * of a journey is part of, see `rust-files.mjs`.
+ */
+export function whatToCheck(files, uses, testsWith = () => []) {
+  const need = { unknown: [], tests: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
   for (const file of files) {
+    // A journey is nobody's part, so no other test can break.
+    const tests = file.startsWith("journeys/") && file.endsWith(".rs") ? testsWith(file) : [];
+    if (tests.length > 0) {
+      need.tests.push(...tests);
+      continue;
+    }
     const [pattern, says] = TABLE.find(([pattern]) => pattern.test(file)) ?? [];
     if (!pattern) {
       need.unknown.push(file);
@@ -98,6 +108,9 @@ export function whatToCheck(files, uses) {
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
   }
+  if (need.tests.some(({ target, module }) => [target, module].some(name => /^killed.host$/.test(name)))) need.killed = true;
+  // Together with others there is one list of crates, so all their tests run.
+  if (need.rust.size > 0) for (const { crate } of need.tests.splice(0)) need.rust.add(crate);
   // A set also visits what is added on the way.
   for (const name of need.rust) {
     for (const other in uses) if (uses[other].includes(name)) need.rust.add(other);

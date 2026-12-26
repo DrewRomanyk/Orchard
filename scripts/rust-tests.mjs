@@ -1,7 +1,8 @@
 // Runs the Rust tests in one queue, each in a process of its own, those that took the longest last time first:
 //
-//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--verbose] -- <which, as for cargo test>
+//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--only <program>[ <begin>]] [--verbose] -- <which, as for cargo test>
 //
+// --only takes of a program the tests whose names begin so, or all of them. It can be repeated.
 // It names each test that failed with all it said, and each that says "Not tried: ". --verbose shows what the others
 // said too. The last line counts them in the words of cargo, which scripts/join.mjs reads. Whoever stops it, for
 // example because a test hangs, reads which ones still ran.
@@ -15,7 +16,8 @@ import { parseArgs } from "node:util";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { values: flags, positionals: which } = parseArgs({
   allowPositionals: true,
-  options: { "at-once": { type: "string" }, without: { type: "string", multiple: true, default: [] }, verbose: { type: "boolean" } },
+  options: { "at-once": { type: "string" }, without: { type: "string", multiple: true, default: [] },
+    only: { type: "string", multiple: true }, verbose: { type: "boolean" } },
 });
 const atOnce = Number(flags["at-once"] ?? availableParallelism());
 if (!(atOnce >= 1)) throw new Error("--at-once needs a number.");
@@ -76,7 +78,8 @@ const programs = built.filter(one => one.profile.test && !flags.without.includes
   const tests = names().filter(name => !ignored.has(name));
   return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size };
 });
-const tests = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}` })));
+const isWanted = is => !flags.only || flags.only.some(only => is.startsWith(only.includes(" ") ? only : only + " "));
+const tests = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}` }))).filter(test => isWanted(test.is));
 // One that nobody has timed yet can be long.
 tests.sort((a, b) => (before[b.is] ?? Infinity) - (before[a.is] ?? Infinity) || 0);
 

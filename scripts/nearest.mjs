@@ -3,9 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { EVERY_KIND } from "./what-to-check.mjs";
-import { filesOf, partOf } from "./rust-files.mjs";
+import { filesOf, partOf, TEST } from "./rust-files.mjs";
 
-const TEST = /^\s*#\[(tokio::)?test\b/m;
 /** All of the workspace, so that each command takes the same builds of what they depend on. */
 const lint = (...what) => ["cargo", "clippy", "--locked", "--workspace", "--all-features", ...what, "--", "-D", "warnings", "-F", "unsafe-code"];
 
