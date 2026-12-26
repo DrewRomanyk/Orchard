@@ -91,8 +91,13 @@ test("something that a test leaves behind holds nothing up, and the programs are
   assert(Date.now() - began < 4000);
 });
 
-test("no test at all is no pass", () => {
+test("no test at all is no pass, and a named program without one is told", () => {
   assert.equal(run({}).status, 1);
+  assert.equal(run({ linux: {} }).status, 1);
+  const { status, said } = run({ linux: {}, one: { bad: "false" } }, "--", "--test", "linux");
+  assert.equal(status, 1);
+  assert.match(said, /^Not tried: linux has no test/m);
+  assert.equal(run({ linux: {} }, "--", "--test", "linux").status, 0);
 });
 
 test("whoever stops it reads which ones still ran, and nothing of them goes on", () => {
