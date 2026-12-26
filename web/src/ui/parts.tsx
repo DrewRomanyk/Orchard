@@ -1,10 +1,11 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { Loaded } from "../api/host.ts";
 import type { Check } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
-import { arrive } from "./focus.ts";
+import { arrive, isUnheard } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
@@ -119,10 +120,11 @@ function Changed({ shown, then, about, why }: { shown: Shown<object>; then: RefO
 
 /** Shows a refusal if this is the nearest place to where it happened. */
 export function Place({ id }: { id: string }) {
-  const { troubles } = useContext(VoiceContext);
+  const { say, troubles } = useContext(VoiceContext);
   useEffect(() => troubles.add(id), [troubles, id]);
   const trouble = useSyncExternalStore(troubles.subscribe, () => troubles.at(id), () => undefined);
   const box = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState(false);
   useEffect(() => {
     // At the top of the page it stands only because what the owner tapped has gone. The focus may be somewhere better by then.
     if (!trouble?.focus || id === FRAME && document.activeElement !== document.body) return;
@@ -133,16 +135,42 @@ export function Place({ id }: { id: string }) {
     follow.observe(document.body);
     return () => follow.disconnect();
   }, [trouble, id]);
+  useEffect(() => {
+    const seen = box.current;
+    if (!trouble || !seen) return undefined;
+    // Behind a dialog or the search, nobody would hear it here.
+    if (isUnheard(seen)) say(trouble.text);
+    // The page never scrolls while the owner is somewhere else in it.
+    const watch = new IntersectionObserver((all) => {
+      const there = all.at(-1)!.intersectionRatio >= 0.5 || document.activeElement === seen;
+      setAway(!there);
+      if (there) watch.disconnect();
+    }, { threshold: 0.5 });
+    watch.observe(seen);
+    return () => {
+      watch.disconnect();
+      setAway(false);
+    };
+  }, [trouble, say]);
   if (!trouble) return null;
+  const frame = away && document.querySelector(".warning");
   return (
-    <div className="note bad trouble" role="alert" tabIndex={-1} ref={box}>
-      <p><Inert text={trouble.text} /></p>
-      <button type="button" className="link" onClick={() => {
-        const next = box.current?.parentElement?.querySelector<HTMLElement>(".act > button, .btn, [data-slot=button]");
-        troubles.set(undefined);
-        (next ?? document.getElementById("main"))?.focus({ preventScroll: true });
-      }}>Dismiss</button>
-    </div>
+    <>
+      {frame && createPortal((
+        <div className="note bad trouble">
+          <p className="line-clamp-2"><Inert text={trouble.text} /></p>
+          <button type="button" className="link" onClick={() => { setAway(false); box.current?.focus(); }}>Show it</button>
+        </div>
+      ), frame)}
+      <div className="note bad trouble" role="alert" tabIndex={-1} ref={box}>
+        <p><Inert text={trouble.text} /></p>
+        <button type="button" className="link" onClick={() => {
+          const next = box.current?.parentElement?.querySelector<HTMLElement>(".act > button, .btn, [data-slot=button]");
+          troubles.set(undefined);
+          (next ?? document.getElementById("main"))?.focus({ preventScroll: true });
+        }}>Dismiss</button>
+      </div>
+    </>
   );
 }
 

@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
-import type { Host } from "../api/host.ts";
+import { useEffect } from "react";
 
 // What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
 
@@ -10,8 +9,14 @@ export const isField = (one: Element | null): one is HTMLElement =>
 /** What lies on top of the page and has the keyboard. One that is closing does not count any more. */
 const onTop = (): Element | undefined => [...document.querySelectorAll("[role=dialog][data-open], [role=menu][data-open]")].at(-1);
 
-/** Whether the owner writes in another field by now than the one they were in. */
-export const writesElsewhere = (from?: Element | null): boolean => document.activeElement !== from && isField(document.activeElement);
+/** Whether the owner writes in another field by now than the one they were in. Nobody can see what they do in a panel's frame, so that counts too. */
+export const writesElsewhere = (from?: Element | null): boolean => {
+  const now = document.activeElement;
+  return now !== from && (isField(now) || now instanceof HTMLIFrameElement);
+};
+
+/** Whether a screen reader says nothing of what comes here, because something above the page hides it. Then `say` has to say it. */
+export const isUnheard = (el: Element | null): boolean => el?.closest("[aria-hidden=true]") != null;
 
 let missed: HTMLElement | undefined;
 
@@ -28,8 +33,8 @@ export const instead = (): HTMLElement | null => came() ?? title();
 
 const title = () => document.querySelector<HTMLElement>("#main h1");
 
-/** What came while something lay above the page. If it went again, the title says where the owner is now. */
-export const came = (): HTMLElement | null => (missed && !missed.isConnected ? title() : missed ?? null);
+/** What came while something lay above the page. If nobody can see it by now, the title says where the owner is. */
+export const came = (): HTMLElement | null => (missed && !missed.checkVisibility() ? title() : missed ?? null);
 
 /** Belongs into everything that lies above the page. What had the focus before can be gone when it closes, and nothing would have it then. */
 export function LeavesFocus(): null {
@@ -40,55 +45,4 @@ export function LeavesFocus(): null {
     missed = undefined;
   }), []);
   return null;
-}
-
-/** A field, named so that it is found again on a page that was drawn anew. */
-interface Spot { name: string; nth: number; from: number | null; to: number | null }
-
-const nameOf = (field: Element) => (field as HTMLInputElement).labels?.[0]?.textContent ?? field.getAttribute("aria-label") ?? "";
-const alike = (name: string) => [...document.querySelectorAll<HTMLElement>("#main :is(input, textarea, select)")].filter((one) => isField(one) && nameOf(one) === name);
-
-function spot(): Spot | undefined {
-  const field = document.activeElement;
-  if (!isField(field)) return undefined;
-  const name = nameOf(field), nth = alike(name).indexOf(field);
-  const { selectionStart: from = null, selectionEnd: to = null } = field as HTMLInputElement;
-  return nth < 0 ? undefined : { name, nth, from, to };
-}
-
-let left: Spot | undefined;
-
-/**
- * A new session draws the whole page anew, also while the owner writes. Their words are kept, and this brings them back
- * into the field, unless they went somewhere else before it was there.
- */
-export function useSameField(host: Host): void {
-  const was = useRef<Spot>(undefined);
-  useLayoutEffect(() => {
-    was.current = left;
-    return () => {
-      left = spot();
-      // Only for the page that takes the place of this one at once, and not after signing in again.
-      queueMicrotask(() => (left = undefined));
-    };
-  }, []);
-  // After the effects of the page, so after its title took the focus.
-  useEffect(() => {
-    const spot = was.current;
-    was.current = undefined;
-    if (!spot) return undefined;
-    let over = false;
-    void (async () => {
-      do {
-        // What takes the focus by itself, as the title does, cannot be reached with the keyboard.
-        if (over || onTop() || (document.activeElement as HTMLElement).tabIndex >= 0) return;
-        const field = alike(spot.name)[spot.nth];
-        if (!field) continue;
-        field.focus();
-        if (spot.from !== null) (field as HTMLInputElement).setSelectionRange(spot.from, spot.to);
-        return;
-      } while (await host.nextArrived());
-    })();
-    return () => { over = true; };
-  }, [host]);
 }

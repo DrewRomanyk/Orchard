@@ -8,6 +8,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { openRequest, requestNeedsYou, requestSaid } from "../ui/asked.ts";
 import { changesSaid, clean, fixedNow, fromWord, impossible, notSo, valueSaid, versionSaid, wrong } from "../ui/kinds.ts";
+import { arrive } from "../ui/focus.ts";
 import { Act, Facts, Quote, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
@@ -44,7 +45,7 @@ export function AskToAct({ artifact, kind, question, close, tell }: { artifact: 
       <DialogContent className="max-w-lg" finalFocus={() => {
         // A draft goes away with its button once it is sent.
         if (from.current?.isConnected) return true;
-        document.getElementById("artifact")?.focus({ preventScroll: true });
+        arrive(document.getElementById("artifact"));
         return false;
       }}>
         {question && <Asked key={keyOf(artifact, question)} artifact={artifact} kind={kind} question={question} close={close} tell={tell} />}
