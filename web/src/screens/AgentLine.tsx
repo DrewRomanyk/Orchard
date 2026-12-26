@@ -87,7 +87,7 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
                 const why = whyNot(a);
                 return (
                   <Choice key={a.id} group={`account ${id}`} checked={a.id === accountId} disabled={why !== undefined} onChoose={() => pick(a.id)} title={<Inert text={a.name} />}>
-                    {why ?? <Inert text={a.pays} />}
+                    {why ?? <>Who pays: <Inert text={a.pays} /></>}
                   </Choice>
                 );
               })}

@@ -139,7 +139,7 @@ test("what the owner chose and wrote in the overview is still there after anothe
   await page.getByRole("tab", { name: "Design" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("Approved r1");
   await page.goBack();
-  await expect(page.getByRole("radio", { name: /Codex/ })).toBeChecked();
+  await expect(page.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ })).toBeChecked();
   await expect(page.getByRole("button", { name: "Start with Codex" })).toBeEnabled();
 });
 
@@ -801,5 +801,6 @@ test("what the Lead accepted says so, with its reason and its account", async ({
 test("a start says that the Lead may accept what comes of it", async ({ page, orchard }) => {
   orchard.mock.phase("t-logs-build")[0].leadAcceptsIf = ["checks_passed", "independent_review"];
   await orchard.open("tasks/t-logs");
+  await page.getByRole("region", { name: "Start Build" }).getByText("Details", { exact: true }).click();
   await expect(page.getByRole("region", { name: "Start Build" })).toContainText("You let the Lead accept the result if every check passed and an independent review says that it is clear.");
 });

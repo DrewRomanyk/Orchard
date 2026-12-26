@@ -51,7 +51,7 @@ const approveAgain = (o: Orchard, id: string) => {
   delete task.design.edit;
   Object.assign(task.design.publication!, { number: 2, revision: task.design.latest.number });
 };
-const pick = (name: RegExp) => async (page: Page) => page.getByRole("radio", { name }).check();
+const pick = (name: RegExp) => async (page: Page) => page.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name }).check();
 const passing = (o: Orchard) => o.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
 /** Around the buttons that decide. A result can also be tried, which says for itself what changed. */
 const deciding = (page: Page) => page.locator(".act", { has: page.getByRole("button", { name: /^(Accept commit|Send back)/ }) });
@@ -104,7 +104,7 @@ const CASES: Record<string, Case> = {
       phase.status = "ready";
       delete phase.run;
     },
-    ready: pick(/Codex/), button: "Start with Codex",
+    button: "Start with Codex",
     change: (o) => Object.assign(o.mock.phase("t-pays-build")[0].result!, { id: "res-again", summary: "Another finding" }),
     says: /Build has another result/, sends: { earlier: ["res-again"] },
   },
@@ -668,7 +668,7 @@ test("what came of asking stands on the page, and leaves an owner alone who went
   mock.slow = 600;
   mock.toolSays = { asking: undefined, why: "Signed out." } as object;
   await ask.click();
-  const other = card.getByRole("radio", { name: /Claude Code/ });
+  const other = card.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Claude Code/ });
   await other.check();
   await expect(card.getByText(/^Asked at .*: Signed out\.$/)).toBeVisible();
   await expect(ask).toHaveCount(0);
@@ -743,8 +743,9 @@ test("nothing can be tried on an account that is off for another reason", async 
   Object.assign(codex!, { available: false, why: "Signed out." });
   await orchard.open("tasks/t-drafts");
   const card = page.getByRole("region", { name: "Continue Build" });
-  await expect(card.getByRole("radio", { name: /Codex/ })).toBeDisabled();
   await expect(card.getByRole("button", { name: "Continue with Codex" })).toHaveAccessibleDescription("Signed out.");
+  await card.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(card.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: /Try anyway/ })).toHaveCount(0);
 });
 
