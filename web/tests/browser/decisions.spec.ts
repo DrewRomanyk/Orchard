@@ -1729,7 +1729,7 @@ test("without an agent that worked in the project, the only one that can start s
   mock.changed(["t-pays"], [project.id]);
   await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
   // Whoever chooses with a key goes on from there. Their choice is the project's too, unless they say no.
-  const own = approve.getByRole("radio", { name: /Claude Code/ });
+  const own = approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Claude Code/ });
   await own.focus();
   await page.keyboard.press("Space");
   await expect(tap).toHaveText("Approve and start with Claude Code");
