@@ -949,7 +949,7 @@ export type Continue = {
 
 /**
  * `Phase.run` on screen, which goes on with the same account, model and effort. Refused if it was
- * at work.
+ * at work. For a result, it is the run that made it.
  */
 export type Continues = {
   accountId: string,
@@ -2805,7 +2805,10 @@ export type Reader = {
   lastUsedAt?: string,
 };
 
-/** Any refusal. Nothing changed. Show `message`, then load the state again. */
+/**
+ * Any refusal. Nothing changed, unless `message` says that something did. Show it, then load the
+ * state again.
+ */
 export type Refusal = {
   error: Problem,
   message: string,

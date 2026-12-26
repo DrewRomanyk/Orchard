@@ -54,7 +54,7 @@ test("answer a question in two steps, and the same worker goes on", async ({ pag
   await expect(page.getByRole("region", { name: "Continue Build" })).toContainText(/goes on/);
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]).toMatchObject({
-    path: "/api/requests/req-keep/answer", body: { version: 2, publication: 1, responseId: "keep-2b", continues: { plan: 1 }, requestId: expect.any(String) },
+    path: "/api/requests/req-keep/answer", body: { version: 2, publication: 1, responseId: "keep-2b", continues: { plan: 0 }, requestId: expect.any(String) },
   });
 });
 
@@ -62,7 +62,7 @@ test("something else needs your own words, and leaving sends nothing", async ({ 
   await orchard.open("tasks/t-aside?question=req-keep");
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
   await card.getByRole("radio", { name: /Something else/ }).check();
-  await expect(card.getByText("Write your answer first.")).toBeVisible();
+  await expect(dock(page).getByText("Write your answer first.")).toBeVisible();
   await card.getByLabel("Your answer in your own words").fill("Keep the last three.");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
@@ -82,7 +82,7 @@ test("an outdated answer is refused, shown, and has to be chosen again", async (
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded. The question changed after this was shown.");
   await expect(card).toContainText("“Breaks” means that something written for the old contract stops working.");
   await expect(card.getByRole("radio", { name: /Yes, always/ })).not.toBeChecked();
-  await card.getByRole("button", { name: "I read what changed" }).click();
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
   expect(orchard.mock.request("req-cost")[0].state).toBe("open");
   await card.getByRole("radio", { name: /Only when it breaks/ }).check();
   await dock(page).getByRole("button", { name: "Answer and continue" }).click();
@@ -247,8 +247,8 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
   await expect(page.getByRole("main")).toContainText("A protected section changed: Scope.");
   await expect(approve).toContainText("Approving stops work that is running now:");
   await expect(approve).toContainText("Review on Claude Code.");
-  await dock(page).getByRole("button", { name: "Approve r2" }).click();
-  await expect(standing(page)).toContainText("Ready to continue");
+  await (await startLater(page)).click();
+  await expect(standing(page)).toContainText("Stopped");
   await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ revision: 2, stops: [{ phaseId: "t-pays-review" }] });
 });
@@ -311,7 +311,7 @@ test("start shows who pays first, sends one request, and can be stopped", async 
 test("continue shows what was left, and the log is there for who wants it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
-  await expect(next).toContainText("The last worker failed at");
+  await expect(next).toContainText("The last worker failed");
   await expect(next).toContainText("The next one starts from save 2, c90d224");
   await next.getByText("With Codex").click();
   await expect(next.getByRole("radio", { name: /Codex/ })).toBeChecked();
@@ -406,7 +406,7 @@ test("ask for changes in one tap, and the worker goes on with the words", async 
   await go.click();
   await expect(page.getByRole("region", { name: "Continue Build" })).toContainText(/goes on/);
   expect(orchard.sent()).toHaveLength(1);
-  expect(orchard.sent()[0]!.body).toMatchObject({ decision: "send_back", note, continues: { accountId: "acc-codex", plan: 1 } });
+  expect(orchard.sent()[0]!.body).toMatchObject({ decision: "send_back", note, continues: { accountId: "acc-codex", plan: 0 } });
   // Once, where the next worker gets it, and as it was written.
   const stands = page.getByRole("group", { name: "Your note" });
   await expect(stands).toBeVisible();

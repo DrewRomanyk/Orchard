@@ -95,10 +95,11 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     return { ...step, to: step.is === "now" ? place(undefined) : step.is === "later" ? undefined : place(step.at, did ? { show: "log" } : {}), here: step.key === keyOf(at) };
   });
   const show: TaskView["show"] = (what, more) => {
-    opener.current = document.activeElement as HTMLElement | null;
+    if (!tab) opener.current = document.activeElement as HTMLElement | null;
     const its = what === "design" ? {} : { phase: phase?.id };
     go(address({ show: what, ...its, question: undefined, correct: undefined, of: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
-    if (what === "design" || what === "log") focusOn(what === "log" ? "did" : "design");
+    if (what === "changes" || what === "checks") scrollTo(0, 0);
+    else focusOn(what === "log" ? "did" : "design");
   };
   const openArtifact = (one: string) => {
     opener.current = document.activeElement as HTMLElement | null;
@@ -112,8 +113,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   };
   const last = useRef(tab);
   useEffect(() => {
-    // Back returns to the line that opened it.
-    if (last.current && !tab) arrive(opener.current?.checkVisibility() ? opener.current : document.getElementById("title"));
+    // Back returns to what opened it, or after a reload to the line that does.
+    if (last.current && !tab) arrive(opener.current?.checkVisibility() ? opener.current : document.getElementById(`opens-${last.current}`) ?? document.getElementById("title"));
     last.current = tab;
   }, [tab]);
 

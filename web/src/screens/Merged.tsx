@@ -57,9 +57,11 @@ function Known({ words, about, point }: { words: Word[]; about: About; point: Ou
 
 /** What is known about an accepted result outside Orchard, and the way to say it by hand. Orchard merges nothing itself. */
 export function Merged({ task, folded }: { task: Task; folded: boolean }) {
+  // It stays open where the owner just said it, or the answer would go with the form.
+  const [closed] = useState(folded);
   const resultId = delivered(task);
   if (resultId === undefined) return null;
-  return folded ? <More title="Who says that it is merged">{() => <Accepted task={task} resultId={resultId} />}</More> : <Accepted task={task} resultId={resultId} />;
+  return closed ? <More title="Who says that it is merged">{() => <Accepted task={task} resultId={resultId} />}</More> : <Accepted task={task} resultId={resultId} />;
 }
 
 function Accepted({ task, resultId }: { task: Task; resultId: string }) {

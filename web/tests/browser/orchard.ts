@@ -140,6 +140,14 @@ export async function more(page: Page, name: string | RegExp): Promise<Locator> 
   return window;
 }
 
+/** Opens what one looks up now and then about a task, and gives it. */
+export async function about(page: Page): Promise<Locator> {
+  await page.getByRole("link", { name: "About this task" }).click();
+  const panel = page.getByRole("complementary", { name: "This task" });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
 /** The filled button of a design approves it and starts nothing, once the owner chose that way. */
 export async function startLater(page: Page): Promise<Locator> {
   await dock(page).getByRole("button", { name: "Other ways" }).click();

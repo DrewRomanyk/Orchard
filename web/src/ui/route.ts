@@ -198,9 +198,3 @@ export function back(to: string, closes = false): void {
 /** Opens something in the panel, or puts it in the place of what is open there. */
 export const openPanel = (panel: string): void => go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
 export const closePanel = (): void => back(withPanel(place.hash), true);
-
-/** Goes back if the owner came from there, so that their place is kept. */
-export function returnTo(to: string): void {
-  if (entry.from !== undefined && same(entry.from) === same(to)) history.back();
-  else go(to);
-}

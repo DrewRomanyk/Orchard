@@ -788,6 +788,7 @@ fn the_host_reads_what_the_client_sends() {
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
+            "SendsThen" => reads::<SendsThen>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
             "Continues" => reads::<Continues>(name, &body, required),
             "Note" => reads::<Note>(name, &body, required),

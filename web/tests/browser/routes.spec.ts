@@ -236,6 +236,8 @@ for (const [where, address, heading] of [
     await expect(step(page, "Build")).toHaveAttribute("aria-current", "page");
     expect(page.url()).toContain("phase=t-pays-build");
     await page.goBack();
+    await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
+    await page.goBack();
     await expect(title).toHaveText(heading);
   });
 }

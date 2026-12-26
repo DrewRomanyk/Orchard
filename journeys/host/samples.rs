@@ -1617,6 +1617,11 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
                 "text": "x", "draft": true}}),
         ),
         (
+            "SendsThen",
+            json!({"sends": pull_request().sends, "instead": {"id": "s", "tries": 1}, "title": "t",
+            "text": "x", "draft": true}),
+        ),
+        (
             "Answer",
             json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
             "note": "n", "generation": 1, "working": false, "outdates": "r",

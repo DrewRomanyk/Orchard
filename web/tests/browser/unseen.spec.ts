@@ -34,7 +34,7 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   await expect(page.getByRole("status").filter({ hasText: " of " })).toHaveText(`1 of ${mock.inbox().filter(({ section }) => section === "needs_you").length}`);
   await asks.click();
 
-  const worker = page.getByRole("region", { name: /^Claude at work since/ });
+  const worker = page.getByRole("region", { name: /^Claude Code at work since/ });
   await expect(worker).toContainText(/Not seen since \d/);
   await expect(worker).toContainText(ADVICE);
   await expect(standing(page)).toContainText(UNSEEN);

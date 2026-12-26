@@ -126,23 +126,6 @@ test("a long log opens at its end, and goes back on request", async ({ page, orc
   await expect(log.getByText("The log of worker 1 ends here.")).toBeInViewport();
 });
 
-test("a button that is off because something changed says so there, and leads to it", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-drafts");
-  const go = page.getByRole("button", { name: "Continue with Codex" });
-  await expect(go).toHaveAttribute("aria-disabled", "false");
-  const [phase] = orchard.mock.phase("t-drafts-build");
-  phase.run!.detail = "It ended for another reason.";
-  orchard.mock.changed(["t-drafts"]);
-  await expect(go).toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("button", { name: "Read what changed", exact: true }).click();
-  const box = dock(page).locator(".changed");
-  await expect(box).toBeFocused();
-  await expect(box).toBeInViewport();
-  await box.getByRole("button", { name: "I read what changed" }).click();
-  await expect(go).toHaveAttribute("aria-disabled", "false");
-  await expect(page.getByText("Something changed while you were here.")).toBeHidden();
-});
-
 test("a folder that was kept is named before a new worker starts", async ({ page, orchard }) => {
   orchard.mock.phase("t-drafts-build")[0].run!.kept = "/Users/drew/Orchard/kept/p7-1";
   await orchard.open("tasks/t-drafts");

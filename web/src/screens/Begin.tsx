@@ -57,7 +57,7 @@ export const Waiting = ({ phase, title }: { phase: Phase; title: string }) => <T
 function Told({ messages, title, children }: { messages: Message[]; title: string; children?: ReactNode }) {
   return messages.length > 0 && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
-      <h4 className="font-semibold">{title}</h4>
+      <h3 className="font-semibold">{title}</h3>
       {children}
       <Messages of={messages} />
     </section>
@@ -78,7 +78,7 @@ export function Plan({ task }: { task: Task }) {
   const { flag, waits } = task.plan;
   return (flag !== undefined || waits.length > 0) && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
-      <h4 className="font-semibold">What the plan says</h4>
+      <h3 className="font-semibold">What the plan says</h3>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <WaitList task={task} />
     </section>

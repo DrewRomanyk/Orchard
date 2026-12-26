@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, test } from "./orchard.ts";
+import { about as aboutTask, audit, expect, test } from "./orchard.ts";
 
 const CLAUDE = { ...connected("e1", "Claude Code"), mayDraft: true, choice: 1 };
 
@@ -77,8 +77,8 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   await title.fill("Say why a check was skipped");
   await create.click();
   await expect(page.locator("h1")).toHaveText("Say why a check was skipped");
-  await expect(page.getByText("First written by Claude Code, a connected tool.")).toBeVisible();
-  await expect(page.getByText(/saved by Drew from a draft by Claude Code/)).toBeVisible();
+  await expect(await aboutTask(page)).toContainText("First written byClaude Code, a connected tool");
+  await page.getByRole("button", { name: "Close the panel" }).click();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/tasks", body: { draft: 1, title: "Say why a check was skipped" } });
   expect(mock.world.drafts).toEqual([]);
 });
@@ -130,7 +130,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   const about = page.locator(".note").first();
   await expect(about).toContainText("is paused. Until it goes on, only your own taps start something there. You can also pick another project.");
   await form(page).title.fill("For another one");
-  await page.getByLabel("Project").selectOption({ value: other!.id });
+  await page.getByLabel("Project", { exact: true }).selectOption({ value: other!.id });
   await expect(about).not.toContainText("paused");
   await expect(form(page).title).toHaveValue("For another one");
 
@@ -138,7 +138,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   await expect(about).toContainText("The project that it was for is not here. Pick another one.");
   await form(page).create.click();
   await expect(page.getByRole("alert")).toHaveText("Pick a project.");
-  await page.getByLabel("Project").selectOption({ value: other!.id });
+  await page.getByLabel("Project", { exact: true }).selectOption({ value: other!.id });
   await page.getByRole("radio").first().check();
   await form(page).create.click();
   await expect(page.getByText("First written by Claude Code, a connected tool.")).toBeVisible();

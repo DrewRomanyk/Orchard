@@ -21,7 +21,7 @@ const PLACE = "pause";
 // Which card stands there comes from the project, and that can arrive well after the answer to the tap.
 // So the card that goes hands the focus to the one that comes.
 const AFTER_ASKING = ["paused", "ask-pause"] as const;
-const AFTER_PACE = ["task-paused", "overview"] as const;
+const AFTER_PACE = ["task-paused", "title"] as const;
 
 /** On the page of a project: the way to pause it, or what the pause holds back and the way to end it. */
 export function PauseArea({ project, tasks }: { project: Project; tasks: TaskSummary[] | undefined }) {
@@ -194,7 +194,7 @@ function Pace({ task, project, paused, held }: { task: Task; project: Project; p
   });
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="task-paused">
-      <h3 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><Inert text={project.name} /> is paused</> : "This task goes on"}</h3>
+      <h2 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><Inert text={project.name} /> is paused</> : "This task goes on"}</h2>
       {held
         ? <p>Paused by <Inert text={paused.by} />, <When at={paused.at} />. Nothing of this task starts by itself. You can let this one go on while the others stay paused. {task.startsItself?.holds ? "What you approved to start by itself then starts once it is ready." : "That tap starts nothing."}</p>
         : <p><Inert text={project.name} /> is paused, but not for this task. You let it go on, or you started something in it.</p>}

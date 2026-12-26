@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { about, audit, expect, test, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks, or they write the task themselves.
 
@@ -265,7 +265,7 @@ test("the owner writes the task themselves with the thread beside it, and both n
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page.locator("h1")).toHaveText("Measure the first run");
   expect(sentTo(orchard, "/api/projects/prj-pack/tasks")).toEqual([expect.objectContaining({ thread: "h2" })]);
-  await page.getByText(/^From the thread/).getByRole("link", { name: "Why do people leave the first run?" }).click();
+  await (await about(page)).getByRole("link", { name: "Why do people leave the first run?" }).click();
   await page.getByText(/^Became/).getByRole("link", { name: "Measure the first run" }).click();
   await expect(page.locator("h1")).toHaveText("Measure the first run");
 });

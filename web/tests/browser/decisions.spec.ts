@@ -945,7 +945,7 @@ test("one check that hangs can be stopped, and the others go on", async ({ page,
   Object.assign(second!, { state: "waiting", attempt: 2, output: undefined });
   await orchard.open("tasks/t-late?show=checks");
   const list = page.getByRole("main");
-  await expect(list).toContainText("Repository checks started at");
+  await expect(list).toContainText(/Repository checks ?started at/);
   await expect(list.getByRole("button", { name: /^Stop/ })).toHaveCount(1);
   await audit(page);
   // The Host answers while the check is still ending.
@@ -955,7 +955,7 @@ test("one check that hangs can be stopped, and the others go on", async ({ page,
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-late-build/checks/stop", body: { name: "Repository checks", commit: "a41f09c2be70", attempt: 2 } });
   mock.endCheck(phase, first!, { state: "cancelled", output: STOPPED });
-  await expect(list).toContainText("Repository checks Cancelled, run 2");
+  await expect(list).toContainText(/Repository checks ?Cancelled, run 2/);
   await expect(list.getByText("You stopped it.")).toBeVisible();
 
   // The next one runs in the same place, so a late tap may not stop it.
@@ -985,18 +985,18 @@ test("checks that wait for one of another task name it", async ({ page, orchard 
   await orchard.open("tasks/t-late?show=checks");
   const list = page.getByRole("main");
   const says = /These wait for “Browser tests”, which started at .+ for Quiet <hours>\./;
-  await expect(list.getByText(says)).toBeVisible();
+  await expect(list.getByText(says).filter({ visible: true })).toBeVisible();
   await expect(list.getByRole("link", { name: "Quiet <hours>" })).toHaveAttribute("href", "#/tasks/t-quiet?show=checks");
   await audit(page);
 
   project.runningCheck.taskId = task.id;
   mock.changed([], [project.id]);
-  await expect(list.getByText("for another phase of this task.")).toBeVisible();
+  await expect(list.getByText("for another phase of this task.").filter({ visible: true })).toBeVisible();
   // One that runs here has its own line, also if the project was read earlier.
   Object.assign(phase.checks[0]!, { state: "running", startedAt: "2026-12-22T09:05:00Z" });
   mock.changed([task.id]);
-  await expect(list).toContainText("Repository checks started at");
-  await expect(list.getByText("These wait for")).toHaveCount(0);
+  await expect(list).toContainText(/Repository checks ?started at/);
+  await expect(list.getByText("These wait for").filter({ visible: true })).toHaveCount(0);
 });
 
 test("checks that never ran can run, and the owner's own tap is no change to read about", async ({ page, orchard }) => {
@@ -1005,15 +1005,15 @@ test("checks that never ran can run, and the owner's own tap is no change to rea
   phase.checks = [];
   await orchard.open("tasks/t-late?show=checks");
   const list = page.getByRole("main");
-  await expect(list).toContainText("Repository checks Not run yet");
+  await expect(list).toContainText(/Repository checks ?Not run yet/);
   for (const attempt of [1, 2]) {
     await list.getByRole("button", { name: "Run the checks again" }).click();
-    await expect(list).toContainText("Repository checks started at");
+    await expect(list).toContainText(/Repository checks ?started at/);
     await expect(list.getByText("Changed while you were here:")).toHaveCount(0);
     // They had shown nothing before, so the result behind this tab has no news either.
     if (attempt === 1) await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
     for (const check of phase.checks) mock.endCheck(phase, check, { state: "pass", output: "" });
-    await expect(list).toContainText(attempt === 1 ? "Recovery journey Passed" : "Recovery journey Passed, run 2");
+    await expect(list).toContainText(attempt === 1 ? /Recovery journey ?Passed/ : /Recovery journey ?Passed, run 2/);
   }
 });
 
@@ -1293,7 +1293,7 @@ test("a refusal stands with its question and takes the focus", async ({ page, or
   await card.getByRole("radio", { name: /Yes, always/ }).check();
   await dock(page).getByRole("button", { name: "Answer and continue" }).focus();
   await page.keyboard.press("Enter");
-  const refusal = card.getByRole("alert");
+  const refusal = page.getByRole("alert");
   await expect(refusal).toContainText("Your answer was not recorded.");
   await expect(refusal).toBeFocused();
   await expect(refusal).toBeInViewport({ ratio: 1 });
@@ -1524,7 +1524,8 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   mock.changed([], []);
 
   await more(page, "Let phases start by themselves…");
-  await offer.getByRole("radio", { name: /Codex/ }).check();
+  // The agent of last time stands there already.
+  await expect(offer.getByText(/^With Codex/)).toBeVisible();
   await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
   await expect(itself).toBeVisible();
   mock.startApproved(task);

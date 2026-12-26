@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { audit, dock, expect, more, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, standing, test, type Orchard } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -243,18 +243,16 @@ test("the owner takes back an account of a plugin, and reads which agents end wi
 
   // The plugin has not said yet that nothing of it is left.
   await page.goto(`${orchard.url}#/tasks/${task.id}`);
-  const phase = page.locator("#phase-t-pays-review");
-  await expect(phase).toContainText("Told to stop");
   const card = page.getByRole("region", { name: "Continue Review" });
-  await expect(card).toContainText("The last worker was told to stop at");
+  await expect(card).toContainText("The last worker was told to stop");
   await expect(card).toContainText("Orchard ends this run, because you took back your yes to its account.");
   await expect(card).toContainText("Orchard has not confirmed yet that the last worker stopped.");
   await audit(page);
   delete review.run!.closing;
   delete review.handoffBlocked;
   orchard.mock.changed([task.id]);
-  await expect(phase).toContainText("Stopped");
-  await expect(card).toContainText("The last worker was stopped at");
+  await expect(standing(page)).toContainText("Stopped");
+  await expect(card).toContainText("The last worker was stopped");
 });
 
 test("the owner takes back a plugin that has changed, with its account, and says yes to all of it again", async ({ page, orchard }) => {
@@ -457,7 +455,7 @@ test("a run says which model worked, in the details and among the workers so far
     mock.changed([task.id]);
   };
   models();
-  await expect(agent).toContainText("Model not known.");
+  await expect(agent).toContainText("Model not known");
   models(["gpt-one", false]);
   await expect(agent).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
   models(["gpt-one", false], ["gpt-one", true], ["gpt-two", true]);

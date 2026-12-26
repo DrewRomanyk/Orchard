@@ -60,12 +60,12 @@ test("only the inbox says that a task needs the owner, also when it is late or r
   let go = () => {};
   const free = new Promise<void>((done) => (go = done));
   await page.route("**/api/inbox", async (route) => { await free; await route.continue(); });
-  const now = step(page, "Your OK");
+  const now = step(page, "Build");
   const color = () => now.evaluate((el) => getComputedStyle(el).backgroundColor);
   await orchard.open("tasks/t-late");
   await expect(now).toBeVisible();
   const [quiet, title] = [await color(), await page.locator("#main h1").boundingBox()];
-  await expect(standing(page)).toHaveText("");
+  await expect(standing(page)).toHaveText("Codex");
   go();
   await expect(standing(page)).toHaveText("Result readyCodex");
   expect(await color()).not.toBe(quiet);
@@ -75,7 +75,7 @@ test("only the inbox says that a task needs the owner, also when it is late or r
   await page.route("**/api/inbox", (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "No." } }));
   await page.reload();
   await expect(now).toBeVisible();
-  await expect(standing(page)).toHaveText("");
+  await expect(standing(page)).toHaveText("Codex");
   expect(await color()).toBe(quiet);
 });
 
@@ -429,7 +429,7 @@ test("nothing can be decided about a dropped task", async ({ page, orchard }) =>
     task.plan.dropped = { at: new Date().toISOString(), by: "Sam" };
     for (const show of ["", "?show=design", "?show=checks"]) {
       await orchard.open(`tasks/${id}${show}`);
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(show === "?show=checks" && id !== "t-guide" ? "Checks" : task.title);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(show === "?show=checks" ? "Checks" : task.title);
       if (show !== "?show=checks") await expect(page.getByRole("main")).toContainText("Dropped");
       await expect(page.getByRole("main").getByRole("button", { name: /^(Approve|Edit|Accept|Send|Run|Answer|Read r)/ })).toHaveCount(0);
       await expect(dock(page)).toBeEmpty();
@@ -720,7 +720,7 @@ test("what the Lead would ask for waits in the field until the owner sends it", 
   await expect(field).toHaveAccessibleDescription(/^The worker gets your words\./);
   await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await send.click();
-  await expect(standing(page)).toContainText("Working");
+  await expect(page.getByRole("heading", { name: "It goes on with Codex." })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "send_back", note: "Let an alarm ring at night, with a test.", continues: { accountId: "acc-codex" } });
   await expect(result.getByRole("group", { name: "What the Lead would have asked the worker to change" })).toContainText("Line 52");

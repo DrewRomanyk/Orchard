@@ -101,7 +101,7 @@ test("12 or 24 hours counts for every time, also in another tab", async ({ page,
 
   await expect(times.first()).toHaveText(/ [ap]m$/);
   for (const time of await all()) expect(time).toMatch(/\d?\d:\d\d [ap]m$/);
-  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
   for (const time of await all()) expect(time).toMatch(/\d?\d:\d\d [ap]m$/);
   orchard.mock.stop();
   await expect(page.getByText(/This is how things were at \d?\d:\d\d [ap]m\./)).toBeVisible();

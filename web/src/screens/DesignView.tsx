@@ -128,8 +128,8 @@ export function DesignView({ view, revision }: { view: TaskView; revision: numbe
           {edit.otherSections.length > 0 && <>{edit.protectedSections.length ? "Also changed" : "Changed"}: <Inert text={list(edit.otherSections)} />. </>}
         </p>
       )}
-      {since !== undefined && <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{
-        changes: `What changed since r${since}`, all: `All of r${shown}`, exact: "Exact text",
+      {!approved && <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{
+        ...(since !== undefined && { changes: `What changed since r${since}` }), all: `All of r${shown}`, exact: "Exact text",
       }} />}
       {mode === "changes" ? (rows ? <Compared rows={cut ? rows.slice(0, MOST) : rows} /> : <Wait of={waits} what={`r${since}`}>{() => null}</Wait>)
         : text === undefined ? <Wait of={waits} what={`r${shown}`}>{() => null}</Wait>

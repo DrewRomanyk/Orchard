@@ -1,4 +1,4 @@
-import { audit, dock, expect, more, standing, step, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, standing, startLater, step, test, type Orchard } from "./orchard.ts";
 
 const NAME = "Go on without Review";
 
@@ -41,7 +41,7 @@ test("the owner goes on without a review, and it is said wherever the task count
   await expect(left.getByRole("heading")).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { rest: { publication: 1, resultId: task.phaseDetails[0]!.result!.id, phaseIds: ["t-index-review"] } } });
   // Above the title, and at its step.
-  await expect(standing(page)).toContainText("accepted, without Review");
+  await expect(standing(page)).toContainText("Accepted, without Review");
   await expect(step(page, "Review")).toHaveAccessibleName(/^Review ?, left out$/);
   await audit(page);
 
@@ -128,7 +128,7 @@ test("approving another design says that the phases come back", async ({ page, o
   await orchard.open("tasks/t-index?show=design");
   const card = page.getByRole("region", { name: `Approve r${next.number}` });
   await expect(card).toContainText("You went on without Review. That was for the design before this one, so approving brings it back.");
-  await dock(page).getByRole("button", { name: `Approve r${next.number}` }).click();
+  await (await startLater(page)).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/approve", body: { leftOut: "left-1" } });
   await expect(page.getByRole("list", { name: "The way of this task" })).not.toContainText("left out");
 });

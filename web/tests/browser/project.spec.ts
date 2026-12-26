@@ -1,5 +1,5 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, startLater, test, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const project = (orchard: Orchard) => orchard.mock.project("prj-orchard");
@@ -377,7 +377,7 @@ test("an approval waits for the project, and neither its late arrival nor the ow
   const held = new Promise<void>((go) => { answer = go; });
   await page.route("**/api/projects", async (route) => { await held; await route.continue(); });
   await orchard.open("tasks/t-logs?show=design");
-  const button = dock(page).getByRole("button", { name: /^Approve/ });
+  const button = await startLater(page);
   await expect(button).toHaveAttribute("aria-disabled", "true");
   answer();
   await expect(button).toHaveAttribute("aria-disabled", "false");

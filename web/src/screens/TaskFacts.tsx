@@ -13,7 +13,7 @@ import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { OWN_LOGINS } from "./Log.tsx";
 import type { TaskView } from "./Task.tsx";
-import { OthersWait, useOthers } from "./Waits.tsx";
+import { OthersWait, useOthers, WaitList } from "./Waits.tsx";
 
 type Row = [string, ReactNode];
 const row = (there: unknown, name: string, value: () => ReactNode): Row[] => (there === undefined || there === false ? [] : [[name, value()]]);
@@ -46,7 +46,7 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
         ...row(project, "Project", () => <a href={href(["projects", project!.id])}><Inert text={project!.name} /></a>),
         ...row(initiative, "Initiative", () => <a href={href(["initiatives", initiative!.id])}><Inert text={initiative!.name} /></a>),
-        ["Waits for", holds.length === 0 ? "Nothing" : <ul className="list-none">{[...new Set(holds.map(({ on }) => on))].map((on) => <li key={on}><a href={href(["tasks", on])}><Inert text={others?.find((one) => one.id === on)?.title ?? "Another task"} /></a></li>)}</ul>],
+        ["Waits for", task.plan.waits.length === 0 ? "Nothing" : holds.length === 0 ? <WaitList task={task} /> : <ul className="list-none">{[...new Set(holds.map(({ on }) => on))].map((on) => <li key={on}><a href={href(["tasks", on])}><Inert text={others?.find((one) => one.id === on)?.title ?? "Another task"} /></a></li>)}</ul>],
         ...row(task.waitedForBy.length > 0, "Waiting for it", () => <OthersWait task={task} />),
         ["Workflow", <Inert text={list(task.phaseDetails.map((one) => one.name))} />],
         ...row(task.plan.flag, "Flag", () => <code><Inert text={task.plan.flag!} /></code>),

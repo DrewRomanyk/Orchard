@@ -32,7 +32,8 @@ export function Sent({ at, view, artifacts, looking, look }: {
     <>
       {at === "merged" && phase?.result && <Said plain by="What the worker says it made"><Doc text={phase.result.summary} top={3} /></Said>}
       {at !== "pull-request" && sent && <There sent={sent} phase={phase} view={view} artifacts={artifacts} />}
-      {at !== "merged" && <PullRequestPart task={task} project={project} looking={looking} look={look} quiet={at === "reviewers"} next={<Follows view={view} />} />}
+      {/* Without a repository there is no step for one, so this one says where to name it. */}
+      {(at !== "merged" || !task.pullRequest && !project?.upstream) && <PullRequestPart task={task} project={project} looking={looking} look={look} quiet={at === "reviewers"} next={<Follows view={view} />} />}
       {at === "reviewers" && sent && phase && looking === undefined && <Ends task={task} project={project} sent={sent} phase={phase} view={view} />}
       {at !== "pull-request" && <Merged task={task} folded={at === "reviewers" || task.plan.merged.includes(delivered(task) ?? "")} />}
     </>

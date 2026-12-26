@@ -54,7 +54,7 @@ const PILL = "gap-1.5 rounded-full py-0 pr-2.5 pl-1.75 font-semibold";
 function Way({ steps, state }: { steps: Linked[]; state: State | undefined }) {
   return (
     <ol aria-label="The way of this task" className="mt-5 mb-6.5 flex w-full list-none items-center text-sm font-medium text-muted-foreground">
-      {steps.map(({ key, word, is, to, here }, i) => {
+      {steps.map(({ at, key, word, is, to, here }, i) => {
         const now = is === "now";
         const inside = (
           <>
@@ -68,7 +68,7 @@ function Way({ steps, state }: { steps: Linked[]; state: State | undefined }) {
           <li key={key} className={cn("contents", is === "past" && "text-done")}>
             {i > 0 && <span aria-hidden="true" className={cn("mx-2 h-px min-w-1.5 flex-1 @max-[43rem]:mx-1", ["past", "left"].includes(steps[i - 1]!.is) ? "bg-done/45" : "bg-border")} />}
             {to === undefined ? <span aria-current={here ? "page" : undefined} className={looks}>{inside}</span>
-              : <a id={key} href={to} aria-current={here ? "page" : now ? "step" : undefined} className={cn(looks, "hover:underline", is === "past" && "text-done")}>{inside}</a>}
+              : <a id={typeof at === "string" ? `step-${at}` : key} href={to} aria-current={here ? "page" : now ? "step" : undefined} className={cn(looks, "hover:underline", is === "past" && "text-done")}>{inside}</a>}
           </li>
         );
       })}

@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Task, Wait } from "../../src/api/types.ts";
-import { audit, dock, expect, more, test, type Orchard } from "./orchard.ts";
+import { about, audit, dock, expect, more, test, type Orchard } from "./orchard.ts";
 
 /** What the Host would say. The mock does not have its rules yet. */
 function waits(orchard: Orchard, id: string, list: (Partial<Wait> & Pick<Wait, "on">)[], says?: string): Task {
@@ -38,8 +38,7 @@ test("a task that is held back says by which others and why, and those say it to
   await card.getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
   await expect(page).toHaveURL(/#\/tasks\/t-late$/);
   await expect(page.locator("#main header")).toContainText("Blocks 1 task");
-  await page.getByRole("link", { name: "About this task" }).click();
-  const others = page.getByRole("complementary", { name: "This task" }).getByRole("definition").filter({ hasText: title });
+  const others = (await about(page)).getByRole("definition").filter({ hasText: title });
   await expect(others.getByRole("listitem")).toHaveText(title + LATE);
   await audit(page);
 
@@ -136,7 +135,7 @@ test("a merged task does not say that the others are, too", async ({ page, orcha
   waits(orchard, "t-index", [{ on: "t-late", reads: "not_yet" }, { on: "t-guide", step: "merging", until: "design_approved", reads: "dropped" }]);
   mock.task("t-index").stage = "on_its_way";
   await orchard.open("tasks/t-index");
-  const card = page.getByRole("region", { name: "Waits for this" });
+  const card = (await about(page)).getByRole("definition").filter({ hasText: "2 things that" });
   await card.getByText("2 things that it does not wait for any more").click();
   await expect(card.getByRole("listitem")).toHaveText([
     "Build no longer waits until “Refuse late saves from a stopped worker” is merged.", `Merging no longer waits until the design of “${mock.task("t-guide").title}” is approved.`,
@@ -210,7 +209,7 @@ test("a phase that starts by itself says which merge it waits for", async ({ pag
   // Another list would take back what the owner approved, so that comes after it.
   task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: task.phaseDetails.map((p) => p.id), by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, says: "" };
   mock.changed(["t-logs"], []);
-  const itself = page.getByRole("region", { name: "Starts by itself" });
+  const itself = page.getByRole("region", { name: "Starts by itself", exact: true });
   await expect(itself).toContainText("Build starts by itself with Codex once “Refuse late saves from a stopped worker” is merged. Then Review does too, as soon as it can.");
 });
 
