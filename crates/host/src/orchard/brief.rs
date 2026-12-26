@@ -183,6 +183,10 @@ fn to_read(skill: &Skill, pack: &str) -> SkillToRead {
     }
 }
 
+pub(super) fn subject_revision(publication: i64) -> String {
+    format!("publication-{publication}")
+}
+
 /// What a task keeps of its workflow. `fingerprint` differs as soon as anything in `text` does.
 pub struct Kept {
     pub workflow: Workflow,
@@ -417,6 +421,7 @@ impl Orchard {
         Ok(Some(ApprovedDesign {
             title: task.title.clone(),
             publication: approved.number,
+            subject_revision: subject_revision(approved.number),
             revision: approved.revision,
             acceptance: acceptance(&text),
             text,

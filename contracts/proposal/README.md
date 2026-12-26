@@ -12,7 +12,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. |
-| `waits`, `flag` | As in [waits](../waits/README.md) |
+| `waits`, `flag` | As in [waits](../waits/README.md). Always include `waits`. Send `"waits": []` if the task is independent. |
 | `priority` | `urgent`, `high`, `normal` or `low`, only if the owner said how important the task is. Without it, the task has that of its initiative or project. The page shows it beside the title, and the tap accepts it with the list. |
 | `thread` | The [thread that the task comes from](../../docs/decisions/017-threads.md#turning-it-into-a-task), by the `threadId` that `take_messages` gave |
 

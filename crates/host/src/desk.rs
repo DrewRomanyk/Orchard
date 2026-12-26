@@ -734,6 +734,7 @@ told! {
     struct ApprovedDesign {
         title: String,
         publication: i64,
+        subject_revision: String,
         revision: i64,
         text: String,
         /// The acceptance cases again, so they are not missed in a long text.
@@ -1118,6 +1119,10 @@ macro_rules! taken {
     )*};
 }
 
+fn first_part() -> usize {
+    1
+}
+
 taken! {
     struct SaveProgress { note: String, #[serde(default)] handled: Vec<Id>, }
 
@@ -1222,7 +1227,7 @@ taken! {
 
     struct ReadPart { part: Option<usize>, }
 
-    struct ReadResult { result_id: Id, part: usize, }
+    struct ReadResult { result_id: Id, #[serde(default = "first_part")] part: usize, }
 
     struct AnswerResult {
         result_id: Id,

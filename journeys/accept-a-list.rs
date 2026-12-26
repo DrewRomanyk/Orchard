@@ -16,6 +16,7 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{
     AccountKind, Budget, RoutePolicy,
+    beforehand::Ended,
     handoff::Blocked,
     phase::{Blocker, Status},
     point::Point,
@@ -24,8 +25,8 @@ use orchard_core::{
 };
 use orchard_store::{
     Accept, Aim, Asks, Completing, Ending, LeadSaid, Line, LineWait, List, Misfit, NotAccepted, On,
-    OpenList, Order, Proposed, Refusal, Saving, Settings, StartsOn, Store, Suggested, TalkShown,
-    Tap, Tapped, Unfit, UpTo, Word, Worker, Workflow, WorkflowPhase,
+    OpenList, Order, ProjectView, Proposed, Refusal, Saving, Settings, StartsOn, Store, Suggested,
+    TalkShown, Tap, Tapped, Unfit, UpTo, UpstreamView, Word, Worker, Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -125,6 +126,7 @@ struct Screen {
     kind: AccountKind,
     policy: RoutePolicy,
     base: String,
+    from: String,
     flags: BTreeMap<String, Option<String>>,
 }
 
@@ -132,13 +134,18 @@ impl Screen {
     /// As it is now.
     async fn of(store: &Store, number: i64) -> Result<Self> {
         let view = store.proposal("home", number).await?;
-        let (base, flags) = view.map(|view| (view.base, view.flags)).unwrap_or_default();
+        let (project, base, flags) = view
+            .map(|view| (view.project, view.base, view.flags))
+            .unwrap_or_default();
+        let projects = store.projects("home").await?;
+        let its = projects.iter().find(|one| one.id == project);
         Ok(Self {
             starts: starts(),
             asks: BTreeMap::new(),
             kind: AccountKind::Codex,
             policy: order().policy,
             base,
+            from: its.map_or_else(String::new, ProjectView::starts_from),
             flags,
         })
     }
@@ -156,6 +163,7 @@ impl Screen {
             asks: &self.asks,
             accounts: &accounts.collect(),
             base: &self.base,
+            starts_from: &self.from,
             flags: &self.flags,
         };
         store.accept_proposal(tap, accept, &today()).await
@@ -427,6 +435,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
         asks: &BTreeMap::new(),
         accounts: &BTreeMap::new(),
         base: &screen.base,
+        starts_from: &screen.from,
         flags: &screen.flags,
     };
     for workflows in [later, BTreeMap::new()] {
@@ -751,6 +760,21 @@ async fn a_tap_is_for_the_screen_it_was_made_on() -> Result<()> {
     done(store.change_project(tap(), &desk.project, now, was).await?);
     assert_eq!(tapped(screen).await?, outdated);
 
+    // The base branch keeps its name, but outside it is another one.
+    let screen = Screen::of(store, number).await?;
+    let place = UpstreamView {
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        branch: "next".into(),
+        opens: None,
+    };
+    done(
+        store
+            .set_upstream(tap(), &desk.project, Some(&place), None)
+            .await?,
+    );
+    assert_eq!(tapped(screen).await?, outdated);
+
     // The same account is another tool now.
     let kind = async |kind| store.save_account("home", "codex", "Codex", kind).await;
     kind(AccountKind::Claude).await?;
@@ -759,11 +783,23 @@ async fn a_tap_is_for_the_screen_it_was_made_on() -> Result<()> {
     assert_eq!(desk.count().await?, 1);
     let tasks = done(tapped(Screen::of(store, number).await?).await?.unwrap());
 
-    // What only the owner can change later is their newest word, and takes nothing back.
+    // Another flag of the task that it waits for takes nothing back.
+    let holds = async || -> Result<bool> {
+        let format = store.task("home", &tasks["format"]).await?.unwrap();
+        Ok(format.summary.plan.starts_shown.holds)
+    };
     flag("three").await?;
+    assert!(holds().await?);
+    // Another base branch does. The work was to start from the one on the list.
     done(store.change_project(tap(), &desk.project, was, now).await?);
     let format = store.task("home", &tasks["format"]).await?.unwrap();
-    assert!(format.summary.plan.starts_shown.holds);
+    let starts = format.summary.plan.starts.unwrap();
+    let why = "It does not start by itself any more, because you changed where its project's work \
+               starts.";
+    assert_eq!(
+        (starts.ended, &*starts.says),
+        (Some(Ended::StartsFrom), why)
+    );
     Ok(())
 }
 

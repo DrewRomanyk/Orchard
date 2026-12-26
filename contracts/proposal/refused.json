@@ -1,6 +1,16 @@
 [
   { "why": "A list has a reason", "change": { "why": " " } },
   { "why": "An empty list changes nothing", "change": { "tasks": [] } },
+  {
+    "why": "A missing list of waits does not mean the task is independent",
+    "change": {
+      "tasks": [{
+        "key": "button", "title": "Export button", "outcome": "Export the month",
+        "workflow": "engineering/build-a-change",
+        "design": { "text": "One button exports the month on screen.", "accept": false }
+      }]
+    }
+  },
   { "why": "The Lead cannot say that the owner agreed", "change": { "accepted": true } },
   { "why": "The Lead does not say who decides", "change": { "decidedBy": "owner" } },
   {

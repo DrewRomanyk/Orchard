@@ -1,5 +1,5 @@
 import type { Account } from "../../src/api/types.ts";
-import { audit, dock, expect, test } from "./orchard.ts";
+import { audit, dock, expect, test, takes } from "./orchard.ts";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
 
@@ -83,7 +83,7 @@ test("an account shows which models its tool offers, and nobody asks before that
   await expect(row("Codex")).toContainText("Codex does not say which models it has.");
 });
 
-test("what is left of the limits stands beside Start and on Accounts, with its age, and an unknown share is never a number", async ({ page, orchard }) => {
+test("what is left of the limits stands on Accounts, with its age, and beside Start only once little is left of the agent that starts", async ({ page, orchard }) => {
   const { left } = orchard.mock;
   const soon = (hours: number) => ago(-hours * 3600);
   left.set("acc-codex", { more: true, limits: [
@@ -105,23 +105,23 @@ test("what is left of the limits stands beside Start and on Accounts, with its a
 
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  const line = card.getByText("On Codex:");
+  await takes(card, /Codex/);
+  const line = card.getByText("Little is left on Codex:");
   await expect(line).toContainText("Large models, Weekly 11% left, starts again");
-  await expect(line).toContainText("; Small models, Weekly 100% left.");
+  await expect(line).not.toContainText("Small models");
   await expect(line).not.toContainText("81%");
-  await expect(card.getByText("On Claude Code:")).toHaveCount(0);
-  await expect(card).not.toContainText("What is left on Claude Code");
+  await takes(card, /Claude Code/);
+  await expect(card.getByText(/% left/)).toHaveCount(0);
+  await takes(card, /Codex/);
   await audit(page);
 
-  left.set("acc-codex", { limits: [{ name: "Weekly", left: 42 }], readAt: ago(14 * 60) });
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 20 }], readAt: ago(14 * 60) });
   orchard.mock.changed();
-  await expect(line).toContainText("Weekly 42% left. Read 14 minutes ago, so it can be different now.");
+  await expect(line).toContainText("Weekly 20% left. Read 14 minutes ago, so it can be different now.");
 
   left.set("acc-codex", { why: "Codex did not answer in time." });
   orchard.mock.changed();
-  const unknown = card.getByText("What is left on Codex is unknown.");
-  await expect(unknown).toContainText("Codex did not answer in time. Read just now.");
-  await expect(unknown).not.toContainText("%");
+  await expect(card.getByText(/left on|% left/)).toHaveCount(0);
   await audit(page);
 });
 
@@ -137,34 +137,36 @@ test("nothing on the page waits while a tool hangs over what is left, also with 
   const card = page.getByRole("region", { name: "Start Build" });
   await expect(card).toBeVisible();
   await expect(card.getByText(/left on|% left/)).toHaveCount(0);
-  left.set("acc-codex", { limits: [{ name: "Weekly", left: 42 }] });
+  await takes(card, /Codex/);
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 12 }] });
   orchard.mock.changed();
-  await expect(codex).toContainText("Weekly 42% left");
-  await expect(card.getByText("On Codex:")).toContainText("Weekly 42% left");
-  await card.getByRole("radio", { name: /Codex/ }).check();
+  await expect(codex).toContainText("Weekly 12% left");
+  await expect(card.getByText("Little is left on Codex:")).toContainText("Weekly 12% left");
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
   await expect.poll(() => orchard.sent().at(-1)?.path).toContain("/start");
 });
 
 test("the page asks once more after a limit started again, whatever is drawn meanwhile", async ({ page, orchard }) => {
   const { left } = orchard.mock;
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 12 }] });
   await page.clock.install();
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  const line = card.getByText("On Codex:");
-  await expect(line).toContainText("Weekly 42% left");
+  await takes(card, /Codex/);
+  const line = card.getByText("Little is left on Codex:");
+  await expect(line).toContainText("Weekly 12% left");
   // While it opens, the page reads everything a second time. After that only an event or its own clock makes it ask.
   await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
-  left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 42 }], readAt: ago(41) });
+  left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 12 }], readAt: ago(41) });
   orchard.mock.changed();
   await expect(line).toContainText("Five hours 3% left");
   // No event tells the page of this.
-  left.set("acc-codex", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 41 }] });
+  left.set("acc-codex", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 11 }] });
   // The limit has started again by then, and the Host asks the tool only a minute after it last did.
   await page.clock.fastForward(9000);
-  // It has no models, so this asks for nothing. An answer would set the page's clock back.
-  await card.getByRole("radio", { name: /Stand-in/ }).check();
-  await expect(line).toContainText("Weekly 42% left");
+  // This asks for nothing. An answer would set the page's clock back.
+  await card.getByRole("button", { name: "Change" }).click();
+  await expect(line).toContainText("Weekly 12% left");
   await page.clock.runFor(12_000);
-  await expect(line).toContainText("Weekly 41% left");
+  await expect(line).toContainText("Weekly 11% left");
 });

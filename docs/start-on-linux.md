@@ -175,7 +175,7 @@ An older Orchard refuses data that a newer one has changed. So Orchard makes a c
 
 If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. If one of them went through a plugin that waits for your yes, first agree to that plugin on the Accounts page, because only it can end the agent. The older Orchard does not know these runs and would start a second agent beside each. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
 
-**What you took back since the copy counts again,** such as the access of a connected tool, an account, or your yes to work that starts by itself. That work can start, and cost, as soon as the older Orchard runs. Look there first.
+**What you took back since the copy counts again,** such as the access of a connected tool, an account, or the setting that a Lead starts by itself. Look there first. **Your yes to work that starts by itself does not:** each task whose work waited for that asks you once more.
 
 **What you did with the newer Orchard is not there afterwards.** It is in a folder with a name like `newer-2026-12-24-213005` in `~/.local/share/orchard/private`, on a Mac in `~/Library/Application Support/Orchard/private`. Delete that once you are sure that you need nothing in it. What already reached your repository or GitHub stays there.
 

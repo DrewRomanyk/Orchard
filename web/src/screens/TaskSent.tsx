@@ -25,6 +25,8 @@ export function Sent({ at, view, artifacts, looking, look }: {
   at: "pull-request" | "reviewers" | "merged"; view: TaskView; artifacts: Opens; looking: string | undefined; look: (at: string | undefined) => void;
 }) {
   const { task, project } = view;
+  const [open] = useState(!task.plan.merged.includes(delivered(task) ?? ""));
+  const asks = at === "merged" && open;
   const phase = task.phaseDetails.find((one) => one.result && one.result.id === (delivered(task) ?? task.pullRequest?.resultId));
   const sent = task.pullRequest?.state === "opened" ? task.pullRequest : undefined;
   return (
@@ -36,7 +38,8 @@ export function Sent({ at, view, artifacts, looking, look }: {
       {/* Without a repository there is no step for one, so this one says where to name it. */}
       {(at !== "merged" || !task.pullRequest && !project?.upstream) && <PullRequestPart task={task} project={project} looking={looking} look={look} quiet={at === "reviewers"} next={<Follows view={view} />} />}
       {at === "reviewers" && sent && phase && looking === undefined && <Ends task={task} project={project} sent={sent} phase={phase} view={view} />}
-      {at !== "pull-request" && <Merged task={task} folded={at === "reviewers" || task.plan.merged.includes(delivered(task) ?? "")} />}
+      {/* Once somebody said so, it is in the menu of the task. It stays where the owner just said it. */}
+      {asks && <Merged task={task} />}
     </>
   );
 }

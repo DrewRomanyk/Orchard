@@ -129,4 +129,4 @@ UV_CACHE_DIR="$prepared/uv" mise exec -- uv run --python 3.13.12 --locked script
 
 Orchard copies that folder for each check. Cargo reads its downloads from your own `~/.cargo`, without writing there.
 
-A worker does not get that folder. It installs the web packages from pnpm's usual store, which the last but one command fills, and cannot run the contract check. The [skill](../../packs/orchard/skills/work-on-orchard/SKILL.md) for workers names the same seven commands, and the repository check compares the two lists.
+A worker does not get that folder. It installs the web packages from pnpm's usual store, which the last but one command fills, and cannot run the contract check. The [worker instructions](worker.md) list the same seven commands, and the repository check compares the two lists.

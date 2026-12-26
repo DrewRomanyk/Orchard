@@ -19,7 +19,7 @@ import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
 import { Ask } from "./Ask.tsx";
-import { approved, designChanged, worker, workerChanged } from "./facts.ts";
+import { approved, BRANCHES_CHANGED, designChanged, worker, workerChanged } from "./facts.ts";
 import { COVERS, Long, Now, saysOf } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
@@ -267,8 +267,8 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
 function OfList({ projectId, project, message, decides, plainly, draw }: Draws & { projectId: string; project: Project | undefined; message: number | undefined }) {
   const found = useRead(paths.read.proposals(projectId)).value?.find((one) => one.state === "open" && one.message?.n === message);
   const change = useChange();
-  const shown = useShown(found && { list: { number: found.number, tasks: found.tasks }, base: found.base, flags: found.flags }, {
-    list: "the list", base: "the base branch of the project", flags: "the flag of a task that this list waits for",
+  const shown = useShown(found && project && { list: { number: found.number, tasks: found.tasks }, from: { base: found.base, startsFrom: project.startsFrom }, flags: found.flags }, {
+    list: "the list", from: BRANCHES_CHANGED, flags: "the flag of a task that this list waits for",
   });
   if (!found) return draw(plainly, OPENS);
   const { tasks } = found;
@@ -282,13 +282,13 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
       {drawn.length < tasks.length && <li>and {tasks.length - drawn.length} more</li>}
     </ul>
   );
-  if (!plainList(found)) return draw(<>{titles}<Place id={change.place} /></>, OPENS);
+  if (!project || !plainList(found)) return draw(<>{titles}<Place id={change.place} /></>, OPENS);
   const many = tasks.length;
   return draw(
     titles,
     <Above><Act size="sm" about={decides.focus} change={change} shown={shown} title="Their designs stay drafts, and nothing starts" onAct={(was) => {
       decides.hold();
-      void change.send<Proposal[], AcceptProposal>(`${paths.project(projectId)}/proposals/accept`, { proposal: was.list.number, base: was.base, flags: was.flags, starts: [] }, {
+      void change.send<Proposal[], AcceptProposal>(`${paths.project(projectId)}/proposals/accept`, { proposal: was.list.number, ...was.from, flags: was.flags, starts: [] }, {
         say: `${count(many, "task")} created`, shows: paths.read.proposals(projectId), focus: decides.focus, done: () => decides.says(`${count(many, "task")} created`),
       }).then(decides.over);
     }}>{many === 1 ? "Accept" : `Accept all ${many}`}</Act></Above>,

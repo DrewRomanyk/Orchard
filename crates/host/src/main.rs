@@ -607,7 +607,8 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
          reflog` in its folder shows which commit you had. Check that one out, build it and start \
          it.\n\
          What you took back since that copy counts again. So look at Connected tools, at Accounts \
-         and at the tasks that start by themselves as soon as it runs.",
+         and at each project's Lead as soon as it runs. Work that you had approved to start by \
+         itself asks you once more.",
         newer.display()
     );
     Ok(())
@@ -658,8 +659,8 @@ fn which_copy(copies: &[Kept], number: Option<i64>) -> Result<Option<i64>, Stop>
         "What you did after that goes into a folder of its own, and the older Orchard does not \
          know it.\n\
          What you took back after that counts again: the access of a connected tool, an account, \
-         or your yes to work that starts by itself. Such work can start, and cost, as soon as the \
-         older Orchard runs."
+         or the setting that a Lead starts by itself. Your yes to work that starts by itself does \
+         not, so each such task asks you once more."
     );
     let ask = |what: &str| {
         print!("{what}, or nothing to leave everything as it is: ");

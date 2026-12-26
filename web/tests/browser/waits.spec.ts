@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Task, Wait } from "../../src/api/types.ts";
-import { about, audit, dock, expect, more, test, type Orchard } from "./orchard.ts";
+import { about, audit, dock, expect, more, test, type Orchard, takes } from "./orchard.ts";
 
 /** What the Host would say. The mock does not have its rules yet. */
 function waits(orchard: Orchard, id: string, list: (Partial<Wait> & Pick<Wait, "on">)[], says?: string): Task {
@@ -59,7 +59,7 @@ test("a start says which merged code the worker may not get, and holds if that i
   waits(orchard, "t-logs", [{ on: "t-index" }]);
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  await start.getByRole("radio", { name: "Claude Code" }).check();
+  await takes(start, "Claude Code");
   await expect(start.getByText("1 thing that it waited for is there")).toBeVisible();
   await expect(page.getByRole("region", { name: "Waits for this" }), "the card for the start lists it").toHaveCount(0);
   await expect(start).not.toContainText("cannot see whether");
@@ -112,7 +112,7 @@ test("phases that start by themselves say what they start without, and whether t
   const [build, review] = mock.task("t-logs").phaseDetails;
   await orchard.open("tasks/t-logs");
   const form = await more(page, "Let phases start by themselves…");
-  await form.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: "Claude Code" }).check();
+  await takes(form, "Claude Code");
   const button = page.getByRole("button", { name: /^Let (it|them) start by/ });
   await expect(button).toHaveAttribute("aria-disabled", "false");
   build!.startsWithout = { says: UNSEEN, asksFirst: true };
@@ -331,7 +331,7 @@ test("the owner says that a result is merged, which frees what waits for it", as
   await audit(page);
   await say.click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/points", body: { resultId: "res-index-r", newest: 0, point: "merged", reached: true, note: "Squashed as 4711" } });
-  await expect(merged).toContainText(/Drew: merged, .+“Squashed as 4711”/);
+  await expect(merged).toContainText(/You: merged, .+“Squashed as 4711”/);
   await expect(page.locator("#main header p").first()).toHaveText(/^Done/);
   expect(mock.task("t-logs").plan.waits[0]).toMatchObject({ reads: "reached", notInBase: true });
 
@@ -454,7 +454,7 @@ test("only what is on screen about an accepted result holds the owner's word, an
   await expect(page.getByRole("alert")).toContainText("What is known about this task has changed.");
   await news.getByRole("button", { name: "I read what changed" }).click();
   await say.click();
-  await expect(merged).toContainText(/Drew: merged, .+“Squashed”/);
+  await expect(merged).toContainText(/You: merged, .+“Squashed”/);
   expect(orchard.sent().map(({ body }) => body.newest)).toEqual([7, 8]);
 });
 
@@ -468,7 +468,7 @@ test("a word whose answer was lost is recognized, and nothing says that it is no
   await merged.getByLabel("Note (optional)").fill("Squashed");
   mock.loseAnswers = true;
   await merged.getByRole("button", { name: "Say so" }).click();
-  await expect(merged).toContainText(/Drew: merged, .+“Squashed”/);
+  await expect(merged).toContainText(/You: merged, .+“Squashed”/);
   mock.loseAnswers = false;
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(merged.getByRole("group", { name: "What changed" })).toHaveCount(0);

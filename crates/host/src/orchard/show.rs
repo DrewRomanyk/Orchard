@@ -1414,7 +1414,7 @@ pub fn project(
             title: now.task.1,
             started_at: now.since,
         }),
-        starts_from: Some(project.starts_from()),
+        starts_from: project.starts_from(),
         agent: project.agent.as_ref().map(|agent| Agent {
             account_id: agent.account.clone(),
             asks: asks::shown(&agent.asks),
@@ -1498,32 +1498,44 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
     }
 }
 
-/// `starts` has the reason of each one that cannot start at once. `tasks` are all of the project.
+/// `starts` and `goes_on` have the reason of each one that cannot start at once. `tasks` are all of the
+/// project.
 pub fn pausing(
     pause: &store::PauseView,
     running: Vec<store::AtWork>,
     starts: Vec<(store::ToStart, Option<String>)>,
+    goes_on: Vec<(store::ToContinue, Option<String>)>,
     tasks: &[store::TaskLine],
 ) -> Pausing {
     let title = |id: &str| title_of(tasks, id);
-    let starts = starts.into_iter().map(|(one, detail)| {
+    let name = |id: &str| {
         let mut phases = tasks.iter().flat_map(|task| &task.phases);
-        let phase = phases.find(|phase| phase.id == one.phase);
-        StartsThen {
-            title: title(&one.task),
-            task_id: one.task,
-            name: phase.map(|phase| phase.name.clone()).unwrap_or_default(),
-            phase_id: one.phase,
-            account_id: one.account,
-            approval: one.approval,
-            at: moment(one.at),
-            detail,
-        }
+        let phase = phases.find(|phase| phase.id == id);
+        phase.map(|phase| phase.name.clone()).unwrap_or_default()
+    };
+    let starts = starts.into_iter().map(|(one, detail)| StartsThen {
+        title: title(&one.task),
+        task_id: one.task,
+        name: name(&one.phase),
+        phase_id: one.phase,
+        account_id: one.account,
+        approval: one.approval,
+        at: moment(one.at),
+        detail,
+    });
+    let goes_on = goes_on.into_iter().map(|(one, detail)| GoesOnThen {
+        title: title(&one.task),
+        task_id: one.task,
+        name: name(&one.phase),
+        phase_id: one.phase,
+        account_id: one.account,
+        detail,
     });
     Pausing {
         newest: pause.number,
         running: at_work(running, tasks, &[]),
         starts: starts.collect(),
+        goes_on: goes_on.collect(),
     }
 }
 

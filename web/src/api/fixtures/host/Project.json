@@ -22,27 +22,6 @@
     "startsFrom": "[\"main\",[\"github.com\",\"tide/timer\",\"main\"]]"
   },
   {
-    "base": "main",
-    "checks": [
-      {
-        "command": [
-          "cargo",
-          "test"
-        ],
-        "name": "test"
-      }
-    ],
-    "git": "/code/orchard/.git",
-    "id": "pr-1",
-    "name": "Orchard",
-    "openTasks": 1,
-    "priority": {
-      "from": "own",
-      "level": "high"
-    },
-    "repo": "/code/orchard"
-  },
-  {
     "agent": {
       "accountId": "codex",
       "asks": {

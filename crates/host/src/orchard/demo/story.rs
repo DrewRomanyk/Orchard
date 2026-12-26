@@ -584,11 +584,9 @@ impl Visitor {
     }
 
     async fn approve(&self, task: &Task, account: &str, by_itself: bool) -> Reply<Task> {
-        let projects = self.orchard.projects().await?;
-        let shown = projects
-            .iter()
-            .find(|one| one.id == task.summary.project_id);
+        let project = &task.summary.project_id;
         let first = ByItself {
+            starts_from: self.orchard.project_view(project).await?.starts_from(),
             account_id: account.into(),
             phases: vec![SeenWorker {
                 phase_id: task.phase_details[0].id.clone(),
@@ -603,7 +601,6 @@ impl Visitor {
                 holds: false,
             },
             asks: None,
-            starts_from: shown.and_then(|one| one.starts_from.clone()),
         };
         let approval = Approval {
             request_id: Self::tap(),

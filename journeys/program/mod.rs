@@ -1025,19 +1025,20 @@ finish
 "#;
 
 /// “Answer and continue”, with the first option.
-pub fn answer_and_go_on(task: &Value) -> (String, Value) {
+pub fn answer_and_go_on(orchard: &Orchard, task: &Value) -> (String, Value) {
     let (path, mut body) = answer(task, open_question(task));
     body["requestId"] = new_id().into();
-    body["continues"] = goes_on(task, "Implement");
+    body["continues"] = goes_on(orchard, task, "Implement");
     (path, body)
 }
 
 /// The same phase goes on with the tap that this is a part of.
-pub fn goes_on(task: &Value, name: &str) -> Value {
+pub fn goes_on(orchard: &Orchard, task: &Value, name: &str) -> Value {
     let phase = phase(task, name);
     let mut on = json!({
         "accountId": phase["run"]["accountId"], "signedIn": STAND_IN,
         "plan": task["plan"]["version"], "newest": task["design"]["latest"]["number"],
+        "startsFrom": orchard.starts_from(task),
     });
     if let Some(without) = phase.get("startsWithout") {
         on["without"] = without["says"].clone();

@@ -4,6 +4,9 @@ import { count } from "../ui/words.ts";
 /** From then on a number no longer reads as if it were new. */
 const OLD = 10 * 60_000;
 
+/** From here on, a share in percent is worth a word before a start. */
+export const LITTLE = 20;
+
 /** A limit that started again since it was read. What was left of it says nothing any more. */
 const isGone = ({ resets }: LeftOf, readAt: number, now: number) => {
   const at = resets === undefined ? NaN : Date.parse(resets);

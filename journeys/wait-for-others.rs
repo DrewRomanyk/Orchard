@@ -352,6 +352,7 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
             working: false,
             outdates: None,
         };
+        let from = desk.starts_from().await?;
         let on = |account, asks, plan| GoesOn {
             account,
             asks,
@@ -359,7 +360,7 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
             newest: 1,
             pause: PauseShown::default(),
             without: None,
-            starts_from: None,
+            starts_from: &from,
         };
         let high = Asks {
             model: None,
@@ -376,6 +377,11 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
             },
             GoesOn {
                 pause: PauseShown { number: 1, pace: 0 },
+                ..on("codex", &Asks::NOTHING, 0)
+            },
+            // Such as a page that never read the project.
+            GoesOn {
+                starts_from: "",
                 ..on("codex", &Asks::NOTHING, 0)
             },
         ] {
@@ -479,6 +485,7 @@ async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> 
         working: false,
         outdates: None,
     };
+    let from = desk.starts_from().await?;
     let on = GoesOn {
         account: "codex",
         asks: &Asks::NOTHING,
@@ -486,7 +493,7 @@ async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> 
         newest: 1,
         pause: PauseShown::default(),
         without: None,
-        starts_from: None,
+        starts_from: &from,
     };
     done(store.answer_and_go_on(tap(), choice, receiver, on).await?);
     let who = Some("another gateway");

@@ -199,6 +199,27 @@ test("the key for a new task does nothing behind something that covers the page"
   await expect(title(page)).toHaveText("New task");
 });
 
+test.describe("while a page loads", () => {
+  // A request can go past `page.route` while the service worker takes the page over.
+  test.use({ serviceWorkers: "block" });
+
+  test("on a phone nothing stands for a moment where a page puts its own bar", async ({ page, orchard }) => {
+    test.skip(!phone(), "Elsewhere both have room.");
+    let free = () => undefined as void;
+    const late = new Promise<void>((resolve) => { free = resolve; });
+    await page.route("**/api/tasks/t-late", async (route) => { await late; await route.continue(); });
+    await orchard.open("settings");
+    const bar = page.getByRole("banner");
+    await expect(bar.getByRole("button", { name: "New", exact: true })).toBeVisible();
+    await page.goto(`${orchard.url}#/tasks/t-late`);
+    await expect(bar.getByText("Settings")).toHaveCount(0);
+    await expect(bar.getByRole("button", { name: /^(New|Search)$/ })).toHaveCount(0);
+    free();
+    await expect(bar.getByRole("button", { name: "More about this task" })).toBeVisible();
+    await expect(bar.getByRole("button", { name: /^(New|Search)$/ })).toHaveCount(0);
+  });
+});
+
 test("without a project there is no way to a task yet", async ({ page, orchard }) => {
   Object.assign(orchard.mock.world, { projects: [], tasks: [] });
   orchard.mock.world.threads.length = 0;

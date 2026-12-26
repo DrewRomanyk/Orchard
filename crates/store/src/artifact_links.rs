@@ -19,7 +19,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     pauses::{For, pace},
-    projects::dispatch,
+    projects::{dispatch, stored_policy},
     read::limits,
     runs::{Ending, close_run},
     tasks::project_of,
@@ -596,38 +596,22 @@ impl Store {
     /// The phases that may go on now without a tap. The Host continues each with
     /// [`Store::continue_awaited`], which looks at everything again.
     pub async fn to_continue(&self, space: &str) -> Result<Vec<ToContinue>> {
+        awaited(&mut *self.0.begin().await?, space, None).await
+    }
+
+    /// The same phases of this project that wait only for the end of its pause, on accounts where the
+    /// owner lets them start by themselves. The page names them before the tap that ends it.
+    pub async fn continues_when_it_goes_on(
+        &self,
+        space: &str,
+        project: &str,
+    ) -> Result<Vec<ToContinue>> {
         let mut tx = self.0.begin().await?;
-        let rows = sqlx::query(
-            "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort
-            FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
-            JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
-            WHERE w.space=? AND w.by_news=1 AND NOT EXISTS (SELECT 1 FROM workers n
-                WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)
-            ORDER BY w.ended",
-        )
-        .bind(space)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut all = Vec::new();
-        for row in &rows {
-            let one = ToContinue {
-                task: row.try_get("task")?,
-                phase: row.try_get("phase")?,
-                generation: row.try_get("generation")?,
-                account: row.try_get("account")?,
-                asks: Asks::from(row)?,
-            };
-            let facts = PhaseFacts::read(&mut tx, space, &one.phase).await?;
-            let goes_on = facts.is_some_and(|facts| facts.status == Status::Continue)
-                && Touches::Phase(&one.phase)
-                    .refused(&mut tx, space)
-                    .await?
-                    .is_none();
-            if goes_on
-                && why_not(&mut tx, space, &one.phase, &one.account)
-                    .await?
-                    .is_none()
-            {
+        let mut all = vec![];
+        for one in awaited(&mut tx, space, Some(project)).await? {
+            let policy = stored_policy(&mut tx, space, &one.account).await?;
+            let may = policy.map(|policy| policy.evaluate(Trigger::Awaited, Pace::Runs));
+            if may == Some(Disposition::EligibleForDispatch) {
                 all.push(one);
             }
         }
@@ -676,6 +660,52 @@ impl Store {
     }
 }
 
+/// The phases whose news came and that nothing else holds back. With `paused` those of this project
+/// that its pause holds, else those that no pause does.
+async fn awaited(
+    tx: &mut SqliteConnection,
+    space: &str,
+    paused: Option<&str>,
+) -> Result<Vec<ToContinue>> {
+    let rows = sqlx::query(
+        "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort
+        FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
+        JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
+        WHERE w.space=? AND w.by_news=1 AND NOT EXISTS (SELECT 1 FROM workers n
+            WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)
+        AND (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) IS ?
+        ORDER BY w.ended",
+    )
+    .bind(space)
+    .bind(paused)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut all = Vec::new();
+    for row in &rows {
+        let one = ToContinue {
+            task: row.try_get("task")?,
+            phase: row.try_get("phase")?,
+            generation: row.try_get("generation")?,
+            account: row.try_get("account")?,
+            asks: Asks::from(row)?,
+        };
+        let facts = PhaseFacts::read(tx, space, &one.phase).await?;
+        let goes_on = facts.is_some_and(|facts| facts.status == Status::Continue)
+            && Touches::Phase(&one.phase)
+                .refused(tx, space)
+                .await?
+                .is_none();
+        if goes_on
+            && holds_back(tx, space, &one.phase, &one.account)
+                .await?
+                .is_none()
+        {
+            all.push(one);
+        }
+    }
+    Ok(all)
+}
+
 /// Everything besides the policy of the account that keeps a phase from going on by itself.
 async fn why_not(
     tx: &mut SqliteConnection,
@@ -686,6 +716,16 @@ async fn why_not(
     if pace(tx, space, For::Phase(phase)).await? == Pace::Paused {
         return Ok(Some(Blocked::Paused));
     }
+    holds_back(tx, space, phase, account).await
+}
+
+/// The same without the pause.
+async fn holds_back(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    account: &str,
+) -> Result<Option<Blocked>> {
     // Another run can have found the limit a moment ago.
     if limits(&mut *tx, space).await?.contains_key(account) {
         return Ok(Some(Blocked::Denied));

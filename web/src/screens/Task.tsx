@@ -88,12 +88,13 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const wide = useRoom() && !panel;
   const artifact = panel ? undefined : params.get("artifact") ?? undefined;
   const opener = useRef<HTMLElement | null>(null);
+  const exact = params.get("read") === "exact";
   const dropped = task.stage === "dropped";
 
   /** `next` over what is open now. Whatever only belongs to another place goes. */
   const address = (next: Params = {}) => {
     const all: Params = { ...Object.fromEntries(params), beside: undefined, view: undefined, ...next };
-    if (all.show !== "design") delete all.rev;
+    if (all.show !== "design") { delete all.rev; delete all.read; }
     if (all.show !== "changes") delete all.of;
     return href(["tasks", task.id], all);
   };
@@ -101,7 +102,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const show: TaskView["show"] = (what, more) => {
     if (!tab) opener.current = document.activeElement as HTMLElement | null;
     const its = what === "design" ? {} : { phase: phase?.id };
-    go(address({ show: what, ...its, question: undefined, correct: undefined, of: undefined, rev: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
+    go(address({ show: what, ...its, question: undefined, correct: undefined, of: undefined, rev: undefined, read: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
     if (what === "changes" || what === "checks") scrollTo(0, 0);
     else focusOn(what === "log" ? "did" : "design");
   };
@@ -148,7 +149,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     <div className={`grid min-h-[calc(100dvh-var(--over))] bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="@container min-w-0">
         <div className="flex min-h-full flex-col [--gutter:1rem] @2xl:[--gutter:2rem]">
-          <TaskBar task={task} view={view} phase={phase} />
+          <TaskBar task={task} view={view} phase={phase} design={at === "design" ? { exact, turn: () => show("design", { rev: params.get("rev") ?? undefined, read: exact ? undefined : "exact" }) } : undefined} />
           <div className={`mx-auto w-full px-(--gutter) pt-4 pb-10 @2xl:pt-7 ${tab === "changes" ? "max-w-300" : "max-w-232"}`}>
             {tab && phase ? (
               <div key={phase.id} className="grid grid-cols-[minmax(0,1fr)] gap-4">
@@ -158,7 +159,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             ) : <Head task={task} accounts={accounts} steps={stepsOf(task, project, at, panel)} />}
             {/* It stays while its changes or its checks are open, so that nothing the owner chose is lost. */}
             <Covered value={covers}>
-            <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6 [&_details:not(details_*)]:-my-2">
+            <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6 [&_details:not(details_*,[role=log]_*)]:-my-2">
               <Place id="task" />
               {dropped && <Dropped task={task} />}
               <PausedTask task={task} project={project} accounts={view.accounts} />
@@ -166,7 +167,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 <p className="note">r{task.design.latest.number} of the design waits for you. The work goes on with r{task.design.publication?.revision} until then. <a href={place("design")}>Read it</a></p>
               )}
               <div key={key} className="grid grid-cols-[minmax(0,1fr)] gap-6">
-                {at === "design" ? <DesignView view={view} revision={Number(params.get("rev")) || undefined} />
+                {at === "design" ? <DesignView view={view} revision={Number(params.get("rev")) || undefined} exact={exact} />
                   : at === "ok" ? phase?.result && <Result result={phase.result} phase={phase} view={view} />
                   : typeof at === "string" ? <Sent at={at} view={view} artifacts={artifacts} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
                   : phase && <PhaseBody key={phase.id} phase={phase} view={view} log={log === true} question={params.get("question")} correct={params.has("correct")} about={about} />}

@@ -242,6 +242,7 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
     let phases = [(desk.phases(&approved).await?.remove(0).0, 0)];
     // The approval is saved also during a pause, and holds back until the end of it.
     done(desk.pause(Running::MayFinish).await?);
+    let from = desk.starts_from().await?;
     let starts = StartsByItself {
         starts: ByItself {
             account: "claude",
@@ -252,7 +253,7 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
             before: StartsShown::default(),
             pause: desk.sees(&approved).await?,
             keep: false,
-            starts_from: None,
+            starts_from: &from,
         },
         publication: 1,
         newest: 1,

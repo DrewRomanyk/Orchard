@@ -407,8 +407,8 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
       {merged ? <p className="text-sm font-medium text-done">{own ? "Merged into " : "Earlier work merged into "}{into}.</p>
         : sent.state === "opened" && (
           <p className="text-sm text-muted-foreground empty:hidden">
-            {against ? <>Marked as not merged in {into}{own && ", see below"}.</>
-              : sent.stands === "merged" ? <>GitHub says so, but Orchard has not found this work in <Name of={sent.base} /> yet.{own && " If it is in, say so below."}</>
+            {against ? <>Marked as not merged in {into}.</>
+              : sent.stands === "merged" ? <>GitHub says so, but Orchard has not found this work in <Name of={sent.base} /> yet.{own && " If it is in, say so in the menu of the task."}</>
               : sent.stands === "closed" ? "Closed without merging."
               : may && own && sent.changed ? "Updated on GitHub — merge with a merge commit so Orchard detects it." : null}
           </p>

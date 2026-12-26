@@ -36,6 +36,9 @@ const Up = ({ step }: { step: Step }) => <a href={step.to} className="flex min-h
 
 const Name = ({ of: { name, own } }: { of: Step }) => (own ? <span title={name} className="block truncate">{name}</span> : <OneLine text={name} />);
 
+/** The pages with a bar of their own. They need the room from their first moment, or something else would come under a finger. */
+const FILLS = /^(tasks|projects|initiatives)\/(?!new$)[^/]+$/;
+
 /** What a small screen has instead of the sidebar, which it opens as a drawer. */
 export function TopBar({ place, steps, searching, needs, target, onSearch, children }: { place: string; steps: Step[]; searching: boolean; needs: number | undefined; target: string | undefined; onSearch: () => void; children: ReactNode }) {
   const here = steps.at(-1);
@@ -76,8 +79,8 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
         </nav>
       ) : <p title={here && plain(here.name)} className="min-w-0 flex-1 px-1.5 font-semibold">{here && <Name of={here} />}</p>}
       <BarEndPlace />
-      {/* What belongs to the page needs the room. Both are in the sidebar too. */}
-      <div className="flex gap-1 [:not(:empty)+&]:hidden"><Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button><New target={target} look="ghost" /></div>
+      {/* Both are in the sidebar too. */}
+      {!FILLS.test(place) && <div className="flex gap-1"><Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button><New target={target} look="ghost" /></div>}
     </header>
   );
 }

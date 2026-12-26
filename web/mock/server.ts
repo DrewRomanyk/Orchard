@@ -31,7 +31,7 @@ class Refused extends Error {
 const NO_START = "Orchard cannot start an agent in a closed room yet.";
 
 /** `Project.startsFrom`: another one for another base branch or another branch outside. */
-const branches = ({ base, upstream: at }: T.Project): string => JSON.stringify([base, at && [at.host, at.repository, at.branch]]);
+const branches = ({ base, upstream: at }: Pick<T.Project, "base" | "upstream">): string => JSON.stringify([base, at && [at.host, at.repository, at.branch]]);
 
 /** Like the Host, never more lines than this at once. */
 const LOG_PAGE = 500;
@@ -182,6 +182,7 @@ export class Mock {
   constructor(options: { live?: boolean; world?: World } = {}) {
     this.#live = options.live ?? false;
     this.world = options.world ?? story();
+    // The story leaves it empty.
     for (const project of this.world.projects) project.startsFrom = branches(project);
     this.home = new Home(this.world);
     this.threads = new Threads(this.world.threads, this.world.owner);
@@ -615,7 +616,21 @@ export class Mock {
       const detail = this.#cannotStart(this.#account(accountId), asks);
       return [{ taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, approval: number, at, ...(detail && { detail }) }];
     });
-    return { newest: this.#pauses.get(projectId) ?? 0, running, starts };
+    const goesOn = !paused ? [] : mine.filter((task) => this.#held(task)).flatMap((task) => this.#heard(task).map((phase): T.GoesOnThen => {
+      const { accountId, asks } = phase.run!;
+      const detail = this.#cannotStart(this.#account(accountId), asks);
+      return { taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, ...(detail && { detail }) };
+    }));
+    return { newest: this.#pauses.get(projectId) ?? 0, running, starts, goesOn };
+  }
+
+  /** The phases whose news came and whose account lets them go on without a tap. */
+  #heard({ phaseDetails }: T.Task): T.Phase[] {
+    return phaseDetails.filter(({ status, waitsFor, run }) => {
+      if (status !== "continue" || waitsFor?.ended === undefined || !run) return false;
+      const { starts, budget } = this.#account(run.accountId);
+      return starts !== "ask" && budget !== "not_set" && budget !== "spent";
+    });
   }
 
   /** Who works on one of these accounts, the Leads and threads last. */
@@ -1796,8 +1811,7 @@ export class Mock {
     if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
     if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
     const id = `prj-${randomUUID()}`;
-    const project: T.Project = { id, priority: usual, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0, ...(body.howToTry && { howToTry: body.howToTry }) };
-    project.startsFrom = branches(project);
+    const project: T.Project = { id, priority: usual, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, startsFrom: branches(body), checks: body.checks, openTasks: 0, ...(body.howToTry && { howToTry: body.howToTry }) };
     this.world.projects.push(project);
     this.changed([], [project.id]);
     return project;
@@ -1819,7 +1833,7 @@ export class Mock {
   }
 
   /** Everything that the Host refuses, looked at before the first task is made. So a refused tap creates nothing. */
-  #fittingList(projectId: string, { proposal, base, flags, starts }: T.AcceptProposal): T.Proposal {
+  #fittingList(projectId: string, { proposal, base, startsFrom, flags, starts }: T.AcceptProposal): T.Proposal {
     const list = this.#openList(projectId, proposal);
     const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
     for (const { key, accountId, signedIn, asks } of starts) {
@@ -1840,7 +1854,7 @@ export class Mock {
       if (this.nobodyNamed && account.kind === "claude") throw cannot("This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start.");
     }
     if (new Set(starts.map(({ key }) => key)).size !== starts.length) throw new Refused("invalid", "A task of the list is named twice.");
-    if (base !== list.base || JSON.stringify(flags) !== JSON.stringify(list.flags) || starts.some(({ accountId, kind }) => this.#account(accountId).kind !== kind)) {
+    if (base !== list.base || startsFrom !== this.project(projectId).startsFrom || JSON.stringify(flags) !== JSON.stringify(list.flags) || starts.some(({ accountId, kind }) => this.#account(accountId).kind !== kind)) {
       throw outdated("This has changed since the page showed it. Look at it again.");
     }
     const again = "since the Lead made this list. Ask it for a new one.";
@@ -1887,7 +1901,7 @@ export class Mock {
       if (line.approves) {
         this.#approve(task, {
           requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [],
-          ...(start && { startsItself: { accountId: start.accountId, phases: phaseIds.map((phaseId) => ({ phaseId, generation: 0 })), ...(start.signedIn !== undefined && { signedIn: start.signedIn }), ...(start.asks && { asks: start.asks }), before: { number: 0, holds: false } } }),
+          ...(start && { startsItself: { accountId: start.accountId, phases: phaseIds.map((phaseId) => ({ phaseId, generation: 0 })), ...(start.signedIn !== undefined && { signedIn: start.signedIn }), ...(start.asks && { asks: start.asks }), before: { number: 0, holds: false }, startsFrom: tap.startsFrom } }),
         });
       }
     }
@@ -2091,15 +2105,16 @@ export class Mock {
   }
 
   /** What was on screen beside a yes that lets something start later. */
-  #asSeen(task: T.Task, phases: T.SeenWorker[], { pause, pace, startsFrom }: { pause?: number; pace?: number; startsFrom?: string }): void {
+  #asSeen(task: T.Task, phases: T.SeenWorker[], { pause, pace, startsFrom }: { pause?: number; pace?: number; startsFrom: string }): void {
     const { paused, startsFrom: from } = this.project(task.projectId);
-    if (startsFrom !== undefined && startsFrom !== from) throw outdated("The branches that this project's work starts from changed after this was shown.");
+    if (startsFrom === undefined) throw new Refused("invalid", "Orchard cannot read this: missing field `startsFrom`.");
+    if (startsFrom !== from) throw outdated("The branches that this project's work starts from changed after this was shown.");
     const ran = (id: string) => task.phaseDetails.find((p) => p.id === id)?.run?.generation ?? 0;
     if (paused?.number !== pause || (paused && task.pace !== pace) || phases.some(({ phaseId, generation }) => ran(phaseId) !== generation)) throw outdated("This has changed since the page showed it. Look at it again.");
   }
 
   #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace, startsFrom }: T.ByItself): void {
-    this.#asSeen(task, phases, { ...(pause !== undefined && { pause }), ...(pace !== undefined && { pace }), ...(startsFrom !== undefined && { startsFrom }) });
+    this.#asSeen(task, phases, { ...(pause !== undefined && { pause }), ...(pace !== undefined && { pace }), startsFrom });
     const phaseIds = phases.map(({ phaseId }) => phaseId);
     const known = task.startsBefore ?? { number: 0, holds: false };
     if (known.number !== before.number || known.holds !== before.holds) throw outdated("What starts by itself was changed after this was shown.");
@@ -2170,6 +2185,13 @@ export class Mock {
   /** Starts what may start by itself now. The Host does it right after its answer, a test when it is ready. */
   startApproved(task: T.Task): void {
     for (const phase of task.phaseDetails) this.goOn(phase, task);
+    for (const phase of this.#held(task) ? [] : this.#heard(task)) {
+      const account = this.#account(phase.run!.accountId);
+      if (this.#cannotStart(account, phase.run!.asks)) continue;
+      phase.history.unshift(phase.run!);
+      delete phase.waitsFor;
+      this.#begin(phase, task, account);
+    }
     const [starts, phase] = [task.startsItself, this.#nextByItself(task)];
     if (!starts || !phase || this.#held(task)) return;
     const account = this.#account(starts.accountId);

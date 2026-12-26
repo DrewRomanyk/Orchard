@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, more, NOTHING_SENT, sidebar, standing, startLater, step, test } from "./orchard.ts";
+import { audit, dock, expect, more, NOTHING_SENT, sidebar, standing, startLater, step, test, takes } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -53,7 +53,7 @@ const approveAgain = (o: Orchard, id: string) => {
   delete task.design.edit;
   Object.assign(task.design.publication!, { number: 2, revision: task.design.latest.number });
 };
-const pick = (name: RegExp) => async (page: Page) => page.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name }).check();
+const pick = (name: RegExp) => async (page: Page) => void await takes(page, name);
 const answers = (name: RegExp) => async (page: Page) => page.getByRole("article").getByRole("radio", { name }).check();
 const passing = (o: Orchard) => o.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
 const later = async (page: Page) => void await startLater(page);
@@ -314,7 +314,7 @@ const CASES: Record<string, Case> = {
   "choose a Lead": {
     at: "projects/prj-pack/settings", ready: async (page) => {
       await page.getByRole("button", { name: "Change the Lead" }).click();
-      await page.getByRole("radio", { name: /Codex/ }).check();
+      await takes(page, /Codex/);
     },
     button: "Save this Lead", change: (o) => (o.mock.world.accounts[0]!.pays = "Your own card."), says: /Codex/, sends: { accountId: "acc-codex" },
   },
@@ -357,7 +357,7 @@ for (const [name, c] of Object.entries(CASES)) {
 
 test("reading what changed counts only for what was on screen", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
-  await page.getByRole("radio", { name: /Codex/ }).check();
+  await takes(page, /Codex/);
   approveAgain(orchard, "t-logs");
   orchard.mock.changed();
   const read = page.getByRole("button", { name: "I read what changed" });
@@ -374,7 +374,7 @@ test("reading what changed counts only for what was on screen", async ({ page, o
 
 test("a key held down on what changed does not go on to press the button behind it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
-  await page.getByRole("radio", { name: /Codex/ }).check();
+  await takes(page, /Codex/);
   approveAgain(orchard, "t-logs");
   orchard.mock.changed();
   const read = page.getByRole("button", { name: "I read what changed" });
@@ -395,7 +395,7 @@ for (const how of ["mouse", "keyboard"] as const) {
   test(`reading what changed while Orchard is away counts for nothing that came after the press began, by ${how}`, async ({ page, orchard }) => {
     const { mock } = orchard;
     await orchard.open("tasks/t-logs");
-    await page.getByRole("radio", { name: /Codex/ }).check();
+    await takes(page, /Codex/);
     approveAgain(orchard, "t-logs");
     mock.changed();
     const read = page.getByRole("button", { name: "I read what changed" });
@@ -520,7 +520,7 @@ test("what the owner writes names the result that it makes outdated", async ({ p
 
 test("a change that was undone again still has to be read", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
-  await page.getByRole("radio", { name: /Codex/ }).check();
+  await takes(page, /Codex/);
   const account = orchard.mock.world.accounts[0]!;
   const before = account.pays;
   for (const pays of ["Your own card.", before]) {
@@ -561,7 +561,7 @@ for (const [name, { at, button, last, next = { available: false, why: "Signed ou
     await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
 
     if (at.startsWith("projects")) {
-      await page.getByRole("radio", { name: /Codex/ }).check();
+      await takes(page, /Codex/);
       act = page.getByRole("button", { name: "Save this Lead" });
       await expect(act).toHaveAttribute("aria-disabled", "false");
     }
@@ -596,7 +596,7 @@ test("a start on an account at its usage limit is there under its own name, and 
   const [codex] = mock.world.accounts;
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await card.getByRole("radio", { name: /Codex/ }).check();
+  await takes(card, /Codex/);
   await expect(dock(page).getByRole("button", { name: "Start with Codex" })).toHaveAttribute("aria-disabled", "false");
 
   // The limit comes while the owner looks, so they first read about it.
@@ -641,7 +641,7 @@ test("an older good answer still allows a start, says so, and comes and goes wit
   const [codex] = mock.world.accounts;
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await card.getByRole("radio", { name: /Codex/ }).check();
+  await takes(card, /Codex/);
   codex!.kept = { at: "2026-12-23T10:17:00Z", why: "Codex could not list its models." };
   mock.changed();
   await expect(card.getByText("Since then: Codex could not list its models.")).toBeVisible();
@@ -722,7 +722,7 @@ test("a start that has to ask first can be refused as too slow, and says early w
   const [codex] = mock.world.accounts;
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await card.getByRole("radio", { name: /Codex/ }).check();
+  await takes(card, /Codex/);
   codex!.kept = { at: "2026-12-23T10:17:00Z", why: "Codex could not list its models." };
   mock.toolsHang = true;
   mock.changed();
@@ -841,7 +841,23 @@ test.describe("while the accounts load", () => {
     await goOn.click();
     await expect.poll(() => orchard.sent().length).toBe(1);
     const { accountId } = phase.run!;
-    expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn: "somebody-7", asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number })));
+    expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn: "somebody-7", asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number, startsFrom: orchard.mock.project(task.projectId).startsFrom })));
+  });
+
+  test("the list of agents does not open before it is known who worked last in the project", async ({ page, orchard }) => {
+    let free = () => undefined as void;
+    const late = new Promise<void>((resolve) => { free = resolve; });
+    // The sidebar asks for them too.
+    await page.route("**/api/tasks", async (route) => { await late; await route.continue(); });
+    await connected(page, orchard);
+    await page.goto(`${orchard.url}#/tasks/t-logs`);
+    const card = page.getByRole("region", { name: "Start Build" });
+    await expect(card).toContainText("Looking who worked here last…");
+    await expect(card.getByRole("radio")).toHaveCount(0);
+    await expect(dock(page).getByRole("button", { name: "Start" })).toHaveAttribute("aria-disabled", "true");
+    free();
+    await expect(card).toContainText("Codex, on your ChatGPT plan · Change");
+    await expect(dock(page).getByRole("button", { name: "Start with Codex" })).toHaveAttribute("aria-disabled", "false");
   });
 
   test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
@@ -1077,7 +1093,53 @@ test("a task names its own checks, also if the project has others by now or cann
   await accept(page).click();
   await expect(dock(page)).toContainText(/without a result/);
   expect(orchard.sent()).toEqual([]);
+
+  // Once the project is there, the owner reads that it has others before they decide.
+  await page.unroute("**/api/projects");
+  await page.getByRole("button", { name: "Load it again" }).first().click();
+  await expect(card).toContainText("The project has other checks now.");
+  await expect(page.getByText("the checks of the project").first()).toBeVisible();
+  await expect(accept(page)).toHaveAttribute("aria-disabled", "true");
 });
+
+/** What lets something go on later needs the project. Each case: where, what the owner does first, the button, and what else it says. */
+const LATER: Record<string, { at: string; ready: (page: Page) => Promise<void>; button: string }> = {
+  "approve and start": { at: "tasks/t-guide?show=design", ready: pick(/Codex/), button: "Approve and start" },
+  "answer and continue": { at: "tasks/t-aside", ready: answers(/For 30 days/), button: "Answer and continue" },
+  "ask for changes": {
+    at: "tasks/t-late",
+    ready: async (page) => {
+      await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+      await page.getByLabel("What should change?").fill("Fix the first typo.");
+    },
+    button: "Ask for changes",
+  },
+  "let phases start by themselves": {
+    at: "tasks/t-logs",
+    ready: async (page) => {
+      await more(page, "Let phases start by themselves…");
+      await page.getByRole("dialog").getByRole("radio", { name: /Codex/ }).check();
+    },
+    button: "Let them start by themselves",
+  },
+};
+for (const [name, { at, ready, button }] of Object.entries(LATER)) {
+  test(`${name}, where the project could not be loaded: the page says so and loads it again`, async ({ page, orchard }) => {
+    await page.route("**/api/projects", (route) => route.fulfill({ status: 500, json: { error: "failed", message: "Unavailable" } }));
+    await orchard.open(at);
+    await ready(page);
+    const tap = page.getByRole("button", { name: button, exact: true });
+    await expect(tap).toHaveAccessibleDescription("Off until the project has loaded.");
+    await expect(page.getByText("Orchard could not load the project").first()).toBeVisible();
+    await audit(page);
+    await page.unroute("**/api/projects");
+    await page.getByRole("button", { name: "Load it again" }).first().click();
+    await expect(page.getByText("Orchard could not load the project")).toHaveCount(0);
+    await expect(tap).toBeEnabled();
+    await tap.click();
+    await expect.poll(() => JSON.stringify(orchard.sent().at(-1)?.body)).toContain('"startsFrom"');
+  });
+}
 
 test("one check that hangs can be stopped, and the others go on", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -1303,14 +1365,24 @@ test("a design shows every word an approval covers", async ({ page, orchard }) =
   const inspector = page.getByRole("main");
   await expect(inspector.locator(".doc")).toContainText("``` RELEASE TO PUBLIC");
   await expect(inspector.locator(".doc")).toContainText("hidden label");
-  await page.getByRole("radio", { name: "Exact text" }).check();
+  await exactly(page);
   expect(await inspector.locator("pre.exact").innerText()).toBe(source);
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
+  await page.getByRole("button", { name: "Read it as usual" }).click();
+  await expect(inspector.locator("pre.exact")).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "All of r2" })).toBeChecked();
 });
 
+const exactly = async (page: Page) => {
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await page.getByRole("menuitem", { name: "Show the exact text of the design" }).click();
+  await expect(page.locator("pre.exact")).toBeVisible();
+};
+
 test("a first design can be read exactly before it is approved", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-guide?show=design");
-  await page.getByRole("radio", { name: "Exact text" }).check();
+  await orchard.open("tasks/t-guide");
+  await expect(page.getByRole("radiogroup", { name: "How to read it" })).toHaveCount(0);
+  await exactly(page);
   expect(await page.locator("pre.exact").innerText()).toBe(orchard.mock.task("t-guide").design.latest.text);
 });
 
@@ -1393,7 +1465,7 @@ test("a new session behind this tab's back drops the old token, keeps the same o
 
 test("offline starts when the stream drops and ends after everything is loaded", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
-  await page.getByRole("radio", { name: /Codex/ }).check();
+  await takes(page, /Codex/);
   const start = page.getByRole("button", { name: "Start with Codex" });
   await expect(start).toHaveAttribute("aria-disabled", "false");
   await page.evaluate(() => {
@@ -1502,7 +1574,7 @@ test("Approve comes after the comparison", async ({ page, orchard }) => {
   await expect(page.locator(".compared ins").first()).toBeVisible();
   const order = await page.evaluate(() => {
     const change = [...document.querySelectorAll(".compared ins")].at(-1)!;
-    const approve = [...document.querySelectorAll("button")].find((b) => b.textContent === "Approve and start")!;
+    const approve = [...document.querySelectorAll("button")].find((b) => b.textContent!.startsWith("Approve and start"))!;
     return change.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING;
   });
   expect(order).toBeTruthy();
@@ -1544,18 +1616,23 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await orchard.open(`tasks/${task.id}?show=design`);
   const approve = page.getByRole("region", { name: /^Approve r/ });
   const tap = dock(page).getByRole("button", { name: "Approve and start" });
-  await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
+  // The one that worked last in the project stands there, and the tap names it. Nothing was asked for, so the project keeps nothing.
+  await expect(approve.getByRole("group", { name: "Which agent?" })).toHaveCount(0);
+  await expect(tap).toHaveText("Approve and start with Codex");
+  await expect(tap).toHaveAttribute("aria-disabled", "false");
   await expect(dock(page).getByRole("button", { name: "Other ways" })).toBeEnabled();
-  await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(approve).toContainText("Claude Code, on your Claude plan.");
+  await takes(approve, /Claude Code/);
+  await expect(approve).toContainText("Claude Code, on your Claude plan · Change");
+  await expect(approve.getByRole("checkbox", { name: /^Take this agent for new work in/ })).toBeChecked();
   // Nothing is spent before the owner decided that, and the approval waits for it.
   await expect(approve).toContainText("Nothing starts before you decide what Claude Code may spend.");
   await expect(tap).toHaveAttribute("aria-disabled", "false");
   await audit(page);
-  await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ }).check();
+  await takes(approve, /Codex/);
   // That nobody can tell who is signed in to it stands there too, before the tap.
   const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
-  await expect(approve).toContainText("Codex, on your ChatGPT plan.");
+  await expect(approve).toContainText("Codex, on your ChatGPT plan · Change");
+  await expect(approve.getByRole("checkbox")).toHaveCount(0);
   await expect(approve.getByText(whoever)).toHaveCount(1);
 
   // Another window took something back meanwhile.
@@ -1569,19 +1646,48 @@ test("one tap approves a design and lets its phases start, with the agent that s
   Object.assign(claude!, { budget: "no_limit" });
   mock.nobodyNamed = true;
   mock.changed([], []);
-  await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Claude Code/ }).check();
+  await takes(approve, /Claude Code/);
   await tap.click();
   await expect(approve).toContainText("The design is not approved yet. Choose another agent, or approve it and start later.");
   await expect(page.getByText("This tool does not say who is signed in at the moment.")).toBeVisible();
   expect(task.design.publication).toBeUndefined();
 
-  await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ }).check();
+  await takes(approve, /Codex/);
   await tap.click();
   await expect(page.getByText(`${first!.name} starts by itself with Codex.`).first()).toBeAttached();
   expect(orchard.sent()).toHaveLength(2);
-  expect(orchard.sent()[1]!.body).toMatchObject({ startsItself: { accountId: "acc-codex", phases: [{ phaseId: first!.id, generation: 0 }, { phaseId: second!.id, generation: 0 }], before: { number: 4, holds: false }, keep: true } });
-  // The project keeps the agent, so nobody is asked again.
-  expect(project.agent).toMatchObject({ accountId: "acc-codex" });
+  expect(orchard.sent()[1]!.body).toMatchObject({ startsItself: { accountId: "acc-codex", phases: [{ phaseId: first!.id, generation: 0 }, { phaseId: second!.id, generation: 0 }], before: { number: 4, holds: false } } });
+  expect(orchard.sent()[1]!.body.startsItself).not.toHaveProperty("keep");
+  // What the owner took is what the project keeps.
+  expect(orchard.sent()[0]!.body.startsItself).toMatchObject({ accountId: "acc-claude", keep: true });
+  expect(project.agent).toBeUndefined();
+});
+
+test("without an agent that worked in the project, the only one that can start stands beside the tap, and else the owner chooses", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const project = mock.project("prj-orchard");
+  delete project.agent;
+  for (const task of mock.world.tasks) for (const phase of task.phaseDetails) if (task.projectId === project.id && task.id !== "t-guide") delete phase.run;
+  const [codex, claude, , standIn] = mock.world.accounts;
+  await orchard.open("tasks/t-guide");
+  const approve = page.getByRole("region", { name: /^Approve r/ });
+  const tap = dock(page).getByRole("button", { name: /^Approve and start/ });
+  await expect(approve.getByRole("group", { name: "Which agent?" })).toBeVisible();
+  await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
+  // One that works meanwhile takes no place beside a tap that the owner looks at.
+  mock.phase("t-pays-review")[0].run = { ...mock.phase("t-aside-build")[0].run!, generation: 1, accountId: "acc-codex", startedAt: "2026-12-26T09:00:00Z" };
+  mock.changed(["t-pays"], [project.id]);
+  await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
+
+  delete mock.phase("t-pays-review")[0].run;
+  for (const one of [claude, standIn]) Object.assign(one!, { available: false, why: "Signed out." });
+  mock.changed(["t-pays"], [project.id]);
+  await page.reload();
+  await expect(tap).toHaveText(`Approve and start with ${codex!.name}`);
+  await expect(tap).toHaveAttribute("aria-disabled", "false");
+  await expect(approve.getByRole("radio")).toHaveCount(0);
+  // It is only a proposal, so nothing has started, and nothing was sent.
+  expect(orchard.sent()).toEqual([]);
 });
 
 test("a project's agent stands beside the next approval, and the design can still be approved alone", async ({ page, orchard }) => {
@@ -1590,7 +1696,7 @@ test("a project's agent stands beside the next approval, and the design can stil
   mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("tasks/t-guide?show=design");
   const approve = page.getByRole("region", { name: /^Approve r/ });
-  await expect(approve).toContainText("Codex, low effort, on your ChatGPT plan. Change");
+  await expect(approve).toContainText("Codex, low effort, on your ChatGPT plan · Change");
   await expect(approve.getByText("low effort")).toHaveCount(1);
   await expect(approve.getByRole("radio")).toHaveCount(0);
   await expect(approve.getByRole("checkbox")).toHaveCount(0);
@@ -1614,7 +1720,7 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   await orchard.open("tasks/t-logs");
   const offer = page.getByRole("dialog");
   await more(page, "Let phases start by themselves…");
-  await offer.getByRole("radio", { name: /Codex/ }).check();
+  await takes(offer, /Codex/);
   await audit(page);
   await page.getByRole("button", { name: "Let them start by themselves" }).click();
   const itself = page.getByRole("region", { name: "Starts by itself" });
@@ -1650,7 +1756,7 @@ test("what starts by itself says when, can be taken back, and asks for the owner
 
   await more(page, "Let phases start by themselves…");
   // The agent of last time stands there already.
-  await expect(offer).toContainText("Codex, on your ChatGPT plan.");
+  await expect(offer).toContainText("Codex, on your ChatGPT plan · Change");
   await expect(offer.getByRole("checkbox", { checked: true })).toHaveCount(2);
   await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
   await expect(itself).toBeVisible();
@@ -1721,6 +1827,31 @@ for (const [name, one] of Object.entries(COMES)) {
     await expect(page.getByText(NOTHING_SENT)).toBeHidden();
   });
 }
+
+// Here nothing went away before it, so the page knows it only by its place in the bar.
+test("a tap meant for the page does not start what comes over it by itself", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-logs-build");
+  Object.assign(phase, { status: "blocked", blockedBy: "Build waits until “Another task” is accepted." });
+  await orchard.open("tasks/t-logs");
+  await expect(standing(page)).toBeVisible();
+  await expect(dock(page)).toBeEmpty();
+  const there = page.evaluate(() => new Promise<{ x: number; y: number }>((done) => {
+    const look = () => {
+      const now = [...document.querySelectorAll("#dock button")].find((one) => /^Start with/.test(one.textContent))?.getBoundingClientRect();
+      if (now) done({ x: now.x + 20, y: now.y + now.height / 2 });
+      else requestAnimationFrame(look);
+    };
+    look();
+  }));
+  phase.status = "ready";
+  delete phase.blockedBy;
+  mock.changed(["t-logs"]);
+  const { x, y } = await there;
+  await page.mouse.click(x, y);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+});
 
 test("a key accepts at once although the button has just changed", async ({ page, orchard }) => {
   await comes(page, orchard, COMES["a check that passes, so that it accepts at once"]!);
