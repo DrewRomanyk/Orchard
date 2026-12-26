@@ -1001,7 +1001,7 @@ async fn what_two_projects_share_stays_with_the_other_one() -> Result<()> {
 async fn work_that_only_orchard_has_is_counted_before_it_is_deleted() -> Result<()> {
     let desk = Desk::open().await?;
     let mut all = Vec::new();
-    for title in ["Given", "Aside", "Kept"] {
+    for title in ["Given", "Aside", "Kept", "Read"] {
         let task = desk.ready(title).await?;
         let handed = done(desk.start(&task, 0).await?);
         let result = desk.finish(&handed).await?;
@@ -1020,10 +1020,18 @@ async fn work_that_only_orchard_has_is_counted_before_it_is_deleted() -> Result<
     };
     // Nobody changed anything yet.
     counts(0).await?;
-    let [(given, result), (aside, _), (kept, _)] = &*all else {
+    let [(given, result), (aside, _), (kept, _), (read, _)] = &*all else {
         panic!("{all:?}")
     };
     let work = "UPDATE saves SET files='own' WHERE phase=?";
+    // A phase that only reads has no work, whatever its save says.
+    for change in ["UPDATE phases SET read_only=1 WHERE id=?", work] {
+        sqlx::query(change)
+            .bind(&read.phase)
+            .execute(&desk.raw)
+            .await?;
+    }
+    counts(0).await?;
     sqlx::query(work)
         .bind(&given.phase)
         .execute(&desk.raw)
@@ -1086,13 +1094,14 @@ async fn nothing_is_deleted_before_the_edits_of_a_stopped_worker_are_kept() -> R
     };
     let no = Tapped::Refused(Refusal::StillRuns);
     assert_eq!(delete().await?, no);
-    assert_eq!(store.not_kept("home", &shown.id).await?, []);
+    assert_eq!(store.ended_runs("home", &shown.id).await?, []);
     desk.all_stopped().await?;
     assert_eq!(delete().await?, Tapped::Refused(Refusal::EditsNotKept));
-    let left = store.not_kept("home", &shown.id).await?;
-    assert_eq!(left, std::slice::from_ref(&worker));
+    let ended = store.ended_runs("home", &shown.id).await?;
+    assert_eq!(ended, [(worker.clone(), false)]);
     assert!(store.set_aside(&worker, None).await?);
-    assert_eq!(store.not_kept("home", &shown.id).await?, []);
+    let ended = store.ended_runs("home", &shown.id).await?;
+    assert_eq!(ended, [(worker, true)]);
     done(delete().await?);
     Ok(())
 }

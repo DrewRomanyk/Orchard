@@ -1003,6 +1003,120 @@ fn a_project_with_edits_that_could_not_be_kept_is_not_deleted() {
     assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
 }
 
+/// The disk was full when a stopped worker's folder was put away, or it is during the deletion. Its edits are
+/// settled by then, and only the folder that was moved says that there is something else.
+#[test]
+fn what_no_save_can_hold_is_counted_before_a_project_is_deleted() {
+    for in_the_deletion in [false, true] {
+        let place = Place::new();
+        let full = place.path("full");
+        // Orchard makes a fresh folder right after it moved the other one away.
+        place.before_git(&format!(
+            "case \"$*\" in *\"init --quiet\"*)
+                if [ -e {} ]; then echo No space left on device >&2; exit 1; fi;; esac",
+            full.display()
+        ));
+        place.script("implement", "say Here.\nhang\n");
+        let (host, fail) = Orchard::start_and_fail_at(&place, "edits kept");
+        let project = host.add_project_with(&place, &json!([]));
+        let task = host.add_task(&project, "Quiet hours");
+        host.start_phase(&task, "Implement");
+        let shown = host.until_status(&task, "Implement", "working");
+        let run = format!("{}-1", text(&phase(&shown, "Implement")["id"]));
+        let folder = |of: &str| {
+            let mut all = folders_of(&place, &run).into_iter();
+            all.find(|one| one.parent().unwrap().ends_with(of))
+        };
+        until("its folder", || folder("work").is_some());
+        // It leaves nothing else, or that would be counted already.
+        let work = folder("work").unwrap();
+        git(&work, &["init", "-q", "nested"]);
+        fs::write(work.join("nested/notes.txt"), "Only here").unwrap();
+
+        fs::write(&full, "").unwrap();
+        if in_the_deletion {
+            fs::write(&fail, "").unwrap();
+        }
+        let archived = archive(&host, &project);
+        if in_the_deletion {
+            until("its edits failed", || !fail.exists());
+            let (status, why) = delete(&host, &archived).unwrap();
+            assert_eq!(status, 422, "{why}");
+            let named = folder("kept").unwrap().display().to_string();
+            assert!(
+                why.contains(&named) && why.contains("move the folder away"),
+                "{why}"
+            );
+        } else {
+            until("it was moved", || folder("kept").is_some());
+        }
+        assert_eq!(host.get("/api/archived-projects")[0]["onlyHere"], 0);
+
+        let (status, why) = delete(&host, &archived).unwrap();
+        assert_eq!(status, 409, "{in_the_deletion}: {why}");
+        let shown = host.get("/api/archived-projects")[0].clone();
+        assert_eq!(shown["onlyHere"], 1);
+        assert_eq!(delete(&host, &shown), None);
+        assert_eq!(folders_of(&place, &run), Vec::<PathBuf>::new());
+    }
+}
+
+/// The next worker does not get what was set aside from the one before, so a result of it that arrived
+/// says nothing about that.
+#[test]
+fn edits_from_before_a_result_that_arrived_are_counted_too() {
+    let place = Place::new();
+    let writes = |name: &str| {
+        format!(
+            "write {name} Hush.\ncall finish_phase {{\"summary\": \"Quiet\", \"gaps\": []}}\nfinish\n"
+        )
+    };
+    place.script("implement", "write first.txt Hush.\nhang\n");
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let stopped = host.add_task(&project, "Stopped once");
+    host.start_phase(&stopped, "Implement");
+    until("its first edit", || {
+        !folders_of(&place, "first.txt").is_empty()
+    });
+    let shown = host.task(&stopped);
+    let run = phase(&shown, "Implement");
+    let path = format!("/api/phases/{}/stop", text(&run["id"]));
+    host.tap(&path, &json!({ "generation": run["run"]["generation"] }));
+    host.until(&stopped, "Implement", |phase| {
+        let ended = ["continue", "stopped"].contains(&text(&phase["status"]));
+        ended && !phase["handoffBlocked"].is_string()
+    });
+    assert_eq!(
+        place.number("SELECT count(*) FROM runs WHERE aside_ref IS NOT NULL"),
+        Some(1)
+    );
+
+    place.script("implement", &writes("second.txt"));
+    host.resume(&stopped, "Implement");
+    // All of this one is in the repository, so it does not count.
+    let given = host.add_task(&project, "Given");
+    host.start_phase(&given, "Implement");
+    for task in [&stopped, &given] {
+        host.until_status(task, "Implement", "result");
+        host.accept(task, "Implement", false);
+    }
+    until("both are in the repository", || {
+        place.number("SELECT count(*) FROM given WHERE at IS NOT NULL") == Some(2)
+    });
+    let archived = archive(&host, &project);
+    assert_eq!(archived["onlyHere"], 1);
+    assert_eq!(delete(&host, &archived), None);
+}
+
+fn until(what: &str, is: impl Fn() -> bool) {
+    let deadline = Instant::now() + LONG;
+    while !is() {
+        assert!(Instant::now() < deadline, "{what}");
+        sleep(SOON);
+    }
+}
+
 /// Whoever looked before the project was deleted would bring its folders back, and nobody would remove
 /// them again.
 #[test]

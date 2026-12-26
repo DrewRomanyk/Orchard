@@ -1213,27 +1213,39 @@ impl Orchard {
         Ok(())
     }
 
-    /// Before a project is deleted: the edits that could not be kept when a run of it ended, such as on a
-    /// full disk. Without them nobody could say what a deletion loses.
+    /// Before a project is deleted: what could not be kept when a run of it ended, such as on a full disk.
+    /// A folder that is still there says so too, because a run counts as settled before it is put away.
     pub(super) async fn keep_what_is_left(&self, project: &str) -> Reply<()> {
-        for worker in self.store.not_kept(SPACE, project).await? {
-            // It is still doing that itself.
-            if self.live.has(&worker) {
+        for (worker, known) in self.store.ended_runs(SPACE, project).await? {
+            let left = || {
+                let folders = [self.places.kept(&worker), self.places.work(&worker)];
+                let mut folders = folders.into_iter();
+                folders.find(|folder| fs::symlink_metadata(folder).is_ok())
+            };
+            // One that is still at it does that itself.
+            if self.live.has(&worker) || known && left().is_none() {
                 continue;
             }
-            if let Err(refusal) = self.keep_edits(&worker).await {
+            let kept = async {
+                if !known {
+                    self.keep_edits(&worker).await?;
+                }
+                self.put_away(&worker).await
+            };
+            if let Err(refusal) = kept.await {
+                let folder = left().unwrap_or_else(|| self.places.work(&worker));
                 return Err(Refusal::new(
                     Problem::Blocked,
                     format!(
                         "Orchard could not keep what a worker of this project left unsaved, so \
-                         nothing was deleted. {} Its folder is {}. Set that right and try again.",
+                         nothing was deleted. {} Its folder is {}. Set that right, or move the \
+                         folder away, and try again.",
                         sentence(&refusal.message),
-                        self.places.work(&worker).display()
+                        folder.display()
                     ),
                 ));
             }
             self.changed();
-            self.tidy(&worker).await?;
         }
         Ok(())
     }
@@ -1290,8 +1302,9 @@ impl Orchard {
         self.write_down(worker, &lines).await;
     }
 
-    /// Removes what a finished run used. Its edits are recorded, so nothing here is needed.
-    pub(super) async fn tidy(&self, worker: &Worker) -> Reply<()> {
+    /// The folder of a finished run goes. One with something that no save can hold is moved away and
+    /// written down instead.
+    async fn put_away(&self, worker: &Worker) -> Reply<()> {
         let folder = self.places.work(worker);
         if folder.exists() {
             let standing = self.standing(worker).await?;
@@ -1306,7 +1319,12 @@ impl Orchard {
             })
             .await?;
         }
-        self.note_kept(worker).await?;
+        self.note_kept(worker).await
+    }
+
+    /// Removes what a finished run used. Its edits are recorded, so nothing here is needed.
+    pub(super) async fn tidy(&self, worker: &Worker) -> Reply<()> {
+        self.put_away(worker).await?;
         self.keep_tool_log(worker).await?;
         let used: [PathBuf; 4] = [
             self.places.scratch(worker),
