@@ -8,7 +8,7 @@ import { Glyph } from "../frame/Glyph.tsx";
 import { useLines, type Waiting } from "../frame/lines.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { WORK, type Work } from "../frame/Sidebar.tsx";
-import { groupOf, GROUPS, inWords, live, needing, unseenIn, type Group, type State } from "../frame/state.ts";
+import { groupColor, groupOf, GROUPS, inWords, live, mergedColor, needing, phaseDot, unseenIn, type Group, type State } from "../frame/state.ts";
 import { ToolSign } from "../talk/ToolSign.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
@@ -143,7 +143,6 @@ function useStay(box: { current: HTMLDivElement | null }): void {
   );
 }
 
-const WORD: Record<Group, string> = { needs: "text-needs", working: "text-working", on_its_way: "text-done", waiting: "", done: "text-done" };
 const SIGN: Record<Group, State> = { needs: "question", working: "working", on_its_way: "on_its_way", waiting: "waiting", done: "done" };
 
 /** Done is over, so a long past is only a tap away. */
@@ -161,7 +160,7 @@ function List({ groups, others, names, tasks, place }: { groups: Map<Group, Show
     return (
       <section key={group} aria-labelledby={id + group} className="grid grid-cols-[minmax(0,1fr)]">
         <h2 id={id + group} className="flex min-h-8 items-center gap-2 rounded-sm bg-hover px-2 text-base font-semibold tracking-normal">
-          <Glyph state={SIGN[group]} /><span className={WORD[group]}>{GROUPS[group]}</span> <span className="font-normal text-muted-foreground">{all.length + more.length}</span>
+          <Glyph state={SIGN[group]} /><span className={groupColor[group]}>{GROUPS[group]}</span> <span className="font-normal text-muted-foreground">{all.length + more.length}</span>
         </h2>
         <ul className="list-none divide-y divide-border border-b border-border">
           {more.map((one) => <Other key={one.key} one={one} tasks={tasks} project={names?.get(one.project!.id)} />)}
@@ -247,7 +246,6 @@ export function What({ one: { task, state, group, about, needs }, tasks }: { one
 }
 
 const DOT = "size-1.75 shrink-0 rounded-full border";
-const LATER = `${DOT} border-input opacity-60`;
 
 /** One for each phase and one for the merge. Amber only if the Host says that it needs the owner. */
 export function Dots({ one: { task, state, about }, className }: { one: Shown; className?: string }) {
@@ -256,10 +254,8 @@ export function Dots({ one: { task, state, about }, className }: { one: Shown; c
   if (!task.onlyReads) words.push(`Merged: ${state === "done" ? "done" : "not yet"}`);
   return (
     <span role="img" aria-label={words.join(", ")} className={cn("flex h-5 items-center gap-0.75 forced-color-adjust-none", className)}>
-      {task.phases.map(({ id, status }) => (
-        <span key={id} className={needs.has(id) ? `${DOT} border-needs bg-needs-fill` : status === "done" ? `${DOT} border-done bg-done` : status === "working" ? `${DOT} border-working bg-working` : LATER} />
-      ))}
-      {!task.onlyReads && <span className={state === "done" ? `${DOT} border-done bg-done` : LATER} />}
+      {task.phases.map((phase) => <span key={phase.id} className={`${DOT} ${phaseDot(phase, needs)}`} />)}
+      {!task.onlyReads && <span className={`${DOT} ${mergedColor(state === "done")}`} />}
     </span>
   );
 }

@@ -1,7 +1,7 @@
 import { useId, useMemo } from "react";
 import type { InitiativeSummary, Project, TaskSummary } from "../api/types.ts";
 import { Glyph } from "../frame/Glyph.tsx";
-import { GROUPS } from "../frame/state.ts";
+import { groupEdge, GROUPS } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { draw, type Placed, type Tie } from "../ui/graph.ts";
 import { Summary } from "../ui/parts.tsx";
@@ -141,7 +141,7 @@ function Card({ one, tasks }: { one: Shown; tasks: Map<string, TaskSummary> }) {
   const quiet = group === "done";
   const waits = [...new Set(task.waits.map(({ on }) => tasks.get(on)?.title).filter((title) => title !== undefined))];
   return (
-    <div role="listitem" className={cn(CARD, group === "needs" ? "border-needs bg-background" : quiet ? "border-border" : "border-border bg-background hover:border-input")}>
+    <div role="listitem" className={cn(CARD, groupEdge(group), !quiet && "bg-background", group !== "needs" && !quiet && "hover:border-input")}>
       <div className="flex justify-between gap-2">
         <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, TITLE, quiet && "font-medium text-muted-foreground")}><Inert text={task.title} /></a>
         <Glyph state={state} />

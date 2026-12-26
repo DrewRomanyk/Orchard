@@ -76,9 +76,15 @@ export const needing = (about: InboxItem[]): Set<string | undefined> => new Set(
 
 export const phaseWordColor = ({ id }: { id: string }, needs: Set<string | undefined>): string => (needs.has(id) ? "text-needs" : "text-muted-foreground");
 
-/** The color of a phase's piece in a row of phases. Whoever uses it also writes the word. */
+/** The color of a phase's bar in the head of its task. Whoever uses it also writes the word. */
 export const phaseColor = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
   (needs.has(id) ? "bg-needs" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");
+
+const LATER = "border-input opacity-60";
+/** Its dot in a row of phases, which is a ring until something happens there. */
+export const phaseDot = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
+  (needs.has(id) ? "border-needs bg-needs-fill" : status === "done" ? "border-done bg-done" : status === "working" ? "border-working bg-working" : LATER);
+export const mergedColor = (merged: boolean): string => (merged ? "border-done bg-done" : LATER);
 
 /** Where a task stands in a list of work, in the order of the list. One that a Lead looks at is being worked on. */
 export const GROUPS = { needs: "Needs you", working: "Being worked on", on_its_way: "On its way", waiting: "Waits", done: "Done" };
@@ -89,3 +95,7 @@ export function groupOf(state: State, about: InboxItem[]): Group {
   if (state === "dropped") return "done";
   return state === "waiting" && about.some((item) => item.section === "waiting" && (item.kind === "question" || item.kind === "result")) ? "working" : state;
 }
+
+export const groupColor: Record<Group, string> = { needs: "text-needs", working: "text-working", on_its_way: "text-done", waiting: "", done: "text-done" };
+/** The edge of a card. */
+export const groupEdge = (group: Group): string => (group === "needs" ? "border-needs" : "border-border");

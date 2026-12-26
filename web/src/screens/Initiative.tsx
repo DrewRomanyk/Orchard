@@ -14,7 +14,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { count, dayOf, initiativeWord, withoutOf } from "../ui/words.ts";
 import { PriorityMenu } from "./Priority.tsx";
-import { PAGE, WorkView } from "./WorkView.tsx";
+import { Page, WorkView } from "./WorkView.tsx";
 
 const SIGN: Record<Exclude<InitiativeState, "asks">, State> = {
   empty: "waiting", under_way: "working", open_again: "waiting", completing: "working", completed: "done",
@@ -30,19 +30,19 @@ export function InitiativePage({ id }: { id: string }) {
   return (
     <WaitPage of={useMemo(() => together({ initiative, work }), [initiative, work])} name="initiative">
       {({ initiative, work: { tasks, inbox } }) => (
-        <Page initiative={initiative} tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} work={known} asks={inbox.asks.includes(id)} />
+        <Whole initiative={initiative} tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} work={known} asks={inbox.asks.includes(id)} />
       )}
     </WaitPage>
   );
 }
 
-function Page({ initiative, tasks, all, work, asks }: { initiative: Initiative; tasks: TaskSummary[]; all: TaskSummary[]; work: Work; asks: boolean }) {
+function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative; tasks: TaskSummary[]; all: TaskSummary[]; work: Work; asks: boolean }) {
   const { state, name, goal, reachedWhen, wantedBy, running, warning } = initiative;
   const over = state === "completing" || state === "completed";
   // Opened again, it can hold workers of its own. Those of dropped tasks still have to stop.
   const stopping = state === "completing" ? running : running.filter(({ phaseId }) => tasks.some((t) => t.stage === "dropped" && t.phases.some((p) => p.id === phaseId)));
   return (
-    <div className={PAGE}>
+    <Page>
       <div className="grid gap-1">
         <p><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}</Sign></p>
         <div className="flex items-start gap-2">
@@ -82,7 +82,7 @@ function Page({ initiative, tasks, all, work, asks }: { initiative: Initiative; 
           </>
         )}</More>
       )}
-    </div>
+    </Page>
   );
 }
 
