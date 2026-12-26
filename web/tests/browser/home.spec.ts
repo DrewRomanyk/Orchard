@@ -69,7 +69,8 @@ test("a short question is answered in its row, which stays where it is and says 
   const question = row(page, REPLAY);
   await expect(question).toContainText("Should the journey also stop between the receipt and the message?");
   // All that it rests on stands there, and none of it is cut.
-  for (const words of ["“The design names five points. The code has a sixth, between the receipt and the message.”", "Yes, stop there too: The journey takes a little longer", "No, five are enough: The sixth point stays untested", "If nobody answers: “The phase waits. Nothing is lost.”"]) await expect(question).toContainText(words);
+  for (const words of ["“The design names five points. The code has a sixth, between the receipt and the message.”", "Yes, stop there too: The journey takes a little longer", "No, five are enough: The sixth point stays untested"]) await expect(question).toContainText(words);
+  await expect(question).not.toContainText("If nobody answers");
   await expect(question.getByRole("button", { name: "No, five are enough" })).toHaveAccessibleDescription(REPLAY);
   // The suggested one is the first.
   await expect(question.getByRole("button")).toHaveText(["Yes, stop there too, suggested", "No, five are enough"]);
@@ -89,7 +90,8 @@ test("a short question is answered in its row, which stays where it is and says 
 });
 
 /** The one line that says who the tap of an answer starts, and who pays. */
-const GOES_ON = "Then Build goes on with Codex, on your ChatGPT plan.";
+const GOES_ON = "Then Build goes on with Codex, on your ChatGPT plan, as whoever is signed in there.";
+const ON_PAGE = "Build goes on with Codex, on your ChatGPT plan.";
 
 test("one tap in the row lets the worker go on, and sends what the page of the question sends", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -105,7 +107,7 @@ test("one tap in the row lets the worker go on, and sends what the page of the q
   mock.world.tasks[at] = asked;
   mock.changed(["t-replay"]);
   await page.goto(`${orchard.url}#/home`);
-  await expect(row(page, REPLAY)).toContainText("Then Build goes on with Codex, gpt-5.5, high effort, on your ChatGPT plan.");
+  await expect(row(page, REPLAY)).toContainText("Then Build goes on with Codex, gpt-5.5, high effort, on your ChatGPT plan, as whoever is signed in there.");
   await audit(page);
   await row(page, REPLAY).getByRole("button", { name: "No, five are enough" }).click();
   await expect(row(page, REPLAY).getByRole("status")).toHaveText("“No, five are enough”. Build goes on.");
@@ -126,7 +128,6 @@ const UNUSUAL: Record<string, (mock: Mock) => void> = {
   "the account is paid by use": only((codex) => (codex.byUse = { mark: "m1", number: 1 })),
   "the account is at its limit": only((codex) => (codex.limit = { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } as NonNullable<Account["limit"]>)),
   "little is left of a limit": only((_, mock) => mock.left.set("acc-codex", { limits: [{ name: "5 hours", left: 9 }] } as never)),
-  "nobody knows what is left of its limits": only((_, mock) => mock.left.delete("acc-codex")),
   "what the owner allowed is used up": only((codex) => (codex.budget = "spent")),
   "the tool is signed out": only((codex) => Object.assign(codex, { available: false, why: "Signed out." })),
   "the tool is still asked": only((codex) => Object.assign(codex, { asking: true })),
@@ -168,6 +169,24 @@ for (const [what, path] of [["accounts", "accounts"], ["projects", "projects"], 
     await expect(question.getByRole("button")).toHaveCount(2);
   });
 }
+
+test("a tool that never says what is left gets its answer in the row too, once that is known", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.left.set("acc-codex", { limits: [], reading: true });
+  await orchard.open();
+  const question = row(page, REPLAY);
+  await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.endsWith("/accounts/acc-codex/left")))).toBe(true);
+  await expect(question.getByRole("button")).toHaveCount(0);
+  mock.left.delete("acc-codex");
+  // It says who is signed in, so the row does not leave that open.
+  const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  delete codex.runsAs;
+  codex.signedIn = mock.phase("t-replay-build")[0].run!.signedIn = "somebody-1";
+  mock.changed(["t-replay"], ["prj-orchard"]);
+  await expect(question.getByRole("button")).toHaveCount(2);
+  await expect(question).toContainText("Then Build goes on with Codex, on your ChatGPT plan.");
+  await expect(question).not.toContainText("does not know");
+});
 
 test("what changes about the start under the finger is read first, and an answer that starts nothing says nothing of a start", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -227,19 +246,39 @@ test("an answer that lets the worker go on says once that a newer design waits",
     await page.goto(`${orchard.url}#/home`);
     const question = row(page, REPLAY);
     await expect(question).toContainText(GOES_ON);
-    await expect(question.getByText(waits)).toHaveCount(times);
+    await expect(question.getByText("r4 of the design waits for you. This goes on with r3.")).toHaveCount(times);
     await expect(question.getByRole("button")).toHaveCount(2);
     await question.getByRole("link").click();
-    await expect(panel.getByText(GOES_ON.replace("Then ", ""))).toBeVisible();
+    await expect(panel.getByText(ON_PAGE)).toBeVisible();
     await expect(panel.getByText(waits)).toHaveCount(times);
     await page.goto(`${orchard.url}#/tasks/t-replay`);
     await expect(page.getByRole("article").getByRole("radio", { name: /No, five are enough/ })).toBeVisible();
-    await expect(page.getByText(GOES_ON.replace("Then ", ""))).toBeVisible();
+    await expect(page.getByText(ON_PAGE)).toBeVisible();
     await expect(page.getByText(waits)).toHaveCount(times);
   };
   await orchard.open();
   await places(1);
   delete mock.task("t-replay").design.edit;
+  mock.changed(["t-replay"]);
+  await places(0);
+});
+
+test("a phase that stopped says once beside Continue that a newer design waits", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const waits = "r4 of the design waits for you. The work goes on with r3 until then.";
+  const [request, task] = mock.request("req-point");
+  task.requests.splice(task.requests.indexOf(request), 1);
+  mock.phase("t-replay-build")[0].status = "stopped";
+  const places = async (times: number) => {
+    for (const [at, where] of [["home?panel=phase.t-replay.t-replay-build", phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" })], ["tasks/t-replay?phase=t-replay-build", page.locator("#main")]] as const) {
+      await page.goto(`${orchard.url}#/${at}`);
+      await expect(where.getByRole("button", { name: /^Continue with/ })).toBeVisible();
+      await expect(where.getByText(waits)).toHaveCount(times);
+    }
+  };
+  await orchard.open();
+  await places(1);
+  delete task.design.edit;
   mock.changed(["t-replay"]);
   await places(0);
 });
@@ -387,8 +426,7 @@ test("the field sends what should be done to the Lead of the chosen project and 
   await expect(send).toHaveAccessibleDescription("Write what you want first.");
   expect(orchard.sent()).toEqual([]);
   // On whose behalf the agent runs matters only once there is something to send.
-  // A row whose tap starts Codex at once says it too, after who goes on.
-  const whose = page.getByText(/^Orchard cannot tell who is signed in to Codex/).and(page.locator(":not(table *)"));
+  const whose = page.getByText(/^Orchard cannot tell who is signed in to Codex/);
   await expect(page.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
   await expect(whose).toHaveCount(0);
   await audit(page);
