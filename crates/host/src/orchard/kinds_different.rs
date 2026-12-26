@@ -408,7 +408,7 @@ impl Orchard {
         let (text, files) = (Some(&*new.text), &new.files);
         let set = (self.store).set_override(tap, kind, text, files, new.after, now());
         did(set.await?)?;
-        self.kind_is_different(kind);
+        self.kind_is_different(kind).await;
         self.show_kinds().await
     }
 
@@ -431,14 +431,14 @@ impl Orchard {
         let (files, after) = (&remove.files, remove.after);
         let set = (self.store).set_override(tap, kind, None, files, after, now());
         did(set.await?)?;
-        self.kind_is_different(kind);
+        self.kind_is_different(kind).await;
         self.show_kinds().await
     }
 
     /// Its program may need other settings now, and what may happen by itself can be there already.
-    fn kind_is_different(&self, kind: &str) {
+    async fn kind_is_different(&self, kind: &str) {
         self.changed();
-        self.look_for_rules(kind.into(), None);
+        self.look_for_rules(kind.into(), None).await;
     }
 
     pub(super) async fn is_there(
