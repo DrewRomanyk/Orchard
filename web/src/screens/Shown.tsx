@@ -1,75 +1,30 @@
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Check as Checked, Phase, Project, RunChecks, SeenCheck, StopCheck as Stop, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Check, Close } from "../components/icons.tsx";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/tabs.tsx";
+import { Check, Failed } from "../components/icons.tsx";
+import { Glyph } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { isRunning, short } from "../ui/words.ts";
-import { DesignView, type Reading } from "./DesignView.tsx";
+import { checkWord, isRunning, short } from "../ui/words.ts";
 import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
 import { Log } from "./Log.tsx";
-import { CheckLine, checksFor, WaitsFor } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 
-export type Show = "design" | "changes" | "checks" | "log";
-
-export const SHOWS: Record<Show, string> = { design: "Design", changes: "Changes", checks: "Checks", log: "Log" };
-
-/**
- * One of the four things to look at, in the page or beside it. Its heading gets the focus when a link opened
- * it. All but the design belong to one phase and start anew with another: how far a log was unfolded says
- * nothing about the log of another phase.
- */
-export function Shown({ id, view, phase, show, revision, of, reading }: {
-  id: "shown" | "beside"; reading: RefObject<Reading | undefined>; view: TaskView; phase: Phase | undefined; show: Show; revision: number | undefined; of: string | undefined;
-}) {
-  const dropped = view.task.stage === "dropped";
-  return (
-    <div className="shown">
-      <h2 id={id} tabIndex={-1} className="unseen scroll-mt-16"><Inert text={show === "design" ? "Design" : `${phase?.name ?? "Phase"}: ${SHOWS[show].toLowerCase()}`} /></h2>
-      {show === "checks" && !dropped && <div className="mb-4 font-sans text-base empty:hidden"><OlderChecks task={view.task} project={view.project} focus={id} /></div>}
-      {show === "design" ? <DesignView task={view.task} project={view.project} projectUnread={view.projectUnread} accounts={view.accounts} revision={revision} show={view.show} open={view.open} heading={id} kept={reading} />
-        : !phase?.run ? <p>No worker has started {phase ? <Inert text={phase.name} /> : "this phase"} yet, so there is nothing here.</p>
-        : show === "changes" ? <Changes key={phase.id} phase={phase} of={of} show={view.show} reviewed={view.task.review !== undefined} />
-        : show === "checks" ? <Checks key={phase.id} phase={phase} project={view.project} dropped={dropped} />
-        : <PhaseLog key={phase.id} phase={phase} />}
-    </div>
-  );
-}
-
-/** What stands beside the task on a wide screen, so that the owner can decide with it in sight. It never repeats the tab in the page. */
-export function Beside({ show, about, without, choose, close, children }: { show: Show; about: string | undefined; without: Show | undefined; choose: (show: Show) => void; close: () => void; children: ReactNode }) {
-  const top = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    top.current?.scrollTo(0, 0);
-  }, [show, about]);
-  return (
-    <aside aria-labelledby="beside" className="font-sans sticky top-(--over,0px) flex h-[calc(100dvh-var(--over,0px))] min-w-0 flex-col border-l border-border bg-popover">
-      <Tabs value={show} onValueChange={(next: Show) => choose(next)} className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-end gap-2 border-b border-border pt-2 pr-3 pl-5 font-sans">
-          <TabsList aria-label="Beside the task" className="flex-1 border-0">
-            {(Object.keys(SHOWS) as Show[]).filter((key) => key !== without).map((key) => <TabsTrigger key={key} value={key}>{SHOWS[key]}</TabsTrigger>)}
-          </TabsList>
-          <Button variant="ghost" size="icon" aria-label="Close what is beside the task" className="mb-1" onClick={close}><Close /></Button>
-        </div>
-        <TabsContent key={show} value={show} ref={top} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-14 focus-visible:-outline-offset-3">{children}</TabsContent>
-      </Tabs>
-    </aside>
-  );
-}
+// What a phase made, each on a page of its own: its changes, its checks and its log.
 
 const Which = ({ on, choose, children }: { on: boolean; choose: () => void; children: ReactNode }) => (
   <Button variant="outline" aria-pressed={on} className="aria-pressed:bg-accent" onClick={choose}>{on && <Check />}{children}</Button>
 );
 
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
-function Changes({ phase, of, show, reviewed }: { phase: Phase; of: string | undefined; show: TaskView["show"]; reviewed: boolean }) {
-  const runs = [phase.run!, ...phase.history].filter((run) => run.setAside);
+export function ChangesPage({ phase, of, view: { task, show } }: { phase: Phase; of: string | undefined; view: TaskView }) {
+  const reviewed = task.review !== undefined;
+  const runs = [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [run] : []));
   const aside = runs.find((run) => run.setAside!.ref === of);
   const newest = phase.save;
   const wanted = of ?? newest?.commit;
@@ -106,46 +61,82 @@ function Changes({ phase, of, show, reviewed }: { phase: Phase; of: string | und
   );
 }
 
-const PART = "grid grid-cols-[minmax(0,1fr)] gap-2.5 font-sans text-base";
+/** How a check ended. One that ran more than once on this commit says so. */
+export const ended = ({ state, attempt }: Pick<Checked, "state" | "attempt">) => checkWord[state] + (attempt > 1 ? `, run ${attempt}` : "");
 
-function Checks({ phase, project, dropped }: { phase: Phase; project: Project | undefined; dropped: boolean }) {
+/**
+ * Every check that counts for this task, on one exact commit. One without a result there counts as not run.
+ * The project can have other ones by now, so its own list says nothing about a task.
+ */
+export const checksFor = (commit: string, phase: Phase): Checked[] =>
+  phase.checks.map((c) => (c.commit === commit ? c : { name: c.name, state: "waiting", commit, attempt: 0 }));
+
+const SIGNS: Record<Checked["state"], ReactNode> = {
+  pass: <Glyph state="done" />, running: <Glyph state="working" />, fail: <Failed className="size-4 shrink-0 text-destructive" />,
+  waiting: <Glyph state="waiting" />, cancelled: <Glyph state="dropped" />, skipped: <Glyph state="dropped" />, unknown: <Glyph state="waiting" />,
+};
+export const CheckSign = ({ state }: { state: Checked["state"] }) => SIGNS[state];
+
+/** What the waiting checks of a phase wait for, if that runs elsewhere. The task of a check that runs here says so itself. */
+export function WaitsForCheck({ phase, commit, project }: { phase: Phase; commit: string; project: Project | undefined }) {
+  const now = project?.runningCheck;
+  const wait = phase.checks.some((c) => c.state === "waiting" && c.commit === commit);
+  if (!now || !wait || phase.checks.some((c) => c.startedAt)) return null;
+  return (
+    <p>
+      A project runs one check at a time. These wait for “<Inert text={now.name} />”, which started at <When at={now.startedAt} /> for{" "}
+      {now.taskId === phase.taskId ? "another phase of this task" : <a className="text-primary" href={href(["tasks", now.taskId], { show: "checks" })}><Inert text={now.title} /></a>}.
+    </p>
+  );
+}
+
+const PART = "grid grid-cols-[minmax(0,1fr)] gap-2.5";
+
+/** What Orchard ran itself, and what the worker only says. */
+export function ChecksPage({ phase, view: { task, project } }: { phase: Phase; view: TaskView }) {
+  const dropped = task.stage === "dropped";
   const commit = phase.save?.commit;
   const checks = commit ? checksFor(commit, phase) : [];
   const busy = checks.some((c) => c.state === "running");
   return (
     <>
+      {!dropped && <OlderChecks task={task} project={project} focus="checks" />}
       <section className={PART}>
-        <h3 id="checks" tabIndex={-1} className="text-lg font-semibold">Checks {commit && <span className="text-base font-normal text-muted-foreground">on <code>{short(commit)}</code></span>}</h3>
-        <p className="text-muted-foreground">Orchard ran these itself, on a clean copy of the last save.</p>
+        <div className="flex min-h-8.5 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <h2 id="checks" tabIndex={-1} className="text-title font-semibold">Must pass</h2>
+          {commit && checks.length > 0 && !dropped && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
+        </div>
         {checks.length === 0 && <p>{commit ? "This task has no checks." : "Nothing is saved yet, so there is nothing to check."}</p>}
         {checks.some((c) => ["running", "waiting"].includes(c.state)) && <Running phase={phase} checks={checks} />}
-        {commit && !dropped && <WaitsFor phase={phase} commit={commit} project={project} />}
+        {commit && !dropped && <WaitsForCheck phase={phase} commit={commit} project={project} />}
         {checks.length > 0 && (
           <ul className="list-none divide-y divide-border border-y border-border">
             {checks.map((c) => (
-              <li key={c.name} className="py-1.75">
-                <CheckLine check={c} />
-                {c.output && <Output text={c.output} state={c.state} />}
+              <li key={c.name} className="px-1.5 py-2">
+                <p className="grid min-h-6 grid-cols-[auto_minmax(0,1fr)_minmax(0,11rem)] items-center gap-2.5"><CheckSign state={c.state} /><b className="font-semibold"><Inert text={c.name} /></b><span className={c.state === "fail" ? "text-destructive" : "text-muted-foreground"}>{ended(c)}</span></p>
+                {c.output && <div className="pl-5"><Output text={c.output} state={c.state} /></div>}
               </li>
             ))}
           </ul>
         )}
-        {commit && checks.length > 0 && !dropped && <RunAgain phase={phase} commit={commit} checks={checks.map(({ name, state, attempt }) => ({ name, state, attempt }))} busy={busy} />}
+        {commit && checks.length > 0 && <p className="text-sm text-muted-foreground">Orchard ran these itself, on a clean copy of <code>{short(commit)}</code>.</p>}
       </section>
-      <section className={`${PART} mt-2 border-t border-border pt-4`}>
-        <h3 className="text-lg font-semibold">What the worker says it showed</h3>
-        <p className="text-muted-foreground">These are the worker’s own claims. Orchard did not check them.</p>
-        {phase.evidence.length === 0 ? <p>{isRunning(phase) ? "No claims yet." : "The worker left no evidence."}</p> : (
-          <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
-            {phase.evidence.map((e, i) => (
-              <li key={i} className={`grid grid-cols-[minmax(0,1fr)] gap-1 border-l-3 pl-3.5 ${e.current ? "border-input" : "border-dashed border-input"}`}>
-                <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground"><b className="font-semibold">{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <code>{short(e.commit)}</code></span></p>
-                <p><Inert text={e.claim} /></p>
-                <p className="text-muted-foreground"><b className="font-semibold">How:</b> <Inert text={e.method} /></p>
-                <p className="text-muted-foreground"><b className="font-semibold">Seen:</b> <Inert text={e.observed} /></p>
-              </li>
-            ))}
-          </ul>
+      <section className={`${PART} mt-3`}>
+        <h2 className="text-title font-semibold">What the worker says it showed</h2>
+        {phase.evidence.length === 0 ? <p className="text-muted-foreground">{isRunning(phase) ? "No claims yet." : "The worker left no evidence."}</p> : (
+          <>
+            <p className="text-sm text-muted-foreground">These are the worker’s own claims. Orchard did not check them.</p>
+            <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
+              {phase.evidence.map((e, i) => (
+                <li key={i} className={`grid grid-cols-[minmax(0,1fr)] gap-1 border-l-3 border-input pl-3.5 ${e.current ? "" : "border-dashed"}`}>
+                  <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground"><b className="font-semibold">{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <code>{short(e.commit)}</code></span></p>
+                  <p><Inert text={e.claim} /></p>
+                  <p className="text-muted-foreground"><b className="font-semibold">How:</b> <Inert text={e.method} /></p>
+                  <p className="text-muted-foreground"><b className="font-semibold">Seen:</b> <Inert text={e.observed} /></p>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </section>
     </>
@@ -195,7 +186,7 @@ function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: strin
   );
 }
 
-function PhaseLog({ phase }: { phase: Phase }): ReactNode {
+export function PhaseLog({ phase }: { phase: Phase }): ReactNode {
   const run = phase.run!;
   return (
     <>

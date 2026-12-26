@@ -1,6 +1,6 @@
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Point, Task, Wait } from "../api/types.ts";
+import type { Phase, Point, Task, Wait } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { More, Quote } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -44,7 +44,7 @@ export function WaitList({ task }: { task: Task }) {
       {wait.byOwner && <span className="text-muted-foreground"> This counts as yours, so the Lead cannot loosen it.</span>}
     </li>
   );
-  const rows = "grid list-none grid-cols-[minmax(0,1fr)] gap-1.5";
+  const rows = "grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border border-y border-border *:px-1.5 *:py-2.5";
   return (
     <>
       {holds.length > 0 && <ul className={rows}>{holds.map((wait, i) => row(wait, i, <Sentence says={wait.says!} on={wait.on} title={title(wait)} />))}</ul>}
@@ -68,15 +68,30 @@ export function WaitList({ task }: { task: Task }) {
   );
 }
 
-/** What a task waits for, where nothing on the page lists it already. `first` if nothing of the overview is above it. */
-export function WaitsFor({ task, first = false }: { task: Task; first?: boolean }) {
-  const id = useId();
-  if (!task.plan.waits.length || !["open", "on_its_way"].includes(task.stage)) return null;
+/** How many tasks wait for this one now. */
+export function useHeldBy(task: Task): number {
+  const all = useOthers(task.waitedForBy.length > 0);
+  return all?.filter(({ id, waits }) => task.waitedForBy.includes(id) && waits.some(({ on, says }) => on === task.id && says !== undefined)).length ?? 0;
+}
+
+/** A phase that cannot start yet: what it waits for, and what waits for this task in turn. */
+export function TaskWaits({ task, phase }: { task: Task; phase: Phase }) {
+  const { waits, says } = task.plan;
+  const others = waits.length > 0 && phase.blockedBy === says;
+  const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id);
   return (
-    <section className={`grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base ${first ? "" : "border-t border-border pt-4"}`} aria-labelledby={id}>
-      <h3 id={id} className="font-semibold">What it waits for</h3>
-      <WaitList task={task} />
-    </section>
+    <>
+      <section aria-labelledby="waits" className="grid grid-cols-[minmax(0,1fr)] gap-2">
+        <h2 id="waits" tabIndex={-1} className="text-title font-semibold">{others ? itself ? "Starts by itself after this" : "Waits for this" : "Waits"}</h2>
+        {others ? <WaitList task={task} /> : <p>{phase.blockedBy ? <Inert text={phase.blockedBy} /> : task.design.publication ? "Something before it is not finished." : "It starts once you approved the design."}</p>}
+      </section>
+      {task.waitedForBy.length > 0 && (
+        <section aria-labelledby="waited-for" className="grid grid-cols-[minmax(0,1fr)] gap-2">
+          <h2 id="waited-for" className="text-title font-semibold">Waiting for this one</h2>
+          <OthersWait task={task} />
+        </section>
+      )}
+    </>
   );
 }
 
@@ -86,7 +101,7 @@ export function OthersWait({ task }: { task: Task }) {
   if (!all) return <p className="text-muted-foreground">These tasks have not loaded.</p>;
   const others = task.waitedForBy.flatMap((id) => all.find((one) => one.id === id) ?? []);
   return (
-    <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
+    <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border border-y border-border *:px-1.5 *:py-2.5">
       {others.map(({ id, title, waits }) => {
         const holds = waits.filter(({ on }) => on === task.id);
         return (

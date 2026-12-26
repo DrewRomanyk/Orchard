@@ -14,11 +14,18 @@ const BECOMES: Record<FileKind, string> = {
 /** Git counts no lines of what it takes for binary, which an author can bring about with one byte. One that is too long has its number. */
 const isBinary = ({ patch, added, removed }: FileChange) => patch === undefined && added === 0 && removed === 0;
 
+/** How much changed, in one line. */
+export function Size({ of: { files, more } }: { of: Pick<Changes, "files" | "more"> }) {
+  const all = [...files, ...more];
+  const sum = (of: "added" | "removed") => all.reduce((n, file) => n + file[of], 0);
+  return <>{count(all.length, "file")} <span className="text-done"><span aria-hidden="true">+{sum("added")}</span><span className="sr-only">, {sum("added")} added</span></span> <span className="text-destructive"><span aria-hidden="true">−{sum("removed")}</span><span className="sr-only">, {sum("removed")} removed</span></span></>;
+}
+
 /** `closed` shows the names only, until one opens a file. `reviewed` says that somebody else wrote it, and an agent reads it for the owner. */
 export function Files({ changes: { files, more }, closed = false, reviewed = false }: { changes: Changes; closed?: boolean; reviewed?: boolean }) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base">
-      <p className="text-muted-foreground">{count(files.length + more.length, "file")} changed</p>
+      <p className="text-sm text-muted-foreground"><Size of={{ files, more }} /></p>
       {files.map((file) => (
         <details key={file.path} open={!closed && files.length <= 4} className="overflow-clip rounded-md border border-border">
           <Summary className="rounded-none px-3 py-1.5 hover:bg-hover hover:no-underline focus-visible:-outline-offset-2">

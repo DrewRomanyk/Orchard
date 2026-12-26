@@ -1,72 +1,85 @@
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Run, Task } from "../api/types.ts";
-import { Sign } from "../frame/Glyph.tsx";
-import { needing, phaseColor, phaseWordColor, statesOf } from "../frame/state.ts";
+import { cn } from "cn";
+import { Glyph, Sign } from "../frame/Glyph.tsx";
+import { inWords, isQuiet, statesOf, unseenIn, type State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { useRead } from "../ui/use.ts";
-import { accountName, isStopping, phaseWord } from "../ui/words.ts";
-import { FromThread } from "./HandOver.tsx";
+import { accountName, count, stateWord } from "../ui/words.ts";
+import { nextIn, wayOf, type WayStep } from "../ui/way.ts";
 import { nextOf } from "./Next.tsx";
-import { AtNow } from "./OutOfSight.tsx";
+import { CannotSee } from "./OutOfSight.tsx";
+import type { TaskView } from "./Task.tsx";
+import { useHeldBy } from "./Waits.tsx";
 
 /** What the inbox says about this task. Nothing until it is here, because only it knows whether something needs the owner. */
-function useAbout(task: Task) {
-  return useRead(paths.read.inbox).value?.items.filter((item) => item.taskId === task.id);
+export function useStanding(task: Task): { about: NonNullable<ReturnType<typeof aboutOf>>; state: State } | undefined {
+  const about = aboutOf(task, useRead(paths.read.inbox).value?.items);
+  return about && { about, state: statesOf([task], about).get(task.id)! };
 }
+const aboutOf = <T extends { taskId: string }>(task: Task, items: T[] | undefined) => items?.filter((item) => item.taskId === task.id);
 
-/** What a task is at, who worked on it last, and what it is about. */
-export function Head({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
-  const about = useAbout(task);
-  const state = about && statesOf([task], about).get(task.id);
+/** The step below says which phase that is about, unless there is more than one. */
+const wordOf = (task: Task, state: State, about: Parameters<typeof inWords>[2]) =>
+  (state === "working" || !isQuiet(state) && task.phaseDetails.length > 0 ? stateWord[state] : inWords(task, state, about));
+
+type Linked = WayStep & { to: string | undefined; here: boolean };
+
+/** What a task is at, who works on it, what it is about, and its way. */
+export function Head({ task, accounts, steps }: { task: Task; accounts: Account[] | undefined; steps: Linked[] }) {
+  const now = useStanding(task);
+  const held = useHeldBy(task);
   // Nobody works on a phase before its first worker starts, also if it waits or starts by itself.
   const next = nextOf(task);
   const by = next && !next.run ? undefined : task.phaseDetails.flatMap(({ run }) => run ?? []).reduce<Run | undefined>((last, run) => (last && last.startedAt > run.startedAt ? last : run), undefined);
+  const unseen = now ? unseenIn(task, now.state, now.about).unseen.map((phase) => phase.unseen!.since).sort()[0] : undefined;
   return (
-    <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5 font-sans text-base">
+    <header className="grid grid-cols-[minmax(0,1fr)] justify-items-start text-base">
       {/* The line keeps its place while the inbox loads, so that nothing jumps. */}
-      <p className="flex min-h-5 flex-wrap items-start gap-x-2 leading-5">
-        {state && (
-          <Sign state={state}><AtNow task={task} state={state} about={about} /></Sign>
-        )}
-        {state && by && <span className="text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}
+      <p className="mb-1.5 flex min-h-5 w-full flex-wrap items-start gap-x-2 text-sm leading-5">
+        {now && <Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign>}
+        {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
+        {by && <span className="ml-auto text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}
       </p>
-      <Title name={task.title} className="font-sans text-xl font-bold tracking-normal"><Inert text={task.title} /></Title>
-      <p className="max-w-[66ch] text-muted-foreground"><Inert text={task.outcome} /></p>
-      {task.draftedBy !== undefined && <p className="max-w-[66ch] text-muted-foreground">First written by <Inert text={task.draftedBy} />, a connected tool. The brief of each worker says so too.</p>}
-      {task.cameFrom && <p className="max-w-[66ch] text-muted-foreground">From the thread <FromThread from={task.cameFrom} /></p>}
+      <Title name={task.title} className="font-sans text-2xl font-bold tracking-normal text-balance"><Inert text={task.title} /></Title>
+      <Way steps={steps} state={now?.state} />
     </header>
   );
 }
 
-function wordOf(phase: Phase, task: Task): string {
-  if (phase.status === "stopped" && phase.run && isStopping(phase.run)) return "Told to stop";
-  if (phase.status === "result" && phase.result?.offer?.with === "lead") return "With the Lead";
-  if (phase.status !== "asks") return phaseWord[phase.status];
-  const open = task.requests.filter((r) => r.phaseId === phase.id && r.state === "open");
-  return open.length && open.every((r) => r.with === "lead") ? "Asking the Lead" : "Asks you";
+const PILL = "gap-1.5 rounded-full py-0 pr-2.5 pl-1.75 font-semibold";
+
+/** The steps of the task's own workflow and what follows it. What is done leads to what it made. */
+function Way({ steps, state }: { steps: Linked[]; state: State | undefined }) {
+  const color = !state || state === "waiting" || state === "dropped" ? "bg-muted text-foreground"
+    : state === "working" ? "bg-working-soft text-working" : isQuiet(state) ? "bg-done-soft text-done" : "bg-needs-soft text-needs";
+  return (
+    <ol aria-label="The way of this task" className="mt-5 mb-6.5 flex w-full list-none items-center text-sm font-medium text-muted-foreground">
+      {steps.map(({ key, word, is, to, here }, i) => {
+        const now = is === "now";
+        const inside = (
+          <>
+            {is === "later" ? <span aria-hidden="true" className="m-0.25 size-3.5 rounded-full border-[1.5px] border-border" /> : <Glyph state={now ? state ?? "waiting" : is === "left" ? "dropped" : "done"} />}
+            <span className={cn("whitespace-nowrap", !now && !here && "@max-[43rem]:sr-only")}><Inert text={word} /></span>
+            <span className="sr-only">{is === "past" ? ", done" : now ? ", now" : is === "left" ? ", left out" : ", later"}</span>
+          </>
+        );
+        const looks = cn("flex min-h-7 min-w-0 items-center gap-1.5 text-inherit no-underline touch:min-h-touch", now ? `${PILL} touch:min-h-8 ${color}` : here ? `${PILL} touch:min-h-8 inset-ring inset-ring-input` : "");
+        return (
+          <li key={key} className={cn("contents", is === "past" && "text-done")}>
+            {i > 0 && <span aria-hidden="true" className={cn("mx-2 h-px min-w-1.5 flex-1 @max-[43rem]:mx-1", ["past", "left"].includes(steps[i - 1]!.is) ? "bg-done/45" : "bg-border")} />}
+            {to === undefined ? <span className={looks}>{inside}</span>
+              : <a id={key} href={to} aria-current={here ? "page" : now ? "step" : undefined} className={cn(looks, "hover:underline", is === "past" && "text-done")}>{inside}</a>}
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
-/** The phases of the task's own workflow, as many as it has. What the chosen one is about stands below them. */
-export function Phases({ task, chosen, choose }: { task: Task; chosen: string | undefined; choose: (id: string) => void }) {
-  const needs = needing(useAbout(task) ?? []);
-  return (
-    <>
-      <h2 className="sr-only">Phases</h2>
-      <ol className="grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,4.75rem),1fr))] gap-1 font-sans">
-        {task.phaseDetails.map((phase) => (
-          <li key={phase.id} className="grid">
-            <button type="button" id={`phase-${phase.id}`} aria-expanded={phase.id === chosen} aria-controls={phase.id === chosen ? "phase" : undefined} onClick={() => choose(phase.id)}
-              className="group flex min-w-0 cursor-pointer flex-col items-stretch rounded-b-md text-left hover:bg-hover focus-visible:outline-offset-1 aria-expanded:bg-muted touch:min-h-touch">
-              <span className={`h-1 forced-color-adjust-none ${phaseColor(phase, needs)}`} />
-              <span className="px-1.5 pt-1 pb-1.5">
-                <span className="block text-base text-muted-foreground group-aria-expanded:font-semibold group-aria-expanded:text-foreground"><Inert text={phase.name} /></span>
-                <span className={`block text-xs ${phaseWordColor(phase, needs)}`}>{wordOf(phase, task)}</span>
-              </span>
-            </button>
-          </li>
-        ))}
-      </ol>
-    </>
-  );
+/** What comes after what the owner decides now. With `from`, that phase goes on first. */
+export function Follows({ view: { task, project }, from }: { view: Pick<TaskView, "task" | "project">; from?: Phase }) {
+  const words = [...(from ? [{ key: "own", word: from.name }] : []), ...nextIn(wayOf(task, project))];
+  return words.length > 0 && <>Next: {words.map(({ key, word }, i) => <span key={key}>{i > 0 && " → "}{i === 0 ? <b className="text-foreground"><Inert text={word} /></b> : <Inert text={word} />}</span>)}</>;
 }

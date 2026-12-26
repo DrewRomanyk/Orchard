@@ -261,10 +261,10 @@ export function Summary({ className, children }: { className?: string; children:
 }
 
 /** What is inside only exists while it is open, so it always starts from the newest state. */
-export function More({ title, children }: { title: ReactNode; children: () => ReactNode }) {
-  const [open, setOpen] = useState(false);
+export function More({ title, open: begins = false, children }: { title: ReactNode; open?: boolean; children: () => ReactNode }) {
+  const [open, setOpen] = useState(begins);
   return (
-    <details onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
+    <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
       <Summary>{title}</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 pt-1 pb-3 pl-5.5 *:max-w-full">{open && children()}</div>
     </details>

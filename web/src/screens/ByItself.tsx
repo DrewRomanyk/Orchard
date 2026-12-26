@@ -172,7 +172,7 @@ export function AskMeFirst({ task, number, focus }: { task: Task; number: number
   );
 }
 
-function Arrange({ task, project, accounts }: { task: Task; project: Project | undefined; accounts: Account[] | undefined }) {
+export function Arrange({ task, project, accounts }: { task: Task; project: Project | undefined; accounts: Account[] | undefined }) {
   const change = useChange();
   const phases = unstarted(task);
   const itself = useStarting(task, project, phases);

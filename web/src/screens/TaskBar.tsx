@@ -1,0 +1,128 @@
+import { useEffect, useState, type ReactNode } from "react";
+import * as paths from "../api/paths.ts";
+import type { Phase, Task } from "../api/types.ts";
+import { Button, buttonVariants } from "../components/button.tsx";
+import { Dialog, DialogContent, DialogTitle } from "../components/dialog.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { ChevronRight, Dots, SidePanel } from "../components/icons.tsx";
+import { BarEnd } from "../frame/Bar.tsx";
+import { PanelLink } from "../frame/SidePanel.tsx";
+import { Inert } from "../text/Text.tsx";
+import { isField, onTop } from "../ui/focus.ts";
+import { go, href } from "../ui/route.ts";
+import { DoneContext, useRead } from "../ui/use.ts";
+import { isSent } from "../ui/way.ts";
+import { isRunning } from "../ui/words.ts";
+import { Add } from "./Artifacts.tsx";
+import { Move, useBelongs } from "./Belongs.tsx";
+import { StopNow } from "./Begin.tsx";
+import { canStart, Arrange } from "./ByItself.tsx";
+import { ChangeWaits } from "./ChangeWaits.tsx";
+import { Drop } from "./Drop.tsx";
+import { GoOn, restOf } from "./LeftOut.tsx";
+import { Note, takesNotes } from "./Note.tsx";
+import { Reopen } from "./Reopen.tsx";
+import { Tested } from "./Result.tsx";
+import type { TaskView } from "./Task.tsx";
+
+/** What stands for the task in the bar on top: the way to the next decision, what one looks up, and what one does seldom. */
+export function TaskBar({ task, view, phase }: { task: Task; view: TaskView; phase: Phase | undefined }) {
+  return (
+    <BarEnd>
+      <NextDecision id={task.id} />
+      <PanelLink panel={`task.${task.id}`} aria-label="About this task" title="About this task" className={buttonVariants({ variant: "ghost", size: "icon" })}><SidePanel /></PanelLink>
+      <Menu task={task} view={view} phase={phase} />
+    </BarEnd>
+  );
+}
+
+/** Which of the tasks that need the owner this one is, as Home lists them, and the way to the next. */
+function NextDecision({ id }: { id: string }) {
+  const items = useRead(paths.read.inbox).value?.items.filter(({ section }) => section === "needs_you") ?? [];
+  const all = [...new Set(items.map(({ taskId }) => taskId))];
+  const at = all.indexOf(id);
+  const next = all[(at + 1) % all.length];
+  const to = next === undefined || next === id ? undefined : href(["tasks", next]);
+  useEffect(() => {
+    if (to === undefined) return undefined;
+    const press = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "j" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.repeat || event.isComposing || onTop() || isField(document.activeElement)) return;
+      event.preventDefault();
+      go(to);
+    };
+    addEventListener("keydown", press);
+    return () => removeEventListener("keydown", press);
+  }, [to]);
+  // From a task that needs nothing it leads to the first that does.
+  if (to === undefined) return null;
+  return (
+    <a href={to} aria-keyshortcuts="J" title="On to the next decision (J)" aria-label={at < 0 ? `On to what needs you, ${all.length}` : `${at + 1} of ${all.length}, on to the next decision`}
+      className={`${buttonVariants({ variant: "outline" })} min-h-7.5 gap-1 border-border pr-1.5 pl-2.25 text-needs no-underline`}>
+      {at < 0 ? all.length : `${at + 1} of ${all.length}`}<ChevronRight />
+    </a>
+  );
+}
+
+interface Item { name: string; title: string; wide?: true; bad?: true; draw: (close: () => void) => ReactNode }
+
+/** Whatever one does to a task now and then. Each opens in a window of its own above the page. */
+function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase | undefined }) {
+  const initiatives = useBelongs(task);
+  const [open, setOpen] = useState<Item>();
+  const close = () => setOpen(undefined);
+  const goes = task.stage === "open" || task.stage === "on_its_way";
+  const running = goes ? task.phaseDetails.filter(isRunning) : [];
+  const noted = task.phaseDetails.find((one) => takesNotes(one, task) && !["done", "left_out"].includes(one.status));
+  const again = phase?.status === "done" && phase.result && task.stage !== "dropped" ? phase : task.phaseDetails.findLast((one) => one.status === "done" && one.result && task.stage !== "dropped");
+  const without = task.stage === "dropped" ? undefined : restOf(task);
+  const { publication, edit } = task.design;
+  const items: (Item | false | undefined)[][] = [
+    [
+      ...running.map((one): Item => ({ name: `Stop ${one.name}…`, title: `Stop ${one.name}?`, draw: (close) => <StopNow phase={one} task={task} cancel={close} /> })),
+      noted && { name: "Leave a note for the worker…", title: `A note for ${noted.name}`, draw: () => <Note phase={noted} task={task} /> },
+      phase?.status === "result" && phase.result && !phase.result.decision && { name: "Say what you tested yourself…", title: "What you tested yourself", draw: (close) => <Tested phase={phase} result={phase.result!} reads={!isSent(task)} close={close} /> },
+      publication && !edit && canStart(task) && !task.startsItself?.holds && { name: "Let phases start by themselves…", title: "Let phases start by themselves", draw: () => <Arrange task={task} project={view.project} accounts={view.accounts} /> },
+    ],
+    [
+      goes && { name: task.plan.waits.length ? "Change what it waits for…" : "Let it wait for another task…", title: "What it waits for", wide: true, draw: () => <ChangeWaits task={task} /> },
+      task.stage !== "dropped" && initiatives && { name: task.initiativeId === undefined ? "Put it into an initiative…" : "Move it to another initiative…", title: "Where does this task belong?", draw: () => <Move task={task} all={initiatives} /> },
+      task.stage !== "dropped" && { name: "Add an artifact…", title: "Add an artifact", draw: (close) => <Add task={task} open={(id) => { close(); go(href(["tasks", task.id], { artifact: id })); }} /> },
+    ],
+    [
+      without !== undefined && { name: `Go on without ${without}…`, title: `Go on without ${without}?`, draw: () => <GoOn task={task} rest={task.rest!} /> },
+      again && { name: `Reopen ${again.name}…`, title: `Reopen ${again.name}?`, draw: () => <Reopen phase={again} task={task} resultId={again.result!.id} /> },
+      goes && { name: "Drop this task…", title: "Drop this task?", bad: true, draw: () => <Drop task={task} /> },
+    ],
+  ];
+  const groups = items.map((group) => group.filter((one): one is Item => Boolean(one))).filter((group) => group.length);
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More about this task" />}><Dots /></DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {groups.map((group, i) => (
+            <div key={i} role="none">
+              {i > 0 && <DropdownMenuSeparator />}
+              {group.map((one) => <DropdownMenuItem key={one.name} variant={one.bad ? "destructive" : "default"} onClick={() => setOpen(one)}><Inert text={one.name} /></DropdownMenuItem>)}
+            </div>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuLink href={href(["projects", task.projectId])}>{view.project?.paused ? "The project is paused" : "Pause its project"}</DropdownMenuLink>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Window title={open?.title ?? ""} open={open !== undefined} close={close} wide={open?.wide === true}>{() => open?.draw(close)}</Window>
+    </>
+  );
+}
+
+/** Something one does to a task, above its page. It closes once that is done. */
+export function Window({ title, open, close, wide = false, children }: { title: string; open: boolean; close: () => void; wide?: boolean; children: () => ReactNode }) {
+  return (
+    <Dialog open={open} onOpenChange={(is) => { if (!is) close(); }}>
+      <DialogContent className={wide ? "max-w-xl" : "max-w-lg"}>
+        <DialogTitle className="pr-9"><Inert text={title} /></DialogTitle>
+        <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3"><DoneContext value={close}>{open && children()}</DoneContext></div>
+      </DialogContent>
+    </Dialog>
+  );
+}

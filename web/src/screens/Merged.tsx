@@ -65,13 +65,13 @@ function Accepted({ task, resultId }: { task: Task; resultId: string }) {
   const id = useId();
   // It goes if the result is taken back, also in another window.
   const box = useRef<HTMLElement>(null);
-  useHandsOver(box, "overview");
+  useHandsOver(box, "title");
   // What the owner just said is no news to them, so the form begins again after it.
   const [taps, setTaps] = useState(0);
   const { words, flag } = task.plan;
   return (
-    <section ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby={id}>
-      <h3 id={id} tabIndex={-1} className="font-semibold">{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h3>
+    <section ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby={id}>
+      <h2 id={id} tabIndex={-1} className="text-title font-semibold">{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h2>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <dl className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {outside(flag).map((point) => (

@@ -1,0 +1,112 @@
+import type { ReactNode } from "react";
+import * as paths from "../api/paths.ts";
+import type { Account, Phase, Project, Run, Task } from "../api/types.ts";
+import { PanelTitle } from "../frame/SidePanel.tsx";
+import { Inert } from "../text/Text.tsx";
+import { Facts, More, Quote, WaitPage, When } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
+import { useRead } from "../ui/use.ts";
+import { placeIn } from "../ui/way.ts";
+import { accountName, count, list, modelWord, runWord, short, steeredSays } from "../ui/words.ts";
+import { InWords } from "./Asks.tsx";
+import { FromThread } from "./HandOver.tsx";
+import { useAccounts } from "./Limit.tsx";
+import { OWN_LOGINS } from "./Log.tsx";
+import type { TaskView } from "./Task.tsx";
+import { useOthers } from "./Waits.tsx";
+
+type Row = [string, ReactNode];
+const row = (there: unknown, name: string, value: () => ReactNode): Row[] => (there === undefined || there === false ? [] : [[name, value()]]);
+
+/** What one looks up now and then, at the right beside the task. */
+export function TaskPanel({ id }: { id: string }) {
+  const loaded = useRead(paths.read.task(id));
+  const projects = useRead(paths.read.projects).value;
+  const accounts = useAccounts().value;
+  return (
+    <>
+      <PanelTitle name="This task">This task</PanelTitle>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-5 pt-5 pb-10">
+        <WaitPage of={loaded} name="task">{(task) => <About task={task} project={projects?.find((one) => one.id === task.projectId)} accounts={accounts} />}</WaitPage>
+      </div>
+    </>
+  );
+}
+
+function About({ task, project, accounts }: { task: Task; project: Project | undefined; accounts: Account[] | undefined }) {
+  const initiative = useRead(task.initiativeId === undefined ? undefined : paths.read.initiative(task.initiativeId)).value;
+  const others = useOthers(task.plan.waits.length > 0);
+  const { phase } = placeIn(task, project, new URLSearchParams());
+  const run = phase?.run ?? task.phaseDetails.findLast((one) => one.run)?.run;
+  const holds = task.plan.waits.filter(({ says }) => says !== undefined);
+  return (
+    <>
+      <p><Inert text={task.outcome} /></p>
+      <Facts rows={[
+        ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
+        ...row(project, "Project", () => <a href={href(["projects", project!.id])}><Inert text={project!.name} /></a>),
+        ...row(initiative, "Initiative", () => <a href={href(["initiatives", initiative!.id])}><Inert text={initiative!.name} /></a>),
+        ["Waits for", holds.length === 0 ? "Nothing" : <ul className="list-none">{[...new Set(holds.map(({ on }) => on))].map((on) => <li key={on}><a href={href(["tasks", on])}><Inert text={others?.find((one) => one.id === on)?.title ?? "Another task"} /></a></li>)}</ul>],
+        ["Workflow", <Inert text={list(task.phaseDetails.map((one) => one.name))} />],
+        ...row(task.plan.flag, "Flag", () => <code><Inert text={task.plan.flag!} /></code>),
+        ...row(task.cameFrom, "Thread", () => <FromThread from={task.cameFrom!} />),
+        ...row(task.draftedBy, "First written by", () => <><Inert text={task.draftedBy!} />, a connected tool</>),
+      ]} />
+      {phase && <Details phase={phase} view={{ task, project, accounts }} open />}
+    </>
+  );
+}
+
+const Agent = ({ run, accounts }: { run: Run; accounts: Account[] | undefined }) => (
+  <><Inert text={accountName(accounts, run.accountId)} />{modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}</>
+);
+
+/** Everything behind the work of a phase that decides nothing by itself. It is closed, and says what is in it. */
+export function Details({ phase, view: { task, project, accounts }, open = false }: { phase: Phase; view: Pick<TaskView, "task" | "project" | "accounts">; open?: boolean }) {
+  const { run, result, save, baseCommit, branch } = phase;
+  const account = accounts?.find((one) => one.id === run?.accountId);
+  const { publication } = task.design;
+  const commit = result?.commit ?? save?.commit;
+  const body = () => (
+    <>
+      <Facts rows={[
+        ...row(commit, "Commit", () => <code>{short(commit!)}</code>),
+        ...row(branch, "Branch", () => <code><Inert text={branch!} /></code>),
+        ...row(baseCommit, "Started from", () => <><code>{short(baseCommit!)}</code>{phase.baseMoved ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</> : ", still the newest"}</>),
+        ...row(save, "Last save", () => <><Quote text={save!.note} />, <code>{short(save!.commit)}</code>, <When at={save!.at} /></>),
+        ...row(result, "Made", () => <When at={result!.at} />),
+        ["Design", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by <Inert text={publication.by} />, <When at={publication.at} /></> : "Nothing approved yet"],
+        ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
+        ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} account={accountName(accounts, run!.accountId)} />),
+        ...row(account, "Who pays", () => <Inert text={account!.pays} />),
+        ...row(account, "Can reach", () => <Inert text={account!.reach} />),
+        ...row(run, "Started", () => <When at={run!.startedAt} />),
+        ["Told to", <><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."}</>],
+        ["Done when", <Inert text={phase.proof} />],
+      ]} />
+      {result?.steered && result.steered.word !== "yes" && <p className="text-sm text-muted-foreground"><Inert text={steeredSays(result.steered)} /></p>}
+      <Runs phase={phase} accounts={accounts} />
+    </>
+  );
+  return <More title="Details" open={open}>{body}</More>;
+}
+
+function Runs({ phase, accounts }: { phase: Phase; accounts: Account[] | undefined }) {
+  const runs = phase.run ? [phase.run, ...phase.history] : phase.history;
+  if (runs.length === 0) return null;
+  return (
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+      <h3 className="font-semibold">{count(runs.length, "worker")} so far</h3>
+      <ol className="grid list-none gap-2">
+        {runs.map((run) => (
+          <li key={run.generation}>
+            <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
+            {modelWord(run) && <> <Inert text={modelWord(run)!} />.</>}
+            {run.detail && <> <Inert text={run.detail} /></>}
+            {run.ownLogins && ` ${OWN_LOGINS}`}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}

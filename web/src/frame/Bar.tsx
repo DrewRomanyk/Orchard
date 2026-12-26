@@ -1,0 +1,73 @@
+import { useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { buttonVariants } from "../components/button.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { ChevronDown } from "../components/icons.tsx";
+import { cn } from "cn";
+
+// Two places of the frame that a page fills: the end of the bar on top, and the bar at the bottom that holds what the owner decides.
+
+const END = "bar-end";
+const DOCK = "dock";
+
+/** Where the page puts what belongs to it into the bar on top. */
+export const BarEndPlace = () => <div id={END} className="ml-auto flex shrink-0 items-center gap-1 pl-2 empty:hidden" />;
+
+/** Stays at the bottom of the window while there is something to decide. It is the last thing of a page, also for a keyboard. */
+export const DockPlace = ({ className }: { className?: string }) => (
+  <div id={DOCK} className={cn("sticky bottom-0 z-5 mt-auto border-t border-border bg-background px-(--gutter) py-2.75 font-sans text-base empty:hidden", className)} />
+);
+
+const never = () => () => {};
+/** The place is there once the frame is drawn, which can be right after the page. */
+function usePlaceOf(id: string): Element | null {
+  const [now, watch] = [() => document.getElementById(id), (told: () => void) => {
+    if (document.getElementById(id)) return never();
+    const look = new MutationObserver(() => { if (document.getElementById(id)) { look.disconnect(); told(); } });
+    look.observe(document.body, { childList: true, subtree: true });
+    return () => look.disconnect();
+  }];
+  return useSyncExternalStore(watch, now, () => null);
+}
+
+function Into({ id, children }: { id: string; children: ReactNode }) {
+  const place = usePlaceOf(id);
+  return place && createPortal(children, place);
+}
+
+export const BarEnd = ({ children }: { children: ReactNode }) => <Into id={END}>{children}</Into>;
+
+/**
+ * What the owner decides here, with what comes next at its left. The filled button stands last, and on a phone on top.
+ * `above` has what belongs to the decision, such as a field.
+ */
+export function Decide({ next, above, children }: { next?: ReactNode; above?: ReactNode; children?: ReactNode }) {
+  return (
+    <Into id={DOCK}>
+      <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
+        {above}
+        <div className="flex items-end justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:*:[.act]:flex-auto">
+          {next && <p className="flex-1 self-center text-sm text-muted-foreground @max-3xl:hidden">{next}</p>}
+          {children}
+        </div>
+      </div>
+    </Into>
+  );
+}
+
+/** Other ways to do what the filled button does. They change what that button says, and only it does something. */
+export function Ways<T extends string>({ of, value, onValue, children }: { of: Record<T, string>; value: T; onValue: (value: T) => void; children: ReactNode }) {
+  return (
+    <div className="flex items-end gap-px @max-xl:w-full [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
+      {children}
+      <DropdownMenu>
+        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: "default", size: "icon" }), "rounded-l-none")}><ChevronDown /></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" side="top">
+          <DropdownMenuRadioGroup value={value} onValueChange={(next) => onValue(next as T)}>
+            {(Object.entries(of) as [T, string][]).map(([name, says]) => <DropdownMenuRadioItem key={name} value={name}>{says}</DropdownMenuRadioItem>)}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}

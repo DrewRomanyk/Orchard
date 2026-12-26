@@ -8,7 +8,7 @@ import { list } from "../ui/words.ts";
 
 // A plugin runs the worker and cannot say how it is. The Host says since when, and later that it needs the owner.
 
-const CannotSee = ({ what = "it", since }: { what?: string; since: string }) => <>, but Orchard cannot see <Inert text={what} /> since <When at={since} /></>;
+export const CannotSee = ({ what = "it", since }: { what?: string; since: string }) => <>, but Orchard cannot see <Inert text={what} /> since <When at={since} /></>;
 
 /** What a task is at, and since when nobody can tell. */
 export function AtNow({ task, state, about }: { task: TaskSummary; state: State; about: InboxItem[] }) {

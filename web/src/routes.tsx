@@ -19,6 +19,7 @@ import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
+import { TaskPanel } from "./screens/TaskFacts.tsx";
 import { NewThreadPage, ThreadPage, ThreadsPage } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
@@ -67,6 +68,7 @@ const ROUTES = [
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. */
 const PANELS: Record<string, { name: string; draw: (of: string) => ReactNode }> = {
   lead: { name: "The Lead", draw: (project) => <LeadPanel key={project} id={project} /> },
+  task: { name: "This task", draw: (task) => <TaskPanel key={task} id={task} /> },
 };
 
 function panelIn({ hash, query }: Place): Panel | undefined {

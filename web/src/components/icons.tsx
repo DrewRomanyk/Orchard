@@ -17,6 +17,9 @@ export const Check = (props: Props) => <Icon {...props}><path d="m3.5 8.5 3 3 6-
 export const ChevronDown = (props: Props) => <Icon {...props}><path d="m4 6 4 4 4-4" /></Icon>;
 export const ChevronRight = (props: Props) => <Icon {...props}><path d="m6 4 4 4-4 4" /></Icon>;
 export const Close = (props: Props) => <Icon {...props}><path d="m4 4 8 8M12 4l-8 8" /></Icon>;
+export const Changed = (props: Props) => <Icon {...props}><path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 8.5h4M6 11h4" /></Icon>;
+export const Failed = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="6" /><path d="m6 6 4 4M10 6l-4 4" /></Icon>;
+export const Dots = (props: Props) => <Icon {...props}><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth="2" /></Icon>;
 export const Menu = (props: Props) => <Icon {...props}><path d="M3 4.5h10M3 8h10M3 11.5h10" /></Icon>;
 export const Plus = (props: Props) => <Icon {...props}><path d="M8 3.5v9M3.5 8h9" /></Icon>;
 export const Search = (props: Props) => <Icon {...props}><circle cx="7" cy="7" r="4.2" /><path d="m10.2 10.2 3.3 3.3" /></Icon>;

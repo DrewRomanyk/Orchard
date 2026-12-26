@@ -24,15 +24,13 @@ export interface Opens {
 
 /** Stands on the task. */
 export function ArtifactsPart({ task, ...opens }: Opens & { task: Task }) {
-  const dropped = task.stage === "dropped";
-  // That one stands on its own card.
+  // That one stands with its step.
   const all = task.artifacts.filter(({ artifact }) => artifact.id !== task.pullRequest?.artifactId);
-  if (dropped && !all.length) return null;
+  if (!all.length) return null;
   return (
-    <section className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby="artifacts">
-      <h3 id="artifacts" tabIndex={-1} className="font-semibold">Artifacts</h3>
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby="artifacts">
+      <h2 id="artifacts" tabIndex={-1} className="text-title font-semibold">Beside this task</h2>
       <Rows of={all} {...opens} />
-      {!dropped && <More title="Add an artifact">{() => <Add task={task} open={opens.open} />}</More>}
     </section>
   );
 }
@@ -102,7 +100,7 @@ interface Pasted {
 
 const nameOf = ({ kindId, theirs }: FoundArtifact) => `${kindId} ${theirs}`;
 
-function Add({ task, open }: { task: Task; open: (id: string) => void }) {
+export function Add({ task, open }: { task: Task; open: (id: string) => void }) {
   const [kept, keep] = useDraft<Pasted>(`add-artifact ${task.id}`);
   const { text, asked } = kept ?? { text: "" };
   const kinds = useRead(paths.read.kinds).value;

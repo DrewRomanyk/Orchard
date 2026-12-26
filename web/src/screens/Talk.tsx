@@ -327,7 +327,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, off: not
           : lead ? text ? "Send and start the Lead" : "Start the Lead"
           : text || idle ? "Send and start" : "Start an agent"}
       </Act>
-      {calm && starts && account && <More title="Details">{() => <>{children}{!needsReview && lastRun}<Kept account={account} /></>}</More>}
+      {calm && starts && account && <More title="Details">{() => <>{children}{lastRun}<Kept account={account} /></>}</More>}
     </>
   );
 }
