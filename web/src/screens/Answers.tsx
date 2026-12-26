@@ -69,7 +69,7 @@ function Through({ answered }: { answered: InboxItem[] }) {
       {others.length > 0 && correcting !== item.id && (
         <section aria-labelledby="others" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 pt-8 text-sm">
           <h2 id="others" className="text-sm font-semibold text-muted-foreground">Also answered</h2>
-          <ul className="oneline w-full list-none divide-y divide-border border-y border-border pl-0!">{others.map(({ id, title }) => <li key={id} className="truncate py-1.5"><Inert text={title} /></li>)}</ul>
+          <ul className="oneline w-full list-none divide-y divide-border border-y border-border pl-0!">{others.map(({ id, title }) => <li key={id} className="py-1.5"><Inert text={title} /></li>)}</ul>
           <Fine key={item.id} questions={left} done={() => go(all.length)}>{`Mark all ${left.length} as fine`}</Fine>
         </section>
       )}
