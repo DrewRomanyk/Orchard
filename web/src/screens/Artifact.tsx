@@ -11,6 +11,7 @@ import { Again, ArrowLeft, Build, Chart, MoreHorizontal, Outside, Page, PullRequ
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { outcomeSaid, requestSaid } from "../ui/asked.ts";
+import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
@@ -170,6 +171,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 font-sans text-base" id="artifact" tabIndex={-1} ref={box}>
       <Place id="artifact" />
+      <Holds box={box} />
 
       {/* The calm frame: head and one-line state first so the owner always knows what they are looking at. */}
       <section className="overflow-hidden rounded-lg border border-border bg-background" aria-label="Artifact overview">
