@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { needsYou, sidebar } from "../browser/orchard.ts";
+import { needsYou, pick, sidebar } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -50,9 +50,8 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   const rows = main.getByRole("table", { name: "Needs you" }).getByRole("link");
   const first = await rows.allTextContents();
   await project(page, "ridgeline-web");
-  await main.getByRole("link", { name: "Ready for Mill Road" }).click();
-  await expect(main.getByRole("listitem").filter({ hasText: "Sell day passes to guests" })).toContainText("Accepted");
-  await expect(main.getByRole("listitem").filter({ hasText: "Show the day pass as a code for the door" })).toContainText("Waiting");
+  await expect(main.getByRole("region", { name: /^On its way/ }).getByRole("link", { name: "Sell day passes to guests" })).toBeVisible();
+  await expect(main.getByRole("region", { name: /^Waits/ }).getByRole("link", { name: "Show the day pass as a code for the door" })).toBeVisible();
   await go("needs-you");
   await needsYou(page, 8);
   await expect(rows).toHaveText(first);
@@ -67,7 +66,7 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   const go = await open(page, start);
   const main = page.getByRole("main");
   await project(page, "ridgeline-web");
-  await main.getByRole("link", { name: "Write to the Lead" }).click();
+  await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("What is missing in ridgeline-web?");
   await tap(page, "Send");
   await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("Two things are open that no task is about")).toBeVisible();
@@ -166,7 +165,7 @@ test("somebody else's pull request gets a review", async ({ page, start }) => {
   await open(page, start);
   const main = page.getByRole("main");
   await project(page, "ridgeline-web");
-  await main.getByRole("link", { name: "Review a pull request" }).click();
+  await pick(page, "Review a pull request");
   await page.getByLabel("Pull request link").fill("https://github.com/ridgeline/web/pull/205");
   await page.getByRole("radio", { name: /^Codex/ }).check();
   await tap(page, "Review #205 with Codex");
