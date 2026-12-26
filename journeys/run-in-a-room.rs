@@ -363,7 +363,7 @@ impl Workshop {
     }
 
     fn go_on(&self, task: &str) {
-        let (path, mut body) = self.on_it(resume(&self.host.task(task), "Implement"));
+        let (path, body) = self.on_it(resume(&self.host.task(task), "Implement"));
         self.host.tap(&path, &body);
     }
 
@@ -372,7 +372,7 @@ impl Workshop {
         let view = self.host.task(task);
         let run = &phase(&view, "Implement")["run"];
         assert_eq!(run["closing"], true, "{view:#}");
-        let (path, mut body) = self.on_it(resume(&view, "Implement"));
+        let (path, body) = self.on_it(resume(&view, "Implement"));
         self.host.refused(&path, &body);
         let kept = |folder: &str| self.place.data().join(folder).read_dir().unwrap().count();
         assert_eq!((kept("private/plugin-notes"), kept("private/runs")), (1, 1));

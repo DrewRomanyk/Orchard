@@ -152,7 +152,6 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   for (const phase of ["Verify", "Review"]) {
     await main.getByRole("button", { name: `${phase} Ready to start` }).click();
     const begin = page.getByRole("region", { name: `Start ${phase}` });
-    await begin.getByRole("radio", { name: /^Stand-in/ }).check();
     await begin.getByRole("button", { name: "Start with Stand-in" }).click();
     await accept();
   }

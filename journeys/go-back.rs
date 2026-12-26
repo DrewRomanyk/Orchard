@@ -220,7 +220,7 @@ fn after_going_back_and_updating_again_an_open_question_waits_for_the_owner() {
     let number = make_older(&place);
     place.script(
         "implement",
-        "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+        "call take_messages {}\ncall finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
     );
     let answered = |orchard: &Orchard| {
         let (path, body) = answer_and_go_on(&orchard.task(&task));
