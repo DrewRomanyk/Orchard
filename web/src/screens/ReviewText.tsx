@@ -38,7 +38,7 @@ export function FindingCard({ finding, changes, action, body }: {
   const badge = WEIGHT_BADGE[weight];
   return (
     <div className="overflow-clip rounded-lg border border-border bg-background">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm">
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {place ? (
             <span className="font-mono text-xs wrap-anywhere">
@@ -49,7 +49,7 @@ export function FindingCard({ finding, changes, action, body }: {
           )}
           <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", badge.className)}>{badge.label}</span>
         </div>
-        {action}
+        {action && <div className="shrink-0">{action}</div>}
       </div>
       {snippet && <CodeSnippet lines={snippet} />}
       <div className="grid gap-1.5 px-3 py-2.5 text-base">

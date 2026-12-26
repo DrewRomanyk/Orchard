@@ -222,22 +222,25 @@ test("an answer and a refusal leave the field its focus in which the owner write
 
 test("a refusal out of sight of the field in which the owner writes is named, with a way there", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
-  // On the page of a task the decision and its refusal are always in sight.
+  // On the page of a task the decision and its refusal are always in sight, as in the bar that saves the settings.
   await orchard.open("projects/prj-orchard/settings");
-  const own = page.getByLabel("Name", { exact: true });
-  await own.fill("Orchard two");
+  await page.getByRole("button", { name: "Change Repository checks" }).click();
+  // The last field of the page, far below. A check that is open has a name too.
+  const own = page.getByRole("region", { name: "Project", exact: true }).getByLabel("Name", { exact: true });
   const refusal = await refuses(page, "Somebody holds it.");
-  await page.getByRole("button", { name: "Save the settings" }).click();
+  await page.getByRole("button", { name: "Try Repository checks" }).click();
   await own.focus();
   await own.evaluate((field) => field.scrollIntoView({ block: "center" }));
   refusal();
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeAttached();
+  await expect(alert).not.toBeInViewport();
   await expect(line(page)).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".warning")).toContainText("Somebody holds it.");
   await expect(own).toBeFocused();
   await expect(own).toBeInViewport({ ratio: 1 });
   await audit(page);
   await line(page).click();
-  const alert = page.getByRole("alert");
   await expect(alert).toBeFocused();
   await expect(alert).toBeInViewport({ ratio: 1 });
   // Once it was in sight it stands only there.
@@ -332,4 +335,24 @@ test("a question whose button is gone gives its focus to the title", async ({ pa
   await expect(page.locator("button[aria-label='Open it outside']")).toHaveCount(0);
   await closeSearch(page);
   await expect(title(page)).toBeFocused();
+});
+
+test("a click gives the focus to its button also where the browser does not, as in Safari", async ({ page, orchard }) => {
+  await page.addInitScript(() => addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur();
+  }, true));
+  await orchard.open("tasks/t-council");
+  await page.getByRole("radio", { name: /Yes, always/ }).check();
+  await expect(page.getByRole("radio", { name: /Yes, always/ })).toBeFocused();
+  const refusal = await hold(page, "**/api/requests/*/answer");
+  const record = page.getByRole("button", { name: "Answer and continue" });
+  await record.click();
+  await expect(record).toBeFocused();
+  // A tap is no reason to draw the ring that a keyboard needs.
+  expect(await record.evaluate((el) => el.matches(":focus-visible"))).toBe(false);
+  await search(page, "late");
+  await closeSearch(page);
+  await expect(record).toBeFocused();
+  refusal();
 });

@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { audit, dock, expect, more, standing, step, test, type Orchard } from "./orchard.ts";
 
+// While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
+test.use({ serviceWorkers: "block" });
+
 const wide = () => test.info().project.name === "desktop";
 
 for (const [address, at, by] of [

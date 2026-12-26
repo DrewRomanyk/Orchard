@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { audit, dock, expect, more, pick, test, type Orchard } from "./orchard.ts";
 
+// While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
+test.use({ serviceWorkers: "block" });
+
 const LINK = "https://github.com/tide/timer/pull/12";
 const address = (link = LINK) => `projects/prj-orchard/review?link=${encodeURIComponent(link)}`;
 const place = ({ mock }: Orchard) => { mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" }; };
@@ -372,6 +375,9 @@ test("from a fork nothing is preselected, the owner toggles comments with Includ
 
   const items = tell.getByRole("list", { name: "Review comments" }).getByRole("listitem");
   await expect(items).toHaveCount(5);
+  // One below the other, also where a long file name leaves little room.
+  const edges = await items.getByRole("checkbox", { name: "Include" }).evaluateAll((all) => all.map((box) => Math.round(box.getBoundingClientRect().x)));
+  expect(new Set(edges).size).toBe(1);
   const second = items.nth(1);
   await expect(second).toContainText("scripts/schedule.sh:4");
   await expect(second.getByLabel("Code context")).toContainText('while [ "$elapsed" -lt "$deadline" ]; do');
