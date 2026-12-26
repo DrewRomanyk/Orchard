@@ -28,7 +28,7 @@ use tokio::{runtime::Handle, sync::OwnedMutexGuard};
 
 use super::{
     Orchard, Reply, SPACE,
-    acting::asked_state,
+    acting::{actions_here, asked_state},
     blocking, fault,
     kinds::{AllKinds, Known, actions, field_type, how, how_of, scalar, shown_fields},
     lock, nothing_here,
@@ -746,7 +746,7 @@ impl Orchard {
             can: known.map_or_else(Vec::new, |known| {
                 actions(known, known.actions_at(&whole.artifact))
             }),
-            actions: self.actions_here(known, there).await?,
+            actions: actions_here(known, there, &whole.actions),
             rules: self.rules_at(known, there).await?,
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
             place: there.place.place.clone(),

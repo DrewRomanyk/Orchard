@@ -414,7 +414,8 @@ impl World {
     }
 
     async fn all(&self) -> Result<Vec<ActionView>> {
-        self.desk.store.actions_of("home", &self.ids.artifact).await
+        let there = self.desk.store.artifact("home", &self.ids.artifact).await?;
+        Ok(there.unwrap().actions)
     }
 
     async fn request(&self, id: &str) -> Result<AskedView> {

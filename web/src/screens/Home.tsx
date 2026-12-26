@@ -235,7 +235,6 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
         {asks.ownerBecause !== undefined && <p><Inert text={asks.ownerBecause} /></p>}
         {options.map(({ responseId, label, consequence }) => consequence && <p key={responseId}><b className="font-semibold"><Inert text={label} />:</b> <Inert text={consequence} /></p>)}
         {why !== undefined && <p>The worker suggests: <Quote text={why} /></p>}
-        <p>If nobody answers: <Quote text={asks.safeDefault} /></p>
         {answer.line}
       </>,
       <Above><Act size="sm" about={decides.focus} change={answer.change} shown={answer.shown} {...first!} also={others}>{first!.name}</Act></Above>,

@@ -14,7 +14,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store,
     action_rules::settle_grounds,
-    artifact_actions::{ActionBy, ActionWords},
+    artifact_actions::{ActionBy, ActionView, ActionWords, actions_of},
     artifact_links::{self, Link, LinkView, UNREADABLE},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
@@ -196,7 +196,7 @@ pub struct OwnAction {
     pub input: Values,
 }
 
-/// All that is known about one.
+/// All that is known about one, at one moment: what came of an action is never there without its news.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WholeArtifact {
     pub artifact: ArtifactView,
@@ -204,6 +204,8 @@ pub struct WholeArtifact {
     pub entries: Vec<EntryView>,
     /// The newest one first.
     pub news: Vec<ArtifactNewsView>,
+    /// The newest one first.
+    pub actions: Vec<ActionView>,
 }
 
 /// Something to look at, because it is linked to a task that is not finished.
@@ -253,6 +255,7 @@ impl Store {
             .fetch_all(&mut *tx)
             .await?;
         Ok(Some(WholeArtifact {
+            actions: actions_of(&mut tx, space, id).await?,
             artifact,
             entries: entries.iter().map(entry).collect::<Result<_>>()?,
             news: rows.iter().map(news).collect::<Result<_>>()?,

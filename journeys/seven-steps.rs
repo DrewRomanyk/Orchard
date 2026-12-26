@@ -1275,7 +1275,7 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
         let (before, lists) = (list("/lead/messages"), list("/proposals"));
         let mut body = json!({
             "text": says, "generation": run["generation"], "working": false,
-            "newest": before.last().unwrap()["n"], "reviewed": false,
+            "newest": before.last().unwrap()["n"],
         });
         orchard.choose(&mut body, DEMO_ACCOUNT);
         if let Some(thread) = thread {
@@ -1485,12 +1485,7 @@ fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
         "ready" => start(&task, name),
         // Orchard looks at the repository right before a start. Until somebody merged, it says no.
         "waits" => start(&task, name),
-        "continue" => resume(&task, name),
-        "stopped" => {
-            let (path, mut body) = resume(&task, name);
-            body["reviewed"] = true.into();
-            (path, body)
-        }
+        "continue" | "stopped" => resume(&task, name),
         "asks" if open_question(&task)["with"] == "owner" => answer(&task, open_question(&task)),
         "result" => {
             let (path, mut body) = decide(&task, name, "accept");

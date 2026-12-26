@@ -270,6 +270,39 @@ fn an_answer_lets_the_same_phase_go_on_once() {
     orchard.stop();
 }
 
+/// A page from before still offers to take the answer back. It must not say that nothing starts by itself
+/// any more, because the answer started something already.
+#[test]
+fn an_answer_that_was_used_is_neither_used_again_nor_taken_back() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    let asks = until_it_asks(&orchard, &place, &task);
+    // The pause holds the answer until the page showed its number.
+    let pause = format!("/api/projects/{project}/pause");
+    let number = orchard.tap(&pause, &json!({ "newest": 0 }))["paused"]["number"].clone();
+    let (path, body) = in_the_pause(&number, &asks, answer_and_go_on(&orchard, &asks));
+    orchard.tap(&path, &body);
+    let answer = phase(&orchard.task(&task), "Implement")["goesOn"]["number"].clone();
+    assert!(answer.is_i64(), "{answer}");
+    let starts = orchard.get(&pause)["starts"].clone();
+    let starts: Vec<_> = (starts.as_array().unwrap().iter())
+        .map(|one| json!({ "phaseId": one["phaseId"], "approval": one["approval"] }))
+        .collect();
+    let go_on = format!("/api/projects/{project}/go-on");
+    orchard.tap(&go_on, &json!({ "pause": number, "starts": starts }));
+    let shown = orchard.until_status(&task, "Implement", "result");
+    assert_eq!(phase(&shown, "Implement")["goesOn"], Value::Null);
+    stays_with(&orchard, &project, &task, 2);
+
+    let late = json!({ "number": answer });
+    let (status, why) = orchard.refused(&format!("/api/tasks/{task}/ask-first"), &late);
+    assert_eq!(status, 409, "{why}");
+    stays_with(&orchard, &project, &task, 2);
+    orchard.stop();
+}
+
 /// Whatever is in the way, the answer is kept, and the owner reads what it is.
 #[test]
 fn an_answer_waits_for_what_is_in_its_way() {
