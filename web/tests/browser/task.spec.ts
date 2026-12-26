@@ -429,8 +429,8 @@ test("nothing can be decided about a dropped task", async ({ page, orchard }) =>
     task.plan.dropped = { at: new Date().toISOString(), by: "Sam" };
     for (const show of ["", "?show=design", "?show=checks"]) {
       await orchard.open(`tasks/${id}${show}`);
-      await expect(page.getByRole("heading", { level: 1 })).toHaveText(task.title);
-      await expect(page.getByRole("main")).toContainText("Dropped");
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(show === "?show=checks" && id !== "t-guide" ? "Checks" : task.title);
+      if (show !== "?show=checks") await expect(page.getByRole("main")).toContainText("Dropped");
       await expect(page.getByRole("main").getByRole("button", { name: /^(Approve|Edit|Accept|Send|Run|Answer|Read r)/ })).toHaveCount(0);
       await expect(dock(page)).toBeEmpty();
     }
@@ -631,7 +631,9 @@ test("that somebody wrote stays with the work when it is sent back", async ({ pa
   await dock(page).getByRole("textbox").fill("Let an alarm ring at night, with a test.");
   await back.click();
   // The same tap lets the worker go on.
-  await expect.poll(() => build.status).toBe("working");
+  await expect.poll(() => build.goesOn?.holds).toBe(true);
+  orchard.mock.goOn(build, task);
+  expect(build.status).toBe("working");
   orchard.mock.finish(build, task);
   orchard.mock.changed([task.id], []);
   await expect(result.getByText("Somebody also wrote to this agent in Omnigent.", { exact: true })).toBeVisible();

@@ -20,7 +20,7 @@ export function Where({ steps, up = false }: { steps: Step[]; up?: boolean }) {
       <ol className="flex min-w-0 list-none items-center gap-2">
         {shown.map((step, i) => (
           <li key={step.to} className={cn("flex min-w-0 items-center gap-2", step === last ? "shrink" : "max-w-56 shrink-[2]")}>
-            {i > 0 && <span aria-hidden="true" className="text-input">/</span>}
+            {i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}
             {step === last && !step.above ? <span aria-current="page" className="min-w-0 font-semibold"><Name of={step} /></span> : <Up step={step} />}
           </li>
         ))}
@@ -70,7 +70,7 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
       </Dialog>
       {here?.above ? (
         <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-sm">
-          {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-input">/</span>}<Up step={step} /></Fragment>)}
+          {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}<Up step={step} /></Fragment>)}
         </nav>
       ) : <p className="min-w-0 flex-1 px-1.5 font-semibold">{here && <Name of={here} />}</p>}
       <BarEndPlace />

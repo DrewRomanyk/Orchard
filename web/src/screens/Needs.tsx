@@ -36,8 +36,6 @@ function byTask(items: InboxItem[]): InboxItem[] {
 }
 
 const KINDS = { question: "Questions", result: "Results", design: "Designs", list: "Lists of new tasks", draft: "Drafts of tasks", start: "Work to start", unseen: "Workers not seen", action: "Something to send", news: "News to read", lead: "Messages to a Lead", thread: "Messages in a thread", initiative: "Initiatives" };
-/** The sign its rows have. */
-const SIGNS: Record<Kind, State | "complete"> = { question: "question", result: "result", design: "approve_design", list: "approve_design", draft: "approve_design", start: "start", unseen: "unseen", action: "action", news: "news", lead: "start", thread: "start", initiative: "complete" };
 type Kind = keyof typeof KINDS;
 
 /** Under which of the kinds something is found. */
@@ -78,7 +76,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const all = inbox.value !== undefined && (inbox.value.asks.length === 0 || work.initiatives.value !== undefined) && (inbox.value.threads.length === 0 || work.threads !== undefined);
   const lead = inbox.value?.items.filter((item) => item.kind === "lead_answered" || isFirst(item) && item.section === "waiting") ?? [];
   const kinds = (Object.keys(KINDS) as Kind[]).map((one) => [one, one === "initiative" ? inbox.value?.asks.length ?? 0 : one === "lead" ? inbox.value?.leads.length ?? 0 : one === "thread" ? inbox.value?.threads.length ?? 0 : one === "list" ? inbox.value?.proposals.length ?? 0 : one === "draft" ? inbox.value?.drafts.length ?? 0 : needs?.filter((item) => kindOf[item.kind] === one).length ?? 0] as const)
-    .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})`, icon: <Glyph state={SIGNS[one]} /> }));
+    .filter(([one, many]) => many > 0 || one === kind).map(([one, many]): Option<Kind> => ({ value: one, name: `${KINDS[one]} (${many})` }));
   const of = (kind: InboxItem["kind"]) => needs?.filter((item) => item.kind === kind).length ?? 0;
   const first = [of("question") && count(of("question"), "question"), of("result") && count(of("result"), "result")].filter((x) => x !== 0);
   return (

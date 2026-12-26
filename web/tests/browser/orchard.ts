@@ -126,7 +126,7 @@ export const dock = (page: Page): Locator => page.locator("#dock");
 
 /** A step on the way of a task. It is a link, unless nobody got there yet. */
 export const step = (page: Page, name: string): Locator =>
-  page.getByRole("list", { name: "The way of this task" }).getByRole("link", { name: new RegExp(`^${name}, `) });
+  page.getByRole("list", { name: "The way of this task" }).getByRole("link", { name: new RegExp(`^${name} ?, `) });
 
 /** What a task is at, and who worked on it last. */
 export const standing = (page: Page): Locator => page.locator("#main header p").first();

@@ -1,5 +1,5 @@
 import { many } from "../../mock/many.ts";
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { asBefore, audit, expect, more, sidebar, test } from "./orchard.ts";
 
 /** Chooses one row of a list that narrows another one. */
@@ -252,31 +252,19 @@ test("what needs you can be narrowed to a project and a kind, and Back finds it 
   await expect(rows).toHaveCount(8);
 });
 
-for (const colorScheme of ["light", "dark"] as const) {
-  test(`each kind has the sign its rows have, also when it is chosen, ${colorScheme}`, async ({ page, orchard }) => {
-    await page.emulateMedia({ colorScheme });
-    await orchard.open("needs-you");
-    const sign = (of: Locator) => of.locator("svg:has(circle) path").getAttribute("d");
-    const row = (what: string) => page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: what });
-    const kind = page.getByRole("button", { name: "Kind: " });
-    const signs = { "Questions (3)": "How long should", "Results (1)": "Review the result", "Designs (2)": "r1 is ready to read", "Work to start (2)": "Start Build" };
-    const expected = await Promise.all(Object.values(signs).map((what) => sign(row(what))));
-    expect(new Set(expected).size).toBe(4);
-    await kind.focus();
-    await page.keyboard.press("Enter");
-    const options = page.getByRole("menu", { name: "Kind: " }).getByRole("menuitemradio");
-    await expect(options).toHaveText(["Every kind", ...Object.keys(signs)]);
-    await audit(page);
-    expect(await Promise.all(Object.keys(signs).map((name) => sign(options.filter({ hasText: name }))))).toEqual(expected);
-    // By keyboard alone.
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Enter");
-    await expect(kind).toHaveText("Results (1)");
-    await expect(kind).toBeFocused();
-    expect(await sign(kind)).toBe(expected[1]);
-  });
-}
+test("a kind is chosen by keyboard alone", async ({ page, orchard }) => {
+  await orchard.open("needs-you");
+  const kind = page.getByRole("button", { name: "Kind: " });
+  await kind.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu", { name: "Kind: " }).getByRole("menuitemradio")).toHaveText(["Every kind", "Questions (3)", "Results (1)", "Designs (2)", "Work to start (2)"]);
+  await audit(page);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(kind).toHaveText("Results (1)");
+  await expect(kind).toBeFocused();
+});
 
 test("a task moves when its state changes, and nothing says that the owner has to act", async ({ page, orchard }) => {
   await orchard.open("work?state=working");

@@ -55,11 +55,13 @@ test("what stands beside a task fills the window, also below the message that Or
     const tab = el.querySelector("button")!.getBoundingClientRect();
     return { tab: !el.contains(document.elementFromPoint(tab.x + 5, tab.y + 5)), over: Math.max(0, bottom - innerHeight), top };
   });
-  const before = await covered();
-  expect(before).toMatchObject({ tab: false, over: 0 });
-  orchard.mock.stop();
-  await expect(page.getByText("Orchard is not answering.")).toBeVisible();
-  await page.evaluate(() => scrollTo(0, 400));
-  await expect.poll(covered).toMatchObject({ tab: false, over: 0 });
-  expect((await covered()).top).toBeGreaterThan(before.top - 1);
+  for (const offline of [false, true]) {
+    if (offline) {
+      orchard.mock.stop();
+      await expect(page.getByText("Orchard is not answering.")).toBeVisible();
+    }
+    await page.evaluate(() => scrollTo(0, 400));
+    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
+    await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 116 : 52 });
+  }
 });

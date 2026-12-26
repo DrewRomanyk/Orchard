@@ -107,7 +107,7 @@ const CASES: Record<string, Case> = {
       phase.status = "ready";
       delete phase.run;
     },
-    ready: pick(/Codex/), button: "Start with Codex",
+    ready: async (page) => { await page.getByText(/^With /).click(); await pick(/Codex/)(page); }, button: "Start with Codex",
     change: (o) => Object.assign(o.mock.phase("t-pays-build")[0].result!, { id: "res-again", summary: "Another finding" }),
     says: /Build has another result/, sends: { earlier: ["res-again"] },
   },

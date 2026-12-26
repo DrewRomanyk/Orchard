@@ -42,13 +42,13 @@ test("the owner goes on without a review, and it is said wherever the task count
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { rest: { publication: 1, resultId: task.phaseDetails[0]!.result!.id, phaseIds: ["t-index-review"] } } });
   // Above the title, and at its step.
   await expect(standing(page)).toContainText("accepted, without Review");
-  await expect(step(page, "Review")).toHaveAccessibleName("Review, left out");
+  await expect(step(page, "Review")).toHaveAccessibleName(/^Review ?, left out$/);
   await audit(page);
 
   await left.getByRole("button", { name: "Bring it back" }).click();
   await expect(left).toHaveCount(0);
   await expect(standing(page)).toContainText("Ready to continue");
-  await expect(step(page, "Review")).toHaveAccessibleName("Review, now");
+  await expect(step(page, "Review")).toHaveAccessibleName(/^Review ?, now$/);
 
   await (await more(page, `${NAME}…`)).getByRole("button", { name: NAME }).click();
   const card = page.getByRole("region", { name: "Pull request" });

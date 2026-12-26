@@ -19,7 +19,7 @@ test.beforeEach(({ orchard }) => { orchard.mock.artifacts.fill(); });
 test("a task lists its artifacts, and each opens beside it or as a page of its own", async ({ page, orchard }) => {
   const small = (page.viewportSize()?.width ?? 0) < 1000;
   await orchard.open("tasks/t-pays");
-  const list = page.getByRole("region", { name: "Artifacts" });
+  const list = page.getByRole("region", { name: "Beside this task" });
   await expect(list.getByRole("listitem")).toHaveCount(2);
   await expect(list.getByRole("listitem").first()).toContainText("Needs you");
   await list.getByRole("link", { name: "who-pays" }).click();

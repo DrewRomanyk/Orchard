@@ -11,7 +11,7 @@ import { NEEDS_WORD } from "../frame/state.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { isField, onTop } from "../ui/focus.ts";
-import { go, href } from "../ui/route.ts";
+import { go, href, withPanel } from "../ui/route.ts";
 import { DoneContext, useRead } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
@@ -27,12 +27,15 @@ import { Reopen } from "./Reopen.tsx";
 import { Tested } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
 
-/** What stands for the task in the bar on top: the way to the next decision, what one looks up, and what one does seldom. */
+/**
+ * What stands for the task in the bar on top: the way to the next decision, what one looks up, and what one does seldom.
+ * With large text on a small phone there is no room for the second, and it stands in the menu.
+ */
 export function TaskBar({ task, view, phase }: { task: Task; view: TaskView; phase: Phase | undefined }) {
   return (
     <BarEnd>
       <NextDecision id={task.id} />
-      <PanelLink panel={`task.${task.id}`} aria-label="About this task" title="About this task" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground")}><SidePanel /></PanelLink>
+      <PanelLink panel={`task.${task.id}`} aria-label="About this task" title="About this task" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground max-[17rem]:hidden")}><SidePanel /></PanelLink>
       <Menu task={task} view={view} phase={phase} />
     </BarEnd>
   );
@@ -111,6 +114,7 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
             </div>
           ))}
           <DropdownMenuSeparator />
+          <DropdownMenuLink className="hidden max-[17rem]:flex" href={withPanel(location.hash, `task.${task.id}`)}>About this task</DropdownMenuLink>
           <DropdownMenuLink href={href(["projects", task.projectId])}>{view.project?.paused ? "The project is paused" : "Pause its project"}</DropdownMenuLink>
         </DropdownMenuContent>
       </DropdownMenu>

@@ -206,7 +206,15 @@ export function Write({ to, talk, apart, written, change, id, label, beside, don
   }, [arrived, set, tell, troubles, done]);
   // A message that comes in above does not push away what the owner is writing.
   useLayoutEffect(() => {
-    if (document.activeElement === field.current) field.current?.scrollIntoView({ block: "nearest" });
+    const at = field.current;
+    if (!at || document.activeElement !== at) return;
+    const box = whatScrolls(at);
+    if (box instanceof Window) at.scrollIntoView({ block: "nearest" });
+    else {
+      // The page behind a panel stays where it is.
+      const [around, inside] = [box.getBoundingClientRect(), at.getBoundingClientRect()];
+      box.scrollBy(0, Math.max(inside.bottom + parseFloat(getComputedStyle(at).scrollMarginBottom) - around.bottom, Math.min(0, inside.top - around.top)));
+    }
   }, [talk]);
   const waits = to.atWork ? 0 : waiting(talk).length;
   return (

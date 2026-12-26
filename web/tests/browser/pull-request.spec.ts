@@ -573,7 +573,7 @@ test("one is opened as a draft by its kind, and stands on the card and under no 
   await expect(part).not.toContainText("does not follow it");
   const row = part.getByRole("button", { name: "All about this pull request" });
   await expect(row).toBeVisible();
-  await expect(page.getByRole("region", { name: "Artifacts" }).getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Beside this task" }).getByRole("listitem")).toHaveCount(0);
   await audit(page);
   await row.click();
   await expect(page.getByLabel("How it is now")).toContainText("Still a draftYes");

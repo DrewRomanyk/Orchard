@@ -97,7 +97,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const show: TaskView["show"] = (what, more) => {
     opener.current = document.activeElement as HTMLElement | null;
     const its = what === "design" ? {} : { phase: phase?.id };
-    go(address({ show: what, ...its, question: undefined, correct: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
+    go(address({ show: what, ...its, question: undefined, correct: undefined, of: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
     if (what === "design" || what === "log") focusOn(what === "log" ? "did" : "design");
   };
   const openArtifact = (one: string) => {
@@ -131,7 +131,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
           <TaskBar task={task} view={view} phase={phase} />
           <div className={`mx-auto w-full px-(--gutter) pt-4 pb-10 @2xl:pt-7 ${tab === "changes" ? "max-w-300" : "max-w-232"}`}>
             {tab && phase ? (
-              <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
+              <div key={phase.id} className="grid grid-cols-[minmax(0,1fr)] gap-4">
                 <Title name={`${TITLES[tab]}: ${task.title}`} className="font-sans text-xl font-bold tracking-normal">{TITLES[tab]}</Title>
                 {tab === "changes" ? <ChangesPage phase={phase} view={view} of={params.get("of") ?? undefined} /> : <ChecksPage phase={phase} view={view} />}
               </div>

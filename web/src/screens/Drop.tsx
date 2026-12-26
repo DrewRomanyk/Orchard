@@ -95,7 +95,7 @@ export function Dropped({ task }: { task: Task }) {
   });
   return (
     <section className={cardVariants()} aria-labelledby="dropped">
-      <h3 id="dropped" tabIndex={-1} className="text-lg font-semibold">This task is dropped</h3>
+      <h2 id="dropped" tabIndex={-1} className="text-lg font-semibold">This task is dropped</h2>
       {dropped && <p>Dropped by <Inert text={dropped.by} />, <When at={dropped.at} />.</p>}
       {dropped?.note && <Said by="The note"><Doc text={dropped.note} top={4} /></Said>}
       <p>Nothing of it can start. Its design and its work are kept.</p>
