@@ -229,7 +229,7 @@ impl OwnerDesk for Desk {
         show drafts() -> Vec<Draft> = vec![samples::draft()];
         show kinds() -> Kinds = samples::kinds();
         show artifacts() -> Vec<ArtifactSummary> = vec![samples::artifact_summary(ArtifactState::Known)];
-        show removed_projects() -> Vec<RemovedProject> = vec![samples::removed_project()];
+        show archived_projects() -> Vec<ArchivedProject> = vec![samples::archived_project()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
@@ -257,7 +257,7 @@ impl OwnerDesk for Desk {
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
-        read removing(project: &str) -> Removing = samples::removing();
+        read archiving(project: &str) -> Archiving = samples::archiving();
         read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
         read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
 
@@ -305,8 +305,9 @@ impl OwnerDesk for Desk {
         tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
-        tap remove_project(RemoveProject) -> Vec<RemovedProject> = vec![samples::removed_project()];
+        tap archive_project(ArchiveProject) -> Vec<ArchivedProject> = vec![samples::archived_project()];
         tap bring_project_back(BringProjectBack) -> Project = samples::project(None);
+        tap delete_project(DeleteProject) -> Vec<ArchivedProject> = vec![];
         tap choose_task(InPause) -> Task = samples::full_task();
         tap hold_task(InPause) -> Task = samples::full_task();
         tap renew_checks(RenewChecks) -> Task = samples::full_task();

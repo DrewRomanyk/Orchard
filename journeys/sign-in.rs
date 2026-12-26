@@ -811,13 +811,14 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/pause", "pausing x"),
     ("POST /api/projects/:id/pause", "Drew pause x 1"),
     ("POST /api/projects/:id/go-on", "Drew go_on x 1"),
-    ("GET /api/projects/:id/remove", "removing x"),
-    ("GET /api/removed-projects", ""),
-    ("POST /api/projects/:id/remove", "Drew remove_project x 1"),
+    ("GET /api/projects/:id/archive", "archiving x"),
+    ("GET /api/archived-projects", ""),
+    ("POST /api/projects/:id/archive", "Drew archive_project x 1"),
     (
         "POST /api/projects/:id/bring-back",
         "Drew bring_project_back x 1",
     ),
+    ("POST /api/projects/:id/delete", "Drew delete_project x 1"),
     ("POST /api/tasks/:id/go-on", "Drew choose_task x 1"),
     ("POST /api/tasks/:id/hold", "Drew hold_task x 1"),
     (
@@ -969,8 +970,8 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => json!(samples::empty_inbox()),
         "Pausing" => json!(samples::pausing()),
-        "Removing" => json!(samples::removing()),
-        "RemovedProject" => json!(samples::removed_project()),
+        "Archiving" => json!(samples::archiving()),
+        "ArchivedProject" => json!(samples::archived_project()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
         "Repository" => json!(samples::repository(Some("main"))),

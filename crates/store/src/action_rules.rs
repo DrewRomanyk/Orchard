@@ -379,7 +379,7 @@ impl Store {
             (new.digest, new.was),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Project(project)).await? {
             return Ok(earlier.into());
         }
         let there: bool = sqlx::query_scalar(
@@ -484,7 +484,7 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let what = json(&("end rules", project));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Project(project)).await? {
             return Ok(earlier.into());
         }
         end(&mut tx, tap, project, None, now).await?;

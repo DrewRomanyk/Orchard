@@ -298,8 +298,8 @@ sent! {
         starts: Vec<StartsThen>,
     }
 
-    /// What removing the project from the list would be about now. All of it goes back with the tap.
-    struct Removing {
+    /// What archiving the project would be about now. All of it goes back with the tap.
+    struct Archiving {
         /// The newest pause, also one that ended, or 0.
         newest: i64,
         /// Every worker in the project, the Lead last. The tap stops them.
@@ -309,7 +309,7 @@ sent! {
         pull_requests: Vec<OpenRequest>,
         /// The tasks of other projects that wait for one in this project.
         waited_for_by: Vec<TaskTitle>,
-        /// The tasks with a pull request that did not get to its end. The project cannot be removed
+        /// The tasks with a pull request that did not get to its end. The project cannot be archived
         /// before the owner finishes or leaves each of them.
         half_sent: Vec<TaskTitle>,
     }
@@ -319,13 +319,15 @@ sent! {
     struct TaskTitle { task_id: Id, title: String, }
 
     /// It is in no list any more, and nothing of it was deleted.
-    struct RemovedProject {
+    struct ArchivedProject {
         id: Id,
         name: String,
         repo: String,
         base: String,
         open_tasks: i64,
-        /// The pause that began with the removal. It goes on when the project is back.
+        /// All of its tasks. Deleting the project takes them along.
+        tasks: i64,
+        /// The pause that began with it. It goes on when the project is back.
         pause: i64,
         at: String,
         by: String,
@@ -2131,8 +2133,8 @@ sent! {
         error: Problem,
         message: String,
         ;
-        /// It is in the way that the owner removed this project from the list. It can be brought back.
-        removed_project: Id,
+        /// It is in the way that the owner archived this project. It can be brought back.
+        archived_project: Id,
     }
 
     #[derive(Default)]
@@ -2626,9 +2628,9 @@ received! {
         stops: Option<Vec<SeenWorker>>,
     }
 
-    /// Removes the project from the list, with all of `Removing` as it was on screen. Its workers
+    /// Archives the project, with all of `Archiving` as it was on screen. Its workers
     /// stop, and it is paused when it comes back.
-    struct RemoveProject {
+    struct ArchiveProject {
         request_id: RequestId,
         newest: i64,
         stops: Vec<SeenWorker>,
@@ -2641,8 +2643,17 @@ received! {
 
     struct BringProjectBack {
         request_id: RequestId,
-        /// `RemovedProject.pause` on screen.
+        /// `ArchivedProject.pause` on screen.
         pause: i64,
+    }
+
+    /// Everything that Orchard has of an archived project goes for good. The owner's repository stays.
+    struct DeleteProject {
+        request_id: RequestId,
+        /// `ArchivedProject.pause` on screen.
+        pause: i64,
+        /// The name of the project, as the owner typed it.
+        name: String,
     }
 
     /// The project goes on, and with it what starts by itself.

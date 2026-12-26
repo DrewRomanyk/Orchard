@@ -527,7 +527,7 @@ impl Store {
         let projects: Vec<(String, String)> = sqlx::query_as(
             "SELECT project, min(at) FROM lead_messages m
             WHERE space=? AND speaker='owner' AND answer IS NULL
-            AND NOT EXISTS (SELECT 1 FROM removed_projects j
+            AND NOT EXISTS (SELECT 1 FROM archived_projects j
                 WHERE j.space=m.space AND j.project=m.project) AND NOT EXISTS
                 (SELECT 1 FROM lead_queue q WHERE q.space=m.space AND q.project=m.project
                 AND q.taken=0)

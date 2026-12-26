@@ -76,8 +76,12 @@ pub enum Refusal {
     /// The initiative is complete or being completed. It has to be opened again first.
     /// This is its name.
     InitiativeComplete(String),
-    /// The owner removed the project from the list. It has to be brought back first.
-    ProjectRemoved,
+    /// The owner archived the project. It has to be brought back first.
+    ProjectArchived,
+    /// A worker of the project may still be running, so nothing of it is deleted.
+    StillRuns,
+    /// A task of another project waits for one in this one. This is its title.
+    WaitedFor(String),
     /// Half of a pull request is outside already. This is the title of its task.
     HalfSent(String),
 }
@@ -108,7 +112,7 @@ pub(crate) enum Earlier {
 
 /// What a change touches, by the ID that the change has. Every tap names it, and so does everything
 /// that a Lead writes. So one guard keeps a dropped task as it is until it is taken up, and all of a
-/// removed project until it is brought back.
+/// archived project until it is brought back.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Touches<'a> {
     /// Nothing of a project, or stopping a worker, which is possible at any time.
@@ -155,7 +159,7 @@ impl Touches<'_> {
         };
         let found: Option<(bool, bool, Option<String>)> = sqlx::query_as(&format!(
             "WITH touched (project, task) AS ({of})
-            SELECT EXISTS (SELECT 1 FROM removed_projects j WHERE j.space=?1 AND j.project=o.project),
+            SELECT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=?1 AND j.project=o.project),
             EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task=o.task AND taken_up IS NULL),
             (SELECT i.name FROM members m JOIN initiatives i
                 ON i.space=m.space AND i.id=m.initiative
@@ -166,9 +170,9 @@ impl Touches<'_> {
         .bind(id)
         .fetch_optional(tx)
         .await?;
-        let (removed, dropped, complete) = found.unwrap_or_default();
+        let (archived, dropped, complete) = found.unwrap_or_default();
         Ok(match self {
-            _ if removed => Some(Refusal::ProjectRemoved),
+            _ if archived => Some(Refusal::ProjectArchived),
             Self::Around(_) => None,
             _ if dropped => Some(Refusal::Dropped),
             Self::Accepted(_) => None,

@@ -5,11 +5,12 @@ import { cn } from "cn";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Group, Setting } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Field, Missing, More, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
+import { Act, Facts, Field, More, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, list, short } from "../ui/words.ts";
+import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
 import { calledOf, CheckRow } from "./CheckRow.tsx";
 import { Downloads } from "./Downloads.tsx";
 import { FeedbackArea } from "./Feedback.tsx";
@@ -23,7 +24,7 @@ export function ProjectSettingsPage({ id }: { id: string }) {
     <WaitPage of={useRead(paths.read.projects)} name="project">
       {(all) => {
         const project = all.find((p) => p.id === id);
-        return project ? <Form project={project} /> : <Missing title="This project does not exist" />;
+        return project ? <Form project={project} /> : <NoProject id={id} />;
       }}
     </WaitPage>
   );
@@ -128,6 +129,7 @@ function Form({ project }: { project: Project }) {
         </Group>
         <Group id="project" name="Project">
           <Typed name="Name" label="Name" value={now.name} onChange={(name) => edit({ name })} />
+          <ArchiveSetting project={project} />
         </Group>
       </div>
       {!nothing && (
@@ -152,6 +154,16 @@ function Form({ project }: { project: Project }) {
         </SaveBar>
       )}
     </div>
+  );
+}
+
+function ArchiveSetting({ project }: { project: Project }) {
+  const { archive, ...area } = useArchiving(project);
+  return (
+    <Setting id="archive-it" name="Archive" says="Hides it and stops its work. You can bring it back, or delete it for good after that."
+      end={<Button variant="outline" size="sm" className="touch:min-h-touch" onClick={archive}>Archive</Button>}>
+      <ArchiveArea project={project} back="archive-it" {...area} />
+    </Setting>
   );
 }
 

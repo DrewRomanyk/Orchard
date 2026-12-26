@@ -326,7 +326,7 @@ impl Store {
     }
 
     /// Every initiative of the space, oldest first.
-    /// Without those of a removed project.
+    /// Without those of an archived project.
     pub async fn initiatives(&self, space: &str) -> Result<Vec<InitiativeView>> {
         self.views(space, None).await
     }
@@ -340,7 +340,7 @@ impl Store {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(
             "SELECT * FROM initiatives WHERE space=?1 AND (id=?2 OR ?2 IS NULL AND project NOT IN
-                (SELECT project FROM removed_projects WHERE space=?1)) ORDER BY rowid",
+                (SELECT project FROM archived_projects WHERE space=?1)) ORDER BY rowid",
         )
         .bind(space)
         .bind(one)
@@ -436,7 +436,7 @@ pub(crate) async fn asking(
     let mut open: Vec<(String, String, Option<i64>)> = sqlx::query_as(
         "SELECT id, project, opened_again FROM initiatives
         WHERE space=?1 AND confirmed IS NULL
-        AND project NOT IN (SELECT project FROM removed_projects WHERE space=?1) ORDER BY rowid",
+        AND project NOT IN (SELECT project FROM archived_projects WHERE space=?1) ORDER BY rowid",
     )
     .bind(space)
     .fetch_all(tx)

@@ -113,7 +113,7 @@ impl Orchard {
         Ok(())
     }
 
-    /// The owner removes the project.
+    /// The owner archives the project.
     pub(super) fn stop_trials(&self, project: &str) {
         let trials = lock(&self.trials.0);
         for one in trials.get(project).into_iter().flatten() {

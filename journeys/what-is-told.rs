@@ -1902,7 +1902,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     );
     let all = taps.tap(
         "POST /api/kinds/:kind/override/remove",
-        &format!("{path}/remove"),
+        &format!("{path}/archive"),
         &json!({"after": 1, "files": files}),
     );
     assert_eq!(all["attached"][0].get("override"), None);
@@ -2302,17 +2302,17 @@ fn end_work(taps: &mut Taps, project: &str, task: &str) {
     taps.tap("POST /api/inbox/looked-at", "/api/inbox/looked-at", &none);
 }
 
-/// The owner removes both projects. Then every tap from before is sent once more, as from a page that
-/// was open since, and each hears that its project was removed.
-fn remove_it_all(taps: &mut Taps, place: &Place) {
+/// The owner archives both projects. Then every tap from before is sent once more, as from a page that
+/// was open since, and each hears that its project was archived.
+fn archive_it_all(taps: &mut Taps, place: &Place) {
     let orchard = taps.orchard;
     let projects = orchard.get("/api/projects");
     let projects: Vec<_> = projects.as_array().unwrap().iter().collect();
     for project in &projects {
-        let path = format!("/api/projects/{}/remove", text(&project["id"]));
+        let path = format!("/api/projects/{}/archive", text(&project["id"]));
         let mut shown = orchard.get(&path);
         for half in shown["halfSent"].as_array().unwrap() {
-            let (status, why) = orchard.refused(&path, &removing(&shown));
+            let (status, why) = orchard.refused(&path, &archiving(&shown));
             assert_eq!(
                 (status, why.contains(text(&half["title"]))),
                 (422, true),
@@ -2325,8 +2325,8 @@ fn remove_it_all(taps: &mut Taps, place: &Place) {
         }
         shown = orchard.get(&path);
         assert_eq!(shown["halfSent"], json!([]));
-        let removed = taps.tap("POST /api/projects/:id/remove", &path, &removing(&shown));
-        assert_eq!(removed[0]["id"], project["id"], "sent twice, it is one");
+        let archived = taps.tap("POST /api/projects/:id/archive", &path, &archiving(&shown));
+        assert_eq!(archived[0]["id"], project["id"], "sent twice, it is one");
     }
     assert_eq!(orchard.get("/api/projects"), json!([]));
     assert_eq!(orchard.get("/api/tasks"), json!([]));
@@ -2354,26 +2354,76 @@ fn remove_it_all(taps: &mut Taps, place: &Place) {
         if route.ends_with("/stop") && status != 422 {
             continue;
         }
-        let why = "You removed this project from the list. Bring it back first.";
+        let why = "You archived this project. Bring it back first.";
         assert_eq!((status, &said["message"]), (422, &json!(why)), "{route}");
     }
     assert_eq!(everything(place), still);
 
     for project in projects {
         let id = text(&project["id"]);
-        let removed = orchard.get("/api/removed-projects");
-        let mut removed = removed.as_array().unwrap().iter();
-        let shown = removed.find(|one| one["id"] == id).unwrap();
+        let archived = orchard.get("/api/archived-projects");
+        let mut archived = archived.as_array().unwrap().iter();
+        let shown = archived.find(|one| one["id"] == id).unwrap();
         let path = format!("/api/projects/{id}/bring-back");
         let back = json!({ "pause": shown["pause"] });
         let back = taps.tap("POST /api/projects/:id/bring-back", &path, &back);
         assert_eq!(back["paused"]["number"], shown["pause"]);
     }
-    assert_eq!(orchard.get("/api/removed-projects"), json!([]));
+    assert_eq!(orchard.get("/api/archived-projects"), json!([]));
+    delete_it_all(taps, place);
 }
 
-/// What the page sends back when the owner taps "Remove it".
-fn removing(shown: &Value) -> Value {
+/// Both projects are deleted, after every tap there is has left something in the store.
+fn delete_it_all(taps: &mut Taps, place: &Place) {
+    let orchard = taps.orchard;
+    let branches = || git(&place.repo(), &["for-each-ref"]);
+    let before = branches();
+    let mut left = Vec::new();
+    for project in orchard.get("/api/projects").as_array().unwrap() {
+        let path = format!("/api/projects/{}/archive", text(&project["id"]));
+        let archived = orchard.tap(&path, &archiving(&orchard.get(&path)));
+        left.push(archived[0].clone());
+    }
+    let began = Instant::now();
+    let mut gone = Vec::new();
+    while let Some(one) = left.pop() {
+        assert!(began.elapsed().as_secs() < 60, "{one:#} cannot be deleted");
+        let id = text(&one["id"]).to_owned();
+        let path = format!("/api/projects/{id}/delete");
+        let body = json!({ "pause": one["pause"], "name": one["name"] });
+        let (status, said) = orchard.try_tap(&path, &body).unwrap();
+        if status != 200 {
+            // A task of the other one waits for it, or a check has not ended yet.
+            assert!([422, 503].contains(&status), "{status} {said}");
+            left.insert(0, one);
+            sleep(Duration::from_millis(200));
+            continue;
+        }
+        gone.push(id);
+    }
+    assert_eq!(orchard.get("/api/archived-projects"), json!([]));
+    assert_eq!(branches(), before, "the owner's repository stays as it was");
+    for id in &gone {
+        for folder in ["private/projects", "private/notes"] {
+            assert!(!place.data().join(folder).join(format!("{id}.git")).exists());
+        }
+        assert!(!place.data().join("prepared").join(id).exists());
+        assert_eq!(orchard.refused(&format!("/api/projects/{id}/pause"), &json!({"newest": 0})).0, 404);
+    }
+    for table in ["tasks", "initiatives", "saves", "lead_messages", "deletions", "artifact_links"] {
+        assert_eq!(place.rows(&format!("SELECT * FROM {table}")), [] as [&str; 0], "{table}");
+    }
+    let phases = place.rows("SELECT id FROM phases WHERE project IS NOT NULL OR task IS NOT NULL");
+    assert_eq!(phases, [] as [&str; 0]);
+    let named = |row: &String| gone.iter().any(|id| row.contains(&format!("'{id}'")));
+    let mut named: Vec<_> = everything(place).into_iter().filter(named).collect();
+    // These say only that something was there, never what.
+    named.retain(|row| !row.starts_with("changes ") && !row.starts_with("commands "));
+    assert_eq!(named, [] as [&str; 0]);
+}
+
+/// What the page sends back when the owner taps "Archive".
+fn archiving(shown: &Value) -> Value {
     let all = |list: &str, fields: &[&str]| -> Value {
         let list = shown[list].as_array().unwrap().iter();
         let part = |one: &Value| -> Value {
@@ -2672,7 +2722,7 @@ finish
     tap_a_review(&mut taps, &place, &project);
     end_work(&mut taps, &project, &id);
     tap_things_outside(&mut taps.left);
-    remove_it_all(&mut taps, &place);
+    archive_it_all(&mut taps, &place);
 
     let left: Vec<_> = taps.left.iter().map(|tap| &tap.route).collect();
     assert!(left.is_empty(), "nobody tapped {left:?}");

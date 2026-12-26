@@ -689,12 +689,12 @@ pub fn pausing() -> Pausing {
     }
 }
 
-pub fn removing() -> Removing {
+pub fn archiving() -> Archiving {
     let other = |id: &str, title: &str| TaskTitle {
         task_id: s(id),
         title: s(title),
     };
-    Removing {
+    Archiving {
         newest: 2,
         running: pausing().running,
         open_tasks: 3,
@@ -709,13 +709,14 @@ pub fn removing() -> Removing {
     }
 }
 
-pub fn removed_project() -> RemovedProject {
-    RemovedProject {
+pub fn archived_project() -> ArchivedProject {
+    ArchivedProject {
         id: s("tide"),
         name: s("Tide"),
         repo: s("/code/tide"),
         base: s("main"),
         open_tasks: 3,
+        tasks: 5,
         pause: 4,
         at: s(AT),
         by: s("Drew"),
@@ -1681,12 +1682,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
         ),
         (
-            "RemoveProject",
+            "ArchiveProject",
             json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}], "openTasks": 2,
             "pullRequests": [{"taskId": "t", "number": 12}], "waitedForBy": ["t-7"]}),
         ),
         ("SeenPullRequest", json!({"taskId": "t", "number": 12})),
         ("BringProjectBack", json!({"requestId": "1", "pause": 1})),
+        (
+            "DeleteProject",
+            json!({"requestId": "1", "pause": 1, "name": "Tide"}),
+        ),
         (
             "GoOn",
             json!({"requestId": "1", "pause": 1, "starts": [{"phaseId": "p", "approval": 4}]}),

@@ -2,15 +2,16 @@ import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { DropdownMenuItem, DropdownMenuLink } from "../components/dropdown-menu.tsx";
-import { Gear, Pause, Plus, PullRequest } from "../components/icons.tsx";
+import { Archive, Gear, Pause, Plus, PullRequest } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { useLines } from "../frame/lines.ts";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Missing, Title, WaitPage } from "../ui/parts.tsx";
+import { Title, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { focusOn, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
+import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
 import { Ask, ASK, AskLead, LeadButton } from "./Ask.tsx";
 import { WISH } from "./HandOver.tsx";
 import { PauseArea, usePausing } from "./Pause.tsx";
@@ -26,7 +27,7 @@ export function ProjectPage({ id }: { id: string }) {
     <WaitPage of={useRead(paths.read.projects)} name="project">
       {(all) => {
         const project = all.find((p) => p.id === id);
-        return project ? <Whole project={project} work={work} /> : <Missing title="This project does not exist" />;
+        return project ? <Whole project={project} work={work} /> : <NoProject id={id} />;
       }}
     </WaitPage>
   );
@@ -35,6 +36,7 @@ export function ProjectPage({ id }: { id: string }) {
 function Whole({ project, work }: { project: Project; work: Work }) {
   const { id } = project;
   const pausing = usePausing(project);
+  const archiving = useArchiving(project);
   const lines = useLines(work)?.filter((one) => one.project?.id === id);
   const { tasks, initiatives } = work;
   const empty = lines?.length === 0 && tasks !== undefined && initiatives.value !== undefined && ![...tasks, ...initiatives.value].some(({ projectId }) => projectId === id);
@@ -42,7 +44,7 @@ function Whole({ project, work }: { project: Project; work: Work }) {
     <Page>
       <Title name={project.name} className="sr-only"><Inert text={project.name} /></Title>
       <BarEnd>
-        <PriorityMenu of="project" id={id} priority={project.priority}>
+        <PriorityMenu of="project" id={id} priority={project.priority} last={<DropdownMenuItem onClick={archiving.archive}><Archive />Archive</DropdownMenuItem>}>
           <DropdownMenuLink href={href(["projects", id, "settings"])}><Gear />Settings</DropdownMenuLink>
           {!project.paused && <DropdownMenuItem onClick={pausing.pause}><Pause />Pause</DropdownMenuItem>}
           <DropdownMenuLink href={href(["projects", id, "new-initiative"])}><Plus />New initiative</DropdownMenuLink>
@@ -51,7 +53,8 @@ function Whole({ project, work }: { project: Project; work: Work }) {
         </PriorityMenu>
         <LeadButton project={id} asks={lines?.some(({ line }) => line.of === "lead" || line.of === "list") ?? false} />
       </BarEnd>
-      <PauseArea project={project} tasks={tasks} {...pausing} />
+      <ArchiveArea project={project} back="more" {...archiving} />
+      <PauseArea project={project} tasks={tasks} {...pausing} asked={pausing.asked && !archiving.asked} />
       {empty ? <First project={project} /> : <><WorkView work={work} of={{ project: id }} /><AskLead project={project} /></>}
     </Page>
   );

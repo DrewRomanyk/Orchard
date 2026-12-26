@@ -77,6 +77,12 @@ impl OneEach {
     }
 }
 
+impl OneEach {
+    pub fn is_busy(&self, project: &str) -> bool {
+        lock(&self.0).contains_key(project)
+    }
+}
+
 impl Turn {
     /// Whether to do it once more. If not, the next one begins anew.
     pub fn goes_on(&mut self, is_closing: bool) -> bool {
@@ -97,6 +103,12 @@ impl Drop for Turn {
         if !self.is_over {
             lock(&self.all.0).remove(&self.project);
         }
+    }
+}
+
+impl Checks {
+    pub fn is_busy(&self, project: &str) -> bool {
+        self.busy.is_busy(project)
     }
 }
 
@@ -253,7 +265,7 @@ impl Orchard {
         };
         // It stays the next one, and starts over once the project is back.
         let was_cut_off = state == CheckState::Cancelled && !by_owner;
-        if was_cut_off && self.store.is_removed(SPACE, &project.id).await? {
+        if was_cut_off && self.store.is_archived(SPACE, &project.id).await? {
             return Ok(false);
         }
         fault::point("check ended");

@@ -916,7 +916,7 @@ impl Store {
         sqlx::query_scalar(
             "SELECT s.task FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
             WHERE s.space=?1 AND s.state='half' AND 'maybe' IN (s.branch_there, s.request_there)
-            AND t.project NOT IN (SELECT project FROM removed_projects WHERE space=?1)
+            AND t.project NOT IN (SELECT project FROM archived_projects WHERE space=?1)
             ORDER BY s.rowid",
         )
         .bind(space)

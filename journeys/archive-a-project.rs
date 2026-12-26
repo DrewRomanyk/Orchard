@@ -1,4 +1,4 @@
-//! The owner removes a project from the list and brings it back. Nothing of it is deleted, and until
+//! The owner archives a project and brings it back. Nothing of it is deleted, and until
 //! it is back nothing in it starts or changes. Each case runs over real connections to one SQLite
 //! file. The Host, its Lead and workers are stand-ins.
 
@@ -10,16 +10,16 @@ use std::collections::BTreeSet;
 use desk::*;
 use orchard_core::{handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Ending, Finished, Left, NewDraft, NewSending, PauseShown, Progress, Refusal, Removing, Running,
-    Saving, SeenRemoving, SendingState, Stood, Store, TakingUp, Tap, Tapped, There, UpstreamView,
+    Ending, Finished, Left, NewDraft, NewSending, PauseShown, Progress, Refusal, Archiving, Running,
+    Saving, SeenArchiving, SendingState, Stood, Store, TakingUp, Tap, Tapped, There, UpstreamView,
     Worker,
 };
 use sqlx::Result;
 
-const REMOVED: Refusal = Refusal::ProjectRemoved;
+const ARCHIVED: Refusal = Refusal::ProjectArchived;
 const PAUSED: Refusal = Refusal::Handoff(Blocked::Paused);
 
-/// What the page sends back when the owner taps "Remove it".
+/// What the page sends back when the owner taps "Archive".
 #[derive(Clone)]
 struct Card {
     newest: i64,
@@ -30,7 +30,7 @@ struct Card {
 }
 
 impl Card {
-    fn of(shown: &Removing) -> Self {
+    fn of(shown: &Archiving) -> Self {
         let runs = shown.running.iter();
         let requests = shown.pull_requests.iter();
         let waiters = shown.waited_for_by.iter();
@@ -45,8 +45,8 @@ impl Card {
         }
     }
 
-    fn seen(&self) -> SeenRemoving<'_> {
-        SeenRemoving {
+    fn seen(&self) -> SeenArchiving<'_> {
+        SeenArchiving {
             newest: self.newest,
             stops: &self.stops,
             open_tasks: self.open_tasks,
@@ -56,12 +56,12 @@ impl Card {
     }
 }
 
-trait Removals {
+trait Archives {
     async fn card(&self) -> Result<Card>;
-    async fn remove_as(&self, tap: Tap<'_>, card: &Card) -> Result<Tapped<Vec<Worker>>>;
-    async fn remove(&self) -> Result<Vec<Worker>>;
+    async fn archive_as(&self, tap: Tap<'_>, card: &Card) -> Result<Tapped<Vec<Worker>>>;
+    async fn archive(&self) -> Result<Vec<Worker>>;
     async fn bring_back(&self) -> Result<()>;
-    /// The names of the listed projects, and of the ones that were removed.
+    /// The names of the listed projects, and of the ones that were archived.
     async fn lists(&self) -> Result<(usize, usize)>;
     /// Another project in the same Orchard. The cases go on with the first one.
     async fn elsewhere(&mut self) -> Result<String>;
@@ -69,24 +69,24 @@ trait Removals {
     async fn sends(&self, task: &str) -> Result<(String, i64)>;
 }
 
-impl Removals for Desk {
+impl Archives for Desk {
     async fn card(&self) -> Result<Card> {
-        Ok(Card::of(&self.store.removing("home", &self.project).await?))
+        Ok(Card::of(&self.store.archiving("home", &self.project).await?))
     }
 
-    async fn remove_as(&self, tap: Tap<'_>, card: &Card) -> Result<Tapped<Vec<Worker>>> {
+    async fn archive_as(&self, tap: Tap<'_>, card: &Card) -> Result<Tapped<Vec<Worker>>> {
         self.store
-            .remove_project(tap, &self.project, card.seen())
+            .archive_project(tap, &self.project, card.seen())
             .await
     }
 
-    async fn remove(&self) -> Result<Vec<Worker>> {
-        Ok(done(self.remove_as(tap(), &self.card().await?).await?))
+    async fn archive(&self) -> Result<Vec<Worker>> {
+        Ok(done(self.archive_as(tap(), &self.card().await?).await?))
     }
 
     async fn bring_back(&self) -> Result<()> {
-        let removed = self.store.removed_projects("home").await?;
-        let own = removed.iter().find(|one| one.id == self.project).unwrap();
+        let archived = self.store.archived_projects("home").await?;
+        let own = archived.iter().find(|one| one.id == self.project).unwrap();
         done(
             (self.store)
                 .bring_project_back(tap(), &own.id, own.pause)
@@ -99,7 +99,7 @@ impl Removals for Desk {
         let listed = self.store.projects("home").await?;
         Ok((
             listed.len(),
-            self.store.removed_projects("home").await?.len(),
+            self.store.archived_projects("home").await?.len(),
         ))
     }
 
@@ -149,7 +149,7 @@ impl Removals for Desk {
 
 /// The one in the issue: two workers are at it, and it is brought back a day later.
 #[tokio::test]
-async fn a_removed_project_is_gone_until_it_is_brought_back_paused() -> Result<()> {
+async fn an_archived_project_is_gone_until_it_is_brought_back_paused() -> Result<()> {
     let mut desk = Desk::open().await?;
     let other = desk.elsewhere().await?;
     let there = desk.in_project(&other, async |desk| desk.ready("Elsewhere").await);
@@ -171,10 +171,10 @@ async fn a_removed_project_is_gone_until_it_is_brought_back_paused() -> Result<(
     let saved = desk.store.save(&first.worker, saving).await?;
     assert_eq!(saved, Progress::Saved(1));
 
-    let shown = desk.store.removing("home", &desk.project).await?;
+    let shown = desk.store.archiving("home", &desk.project).await?;
     assert_eq!((shown.running.len(), shown.open_tasks), (2, 3));
     assert!(shown.pull_requests.is_empty() && shown.waited_for_by.is_empty());
-    let mut stopped = desk.remove().await?;
+    let mut stopped = desk.archive().await?;
     stopped.sort_by(|a, b| a.phase.cmp(&b.phase));
     let mut both = vec![first.worker.clone(), second.worker.clone()];
     both.sort_by(|a, b| a.phase.cmp(&b.phase));
@@ -186,9 +186,9 @@ async fn a_removed_project_is_gone_until_it_is_brought_back_paused() -> Result<(
 
     for _ in 0..2 {
         assert_eq!(desk.lists().await?, (1, 1));
-        let removed = desk.store.removed_projects("home").await?.remove(0);
-        assert_eq!((&*removed.id, removed.open_tasks), (&*desk.project, 3));
-        assert_eq!((&*removed.repo, &*removed.by), ("/repo", "drew"));
+        let archived = desk.store.archived_projects("home").await?.remove(0);
+        assert_eq!((&*archived.id, archived.open_tasks), (&*desk.project, 3));
+        assert_eq!((&*archived.repo, &*archived.by), ("/repo", "drew"));
         let inbox = desk.store.inbox("home").await?;
         assert!(inbox.tasks.iter().all(|task| task.project == other));
         assert_eq!(inbox.paused, [""; 0]);
@@ -198,8 +198,8 @@ async fn a_removed_project_is_gone_until_it_is_brought_back_paused() -> Result<(
         let start = (desk.store).start_approved("home", &phase, "base", order(), Some("drew"));
         assert_eq!(start.await?.err(), Some(PAUSED));
         // A link to one of its tasks still finds it, and says why nothing can be done there.
-        assert!(desk.plan(&a).await?.removed);
-        assert!(!desk.plan(&there).await?.removed);
+        assert!(desk.plan(&a).await?.archived);
+        assert!(!desk.plan(&there).await?.archived);
         desk.restart().await?;
     }
 
@@ -251,13 +251,13 @@ async fn a_page_from_before_the_removal_changes_nothing() -> Result<()> {
         number: desk.sees(&task).await?.number,
         ..seen
     };
-    desk.remove().await?;
+    desk.archive().await?;
 
-    let no = Tapped::Refused(REMOVED);
+    let no = Tapped::Refused(ARCHIVED);
     assert_eq!(desk.decide(store, tap(), &result).await?, no);
     assert_eq!(
         store.revise(tap(), &task, "Another", 1).await?.err(),
-        REMOVED
+        ARCHIVED
     );
     assert_eq!(store.take(tap(), &question, 1).await?, no);
     assert_eq!(store.choose_task(tap(), &asks, pause).await?, no);
@@ -268,15 +268,15 @@ async fn a_page_from_before_the_removal_changes_nothing() -> Result<()> {
         ..TakingUp::default()
     };
     assert_eq!(store.take_up(tap(), &dropped, up).await?, no);
-    assert_eq!(desk.new_task("New", None).await?.err(), REMOVED);
+    assert_eq!(desk.new_task("New", None).await?.err(), ARCHIVED);
     let go_on = store.go_on(tap(), &desk.project, pause.number, &[]);
     assert_eq!(go_on.await?, no);
     let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
-    assert_eq!(lead.await?.err(), REMOVED);
+    assert_eq!(lead.await?.err(), ARCHIVED);
     let start = (store)
         .start(tap(), &phase, "base", &[], &[], order())
         .await?;
-    assert_eq!(start.err(), REMOVED);
+    assert_eq!(start.err(), ARCHIVED);
 
     // What was delivered in time is there, and waits for the owner again.
     desk.bring_back().await?;
@@ -300,10 +300,11 @@ impl<T: std::fmt::Debug> Why for Tapped<T> {
     }
 }
 
-/// The taps that a removed project does not refuse, and why.
+/// The taps that an archived project does not refuse, and why.
 const STILL: &[(&str, &str)] = &[
     ("create_project", "about no project that is there"),
     ("bring_project_back", "ends it"),
+    ("delete_project", "only an archived one can be deleted"),
     ("stop", "a worker can be stopped at any time"),
     ("decline_proposal", "asks after its project, see below"),
     ("accept_proposal", "asks after its project, see below"),
@@ -317,6 +318,13 @@ const STILL: &[(&str, &str)] = &[
     ("start_thread", "a thread belongs to no project"),
     ("write_in_thread", "a thread belongs to no project"),
     ("put_away", "a thread belongs to no project"),
+    ("acted_before", "an artifact can belong to several projects"),
+    ("begin_action", "an artifact can belong to several projects"),
+    ("settle_action", "an artifact can belong to several projects"),
+    ("decline_action", "an artifact can belong to several projects"),
+    ("shown_link", "only if there is no such link"),
+    ("sort_home", "about Home"),
+    ("look_at_answers", "decides nothing"),
     ("set_budget", "about an account"),
     ("set_balanced", "about an account"),
     ("set_starts", "about an account"),
@@ -346,7 +354,7 @@ fn only_what_is_about_no_project_is_not_refused() {
 }
 
 #[tokio::test]
-async fn a_card_that_is_out_of_date_removes_nothing() -> Result<()> {
+async fn a_card_that_is_out_of_date_archives_nothing() -> Result<()> {
     let mut desk = Desk::open().await?;
     let sent = desk.ready("Sent").await?;
     let on = desk.sends(&sent).await?;
@@ -394,7 +402,7 @@ async fn a_card_that_is_out_of_date_removes_nothing() -> Result<()> {
     for (what, change) in changes {
         let mut old = card.clone();
         change(&mut old);
-        let said = desk.remove_as(tap(), &old).await?;
+        let said = desk.archive_as(tap(), &old).await?;
         assert_eq!(said, Tapped::Refused(Refusal::Outdated), "{what}");
         assert_eq!(desk.lists().await?, (2, 0), "{what}");
         assert_eq!(desk.phases(&own).await?[0].1, Status::Working, "{what}");
@@ -402,14 +410,14 @@ async fn a_card_that_is_out_of_date_removes_nothing() -> Result<()> {
     // A worker that ended by itself since is no reason to ask again.
     let mut ended = card.clone();
     ended.stops.push(("p999".into(), 1));
-    let stopped = done(desk.remove_as(tap(), &ended).await?);
+    let stopped = done(desk.archive_as(tap(), &ended).await?);
     assert_eq!(stopped, [worker]);
 
     // The one that waits goes on waiting, says why, and the owner can take the wait away.
     let plan_now = desk.plan(&waiter).await?;
     let says = format!("{:?}", plan_now.waits);
     assert!(
-        says.contains("“Alarms” was removed from the list."),
+        says.contains("“Alarms” is archived."),
         "{says}"
     );
     let free = plan(plan_now.version, &[]);
@@ -432,7 +440,7 @@ async fn half_a_pull_request_is_finished_or_left_first() -> Result<()> {
     let task = desk.ready("Alarms").await?;
     let on = desk.sends(&task).await?;
     let refused = Tapped::Refused(Refusal::HalfSent("Alarms".into()));
-    assert_eq!(desk.remove_as(tap(), &desk.card().await?).await?, refused);
+    assert_eq!(desk.archive_as(tap(), &desk.card().await?).await?, refused);
     let half = SendingState::Half {
         why: "GitHub did not answer.".into(),
         seen: String::new(),
@@ -444,15 +452,15 @@ async fn half_a_pull_request_is_finished_or_left_first() -> Result<()> {
     (desk.store)
         .sent("home", (&on.0, on.1), &half, there)
         .await?;
-    let shown = desk.store.removing("home", &desk.project).await?;
+    let shown = desk.store.archiving("home", &desk.project).await?;
     assert_eq!(shown.half_sent, [(task.clone(), "Alarms".to_owned())]);
-    assert_eq!(desk.remove_as(tap(), &desk.card().await?).await?, refused);
+    assert_eq!(desk.archive_as(tap(), &desk.card().await?).await?, refused);
     assert_eq!(desk.lists().await?, (1, 0));
 
     let was = desk.store.half_sendings("home").await?.remove(0).1;
     let leave = (desk.store).leave_sending(tap(), &task, (&on.0, on.1), Some(&was));
     done(leave.await?);
-    desk.remove().await?;
+    desk.archive().await?;
     assert_eq!(desk.lists().await?, (0, 1));
     Ok(())
 }
@@ -486,7 +494,7 @@ async fn a_worker_and_a_lead_that_are_cut_off_add_nothing_more() -> Result<()> {
     let saved = store.save(&handed.worker, saving(0)).await?;
     assert_eq!(saved, Progress::Saved(1));
 
-    let mut stopped = desk.remove().await?;
+    let mut stopped = desk.archive().await?;
     stopped.sort_by(|a, b| a.phase.cmp(&b.phase));
     assert!(stopped.contains(&lead) && stopped.contains(&handed.worker));
     let late = store
@@ -515,7 +523,7 @@ async fn a_worker_and_a_lead_that_are_cut_off_add_nothing_more() -> Result<()> {
 /// A connected tool does not see the project, so it cannot leave anything for it. What it left
 /// before waits for the owner.
 #[tokio::test]
-async fn a_connected_tool_leaves_nothing_for_a_removed_project() -> Result<()> {
+async fn a_connected_tool_leaves_nothing_for_an_archived_project() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let token = &*"t".repeat(64);
@@ -529,28 +537,28 @@ async fn a_connected_tool_leaves_nothing_for_a_removed_project() -> Result<()> {
     };
     let left = store.leave_draft("home", token, "a", new).await?;
     assert!(matches!(left, Left::Here { .. }), "{left:?}");
-    desk.remove().await?;
+    desk.archive().await?;
     let left = store.leave_draft("home", token, "b", new).await?;
     assert_eq!(left, Left::NoProject);
     assert_eq!(store.drafts("home").await?.len(), 1);
     Ok(())
 }
 
-/// An Orchard from before knows no removed projects. It shows this one paused, and once the owner
+/// An Orchard from before knows no archived projects. It shows this one paused, and once the owner
 /// lets it go on there, it is simply back. Otherwise something hidden would run.
 #[tokio::test]
 async fn a_pause_that_an_older_orchard_ends_brings_the_project_back() -> Result<()> {
     let mut desk = Desk::open().await?;
     let task = desk.ready("Approved").await?;
     done(desk.by_itself(&task, &[0]).await?);
-    desk.remove().await?;
+    desk.archive().await?;
     let older = "UPDATE pauses SET ended_at=at+1, ended_by='drew' WHERE ended_at IS NULL";
     sqlx::raw_sql(older).execute(&desk.raw).await?;
     desk.restart().await?;
     assert_eq!(desk.lists().await?, (1, 0));
     assert_eq!(desk.store.to_start("home").await?.len(), 1);
-    // The next removal is another one.
-    desk.remove().await?;
+    // The next one is another one.
+    desk.archive().await?;
     assert_eq!(desk.lists().await?, (0, 1));
     Ok(())
 }
@@ -569,30 +577,30 @@ async fn a_task_that_went_on_in_an_earlier_pause_is_held_too() -> Result<()> {
     let shown = desk.sees(&task).await?;
     done(desk.store.choose_task(tap(), &task, shown).await?);
     assert_eq!(desk.store.to_start("home").await?.len(), 1);
-    desk.remove().await?;
+    desk.archive().await?;
     assert!(desk.store.to_start("home").await?.is_empty());
     desk.bring_back().await?;
     assert!(desk.store.to_start("home").await?.is_empty());
     Ok(())
 }
 
-/// The page can send a tap twice, and one that is old names a removal from before.
+/// The page can send a tap twice, and one that is old names one from before.
 #[tokio::test]
 async fn bringing_back_is_for_the_removal_on_screen() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let card = desk.card().await?;
-    let twice = named("remove");
-    done(desk.remove_as(twice, &card).await?);
-    let again = desk.remove_as(twice, &card).await?;
+    let twice = named("archive");
+    done(desk.archive_as(twice, &card).await?);
+    let again = desk.archive_as(twice, &card).await?;
     assert!(!matches!(again, Tapped::Done(_)), "{again:?}");
     assert_eq!(desk.lists().await?, (0, 1));
-    let first = store.removed_projects("home").await?.remove(0).pause;
+    let first = store.archived_projects("home").await?.remove(0).pause;
     let back = named("back");
     done(store.bring_project_back(back, &desk.project, first).await?);
     let again = store.bring_project_back(back, &desk.project, first).await?;
     assert_eq!(again, Tapped::Repeat(desk.project.clone()));
-    desk.remove().await?;
+    desk.archive().await?;
     let old = store
         .bring_project_back(tap(), &desk.project, first)
         .await?;
@@ -609,37 +617,139 @@ async fn a_crash_during_the_removal_leaves_all_or_nothing() -> Result<()> {
         let task = desk.ready("Works").await?;
         let worker = done(desk.start(&task, 0).await?).worker;
         let card = desk.card().await?;
-        let whole = cut_short(cuts, desk.remove_as(named("remove"), &card)).await;
+        let whole = cut_short(cuts, desk.archive_as(named("archive"), &card)).await;
         // Another connection sees what a new Host would.
         let next = Store::open(&desk.file).await?;
         std::mem::replace(&mut desk.store, next).close().await;
-        let removed = desk.lists().await? == (0, 1);
+        let archived = desk.lists().await? == (0, 1);
         let works = desk.phases(&task).await?[0].1 == Status::Working;
         let paused = "SELECT count(*) FROM pauses";
         let paused: i64 = sqlx::query_scalar(paused).fetch_one(&desk.raw).await?;
-        assert_eq!((works, paused == 0), (!removed, !removed), "after {cuts}");
+        assert_eq!((works, paused == 0), (!archived, !archived), "after {cuts}");
         if let Some(whole) = whole {
             assert_eq!(done(whole?), [worker]);
             break;
         }
-        before += usize::from(!removed);
+        before += usize::from(!archived);
         cuts += 1;
     }
     assert!(before > 0);
     Ok(())
 }
 
-/// Number 40 had no removals.
+/// Number 40 had no archives.
 #[tokio::test]
 async fn data_of_number_40_can_be_removed() -> Result<()> {
     let mut desk = Desk::open().await?;
-    let before = "DROP VIEW removed_projects; DROP TABLE removals; PRAGMA user_version = 40;";
+    let before = "DROP VIEW archived_projects; DROP TABLE archives; PRAGMA user_version = 40;";
     sqlx::raw_sql(before).execute(&desk.raw).await?;
     desk.restart().await?;
     let version = sqlx::query_scalar("PRAGMA user_version");
     let version: i64 = version.fetch_one(&desk.raw).await?;
     assert!(version > 40, "an Orchard of number 40 would show it");
-    desk.remove().await?;
+    desk.archive().await?;
     assert_eq!(desk.lists().await?, (0, 1));
+    Ok(())
+}
+
+/// Every row of every table, as text. Only a few numbers are left out, which name nothing.
+async fn rows(desk: &Desk) -> Result<Vec<String>> {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('changes', 'commands')",
+    )
+    .fetch_all(&desk.raw)
+    .await?;
+    let mut all = Vec::new();
+    for table in tables {
+        let columns: Vec<String> = sqlx::query_scalar(&format!(
+            "SELECT 'quote(\"'||name||'\")' FROM pragma_table_info('{table}')"
+        ))
+        .fetch_all(&desk.raw)
+        .await?;
+        let columns = columns.join("||' '||");
+        let found = format!("SELECT '{table} '||{columns} FROM \"{table}\"");
+        all.extend(sqlx::query_scalar(&found).fetch_all(&desk.raw).await?);
+    }
+    Ok(all)
+}
+
+/// The owner deletes an archived project by its name. Nothing of another one goes with it.
+#[tokio::test]
+async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let there = desk.in_project(&other, async |desk| {
+        let task = desk.ready("Elsewhere").await?;
+        desk.accept(&task, 0).await?;
+        Ok::<_, sqlx::Error>(task)
+    });
+    let there = there.await?;
+    let before = rows(&desk).await?;
+    let task = desk.ready("Secret alarms").await?;
+    desk.accept(&task, 0).await?;
+    let asks = desk.ready("Secret question").await?;
+    desk.ask(&asks).await?;
+    let own = desk.project.clone();
+    let delete = async |pause: i64, name: &str| {
+        let delete = desk.store.delete_project(tap(), &own, pause, name);
+        delete.await
+    };
+
+    // One that is in the list is not archived, whatever was typed.
+    let name = desk.store.projects("home").await?[0].name.clone();
+    let no = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(delete(1, &name).await?, no);
+    desk.archive().await?;
+    let shown = desk.store.archived_projects("home").await?.remove(0);
+    assert_eq!((shown.tasks, &*shown.name), (2, &*name));
+    assert_eq!(delete(shown.pause + 1, &name).await?, no);
+    assert_eq!(delete(shown.pause, "Another").await?, no);
+
+    // A worker that was cut off a moment ago can still write.
+    let runs = Tapped::Refused(Refusal::StillRuns);
+    assert_eq!(delete(shown.pause, &name).await?, runs);
+    sqlx::query("UPDATE workers SET stopped=1 WHERE state<>'active'")
+        .execute(&desk.raw)
+        .await?;
+
+    // Nothing starts because what it waited for is gone, also not after its own project comes back.
+    let waits = [self::on(&task)];
+    let set = desk.store.set_plan(tap(), &there, plan(0, &waits)).await?;
+    done(set.unwrap());
+    let waited = Tapped::Refused(Refusal::WaitedFor("Elsewhere".into()));
+    assert_eq!(delete(shown.pause, &name).await?, waited);
+    desk.in_project(&other, async |desk| desk.archive().await).await?;
+    assert_eq!(delete(shown.pause, &name).await?, waited);
+    desk.in_project(&other, async |desk| desk.bring_back().await).await?;
+    let version = desk.plan(&there).await?.version;
+    let set = desk.store.set_plan(tap(), &there, plan(version, &[])).await?;
+    done(set.unwrap());
+
+    done(delete(shown.pause, &name).await?);
+    assert_eq!(delete(shown.pause, &name).await?, Tapped::Refused(Refusal::Missing));
+    assert_eq!(desk.lists().await?, (1, 0));
+    let left = desk.store.deletions("home").await?;
+    assert_eq!((&*left[0].0, left[0].1.len()), (&*own, 2));
+    desk.store.deleted("home", &own).await?;
+    let after = rows(&desk).await?;
+    for word in ["Secret", &format!("'{own}'"), &format!("'{task}'")] {
+        let named: Vec<_> = after.iter().filter(|row| row.contains(word)).collect();
+        assert!(named.is_empty(), "{word} in {named:#?}");
+    }
+    let taps: Vec<String> = sqlx::query_scalar("SELECT what FROM commands")
+        .fetch_all(&desk.raw)
+        .await?;
+    assert!(!taps.iter().any(|what| what.contains("Secret")));
+    // The other one has everything that it had, apart from what goes up with each change.
+    let moves = ["ids", "clock", "sqlite_sequence", "plans", "pauses", "archives", "workers", "projects"];
+    for row in before {
+        if row.contains(&format!("'{own}'")) || moves.iter().any(|t| row.starts_with(&format!("{t} "))) {
+            continue;
+        }
+        assert!(after.contains(&row), "{row} is gone");
+    }
+    let broken: Vec<(String, Option<i64>, String, i64)> =
+        sqlx::query_as("PRAGMA foreign_key_check").fetch_all(&desk.raw).await?;
+    assert_eq!(broken, []);
     Ok(())
 }

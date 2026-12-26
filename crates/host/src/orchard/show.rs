@@ -1396,7 +1396,7 @@ pub fn at_work(
 }
 
 /// `tasks` are all of the project.
-pub fn removing(now: store::Removing, tasks: &[store::TaskLine]) -> Removing {
+pub fn archiving(now: store::Archiving, tasks: &[store::TaskLine]) -> Archiving {
     let title = |(task_id, title)| TaskTitle { task_id, title };
     let requests = now.pull_requests.into_iter().map(|one| OpenRequest {
         url: super::reviews::link(&one.host, &one.repository, &one.number.to_string()),
@@ -1404,7 +1404,7 @@ pub fn removing(now: store::Removing, tasks: &[store::TaskLine]) -> Removing {
         title: one.title,
         number: one.number,
     });
-    Removing {
+    Archiving {
         newest: now.newest,
         running: at_work(now.running, tasks, &[]),
         open_tasks: now.open_tasks,
@@ -1414,13 +1414,14 @@ pub fn removing(now: store::Removing, tasks: &[store::TaskLine]) -> Removing {
     }
 }
 
-pub fn removed_project(one: store::RemovedProject) -> RemovedProject {
-    RemovedProject {
+pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
+    ArchivedProject {
         id: one.id,
         name: one.name,
         repo: one.repo,
         base: one.base,
         open_tasks: one.open_tasks,
+        tasks: one.tasks,
         pause: one.pause,
         at: moment(one.at),
         by: one.by,

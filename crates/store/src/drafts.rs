@@ -203,7 +203,7 @@ impl Store {
         }
         let known: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM projects WHERE space=?1 AND id=?2)
-                AND NOT EXISTS (SELECT 1 FROM removed_projects WHERE space=?1 AND project=?2)",
+                AND NOT EXISTS (SELECT 1 FROM archived_projects WHERE space=?1 AND project=?2)",
         )
         .bind(space)
         .bind(new.project)

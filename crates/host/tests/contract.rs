@@ -236,10 +236,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         })],
     );
     add("Pausing", vec![json(&pausing())]);
-    add("Removing", vec![json(&removing())]);
-    add("OpenRequest", vec![json(&removing().pull_requests[0])]);
-    add("TaskTitle", vec![json(&removing().half_sent[0])]);
-    add("RemovedProject", vec![json(&removed_project())]);
+    add("Archiving", vec![json(&archiving())]);
+    add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
+    add("TaskTitle", vec![json(&archiving().half_sent[0])]);
+    add("ArchivedProject", vec![json(&archived_project())]);
     add("Paused", vec![json(&paused())]);
     add("WaitsThere", vec![json(&waits_there())]);
     let mut running = pausing().running;
@@ -431,7 +431,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         [
             all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
             vec![json(&Refusal {
-                removed_project: Some(s("tide")),
+                archived_project: Some(s("tide")),
                 ..Refusal::new(Problem::Blocked, "No.")
             })],
         ]
@@ -790,9 +790,10 @@ fn the_host_reads_what_the_client_sends() {
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
             "PauseProject" => reads::<PauseProject>(name, &body, required),
-            "RemoveProject" => reads::<RemoveProject>(name, &body, required),
+            "ArchiveProject" => reads::<ArchiveProject>(name, &body, required),
             "SeenPullRequest" => reads::<SeenPullRequest>(name, &body, required),
             "BringProjectBack" => reads::<BringProjectBack>(name, &body, required),
+            "DeleteProject" => reads::<DeleteProject>(name, &body, required),
             "GoOn" => reads::<GoOn>(name, &body, required),
             "SeenStart" => reads::<SeenStart>(name, &body, required),
             "InPause" => reads::<InPause>(name, &body, required),

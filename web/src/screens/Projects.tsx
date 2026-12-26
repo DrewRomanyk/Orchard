@@ -4,6 +4,7 @@ import { Title, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
+import { ArchivedProjects } from "./Archived.tsx";
 
 export function ProjectsPage() {
   return (
@@ -27,6 +28,7 @@ export function ProjectsPage() {
           </ul>
         )}
       </Wait>
+      <ArchivedProjects />
     </div>
   );
 }

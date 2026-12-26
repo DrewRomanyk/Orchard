@@ -92,6 +92,10 @@ export const read = {
   proposals: (id: T.Id) => `${project(id)}/proposals` as Read<T.Proposal[]>,
   /** What pausing it, or going on, would be about now. */
   pausing: (id: T.Id) => `${project(id)}/pause` as Read<T.Pausing>,
+  /** What archiving it would be about now. */
+  archiving: (id: T.Id) => `${project(id)}/archive` as Read<T.Archiving>,
+  /** Those that the owner can bring back, the newest first. */
+  archived: "/api/archived-projects" as Read<T.ArchivedProject[]>,
   leadNotes: (id: T.Id) => `${project(id)}/lead/notes` as Read<T.Changes>,
   kinds: kinds as Read<T.Kinds>,
   /** Of all tasks. */

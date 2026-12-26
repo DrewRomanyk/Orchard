@@ -565,7 +565,7 @@ impl Store {
             "SELECT project, message, max(number) AS newest, at FROM proposals WHERE space=?1
             GROUP BY project, message
             HAVING newest NOT IN (SELECT number FROM proposal_decisions WHERE space=?1)
-            AND project NOT IN (SELECT project FROM removed_projects WHERE space=?1)
+            AND project NOT IN (SELECT project FROM archived_projects WHERE space=?1)
             ORDER BY newest",
         )
         .bind(space)

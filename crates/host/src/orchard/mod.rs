@@ -679,7 +679,7 @@ impl Orchard {
         let projects = self.store.projects(SPACE).await?;
         match projects.into_iter().find(|project| project.id == id) {
             Some(found) => Ok(found),
-            None if self.store.is_removed(SPACE, id).await? => Err(owner::removed(id)),
+            None if self.store.is_archived(SPACE, id).await? => Err(owner::archived(id)),
             None => Err(nothing_here("project")),
         }
     }

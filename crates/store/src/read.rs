@@ -26,7 +26,7 @@ use crate::{
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{budget_named, kind_named},
-    removals,
+    archives,
     requests::{Receipt, Wording, kind_of},
     results::{CheckShown, Finding},
     reviews::{ReviewView, review},
@@ -305,8 +305,8 @@ pub struct TaskLine {
     pub only_reads: bool,
     /// The account of the newest run of the last phase that anybody worked on.
     pub agent: Option<String>,
-    /// The owner removed its project from the list. Nobody can change it now.
-    pub removed: bool,
+    /// The owner archived its project. Nobody can change it now.
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -785,14 +785,14 @@ impl Store {
             .collect())
     }
 
-    /// Without the ones that the owner removed, see [`Store::removed_projects`].
+    /// Without the ones that the owner archived, see [`Store::archived_projects`].
     pub async fn projects(&self, space: &str) -> Result<Vec<ProjectView>> {
         let mut tx = self.0.begin().await?;
         let rows = sqlx::query(concat!(
             "SELECT j.*, ",
             open_tasks!(),
             " AS open_tasks FROM projects j WHERE j.space=?1
-            AND j.id NOT IN (SELECT project FROM removed_projects WHERE space=?1) ORDER BY j.rowid"
+            AND j.id NOT IN (SELECT project FROM archived_projects WHERE space=?1) ORDER BY j.rowid"
         ))
         .bind(space)
         .fetch_all(&mut *tx)
@@ -840,15 +840,15 @@ impl Store {
         Ok(tasks)
     }
 
-    /// What can wait for the owner, all of it from one moment. Nothing in a removed project does.
+    /// What can wait for the owner, all of it from one moment. Nothing in an archived project does.
     pub async fn inbox(&self, space: &str) -> Result<InboxView> {
         let mut tx = self.0.begin().await?;
         let mut tasks = summaries(&mut tx, space, None).await?;
-        let removed = removals::ids(&mut tx, space).await?;
-        tasks.retain(|task| !removed.contains(&task.project));
+        let archived = archives::ids(&mut tx, space).await?;
+        tasks.retain(|task| !archived.contains(&task.project));
         let asking = asking(&mut tx, space, &tasks).await?;
         let mut paused = pauses::paused(&mut tx, space).await?;
-        paused.retain(|project| !removed.contains(project));
+        paused.retain(|project| !archived.contains(project));
         let priorities = Priorities::read(&mut tx, space).await?;
         let projects: Vec<String> = sqlx::query_scalar("SELECT id FROM projects WHERE space=?")
             .bind(space)
@@ -1286,7 +1286,7 @@ pub(crate) async fn lines(
             flag: known.flag.clone(),
             only_reads: known.only_reads,
             agent: agents.remove(&id),
-            removed: known.removed,
+            archived: known.archived,
             initiative,
             id,
         })
@@ -1390,7 +1390,7 @@ impl TaskSummary {
             agent: (self.phases.iter().rev())
                 .find_map(|phase| Some(phase.run.as_ref()?.account.clone())),
             ranked: self.ranked,
-            removed: self.plan.removed,
+            archived: self.plan.archived,
         }
     }
 }

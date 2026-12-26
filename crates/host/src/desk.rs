@@ -14,7 +14,7 @@ impl Refusal {
         Self {
             error,
             message: message.into(),
-            removed_project: None,
+            archived_project: None,
         }
     }
 }
@@ -130,10 +130,10 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         /// What pausing the project or going on would be about now.
         pausing(project: &str) -> Pausing;
-        /// What removing the project from the list would be about now.
-        removing(project: &str) -> Removing;
+        /// What archiving the project would be about now.
+        archiving(project: &str) -> Archiving;
         /// Those that the owner can bring back, the newest first.
-        removed_projects() -> Vec<RemovedProject>;
+        archived_projects() -> Vec<ArchivedProject>;
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
@@ -187,9 +187,11 @@ desk! {
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
         /// Nothing of it is deleted. Its workers stop, and it takes no tap until it is back.
-        remove_project(owner: &str, project: &str, remove: RemoveProject) -> Vec<RemovedProject>;
+        archive_project(owner: &str, project: &str, archive: ArchiveProject) -> Vec<ArchivedProject>;
         /// It comes back paused.
         bring_project_back(owner: &str, project: &str, back: BringProjectBack) -> Project;
+        /// Only an archived one of which nothing runs any more. It cannot be undone.
+        delete_project(owner: &str, project: &str, delete: DeleteProject) -> Vec<ArchivedProject>;
         /// This task goes on, and the others of its paused project do not.
         choose_task(owner: &str, task: &str, choose: InPause) -> Task;
         hold_task(owner: &str, task: &str, hold: InPause) -> Task;

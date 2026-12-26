@@ -679,6 +679,74 @@ export class Mock {
     this.changed([], [projectId]);
   }
 
+  /** What stands in no list while its project is archived. */
+  readonly archived = new Map<string, { shown: T.ArchivedProject; project: T.Project; tasks: T.Task[]; initiatives: T.InitiativeSummary[] }>();
+
+  #archivedProjects(): T.ArchivedProject[] {
+    return [...this.archived.values()].map(({ shown }) => shown).reverse();
+  }
+
+  #archiving(projectId: string): T.Archiving {
+    const mine = this.world.tasks.filter((task) => task.projectId === projectId);
+    const { running, newest } = this.#pausing(projectId);
+    const sent = mine.flatMap(({ id: taskId, title, pullRequest }) => (pullRequest ? [{ taskId, title, pullRequest }] : []));
+    const elsewhere = new Set(mine.flatMap((task) => task.waitedForBy));
+    return {
+      newest, running, openTasks: this.project(projectId).openTasks,
+      pullRequests: sent.filter(({ pullRequest }) => pullRequest.stands === "open")
+        .map(({ taskId, title, pullRequest }) => ({ taskId, title, number: pullRequest.number!, url: pullRequest.address! })),
+      waitedForBy: this.world.tasks.filter((task) => task.projectId !== projectId && elsewhere.has(task.id)).map(({ id: taskId, title }) => ({ taskId, title })),
+      halfSent: sent.filter(({ pullRequest: { state, letBe } }) => (state === "sending" || state === "half") && !letBe).map(({ taskId, title }) => ({ taskId, title })),
+    };
+  }
+
+  #archive(projectId: string, body: T.ArchiveProject): void {
+    const now = this.#archiving(projectId);
+    const [half] = now.halfSent;
+    if (half) throw new Refused("blocked", `The pull request of “${half.title}” did not get to its end. Finish it or leave it as it is, on the page of that task. Then you can archive the project.`);
+    if (now.openTasks !== body.openTasks || now.pullRequests.length !== body.pullRequests.length || now.waitedForBy.length !== body.waitedForBy.length) throw outdated("Something in this project changed meanwhile. Look at it again.");
+    delete this.project(projectId).paused;
+    this.pause(projectId, body);
+    const { world: w } = this;
+    const take = <V>(all: V[], mine: (one: V) => boolean) => {
+      const own = all.filter(mine);
+      for (const one of own) all.splice(all.indexOf(one), 1);
+      return own;
+    };
+    const project = take(w.projects, ({ id }) => id === projectId)[0]!;
+    const tasks = take(w.tasks, (task) => task.projectId === projectId);
+    const { name, repo, base, openTasks } = project;
+    const shown = { id: projectId, name, repo, base, openTasks, tasks: tasks.length, pause: project.paused!.number, at: iso(), by: w.owner };
+    this.archived.set(projectId, { shown, project, tasks, initiatives: take(w.initiatives, (one) => one.projectId === projectId) });
+    this.changed(tasks.map(({ id }) => id), [projectId]);
+  }
+
+  /** The archived project, as it was on screen. */
+  #ofArchive(projectId: string, pause: number) {
+    const one = this.archived.get(projectId);
+    if (one?.shown.pause !== pause) throw outdated("This project is back, or was archived again since. Look at it again.");
+    return one;
+  }
+
+  #bringBack(projectId: string, { pause }: T.BringProjectBack): void {
+    const { project, tasks, initiatives } = this.#ofArchive(projectId, pause);
+    this.archived.delete(projectId);
+    this.world.projects.push(project);
+    this.world.tasks.push(...tasks);
+    this.world.initiatives.push(...initiatives);
+    this.changed(tasks.map(({ id }) => id), [projectId]);
+  }
+
+  /** Something of it that has not ended yet, so it cannot be deleted. */
+  stillRuns = false;
+
+  #delete(projectId: string, { pause, name }: T.DeleteProject): void {
+    if (this.stillRuns) throw new Refused("busy", "Something of this project is still stopping, so nothing was deleted. Try again in a moment.");
+    if (this.#ofArchive(projectId, pause).shown.name !== name) throw outdated("This is not the name of the project, or it is back since. Nothing was deleted. Look at it again.");
+    this.archived.delete(projectId);
+    this.changed([], [projectId]);
+  }
+
   #goOn(projectId: string, { pause, starts }: T.GoOn): void {
     this.#samePause(projectId, pause);
     const seen = (all: { phaseId: string; approval: number }[]) => all.map(({ phaseId, approval }) => `${phaseId} ${approval}`).sort().join();
@@ -813,6 +881,7 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
+    if (kind === "archived-projects") return this.#archivedProjects();
     if (kind === "folders") return this.#folders(query.get("at") ?? "/Users/drew/code");
     if (kind === "inbox") return this.#inbox();
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
@@ -839,6 +908,7 @@ export class Mock {
       if (!id) return w.projects.map((one) => this.#withUnseen(one));
       this.project(id);
       if (part === "pause") return this.#pausing(id);
+      if (part === "archive") return this.#archiving(id);
       if (part === "tasks") return this.#summaries(w.tasks.filter((t) => t.projectId === id));
       if (part === "trials") return this.trials(id);
       if (part === "downloads") return this.downloads;
@@ -917,6 +987,14 @@ export class Mock {
     if (kind === "projects" && (part === "pause" || part === "go-on")) {
       if (!repeat) part === "pause" ? this.pause(id, body) : this.#goOn(id, body);
       return this.project(id);
+    }
+    if (kind === "projects" && (part === "archive" || part === "delete")) {
+      if (!repeat) part === "archive" ? this.#archive(id, body) : this.#delete(id, body);
+      return this.#archivedProjects();
+    }
+    if (kind === "projects" && part === "bring-back") {
+      if (!repeat) this.#bringBack(id, body);
+      return this.#withUnseen(this.project(id));
     }
     if (kind === "projects" && part === "how-to-try") {
       const project = this.project(id);

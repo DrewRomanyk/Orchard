@@ -89,7 +89,7 @@ enum Look {
 }
 
 impl Orchard {
-    /// The owner removes its project.
+    /// The owner archives its project.
     pub(super) fn stop_preview_of(&self, project: &str) {
         let of = |one: &Preview| (one.project_id == project).then(|| one.id.clone());
         let id = lock(&self.previews.0)

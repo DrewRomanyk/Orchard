@@ -26,7 +26,7 @@ mod proposals;
 mod read;
 mod readers;
 mod rebuild;
-mod removals;
+mod archives;
 mod requests;
 mod requests_outside;
 mod results;
@@ -89,7 +89,7 @@ pub use proposals::{
 };
 pub use read::*;
 pub use readers::ReaderView;
-pub use removals::{OpenPullRequest, RemovedProject, Removing, SeenRemoving};
+pub use archives::{OpenPullRequest, ArchivedProject, Archiving, SeenArchiving};
 pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{

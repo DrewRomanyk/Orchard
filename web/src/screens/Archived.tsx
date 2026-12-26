@@ -1,0 +1,216 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import * as paths from "../api/paths.ts";
+import type { ArchivedProject, ArchiveProject, Archiving, BringProjectBack, DeleteProject, Project } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { cardVariants } from "../components/card.tsx";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
+import { Close } from "../components/icons.tsx";
+import { plain } from "../text/inert.ts";
+import { Inert, OneLine } from "../text/Text.tsx";
+import { Act, Field, Missing, Place, Title, Wait, When } from "../ui/parts.tsx";
+import { go, href } from "../ui/route.ts";
+import { useShown } from "../ui/shown.ts";
+import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
+import { count } from "../ui/words.ts";
+import { oneWorker, Worker } from "./Pause.tsx";
+
+// An archived project is in no list, nothing in it runs, and nothing of it is deleted. It comes back paused.
+// Only from here it can be deleted, and that takes what Orchard has of it, never the owner's repository.
+
+/** Where a refusal appears if its button has gone. */
+const PLACE = "archive";
+
+const at = (id: string, tap: "archive" | "bring-back" | "delete") => `${paths.project(id)}/${tap}`;
+
+/** The project that this page archived last, until the owner does something else. */
+let last: ArchivedProject | undefined;
+const watchers = new Set<() => void>();
+const offer = (next: ArchivedProject | undefined) => {
+  last = next;
+  for (const tell of watchers) tell();
+};
+const watch = (tell: () => void) => {
+  watchers.add(tell);
+  return () => void watchers.delete(tell);
+};
+
+const bodyOf = ({ newest, running, openTasks, pullRequests, waitedForBy }: Archiving): Omit<ArchiveProject, "requestId"> => ({
+  newest, openTasks,
+  stops: running.map(({ phaseId, generation }) => ({ phaseId, generation })),
+  pullRequests: pullRequests.map(({ taskId, number }) => ({ taskId, number })),
+  waitedForBy: waitedForBy.map(({ taskId }) => taskId),
+});
+
+function useArchive(project: Project) {
+  const change = useChange(PLACE);
+  const send = (now: Archiving) => void change.send<ArchivedProject[], ArchiveProject>(at(project.id, "archive"), bodyOf(now), {
+    say: `${project.name} is archived`, shows: paths.read.archived,
+    done: (all) => offer(all.find(({ id }) => id === project.id)),
+    next: () => go(href(["home"])),
+  });
+  return { change, send };
+}
+
+/** One tap is enough, because it can be undone. Only what cannot be undone, such as stopping a worker, is asked about: then `asked` is true. */
+export function useArchiving(project: Project) {
+  const [asked, setAsked] = useState(false);
+  const now = useRead(paths.read.archiving(project.id)).value;
+  const { send } = useArchive(project);
+  return {
+    asked,
+    archive: () => {
+      if (now && !now.running.length && !now.waitedForBy.length && !now.halfSent.length) return send(now);
+      setAsked(true);
+      focusOn("archiving");
+    },
+    cancel: (focus: string) => { setAsked(false); focusOn(focus); },
+  };
+}
+
+/** `back` is what gets the focus if the owner lets it be. */
+export function ArchiveArea({ project, asked, cancel, back }: { project: Project; back: string } & Pick<ReturnType<typeof useArchiving>, "asked" | "cancel">) {
+  return (
+    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3 empty:hidden">
+      <Place id={PLACE} />
+      {asked && <ArchiveIt project={project} cancel={() => cancel(back)} />}
+    </div>
+  );
+}
+
+const tasks = (list: Archiving["halfSent"]) => (
+  <ul className="pl-4.5">{list.map(({ taskId, title }) => <li key={taskId}><a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a></li>)}</ul>
+);
+
+function ArchiveIt({ project, cancel }: { project: Project; cancel: () => void }) {
+  const read = useRead(paths.read.archiving(project.id));
+  const { change, send } = useArchive(project);
+  const shown = useShown(read.value, {
+    newest: "whether this project was paused",
+    // One that ended takes nothing from what the owner read.
+    running: (was, now) => (now.some((worker) => !was.some((seen) => oneWorker(seen) === oneWorker(worker))) ? "who is at work" : undefined),
+    openTasks: "how many tasks are open", pullRequests: "which pull requests are open", waitedForBy: "what waits for it",
+    halfSent: (was, now) => (now.length > was.length ? "a pull request that did not get to its end" : undefined),
+  });
+  return (
+    <section className={cardVariants()} aria-labelledby="archiving">
+      <h2 id="archiving" tabIndex={-1} className="font-sans text-lg font-semibold">Archive <Inert text={project.name} />?</h2>
+      <Wait of={read} what="what is under way in it">
+        {({ running, waitedForBy, halfSent }) => (
+          <>
+            {running.length > 0 && (
+              <div>
+                <p><b>{running.length === 1 ? "One is at work, and stops:" : `${running.length} are at work, and stop:`}</b></p>
+                <ul className="pl-4.5">{running.map((worker) => <li key={oneWorker(worker)}><Worker of={worker} lead="The Lead" /></li>)}</ul>
+                <p className="text-muted-foreground">What was saved is kept. Anything newer is set aside as unfinished.</p>
+              </div>
+            )}
+            {waitedForBy.length > 0 && <div><p>In other projects these go on waiting for it:</p>{tasks(waitedForBy)}</div>}
+            {halfSent.length > 0 && <div><p>These pull requests did not get to their end. Finish them or leave them as they are first:</p>{tasks(halfSent)}</div>}
+          </>
+        )}
+      </Wait>
+      <div className="btns">
+        <Act look="stop" change={change} shown={shown} off={read.value?.halfSent.length ? "First the pull requests above." : undefined} onAct={send}>Archive</Act>
+        <Button variant="outline" onClick={cancel}>Not now</Button>
+      </div>
+    </section>
+  );
+}
+
+/** `quiet` where it is one of several things. */
+export function BringBack({ project, name = "Bring back", quiet = false, done }: { project: ArchivedProject; name?: string; quiet?: boolean; done?: () => void }) {
+  const change = useChange();
+  const { id, pause } = project;
+  const shown = useShown({ pause }, { pause: "when it was archived" });
+  return (
+    <Act change={change} shown={shown} size={quiet ? "sm" : undefined} onAct={(was) => void change.send<Project, BringProjectBack>(at(id, "bring-back"), was, {
+      say: `${project.name} is back, and paused`, done: () => done?.(), next: () => go(href(["projects", id])), focus: "paused",
+    })}>{name}</Act>
+  );
+}
+
+/** Stands above the page after the tap, and goes with the next one. */
+export function JustArchived() {
+  const project = useSyncExternalStore(watch, () => last, () => last);
+  const box = useRef<HTMLElement>(null);
+  const there = project !== undefined;
+  useEffect(() => {
+    if (!there) return undefined;
+    const tap = (event: Event) => { if (!box.current?.contains(event.target as Node)) offer(undefined); };
+    addEventListener("pointerdown", tap, true);
+    return () => removeEventListener("pointerdown", tap, true);
+  }, [there]);
+  return project && (
+    <section ref={box} aria-label="Just archived" className="fixed bottom-4 left-1/2 z-40 flex min-h-11 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover py-1 pr-1 pl-4 font-sans text-base text-foreground shadow-pop">
+      <p className="flex min-w-0"><OneLine text={project.name} /><span className="shrink-0 whitespace-pre"> is archived.</span></p>
+      <BringBack key={project.pause} project={project} name="Undo" quiet done={() => offer(undefined)} />
+      <Button variant="ghost" size="icon" aria-label="Close" onClick={() => { offer(undefined); focusOn("title"); }}><Close /></Button>
+    </section>
+  );
+}
+
+/** The projects that can come back, and the only place where one is deleted. Nothing is there if there are none. */
+export function ArchivedProjects() {
+  const all = useRead(paths.read.archived).value;
+  return all && all.length > 0 && (
+    <section aria-labelledby="archived" className="grid grid-cols-[minmax(0,1fr)] gap-2">
+      <h2 id="archived" tabIndex={-1} className="font-sans text-lg font-semibold tracking-normal">Archived</h2>
+      <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border border-y border-border">
+        {all.map((one) => (
+          <li key={one.id} className="flex min-h-13.5 flex-wrap items-center gap-x-4 gap-y-2 py-2">
+            <div className="min-w-0 flex-[1_1_14rem]">
+              <p className="flex font-semibold"><OneLine text={one.name} /></p>
+              <p className="text-sm text-muted-foreground"><When at={one.at} />, {count(one.tasks, "task")}</p>
+            </div>
+            <div className="flex flex-wrap items-start gap-1.5"><BringBack project={one} quiet /><Delete project={one} /></div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Delete({ project }: { project: ArchivedProject }) {
+  const { id, name, tasks, pause } = project;
+  const [open, setOpen] = useState(false);
+  const [typed, set] = useState("");
+  const change = useChange();
+  const shown = useShown({ pause, name, tasks }, { pause: "when it was archived", name: "its name", tasks: "how many tasks it has" });
+  return (
+    <Dialog open={open} onOpenChange={(next) => { setOpen(next); set(""); }}>
+      <DialogTrigger render={<Button variant="ghost" size="sm" className="touch:min-h-touch" />}>Delete…</DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Delete <Inert text={name} />?</DialogTitle>
+          <DialogDescription>
+            {tasks > 0 ? `${count(tasks, "task")} and all conversations are` : "All conversations are"} gone for good, with everything else that Orchard has of it. Your repository stays as it is.
+          </DialogDescription>
+        </DialogHeader>
+        <Field label={`Write “${plain(name)}” to go on`}>
+          {(ids) => <input {...ids} value={typed} autoComplete="off" spellCheck={false} onChange={(e) => set(e.target.value)} />}
+        </Field>
+        <DialogFooter>
+          <DialogClose render={<Button variant="outline" />}>Keep it</DialogClose>
+          <Act look="stop" change={change} shown={shown} off={typed.trim() !== plain(name).trim() && "First write its name."} onAct={(was) =>
+            void change.send<ArchivedProject[], DeleteProject>(at(id, "delete"), { pause: was.pause, name: was.name }, {
+              say: `${name} is deleted`, shows: paths.read.archived, done: () => setOpen(false), focus: ["archived", "title"],
+            })}>Delete</Act>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** For the pages of a project that is in no list. */
+export function NoProject({ id }: { id: string }) {
+  const all = useRead(paths.read.archived);
+  const one = all.value?.find((project) => project.id === id);
+  if (!one) return all.value || all.refusal ? <Missing title="This project does not exist" /> : null;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 px-4 pt-5 pb-16 font-sans text-base sm:px-8 sm:pt-8">
+      <Title name={one.name} className="text-2xl font-semibold tracking-normal"><Inert text={one.name} /> is archived</Title>
+      <p>Archived <When at={one.at} />, with {count(one.tasks, "task")}. It comes back paused, so nothing starts by that.</p>
+      <BringBack project={one} />
+    </div>
+  );
+}

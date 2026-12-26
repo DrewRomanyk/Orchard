@@ -977,7 +977,7 @@ test("a folder that is a project already is opened instead, and never added twic
   await orchard.open("projects/new");
   await expect(page.getByRole("link", { name: /^guide/ })).toContainText(`Added already as ${own!.name}`);
   await page.getByLabel("Repository folder").fill(own!.repo);
-  await expect(add(page)).toHaveAccessibleDescription("It is a project already. Open that, or enter another branch.");
+  await expect(add(page)).toHaveAccessibleDescription("There is a project for this branch already. Use that, or enter another branch.");
   await base(page).fill("next");
   await expect(add(page)).toHaveAttribute("aria-disabled", "false");
   await page.getByRole("link", { name: `open ${own!.name}` }).click();

@@ -12,6 +12,7 @@ import { go, href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDemo, useDraft, useRead, useSettled, useUnsure, type Change } from "../ui/use.ts";
 import { joinCommand } from "../ui/words.ts";
+import { BringBack } from "./Archived.tsx";
 import { CheckRow } from "./CheckRow.tsx";
 import { alike, commandOf, EMPTY, isEmpty, nextId, typed, wrongChecks, type Typed } from "./projectDraft.ts";
 
@@ -60,6 +61,7 @@ function Choose({ thread }: { thread: string | undefined }) {
   const found = useRead(settled === repo && repo.startsWith("/") ? paths.read.repository(repo) : undefined);
   const next = ({ id }: Project) => (thread === undefined ? href(["projects", id]) : href(["threads", thread, "task"], { project: id }));
   const { value } = found;
+  const archived = useRead(paths.read.archived).value?.filter((one) => value && one.repo === repo) ?? [];
   const same = value && projects.filter((one) => one.git === value.git);
   return (
     <>
@@ -72,7 +74,8 @@ function Choose({ thread }: { thread: string | undefined }) {
         </Field>
         {!value && <Folders path={repo} found={found} projects={projects} next={next} choose={(path) => { set({ ...draft, repo: path }); focusOn("folders"); }} />}
         {same?.map((one) => <p key={one.id}>Added already: <a className="text-primary" href={next(one)}>open <Inert text={one.name} /></a></p>)}
-        {value && <Found key={repo} value={value} draft={draft} set={set} change={change} taken={same ?? []} next={next} />}
+        {archived.map((one) => <div key={one.id} className="flex flex-wrap items-center gap-3"><p>You archived this as <Inert text={one.name} />.</p><BringBack project={one} quiet /></div>)}
+        {value && <Found key={repo} value={value} draft={draft} set={set} change={change} taken={[...same ?? [], ...archived]} next={next} />}
       </fieldset>
     </>
   );
@@ -122,7 +125,7 @@ function Folders({ path, found, projects, next, choose }: { path: string; found:
 }
 
 /** Adds the project, for exactly the repository that is on screen. */
-function Found({ value, draft, set, change, taken, next }: { value: Repository; draft: Written; set: (next: Written) => void; change: Change; taken: Project[]; next: (project: Project) => string }) {
+function Found({ value, draft, set, change, taken, next }: { value: Repository; draft: Written; set: (next: Written) => void; change: Change; taken: { base: string }[]; next: (project: Project) => string }) {
   const { git, inside, branch } = value;
   const shown = useShown({
     git, inside,
@@ -147,7 +150,7 @@ function Found({ value, draft, set, change, taken, next }: { value: Repository; 
   const off = !inside && !confirmed ? "First confirm which repository this is."
     : !name.trim() ? "Give the project a name."
     : !base.trim() ? "Enter the branch new work starts from."
-    : already ? "It is a project already. Open that, or enter another branch."
+    : already ? "There is a project for this branch already. Use that, or enter another branch."
     : wrongChecks(wanted);
   const save = (git: string) => {
     const body = { name: name.trim(), repo: draft.repo.trim(), git, base: base.trim(), checks: wanted, ...(howToTry && { howToTry }) };

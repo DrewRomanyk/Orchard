@@ -24,7 +24,7 @@ use super::{
     owner::outdated,
     places, runner, sentence, show,
 };
-use crate::types::{CheckCommand, Problem, Refusal};
+use crate::types::{CheckCommand, CheckState, Preview, PreviewState, Problem, Refusal, Trial};
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
 /// is always read again.
@@ -204,6 +204,36 @@ fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen
 }
 
 impl Orchard {
+    /// Whether something that Orchard started for it still reads or writes there. Its workers are in the
+    /// store.
+    pub(super) fn uses_its_folders(&self, project: &str) -> bool {
+        let tried = |trial: &Trial| trial.state == CheckState::Running;
+        let shown = |one: &Preview| one.project_id == project && one.state != PreviewState::Ended;
+        self.checks.is_busy(project)
+            || self.trials_of(project).iter().any(tried)
+            || self.all_previews().iter().any(shown)
+    }
+
+    /// The folders of deleted projects. What is left over is tried again at the next start.
+    pub(super) async fn remove_deleted(&self) {
+        let removed = async {
+            for (project, runs) in self.store.deletions(SPACE).await? {
+                let folders = self.places.of_project(&project, &runs);
+                let gone = blocking(move || {
+                    folders
+                        .iter()
+                        .try_for_each(|folder| orchard_runner::remove(folder))
+                });
+                gone.await??;
+                self.store.deleted(SPACE, &project).await?;
+            }
+            Ok::<_, Refusal>(())
+        };
+        if let Err(why) = removed.await {
+            eprintln!("Some folders of a deleted project are still there: {}", why.message);
+        }
+    }
+
     /// A demo touches nothing of the owner's.
     pub(super) fn not_in_a_demo(&self, folder: &Path) -> Reply<()> {
         if self

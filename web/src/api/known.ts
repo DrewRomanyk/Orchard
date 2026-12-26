@@ -43,6 +43,8 @@ const ANSWERS: Record<string, string> = {
   "/api/threads/*/messages": "ThreadMessage",
   "/api/projects/*/proposals": "Proposal",
   "/api/projects/*/pause": "Pausing",
+  "/api/projects/*/archive": "Archiving",
+  "/api/archived-projects": "ArchivedProject",
   "/api/projects/*/lead/notes": "Changes",
   "/api/kinds": "Kinds",
   "/api/artifacts": "ArtifactSummary",
