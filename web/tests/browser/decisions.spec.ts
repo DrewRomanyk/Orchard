@@ -1680,7 +1680,8 @@ for (const [where, id] of [["with the approval", "t-guide"], ["with a start", "t
     const keep = part.getByRole("checkbox", { name: "Take this agent for new work in Orchard" });
     await expect(keep).not.toBeChecked();
     // Right under the agents, so that nobody ticks what they have not seen.
-    expect((await keep.boundingBox())!.y).toBeLessThan((await part.getByRole("region", { name: "Model and effort" }).boundingBox())!.y);
+    const model = (await part.getByRole("region", { name: "Model and effort" }).elementHandle())!;
+    expect(await keep.evaluate((tick, model) => tick.compareDocumentPosition(model as Node) & Node.DOCUMENT_POSITION_FOLLOWING, model)).toBeTruthy();
     await keep.check();
     await page.getByRole("button", { name: where === "with the approval" ? "Approve and start with Claude Code" : where === "with a start" ? "Start with Claude Code" : "Let them start by themselves", exact: true }).click();
     await expect(page.getByText("Orchard takes Claude Code for new work from now on.")).toBeAttached();
