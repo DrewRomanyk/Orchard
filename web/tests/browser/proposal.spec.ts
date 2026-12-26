@@ -264,9 +264,15 @@ test("a line that nobody can start says so there, and the rest is accepted and s
   mock.proposes();
   usual(orchard, "acc-claude");
   const claude = mock.world.accounts.find(({ id }) => id === "acc-claude")!;
-  Object.assign(claude, { available: false, why: "Claude Code is signed out." });
   await orchard.open(AT);
   const kept = line(page, "Name the kept edits in the export");
+  await expect(decide(page)).toContainText("2 of 3 start by themselves");
+  // One start less than the owner read is news too.
+  Object.assign(claude, { available: false, why: "Claude Code is signed out." });
+  mock.changed();
+  await expect(changed(page)).toContainText("what Claude Code costs or may do");
+  await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
+  await changed(page).getByRole("button", { name: "I read what changed" }).click();
   await expect(kept).toContainText("Claude Code: Claude Code is signed out. Nothing of it starts · Change");
   await expect(decide(page)).toContainText("1 of 3 starts by itself with Codex, on your ChatGPT plan.");
   await expect(accept(page)).toHaveAccessibleDescription("");
@@ -307,12 +313,12 @@ test("without any agent for a line the owner chooses one, or starts it later", a
 test("another usual agent is read first, and the Host refuses a tap that did not know it", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.proposes();
+  mock.world.accounts.find(({ id }) => id === "acc-claude")!.budget = "no_limit";
   usual(orchard, "acc-codex", "gpt-small");
   await orchard.open(AT);
   await expect(decide(page)).toContainText("2 of 3 start by themselves with Codex, gpt-small, on your ChatGPT plan.");
-  // The page has not heard of it yet.
-  mock.world.accounts.find(({ id }) => id === "acc-claude")!.budget = "no_limit";
-  usual(orchard, "acc-claude");
+  // It changes while the tap is on its way, so the page has not heard of it.
+  await page.route("**/proposals/accept", (route) => { usual(orchard, "acc-claude"); return route.fallback(); }, { times: 1 });
   await accept(page).click();
   await expect(decide(page).getByRole("alert")).toContainText("This has changed since the page showed it.");
   expect(mock.world.proposals[0]!.state).toBe("open");
