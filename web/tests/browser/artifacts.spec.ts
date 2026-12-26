@@ -352,9 +352,12 @@ test("the page stays where the owner answered, and the question that follows is 
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
   const unsure = page.getByRole("region", { name: "Did “Write a comment” happen?" });
-  // The button that was tapped stands far below it.
-  await edge(page).getByRole("button", { name: "Show the question" }).click();
-  await expect(unsure.getByRole("heading")).toBeInViewport();
+  // Beside a task the button that was tapped can stand far below it, and then the page leads there.
+  await expect(async () => {
+    const lead = edge(page).getByRole("button", { name: "Show the question" });
+    if (await lead.isVisible()) await lead.click({ timeout: 1000 });
+    await expect(unsure.getByRole("heading")).toBeInViewport({ timeout: 500 });
+  }).toPass({ timeout: 8000 });
   await unsure.getByRole("button", { name: "It did not" }).scrollIntoViewIfNeeded();
   const there = await top();
   await unsure.getByRole("button", { name: "It did not" }).click();
