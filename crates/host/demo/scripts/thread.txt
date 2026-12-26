@@ -2,13 +2,13 @@
 call get_brief {}
 call take_messages {}
 wait 1
-if with_lead call reply_to_owner {"answers": "$last:n", "text": "I would begin with the smallest thing that somebody notices, and try it with one person before anything else gets built.\n\n1. Write down what is true once it works.\n2. Name one case that shows it.\n3. Leave out everything that this case does not need.\n\nIf that fits, make a task of it. The first point becomes its outcome.\n\nI am a stand-in, so I say this whatever you ask."}
+if with_lead call reply_to_owner {"answers": "$last:n@with_lead", "text": "I would begin with the smallest thing that somebody notices, and try it with one person before anything else gets built.\n\n1. Write down what is true once it works.\n2. Name one case that shows it.\n3. Leave out everything that this case does not need.\n\nIf that fits, make a task of it. The first point becomes its outcome.\n\nI am a stand-in, so I say this whatever you ask."}
 call finish {"note": "Said how to begin."}
 finish
 
 == run 2
 call get_brief {}
 call take_messages {}
-if with_lead call reply_to_owner {"answers": "$last:n", "text": "I am a stand-in and follow a script, so I have no other answer. A real agent would go on from what we said."}
+if with_lead call reply_to_owner {"answers": "$last:n@with_lead", "text": "I am a stand-in and follow a script, so I have no other answer. A real agent would go on from what we said."}
 call finish {"note": "Said that a script cannot go on."}
 finish
