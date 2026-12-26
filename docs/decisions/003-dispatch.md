@@ -63,6 +63,7 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 **Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95), and made the usual way on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Start later” only accepts it. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
 
 - **It holds for** the phases, the account, the model and the effort that it names, once each. It says which person is signed in, if the tool does. On a Claude subscription it needs that.
+- **It counts only for what was on screen:** the newest revision, the newest run of each phase, also a stopped one, the pause and the person. The store compares all of it [at one place](../../crates/store/src/beforehand.rs), in the transaction of the tap. So a late tap from an old page brings nothing back.
 - **It ends** if the design, the account, the person or what the task waits for changes, also to something stricter, if the task is dropped, or if the owner takes it back. Whatever runs goes on.
 - **It does not cover** a restart after a failure, a comment from somebody else, or sorting what comes in. A phase that had a worker already goes on once, from its save.
 - **It starts like a tap on Start,** through [the same checks](../../crates/host/src/orchard/first.rs), with the budget of that moment. If something is in the way, such as a pause, a limit or a budget that nobody set, the approval is kept, the owner reads why, and Orchard tries again every minute.
@@ -79,10 +80,13 @@ The rule is in [`core`](../../crates/core/src/beforehand.rs).
 **Accepted on 2026-12-25.** “Answer and continue” records the owner's answer and is their right for exactly one more run of that phase, on the same account, model and effort, on every plan and also through a plugin.
 
 - **The answer is kept in any case.** If something is in the way, the page says what, and the phase goes on when that is gone.
-- **It ends** like an approval beforehand, and also when another worker takes the phase or the owner reopens earlier work. It is for the person whom the asking run worked for. Where a tool says who that is and Orchard did not know it then, the owner taps Continue.
+- **It counts only for what was on screen,** like an approval beforehand, and only for the run that asked. An answer to an older question is a message for whoever comes next.
+- **It ends** like an approval beforehand, and also when another worker takes the phase or the owner reopens earlier work.
+- **It is for whom the asking run worked.** Where that has a mark now, such as a person, the settings of an account that is paid by use or a confirmed account of a plugin, and Orchard did not note it for that run, the owner taps Continue. That is so for every run from before data number 47, also after going back and updating again.
+- **It needs the merge that the phase waited for,** unless the page said that this one is missing. Then the answer was the owner's yes to that, and to no other one.
 - **It counts as a tap,** so a budget that nobody set does not hold it, and one that is used up does.
 - **An answer of the Lead** starts nothing new. The rules above hold for it.
-- **“Ask for changes” is the same right,** also since 2026-12-25. The words of the owner go back with the result, and the phase that made it goes on once.
+- **“Ask for changes” is the same right,** also since 2026-12-25. The words of the owner go back with the result, and the phase that made it goes on once. All rules above hold for it, with the run that made the result in place of the one that asked.
 
 ### News that an agent waited for
 

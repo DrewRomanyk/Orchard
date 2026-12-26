@@ -13,7 +13,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
 import { AgentWords } from "./AgentLine.tsx";
-import { AskAgain, askingFirst, Kept } from "./AskAgain.tsx";
+import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, chosenAccount, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
 import { leadChanged } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
@@ -210,14 +210,19 @@ function Form({ request: r, phase, view, replaces, cancel }: {
   const { run } = phase;
   const account = view.accounts?.find((a) => a.id === run?.accountId);
   const receives = worker(phase).working || !run;
+  // Nobody knows whether a pause holds it before the project is there.
+  const loaded = view.accounts !== undefined && (view.project !== undefined || view.projectUnread);
+  const next = goesOn(r.generation, phase, account, loaded);
   const shown = useShown({
-    question: wording(r), receiver: worker(phase), outdates, plan: view.task.plan.version, without: phase.startsWithout?.says,
-    run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, account: account && terms(account),
+    question: wording(r), receiver: worker(phase), outdates, plan: view.task.plan.version, newest: view.task.design.latest.number, without: phase.startsWithout?.says,
+    run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, account: account && terms(account), pause: loaded ? { now: pauseFor(view.project, view.task) } : undefined,
   }, {
     question: questionChanged, receiver: workerChanged, outdates: "the result that waits for you", run: "the last worker",
     // One at work gets the answer, whatever it costs and waits for.
     plan: (_, now) => (receives ? undefined : now === undefined ? undefined : "what this task waits for"),
+    newest: () => (next === "continues" ? "the newest revision of the design" : undefined),
     without: (_, now) => (receives || now === undefined ? undefined : "which merged code it may not get"),
+    pause: (was, now) => (next !== "continues" || !was || !now ? undefined : pauseChanged(was.now, now.now)),
     account: (was, now) => (receives || !was || !now ? undefined : accountsChanged([was], [now])),
   });
   const free = asked.options.length === 0;
@@ -267,7 +272,8 @@ function Form({ request: r, phase, view, replaces, cancel }: {
       {none ? text("Your answer in your own words", 2) : (words.choice !== undefined || words.old !== undefined || words.text !== "") && text("Add a note (optional)", 1)}
       <Decide next={<Follows view={view} from={phase} />}>
         {replaces && <Button variant="outline" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</Button>}
-        <Act look="go" change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates, run, plan }) => {
+        {next === "loads" && <Act look="go" change={change} shown={shown} off="Off until its account has loaded." onAct={() => undefined}>Answer and continue</Act>}
+        <Act look={next === "loads" ? "plain" : "go"} second={next === "loads"} change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates, run, plan, newest, without, account, pause }) => {
           const note = words.text.trim();
           const wasAsked = own && was.original ? was.original : was;
           const option = none ? undefined : wasAsked.options[words.choice!];
@@ -275,30 +281,58 @@ function Form({ request: r, phase, view, replaces, cancel }: {
           void change.send<Task, Answer>(paths.request(r.id) + "/answer", {
             version: was.version, publication: was.publication, ...(wasAsked === was ? {} : { wording: 1 }), ...(option ? { responseId: option.responseId } : {}), ...(note ? { note } : {}),
             ...receiver, ...(outdates ? { outdates: outdates.id } : {}),
-            ...(run && !receiver.working && { continues: { ...run, plan } }),
+            ...(next === "continues" && run && account && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now } }),
           }, {
             say: (now) => {
-              const stuck = now.phaseDetails.find((p) => p.id === phase.id)?.goesOn?.stuck;
-              return receiver.working ? "Answer sent to the worker." : `Answer recorded. ${stuck ? `${phase.name} waits: ${stuck}` : `${phase.name} goes on.`}`;
+              if (receiver.working) return "Answer sent to the worker.";
+              return `Answer recorded. ${next === "continues" ? wentOn(now, phase) : ""}`.trim();
             }, shows: paths.read.task(view.task.id), sent: key, focus: `a-${r.id}`,
             next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: r.id }), { replace: true }),
           });
-        }}>{receives ? "Answer" : "Answer and continue"}</Act>
+        }}>{next === "continues" ? "Answer and continue" : "Answer"}</Act>
       </Decide>
       {outdates && <Outdates />}
-      {receives ? <p className="text-muted-foreground">The worker is at work and gets your answer.</p>
-        : account && <GoesOnWith account={account} phase={phase} held={isHeld(view.task, view.project)} />}
+      {receives && <p className="text-muted-foreground">The worker is at work and gets your answer.</p>}
+      {next === "older" && !receives && <p className="text-muted-foreground">Another worker went on since this was asked. The next one gets your answer.</p>}
+      {next === "asks" && <ContinueYourself phase={phase} account={account} when="when it asked" />}
+      {next === "continues" && account && <GoesOnWith account={account} phase={phase} held={isHeld(view.task, view.project)} />}
       {canAskLead && <More title="Ask the Lead instead">{() => <AskLead request={r} view={view} lead={lead} />}</More>}
     </>
   );
 }
 
-/** Who goes on after the tap. In front stands only what is in the way, and what each use costs. */
+/**
+ * What follows an answer, or a result that is sent back. It `continues` only the run that this is from, for whomever that
+ * worked. `older` is for another one, `asks` leaves the next start to the owner, and until everything `loads`, nobody knows
+ * who would pay.
+ */
+export function goesOn(from: number, { run, status }: Phase, account: Account | undefined, loaded: boolean): "continues" | "loads" | "older" | "asks" {
+  if (!run || status === "working" || run.generation !== from) return "older";
+  if (!loaded) return "loads";
+  if (!account) return "asks";
+  // A tool that names nobody at the moment is asked again before the start. One that never does says so.
+  const same = account.signedIn === undefined ? run.signedIn !== undefined || account.runsAs !== undefined : run.signedIn === account.signedIn;
+  return same ? "continues" : "asks";
+}
+
+/** What became of the phase that the tap let go on. */
+export function wentOn(now: Task, { id, name }: Phase): string {
+  const goes = now.phaseDetails.find((p) => p.id === id)?.goesOn;
+  return goes?.stuck ? `${name} waits: ${goes.stuck}` : goes && !goes.holds ? goes.says : `${name} goes on.`;
+}
+
+/** Why the next start is the owner's own. */
+export const ContinueYourself = ({ phase, account, when }: { phase: Phase; account: Account | undefined; when: string }) => (
+  <p className="text-muted-foreground">Then you continue <Inert text={phase.name} /> yourself, because {account ? <><Inert text={account.name} /> may work for somebody else now than {when}</> : "its account is not here any more"}.</p>
+);
+
+/** Who goes on after the tap, and what is in the way. */
 export function GoesOnWith({ account, phase, held }: { account: Account; phase: Phase; held: boolean }) {
   const why = notReady(account);
   return (
     <>
       <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} asks={phase.run?.asks} />.</p>
+      <RunsAs account={account} />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
       {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. It waits until you <a href={href(["accounts"])}>allow it more</a>.</p>}
       <Limit account={account} />

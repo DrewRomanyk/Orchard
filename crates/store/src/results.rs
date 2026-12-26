@@ -280,7 +280,7 @@ impl Store {
         ));
         let what = match goes_on {
             None => what,
-            Some(on) => on.asks.with(json(&(what, "goes on", on.account, on.plan))),
+            Some(on) => on.told(&what),
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
@@ -306,10 +306,12 @@ impl Store {
         }
         let accepted = decide.verdict != Verdict::SendBack;
         let last = found.generation;
-        if let Some(on) = goes_on
-            && (accepted || !on.is_as_shown(&mut tx, space, &found.phase, last).await?)
-        {
-            return Ok(Refusal::Outdated.into());
+        if let Some(on) = goes_on {
+            let of = (found.task(), &*found.phase);
+            let seen = on.is_as_shown(&mut tx, space, of, found.publication, last);
+            if accepted || !seen.await? {
+                return Ok(Refusal::Outdated.into());
+            }
         }
         let passed = checks
             .iter()
@@ -335,8 +337,8 @@ impl Store {
         if !accepted {
             tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
         }
-        if goes_on.is_some() {
-            add_answer(&mut tx, tap, decide.result, &found.phase, last).await?;
+        if let Some(on) = goes_on {
+            add_answer(&mut tx, tap, decide.result, &found.phase, last, on.without).await?;
         }
         tap.record(&mut tx, &what, decide.result, facts.is_for.project())
             .await?;

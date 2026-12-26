@@ -19,6 +19,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     initiatives::Found,
     leads::may_act,
+    pauses::PauseShown,
     projects::{kind_name, kind_named},
     tasks::{NewPhase, NewTask, insert, publish},
     threads::{became, begins, was_given},
@@ -477,7 +478,7 @@ impl Store {
             let names = shown.workflows[&line.workflow].phases.iter();
             let of = names.zip(&phases[&line.key]);
             let of = of.filter(|(phase, _)| what.phases.contains(&phase.name));
-            let of: Vec<_> = of.map(|(_, id)| id.clone()).collect();
+            let of: Vec<_> = of.map(|(_, id)| (id.clone(), 0)).collect();
             let by_itself = ByItself {
                 account,
                 phases: &of,
@@ -485,6 +486,8 @@ impl Store {
                 signed_in: on.signed_in,
                 before: StartsShown::default(),
                 asks: asks.get(&*line.key).unwrap_or(&Asks::NOTHING),
+                pause: PauseShown::default(),
+                keep: false,
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));

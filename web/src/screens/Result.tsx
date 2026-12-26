@@ -13,11 +13,11 @@ import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, checkWord, isFinished, list, modelWord, short, steeredSays, toolWord, weightWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
-import { accountsChanged, approved, designChanged, isHeld, steeredChanged, terms } from "./facts.ts";
+import { accountsChanged, approved, chosenAccount, designChanged, isHeld, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
 import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
-import { GoesOnWith } from "./Question.tsx";
+import { ContinueYourself, goesOn, GoesOnWith, wentOn } from "./Question.tsx";
 import { CheckSign, checksFor, ended, WaitsForCheck } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
@@ -264,6 +264,9 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const change = useChange("task");
   const { run } = phase;
   const account = view.accounts?.find((a) => a.id === run?.accountId);
+  // Nobody knows whether a pause holds it before the project is there.
+  const loaded = view.accounts !== undefined && (project !== undefined || view.projectUnread);
+  const follows = goesOn(run?.generation ?? 0, phase, account, loaded);
   const about = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
     design: approved(task),
@@ -271,6 +274,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),
     steered: result.steered, branch: phase.branch, ...commands,
     run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, plan: task.plan.version, account: account && terms(account),
+    newest: task.design.latest.number, without: phase.startsWithout?.says, pause: loaded ? { now: pauseFor(project, task) } : undefined,
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
     design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
@@ -278,6 +282,8 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     // Only who goes on with it rests on these.
     run: "the last worker", plan: () => (back ? "what this task waits for" : undefined),
     account: (was, now) => (back && was && now ? accountsChanged([was], [now]) : undefined),
+    newest: () => (back ? "the newest revision of the design" : undefined), without: (_, now) => (back && now !== undefined ? "which merged code it may not get" : undefined),
+    pause: (was, now) => (back && was && now ? pauseChanged(was.now, now.now) : undefined),
   });
   const sending = useShown<Read>(isReady(one) ? factsOf(one.of) : undefined, SENDS);
   const all = both(about, sending);
@@ -285,7 +291,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   // Looking at the failed checks counts for exactly these states. A note counts for exactly this result.
   const [despite, setDespite] = useConfirmed(shown);
   const problem = doubt(checks);
-  type Was = NonNullable<typeof about.facts>;
+  type Was = Pick<NonNullable<typeof about.facts>, "result" | "checks">;
   const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) =>
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
@@ -308,15 +314,14 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
           <Field label="What should change?" hint={!repair ? undefined : note === repair ? "The Lead wrote this. You can change it. The worker gets what stands here when you send it." : "The worker gets your words. Those of the Lead stay with the result."}>
             {(ids) => <Textarea {...ids} id={ids.id} autoFocus rows={repair ? 5 : 3} value={note} onChange={(e) => { setEdited(result.id); set({ text: e.target.value }); }} />}
           </Field>
-          {account && <GoesOnWith account={account} phase={phase} held={isHeld(task, project)} />}
+          {follows === "asks" && <ContinueYourself phase={phase} account={account} when="when it made this" />}
+          {follows === "continues" && account && <GoesOnWith account={account} phase={phase} held={isHeld(task, project)} />}
         </>
       )}>
         <Button variant="outline" onClick={leave}>Go back</Button>
-        <Act look="go" change={change} shown={about} off={!note.trim() && "Write what should change."} onAct={(was) =>
-          send(was, { decision: "send_back", note: note.trim(), ...(was.run && { continues: { ...was.run, plan: was.plan } }) }, (now) => {
-            const stuck = now.phaseDetails.find((p) => p.id === phase.id)?.goesOn?.stuck;
-            return `Sent back. ${stuck ? `${phase.name} waits: ${stuck}` : `${phase.name} goes on.`}`;
-          }, key)}>Ask for changes</Act>
+        <Act look="go" change={change} shown={about} off={follows === "loads" ? "Off until its account has loaded." : !note.trim() && "Write what should change."} onAct={({ run, account, plan, newest, without, pause, ...was }) =>
+          send(was, { decision: "send_back", note: note.trim(), ...(follows === "continues" && run && account && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now } }) },
+            (now) => `Sent back. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(), key)}>Ask for changes</Act>
       </Decide>
     );
   } else if (despite && problem) {

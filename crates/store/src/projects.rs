@@ -514,14 +514,6 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// The owner chose this one for a start or an approval, and wants it for the next ones too. One
-    /// that the project has by now stays.
-    pub async fn keep_agent(&self, space: &str, project: &str, agent: &Agent) -> Result<()> {
-        let mut tx = self.write().await?;
-        set_agent(&mut tx, space, project, Some(agent), true).await?;
-        tx.commit().await
-    }
-
     /// The same as [`Store::choose_lead`] for one whose tool takes its own model.
     pub async fn set_lead(
         &self,
@@ -664,7 +656,8 @@ impl Store {
     }
 }
 
-async fn set_agent(
+/// With `only_the_first`, one that the project has by now stays.
+pub(crate) async fn set_agent(
     tx: &mut SqliteConnection,
     space: &str,
     project: &str,

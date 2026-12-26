@@ -485,6 +485,7 @@
           "ownLogins": true,
           "publication": 3,
           "revision": 1,
+          "signedIn": "m1",
           "startedAt": "2026-12-21T22:20:00Z"
         },
         "save": {
@@ -864,6 +865,7 @@
           "Read the design."
         ],
         "blocking": true,
+        "generation": 2,
         "goal": "Quiet hours",
         "id": "q-1",
         "kind": "decision",

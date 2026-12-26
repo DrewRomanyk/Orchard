@@ -181,6 +181,8 @@ pub struct LeadView {
 pub struct RunView {
     pub generation: i64,
     pub account: String,
+    /// As [`crate::ByItself::signed_in`], when the Host launched it.
+    pub signed_in: Option<String>,
     /// The approval it worked from and the revision that approved, or 0 for a Lead.
     pub publication: i64,
     pub revision: i64,
@@ -514,6 +516,8 @@ pub struct RequestView {
     pub project: String,
     pub task: String,
     pub phase: String,
+    /// The run that asked.
+    pub generation: i64,
     pub kind: Kind,
     pub state: State,
     /// Goes up when the wording changes or someone else has the question. Every action on it
@@ -1327,6 +1331,7 @@ impl RunView {
         Ok(Self {
             generation: row.try_get("generation")?,
             account: row.try_get("account")?,
+            signed_in: row.try_get("signed_in")?,
             publication: row.try_get("publication")?,
             revision: row.try_get("revision")?,
             base: row.try_get("base")?,
@@ -1614,6 +1619,7 @@ async fn requests(
             project: row.try_get("project")?,
             task: row.try_get("task")?,
             phase: row.try_get("phase")?,
+            generation: row.try_get("generation")?,
             kind: kind_of(row)?,
             state: match row.try_get("state")? {
                 "open" => State::Open,

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use orchard_core::phase::{Blocker, Status};
 use orchard_store::{AccountView, Refusal as No, TaskView};
 
-use super::{Orchard, Reply, brief, merges::StartsWithout, owner::refused, projects::Head};
+use super::{Orchard, Reply, brief, owner::refused, projects::Head};
 use crate::types::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,7 +59,7 @@ impl Orchard {
                 let (view, position) = self.phase_in_task(phase).await?;
                 let start = head.as_ref().and_then(|head| head.commit.as_ref().ok());
                 if let Some(base) = view.phases[position].base.as_ref().or(start) {
-                    self.has_its_merges(&view, position, base).await?;
+                    self.has_its_merges(&view, position, base, None).await?;
                 }
                 self.ask_right_now(account).await?;
                 Ok(head)
@@ -69,16 +69,17 @@ impl Orchard {
 
     /// Whoever waited for a merge needs its code. So a phase that would start without it does not
     /// start by itself. If nobody can tell, the owner is asked once, and their tap on Start answers
-    /// for the phases that build on it.
+    /// for the phases that build on it. `seen` is what stood beside the owner's yes about that.
     pub(super) async fn has_its_merges(
         &self,
         view: &TaskView,
         position: usize,
         base: &str,
+        seen: Option<&str>,
     ) -> Reply<()> {
         let project = self.project_view(&view.summary.project).await?;
         let without = self.without(view, position, base, &project).await?;
-        without.map_or(Ok(()), StartsWithout::may_start_itself)
+        without.map_or(Ok(()), |without| without.may_start_itself(seen))
     }
 
     /// The merges come first. If one is found that came after the page, the base branch is read

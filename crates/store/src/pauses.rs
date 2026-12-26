@@ -352,16 +352,23 @@ pub(crate) async fn goes_on(
     task: &str,
     shown: PauseShown,
 ) -> Result<bool> {
-    let open = read(tx, space, project).await?.open();
-    if open == 0 || open != shown.number {
-        return Ok(open == shown.number);
-    }
-    let (pace, held) = stands(tx, space, task).await?;
-    if pace != shown.pace {
+    if !is_paced(tx, space, project, task, shown).await? {
         return Ok(false);
     }
-    if held {
-        say(tx, space, task, open, true).await?;
+    if shown.number != 0 && stands(tx, space, task).await?.1 {
+        say(tx, space, task, shown.number, true).await?;
     }
     Ok(true)
+}
+
+/// Whether this is what counts for the task now.
+pub(crate) async fn is_paced(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    task: &str,
+    shown: PauseShown,
+) -> Result<bool> {
+    let same = is_same(tx, space, project, shown.number).await?;
+    Ok(same && (shown.number == 0 || stands(tx, space, task).await?.0 == shown.pace))
 }

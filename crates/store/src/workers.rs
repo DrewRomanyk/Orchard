@@ -18,7 +18,7 @@ use crate::{
     events::deliveries,
     leads::{allow_time, may_act, withdraw_refused, withdraw_settled},
     pauses::{For, PauseShown, goes_on},
-    projects::dispatch,
+    projects::{Agent, dispatch, set_agent},
     runs::fence,
     values::{PhaseFacts, json},
 };
@@ -91,6 +91,15 @@ pub struct Order<'a> {
     pub policy: RoutePolicy,
     pub reach: Reach,
     pub asks: &'a Asks,
+}
+
+/// The rest of what the owner saw at a first start.
+#[derive(Clone, Copy)]
+struct First<'a> {
+    base: &'a str,
+    earlier: &'a [String],
+    waiting: &'a [i64],
+    keep: bool,
 }
 
 /// What the owner saw of the last worker when they tapped Continue.
@@ -221,14 +230,55 @@ impl Store {
         waiting: &[i64],
         order: Order<'_>,
     ) -> Result<Tapped<Handed>> {
-        let waiting: BTreeSet<_> = waiting.iter().copied().collect();
-        let earlier: BTreeSet<_> = earlier.iter().map(String::as_str).collect();
+        let first = First {
+            base,
+            earlier,
+            waiting,
+            keep: false,
+        };
+        self.start_first(tap, phase, first, order).await
+    }
+
+    /// The same, and the project has this account and these choices from now on, unless it has some
+    /// already.
+    pub async fn start_and_keep(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        base: &str,
+        earlier: &[String],
+        waiting: &[i64],
+        order: Order<'_>,
+    ) -> Result<Tapped<Handed>> {
+        let first = First {
+            base,
+            earlier,
+            waiting,
+            keep: true,
+        };
+        self.start_first(tap, phase, first, order).await
+    }
+
+    async fn start_first(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        first: First<'_>,
+        order: Order<'_>,
+    ) -> Result<Tapped<Handed>> {
+        let base = first.base;
+        let waiting: BTreeSet<_> = first.waiting.iter().copied().collect();
+        let earlier: BTreeSet<_> = first.earlier.iter().map(String::as_str).collect();
         let what = json(&(
             ("start", phase, base),
             (order.account, order.publication, order.plan),
             (&earlier, &waiting),
         ));
         let what = order.asks.with(with_pause(what, order.pause));
+        let what = match first.keep {
+            true => json(&(what, "keep")),
+            false => what,
+        };
         // RETURNING answers before the commit, so commit here. Otherwise a worker whose commit
         // failed would look real.
         let mut tx = self.write().await?;
@@ -238,9 +288,9 @@ impl Store {
         // The start itself can end what was approved for another account.
         let knew = knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         let by = Trigger::OwnerRequest;
-        let first = first_worker(&mut tx, tap.space, phase, base, &order, by).await?;
-        let (handed, is_for) = match first {
-            Ok(first) => first,
+        let started = first_worker(&mut tx, tap.space, phase, base, &order, by).await?;
+        let (handed, is_for) = match started {
+            Ok(started) => started,
             Err(refusal) => return Ok(refusal.into()),
         };
         let seen = knew
@@ -248,6 +298,13 @@ impl Store {
             && still_stand(&mut tx, tap.space, phase, &earlier).await?;
         if !seen {
             return Ok(Refusal::Outdated.into());
+        }
+        if let (true, Some(project)) = (first.keep, is_for.project()) {
+            let agent = Agent {
+                account: order.account.into(),
+                asks: order.asks.clone(),
+            };
+            set_agent(&mut tx, tap.space, project, Some(&agent), true).await?;
         }
         tap.record(&mut tx, &what, phase, is_for.project()).await?;
         tx.commit().await?;

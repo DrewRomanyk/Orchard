@@ -303,6 +303,55 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
     );
 }
 
+/// The run that asked saved its work before the merge, so the next one would go on without that code.
+/// Only an answer from a page that said so lets it.
+#[test]
+fn an_answer_goes_on_without_a_merge_only_if_the_page_said_so() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.allow_spending();
+    let [alarms, bells, chimes] =
+        ["Alarms", "Bells", "Chimes"].map(|title| orchard.add_task(&project, title));
+    orchard.accept_all(&alarms);
+    let branch = branch_of(&orchard, &place, &alarms);
+    let saves = "write bells.txt x\ncall save_progress {\"note\": \"Bells\"}";
+    place.script("implement", &format!("{saves}\n{ASKS}"));
+    for task in [&bells, &chimes] {
+        orchard.start_phase(task, "Implement");
+        orchard.until_status(task, "Implement", "asks");
+        waits_for(&orchard, task, &alarms);
+    }
+    scripts(&place);
+
+    // Nothing is merged yet, and the page has nothing to say about it.
+    let shown = orchard.task(&bells);
+    assert_eq!(phase(&shown, "Implement")["startsWithout"], Value::Null);
+    let (path, body) = answer_and_go_on(&shown);
+    orchard.tap(&path, &body);
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "Alarms", &branch]);
+    let implement = |task: &str| phase(&orchard.task(task), "Implement").clone();
+    until("it says what is missing", || {
+        let now = implement(&bells);
+        let ran = now["run"]["generation"] == 2;
+        ran || now["goesOn"]["stuck"].is_string()
+    });
+    let now = implement(&bells);
+    assert_eq!(now["run"]["generation"], 1, "nobody saw that it is missing");
+    let stuck = text(&now["goesOn"]["stuck"]);
+    assert!(stuck.contains("“Alarms” is merged, but"), "{stuck}");
+
+    let shown = orchard.task(&chimes);
+    let says = &phase(&shown, "Implement")["startsWithout"]["says"];
+    assert!(says.is_string(), "{shown:#}");
+    let (path, body) = answer_and_go_on(&shown);
+    orchard.tap(&path, &body);
+    let shown = orchard.until_status(&chimes, "Implement", "result");
+    assert_eq!(phase(&shown, "Implement")["run"]["generation"], 2);
+    orchard.stop();
+}
+
 /// Somebody rewrites the base branch, and the folder is gone for a while.
 #[test]
 fn what_the_repository_takes_back_or_cannot_show_holds_a_start() {
@@ -2971,13 +3020,9 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     waits_for(&orchard, &chimes, &alarms);
     let by_itself = |task: &str, names: &[&str]| {
         let shown = orchard.task(task);
-        let phases: Vec<_> = names
-            .iter()
-            .map(|name| &phase(&shown, name)["id"])
-            .collect();
         json!({
-            "accountId": STAND_IN, "phaseIds": phases, "before": before(&shown),
-            "signedIn": STAND_IN,
+            "accountId": STAND_IN, "phases": seen_phases(&shown, names),
+            "before": before(&shown), "signedIn": STAND_IN,
         })
     };
     let approve = |task: &str, names: &[&str]| {
@@ -3055,7 +3100,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     std::fs::rename(place.repo(), &away).unwrap();
     let shown = orchard.task(&doors);
     let body = json!({
-        "accountId": STAND_IN, "phaseIds": [phase(&shown, "Implement")["id"]], "publication": 1,
+        "accountId": STAND_IN, "phases": seen_phases(&shown, &["Implement"]), "publication": 1,
         "newest": 1, "plan": 0, "before": before(&shown), "signedIn": STAND_IN,
     });
     let shown = orchard.tap(&format!("/api/tasks/{doors}/start-by-itself"), &body);
@@ -3240,9 +3285,9 @@ fn before(task: &Value) -> Value {
 /// What a tap sends that lets phases start by themselves on `account`.
 fn by_itself(orchard: &Orchard, task: &Value, account: &str, names: &[&str]) -> (String, Value) {
     let approval = approval(task);
-    let phases: Vec<_> = names.iter().map(|name| &phase(task, name)["id"]).collect();
     let mut body = json!({
-        "accountId": account, "phaseIds": phases, "requestId": new_id(), "before": before(task),
+        "accountId": account, "phases": seen_phases(task, names), "requestId": new_id(),
+        "before": before(task),
         "signedIn": orchard.signed_in(account),
     });
     for part in ["publication", "newest", "plan"] {
@@ -3615,7 +3660,7 @@ fn what_was_approved_does_not_start_for_somebody_else() {
     assert!(why.starts_with("Another person is signed in"), "{why}");
     let mut with_the_design = approval(&orchard.task(&task));
     with_the_design["startsItself"] = json!({
-        "accountId": "claude", "phaseIds": body["phaseIds"], "before": body["before"],
+        "accountId": "claude", "phases": body["phases"], "before": body["before"],
         "signedIn": body["signedIn"],
     });
     let approve = format!("/api/tasks/{task}/approve");

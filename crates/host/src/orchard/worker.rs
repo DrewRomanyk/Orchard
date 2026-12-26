@@ -846,7 +846,8 @@ impl WorkerDesk for Orchard {
                 .flat_map(|pack| pack.workflows)
                 .map(offered)
                 .collect(),
-            // Each run on an account of a plugin needs a tap of its own.
+            // The owner looks at what a plugin's agent can reach before they choose it, so nobody
+            // proposes one. They can still choose it in the list.
             accounts: (accounts.into_iter())
                 .filter(|one| self.of_plugin(&one.id).is_none())
                 .map(|one| OfferedAccount {

@@ -434,6 +434,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             detail: String::new(),
             limited_until: None,
             set_aside: None,
+            signed_in: None,
             settled: !is_ending,
             own_logins: false,
             automatic: false,

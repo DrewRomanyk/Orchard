@@ -1026,6 +1026,9 @@ sent! {
         publication: i64,
         revision: i64,
         ;
+        /// `Account.signedIn` when it started. Absent if its tool said nothing then, or if the run is
+        /// from before Orchard kept that.
+        signed_in: String,
         /// Absent if the owner chose nothing.
         asks: Asks,
         /// When the tool last wrote anything, while a phase's worker runs. That can be more than the
@@ -1210,6 +1213,8 @@ sent! {
         id: Id,
         task_id: Id,
         phase_id: Id,
+        /// `Run.generation` of the one that asked. Only that one can go on with an answer.
+        generation: i64,
         kind: HelpKind,
         state: HelpState,
         /// Who is expected to answer now. The owner can take it over from the Lead.
@@ -1591,7 +1596,7 @@ sent! {
         /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
         /// The plugin that starts its agents. `reach` is then to be read before each start, and not
-        /// as a small note. Nothing starts by itself.
+        /// as a small note. Only what the owner approved or answered starts by itself.
         plugin: Id,
         /// Only on an account of a plugin: since when the owner lets Orchard use it. Absent after
         /// they took that back, and then `why` says so. `TakeBackYes` sends it back.
@@ -2640,11 +2645,15 @@ received! {
     /// from its save.
     struct ByItself {
         account_id: Id,
-        phase_ids: Vec<Id>,
+        /// Each with `Phase.run.generation` on screen, or 0.
+        phases: Vec<SeenWorker>,
         /// `Account.signedIn` on screen.
         signed_in: Option<String>,
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
+        /// Both as in `Start`.
+        pause: Option<i64>,
+        pace: Option<i64>,
         asks: Option<Asks>,
         /// It becomes `Project.agent`, unless there is one by then.
         keep: Option<bool>,
@@ -2655,11 +2664,15 @@ received! {
     struct StartByItself {
         request_id: RequestId,
         account_id: Id,
-        phase_ids: Vec<Id>,
+        /// Each with 0, because none had a worker on screen.
+        phases: Vec<SeenWorker>,
         /// `Account.signedIn` on screen.
         signed_in: Option<String>,
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
+        /// Both as in `Start`.
+        pause: Option<i64>,
+        pace: Option<i64>,
         publication: i64,
         /// The newest revision on screen.
         newest: i64,
@@ -2976,12 +2989,23 @@ received! {
     }
 
     /// `Phase.run` on screen, which goes on with the same account, model and effort. Refused if it was
-    /// at work. For a result, it is the run that made it.
+    /// at work, if another run than this one asked or made the result, or if anything of this is another
+    /// one by now.
     struct Continues {
         account_id: Id,
         asks: Option<Asks>,
+        /// `Account.signedIn` on screen.
+        signed_in: Option<String>,
         /// `Task.plan.version` on screen.
         plan: i64,
+        /// The newest revision on screen.
+        newest: i64,
+        /// `Phase.startsWithout.says` on screen. Without it, or if it says something else by then,
+        /// nothing goes on that would start without a merge.
+        without: Option<String>,
+        /// Both as in `Start`.
+        pause: Option<i64>,
+        pace: Option<i64>,
     }
 
     struct Take { request_id: RequestId, version: i64, }

@@ -107,7 +107,7 @@ impl Orchard {
         }
         let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
         // A merge can have come since it was looked at.
-        self.has_its_merges(&ready.view, ready.position, &ready.base)
+        self.has_its_merges(&ready.view, ready.position, &ready.base, None)
             .await?;
         let order = Order {
             publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
@@ -127,14 +127,10 @@ impl Orchard {
         if let Some(why) = self.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
-        // The run that asked went on without whatever is missing, and the owner answered it. A new
-        // approval is for the whole phase.
-        if !one.answers {
-            let (view, position) = self.phase_in_task(&one.phase).await?;
-            let attempt = self.attempt(&view, StartedBy::Itself);
-            self.look_before_start(&view, &attempt).await?;
-            self.goes_on_with_its_merges(&view, position).await?;
-        }
+        let (view, position) = self.phase_in_task(&one.phase).await?;
+        let attempt = self.attempt(&view, StartedBy::Itself);
+        self.look_before_start(&view, &attempt).await?;
+        self.goes_on_with_its_merges(&view, position, one).await?;
         self.ask_right_now(&one.account).await?;
         self.can_ask(account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
@@ -143,17 +139,21 @@ impl Orchard {
         }
         let account = self.usable(&one.account).await?;
         let (view, position) = self.phase_in_task(&one.phase).await?;
-        if !one.answers {
-            self.goes_on_with_its_merges(&view, position).await?;
-        }
+        self.goes_on_with_its_merges(&view, position, one).await?;
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         self.hand_to(one, "", order).await
     }
 
-    async fn goes_on_with_its_merges(&self, view: &TaskView, position: usize) -> Reply<()> {
+    async fn goes_on_with_its_merges(
+        &self,
+        view: &TaskView,
+        position: usize,
+        one: &ToStart,
+    ) -> Reply<()> {
+        let seen = one.without.as_deref();
         match &view.phases[position].base {
-            Some(base) => self.has_its_merges(view, position, base).await,
+            Some(base) => self.has_its_merges(view, position, base, seen).await,
             None => Ok(()),
         }
     }
@@ -222,10 +222,16 @@ impl Orchard {
         one: &ToStart,
         account: &AccountView,
     ) -> Option<String> {
-        if one.signed_in.is_none() || one.signed_in == self.mark_of(&account.id) {
+        let now = self.mark_of(&account.id);
+        if one.signed_in == now {
             return None;
         }
         let name = &account.name;
+        if one.signed_in.is_none() {
+            return Some(format!(
+                "Orchard does not know whom {name} worked for then, so it asks you again."
+            ));
+        }
         Some(match account.by_use {
             Some(_) => format!("{name} was changed since you approved this, so it asks you again."),
             None => format!(
@@ -257,13 +263,12 @@ impl Orchard {
         Err(Refusal::new(Problem::Outdated, why))
     }
 
-    /// What the owner's tap says about starting by itself, for the store.
+    /// Who pays for what the owner's tap lets start by itself. The caller adds the rest that was on
+    /// screen.
     pub(super) async fn by_itself<'a>(
         &self,
         tap: Tap<'_>,
         account: &'a str,
-        phases: &'a [Id],
-        before: &StartsShown,
         signed_in: &'a Option<String>,
         asks: &'a store::Asks,
     ) -> Reply<ByItself<'a>> {
@@ -274,14 +279,13 @@ impl Orchard {
         }
         Ok(ByItself {
             account,
-            phases,
+            phases: &[],
             policy: self.policy(&view),
             signed_in: signed_in.as_deref(),
-            before: store::StartsShown {
-                number: before.number,
-                holds: before.holds,
-            },
+            before: store::StartsShown::default(),
             asks,
+            pause: store::PauseShown::default(),
+            keep: false,
         })
     }
 }

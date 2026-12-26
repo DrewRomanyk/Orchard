@@ -937,7 +937,8 @@ impl Orchard {
             text: after(text),
         };
         let own_draft = matches!(begins("draft"), Some((Value::YesNo(true), _)));
-        let wish = (self.wish_to_send(&view, &project, accepting.map(|_| finished.files.as_str()))).await?;
+        let wish = (self.wish_to_send(&view, &project, accepting.map(|_| finished.files.as_str())))
+            .await?;
         let mut words = own.clone();
         let (mut draft, mut gave) = (own_draft, Vec::new());
         // Words of the owner stay, and what is open already keeps its text.

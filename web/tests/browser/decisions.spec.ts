@@ -785,6 +785,87 @@ test("words written for one wording wait as an old draft for the next", async ({
   expect(orchard.sent()[0]!.body).toMatchObject({ version: 3, note: "Yes." });
 });
 
+test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
+  const [phase, task] = orchard.mock.phase("t-aside-build");
+  let free = () => undefined as void;
+  const late = new Promise<void>((resolve) => { free = resolve; });
+  await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
+  await orchard.open("tasks/t-aside");
+  await page.getByRole("radio", { name: /For 30 days/ }).check();
+  const goOn = page.getByRole("button", { name: "Answer and continue" });
+  await expect(goOn).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByText("Off until its account has loaded.")).toBeAttached();
+  await goOn.click({ force: true });
+  expect(orchard.sent()).toEqual([]);
+  // The answer alone needs no account.
+  await expect(page.getByRole("button", { name: "Answer", exact: true })).toHaveAttribute("aria-disabled", "false");
+  free();
+  await expect(page.getByRole("button", { name: "Answer", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("article")).toContainText("Build goes on with");
+  await goOn.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  const { accountId, signedIn } = phase.run!;
+  expect(orchard.sent()[0]!.body.continues).toMatchObject({ accountId, signedIn, plan: task.plan.version, newest: task.design.latest.number });
+});
+
+test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
+  await page.route("**/api/accounts", () => undefined);
+  await orchard.open("tasks/t-aside");
+  await page.getByRole("radio", { name: /For 30 days/ }).check();
+  await page.getByRole("button", { name: "Answer", exact: true }).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("continues");
+});
+
+const ONLY_ANSWERS: Record<string, { change: (o: Orchard) => void; says: string }> = {
+  "another worker went on since": { change: (o) => o.mock.phase("t-aside-build")[0].run!.generation++, says: "Another worker went on since this was asked. The next one gets your answer." },
+  "nobody knows whom the run worked for": {
+    change: (o) => {
+      const { run } = o.mock.phase("t-aside-build")[0];
+      delete run!.signedIn;
+      Object.assign(o.mock.world.accounts.find((one) => one.id === run!.accountId)!, { signedIn: "gateway-2" });
+    }, says: "Then you continue Build yourself, because",
+  },
+};
+for (const [name, { change, says }] of Object.entries(ONLY_ANSWERS)) {
+  test(`an answer lets nothing go on if ${name}`, async ({ page, orchard }) => {
+    change(orchard);
+    await orchard.open("tasks/t-aside");
+    await expect(page.getByRole("article")).toContainText(says);
+    await expect(page.getByRole("button", { name: "Answer and continue" })).toHaveCount(0);
+    await page.getByRole("radio", { name: /For 30 days/ }).check();
+    await page.getByRole("button", { name: "Answer", exact: true }).click();
+    await expect.poll(() => orchard.sent().length).toBe(1);
+    expect(orchard.sent()[0]!.body).not.toHaveProperty("continues");
+  });
+}
+
+test("a pause that ends or a merge that is missing since has to be read before work goes on", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase, task] = mock.phase("t-aside-build");
+  const project = mock.project(task.projectId);
+  project.paused = { number: 3, at: "2026-12-21T09:00:00Z", by: "Drew", goesOn: [] };
+  await orchard.open("tasks/t-aside");
+  const goOn = page.getByRole("button", { name: "Answer and continue" });
+  await page.getByRole("radio", { name: /For 30 days/ }).check();
+  await expect(page.getByRole("article")).toContainText("Build goes on once the project does with");
+  await expect(goOn).toHaveAttribute("aria-disabled", "false");
+  delete project.paused;
+  mock.changed([task.id], [project.id]);
+  await expect(goOn).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  phase.startsWithout = { says: "“Alarms” is merged, but not here.", asksFirst: true };
+  mock.changed([task.id]);
+  await expect(goOn).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await expect(page.getByRole("article")).toContainText("“Alarms” is merged, but not here.");
+  await goOn.click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  const { continues } = orchard.sent()[0]!.body as { continues: object };
+  expect(continues).toMatchObject({ without: "“Alarms” is merged, but not here." });
+  expect(continues).not.toHaveProperty("pause");
+});
+
 test("a new suggestion keeps the owner's words but has to be read", async ({ page, orchard }) => {
   const [request] = orchard.mock.request("req-keep");
   await orchard.open("tasks/t-aside");
@@ -1457,7 +1538,7 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await expect(page.getByText(`${first!.name} starts by itself with Codex.`).first()).toBeAttached();
   await expect(page.getByRole("main")).toContainText(whoever);
   expect(orchard.sent()).toHaveLength(2);
-  expect(orchard.sent()[1]!.body).toMatchObject({ startsItself: { accountId: "acc-codex", phaseIds: [first!.id, second!.id], before: { number: 4, holds: false }, keep: true } });
+  expect(orchard.sent()[1]!.body).toMatchObject({ startsItself: { accountId: "acc-codex", phases: [{ phaseId: first!.id, generation: 0 }, { phaseId: second!.id, generation: 0 }], before: { number: 4, holds: false }, keep: true } });
   // The project keeps the agent, so nobody is asked again.
   expect(project.agent).toMatchObject({ accountId: "acc-codex" });
 });

@@ -200,7 +200,7 @@ impl Desk {
         signed_in: Option<&str>,
     ) -> Result<Tapped<i64>> {
         let all = self.phases(task).await?;
-        let phases: Vec<_> = phases.iter().map(|at| all[*at].0.clone()).collect();
+        let phases: Vec<_> = phases.iter().map(|at| (all[*at].0.clone(), 0)).collect();
         let starts = StartsByItself {
             starts: ByItself {
                 account: "codex",
@@ -209,6 +209,8 @@ impl Desk {
                 signed_in,
                 before,
                 asks: &orchard_store::Asks::NOTHING,
+                pause: PauseShown::default(),
+                keep: false,
             },
             publication: 1,
             newest: 1,

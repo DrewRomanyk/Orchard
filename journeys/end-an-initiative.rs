@@ -992,7 +992,6 @@ const STILL: &[(&str, &str)] = &[
     ("hold_task", "only holds more back"),
     ("choose_lead", "about a project"),
     ("choose_agent", "about a project"),
-    ("keep_agent", "about a project"),
     ("lead_is_not_offered", "about the questions of other tasks"),
     ("set_budget", "about an account"),
     ("set_balanced", "about an account"),
@@ -1433,6 +1432,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         account: "codex",
         asks: &Asks::default(),
         plan: 0,
+        newest: 1,
+        pause: PauseShown::default(),
+        without: None,
     };
     let said = store.answer_and_go_on(tap(), choice, none, on).await?;
     check("answer_and_go_on", said == Tapped::Refused(NO)).await?;
