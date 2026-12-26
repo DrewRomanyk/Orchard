@@ -16,7 +16,7 @@ use tokio::{sync::oneshot, time::sleep};
 use super::{BEGAN, Demo, HOST, OVERRIDES, REVIEWED, REVIEWERS_COUNT};
 use crate::{
     desk::{LogPart, OwnerDesk},
-    orchard::{Orchard, Reply, SPACE, accounts::STAND_IN},
+    orchard::{Orchard, Reply, SPACE, accounts::STAND_IN, upstream::Wants},
     secret,
     types::*,
 };
@@ -693,12 +693,21 @@ impl Visitor {
 
     /// Orchard looks at a repository once a minute, and the owner sees the demo before that.
     async fn until_merged(&self, task: &Task) -> Reply<()> {
+        let desk = &self.orchard;
+        let projects = desk.store.projects(SPACE).await?;
+        let project = projects
+            .iter()
+            .find(|one| one.id == task.summary.project_id);
+        let project = project.expect("the task is in it");
         for _ in 0..TRIES {
-            let now = self.orchard.task(&task.summary.id).await?;
-            if now.summary.stage == TaskStage::Done {
+            let id = &task.summary.id;
+            if desk.task(id).await?.summary.stage == TaskStage::Done {
                 return Ok(());
             }
-            self.orchard.look_everywhere().await;
+            desk.ask_pull_requests_now(project, [id.clone()].into())
+                .await;
+            desk.ask_upstream_soon(project, Wants::Anew).await;
+            desk.look_for_merges(project).await;
             sleep(BETWEEN).await;
         }
         Err(too_slow())
