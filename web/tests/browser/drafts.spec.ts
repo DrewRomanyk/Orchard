@@ -130,7 +130,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   const about = page.locator(".note").first();
   await expect(about).toContainText("is paused. Until it goes on, only your own taps start something there. You can also pick another project.");
   await form(page).title.fill("For another one");
-  await page.getByLabel("Project").selectOption({ value: other!.id });
+  await page.getByLabel("Project", { exact: true }).selectOption({ value: other!.id });
   await expect(about).not.toContainText("paused");
   await expect(form(page).title).toHaveValue("For another one");
 
@@ -138,7 +138,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   await expect(about).toContainText("The project that it was for is not here. Pick another one.");
   await form(page).create.click();
   await expect(page.getByRole("alert")).toHaveText("Pick a project.");
-  await page.getByLabel("Project").selectOption({ value: other!.id });
+  await page.getByLabel("Project", { exact: true }).selectOption({ value: other!.id });
   await page.getByRole("radio").first().check();
   await form(page).create.click();
   await expect(page.getByText("First written by Claude Code, a connected tool.")).toBeVisible();

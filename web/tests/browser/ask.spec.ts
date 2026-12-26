@@ -89,10 +89,15 @@ test("until the end of a tap is known, the prompt stays with its project and doe
   await send(page).click();
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
   await expect(project(page)).toBeDisabled();
+  // Reading the conversation again would tell.
+  const { leadTalk } = orchard.mock.world;
+  const arrived = leadTalk.get("prj-pack")!;
+  leadTalk.set("prj-pack", arrived.slice(0, -1));
   await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
   await expect(page).toHaveURL(/#\/projects\/prj-pack\/new$/);
   await expect(wish(page)).toHaveValue("Ring only by day");
   await expect(wish(page)).toBeDisabled();
+  leadTalk.set("prj-pack", arrived);
   orchard.mock.loseAnswers = orchard.mock.loseNews = false;
   orchard.mock.changed([], ["prj-pack"]);
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
