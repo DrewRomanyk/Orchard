@@ -6,6 +6,8 @@
 mod cuts;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod outside;
 
 use std::collections::BTreeSet;
 
