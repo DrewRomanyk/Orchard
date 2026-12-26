@@ -1178,9 +1178,10 @@ impl WorkerDesk for Orchard {
     async fn create_artifact(
         &self,
         worker: &Worker,
+        call: &str,
         wanted: CreateArtifact,
     ) -> Reply<CreateAnswer> {
-        self.wish_for(worker, wanted).await
+        self.wish_for(worker, call, wanted).await
     }
 
     async fn read_result(&self, worker: &Worker, read: ReadResult) -> Reply<ResultPart> {

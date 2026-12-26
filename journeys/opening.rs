@@ -20,6 +20,7 @@ const say = (line) => process.stdout.write(JSON.stringify(line) + "\n");
 const asked = JSON.parse(readFileSync(0, "utf8"));
 appendFileSync(here("kind-asked"), JSON.stringify(asked) + "\n");
 if (asked.question === "create") writeFileSync(here("kind-login"), process.env.GH_CONFIG_DIR ?? "");
+if (asked.question === "create") writeFileSync(here("kind-token"), `${process.env.ORCHARD_TOKEN} ${process.env.GH_TOKEN}`);
 const place = is("no-place") ? undefined : "github.com/tide/timer";
 const all = () => JSON.parse(readFileSync(here("all"), "utf8"));
 const link = ({ number }) => `https://github.com/tide/timer/pull/${number}`;

@@ -12,8 +12,8 @@ use orchard_core::{
 };
 use orchard_packs::{Acted, Create, Find};
 use orchard_runner::{
-    Commit, Found, Got, Known as Arrives, OneCommit, Onto, Place, Programs, Request, Said, Sent,
-    SignIn, Upstream, Words, author,
+    Commit, Found, Got, Held, Known as Arrives, OneCommit, Onto, Place, Programs, Request, Said,
+    Sent, SignIn, Upstream, Words, author,
 };
 use orchard_store::{
     Arrived, CheckState, CheckView, GH, IN_LINE, LinkedSending, NewSending, PhaseView, ProjectView,
@@ -461,7 +461,7 @@ pub(super) async fn author_of(project: &ProjectView) -> Reply<String> {
 }
 
 /// Where the owner sent it, and who opens it there.
-fn went_to(what: &NewSending) -> UpstreamView {
+pub(super) fn went_to(what: &NewSending) -> UpstreamView {
     UpstreamView {
         host: what.host.clone(),
         repository: what.repository.clone(),
@@ -1498,13 +1498,40 @@ impl Orchard {
     pub(super) fn go_on_sending(&self, project: String, one: SendingView) {
         self.changed();
         self.spawn(|orchard| async move {
-            let (state, there) = match orchard.bring(&project, &one).await {
+            // Only what a right sends is bound to an account. For the owner's own tap `gh` and the kind
+            // sign in as they do otherwise.
+            let held = match &one.allowed {
+                Some(_) => orchard.hold(&project, &one).await.map(Some),
+                None => Ok(None),
+            };
+            let mut token = None;
+            let brought = match held {
+                Ok(held) => {
+                    token.clone_from(&held);
+                    orchard.bring(&project, &one, held).await
+                }
+                Err(refusal) => Err(refusal),
+            };
+            let (state, there) = match brought {
                 Ok(done) => done,
                 // Nothing of this try has left.
                 Err(refusal) => {
                     let why = refusal.message;
                     (half(why), one.there)
                 }
+            };
+            if let (Some(held), SendingState::Half { .. }) = (&token, &state)
+                && let Err(refusal) = orchard.ends_without(held, &one).await
+            {
+                eprintln!(
+                    "Nobody knows whether a token still works: {}",
+                    refusal.message
+                );
+            }
+            // GitHub or a program can repeat what it was given.
+            let state = match state {
+                SendingState::Half { why, .. } => half(orchard.tokens.hide(&why)),
+                other => other,
             };
             fault::point("sending ended");
             orchard.keep_how_far(&one, &state, there).await;
@@ -1550,17 +1577,26 @@ impl Orchard {
     }
 
     /// Orchard has pushed the commit. The kind gets no more than where it is and what the owner wrote.
-    async fn open_through(&self, known: &Arc<Known>, project: String, one: SendingView) -> Said {
+    async fn open_through(
+        &self,
+        known: &Arc<Known>,
+        project: String,
+        one: SendingView,
+        held: Option<Held>,
+    ) -> Said {
         let (orchard, host) = (self.clone(), Handle::current());
         let what = one.what.clone();
         let address = |number| address(&what.host, &what.repository, number);
         let (first, what) = (address(0), what.clone());
-        let ran = self.ask_kind(known, move |kind, ask| {
+        let (host_there, token) = (what.host.clone(), held.clone());
+        let with = token.as_ref().map(|held| (&*host_there, held));
+        let ran = self.ask_kind_with(known, with, move |kind, ask| {
             // The push and the token before this can have taken minutes.
             let now = host.block_on(orchard.opener(&project, &what));
             let settings = now.map_err(|refusal| refusal.message)?;
             let settings = settings.map(|(_, settings)| settings).unwrap_or_default();
-            (host.block_on(orchard.may_ask_for(&project, &one))).map_err(|no| no.message)?;
+            let may = orchard.may_ask_for(&project, &one, held.as_ref());
+            host.block_on(may).map_err(|no| no.message)?;
             let input = input_of(&what);
             let new = Create {
                 place: &place_of_kinds(&what.host, &what.repository),
@@ -1701,7 +1737,12 @@ impl Orchard {
         true
     }
 
-    async fn bring(&self, project: &str, one: &SendingView) -> Reply<(SendingState, Has)> {
+    async fn bring(
+        &self,
+        project: &str,
+        one: &SendingView,
+        held: Option<Held>,
+    ) -> Reply<(SendingState, Has)> {
         // The one that was made at the tap can be gone after a power cut. It is the same again.
         let commit = self.commit_of(project, &one.what).await?;
         if commit.as_str() != one.what.commit {
@@ -1710,7 +1751,10 @@ impl Orchard {
                 "Git made another commit than the one that you agreed to.",
             ));
         }
-        let (request, copy) = (self.request(&one.what)?, self.copy_of(project).await?);
+        let (mut request, copy) = (self.request(&one.what)?, self.copy_of(project).await?);
+        if let Some(held) = &held {
+            request.sign_in = held.sign_in.clone();
+        }
         let opener = self.opener(project, &one.what).await?;
         let (asked, there, got) = (request.clone(), copy.clone(), before(one.there));
         match runner(move || Ok(there.bring(&asked, got))).await? {
@@ -1745,7 +1789,7 @@ impl Orchard {
             }
             Some((known, _)) => {
                 runner(move || {
-                    let open = || host.block_on(orchard.open_through(&known, project, one));
+                    let open = || host.block_on(orchard.open_through(&known, project, one, held));
                     Ok(copy.ask_for_through(&request, got, open))
                 })
                 .await

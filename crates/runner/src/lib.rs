@@ -44,7 +44,7 @@ pub use attempt::Attempt;
 pub use error::{Error, Result};
 pub use git::{
     Account, Apart, Aside, Becomes, Branch, ChangedName, Changes, Chosen, Commit, FileChange,
-    Found, Got, Half, Joined, Kept, Known, LeftOut, Looked, Misplaced, Name, Named, Newer,
+    Found, Got, Half, Held, Joined, Kept, Known, LeftOut, Looked, Misplaced, Name, Named, Newer,
     OneCommit, Onto, Opened, Place, Programs, Project, Reason, Repository, Request, Said, Sent,
     SignIn, Stood, TakenBack, Upstream, Words, WouldJoin, Written, author, incoming, park, remove,
 };

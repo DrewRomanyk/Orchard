@@ -168,7 +168,7 @@ async fn perform<D: WorkerDesk>(
         Tool::LinkArtifact => tell(desk.link_outside(worker, read(given)?).await),
         Tool::WaitFor => tell(desk.wait_for(worker, call, read(given)?).await),
         Tool::ProposeAction => tell(desk.propose_action(worker, call, read(given)?).await),
-        Tool::CreateArtifact => tell(desk.create_artifact(worker, read(given)?).await),
+        Tool::CreateArtifact => tell(desk.create_artifact(worker, call, read(given)?).await),
         Tool::Finish => tell(desk.finish(worker, call, read(given)?).await),
     }
 }

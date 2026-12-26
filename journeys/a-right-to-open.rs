@@ -14,7 +14,8 @@ use orchard_core::{
 };
 use orchard_store::{
     ActionWords, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old, Refusal, RulePlace,
-    Stops, Tapped, ToCreate, UpstreamView, WishState, WishView, Wished, Worker,
+    SendingState, Stops, Tapped, There, ToCreate, UpstreamView, WishState, WishView, Wished,
+    Worker,
 };
 use sqlx::Result;
 
@@ -76,7 +77,13 @@ impl Office {
     }
 
     async fn asks(&self, who: &Worker, task: &str, why: &str) -> Result<WishView> {
+        self.calls(who, task, why, &format!("{:?}", tap().request))
+            .await
+    }
+
+    async fn calls(&self, who: &Worker, task: &str, why: &str, call: &str) -> Result<WishView> {
         let new = NewWish {
+            call,
             task,
             input: &Values::new(),
             why,
@@ -231,6 +238,33 @@ async fn an_answer_that_got_lost_does_not_push_a_newer_one_aside() -> Result<()>
     );
     let there = office.wish(&task).await?.unwrap();
     assert_eq!((there.id, there.state), (newer.id, WishState::Waits));
+
+    // The Lead asked for the first result, and by now there is a second one and a worker who asks. The
+    // same call is still about the first.
+    let task = desk.ready("B").await?;
+    desk.accept(&task, 0).await?;
+    let call = async || {
+        office
+            .calls(&office.lead, &task, "It is done.", "one")
+            .await
+    };
+    let first = call().await?;
+    assert_eq!(call().await?.id, first.id);
+    let handed = done(desk.start(&task, 1).await?);
+    desk.store.lease(&handed.worker, order().policy).await?;
+    let newer = office
+        .asks(&handed.worker, &task, "The team reads it.")
+        .await?;
+    desk.finish(&handed).await?;
+    let again = call().await?;
+    assert_eq!(
+        (&again.id, again.state),
+        (&first.id, WishState::Old(Old::Replaced))
+    );
+    assert_eq!(office.wish(&task).await?.unwrap().id, newer.id);
+    // Another call of the same run is a new one.
+    let other = office.asks(&office.lead, &task, "It is done.").await?;
+    assert_ne!(other.id, first.id);
     Ok(())
 }
 
@@ -261,9 +295,25 @@ async fn what_waits_for_the_owner_still_does_whatever_an_agent_says_next() -> Re
     assert!(waits.await?);
     let left = store.task("home", &task).await?.unwrap().left_out;
     done(store.bring_back(tap(), &task, &left.unwrap().id).await?);
-    office.desk.accept(&task, 1).await?;
+    let handed = done(office.desk.start(&task, 1).await?);
+    store.lease(&handed.worker, order().policy).await?;
+    // It asks before anybody knows what it hands in.
+    let wish = office.asks(&handed.worker, &task, "It is done.").await?;
+    assert_eq!(wish.problem, "");
+    office.desk.finish(&handed).await?;
+    office.desk.accept_all(&task).await?;
     let wish = office.asks(&office.lead, &task, "It is done.").await?;
     assert_eq!(wish.problem, "No check ran on it.");
+    assert_eq!(office.due(&task).await?, None);
+
+    // Also if nobody asks, and if the result that waited was taken back.
+    let task = office.accepted("C").await?;
+    let of = office.due(&task).await?.expect("covered");
+    let waits = store.wait_for_owner("home", &of, None, why, 5);
+    assert!(waits.await?);
+    office.desk.take_back(&task).await?;
+    office.desk.accept_all(&task).await?;
+    assert_eq!(office.due(&task).await?, None);
     Ok(())
 }
 
@@ -330,6 +380,41 @@ async fn a_no_is_over_only_with_the_owners_word_and_for_what_comes_after_it() ->
     let new = sending(&office.desk.result(&task).await?.unwrap());
     done(store.send(tap(), &task, &new, (None, None)).await?);
     assert_eq!(store.no_to_wish("home", &task).await?, None);
+    Ok(())
+}
+
+/// The first try stopped, and Orchard goes on once more by itself. Until it asks for the pull request
+/// that is no different from the first one.
+#[tokio::test]
+async fn a_no_counts_in_the_second_try_too() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let store = &office.desk.store;
+    let task = office.accepted("A").await?;
+    let of = office.due(&task).await?.expect("covered");
+    let new = sending(&of.result);
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    let id = sent.await?.expect("it goes").id;
+    assert_eq!(store.may_ask("home", (&id, 1)).await?, Ok(()));
+    let half = SendingState::Half {
+        why: "GitHub does not answer.".into(),
+        seen: String::new(),
+    };
+    let there = There {
+        branch: Some(true),
+        request: Some(false),
+    };
+    store.sent("home", (&id, 1), &half, there).await?;
+    let on = store.send_on_by_rule("home", &task, (&id, 1)).await?;
+    assert_eq!(on.expect("once more").tries, 2);
+    let now = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let wish = now
+        .allowed
+        .unwrap()
+        .wish
+        .expect("the page can still stop it");
+    office.declines(&task, &wish).await?;
+    let ask = store.may_ask("home", (&id, 2)).await?;
+    assert_eq!(ask, Err(Stops::Declined));
     Ok(())
 }
 

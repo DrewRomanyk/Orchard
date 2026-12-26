@@ -111,6 +111,8 @@ pub struct NoView {
 
 #[derive(Clone, Copy, Debug)]
 pub struct NewWish<'a> {
+    /// The same call again is the same wish, whatever is there by then.
+    pub call: &'a str,
     pub task: &'a str,
     pub input: &'a Values,
     pub why: &'a str,
@@ -203,6 +205,17 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
             stands(tx, space, &task, (phase, generation)).await?
         }
     };
+    let own: Option<String> =
+        sqlx::query_scalar("SELECT files FROM results WHERE space=? AND phase=? AND generation=?")
+            .bind(space)
+            .bind(row.try_get::<&str, _>("phase")?)
+            .bind(row.try_get::<i64, _>("generation")?)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let problem = match own {
+        Some(own) => kept_for_owner(tx, space, &task, &own).await?,
+        None => None,
+    };
     Ok(WishView {
         id: row.try_get("id")?,
         by: all
@@ -211,12 +224,32 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         input: values(row.try_get("input")?)?,
         why: row.try_get("why")?,
         how: row.try_get("how")?,
-        problem: row.try_get("problem")?,
+        problem: problem.unwrap_or_default(),
         at: row.try_get("at")?,
         turn: row.try_get("turn")?,
         task,
         state,
     })
+}
+
+/// Why these files wait for the owner, if something spoke against sending them by a right before. That
+/// stays so for the same files, whoever hands them in and whoever asks for them.
+async fn kept_for_owner(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    files: &str,
+) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT w.problem FROM create_wishes w JOIN results o
+            ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
+        WHERE w.space=? AND w.task=? AND o.files=? AND w.problem<>'' ORDER BY w.turn DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(files)
+    .fetch_optional(tx)
+    .await
 }
 
 /// How an open one stands that is about what this run hands in.
@@ -394,7 +427,7 @@ async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<O
 /// later when the owner let it count again after a no. `accepted` is when they accepted that result. Both
 /// are of the one clock. Every step that a right takes asks this, and nothing else.
 const RIGHTS: &str = "SELECT * FROM (
-    SELECT t.space, t.project, t.task, t.result, t.turn, a.number, a.who,
+    SELECT t.space, t.project, t.task, t.result, t.files, t.turn, a.number, a.who,
         max(coalesce(a.turn,0), coalesce((SELECT max(n.back) FROM create_wishes n
             WHERE n.space=t.space AND n.task=t.task),0)) AS since,
         coalesce(d.turn,0) AS accepted
@@ -441,9 +474,10 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
     .await?;
     let mut all = Vec::new();
     for row in &rows {
-        let there = wish(tx, space, row.try_get("task")?).await?;
-        let there = there.filter(|one| one.state == WishState::Asks);
-        if there.as_ref().is_none_or(|one| one.problem.is_empty()) {
+        let (task, files) = (row.try_get("task")?, row.try_get("files")?);
+        if kept_for_owner(tx, space, task, files).await?.is_none() {
+            let there = wish(tx, space, task).await?;
+            let there = there.filter(|one| one.state == WishState::Asks);
             all.extend(may(row, there.as_ref())?);
         }
     }
@@ -559,7 +593,7 @@ async fn by_rule(
     end(tx, space, &of.task, "replaced", WishBy::Rule.name()).await?;
     let about = (&*of.task, &*phase, generation);
     let words = ("{}", "", how, problem);
-    let row = insert(tx, space, about, WishBy::Rule, words, now).await?;
+    let row = insert(tx, space, about, (WishBy::Rule, None), words, now).await?;
     row.try_get("id")
 }
 
@@ -576,6 +610,17 @@ impl Store {
         if !may_act(&mut tx, worker).await? {
             tx.commit().await?;
             return Ok(Wished::Fenced);
+        }
+        // An answer can have got lost, and by now this call would be about something else.
+        let call = json(&(&worker.phase, worker.generation, new.call));
+        let same = sqlx::query("SELECT * FROM create_wishes WHERE space=? AND asked_by=?")
+            .bind(space)
+            .bind(&call)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some(row) = same {
+            let there = view(&mut tx, space, &row).await?;
+            return Ok(Wished::There(Box::new(there)));
         }
         let facts = PhaseFacts::read(&mut tx, space, &worker.phase).await?;
         let (by, about) = match facts.map(|facts| facts.is_for) {
@@ -617,8 +662,8 @@ impl Store {
             return Ok(Wished::Refused(why));
         }
         let input = values_json(new.input);
-        // A no is about the work here, whoever asks for it again. An answer can have got lost, so the
-        // same question can come again after another one took its place.
+        // A no is about the work here, whoever asks for it again. An agent that did not get the answer
+        // can also call anew, after another one took the place of its own.
         let earlier = sqlx::query(
             "SELECT w.* FROM create_wishes w LEFT JOIN results o
                 ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
@@ -656,25 +701,10 @@ impl Store {
         if sent {
             return Ok(Wished::IsSent);
         }
-        // What waits for the owner still does, whatever else is said about the same work.
-        let problem: Option<String> = sqlx::query_scalar(
-            "SELECT w.problem FROM create_wishes w LEFT JOIN results o
-                ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
-            LEFT JOIN results r ON r.space=?1 AND r.phase=?2 AND r.generation=?3
-            WHERE w.space=?1 AND w.task=?4 AND w.state='open'
-            AND ((w.phase,w.generation)=(?2,?3) OR o.superseded=0 AND o.files=r.files)",
-        )
-        .bind(space)
-        .bind(&phase)
-        .bind(generation)
-        .bind(new.task)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let problem = problem.unwrap_or_default();
         end(&mut tx, space, new.task, "replaced", by.name()).await?;
         let about = (new.task, &*phase, generation);
-        let words = (&*input, new.why, new.how, &*problem);
-        let row = insert(&mut tx, space, about, by, words, now).await?;
+        let words = (&*input, new.why, new.how, "");
+        let row = insert(&mut tx, space, about, (by, Some(&call)), words, now).await?;
         let there = view(&mut tx, space, &row).await?;
         tx.commit().await?;
         Ok(Wished::There(Box::new(there)))
@@ -721,7 +751,7 @@ impl Store {
                 ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
             WHERE space=?2 AND task=?3 AND id=?4 AND (state='open' OR state='sent' AND EXISTS (
                 SELECT 1 FROM sendings s WHERE s.space=?2 AND s.task=?3 AND s.wish=?4
-                AND s.allowed_by IS NOT NULL AND s.rule_ended=0 AND s.tries=1 AND s.let_be=0
+                AND s.allowed_by IS NOT NULL AND s.rule_ended=0 AND s.let_be=0
                 AND s.later IS NULL AND (s.state='half' OR s.state='sending' AND s.asked=0)))",
         )
         .bind(tap.owner)
@@ -950,14 +980,15 @@ async fn insert(
     tx: &mut SqliteConnection,
     space: &str,
     (task, phase, generation): (&str, &str, i64),
-    by: WishBy,
+    (by, call): (WishBy, Option<&str>),
     (input, why, how, problem): (&str, &str, &str, &str),
     now: i64,
 ) -> Result<SqliteRow> {
     let (id, turn) = (new_id(tx, "c").await?, tick(tx).await?);
     sqlx::query(
-        "INSERT INTO create_wishes(space,id,task,phase,generation,by,input,why,how,problem,at,turn)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *",
+        "INSERT INTO create_wishes(space,id,task,phase,generation,by,input,why,how,problem,at,turn,
+            asked_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING *",
     )
     .bind(space)
     .bind(id)
@@ -971,6 +1002,7 @@ async fn insert(
     .bind(problem)
     .bind(now)
     .bind(turn)
+    .bind(call)
     .fetch_one(tx)
     .await
 }

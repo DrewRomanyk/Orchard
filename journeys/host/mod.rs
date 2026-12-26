@@ -729,7 +729,12 @@ impl WorkerDesk for Desk {
             .await
     }
 
-    async fn create_artifact(&self, _: &Worker, wanted: CreateArtifact) -> Reply<CreateAnswer> {
+    async fn create_artifact(
+        &self,
+        _: &Worker,
+        _: &str,
+        wanted: CreateArtifact,
+    ) -> Reply<CreateAnswer> {
         self.note(format!("create_artifact {}", wanted.why));
         Ok(CreateAnswer {
             task: "t-1".into(),

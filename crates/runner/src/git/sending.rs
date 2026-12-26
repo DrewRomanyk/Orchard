@@ -1,7 +1,7 @@
 //! Nothing is sent here. See decision 014.
 
 use std::{
-    fs,
+    fmt, fs,
     path::Path,
     process::{Command, Output},
     time::Duration,
@@ -45,6 +45,23 @@ pub struct Account {
     pub name: String,
 }
 
+/// One token of the owner's, for everything that belongs together. Whoever signs in as somebody else
+/// meanwhile changes nothing of it, and nobody gets another one if it stops working.
+#[derive(Clone)]
+pub struct Held {
+    pub sign_in: SignIn,
+    /// The variable in which `gh` takes a token for this place.
+    pub name: &'static str,
+    pub token: String,
+}
+
+/// Without the token.
+impl fmt::Debug for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Held").field("name", &self.name).finish()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Programs {
     /// GitHub can run them, also from a branch that nobody merged.
@@ -69,7 +86,55 @@ struct Permissions {
     push: bool,
 }
 
+/// All that `gh` reads a token from. The one that it is given has to be the only one.
+const TOKENS: [&str; 4] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+];
+
 impl SignIn {
+    /// Takes the token that `gh` has for this place now. The sign-in that comes back has only that one.
+    pub fn hold(&self, place: &Upstream) -> Result<Held> {
+        let host = &*place.host;
+        let answer = self.run(&["auth", "token", "--hostname", host], b"")?;
+        let token = String::from_utf8_lossy(&answer.stdout).trim().to_owned();
+        let is_one = !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic());
+        if !answer.status.success() || !is_one {
+            return refused(format!(
+                "gh gives no token for {host}. Run gh auth token --hostname {host} in a terminal."
+            ));
+        }
+        // As `gh help environment` has it.
+        let is_theirs = host == "github.com" || host.ends_with(".ghe.com");
+        let name = if is_theirs {
+            "GH_TOKEN"
+        } else {
+            "GH_ENTERPRISE_TOKEN"
+        };
+        let env = self
+            .env
+            .iter()
+            .filter(|(name, _)| !TOKENS.contains(&&**name));
+        let mut env: Vec<_> = env.cloned().collect();
+        env.push((name.into(), token.clone()));
+        Ok(Held {
+            sign_in: Self {
+                program: self.program.clone(),
+                env,
+            },
+            name,
+            token,
+        })
+    }
+
+    /// `false` only if the place says that it takes this sign-in no more.
+    pub fn still_works(&self, place: &Upstream) -> bool {
+        let answer = self.ask(place, &["--method", "GET", "user"], b"");
+        !answer.is_ok_and(|answer| is_signed_out(&answer))
+    }
+
     /// Asks whether the owner may send work there, and who could read it then.
     pub fn look_at(&self, place: &Upstream) -> Result<Place> {
         let Upstream {
@@ -138,9 +203,12 @@ impl SignIn {
 
     /// For a caller that looks at a refusal itself.
     pub(super) fn ask(&self, place: &Upstream, args: &[&str], input: &[u8]) -> Result<Output> {
+        self.run(&[&["api", "--hostname", &place.host], args].concat(), input)
+    }
+
+    fn run(&self, args: &[&str], input: &[u8]) -> Result<Output> {
         let mut command = Command::new(&self.program);
         command
-            .args(["api", "--hostname", &place.host])
             .args(args)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -153,14 +221,18 @@ impl SignIn {
     }
 }
 
+fn is_signed_out(answer: &Output) -> bool {
+    // gh has a code of its own for a missing sign-in.
+    answer.status.code() == Some(4) || said(&answer.stderr, 300).contains("HTTP 401")
+}
+
 /// Why there is no answer, for people.
 pub(super) fn no_answer(place: &Upstream, answer: &Output) -> String {
     let Upstream {
         host, repository, ..
     } = place;
     let said = said(&answer.stderr, 300);
-    // Its own code for a missing sign-in.
-    if answer.status.code() == Some(4) || said.contains("HTTP 401") {
+    if is_signed_out(answer) {
         return format!(
             "gh is not signed in at {host}. Run gh auth login --hostname {host} in a terminal."
         );

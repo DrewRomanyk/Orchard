@@ -336,7 +336,7 @@ desk! {
         /// Leaves an action for the owner. The same call again is the same one.
         propose_action(worker: &Worker, call: &str, wanted: ProposeAction) -> ActionProposed;
         /// Keeps what an agent wants to open for its work. The same again is the same one.
-        create_artifact(worker: &Worker, wanted: CreateArtifact) -> CreateAnswer;
+        create_artifact(worker: &Worker, call: &str, wanted: CreateArtifact) -> CreateAnswer;
         /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
     }

@@ -1355,6 +1355,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         call: "1",
     };
     let wish = NewWish {
+        call: "1",
         task: &half,
         input: &input,
         why: "It is ready.",

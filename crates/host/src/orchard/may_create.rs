@@ -11,7 +11,7 @@ use orchard_core::{
     may_create::{Begins, Bound, Right, Whose, Work},
     point::Stage,
 };
-use orchard_runner::Account;
+use orchard_runner::{Account, Held, SignIn};
 use orchard_store::{
     self as store, CreateRule, GH, NewWish, Old, ProjectView, SendingState, SendingView, Stops,
     TaskView, ToCreate, WishState, WishView, Wished,
@@ -20,6 +20,7 @@ use orchard_store::{
 use super::{
     Orchard, Reply, SPACE,
     agents_outside::NOT_YOURS,
+    artifacts::is_of_gh,
     fault,
     kinds::Known,
     owner::{did, outdated, tap},
@@ -27,13 +28,14 @@ use super::{
     runs::now,
     sending::{
         LONGEST_TEXT, LONGEST_TITLE, New, Ready, address, author_of, becomes, begins, blocked,
-        named, new_sending, one_line, place_of_kinds, signed, title_problem,
+        named, new_sending, one_line, place_of_kinds, signed, title_problem, went_to,
     },
     show,
     who_may::{of_core, who},
     worker::{holder, over},
 };
 use crate::{
+    by_use::Token,
     desk::{CreateAnswer, CreateArtifact, InputAsText, Worker},
     types::{WishState as WishIs, *},
 };
@@ -219,6 +221,7 @@ impl Orchard {
     pub(super) async fn wish_for(
         &self,
         worker: &Worker,
+        call: &str,
         wanted: CreateArtifact,
     ) -> Reply<CreateAnswer> {
         let worker = holder(worker);
@@ -236,6 +239,7 @@ impl Orchard {
         let input = read(&wanted.input, creates)?;
         let why = seen(wanted.why.trim());
         let new = NewWish {
+            call,
             task: &task,
             input: &input,
             why: &why,
@@ -455,16 +459,46 @@ impl Orchard {
     }
 
     /// Whose account opens one there. `None` if the place does not say it.
-    async fn account_at(&self, to: &store::UpstreamView) -> Reply<Option<Account>> {
-        let place = self.place_of(to)?;
-        let Some(sign_in) = self.sign_in_for(&to.host) else {
-            return Err(blocked("GitHub's program gh is not installed."));
-        };
+    async fn account_at(
+        &self,
+        to: &store::UpstreamView,
+        held: Option<&Held>,
+    ) -> Reply<Option<Account>> {
+        let (sign_in, place) = (self.sign_in_at(to, held)?, self.place_of(to)?);
         runner(move || sign_in.account(&place)).await
     }
 
+    /// The one that counts now, or the one that is held for a sending.
+    fn sign_in_at(&self, to: &store::UpstreamView, held: Option<&Held>) -> Reply<SignIn> {
+        let own = || self.sign_in_for(&to.host);
+        let sign_in = held.map(|held| held.sign_in.clone()).or_else(own);
+        sign_in.ok_or_else(|| blocked("GitHub's program gh is not installed."))
+    }
+
+    /// The one token for all that a right sends. The push and the opening have it, and it is asked who
+    /// it is before each of them. It is only in memory and in the environment of those programs.
+    pub(super) async fn hold(&self, project: &str, one: &SendingView) -> Reply<Held> {
+        let to = went_to(&one.what);
+        let (sign_in, place) = (self.sign_in_at(&to, None)?, self.place_of(&to)?);
+        let held = runner(move || sign_in.hold(&place)).await?;
+        self.tokens.know(Token::new(&held.token));
+        self.still_allowed(project, &one.task, Some(&held)).await?;
+        fault::point("create held");
+        Ok(held)
+    }
+
+    /// Nothing goes on with another token if this one stopped working, so the owner decides.
+    pub(super) async fn ends_without(&self, held: &Held, one: &SendingView) -> Reply<()> {
+        let (sign_in, place) = (held.sign_in.clone(), self.place_of(&went_to(&one.what))?);
+        if runner(move || Ok(sign_in.still_works(&place))).await? {
+            return Ok(());
+        }
+        let ended = self.store.rule_ended(SPACE, (&one.id, one.tries), "");
+        Ok(ended.await?)
+    }
+
     /// How one is opened in this project now. It asks GitHub who can read it there, and who is signed in.
-    async fn opens_now(&self, project: &ProjectView) -> Reply<Opens> {
+    async fn opens_now(&self, project: &ProjectView, held: Option<&Held>) -> Reply<Opens> {
         let to = named(project)?;
         let of_kind = |new: New| new.creates.map(|creates| (new.known, creates));
         let new = becomes(&self.all_kinds().await?, to)?.and_then(of_kind);
@@ -480,12 +514,16 @@ impl Orchard {
                 }
             }));
         };
-        let place = self.place_of(to)?;
-        let Some(sign_in) = self.sign_in_for(&to.host) else {
-            return Err(blocked("GitHub's program gh is not installed."));
-        };
+        if known.kind.token.as_ref().is_some_and(|one| !is_of_gh(one)) {
+            return Err(blocked(format!(
+                "{} has its token from another program than gh, so nobody can tell which account would \
+                 open one. It needs your tap.",
+                known.kind.title
+            )));
+        }
+        let (sign_in, place) = (self.sign_in_at(to, held)?, self.place_of(to)?);
         let said = runner(move || sign_in.look_at(&place)).await?;
-        let Some(account) = self.account_at(to).await? else {
+        let Some(account) = self.account_at(to, held).await? else {
             return Err(blocked(format!(
                 "{} does not say which account your sign-in in gh is, so nobody but you can open one \
                  with it.",
@@ -516,7 +554,7 @@ impl Orchard {
     pub(super) async fn show_may_create(&self, project: &str) -> Reply<MayCreate> {
         let view = self.project_view(project).await?;
         let rule = self.store.create_rule(SPACE, project).await?;
-        let opens = self.opens_now(&view).await;
+        let opens = self.opens_now(&view, None).await;
         let paused = view.pause.now.is_some();
         let now = rule.as_ref().map(|rule| {
             let rests = match &opens {
@@ -593,7 +631,7 @@ impl Orchard {
         let (mut kind, mut digest) = Default::default();
         if !self.store.was_made(tap).await? {
             let view = self.project_view(project).await?;
-            let opens = self.opens_now(&view).await?;
+            let opens = self.opens_now(&view, None).await?;
             let begins = begins_there(&opens.creates);
             let same = |one: &Right| {
                 (one.who, one.draft, one.words) == (right.who, draft, words)
@@ -701,7 +739,10 @@ impl Orchard {
         let what = to_send(&rule.right, wish.as_ref(), &ready);
         let problem = title_problem(&what.title);
         let problem = problem.or_else(|| title_problem(what.request_title.as_ref()?));
-        let bound = bound_of(&ready.shown.sends, self.account_at(named(&project)?).await?);
+        let bound = bound_of(
+            &ready.shown.sends,
+            self.account_at(named(&project)?, None).await?,
+        );
         let against = speaks_against(&rule.right, (&view, &ready), problem.as_deref(), &bound);
         if let Some(why) = against {
             return self.ask_owner(one, &why).await;
@@ -731,7 +772,7 @@ impl Orchard {
             }
             let view = self.task_view(&task).await?;
             let shown = (&*one.id, one.tries);
-            let may = match self.still_allowed(&view.summary.project, &task).await {
+            let may = match self.still_allowed(&view.summary.project, &task, None).await {
                 Ok(()) => self.may_finish(&view, &one.id).await,
                 no => no,
             };
@@ -748,10 +789,15 @@ impl Orchard {
 
     /// Right before Orchard asks for the pull request. The push before this can have taken minutes, and
     /// what the owner decided in that time counts. Their own tap goes on.
-    pub(super) async fn may_ask_for(&self, project: &str, one: &SendingView) -> Reply<()> {
+    pub(super) async fn may_ask_for(
+        &self,
+        project: &str,
+        one: &SendingView,
+        held: Option<&Held>,
+    ) -> Reply<()> {
         fault::point("create opens");
-        if one.allowed.is_some() {
-            self.still_allowed(project, &one.task).await?;
+        if held.is_some() {
+            self.still_allowed(project, &one.task, held).await?;
         }
         // This comes last, because from here on it is too late for a no.
         let may = self.store.may_ask(SPACE, (&one.id, one.tries)).await?;
@@ -761,14 +807,14 @@ impl Orchard {
     }
 
     /// The right is still about the same place, readers, author, account and what then happens by itself.
-    async fn still_allowed(&self, project: &str, task: &str) -> Reply<()> {
+    async fn still_allowed(&self, project: &str, task: &str, held: Option<&Held>) -> Reply<()> {
         let project = self.project_view(project).await?;
         let Some(rule) = self.store.create_rule(SPACE, &project.id).await? else {
             return Err(blocked("You took back the right that sent it."));
         };
         let to = named(&project)?;
         let place = place_of_kinds(&to.host, &to.repository);
-        let opens = self.opens_now(&project).await?;
+        let opens = self.opens_now(&project, held).await?;
         let mut now = opens.bound.clone();
         let all = self.all_kinds().await?;
         let of = (&*project.id, Some(task));
@@ -810,7 +856,8 @@ fn to_send(right: &Right, wish: Option<&WishView>, ready: &Ready) -> store::NewS
     let title = theirs("title").filter(|title| **title != ready.title);
     let words = theirs("text").map(|text| format!("{text}\n\n{}", signed(&sends.credit)));
     let words = words.or_else(|| own("text"));
-    // Nobody read it yet, so whoever wants a draft gets one.
+    // The sentence names the wish for a draft only together with their words.
+    let wish = wish.filter(|_| right.words);
     let wants = wish.and_then(|wish| wish.input.get("draft")) == Some(&Value::YesNo(true));
     let draft = match begins(creates, "draft") {
         Some((Value::YesNo(fixed), true)) => *fixed,

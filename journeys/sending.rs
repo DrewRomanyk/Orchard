@@ -36,11 +36,26 @@ pub fn until(what: &str, is: impl Fn() -> bool) {
 
 /// In place of GitHub's program. It opens number 7 for whatever the branch has there. The files
 /// `public`, `internal`, `renamed`, `nobody`, `refuses`, `broken`, `lost` and `slow` change how it answers,
-/// `commits` has those of its pull request, and `account` who is signed in instead of `kim`.
+/// `commits` has those of its pull request, and `account` who is signed in instead of `kim`. Its token
+/// is of whoever was signed in when it was printed, until `stopped` is there. `tells` makes it repeat one.
+/// `with` has the token of each question, or `own`.
 pub const GH: &str = r#"#!/bin/sh
 cd 'HERE'
 echo "$*" >> asked
 echo "$GH_CONFIG_DIR" > login
+echo "${GH_TOKEN:-own} $*" >> with
+case "$*" in
+'auth token --hostname github.com')
+    [ -e account ] || echo '{"login":"kim","id":12}' > account
+    of=$(sed 's/.*"id":\([0-9]*\).*/\1/' account)
+    cp account "made-up-token-of-$of"
+    echo "made-up-token-of-$of"
+    exit;;
+esac
+if [ -n "$GH_TOKEN" ]; then
+    [ ! -e stopped ] || { echo 'gh: Bad credentials (HTTP 401)' >&2; exit 1; }
+    [ ! -e tells ] || { echo "gh: No answer for $GH_TOKEN (HTTP 502)" >&2; exit 1; }
+fi
 case "$*" in
 *--include*)
     printf 'HTTP/2.0 200 OK\n\n'
@@ -65,7 +80,7 @@ case "$*" in
     printf '%s\n' "$one";;
 *'GET user')
     [ ! -e nobody ] || { echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1; }
-    cat account 2>/dev/null || echo '{"login":"kim","id":12}';;
+    cat "${GH_TOKEN:-account}" 2>/dev/null || echo '{"login":"kim","id":12}';;
 *commits*) cat commits 2>/dev/null || echo '[]';;
 *pulls/*)
     asked="$*"; one="${asked##*pulls/}"

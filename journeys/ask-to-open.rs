@@ -1069,21 +1069,169 @@ fn a_right_names_the_account_and_there_is_none_without_it() {
     desk.is_there_once(&orchard, &task);
 }
 
-/// They signed in as somebody else while Orchard pushed.
-#[test]
-fn another_account_during_the_push_opens_nothing() {
-    let (desk, orchard, project) = begun(None);
+const KIMS: &str = "made-up-token-of-12";
+
+/// A right by itself, whose sending is held at this point or in the middle of the push. What happens
+/// there comes before it goes on.
+fn sends_while(point: &str, happens: impl Fn(&Desk)) -> (Desk, Orchard, String) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let file = desk.place.data().join("kinds/pull/kind.json");
+    let mut says: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let gh = desk.place.scripts().join("gh");
+    says["token"] = json!([gh, "auth", "token", "--hostname", "github.com"]);
+    fs::write(file, says.to_string()).unwrap();
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, point);
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
     allow(&orchard, &project, ("by_itself", true, false));
     let task = orchard.add_task(&project, "Alarms");
-    desk.set("lags", true);
+    let is_push = point == "push";
+    match is_push {
+        true => desk.set("lags", true),
+        false => hold.on(),
+    }
     accept_all(&orchard, &task);
-    until("the push arrives", || desk.github.join("arrived").exists());
-    signs_in(&desk, "lee", 34);
-    desk.set("lags", false);
+    match is_push {
+        true => until("the push arrives", || desk.github.join("arrived").exists()),
+        false => hold.until_there(),
+    }
+    happens(&desk);
+    match is_push {
+        true => desk.set("lags", false),
+        false => hold.go_on(),
+    }
+    (desk, orchard, task)
+}
+
+fn is_nowhere_to_read(desk: &Desk) {
+    assert!(!desk.read("asked").contains("made-up"), "in no argument");
+    let kept = "SELECT problem || seen || text || operation FROM sendings";
+    assert!(!desk.place.rows(kept).concat().contains("made-up"));
+}
+
+/// Who is signed in once the token was asked who it is changes nothing for this sending, neither for the
+/// push nor for the opening.
+#[test]
+fn everything_that_a_right_sends_goes_with_the_one_token_that_was_checked() {
+    std::thread::scope(|all| {
+        for point in ["create held", "push", "create opens"] {
+            all.spawn(move || {
+                let (desk, orchard, task) = sends_while(point, |desk| signs_in(desk, "lee", 34));
+                desk.is_there_once(&orchard, &task);
+                assert_eq!(desk.read("kind-token"), format!("{KIMS} {KIMS}"), "{point}");
+                let with = desk.read("with");
+                let looks: Vec<_> = with
+                    .lines()
+                    .filter(|one| one.contains("state=all"))
+                    .collect();
+                assert!(looks.len() > 1, "{point}: {with}");
+                assert!(
+                    looks.iter().all(|one| one.starts_with(KIMS)),
+                    "{point}: {with}"
+                );
+                // Before the push, and before the opening.
+                let asked = format!("{KIMS} api --hostname github.com --method GET user");
+                assert!(with.matches(&asked).count() > 1, "{point}: {with}");
+                // Once it is there, the kind looks at it with a token of its own.
+                let (sending, _) = with.rsplit_once(KIMS).unwrap();
+                assert_eq!(sending.matches("auth token").count(), 1, "{point}: {with}");
+                is_nowhere_to_read(&desk);
+            });
+        }
+    });
+}
+
+#[test]
+fn another_account_before_the_token_is_taken_sends_nothing() {
+    let (desk, orchard, task) = sends_while("create recorded", |desk| signs_in(desk, "lee", 34));
     let half = ended(&orchard, &task, 1);
     let why = text(&half["problem"]);
     assert!(why.contains("The account lee would open it"), "{why}");
     stays_so(&orchard, &desk, &task);
+    nothing_left(&desk);
+}
+
+/// Nobody gets another token for it, also not after a restart, so the owner decides.
+#[test]
+fn a_token_that_stops_working_on_the_way_ends_it() {
+    std::thread::scope(|all| {
+        for point in ["create held", "push", "create opens"] {
+            all.spawn(move || {
+                let (desk, orchard, task) = sends_while(point, |desk| desk.set("stopped", true));
+                let half = ended(&orchard, &task, 1);
+                assert_eq!(half["state"], "half", "{point}: {half}");
+                let why = text(&half["problem"]);
+                assert!(why.contains("gh is not signed in"), "{point}: {why}");
+                desk.set("stopped", false);
+                orchard.stop();
+                let orchard = Orchard::start(&desk.place);
+                stays_so(&orchard, &desk, &task);
+                let half = orchard.task(&task)["pullRequest"].clone();
+                assert_eq!(half["shown"]["tries"], 1, "{point}: {half}");
+                assert_eq!(
+                    desk.read("with").matches("auth token").count(),
+                    1,
+                    "{point}"
+                );
+                is_nowhere_to_read(&desk);
+                // The owner still can, with what they are signed in as then.
+                let finish = json!({ "shown": half["shown"] });
+                orchard.tap(&format!("{}/finish", pull_request(&task)), &finish);
+                desk.is_there_once(&orchard, &task);
+            });
+        }
+    });
+}
+
+/// GitHub or `gh` can repeat it, and the page then does not.
+#[test]
+fn a_token_is_in_no_reason_why_it_stopped() {
+    let (desk, orchard, task) = sends_while("push", |desk| desk.set("tells", true));
+    let half = ended(&orchard, &task, 1);
+    let why = text(&half["problem"]);
+    assert!(why.contains("No answer for (a token)"), "{why}");
+    is_nowhere_to_read(&desk);
+}
+
+/// Nobody can tell whose token another program prints.
+#[test]
+fn a_kind_with_a_token_from_elsewhere_needs_the_tap() {
+    let (desk, orchard, project) = begun(None);
+    let file = desk.place.data().join("kinds/pull/kind.json");
+    let mut says: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    says["token"] = json!(["printf", "made-up-token"]);
+    fs::write(file, says.to_string()).unwrap();
+    until("it is another kind", || {
+        orchard.get("/api/kinds")["attached"][0]["agreed"] != json!(true)
+    });
+    agree(&orchard);
+    let now = orchard.get(&may_create(&project));
+    assert_eq!(now["choices"], json!([]), "{now}");
+    assert!(
+        text(&now["why"]).contains("another program than gh"),
+        "{now}"
+    );
+}
+
+/// The sentence says that it is no draft. Only together with the words of the agent it says that they
+/// can want one.
+#[test]
+fn a_wish_for_a_draft_counts_only_if_the_sentence_says_so() {
+    let mut wants = wish(TITLE);
+    wants["input"][2]["value"] = "true".into();
+    for words in [true, false] {
+        let (desk, orchard, project) = begun(None);
+        works(&desk, "", Some(&wants));
+        let now = allow(&orchard, &project, ("worker", false, words));
+        let says = text(&now["now"]["says"]);
+        assert_eq!(says.contains("unless the agent wants one"), words, "{says}");
+        let task = orchard.add_task(&project, "Alarms");
+        accept_all(&orchard, &task);
+        let sent = desk.is_there_once(&orchard, &task);
+        assert_eq!(sent["draft"], words, "{says}");
+    }
 }
 
 /// What the owner chose at the kind counts for a right too, and its sentence says so.

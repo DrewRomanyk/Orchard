@@ -346,7 +346,7 @@ pub(crate) async fn sending(
     let state: String = row.try_get("state")?;
     let number: Option<i64> = row.try_get("number")?;
     let allowed: Option<(String, i64, Option<String>, bool)> = sqlx::query_as(
-        "SELECT a.says, a.number, s.wish, s.rule_ended=0 AND s.tries=1 AND s.let_be=0 FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
+        "SELECT a.says, a.number, s.wish, s.rule_ended=0 AND s.let_be=0 FROM sendings s JOIN tasks t ON t.space=s.space AND t.id=s.task
         JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.number=s.allowed_by
         WHERE s.space=? AND s.id=?",
     )
@@ -356,11 +356,16 @@ pub(crate) async fn sending(
     .await?;
     let allowed = match allowed {
         None => None,
-        Some((says, rule, wish, first)) => {
+        Some((says, rule, wish, by_rule)) => {
             let of = (task, row.try_get("result")?);
             let by = (rule, &*wish.unwrap_or_default());
-            let goes_on = first && wishes::stops(tx, space, of, by).await?.is_none();
-            let wish = goes_on && !row.try_get::<bool, _>("asked")?;
+            let counts = by_rule && wishes::stops(tx, space, of, by).await?.is_none();
+            let goes_on = counts && row.try_get::<i64, _>("tries")? == 1;
+            // A no still stops it before it asks for the pull request, and before it goes on.
+            let wish = match state.as_str() {
+                "sending" => counts && !row.try_get::<bool, _>("asked")?,
+                _ => goes_on,
+            };
             Some(AllowedBy {
                 says,
                 goes_on,
@@ -812,7 +817,7 @@ impl Store {
         let mut tx = self.write().await?;
         sqlx::query(
             "UPDATE sendings SET rule_ended=1, seen=? WHERE space=? AND id=? AND tries=?
-            AND state='half'",
+            AND state IN ('half','sending')",
         )
         .bind(why)
         .bind(space)

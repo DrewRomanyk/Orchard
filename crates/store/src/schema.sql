@@ -1965,6 +1965,7 @@ CREATE TABLE IF NOT EXISTS create_wishes (
         'put_away')),
     turn INTEGER NOT NULL,
     at INTEGER NOT NULL,
+    asked_by TEXT,
     ended_by TEXT,
     ended_at INTEGER,
     back INTEGER,
@@ -1978,6 +1979,7 @@ CREATE TABLE IF NOT EXISTS create_wishes (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_wish ON create_wishes (space, task) WHERE state = 'open';
+CREATE UNIQUE INDEX IF NOT EXISTS one_wish_for_a_call ON create_wishes (space, asked_by);
 
 -- A task is dropped from `at` until the owner takes it up again. `initiative` is the one that was
 -- completed with the same tap, if that dropped it.
