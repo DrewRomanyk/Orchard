@@ -1,24 +1,24 @@
 // Measures how long somebody waits here between a change and knowing whether it is right:
 //
 //   node scripts/speed.mjs edit [core] [store] [host] [web]   one changed line: types, nearest test, --changed
-//   node scripts/speed.mjs check                              each part of the full check, one after the other
+//   node scripts/speed.mjs check                              the full check with its parts, once everything is built
 //   node scripts/speed.mjs fresh                              a new worktree until its first tests ran
 //   node scripts/speed.mjs disk                               what the build folder of this worktree holds
 //   --of <types|test|changed>                                 only this one of `edit`
 //   --save <file>, --with <file>                              keeps the numbers, and shows those of another run beside them
 //
 // Each number has the seconds that passed and those of all processors together. Only the second one means something
-// while others work on this computer. Each command waits for the lock for heavy jobs by itself, so take none around it.
-// `edit` builds everything it needs first and does not count that. It adds a line to a file and takes it away again.
+// while others work on this computer. It belongs behind the lock for heavy jobs, see AGENTS.md. `edit` with one crate
+// and without --changed takes a minute. It builds everything first and does not count that, and it takes the line
+// away again.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const cache = join(homedir(), ".cache/orchard");
 const { values: flags, positionals: [what, ...given] } = parseArgs({
   allowPositionals: true,
   options: { of: { type: "string", multiple: true }, save: { type: "string" }, with: { type: "string" } },
@@ -28,16 +28,22 @@ const cargo = (...args) => ["mise", "exec", "--", "cargo", ...args];
 const node = (...args) => ["mise", "exec", "--", "node", ...args];
 const ALL = ["--locked", "--workspace", "--all-features"];
 const lint = cargo("clippy", ...ALL, "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code");
+/** What `--changed` builds after a change of this crate, and it is of no use to run the tests for that. */
+const built = (name) => {
+  const uses = { core: ["--workspace"], store: ["-p", "orchard-host", "-p", "orchard-store"], host: ["-p", "orchard-host"] }[name];
+  return [cargo("test", "--no-run", "--locked", ...uses, "--all-features"),
+    cargo("clippy", "--locked", ...uses, "--all-features", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code")];
+};
 const RUST = { line: n => `    std::hint::black_box(${n}_u64);`, after: /^pub (async )?fn .*\{$/, types: lint };
 
 /** Where a line is added, and the test that one would run first after that. */
 const PLACES = {
-  core: { ...RUST, file: "crates/core/src/wait.rs", test: cargo("test", "--locked", "-p", "orchard-core", "--lib", "wait") },
-  store: { ...RUST, file: "crates/store/src/initiatives.rs", after: /^    pub async fn .*\{$/, test: cargo("test", "--locked", "-p", "orchard-store", "--test", "end-an-initiative") },
-  host: { ...RUST, file: "crates/host/src/orchard/projects.rs", after: /^    pub(\(\w+\))? async fn .*\{$/, test: cargo("test", "--locked", "-p", "orchard-host", "--test", "sign-in") },
+  core: { ...RUST, warm: built("core"), file: "crates/core/src/wait.rs", test: cargo("test", "--locked", "-p", "orchard-core", "--lib", "wait") },
+  store: { ...RUST, warm: built("store"), file: "crates/store/src/initiatives.rs", after: /^    pub async fn .*\{$/, test: cargo("test", "--locked", "-p", "orchard-store", "--test", "end-an-initiative") },
+  host: { ...RUST, warm: built("host"), file: "crates/host/src/orchard/projects.rs", after: /^    pub(\(\w+\))? async fn .*\{$/, test: cargo("test", "--locked", "-p", "orchard-host", "--test", "sign-in") },
   web: {
     file: "web/src/text/inert.ts", after: /^export function .*\{$/, line: n => `  void ${n};`,
-    types: node("web/scripts/typecheck.mjs"), test: node("--test", "web/tests/unit/inert.test.ts"),
+    warm: [], types: node("web/scripts/typecheck.mjs"), test: node("--test", "web/tests/unit/inert.test.ts"),
   },
 };
 
@@ -45,16 +51,12 @@ const numbers = {};
 let undo = () => {};
 for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => { undo(); process.exit(1); });
 
-/** Runs it behind the lock. The time it waits there does not count. */
 async function time(name, command, { cwd = root, quiet, env } = {}) {
-  mkdirSync(cache, { recursive: true });
   const folder = mkdtempSync(join(tmpdir(), "orchard-speed-"));
   const [took, log] = [join(folder, "took"), join(folder, "log")];
-  const [lock, ...more] = process.platform === "darwin" ? ["lockf", "-k"] : ["flock"];
   // The words of bash work on a Mac too, and count all that the command waited for.
   const timed = 'TIMEFORMAT="%R %U %S"; { time "$@" > "$LOG" 2>&1; } 2> "$TOOK"';
-  const child = spawn(lock, [...more, join(cache, "heavy.lock"), "bash", "-c", timed, "bash", ...command],
-    { cwd, stdio: "inherit", env: { ...process.env, ...env, LOG: log, TOOK: took } });
+  const child = spawn("bash", ["-c", timed, "bash", ...command], { cwd, stdio: "inherit", env: { ...process.env, ...env, LOG: log, TOOK: took } });
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   const [passed, ...processor] = readFileSync(took, "utf8").trim().split("\n").at(-1).split(" ").map(Number);
   const said = readFileSync(log, "utf8");
@@ -88,8 +90,9 @@ async function edit(...names) {
     undo = () => writeFileSync(path, was);
     try {
       for (const of of wanted) {
-        change();
-        await time(`${name}: ${of}`, commands[of], { quiet: true });
+        // `--changed` chooses its crates by itself, so it says too what to build before.
+        const first = of === "changed" ? place.warm : [commands[of]];
+        for (const command of first) await time(`${name}: ${of}, before`, command, { quiet: true });
         change();
         await time(`${name}: ${of}`, commands[of]);
       }
@@ -101,13 +104,13 @@ async function edit(...names) {
 }
 
 async function check() {
-  await time("check: all at once", node("scripts/check.mjs"));
-  const said = await time("check: again, nothing changed", node("scripts/check.mjs"));
+  for (const command of built("core")) await time("check, before", command, { quiet: true });
+  const said = await time("check: with everything built", node("scripts/check.mjs"));
   console.log(said.slice(said.lastIndexOf("\nAll of it, ")));
 }
 
 async function fresh() {
-  const folder = join(cache, `speed-${process.pid}`);
+  const folder = `${root.slice(0, -1)}-speed-${process.pid}`;
   const git = (...args) => execFileSync("git", args, { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
   undo = () => git("worktree", "remove", "--force", folder);
   try {
