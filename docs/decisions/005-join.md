@@ -44,7 +44,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/go-on` | `pause` `starts` | |
 | `POST /api/projects/:id/archive` | `newest` `openTasks` `pullRequests` `waitedForBy` | `stops`, which has to name every worker that runs |
 | `POST /api/projects/:id/bring-back` | `pause` | |
-| `POST /api/projects/:id/delete` | `pause` `name` | |
+| `POST /api/projects/:id/delete` | `pause` `name` `onlyHere` | |
 | `POST /api/tasks/:id/go-on` | `pause` `pace` | |
 | `POST /api/tasks/:id/hold` | `pause` `pace` | |
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
