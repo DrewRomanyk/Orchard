@@ -40,6 +40,15 @@ const LONGEST_ID: usize = 500;
 const LONGEST_NAME: usize = 1_000;
 const LONGEST_ROLE: usize = 300;
 
+/// Why Orchard looks at something that the owner did not ask about.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum LookAs {
+    /// Nobody looked for a while. Whoever looks before its turn comes has done it.
+    Due,
+    /// The owner changed what counts there. Another look can have begun with what counted before.
+    Different,
+}
+
 /// What the Host itself knows about its looks. All of it may be forgotten.
 #[derive(Default)]
 pub(super) struct Looks {
@@ -202,12 +211,27 @@ impl Orchard {
     /// Looks at these at once and keeps what came of it. All are of this kind, and at most as many as
     /// one question can be about. The numbers of the looks are for those that it looked at, because a
     /// source can have asked for a pause while this one stood in line.
-    async fn look_at(&self, known: &Arc<Known>, mut all: Vec<ToLook>) -> Reply<Vec<i64>> {
+    async fn look_at(
+        &self,
+        known: &Arc<Known>,
+        mut all: Vec<ToLook>,
+        why: LookAs,
+    ) -> Reply<Vec<i64>> {
         // In one order, so that two looks never wait for each other.
         all.sort_by(|a, b| a.id.cmp(&b.id));
         let mut turns = Vec::new();
         for one in &all {
             turns.push(self.artifacts.turn(&one.id).await);
+        }
+        if why == LookAs::Due {
+            let mut still = Vec::new();
+            for one in all {
+                let now = self.store.artifact(SPACE, &one.id).await?;
+                if now.is_some_and(|now| now.artifact.asked_at == one.asked_at) {
+                    still.push(one);
+                }
+            }
+            all = still;
         }
         self.look_in_turn(known, all).await
     }
@@ -426,7 +450,8 @@ impl Orchard {
                 continue;
             }
             self.spawn(|orchard| async move {
-                orchard.look_and_act(&known, &due).await;
+                fault::point("looks are due");
+                orchard.look_and_act(&known, &due, LookAs::Due).await;
                 lock(&orchard.artifacts.busy).remove(&name);
             });
         }
@@ -434,12 +459,12 @@ impl Orchard {
     }
 
     /// Looks at these of one kind, and does what the owner's rules want by themselves then.
-    pub(super) async fn look_and_act(&self, known: &Arc<Known>, due: &[ToLook]) {
+    pub(super) async fn look_and_act(&self, known: &Arc<Known>, due: &[ToLook], why: LookAs) {
         for some in due.chunks(MOST_ASKED) {
             if self.is_closing() {
                 return;
             }
-            if let Err(refusal) = self.look_at(known, some.to_vec()).await {
+            if let Err(refusal) = self.look_at(known, some.to_vec(), why).await {
                 let name = &known.kind.name;
                 eprintln!("A look at {name} was not kept: {}", refusal.message);
             }
@@ -527,6 +552,7 @@ impl Orchard {
             Did::Before(link) => self.artifact_of(&link).await?,
         };
         self.changed();
+        fault::point("linked");
         self.read_first(&all, &artifact).await?;
         self.rules_soon(&artifact);
         self.show_artifact(&all, &artifact).await
@@ -534,12 +560,13 @@ impl Orchard {
 
     /// Reads one that nobody read yet. If that fails, the artifact itself says why.
     pub(super) async fn read_first(&self, all: &AllKinds, artifact: &str) -> Reply<()> {
+        // Only with its turn, because the look that comes by itself can be first.
+        let turn = self.artifacts.turn(artifact).await;
         let there = self.store.artifact(SPACE, artifact).await?;
-        let is_new = there.is_some_and(|there| there.artifact.reading == 0);
-        match is_new {
-            true => self.look_now(all, artifact).await,
-            false => Ok(()),
+        if there.is_some_and(|there| there.artifact.reading == 0) {
+            self.look_with(&turn, all, artifact).await?;
         }
+        Ok(())
     }
 
     async fn artifact_of(&self, link: &str) -> Reply<String> {

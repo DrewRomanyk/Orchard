@@ -89,6 +89,30 @@ impl Desk {
         desk
     }
 
+    fn and_hold_at(points: &str) -> (Self, Hold) {
+        let mut hold = None;
+        let desk = Self::open(|place| {
+            let (host, its) = Orchard::start_and_hold_at(place, points);
+            hold = Some(its);
+            host
+        });
+        (desk, hold.unwrap())
+    }
+
+    /// How often somebody looked at an artifact. One question can be about several.
+    fn looks(&self) -> usize {
+        let asked = self.asked("look").into_iter();
+        let artifacts = asked.map(|one| one["artifacts"].as_array().unwrap().len());
+        artifacts.sum()
+    }
+
+    /// Whoever wants to look by itself had its chance.
+    fn nobody_looks_after(self, looks: usize) {
+        sleep(Duration::from_millis(1500));
+        assert_eq!(self.looks(), looks, "{:#?}", self.asked("look"));
+        self.host.stop();
+    }
+
     fn kind(&self) -> Value {
         let all = self.host.get("/api/kinds");
         let mut all = all["attached"].as_array().unwrap().iter();
@@ -695,6 +719,56 @@ fn each_look_gets_the_values_of_its_place() {
     desk.act(&shop, "move", to);
     assert_eq!(desk.says("shop")["column"], "QA");
     desk.host.stop();
+}
+
+/// Each look costs a part of somebody's limit. The one that comes by itself stands in line behind the
+/// owner's, and then nothing is due any more.
+#[test]
+fn a_look_that_came_too_late_does_not_look_again() {
+    let (desk, hold) = Desk::and_hold_at("looks are due");
+    desk.write("shop", json!({}));
+    let shop = desk.link("shop");
+    hold.on();
+    desk.place.sql("UPDATE artifacts SET asked_at=0");
+    hold.until_there();
+    desk.look(&shop);
+    hold.go_on();
+    desk.nobody_looks_after(2);
+}
+
+/// The same the other way round: it looks at a new one before whoever linked it does.
+#[test]
+fn whoever_links_something_does_not_look_again_after_another_look() {
+    let (desk, hold) = Desk::and_hold_at("linked|kind asked");
+    desk.write("shop", json!({}));
+    hold.on();
+    std::thread::scope(|scope| {
+        let linked = scope.spawn(|| desk.link("shop"));
+        hold.until_there();
+        // Both wait at the same file then.
+        hold.on();
+        until("a look by itself", || (!hold.is_wanted()).then_some(()));
+        hold.go_on();
+        assert_eq!(linked.join().unwrap()["state"], "known");
+    });
+    desk.nobody_looks_after(1);
+}
+
+/// What the owner links after a change is read with that change already.
+#[test]
+fn a_change_of_the_kind_looks_only_at_what_was_there() {
+    let (desk, hold) = Desk::and_hold_at("looks for rules");
+    desk.write("before", json!({}));
+    desk.write("after", json!({}));
+    desk.link("before");
+    hold.on();
+    let review = json!({"settings": {"column_in_review": "QA"}});
+    desk.set(&over(review, json!({})));
+    hold.until_there();
+    desk.link("after");
+    hold.go_on();
+    until("the first one again", || (desk.looks() > 2).then_some(()));
+    desk.nobody_looks_after(3);
 }
 
 /// However new the rule is, because the owner could not see which action it will be.
