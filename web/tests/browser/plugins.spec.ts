@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { audit, expect, opened, test, type Orchard } from "./orchard.ts";
+import { audit, expect, test, type Orchard } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -405,7 +405,7 @@ test("what the program in a closed room printed is folded away, and open at once
   lines.push({ ...last, n: last.n + 1, kind: "room", text: "Connected as orchard-c8b79fe7" }, { ...last, n: last.n + 2, text: "The worker ended." });
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
-  await page.getByRole("button", { name: "Open its log" }).click();
+  await page.getByRole("tab", { name: "Log" }).click();
   const title = page.getByText("What the program in the closed room printed (1 line)");
   const line = page.getByRole("listitem").filter({ hasText: "Connected as orchard-c8b79fe7" });
   await expect(title).toBeVisible();
@@ -431,8 +431,8 @@ for (const many of [300, 1200]) test(`a problem before ${many} lines of the clos
   mock.world.logs.set(phase.id, [{ n: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
-  await page.getByRole("button", { name: "Open its log" }).click();
-  const log = opened(page);
+  await page.getByRole("tab", { name: "Log" }).click();
+  const log = page.getByRole("tabpanel", { name: "Log" });
   await expect(log.getByText("It lost some lines.")).toBeInViewport();
   await expect(log.getByRole("button", { name: /earlier lines?$/ })).toHaveCount(0);
   await log.getByText(`What the program in the closed room printed (${many} lines)`).click();

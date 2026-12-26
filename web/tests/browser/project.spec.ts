@@ -329,7 +329,7 @@ More.`, "Lead");
   project(orchard).olderChecks = [{ taskId: "t-logs", title: logs.title, checks: older }];
   mock.changed([], ["prj-orchard"]);
   await expect(approve.getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
-  await expect(approve.getByRole("button", { name: /^Approve r/ })).toHaveAttribute("aria-disabled", "true");
+  await expect(approve.getByRole("button", { name: "Approve, start later" })).toHaveAttribute("aria-disabled", "true");
   await approve.getByRole("button", { name: "I read what changed" }).click();
   delete project(orchard).olderChecks;
   mock.changed([], ["prj-orchard"]);
@@ -377,7 +377,7 @@ test("an approval waits for the project, and neither its late arrival nor the ow
   const held = new Promise<void>((go) => { answer = go; });
   await page.route("**/api/projects", async (route) => { await held; await route.continue(); });
   await orchard.open("tasks/t-logs?show=design");
-  const button = page.getByRole("region", { name: /^Approve r/ }).getByRole("button", { name: /^Approve r/ });
+  const button = page.getByRole("region", { name: /^Approve r/ }).getByRole("button", { name: "Approve, start later" });
   await expect(button).toHaveAttribute("aria-disabled", "true");
   answer();
   await expect(button).toHaveAttribute("aria-disabled", "false");
@@ -493,7 +493,7 @@ test("write to the Lead, which reads it at work, and start it with a message onc
   await expect(button).toHaveAccessibleDescription("The message has 4001 characters. At most 4000 are possible.");
 });
 
-test("a message to the Lead that waits can start it without more words, and a newer run is read first", async ({ page, orchard }) => {
+test("a message to the Lead that waits can start it without more words, and names the run that ended last", async ({ page, orchard }) => {
   const { mock } = orchard;
   const lead = mock.project("prj-pack").lead!;
   const ended = (generation: number) => {
@@ -504,11 +504,9 @@ test("a message to the Lead that waits can start it without more words, and a ne
   mock.world.logs.set("lead prj-pack", [{ n: 1, at: new Date().toISOString(), kind: "ran", text: "gh pr list" }]);
   ended(3);
   await orchard.open("projects/prj-pack/lead");
-  await page.getByText("The log of its last run").click();
+  await page.getByText("The Lead’s log").click();
   await expect(page.getByText("gh pr list")).toBeVisible();
   ended(4);
-  await expect(page.getByRole("group", { name: "What changed" })).toBeVisible();
-  await page.getByRole("button", { name: "I read what changed" }).click();
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
   await expect(page.getByText("Your message above has no answer yet.")).toBeVisible();
   const button = page.getByRole("button", { name: "Start the Lead" });

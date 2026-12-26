@@ -324,7 +324,7 @@ test("continue shows what was left, and the log is there for who wants it", asyn
     await page.goBack();
     await expect(next.getByRole("button", { name: "See what was set aside" })).toBeFocused();
   }
-  await next.getByRole("button", { name: "Open its log" }).click();
+  await page.getByRole("tab", { name: "Log" }).last().click();
   await expect(inspector).toContainText("Usage limit reached. It resets at 23:40.");
   await overview(page);
   await go.click();

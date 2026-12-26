@@ -3,7 +3,7 @@ import { audit, expect, test, type Orchard } from "./orchard.ts";
 
 // A new design starts with the hints of its workflow. Whoever approves it reads which of them still stand there.
 
-const approve = (page: Page) => page.getByRole("button", { name: /^Approve r/ });
+const approve = (page: Page) => page.getByRole("button", { name: "Approve, start later" });
 /** Straight from the template, with nothing in it but the outcome. */
 const begin = async (page: Page, orchard: Orchard, outcome: string) => {
   await orchard.open("projects/prj-orchard/new");

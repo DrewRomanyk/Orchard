@@ -316,7 +316,7 @@ test("a log of another day fits on a small phone with text twice as large, at an
 
 test("a quick tap on Go to the end is not taken back by what the tap before it wanted", async ({ page, orchard }) => {
   await orchard.open("tasks/t-drafts");
-  await expect(page.getByRole("button", { name: "Open its log" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Log" })).toBeVisible();
   // As soon as the button is there, which is before the page moves the focus to what it opened.
   await page.evaluate(() => {
     const look = new MutationObserver(() => {
@@ -328,7 +328,7 @@ test("a quick tap on Go to the end is not taken back by what the tap before it w
     });
     look.observe(document.body, { childList: true, subtree: true });
   });
-  await page.getByRole("button", { name: "Open its log" }).click();
+  await page.getByRole("tab", { name: "Log" }).click();
   const end = page.getByText(/^The log of worker \d+ ends here\.$/);
   await expect(end).toBeFocused();
   await page.waitForTimeout(200);

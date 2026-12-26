@@ -1193,7 +1193,8 @@ test("a long design says what is not shown, and cannot be approved before that",
   const approve = page.getByRole("button", { name: "Approve, start later" });
   await expect(approve).toHaveAttribute("aria-disabled", "true");
   expect(Date.now() - started).toBeLessThan(6000);
-  await expect(page.getByText("Show the whole text first.")).toBeVisible();
+  await expect(approve).toHaveAccessibleDescription("Show the whole text first.");
+  await expect(page.getByRole("button", { name: "Approve and start" })).toHaveAccessibleDescription("Show the whole text first.");
   await approve.click({ force: true });
   expect(orchard.sent()).toEqual([]);
 });
@@ -1484,7 +1485,7 @@ test("a project's agent stands beside the next approval, and the design can stil
   mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("tasks/t-guide?show=design");
   const approve = page.getByRole("region", { name: /^Approve r/ });
-  await expect(approve).toContainText("with Codex, as soon as nothing holds it back.");
+  await expect(approve).toContainText("with Codex, as soon as they can.");
   await expect(approve.getByRole("radio")).toHaveCount(0);
   await expect(approve.getByRole("checkbox")).toHaveCount(0);
   await expect(approve.getByRole("button", { name: "Approve and start" })).toHaveAttribute("aria-disabled", "false");
@@ -1541,8 +1542,8 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   delete codex!.why;
   mock.changed([], []);
 
+  // It still names the agent from before.
   await asks.getByText("Let them start by themselves again").click();
-  await offer.getByRole("radio", { name: /Codex/ }).check();
   await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
   await expect(itself).toBeVisible();
   mock.startApproved(task);

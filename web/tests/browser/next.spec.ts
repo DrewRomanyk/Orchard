@@ -15,7 +15,7 @@ for (const where of ["show", "beside"]) {
     await expect(next).toHaveText("Approved. Build is ready to start.Go to Build");
     await expect(next).toBeFocused();
     await expect(next).toBeInViewport();
-    await expect(page.getByRole("button", { name: /^Approve r/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
     await audit(page);
 
     await next.getByRole("button", { name: "Go to Build" }).click();

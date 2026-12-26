@@ -21,7 +21,7 @@ call finish_phase {"summary": "Read it", "gaps": [], "handled": "$ids"}
 finish
 "#;
 const ASKS: &str = r#"
-call request_help {"kind": "decision", "goal": "g", "situation": "s", "ask": "Which one?", "options": [{"label": "The first", "consequence": "It is quick."}, {"label": "The second", "consequence": "It lasts."}], "blocking": true, "safeDefault": "Wait."}
+call request_help {"kind": "decision", "goal": "g", "situation": "s", "ask": "Which one?", "subjectRevision": "publication-1", "designRef": {"artifactRef": "scope", "revision": "publication-1"}, "recommendation": "The first", "options": [{"label": "The first", "consequence": "It is quick."}, {"label": "The second", "consequence": "It lasts."}], "blocking": true, "safeDefault": "Wait."}
 finish
 "#;
 
