@@ -13,10 +13,10 @@ const LOOK = 60_000;
  * What is left of an account's limits, by the Host's clock. Nothing says that a reading gets older or that a limit
  * starts again, so this looks at the clock by itself, and asks the Host once more after a limit started again.
  */
-function useLeft(account: Account) {
+function useLeft(account: Account | undefined) {
   const host = useHost();
   const { online } = useStatus();
-  const path = paths.read.left(account.id);
+  const path = account && paths.read.left(account.id);
   const { value, refusal } = useRead(path);
   const [, look] = useReducer((times: number) => times + 1, 0);
   const askedAfter = useRef<string>(undefined);
@@ -33,7 +33,7 @@ function useLeft(account: Account) {
     const older = LOOK + 50 - (Math.max(0, now - Date.parse(readAt)) % LOOK);
     const timer = setTimeout(() => {
       const at = host.time();
-      if (again !== undefined && at !== undefined && at >= again) {
+      if (path && again !== undefined && at !== undefined && at >= again) {
         askedAfter.current = readAt;
         void host.again(path);
       }
@@ -62,17 +62,22 @@ const Unknown = ({ value }: { value: WhatIsLeft }) => (
 
 const MORE = "Its tool says something else about its limits that Orchard does not know.";
 
+/** The limits of which little is left. */
+export function useLittle(account: Account | undefined) {
+  const { value, now } = useLeft(account);
+  const readAt = value?.readAt;
+  return { few: value && readAt !== undefined ? lowest(stillLeft(value, now ?? Date.parse(readAt))).filter(({ left }) => left <= LITTLE) : [], readAt, now };
+}
+
 /** One line beside Start, which never waits for it, and only once little is left. Start says itself if an account is not ready. */
 export function LeftOn({ account }: { account: Account }) {
-  const { value, now } = useLeft(account);
-  if (value?.readAt === undefined) return null;
-  const few = lowest(stillLeft(value, now ?? Date.parse(value.readAt))).filter(({ left }) => left <= LITTLE);
-  return few.length > 0 && (
+  const { few, readAt, now } = useLittle(account);
+  return readAt !== undefined && few.length > 0 && (
     <p className="text-sm text-muted-foreground">
       Little is left on <b><Inert text={account.name} /></b>: {few.map((one, i) => (
         <Fragment key={one.of ?? ""}>{i > 0 && "; "}{one.of !== undefined && <><Inert text={one.of} />, </>}<Share limit={one} /></Fragment>
       ))}.{" "}
-      <Age readAt={value.readAt} now={now} />
+      <Age readAt={readAt} now={now} />
     </p>
   );
 }

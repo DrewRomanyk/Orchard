@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
-import type { Proposal } from "../../src/api/types.ts";
+import type { Account, Proposal } from "../../src/api/types.ts";
 import type { Mock } from "../../mock/server.ts";
 import { audit, expect, needsYou, sidebar, test } from "./orchard.ts";
 
@@ -76,7 +76,7 @@ test("a short question is answered in its row, which stays where it is and says 
   const before = await titles(needs(page));
   await question.getByRole("button", { name: "No, five are enough" }).click();
   await expect(question).toContainText("DecidedQuestion");
-  await expect(question.getByRole("status")).toHaveText("“No, five are enough”");
+  await expect(question.getByRole("status")).toHaveText("“No, five are enough”. Build goes on.");
   await expect(question.getByRole("button")).toHaveCount(0);
   await expect(question.getByRole("link")).toBeFocused();
   expect((await titles(needs(page))).slice(0, before.length)).toEqual(before);
@@ -86,6 +86,107 @@ test("a short question is answered in its row, which stays where it is and says 
   await page.goto(`${orchard.url}#/work`);
   await page.goto(`${orchard.url}#/home`);
   await expect(row(page, "Should the journey also stop")).toHaveCount(0);
+});
+
+/** The one line that says who the tap of an answer starts, and who pays. */
+const GOES_ON = "Then Build goes on with Codex, on your ChatGPT plan.";
+
+test("one tap in the row lets the worker go on, and sends what the page of the question sends", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const at = mock.world.tasks.findIndex(({ id }) => id === "t-replay");
+  const asked = structuredClone(mock.world.tasks[at]!);
+  asked.phaseDetails[0]!.run!.asks = { model: "gpt-5.5", effort: "high" };
+  mock.world.tasks[at] = structuredClone(asked);
+  await orchard.open("tasks/t-replay");
+  await page.getByRole("article").getByRole("radio", { name: /No, five are enough/ }).check();
+  await page.getByRole("button", { name: "Answer and continue" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+
+  mock.world.tasks[at] = asked;
+  mock.changed(["t-replay"]);
+  await page.goto(`${orchard.url}#/home`);
+  await expect(row(page, REPLAY)).toContainText("Then Build goes on with Codex, gpt-5.5, high effort, on your ChatGPT plan.");
+  await audit(page);
+  await row(page, REPLAY).getByRole("button", { name: "No, five are enough" }).click();
+  await expect(row(page, REPLAY).getByRole("status")).toHaveText("“No, five are enough”. Build goes on.");
+  const [onPage, inRow] = orchard.sent().map(({ path, body: { requestId: _, ...body } }) => ({ path, body }));
+  expect(inRow).toEqual(onPage);
+  expect(inRow!.body.continues).toMatchObject({ accountId: "acc-codex", startsFrom: mock.project("prj-orchard").startsFrom });
+
+  // That was all. No second row asks for the start.
+  await expect(needs(page).getByRole("row").filter({ hasText: "Replay an approval" })).toHaveCount(2);
+  mock.goOn(...mock.phase("t-replay-build"));
+  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: "Replay an approval" })).toBeVisible();
+  expect(mock.phase("t-replay-build")[0].run!.generation).toBe(2);
+});
+
+const only = (change: (codex: Account, mock: Mock) => void) => (mock: Mock) => change(mock.world.accounts.find(({ id }) => id === "acc-codex")!, mock);
+/** Whatever the page of the question says a word about before the start. */
+const UNUSUAL: Record<string, (mock: Mock) => void> = {
+  "the account is paid by use": only((codex) => (codex.byUse = { mark: "m1", number: 1 })),
+  "the account is at its limit": only((codex) => (codex.limit = { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } as NonNullable<Account["limit"]>)),
+  "little is left of a limit": only((_, mock) => mock.left.set("acc-codex", { limits: [{ name: "5 hours", left: 9 }] } as never)),
+  "what the owner allowed is used up": only((codex) => (codex.budget = "spent")),
+  "the tool is signed out": only((codex) => Object.assign(codex, { available: false, why: "Signed out." })),
+  "the tool is still asked": only((codex) => Object.assign(codex, { asking: true })),
+  "the tool was only ready earlier": only((codex) => (codex.kept = { at: "2026-12-23T10:17:00Z", why: "Codex could not list its models." })),
+  "another person is signed in": only((codex, mock) => { codex.signedIn = "somebody-2"; mock.phase("t-replay-build")[0].run!.signedIn = "somebody-1"; }),
+  "the account is gone": (mock) => (mock.world.accounts = mock.world.accounts.filter(({ id }) => id !== "acc-codex")),
+  "it works through a plugin": only((codex) => Object.assign(codex, { plugin: "away", risk: { says: "It can go on after a stop.", number: 1 } })),
+  // The rows of a paused project leave Home, except for a task that the owner lets go on.
+  "the project is paused, but not for this task": (mock) => { mock.pause("prj-orchard"); mock.project("prj-orchard").paused!.goesOn.push("t-replay"); },
+  "a merge is missing": (mock) => (mock.phase("t-replay-build")[0].startsWithout = { says: "“Alarms” is merged, but not here.", asksFirst: false }),
+};
+for (const [name, change] of Object.entries(UNUSUAL)) {
+  test(`a question is only opened from its row if ${name}`, async ({ page, orchard }) => {
+    await orchard.open();
+    const question = row(page, REPLAY);
+    await expect(question).toContainText(GOES_ON);
+    await expect(question.getByRole("button")).toHaveCount(2);
+    change(orchard.mock);
+    orchard.mock.changed(["t-replay"], ["prj-orchard"]);
+    await expect(question.getByRole("button")).toHaveCount(0);
+    await expect(question).not.toContainText("Then Build goes on");
+    await question.getByRole("link").click();
+    await expect(page).toHaveURL(/panel=phase\.t-replay\.t-replay-build\.req-point$/);
+    expect(orchard.sent()).toEqual([]);
+  });
+}
+for (const what of ["accounts", "projects"]) {
+  test(`a question is only opened from its row until the ${what} have loaded`, async ({ page, orchard }) => {
+    let free = () => undefined as void;
+    const late = new Promise<void>((resolve) => { free = resolve; });
+    await page.route(`**/api/${what}`, async (route) => { await late; await route.continue(); });
+    await orchard.open();
+    const question = row(page, REPLAY);
+    await expect(question).toBeVisible();
+    // The row has its task by then, because the words of the question on the page come from there.
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.endsWith("/api/tasks/t-replay")))).toBe(true);
+    await expect(question.getByRole("button")).toHaveCount(0);
+    free();
+    await expect(question.getByRole("button")).toHaveCount(2);
+  });
+}
+
+test("what changes about the start under the finger is read first, and an answer that starts nothing says nothing of a start", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open();
+  const question = row(page, REPLAY);
+  await expect(question.getByRole("button")).toHaveCount(2);
+  mock.world.accounts[0]!.reach = "Everything on this computer.";
+  mock.changed();
+  await expect(question).toContainText("Changed while you were here: what Codex costs or may do.");
+  await expect(question.getByRole("button", { name: "No, five are enough" })).toHaveAttribute("aria-disabled", "true");
+  expect(orchard.sent()).toEqual([]);
+
+  // Another worker went on since. The next one gets the answer, and this tap starts none.
+  mock.phase("t-replay-build")[0].run!.generation++;
+  await page.reload();
+  await expect(question.getByRole("button")).toHaveCount(2);
+  await expect(question).not.toContainText("Then Build goes on");
+  await question.getByRole("button", { name: "No, five are enough" }).click();
+  await expect(question.getByRole("status")).toHaveText("“No, five are enough”");
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("continues");
 });
 
 test("if the question changes under the finger nothing is sent for the new words, and a refusal stands in the row", async ({ page, orchard }) => {
@@ -147,7 +248,7 @@ test("what takes the place of a list, a result or a question is not decided by a
   // Whoever has read the change decides about the new one.
   await row(page, "Is five enough?").getByRole("button", { name: "I read what changed" }).click();
   await row(page, "Is five enough?").getByRole("button", { name: "No, five are enough" }).click();
-  await expect(row(page, REPLAY).getByRole("status")).toHaveText("“No, five are enough”");
+  await expect(row(page, REPLAY).getByRole("status")).toHaveText("“No, five are enough”. Build goes on.");
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/requests/req-new/answer"]);
 });
 
@@ -260,7 +361,8 @@ test("the field sends what should be done to the Lead of the chosen project and 
   await expect(send).toHaveAccessibleDescription("Write what you want first.");
   expect(orchard.sent()).toEqual([]);
   // On whose behalf the agent runs matters only once there is something to send.
-  const whose = page.getByText(/^Orchard cannot tell who is signed in to Codex/);
+  // A row whose tap starts Codex at once says it too, after who goes on.
+  const whose = page.getByText(/^Orchard cannot tell who is signed in to Codex/).and(page.locator(":not(table *)"));
   await expect(page.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
   await expect(whose).toHaveCount(0);
   await audit(page);
