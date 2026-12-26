@@ -304,7 +304,7 @@ fn goes_on<'a>(on: &'a Continues, asks: &'a store::Asks) -> store::GoesOn<'a> {
         newest: on.newest,
         pause: pause_shown(on.pause, on.pace),
         without: on.without.as_deref(),
-        starts_from: on.starts_from.as_deref(),
+        starts_from: &on.starts_from,
     }
 }
 
@@ -953,7 +953,7 @@ impl OwnerDesk for Orchard {
     async fn pausing(&self, project: &str) -> Reply<Pausing> {
         let view = self.project_view(project).await?;
         let running = self.store.running_in(SPACE, project).await?;
-        let mut starts = vec![];
+        let (mut starts, mut goes_on) = (vec![], vec![]);
         if view.pause.now.is_some() {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
@@ -967,9 +967,17 @@ impl OwnerDesk for Orchard {
                 let why = why.or_else(|| self.why_not_as_approved(&one, &account));
                 starts.push((one, why));
             }
+            for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
+                let account = self.account(&one.account).await?;
+                let why = match self.is_known_to_have(&account, &one.asks).await {
+                    Ok(()) => self.why_not_start(&account.id),
+                    Err(why) => Some(why.message),
+                };
+                goes_on.push((one, why));
+            }
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
-        Ok(show::pausing(&view.pause, running, starts, &tasks))
+        Ok(show::pausing(&view.pause, running, starts, goes_on, &tasks))
     }
 
     async fn archiving(&self, project: &str) -> Reply<Archiving> {
@@ -1838,6 +1846,7 @@ impl OwnerDesk for Orchard {
             asks: &asks.collect(),
             accounts: &accounts,
             base: &accept.base,
+            starts_from: &accept.starts_from,
             flags: &flags,
         };
         let accepted = self.store.accept_proposal(tap, screen, &today);
@@ -1947,7 +1956,7 @@ impl OwnerDesk for Orchard {
                     before: starts_shown(&starts.before),
                     pause: pause_shown(starts.pause, starts.pace),
                     keep: starts.keep == Some(true),
-                    starts_from: starts.starts_from.as_deref(),
+                    starts_from: &starts.starts_from,
                     ..self.by_itself(tap, account, who, &asks).await?
                 };
                 Some(by_itself)
@@ -1985,7 +1994,7 @@ impl OwnerDesk for Orchard {
                 phases: &phases,
                 before: starts_shown(&new.before),
                 pause: pause_shown(new.pause, new.pace),
-                starts_from: new.starts_from.as_deref(),
+                starts_from: &new.starts_from,
                 ..starts.await?
             },
             publication: new.publication,

@@ -255,6 +255,21 @@ test("a tap rests on the flag and the branch that are on screen", async ({ page,
   expect(lists(orchard).map(({ body }) => [body["base"], body["flags"]])).toEqual([["main", [{ taskId: "t-late" }]]]);
 });
 
+test("a tap rests on the branch outside too, which the name of the base branch does not say", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.proposes();
+  await orchard.open(AT);
+  await expect(accept(page)).toBeEnabled();
+  mock.project("prj-orchard").startsFrom = "elsewhere";
+  mock.changed([], ["prj-orchard"]);
+  await expect(changed(page)).toContainText("the branches that work in this project starts from");
+  await expect(accept(page)).toHaveAttribute("aria-disabled", "true");
+  await changed(page).getByRole("button", { name: "I read what changed" }).click();
+  await accept(page).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(lists(orchard).map(({ body }) => body["startsFrom"])).toEqual(["elsewhere"]);
+});
+
 test("a refusal says why in the Host’s words, and creates nothing", async ({ page, orchard }) => {
   const { mock } = orchard;
   const list = mock.proposes();

@@ -415,7 +415,7 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     let mut ask = json!({
         "accountId": shop.account, "phases": seen_phases(&done, &["Verify"]), "publication": 1,
         "newest": 1, "plan": done["plan"]["version"], "before": { "number": 0, "holds": false },
-        "signedIn": "somebody else",
+        "signedIn": "somebody else", "startsFrom": shop.host.starts_from(&done),
     });
     let path = format!("/api/tasks/{task}/start-by-itself");
     assert_eq!(shop.host.refused(&path, &ask).0, 409);
@@ -468,6 +468,7 @@ fn what_the_page_says_about_a_claude_plan_is_what_happens() {
         "accountId": shop.account, "publication": 1, "newest": 1,
         "phases": seen_phases(&shown, &["Implement", "Verify"]),
         "plan": shown["plan"]["version"], "before": { "number": 0, "holds": false },
+        "startsFrom": shop.host.starts_from(&shown),
     });
     shop.host.choose(&mut starts, &shop.account);
     let path = format!("/api/tasks/{task}/start-by-itself");
@@ -951,7 +952,7 @@ fn an_answer_says_that_it_waits_for_an_end_that_nobody_confirmed() {
         "call take_messages {}\ncall finish_phase",
     );
     shop.place.script("implement", &works);
-    let (path, mut body) = answer_and_go_on(&asks);
+    let (path, mut body) = answer_and_go_on(&shop.host, &asks);
     body["continues"]["signedIn"] = shop.host.signed_in(&shop.account);
     let shown = shop.host.tap(&path, &body);
     let stuck = |task: &Value| phase(task, "Implement")["goesOn"]["stuck"].clone();

@@ -1307,7 +1307,7 @@ fn beforehand(host: &Orchard, task: &str, account: &str) -> (String, Value) {
         "accountId": account, "phases": seen_phases(&shown, &["Verify"]), "requestId": new_id(),
         "before": { "number": 0, "holds": false }, "signedIn": host.signed_in(account),
         "publication": approval["publication"], "newest": approval["newest"],
-        "plan": approval["plan"],
+        "plan": approval["plan"], "startsFrom": host.starts_from(&shown),
     });
     (format!("/api/tasks/{task}/start-by-itself"), tap)
 }

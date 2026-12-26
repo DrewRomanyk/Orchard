@@ -63,7 +63,7 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 **Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95), and made the usual way on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Start later” only accepts it. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
 
 - **It holds for** the phases, the account, the model and the effort that it names, once each. It says which person is signed in, if the tool does. On a Claude subscription it needs that.
-- **It counts only for what was on screen:** the newest revision, the newest run of each phase, also a stopped one, the pause, the person and the branches that the project's work starts from. The store compares all of it [at one place](../../crates/store/src/beforehand.rs), in the transaction of the tap. So a late tap from an old page brings nothing back.
+- **It counts only for what was on screen:** the newest revision, the newest run of each phase, also a stopped one, the pause, the person and the branches that the project's work starts from. A page that could not read the project sends no such tap. The store compares all of it [at one place](../../crates/store/src/beforehand.rs), in the transaction of the tap. So a late tap from an old page brings nothing back.
 - **It ends** if the design, the account, the person, what the task waits for, or the project's base branch or branch outside changes, also to something stricter, if the task is dropped, or if the owner takes it back. Taking back “no limit” ends every yes that waits on that account. Whatever ended stays ended, also if the change is undone. Whatever runs goes on.
 - **Going back to an older copy ends all of them.** Only the newer data knows which ones were used or taken back since.
 - **It does not cover** a restart after a failure, a comment from somebody else, or sorting what comes in. A phase that had a worker already goes on once, from its save.
@@ -149,7 +149,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 
 - **One place decides:** `RoutePolicy::evaluate`, and nobody can ask it without saying how that stands with a pause.
 - **Workers that run finish, or stop with the same tap.** Every question that no Lead took goes to the owner.
-- **The end of a pause is no approval.** What got ready meanwhile starts only because the owner approved exactly that before, and every condition is looked at again. The owner reads that list before the tap, and the tap carries it.
+- **The end of a pause is no approval.** What got ready meanwhile starts only because the owner approved exactly that before, and every condition is looked at again. The owner reads that list before the tap, and the tap carries it. A phase whose agent [waited for news](#news-that-an-agent-waited-for) that came meanwhile goes on then too, where its account allows that. The page names it, but the tap carries it not, because it needs no approval.
 - **A tap names the pause that was on screen,** so an old page starts nothing in a project that was paused since. The same goes for what was said about a single task.
 
 Three choices, with their reason:

@@ -40,8 +40,8 @@ pub struct ByItself<'a> {
     pub pause: PauseShown,
     /// The project has this account and these choices from now on, unless it has some already.
     pub keep: bool,
-    /// [`crate::ProjectView::starts_from`] on screen. `None` for a page that does not say it.
-    pub starts_from: Option<&'a str>,
+    /// [`crate::ProjectView::starts_from`] on screen.
+    pub starts_from: &'a str,
 }
 
 /// How a task stood on the page when the owner said yes to more than one start of now. Whatever
@@ -59,7 +59,7 @@ pub(crate) struct Seen<'a> {
     pub phases: &'a [(String, i64)],
     /// `None` if nothing starts.
     pub pause: Option<PauseShown>,
-    /// As [`ByItself::starts_from`].
+    /// As [`ByItself::starts_from`]. `None` if nothing starts.
     pub starts_from: Option<&'a str>,
 }
 
@@ -212,7 +212,7 @@ impl Store {
             plan: shown.plan,
             phases: shown.starts.phases,
             pause: Some(shown.starts.pause),
-            starts_from: shown.starts.starts_from,
+            starts_from: Some(shown.starts.starts_from),
         };
         let same = shown.publication > 0
             && is_as_seen(&mut tx, space, task, seen).await?

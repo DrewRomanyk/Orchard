@@ -13,7 +13,7 @@ import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, checkWord, isFinished, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
-import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
+import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { factsOf, Goes, goesPlainly, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
@@ -256,9 +256,10 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const change = useChange("task");
   const { run } = phase;
   const account = view.accounts?.find((a) => a.id === run?.accountId);
-  // Nobody knows whether a pause holds it before the project is there.
-  const loaded = view.accounts !== undefined && (project !== undefined || view.projectUnread);
+  // Before the project is there, nobody knows whether a pause holds it or which branches it goes on from.
+  const loaded = view.accounts !== undefined && project !== undefined;
   const follows = goesOn(run?.generation ?? 0, phase, account, loaded);
+  const older = olderOf(task, project);
   const about = useShown(commands && {
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
     design: approved(task),
@@ -270,7 +271,8 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
     design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
-    commands: "the checks that count for this task", present: "the checks of the project",
+    // Where the project loads only later, its checks are news only if they are others than the ones that count.
+    commands: (was) => (was || older ? "the checks that count for this task" : undefined), present: (was) => (was || older ? "the checks of the project" : undefined),
     // Only who goes on with it rests on these.
     run: "the last worker", plan: () => (back ? "what this task waits for" : undefined),
     account: (was, now) => (back && was && now ? accountsChanged([was], [now]) : undefined),
@@ -301,7 +303,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const covered = useContext(Covered);
   const beside = covered?.commit === result.commit;
   const plain = checks.length > 0 && checks.every((c) => c.state === "pass") && !result.gaps.length && !result.findings?.length && result.review?.word !== "findings" && !result.steered
-    && !result.offer?.because && !tested.old && !view.projectUnread && !olderOf(task, project) && !task.design.edit && !(last && one.refusal)
+    && !result.offer?.because && !tested.old && !view.projectUnread && !older && !task.design.edit && !(last && one.refusal)
     && !task.requests.some((r) => r.phaseId === phase.id && r.state === "open") && (!sends || isReady(one) && goesPlainly(task, one));
   // A review leaves nothing behind but its words.
   const does = task.review ? undefined : sends ? isReady(one) && <Goes of={one} />
@@ -321,8 +323,8 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
         </>
       )}>
         <Button variant="outline" onClick={leave}>Go back</Button>
-        <Act look="go" change={change} shown={about} off={follows === "loads" ? "Off until its account has loaded." : !note.trim() && "Write what should change."} onAct={({ run, account, plan, newest, without, pause, from, ...was }) =>
-          send(was, { decision: "send_back", note: note.trim(), ...(follows === "continues" && run && account && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }) },
+        <Act look="go" change={change} shown={about} off={follows === "loads" ? (view.projectUnread ? NO_BRANCHES : "Off until its account has loaded.") : !note.trim() && "Write what should change."} onAct={({ run, account, plan, newest, without, pause, from, ...was }) =>
+          send(was, { decision: "send_back", note: note.trim(), ...(follows === "continues" && run && account && from && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }) },
             (now) => `Sent back. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(), key)}>Ask for changes</Act>
       </Decide>
     );

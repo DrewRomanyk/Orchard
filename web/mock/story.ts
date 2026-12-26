@@ -260,7 +260,7 @@ export function story(now = Date.now()): World {
 
   const projects: Project[] = [
     {
-      id: "prj-orchard", priority: usual, prepared: preparedAt("prj-orchard"), name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
+      id: "prj-orchard", priority: usual, startsFrom: "", prepared: preparedAt("prj-orchard"), name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
       checks: [
         { name: "Repository checks", command: ["mise", "exec", "--", "node", "scripts/check.mjs"] },
         { name: "Recovery journey", command: ["cargo", "test", "--locked", "--test", "recovery"] },
@@ -275,7 +275,7 @@ export function story(now = Date.now()): World {
       },
     },
     {
-      id: "prj-pack", priority: usual, prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
+      id: "prj-pack", priority: usual, startsFrom: "", prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
       lead: { accountId: "acc-claude", startsItself: false, status: "idle", isEnding: false, had: 0, waiting: [] },
     },

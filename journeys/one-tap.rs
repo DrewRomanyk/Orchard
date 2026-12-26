@@ -181,7 +181,7 @@ fn a_crash_between_the_yes_and_the_start_loses_and_doubles_nothing() {
     assert_eq!(ran(&orchard.task(id), "Implement"), 1);
 
     scripts(&place);
-    let (path, answer) = answer_and_go_on(&asks);
+    let (path, answer) = answer_and_go_on(&orchard, &asks);
     assert_eq!(orchard.try_tap(&path, &answer), None);
     orchard.died();
     let orchard = Orchard::start(&place);
@@ -200,7 +200,7 @@ fn an_answer_lets_the_same_phase_go_on_once() {
     let asks = until_it_asks(&orchard, &place, &task);
 
     // “Something else” without a word says nothing, and the question stays.
-    let (path, body) = answer_and_go_on(&asks);
+    let (path, body) = answer_and_go_on(&orchard, &asks);
     let mut silent = body.clone();
     silent["requestId"] = new_id().into();
     silent.as_object_mut().unwrap().remove("responseId");
@@ -228,6 +228,14 @@ fn an_answer_lets_the_same_phase_go_on_once() {
         old["continues"][part] = wrong;
         assert_eq!(orchard.refused(&path, &old).0, 409, "{part}");
     }
+    // A page that never read the project cannot say where the work starts from.
+    let mut unread = body.clone();
+    unread["requestId"] = new_id().into();
+    let said = unread["continues"].as_object_mut().unwrap();
+    assert!(said.remove("startsFrom").is_some());
+    let (status, why) = orchard.refused(&path, &unread);
+    assert_eq!(status, 400);
+    assert!(why.contains("startsFrom"), "{why}");
 
     // Two screens at once. The budget that nobody set holds back only what nobody tapped.
     let mut again = body.clone();
@@ -253,7 +261,7 @@ fn an_answer_lets_the_same_phase_go_on_once() {
 
     // A page from before only records the answer.
     let asks = until_it_asks(&orchard, &place, &other);
-    let (path, mut old) = answer_and_go_on(&asks);
+    let (path, mut old) = answer_and_go_on(&orchard, &asks);
     old.as_object_mut().unwrap().remove("continues");
     orchard.tap(&path, &old);
     let shown = orchard.until_status(&other, "Implement", "continue");
@@ -278,7 +286,7 @@ fn an_answer_waits_for_what_is_in_its_way() {
     let number = orchard.tap(&pause, &json!({ "newest": 0 }))["paused"]["number"].clone();
     for task in [&paused, &taken] {
         let asks = orchard.task(task);
-        let (path, body) = in_the_pause(&number, &asks, answer_and_go_on(&asks));
+        let (path, body) = in_the_pause(&number, &asks, answer_and_go_on(&orchard, &asks));
         orchard.tap(&path, &body);
     }
     assert_eq!(
@@ -318,7 +326,7 @@ fn an_answer_waits_for_what_is_in_its_way() {
     assert_eq!(ran(&shown, "Implement"), 2);
 
     place.sql("UPDATE accounts SET budget='spent' WHERE id='stand-in'");
-    let (path, body) = answer_and_go_on(&second);
+    let (path, body) = answer_and_go_on(&orchard, &second);
     orchard.tap(&path, &body);
     while goes_on(&spent)["stuck"].is_null() {
         thread::sleep(Duration::from_millis(40));
@@ -360,7 +368,7 @@ fn what_the_owner_takes_back_from_an_account_ends_an_answer_that_waits() {
         ))
     };
     limited("unixepoch()+3600");
-    let (path, body) = answer_and_go_on(&asks);
+    let (path, body) = answer_and_go_on(&orchard, &asks);
     orchard.tap(&path, &body);
     let goes_on = || phase(&orchard.task(&task), "Implement")["goesOn"].clone();
     while goes_on()["stuck"].is_null() {
@@ -460,7 +468,7 @@ fn an_answer_from_before_an_edit_starts_nothing() {
     orchard.allow_spending();
     let project = orchard.add_project_with(&place, &json!([]));
     let task = orchard.add_task(&project, "Bells");
-    let answer = answer_and_go_on(&until_it_asks(&orchard, &place, &task));
+    let answer = answer_and_go_on(&orchard, &until_it_asks(&orchard, &place, &task));
     edit(&orchard, &task);
     is_late(&orchard, &answer);
     let shown = orchard.task(&task);
@@ -499,8 +507,7 @@ fn a_yes_counts_only_for_the_branches_that_were_on_screen() {
     let shown = until_it_asks(&orchard, &place, &asks);
     let unstarted = new_task(&orchard, &project);
     let late = |orchard: &Orchard| {
-        let mut answer = answer_and_go_on(&shown);
-        answer.1["continues"]["startsFrom"] = orchard.starts_from(&shown);
+        let answer = answer_and_go_on(orchard, &shown);
         [answer, approve_and_start(orchard, &unstarted)]
     };
 
@@ -569,7 +576,7 @@ fn a_yes_that_was_given_in_a_pause_counts_only_in_it() {
     let number = orchard.tap(&pause, &json!({ "newest": 0 }))["paused"]["number"].clone();
     let asks = orchard.task(&task);
     let taps = [
-        in_the_pause(&number, &asks, answer_and_go_on(&asks)),
+        in_the_pause(&number, &asks, answer_and_go_on(&orchard, &asks)),
         in_the_pause(&number, &unstarted, approve_and_start(&orchard, &unstarted)),
     ];
     let on = json!({ "pause": number, "starts": [] });
@@ -795,8 +802,7 @@ fn what_is_sent_back_goes_on_once() {
         let (path, mut body) = decide(&shown, "Implement", "send_back");
         body["requestId"] = new_id().into();
         body["note"] = "Ring once.".into();
-        body["continues"] = goes_on(&shown, "Implement");
-        body["continues"]["startsFrom"] = orchard.starts_from(&shown);
+        body["continues"] = goes_on(&orchard, &shown, "Implement");
         (path, body)
     };
 

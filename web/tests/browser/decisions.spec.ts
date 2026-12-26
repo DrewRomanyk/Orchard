@@ -1093,7 +1093,53 @@ test("a task names its own checks, also if the project has others by now or cann
   await accept(page).click();
   await expect(dock(page)).toContainText(/without a result/);
   expect(orchard.sent()).toEqual([]);
+
+  // Once the project is there, the owner reads that it has others before they decide.
+  await page.unroute("**/api/projects");
+  await page.getByRole("button", { name: "Load it again" }).first().click();
+  await expect(card).toContainText("The project has other checks now.");
+  await expect(page.getByText("the checks of the project").first()).toBeVisible();
+  await expect(accept(page)).toHaveAttribute("aria-disabled", "true");
 });
+
+/** What lets something go on later needs the project. Each case: where, what the owner does first, the button, and what else it says. */
+const LATER: Record<string, { at: string; ready: (page: Page) => Promise<void>; button: string }> = {
+  "approve and start": { at: "tasks/t-guide?show=design", ready: pick(/Codex/), button: "Approve and start" },
+  "answer and continue": { at: "tasks/t-aside", ready: answers(/For 30 days/), button: "Answer and continue" },
+  "ask for changes": {
+    at: "tasks/t-late",
+    ready: async (page) => {
+      await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+      await page.getByLabel("What should change?").fill("Fix the first typo.");
+    },
+    button: "Ask for changes",
+  },
+  "let phases start by themselves": {
+    at: "tasks/t-logs",
+    ready: async (page) => {
+      await more(page, "Let phases start by themselves…");
+      await page.getByRole("dialog").getByRole("radio", { name: /Codex/ }).check();
+    },
+    button: "Let them start by themselves",
+  },
+};
+for (const [name, { at, ready, button }] of Object.entries(LATER)) {
+  test(`${name}, where the project could not be loaded: the page says so and loads it again`, async ({ page, orchard }) => {
+    await page.route("**/api/projects", (route) => route.fulfill({ status: 500, json: { error: "failed", message: "Unavailable" } }));
+    await orchard.open(at);
+    await ready(page);
+    const tap = page.getByRole("button", { name: button, exact: true });
+    await expect(tap).toHaveAccessibleDescription("Off until the project has loaded.");
+    await expect(page.getByText("Orchard could not load the project").first()).toBeVisible();
+    await audit(page);
+    await page.unroute("**/api/projects");
+    await page.getByRole("button", { name: "Load it again" }).first().click();
+    await expect(page.getByText("Orchard could not load the project")).toHaveCount(0);
+    await expect(tap).toBeEnabled();
+    await tap.click();
+    await expect.poll(() => JSON.stringify(orchard.sent().at(-1)?.body)).toContain('"startsFrom"');
+  });
+}
 
 test("one check that hangs can be stopped, and the others go on", async ({ page, orchard }) => {
   const { mock } = orchard;

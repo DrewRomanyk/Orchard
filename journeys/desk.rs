@@ -16,9 +16,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Approve, Asked, Asking, Began, ByItself, Decide, Dropping, Finished, Handed, Impossible,
-    NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView, Reach, Report,
-    Saving, Says, Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped, Undoes,
-    Verdict, Wording, Worker,
+    NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView, ProjectView, Reach,
+    Report, Saving, Says, Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped,
+    Undoes, Verdict, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -123,6 +123,13 @@ impl Desk {
         Ok(())
     }
 
+    /// The branches of the project as a page has them now. Empty for an archived one.
+    pub async fn starts_from(&self) -> Result<String> {
+        let projects = self.store.projects("home").await?;
+        let project = projects.iter().find(|one| one.id == self.project);
+        Ok(project.map_or_else(String::new, ProjectView::starts_from))
+    }
+
     pub async fn task(&self, title: &str) -> Result<String> {
         Ok(done(self.new_task(title, None).await?))
     }
@@ -201,6 +208,7 @@ impl Desk {
     ) -> Result<Tapped<i64>> {
         let all = self.phases(task).await?;
         let phases: Vec<_> = phases.iter().map(|at| (all[*at].0.clone(), 0)).collect();
+        let from = self.starts_from().await?;
         let starts = StartsByItself {
             starts: ByItself {
                 account: "codex",
@@ -211,7 +219,7 @@ impl Desk {
                 asks: &orchard_store::Asks::NOTHING,
                 pause: self.sees(task).await?,
                 keep: false,
-                starts_from: None,
+                starts_from: &from,
             },
             publication: 1,
             newest: 1,

@@ -10,7 +10,8 @@ import { accountName } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
-import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
+import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
+import { Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
 
 /** What the owner chose so far. */
@@ -60,7 +61,7 @@ export const startingFacts = (task: Task, project: Project | undefined, accounts
 
 /** How to say that one of these changed. `picked` says whether the owner chose the agent themselves. */
 export const startingNames = (chosen: Chosen, picked: boolean) => ({
-  phases: "which phases can start, or who worked on them", pause: pauseChanged, from: BRANCHES_CHANGED, before: "what you approved to start by itself",
+  phases: "which phases can start, or who worked on them", pause: pauseChanged, from: (was: unknown, now: unknown) => (was && now ? BRANCHES_CHANGED : undefined), before: "what you approved to start by itself",
   agent: () => (picked ? undefined : "the agent that it starts with"),
   without: (was: Without[], now: Without[]) => (now.some(({ id, says, asksFirst }) => chosen.phaseIds.includes(id) && !was.some((one) => one.id === id && one.says === says && one.asksFirst === asksFirst)) ? "which merged code it may not get" : undefined),
   accounts: (was: Terms[] | undefined, now: Terms[] | undefined) => (was && now ? accountsChanged(was, now, chosen.accountId ?? "") : undefined),
@@ -70,7 +71,7 @@ export const startingNames = (chosen: Chosen, picked: boolean) => ({
 export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen, choosing: Choosing): ByItself | undefined {
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
-  if (!account || accountId === undefined) return undefined;
+  if (!account || accountId === undefined || !was.from) return undefined;
   return { ...chosenAccount(account), ...sentAsks(choosing.of(accountId)), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from };
 }
 
@@ -81,9 +82,9 @@ export const whyNotItself = (account: Account, whose?: Whose): string | undefine
     ?? (account.signedIn === undefined && account.runsAs === undefined ? "This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start." : undefined);
 
 /** Why nothing can start by itself with this choice. */
-export function whyNotStarting(task: Task, chosen: Chosen, accounts: Account[] | undefined, choosing: Choosing): string | undefined {
+export function whyNotStarting(task: Task, project: Project | undefined, chosen: Chosen, accounts: Account[] | undefined, choosing: Choosing): string | undefined {
   const account = accounts?.find((a) => a.id === chosen.accountId);
-  return chosen.phaseIds.length === 0 ? "Choose a phase first."
+  return !project ? NO_BRANCHES : chosen.phaseIds.length === 0 ? "Choose a phase first."
     : !account ? "Choose an agent first." : whyNotItself(account, task.review?.whose) ?? notNamed(choosing.of(account.id));
 }
 
@@ -149,12 +150,12 @@ export function AskMeFirst({ task, number, focus }: { task: Task; number: number
 }
 
 export function Arrange({ view }: { view: TaskView }) {
-  const { task, project, accounts } = view;
+  const { task, project, projectUnread, accounts } = view;
   const change = useChange();
   const phases = unstarted(task);
   const itself = useStarting(view, phases);
   const { chosen, agent: { choosing, picked }, usual, sure, not, leaveOut } = itself;
-  const shown = useShown(accounts && sure ? { ...startingFacts(task, project, accounts, usual, phases), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
+  const shown = useShown(accounts && sure && (project || projectUnread) ? { ...startingFacts(task, project, accounts, usual, phases), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
     ...startingNames(chosen, picked), design: designChanged, newest: "the newest revision", plan: "what this task waits for",
   });
   return (
@@ -169,7 +170,8 @@ export function Arrange({ view }: { view: TaskView }) {
       )}
       <Starting id={task.id} task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />
       <Plan task={task} />
-      <Act look="go" change={change} shown={shown} off={whyNotStarting(task, chosen, accounts, choosing)} onAct={(was) => {
+      {projectUnread && <Unread />}
+      <Act look="go" change={change} shown={shown} off={whyNotStarting(task, project, chosen, accounts, choosing)} onAct={(was) => {
         const starts = starting(was, chosen, choosing);
         if (!starts || !was.design) return;
         void change.send<Task, StartByItself>(paths.task(task.id) + "/start-by-itself", { ...starts, publication: was.design.number, newest: was.newest, plan: was.plan }, {

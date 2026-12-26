@@ -35,8 +35,9 @@ export interface InThePause {
 export const pauseFor = (project: Project | undefined, task?: Task): InThePause | undefined =>
   project?.paused && { pause: project.paused.number, ...(task && { pace: task.pace }) };
 
-/** The branches that work starts from, as a tap that lets something start later sends them. */
-export const branchesOf = (project: Project | undefined) => (project?.startsFrom === undefined ? {} : { startsFrom: project.startsFrom });
+/** The branches that work starts from, as a tap that lets something start later sends them. Without the project there is no such tap. */
+export const branchesOf = (project: Project | undefined) => project && { startsFrom: project.startsFrom };
+export const NO_BRANCHES = "Off until the project has loaded.";
 export const BRANCHES_CHANGED = "the branches that work in this project starts from";
 
 export function pauseChanged(was: InThePause | undefined, now: InThePause | undefined): string {

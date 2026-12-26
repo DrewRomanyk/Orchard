@@ -743,6 +743,7 @@ fn a_connected_tool_hears_who_wrote_what_and_how_much_is_left_out() {
 
     let accept = json!({
         "proposal": sent["proposal"], "starts": [], "base": "main", "flags": [],
+        "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
     });
     orchard.tap(
         &format!("/api/projects/{project}/proposals/accept"),

@@ -108,7 +108,7 @@ function Row({ account }: { account: Account }) {
       {account.pays !== "" && account.budget === "not_set" && (
         <>
           <p className="quiet">
-            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account, also not what you approved. Your own taps still work.
+            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work. What you approved before you removed “no limit” does not come back.
           </p>
           <Budget account={account} budget="no_limit">Allow without a limit</Budget>
         </>

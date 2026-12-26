@@ -1256,6 +1256,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         verdict: Verdict::SendBack,
         note: "Softer",
     };
+    let from = desk.starts_from().await?;
     let on = GoesOn {
         account: "codex",
         asks: &Asks::default(),
@@ -1263,7 +1264,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         newest: 1,
         pause: PauseShown::default(),
         without: None,
-        starts_from: None,
+        starts_from: &from,
     };
     let said = store.send_back_and_go_on(tap(), back, on).await?;
     check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;

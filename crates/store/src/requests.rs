@@ -83,7 +83,7 @@ pub struct GoesOn<'a> {
     /// Which merges the next worker does not start with, in the words that stood there.
     pub without: Option<&'a str>,
     /// As [`crate::ByItself::starts_from`].
-    pub starts_from: Option<&'a str>,
+    pub starts_from: &'a str,
 }
 
 impl GoesOn<'_> {
@@ -116,7 +116,7 @@ impl GoesOn<'_> {
             plan: self.plan,
             phases: &[(phase.into(), generation)],
             pause: Some(self.pause),
-            starts_from: self.starts_from,
+            starts_from: Some(self.starts_from),
         };
         if !is_as_seen(tx, space, task, seen).await? {
             return Ok(false);
