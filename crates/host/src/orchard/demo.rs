@@ -14,7 +14,7 @@ use std::{
 use tokio::{sync::oneshot, time::sleep};
 
 use super::{
-    Orchard, Reply,
+    Orchard, Reply, SPACE,
     accounts::{LIMITED_STAND_IN, STAND_IN},
 };
 use crate::{data, desk::OwnerDesk, secret, types::*};
@@ -45,6 +45,10 @@ const PULL_REQUEST_LINK: &str = "https://github.com/tide/timer/pull/12";
 const GITHUB: &[(&str, &str)] = files!("github": "github.mjs" "bot.mjs");
 /// What is different at "Acme", a made-up company.
 const ACME: &str = include_str!("../../demo/overrides/acme.json");
+/// Where two people were asked for a review, and one of them only commented. So the demo's owner waits
+/// for both there, and the stand-in for GitHub reads from this file that it is so.
+const REVIEWED: &str = "https://github.com/acme/site/pull/44";
+const REVIEWERS_COUNT: &str = "reviewers-count";
 /// What Orchard itself asks goes to the same one.
 const GH: &[(&str, &str)] = files!("github": "gh" "gh.mjs");
 const FLAGS: &[(&str, &str)] = files!("flags": "flags.json");
@@ -268,6 +272,19 @@ impl Orchard {
             (demo.flag(), "Turns it on for people"),
         ];
         let owner = owner.to_owned();
+        let count = (owner.clone(), demo.folder().join(REVIEWERS_COUNT));
+        self.spawn(|orchard| async move {
+            let mut closing = orchard.closing.subscribe();
+            let (owner, count) = count;
+            let visitor = Visitor { orchard, owner };
+            let counted = tokio::select! {
+                counted = visitor.let_all_reviewers_count(&count) => counted,
+                _ = closing.wait_for(|closing| *closing) => return,
+            };
+            if let Err(refusal) = counted {
+                eprintln!("No rule waits for the reviewers: {}", refusal.message);
+            }
+        });
         let (tell, filled) = oneshot::channel();
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
@@ -450,6 +467,52 @@ impl Visitor {
             desk.link_artifact(owner, link).await?;
         }
         self.let_a_flag_go_on(&task.summary.project_id).await
+    }
+
+    /// As soon as somebody added this one, because an exception needs the artifact. Nothing merges it
+    /// before that, because its tests end only once the file is there.
+    async fn let_all_reviewers_count(&self, count: &Path) -> Reply<()> {
+        let (desk, owner) = (&self.orchard, &*self.owner);
+        let artifact = loop {
+            // Only a reading says where it is, and what is different there.
+            let all = desk.store.artifacts(SPACE).await?;
+            let mut read = all.iter().filter(|one| one.reading > 0);
+            if let Some(one) = read.find(|one| one.link.as_deref() == Some(REVIEWED)) {
+                break desk.artifact(&one.id).await?;
+            }
+            sleep(Duration::from_millis(500)).await;
+        };
+        let merge = artifact.can.iter().find(|one| one.name == "merge");
+        let link = artifact.summary.links.first();
+        let (Some(merge), Some(link)) = (merge, link) else {
+            return Err(Refusal::new(Problem::Failed, "Nobody can merge it."));
+        };
+        let rule = SetRule {
+            request_id: Self::tap(),
+            kind_id: artifact.summary.kind_id.clone(),
+            action: merge.name.clone(),
+            task_id: None,
+            artifact_id: Some(artifact.summary.id.clone()),
+            who: Some(WhoMay::ByItself),
+            conditions: vec![],
+            input: vec![],
+            every_hours: None,
+            when: Some("all_agreed".into()),
+            again: Some(Again {
+                tries: 3,
+                minutes: 1,
+            }),
+            shown: merge.shown.clone(),
+            number: 0,
+        };
+        let project = desk.task(&link.task_id).await?.summary.project_id;
+        desk.set_rule(owner, &project, rule).await?;
+        fs::write(count, "").map_err(|error| Refusal::new(Problem::Failed, error.to_string()))?;
+        let look = LookAgain {
+            request_id: Self::tap(),
+        };
+        desk.look_again(owner, &artifact.summary.id, look).await?;
+        Ok(())
     }
 
     /// The flag is off, so the owner sees this rule at work once they switch it on.
@@ -713,6 +776,40 @@ mod tests {
                 }
             }
         }
+
+        // At the third a job is missing until somebody asks for it. At the fourth somebody only commented,
+        // and approves a while after the demo's owner chose to wait for both.
+        let look = |number: u32| {
+            let link = format!("https://github.com/acme/site/pull/{number}");
+            let find = json!({ "question": "find", "text": link });
+            let id = ask(&pull, node, &find)["found"]["id"].clone();
+            let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
+            (id, ask(&pull, node, &look)["reading"].clone())
+        };
+        let (id, missing) = look(43);
+        let now = |reading: &Value| {
+            let fields = &reading["fields"];
+            ["checks", "merge", "asked_without_approval"].map(|name| fields[name].clone())
+        };
+        let left = |n: i32| json!(n);
+        assert_eq!(
+            now(&missing),
+            [json!("waiting"), json!("not_allowed_yet"), left(0)]
+        );
+        let start = json!({
+            "question": "act", "action": "comment", "operation": "ci",
+            "artifact": { "id": id, "version": missing["version"] },
+            "input": { "text": "/ci run" },
+        });
+        ask(&pull, node, &start);
+        assert_eq!(now(&look(43).1)[0], "waiting");
+        assert_eq!(now(&look(43).1), [json!("passed"), json!("ready"), left(0)]);
+        assert_eq!(now(&look(44).1)[0], "waiting");
+        let count = fs::File::create(demo.folder().join(REVIEWERS_COUNT)).unwrap();
+        assert_eq!(now(&look(44).1), [json!("passed"), json!("ready"), left(1)]);
+        let earlier = std::time::SystemTime::now() - Duration::from_secs(60);
+        count.set_modified(earlier).unwrap();
+        assert_eq!(now(&look(44).1)[2], left(0));
 
         let python = &["python3", "-B", "main.py"];
         let find = json!({ "question": "find", "text": demo.flag() });
