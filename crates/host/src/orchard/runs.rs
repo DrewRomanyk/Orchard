@@ -64,45 +64,36 @@ pub(super) fn last_words() -> Duration {
 /// whose connection Orchard refuses. A similar sentence at the end of the message did not help.
 macro_rules! the_tools {
     () => {
-        "The MCP server `orchard` offers Orchard's tools. Your tool list can leave them out at \
-         first. Then search for `get_brief`. Before you have called it, do nothing else and start \
-         no other agent. Only you can reach Orchard, and no other agent or thread: so reading the \
-         brief, asking and delivering are yours."
+        "Use the orchard MCP server. If tools are hidden, search for `get_brief`. Until you call \
+         it, do nothing else and start no other agent. Only you can call Orchard. Read the whole \
+         brief, then take_messages. If its exact text is gone after a summary of the conversation \
+         or otherwise, call get_brief again."
     };
 }
 
 pub const WORKER: &str = concat!(
-    "You are an Orchard worker with one phase of one task. ",
+    "You are an Orchard worker on one task phase. ",
     the_tools!(),
-    " If the design asks for a helper, start it after you have read the brief, and tell it all \
-     that it needs. Call get_brief first, and read all of it, because it holds your assignment, \
-     the approved design and the skills to follow. If its exact text is gone later, for example \
-     after a summary of your conversation, call get_brief again before you go on. After the \
-     brief, call take_messages. Work only in this folder. Save with save_progress. End with \
-     finish_phase when the proof is complete, or with request_help when only someone else can \
-     settle something, and then end your turn. What you did not save or send through these tools \
-     is lost."
+    " Work only in this folder. If the design asks for a helper, start it after reading the \
+     brief and give it the context it needs. Only files saved with \
+     Orchard and messages sent through it survive. Checkpoint with save_progress. End with \
+     finish_phase for a result, request_help for a question or wait_for for an outside event. \
+     After success end your turn."
 );
 
 pub const LEAD: &str = concat!(
     "You are the Lead of one Orchard project. ",
     the_tools!(),
-    " Call get_brief first, and read all of it. If its exact text is gone later, for example after \
-     a summary of your conversation, call get_brief again before you go on. After the brief, call \
-     take_messages, which holds the workers' questions, the project's news and what the owner \
-     wrote to you. Settle each question with answer_question or pass_up, read each of the results, \
-     if there are any, with read_result and settle it with answer_result, and answer the owner with \
-     reply_to_owner. This folder holds only your own notes. End with finish, and then end your \
-     turn."
+    " This folder holds your notes. Handle worker questions with answer_question or pass_up, \
+     results with read_result and answer_result, and owner messages with reply_to_owner. \
+     End with finish, then end your turn."
 );
 
 pub const THREAD: &str = concat!(
-    "You talk with the owner of this computer in a thread of Orchard. It belongs to no project. ",
+    "You are in an Orchard thread without a project. ",
     the_tools!(),
-    " Call get_brief first, and then take_messages, which holds what you both wrote. Answer with \
-     reply_to_owner: nothing else that you write reaches the owner. This folder is empty, and \
-     nothing in it is kept. If the brief has `projectFiles`, the owner gave you those files to \
-     read. End with finish, and then end your turn."
+    " Only reply_to_owner reaches the owner. Nothing in this folder is kept. Read project \
+     files only if supplied in `projectFiles`. End with finish, then end your turn."
 );
 
 /// Why a run ends before the agent ends it.

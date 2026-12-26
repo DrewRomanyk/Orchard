@@ -8,13 +8,13 @@
     "kind": { "description": "What you need. Use decision for anything that changes how the product behaves, and permission for any access.", "enum": ["clarification", "decision", "permission", "dependency", "environment", "failure"] },
     "goal": { "description": "What you want to reach, in one sentence.", "$ref": "#/$defs/text" },
     "situation": { "description": "What is true now and why it holds you up, for someone who has not seen your work.", "$ref": "#/$defs/text" },
-    "ask": { "description": "The one question.", "$ref": "#/$defs/text" },
-    "blocking": { "description": "Whether the phase cannot go on without the answer.", "type": "boolean" },
+    "ask": { "description": "One question the owner can answer from this text and the options.", "$ref": "#/$defs/text" },
+    "blocking": { "description": "Whether the phase needs the answer to proceed. Even false ends this run.", "type": "boolean" },
     "safeDefault": { "description": "What happens if nobody answers.", "$ref": "#/$defs/text" },
     "canContinue": { "description": "What a worker can still do without the answer.", "$ref": "#/$defs/text" },
     "attempts": { "description": "What you tried or read already, one thing in each.", "type": "array", "items": { "$ref": "#/$defs/text" }, "maxItems": 50 },
     "evidenceRefs": { "description": "IDs or commits that support the question. They are shown as words.", "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true },
-    "subjectRevision": { "description": "publication- and the number at `publication` in the `design` of your brief, such as publication-2. Not its `revision`. It belongs only here, never in a text.", "$ref": "#/$defs/ref" },
+    "subjectRevision": { "description": "Copy design.subjectRevision from get_brief. For older briefs use publication- plus design.publication. Keep it out of owner-facing text.", "$ref": "#/$defs/ref" },
     "textFormat": { "enum": ["plain", "markdown"] },
     "designRef": {
       "description": "The part of the approved design that the question is about.",
@@ -26,9 +26,9 @@
         "revision": { "$ref": "#/$defs/ref" }
       }
     },
-    "recommendation": { "description": "What you would do, and why.", "$ref": "#/$defs/text" },
+    "recommendation": { "description": "Name the preferred option and explain why it helps the user.", "$ref": "#/$defs/text" },
     "options": {
-      "description": "The answers to choose from, each with what follows from it.",
+      "description": "Give each choice a distinct label and a consequence the user will notice.",
       "type": "array",
       "minItems": 2,
       "maxItems": 4,

@@ -3,8 +3,8 @@
   "goal": "Give people quiet hours without hiding urgent problems.",
   "situation": "The release guardrail held exposure at **5%**. No action is due before morning. The design does not say if a contained hold should wake a snoozed task.",
   "ask": "Should a contained release hold wake a snoozed task?",
-  "subjectRevision": "inbox-design-r7",
-  "designRef": { "artifactRef": "inbox-design", "revision": "inbox-design-r7" },
+  "subjectRevision": "publication-1",
+  "designRef": { "artifactRef": "scope" },
   "textFormat": "markdown",
   "blocking": true,
   "options": [
