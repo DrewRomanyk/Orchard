@@ -77,3 +77,16 @@ impl Room {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_steps_hold_has_an_end_that_a_small_one_can_still_fit_under() {
+        let mut room = Room::default();
+        let most = [MOST_IN_STEPS - 10, 20, 10, 1].map(|bytes| room.takes_step(bytes));
+        assert_eq!(most, [true, false, true, false]);
+        assert_eq!(room.take("The line itself", false), Fits::Yes);
+    }
+}
