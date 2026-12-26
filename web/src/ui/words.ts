@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
+import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -98,13 +98,6 @@ export const checkWord: Record<Check["state"], string> = {
   cancelled: "Cancelled",
   skipped: "Skipped",
   unknown: "Result unknown",
-};
-
-/** How much something weighs that the review of a pull request found. */
-export const weightWord: Record<Weight, string> = {
-  blocks: "Blocks: it must not be taken like this",
-  matters: "Matters: it should be repaired",
-  small: "Small: it can stay",
 };
 
 /** Whose words a pack is made of. */

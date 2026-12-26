@@ -22,6 +22,8 @@ import { CameOf } from "./CameOf.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { beginForm } from "./NewTask.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
+import { parsePrData, prNextStep, prState, flagSummary, saidOfFlag } from "./pullRequestView.ts";
+import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
 const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, pull_request: PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, chart: Chart, metric: Chart };
@@ -110,8 +112,13 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       return undefined;
     },
   };
-  const first = artifact.state === "known" ? firstFields(fields) : [];
-  const rest = fields.filter((one) => !first.includes(one));
+  // A pull request and a flag say in one line where they stand. What that line, the checks and the reviewers say stands nowhere else but in Details.
+  const pull = artifact.kindId === "orchard/pull-request" ? parsePrData(artifact.data) : undefined;
+  const state = pull && prState(artifact);
+  const flag = artifact.kindId === "orchard/flag-file" ? flagSummary(artifact) : undefined;
+  const nextLine = pull ? prNextStep(artifact, pull) : flag;
+  const first = artifact.state === "known" && !state && flag === undefined ? firstFields(fields) : [];
+  const rest = state ? [] : fields.filter((one) => !first.includes(one) && !(flag !== undefined && saidOfFlag(artifact, one.name)));
   const drafts = actions.filter(({ state }) => state === "asks");
   const unsure = actions.filter(isOpen);
   const movedOrConfirm = artifact.placeBefore !== undefined || Boolean(here && !here.confirmed);
@@ -130,8 +137,10 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
     return rule && rule.who !== "owner" ? [{ action, rule }] : [];
   });
   const nextAction = kind?.agreedAt !== undefined && artifact.state !== "gone"
-    ? listed.find((one) => impossible(one, artifact) === undefined)
+    ? listed.find((one) => impossible(one, artifact) === undefined && (!state || one.name === (state === "draft" ? "make_ready" : "merge")))
     : undefined;
+  // GitHub may still take a merge that is not ready, so it is there, and quiet.
+  const early = nextAction?.name === "merge" && fields.find(({ name }) => name === "merge")?.value !== "ready";
   const lines = linesOf(artifact);
   const freshLines = lines.filter(({ news }) => news.some(({ id, actionId }) => actionId === undefined && id > newest));
   const again = kind?.agreedAt === undefined || artifact.state === "gone" ? undefined : ask;
@@ -165,9 +174,9 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       {/* The calm frame: head and one-line state first so the owner always knows what they are looking at. */}
       <section className="overflow-hidden rounded-lg border border-border bg-background" aria-label="Artifact overview">
         <header className="flex min-h-13 items-center gap-3 border-b border-border px-4 py-2.5">
-          <KindIcon icon={artifact.icon} large />
+          <span className="max-sm:hidden"><KindIcon icon={artifact.icon} large /></span>
           <div className="grid min-w-0 flex-1 gap-0.5">
-            {Heading ? <Heading name={title} className="font-sans text-xl font-bold tracking-tight wrap-anywhere">{name}</Heading> : <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>}
+            {Heading ? <Heading name={title} className="font-sans text-lg font-bold tracking-tight wrap-anywhere sm:text-xl">{name}</Heading> : <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>}
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <Inert text={artifact.kind} />
               {artifact.place && !artifact.title.includes(artifact.place) && <span className="wrap-anywhere"><Inert text={artifact.place} /></span>}
@@ -205,7 +214,11 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
 
         {/* Where it stands, in one line. The table below has only the others. */}
         <div className="border-b border-border bg-hover px-4 py-2.5">
-          {artifact.state !== "known" ? <Trouble of={artifact} /> : (
+          {artifact.state !== "known" ? <Trouble of={artifact} /> : state || nextLine !== undefined ? (
+            <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm font-medium" role="status">
+              {state && <PrBadge state={state} />}{nextLine !== undefined && <span className="min-w-0 wrap-anywhere"><Inert text={nextLine} /></span>}
+            </p>
+          ) : (
             <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
               {first.length === 0 ? "Read" : first.map((field) => (
                 <span key={field.name} className="inline-flex min-w-0 gap-1">
@@ -238,6 +251,9 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           </div>
         )}
 
+        {pull && pull.checks.length > 0 && <ChecksList checks={pull.checks} open={open} />}
+        {pull && (pull.reviews.length > 0 || pull.awaited.length > 0) && <ReviewersList data={pull} open={open} />}
+
         {/* Facts in a quiet table. */}
         {rest.length > 0 && <Fields of={rest} />}
 
@@ -247,7 +263,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">
               {nextAction.says !== nextAction.title ? <Inert text={nextAction.says} /> : "Next action"}
             </p>
-            <Button variant={hasNeeds ? "outline" : "default"} onClick={() => ask({ action: nextAction, input: starts(nextAction, artifact.fields), from: "you" })}>
+            <Button variant={hasNeeds || early ? "outline" : "default"} onClick={() => ask({ action: nextAction, input: starts(nextAction, artifact.fields), from: "you" })}>
               <span><Inert text={nextAction.title} />…</span>
             </Button>
           </div>
@@ -260,13 +276,19 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
-      {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} action={of(one.action)} ask={ask} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
+      {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
       {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} primary={heldPrimary} />}
 
-      {kind && artifact.panel && <Panel artifact={artifact} kind={kind} asks={asks} />}
+      {kind && artifact.panel && !state && <Panel artifact={artifact} kind={kind} asks={asks} />}
 
       {/* Everything else folded quietly below. */}
       <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-border rounded-lg border border-border bg-background px-4">
+        {/* It has the checks and the reviews once more, so it is there for who wants to read on. */}
+        {kind && artifact.panel && state && (
+          <div className="py-1.5">
+            <More title="Conversations and files">{() => <div className="w-full"><Panel artifact={artifact} kind={kind} asks={asks} /></div>}</More>
+          </div>
+        )}
         {can.length > 0 && (
           <div className="py-1.5">
             <More title={<>All actions & permissions <span className="font-normal text-muted-foreground">({can.length})</span></>}>
@@ -314,6 +336,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
                 ...(artifact.actsAs ? [["Acts as", <Inert key="a" text={artifact.actsAs} />] as [string, ReactNode]] : []),
                 ...(artifact.readAt ? [["Last read", <When key="r" at={artifact.readAt} />] as [string, ReactNode]] : []),
               ]} />
+              {state && <Fields of={fields} />}
               <div className="flex flex-wrap gap-x-5 gap-y-2 border-t border-border pt-2.5 text-sm">
                 <Button variant="link" className="h-auto p-0" onClick={beginTask}>Begin another task about this</Button>
               </div>

@@ -85,7 +85,7 @@ function pullRequest(): Kept {
   const nit = entry("line-502", "Comment on a line", "jonas", 31, "The name says plan, but this holds the account.", { place: "crates/host/src/data.rs:112" });
   const review = entry("review-77", "Review", "mira", 38, "Approved\nReads well now. Two small things inline.");
   const comment = manifest("pull-request").actions.find(({ name }) => name === "answer")!;
-  const text = "Good catch. A long name now wraps, and a test holds it at 360 px. See 9f31c2e.";
+  const text = "Good catch. A long name now wraps cleanly at 360 px. See 9f31c2e.";
   return {
     id: "art-pull", kindId: PULL, kind: "Pull request", icon: "pull_request", title: "Show who pays before every start", link: HERE, place: "github.example/orchard/orchard", state: "known", reading: 14, readAt: at(1), version: VERSION, actsAs: "drew", seen: 3, over: 3,
     fields: reading(PULL, {
@@ -108,10 +108,10 @@ function pullRequest(): Kept {
     }],
     data: JSON.stringify({
       checks: [
-        { name: "Unit tests", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=1`, started: at(56), finished: at(54.8) }, { name: "Lint", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=2`, started: at(56), finished: at(55.7) },
-        { name: "Types", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: false, says: "success", link: `${HERE}/checks?run=3`, started: at(56), finished: at(55.6) }, { name: "Browser tests", on: "head", app: "GitHub Actions", workflow: "CI", state: "running", required: true, says: "pending", link: `${HERE}/checks?run=4`, started: at(4), finished: null },
+        { name: "Rust checks", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=1`, started: at(56), finished: at(54.8) }, { name: "Lint", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: true, says: "success", link: `${HERE}/checks?run=2`, started: at(56), finished: at(55.7) },
+        { name: "Typecheck", on: "head", app: "GitHub Actions", workflow: "CI", state: "passed", required: false, says: "success", link: `${HERE}/checks?run=3`, started: at(56), finished: at(55.6) }, { name: "UI checks", on: "head", app: "GitHub Actions", workflow: "CI", state: "running", required: true, says: "pending", link: `${HERE}/checks?run=4`, started: at(4), finished: null },
       ],
-      files: [["web/src/screens/Limit.tsx", 92, 21], ["web/tests/browser/limit.spec.ts", 61, 0], ["crates/host/src/data.rs", 34, 9], ["crates/host/src/types/account.rs", 18, 4], ["web/src/ui/words.ts", 7, 4], ["web/AGENTS.md", 2, 0]].map(([path, added, removed]) => ({ path, change: "modified", added, removed })),
+      files: [["web/src/screens/Limit.tsx", 92, 21], ["web/src/ui/parts.tsx", 61, 0], ["crates/host/src/data.rs", 34, 9], ["crates/host/src/types/account.rs", 18, 4], ["web/src/ui/words.ts", 7, 4], ["web/AGENTS.md", 2, 0]].map(([path, added, removed]) => ({ path, change: "modified", added, removed })),
       sums: { checks: { failed: 0, missing: 0, running: 1, skipped: 0, passed: 3 }, conversations: { open: 2, resolved: 1 } }, cut: [],
       reviews: [{ id: "review-77", by: "mira", app: false, state: "approved", may_approve: true, current: true, at: at(38), link: `${HERE}#review-77` }],
       awaited: [{ name: "jonas", code_owner: true }],
