@@ -67,6 +67,9 @@ test("Escape and the close button give the focus back, and the keys work while o
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
   } else {
+    // The name of the form needs the room of the button, so there only the keys and the sidebar have the search.
+    await expect(page.locator("header[data-frame]").getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
+    await page.goto(`${orchard.url}#/work`);
     const inBar = page.locator("header[data-frame]").getByRole("button", { name: "Search", exact: true });
     await inBar.click();
     await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();

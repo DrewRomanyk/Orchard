@@ -316,11 +316,12 @@ test("updates say what is new in one line, and never news or only that something
   writes(orchard.mock.artifacts, "One line that never ends.\n".repeat(40));
   await expect(updates).toContainText("jonas: “One line that never ends.");
   expect(await line.evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(30);
-  // A draft that waits to be sent comes before them in the list of work.
-  pull.actions = [];
-  orchard.mock.artifacts.changed(pull);
+  // In the list of work a task has one row. A draft that waits to be sent comes first there, and the row counts the rest.
   await page.goto(`${orchard.url}#/work`);
   const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show who pays before every start" });
+  await expect(row).toContainText("To send: Answer a comment on a line and 1 more");
+  pull.actions = [];
+  orchard.mock.artifacts.changed(pull);
   await expect(row).toContainText("Updates: jonas: “One line that never ends.");
   await expect(page.getByText(/\bNews\b/i)).toHaveCount(0);
 });

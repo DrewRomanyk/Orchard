@@ -249,8 +249,10 @@ export function What({ one: { task, state, group, about, needs }, tasks, artifac
   if (group === "needs") {
     if (!needs) return inWords(task, state, about);
     const { kind, about: says, standalone } = saysOf(needs, tasks);
-    if (needs.item?.kind === "news") return <News item={needs.item} kind={kind} />;
-    return says ? (standalone ? says : <>{kind}: {says}</>) : kind;
+    // The row names what comes first on Home. The rest has rows of its own there, so here it is counted.
+    const more = about.filter(({ section }) => section === "needs_you").length - 1;
+    if (needs.item?.kind === "news") return <News item={needs.item} kind={kind} others={more} />;
+    return <>{says ? (standalone ? says : <>{kind}: {says}</>) : kind}{more > 0 && <span className="whitespace-nowrap"> and {more} more</span>}</>;
   }
   if (group === "working") {
     if (unseenIn(task, state, about).unseen.length) return <AtNow task={task} state={state} about={about} />;
