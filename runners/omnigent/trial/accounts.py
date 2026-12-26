@@ -740,14 +740,14 @@ class Accounts(Case):
                 self.server.log = None
                 run = self.begin()
                 self.server.log, self.server.stops_after = log, 4
-                began = time.monotonic()
+                # The log has three seconds and any other question eight. All else that a look takes says only how
+                # slow the computer is, so the server measures how long it was waited for.
                 self.assertEqual(self.look(run)["state"]["is"], "working")
-                self.assertLess(time.monotonic() - began, 5)
+                self.assertLess(self.server.waited.get(timeout=9), 4)
                 # What Codex may do was changed there, and its end is slow as well.
                 self.session["args"] = ["--yolo"]
-                began = time.monotonic()
                 self.assertIn("Somebody changed", self.look(run)["state"]["end"]["detail"])
-                self.assertLess(time.monotonic() - began, 9)
+                self.assertLess(self.server.waited.get(timeout=9), 4)
                 self.assertTrue(self.session["halted"])
                 self.server.log, self.server.stops_after = None, 0
                 self.assertEqual(self.read_to_the_end(run)[1]["missing"], "nothing")

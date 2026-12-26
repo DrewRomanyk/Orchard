@@ -195,6 +195,8 @@ test("the way to a new project comes into sight below many others", async ({ pag
 
 test("the key for a new task does nothing behind something that covers the page", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late?show=design");
+  // Until the projects are here there is no button, and the key does nothing anywhere. The title can be there before.
+  await expect(page.getByRole("link", { name: "New task" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.keyboard.press("Alt+KeyN");

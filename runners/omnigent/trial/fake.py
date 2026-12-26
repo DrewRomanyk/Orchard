@@ -1,8 +1,10 @@
 """A made-up Omnigent and a made-up computer with it and Codex, for the tests of the plugin."""
 import base64
+import contextlib
 import hashlib
 import json
 import os
+import queue
 import shutil
 import socket
 import subprocess
@@ -46,6 +48,8 @@ class Server(ThreadingHTTPServer):
         self.wishes, self.lists = None, None
         # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or the seconds that it takes for each item.
         self.log = None
+        # How long the plugin waited for each log that hung or broke off, in seconds.
+        self.waited = queue.Queue()
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     def end(self):
@@ -198,7 +202,9 @@ class Handler(BaseHTTPRequestHandler):
             if asked["order"] == ["asc"] and "type" not in asked and all_.log:
                 if all_.log == "fails":
                     return self.tell(500, {})
-                time.sleep(all_.log * int(asked["limit"][0]) if isinstance(all_.log, float) else 15 if all_.log == "hangs" else 0)
+                if all_.log == "hangs":
+                    return self.wait_until_they_go()
+                time.sleep(all_.log * int(asked["limit"][0]) if isinstance(all_.log, float) else 0)
             if after and after not in (of(one, "id") for one in items):
                 everything = session["items"] if asked["order"] == ["asc"] else session["items"][::-1]
                 at = next((at for at, one in enumerate(everything) if of(one, "id") == after), None)
@@ -219,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body[:-9])
                 self.wfile.flush()
-                return time.sleep(15)
+                return self.wait_until_they_go()
             return self.tell(200, said)
         elif way[2:] == ["events"] and json.loads(body)["type"] == "stop_session":
             if session["host"] not in all_.hosts:
@@ -241,6 +247,14 @@ class Handler(BaseHTTPRequestHandler):
             # A long history would not fit into one answer.
             assert asked == {"include_items": ["false"]}, asked
         return self.show(session)
+
+    def wait_until_they_go(self):
+        """Says nothing more. Whoever asked says nothing either, so what comes is that they gave up."""
+        began = time.monotonic()
+        self.connection.settimeout(15)
+        with contextlib.suppress(OSError):
+            self.connection.recv(1)
+        self.server.waited.put(time.monotonic() - began)
 
     def tell(self, status, said):
         body = said if isinstance(said, bytes) else json.dumps(said).encode()
