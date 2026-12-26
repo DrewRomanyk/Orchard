@@ -670,6 +670,13 @@ impl Store {
         now: i64,
     ) -> Result<bool> {
         let mut tx = self.write().await?;
+        if Touches::Accepted(&of.result)
+            .refused(&mut tx, space)
+            .await?
+            .is_some()
+        {
+            return Ok(false);
+        }
         let about: Option<(String, i64)> = sqlx::query_as(
             "SELECT r.phase, r.generation FROM results r
             JOIN task_results t ON t.space=r.space AND t.result=r.id
