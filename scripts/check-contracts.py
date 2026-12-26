@@ -4,6 +4,7 @@
 # ///
 import importlib
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -724,12 +725,14 @@ class ContractTests(unittest.TestCase):
             talk.exchange(request, answer)
 
     def play(self, pairs):
-        """Runs one case with one version of the fake runner each, a few at the same time."""
+        """Runs one case with one version of the fake runner each, a few at the same time. All but one answer some
+        time, and only the answer says something about them. A limit would say how slow the computer is."""
         fake = runner_cases.load(FAKE)
 
         def one(pair):
             program, case = pair
-            bench = type("Changed", (fake,), {"program": program, "patience": 3})
+            silence = 3 if "Hangs" in program else math.inf
+            bench = type("Changed", (fake,), {"program": program, "patience": 3, "silence": silence})
             result = unittest.TestResult()
             type("Case", (RunnerCases,), {"bench": bench})(f"test_{case}").run(result)
             return *pair, result
@@ -746,8 +749,8 @@ class ContractTests(unittest.TestCase):
         for (_, name), case, result in self.play([(["broken.py", n], c) for n, c in pairs]):
             with self.subTest(broken=name, case=case):
                 self.assertEqual((bool(result.failures), result.errors, result.skipped), (True, [], []))
-                slow = any("does not answer" in why for _, why in result.failures)
-                self.assertEqual(slow, name == "Hangs", "A slow computer proves nothing")
+                is_silent = any("does not answer" in why for _, why in result.failures)
+                self.assertEqual(is_silent, name == "Hangs", "Only silence shows that one hangs, and nothing else")
 
     def test_an_honest_runner_with_a_limit_or_a_room_passes(self):
         cases = [c.removeprefix("test_") for c in unittest.TestLoader().getTestCaseNames(RunnerCases)]

@@ -1373,10 +1373,12 @@ fn a_brief_can_be_read_again_and_changes_nothing() {
     let waiting = tool(&view, name, "take_messages", json!({}));
     assert!(!waiting["messages"].as_array().unwrap().is_empty());
 
-    // Orchard ends the first agent some time after its result, and writes that down.
+    // Orchard ends the first agent some time after its result. Last it writes down what that one had changed
+    // after its last save, also if that is nothing.
     until_none(
         &place,
-        "SELECT phase FROM workers WHERE state = 'fenced' AND stopped = 0",
+        "SELECT phase FROM workers JOIN runs USING (space, phase, generation)
+        WHERE state = 'fenced' AND aside_files IS NULL",
     );
     until_noted(&place);
     // A last line of the log can still come in and change when something last happened.
