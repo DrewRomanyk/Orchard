@@ -108,7 +108,8 @@ pub(crate) async fn sorted(tx: &mut SqliteConnection, space: &str) -> Result<Sor
     Ok(known.map_or_else(Sorted::default, |(sorted, _)| *sorted))
 }
 
-/// What the worker of each phase said or did last, for those that are at work.
+/// What the worker of each phase said or did last, for those that are at work. Words that still come
+/// in are read from their beginning.
 pub(crate) async fn steps(
     tx: &mut SqliteConnection,
     space: &str,
@@ -117,7 +118,7 @@ pub(crate) async fn steps(
         "SELECT l.phase, l.kind, l.text, l.at FROM workers w JOIN log_lines l
             ON l.space=w.space AND l.phase=w.phase AND l.n=(SELECT max(n) FROM log_lines m
                 WHERE m.space=w.space AND m.phase=w.phase AND m.generation=w.generation
-                AND m.kind IN ('said','ran','edited'))
+                AND m.goes_on=0 AND m.kind IN ('said','ran','edited'))
         WHERE w.space=? AND w.state='active'",
     )
     .bind(space)

@@ -4,6 +4,20 @@ import { audit, expect, newThings, sidebar, test, type Orchard } from "./orchard
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
 const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
+const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+/** The button turns into this one while the agent works and nothing is written. */
+const stop = (page: Page) => page.getByRole("button", { name: "Stop", exact: true });
+/** The line below the field that says who answers. */
+const who = (page: Page, account: string) => page.getByRole("button", { name: new RegExp(`^${account}`) });
+const choose = async (page: Page, from: string, to: string) => {
+  await who(page, from).click();
+  await page.getByRole("button", { name: "Choose another account" }).click();
+  await page.getByRole("radio", { name: new RegExp(`^${to}`) }).check();
+  await page.keyboard.press("Escape");
+  await expect(who(page, to)).toBeVisible();
+};
+const works = (page: Page) => expect(page.getByRole("log").getByText(/^Working/)).toBeVisible();
+const rests = (page: Page) => expect(page.getByRole("log").getByText(/^Working/)).toHaveCount(0);
 const sentTo = (orchard: Orchard, end: string) => orchard.mock.posts.filter(({ path }) => path.endsWith(end)).map(({ body }) => body);
 /** The agent of this thread ended without an answer. */
 const died = (orchard: Orchard, id: string) => {
@@ -15,32 +29,35 @@ test("the owner begins a thread, sees who pays, and reads the answer", async ({ 
   await orchard.open();
   await (await newThings(page)).getByRole("menuitem", { name: "Thread" }).click();
   await expect(page.locator("h1")).toHaveText("New thread");
-  const send = page.getByRole("button", { name: "Send and start" });
-  await expect(send).toHaveAttribute("aria-disabled", "true");
-  await expect(page.getByText("Write your message first.")).toBeVisible();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   // It goes on with the account of the last thread, and says so before anything starts.
-  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
-  await expect(page.getByText("Who pays", { exact: true })).toBeVisible();
+  await expect(who(page, "Claude Code")).toBeVisible();
+  await who(page, "Claude Code").click();
+  await expect(page.getByRole("dialog").getByText("Who pays", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByLabel("What do you want to think over?").fill("Is one list enough?\nI doubt it.");
-  await send.click();
+  await send(page).click();
   await expect(page.locator("h1")).toHaveText("Is one list enough?");
-  await expect(page.getByText("At work on Claude Code.")).toBeVisible();
+  await works(page);
   expect(sentTo(orchard, "/threads")).toEqual([expect.objectContaining({ text: "Is one list enough?\nI doubt it.", accountId: "acc-claude" })]);
   orchard.mock.agentReplies("h3", "One is enough for the start.");
   await expect(page.getByRole("log").getByText("One is enough for the start.")).toBeVisible();
-  await expect(page.getByText("Not at work. Last on Claude Code.")).toBeVisible();
+  await rests(page);
 });
 
-test("an answer is bold until a page showed it, on every device", async ({ page, orchard }) => {
+test("an answer is bold and has a dot until a page showed it, on every device", async ({ page, orchard }) => {
   await orchard.open();
   await expect(await row(page, "h2")).toHaveAccessibleName(/^Why do people leave the first run\? ?, new answer$/);
   await expect((await row(page, "h2")).getByText("Why do people")).toHaveCSS("font-weight", "700");
+  await expect((await row(page, "h2")).locator("[data-unread]")).toBeVisible();
+  await expect((await row(page, "h1")).locator("[data-unread]")).toHaveCount(0);
   await expect(await row(page, "h1")).toHaveAccessibleName("Should a finished task still show its log?");
   // It is an answer and no question, so nothing needs the owner.
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
   await (await row(page, "h2")).click();
   await expect.poll(() => sentTo(orchard, "/h2/seen").map(({ newest }) => newest)).toEqual([4]);
   await expect(await row(page, "h2")).toHaveAccessibleName("Why do people leave the first run?");
+  await expect((await row(page, "h2")).locator("[data-unread]")).toHaveCount(0);
   await closeDrawer(page);
   // One that arrives on another page is new again. Another device then shows it.
   await page.goto(`${orchard.url}#/settings`);
@@ -88,30 +105,25 @@ test("a page says once that it showed an answer, and a tab in the background nev
 test("a message to an agent at work starts nothing, and one that it left starts the next only by a tap", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   await field(page).fill("And after a year?");
-  await page.getByRole("button", { name: "Send and start" }).click();
-  await expect(page.getByText("At work on Codex.")).toBeVisible();
-  await expect(page.getByText("reads this before it ends. Nothing else starts.")).toBeVisible();
+  await send(page).click();
+  await works(page);
   await field(page).fill("Or after two?");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByRole("log").getByText("Or after two?")).toBeVisible();
+  await send(page).click();
+  await expect(page.getByRole("group", { name: "You" }).filter({ hasText: "Or after two?" })).toContainText("Waits in line");
   expect(sentTo(orchard, "/h1/messages").map(({ working, generation }) => ({ working, generation }))).toEqual([{ working: false, generation: 1 }, { working: true, generation: 2 }]);
   expect(orchard.mock.thread("h1").run.generation).toBe(2);
 
   died(orchard, "h1");
-  await expect(page.getByText("2 of your messages above have no answer yet.")).toBeVisible();
+  await expect(page.getByText("Not read yet")).toHaveCount(2);
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");
   await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\? ?, your message waits$/);
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/needs-you`);
   await page.getByRole("main").getByRole("link", { name: "Thread: Should a finished task still show its log?" }).click();
-  // Nobody saw how it ended, so its log comes first.
-  const start = page.getByRole("button", { name: "Start an agent" });
-  await expect(start).toHaveAttribute("aria-disabled", "true");
-  await page.getByText("The log of its last run").click();
-  await page.getByRole("checkbox", { name: "I looked at what the agent did" }).scrollIntoViewIfNeeded();
-  await page.getByRole("checkbox", { name: "I looked at what the agent did" }).check();
-  await start.click();
-  await expect(page.getByText("At work on Codex.")).toBeVisible();
+  // How it ended stands above, so nothing is left to confirm.
+  await expect(page.getByText(/^It .*Orchard ended while it ran\.$/)).toBeVisible();
+  await page.getByRole("button", { name: "Send it now" }).click();
+  await works(page);
   const [, , last] = sentTo(orchard, "/h1/messages");
   expect(last).toEqual(expect.objectContaining({ generation: 2, reviewed: true }));
   expect(last).not.toHaveProperty("text");
@@ -121,72 +133,80 @@ test("a message to an agent at work starts nothing, and one that it left starts 
 test("another account answers from here on, and only the one that was on screen", async ({ page, orchard }) => {
   await orchard.open("threads/h2");
   await field(page).fill("The folder.");
-  await page.getByRole("button", { name: "Choose another account" }).click();
-  await page.getByRole("radio", { name: /^Codex/ }).check();
-  await expect(page.getByText("An agent on Codex")).toBeVisible();
-  await page.getByRole("button", { name: "Send and start" }).click();
-  await expect(page.getByText("At work on Codex.")).toBeVisible();
+  await choose(page, "Claude Code", "Codex");
+  await expect(who(page, "Codex")).toBeVisible();
+  await send(page).click();
+  await works(page);
   expect(sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ accountId: "acc-codex" })]);
 });
 
-test("an answer that comes while the owner writes is named before they send, and their words stay", async ({ page, orchard }) => {
+test("an answer that comes while the owner writes, or the end of the run, stops no tap, and their words stay", async ({ page, orchard }) => {
   await orchard.open("threads/h2");
   await field(page).fill("The folder.");
   // Written from another device.
-  const { threads } = orchard.mock, one = orchard.mock.thread("h2");
-  threads.write(one, { text: "The wait.", accountId: "acc-claude", generation: 1, working: false, newest: 4, reviewed: false });
+  startsElsewhere(orchard, "h2", "acc-claude");
+  await works(page);
   orchard.mock.agentReplies("h2", "Then make it shorter.");
   await expect(page.getByRole("log").getByText("Then make it shorter.")).toBeVisible();
-  await expect(page.getByText("what you and the agent wrote")).toBeVisible();
+  await expect(page.getByRole("group", { name: /What changed/ })).toHaveCount(0);
   await expect(field(page)).toHaveValue("The folder.");
-  expect(sentTo(orchard, "/h2/messages")).toEqual([]);
+  await send(page).click();
+  await expect(page.getByRole("log").getByText("The folder.")).toBeVisible();
+  expect(sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ text: "The folder.", generation: 2, working: false, newest: 6 })]);
 });
 
-test("the rest of an ordinary end does not disturb who already writes, but the end itself does", async ({ page, orchard }) => {
-  const one = orchard.mock.threads.start({ text: "One", accountId: "acc-codex" });
-  orchard.mock.threads.reads(one);
-  orchard.mock.threads.replies(one, "First.");
-  await orchard.open("threads/h3");
-  await field(page).fill("Two");
-  // Until now this would have started nothing. From here on it does.
-  one.run.ending = "finished";
-  one.status = "idle";
-  orchard.mock.changed([], [], ["h3"]);
-  await expect(page.getByText("that the agent is not at work any more")).toBeVisible();
+test("the end of a run on another account is news to a tap that would then start on the chosen one", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  await choose(page, "Claude Code", "Codex");
+  startsElsewhere(orchard, "h2", "acc-claude");
+  await works(page);
+  await field(page).fill("The folder.");
+  await expect(page.getByRole("button", { name: "Claude Code", exact: true })).toBeVisible();
+  orchard.mock.agentReplies("h2", "Then make it shorter.");
+  await expect(page.getByRole("group", { name: /What changed/ })).toContainText("which account the agent starts on");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "I read what changed" }).click();
-  await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
-  Object.assign(one.run, { endedAt: new Date().toISOString(), detail: "Said why" });
-  one.talk[1]!.text = "First of all.";
-  orchard.mock.changed([], [], ["h3"]);
-  await expect(page.getByRole("log").getByText("First of all.")).toBeVisible();
-  await expect(page.getByRole("group", { name: /What changed/ })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
+  await send(page).click();
+  await expect.poll(() => sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ text: "The folder.", accountId: "acc-codex", working: false })]);
+});
+
+test("what costs, what is used up and what goes out without words stand on the button too", async ({ page, orchard }) => {
+  const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
+  Object.assign(account, { byUse: { mark: "m", number: 1 }, limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
+  await orchard.open("threads/h2");
+  await field(page).fill("The folder.");
+  const tries = page.getByRole("button", { name: "Try anyway" });
+  await expect(tries).toHaveAccessibleDescription(/^Costs money: .* Used up, probably until /);
+  await audit(page);
+  await tries.click();
+  await works(page);
 });
 
 test("an agent that ends while the owner only watches leaves nothing to confirm", async ({ page, orchard }) => {
   const one = orchard.mock.threads.start({ text: "One", accountId: "acc-codex" });
   await orchard.open("threads/h3");
-  await expect(page.getByText("At work on Codex.")).toBeVisible();
+  await works(page);
   // The page can hear of the end before it hears that its message was read.
   Object.assign(one.run, { ending: "finished" });
   one.status = "idle";
   orchard.mock.changed([], [], ["h3"]);
-  await expect(page.getByRole("button", { name: "Start an agent" })).toBeEnabled();
+  await expect(send(page)).toBeEnabled();
   orchard.mock.threads.reads(one);
   orchard.mock.threads.replies(one, "First.");
   orchard.mock.changed([], [], ["h3"]);
   // Whoever writes already is no longer only watching.
   await expect(page.getByRole("log").getByText("First.")).toBeVisible();
   await field(page).fill("Two");
-  await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
+  await expect(send(page)).toBeEnabled();
   await expect(page.getByRole("group", { name: /What changed/ })).toHaveCount(0);
 });
 
 test("the owner stops an agent, and what they wrote waits", async ({ page, orchard }) => {
   orchard.mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
   await orchard.open("threads/h3");
-  await page.getByRole("button", { name: "Stop the agent" }).click();
-  await expect(page.getByText("Your message above has no answer yet.")).toBeVisible();
+  await stop(page).click();
+  await expect(page.getByText("Not read yet")).toBeVisible();
   expect(sentTo(orchard, "/h3/stop")).toEqual([expect.objectContaining({ generation: 1 })]);
 });
 
@@ -199,15 +219,15 @@ const startsElsewhere = (orchard: Orchard, id: string, accountId: string) => {
 
 test("a new thread starts on the account that the owner read about, and once, also if the answer is lost", async ({ page, orchard }) => {
   await orchard.open("threads/new");
-  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
+  await expect(who(page, "Claude Code")).toBeVisible();
   await page.getByLabel("What do you want to think over?").fill("One list?");
   orchard.mock.threads.start({ text: "Another one", accountId: "acc-codex" });
   orchard.mock.changed([], [], ["h3"]);
   await expect(await row(page, "h3")).toBeVisible();
   await closeDrawer(page);
-  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
+  await expect(who(page, "Claude Code")).toBeVisible();
   orchard.mock.loseAnswers = true;
-  await page.getByRole("button", { name: "Send and start" }).click();
+  await send(page).click();
   await expect(page.getByText("It is not known whether this thread was created.")).toBeVisible();
   orchard.mock.loseAnswers = false;
   // Whoever comes back finds what they sent, although the last thread is another one by now.
@@ -217,8 +237,8 @@ test("a new thread starts on the account that the owner read about, and once, al
   await expect(await row(page, "h5")).toBeVisible();
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/threads/new`);
-  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
-  await page.getByRole("button", { name: "Send and start" }).click();
+  await expect(who(page, "Claude Code")).toBeVisible();
+  await send(page).click();
   await expect(page.locator("h1")).toHaveText("One list?");
   // The browser repeats a request by itself whose connection dropped, so there can be more than two.
   const [first, ...again] = sentTo(orchard, "/threads");
@@ -232,11 +252,11 @@ test("another agent that starts in the thread while the owner writes is named be
   await orchard.open("threads/h2");
   await field(page).fill("The folder.");
   startsElsewhere(orchard, "h2", "acc-codex");
-  await expect(page.getByText("At work on Codex.")).toBeVisible();
+  await works(page);
   await expect(page.getByText("which account the agent at work is on")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await page.getByRole("button", { name: "I read what changed" }).click();
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await send(page).click();
   await expect(page.getByRole("log").getByText("The folder.")).toBeVisible();
   expect(sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ accountId: "acc-codex", generation: 2, working: true })]);
 });
@@ -253,21 +273,19 @@ test("another account that the next run would go on with is named, unless the ow
   await expect(page.getByText("which account the agent starts on")).toBeVisible();
   await page.getByRole("button", { name: "I read what changed" }).click();
   // Now with a choice of theirs, which stays whatever ran in between.
-  await page.getByRole("button", { name: "Choose another account" }).click();
-  await page.getByRole("radio", { name: /^Claude Code/ }).check();
+  await choose(page, "Codex", "Claude Code");
   await elsewhere("acc-claude", "Shorter still.");
-  await expect(page.getByText("what you and the agent wrote")).toBeVisible();
   await expect(page.getByText("which account the agent starts on")).toHaveCount(0);
-  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
+  await expect(who(page, "Claude Code")).toBeVisible();
 });
 
 test("the first tap stops the agent that the owner just started", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   await field(page).fill("And after a year?");
-  await page.getByRole("button", { name: "Send and start" }).click();
-  await expect(page.getByText("At work on Codex.")).toBeVisible();
-  await page.getByRole("button", { name: "Stop the agent" }).click();
-  await expect(page.getByText("Not at work. Last on Codex.")).toBeVisible();
+  await send(page).click();
+  await works(page);
+  await stop(page).click();
+  await rests(page);
   expect(sentTo(orchard, "/h1/stop")).toEqual([expect.objectContaining({ generation: 2 })]);
 });
 
@@ -297,17 +315,16 @@ test("a page that may not say that it showed an answer does not ask again and ag
 test("a message whose answer was lost leaves no choice behind once it arrived", async ({ page, orchard }) => {
   await orchard.open("threads/h2");
   await field(page).fill("The folder.");
-  await page.getByRole("button", { name: "Choose another account" }).click();
-  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await choose(page, "Claude Code", "Codex");
   orchard.mock.loseAnswers = true;
-  await page.getByRole("button", { name: "Send and start" }).click();
+  await send(page).click();
   await expect(page.getByRole("log").getByText("The folder.")).toBeVisible();
   orchard.mock.loseAnswers = false;
   await expect(field(page)).toHaveValue("");
   orchard.mock.agentReplies("h2", "Then the folder.");
   startsElsewhere(orchard, "h2", "acc-claude");
   orchard.mock.agentReplies("h2", "Fine.");
-  await expect(page.getByText("An agent on Claude Code")).toBeVisible();
+  await expect(who(page, "Claude Code")).toBeVisible();
 });
 
 test("the first thread has no account before it, so the owner chooses one", async ({ page, orchard }) => {
@@ -316,9 +333,11 @@ test("the first thread has no account before it, so the owner chooses one", asyn
   await expect(page.getByText("None yet.")).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "New thread" }).click();
   await page.getByLabel("What do you want to think over?").fill("One");
-  await expect(page.getByText("Choose an account first.")).toBeVisible();
+  await expect(page.getByText("Choose who answers first.")).toBeVisible();
+  await page.getByRole("button", { name: "Choose who answers" }).click();
   await page.getByRole("radio", { name: /^Codex/ }).check();
-  await page.getByRole("button", { name: "Send and start" }).click();
+  await page.keyboard.press("Escape");
+  await send(page).click();
   await expect(page.locator("h1")).toHaveText("One");
 });
 
@@ -334,19 +353,19 @@ test("a thread reads one folder, and each answer says which commit it rests on",
   await orchard.open("threads/new");
   await givesFolder(page, "/Users/drew/bells");
   await expect(page.getByText("The agent gets commit a41f09c on main, the last one there. Changes without a commit are missing. Everything in that commit goes to the company behind Claude Code.")).toBeVisible();
-  await page.getByRole("button", { name: "Send and start" }).click();
+  await send(page).click();
   await expect(page.locator("h1")).toHaveText("What is this?");
   expect(sentTo(orchard, "/threads")).toEqual([expect.objectContaining({ folder: "/Users/drew/bells", git: "/Users/drew/bells/.git", commit: "a41f09c2be70a41f09c2be70a41f09c2be70a41f" })]);
-  await expect(page.getByText("It reads /Users/drew/bells. The last run got commit a41f09c on main")).toBeVisible();
+  await expect(page.getByText("Reads /Users/drew/bells")).toBeVisible();
   orchard.mock.agentReplies("h3", "A bell.");
   const log = page.getByRole("log");
   await expect(log.getByText("It had read commit a41f09c on main.")).toBeVisible();
   // The next run gets what is there by then. The first answer still rests on the older one.
   orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
-  await expect(page.getByText("It reads /Users/drew/bells again: the last commit of whichever branch is checked out there by then. Everything in that commit goes to the company behind Claude Code.")).toBeVisible();
   await field(page).fill("And now?");
-  await page.getByRole("button", { name: "Send and start" }).click();
-  await expect(page.getByText("The last run got commit bbbbbbb on main")).toBeVisible();
+  await expect(send(page)).toHaveAccessibleDescription(/^Reads \/Users\/drew\/bells ?\. Everything in that commit goes to the company behind Claude Code\.$/);
+  await send(page).click();
+  await works(page);
   orchard.mock.agentReplies("h3", "Two bells.");
   await expect(log.getByText("It had read commit bbbbbbb on main.")).toBeVisible();
   await expect(log.getByText("It had read commit a41f09c on main.")).toBeVisible();
@@ -355,17 +374,16 @@ test("a thread reads one folder, and each answer says which commit it rests on",
 test("a commit that the owner makes while they write is named before anything gets it", async ({ page, orchard }) => {
   await orchard.open("threads/new");
   await givesFolder(page, "/Users/drew/bells");
-  const send = page.getByRole("button", { name: "Send and start" });
-  await expect(send).toBeEnabled();
+  await expect(send(page)).toBeEnabled();
   // Nothing tells the page of it, so the Host refuses, and then the page looks again.
   orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
-  await send.click();
+  await send(page).click();
   await expect(page.getByRole("alert")).toContainText("another last commit");
   await expect(page.getByText("the last commit of the folder, which is bbbbbbb now")).toBeVisible();
   expect(orchard.mock.threads.all).toHaveLength(2);
   await page.getByRole("button", { name: "I read what changed" }).click();
   await expect(page.getByText("The agent gets commit bbbbbbb on main")).toBeVisible();
-  await send.click();
+  await send(page).click();
   await expect(page.locator("h1")).toHaveText("What is this?");
   expect(sentTo(orchard, "/threads").at(-1)).toEqual(expect.objectContaining({ commit: "bbbbbbbbbbbb" }));
 });
@@ -375,8 +393,7 @@ test("a folder without Git says why it cannot be read and how to change that, an
   await givesFolder(page, "/Users/drew/without-git");
   const says = page.getByRole("status").filter({ hasText: "/Users/drew/" });
   await expect(says).toHaveText("/Users/drew/without-git is not the top folder of a git repository.");
-  const send = page.getByRole("button", { name: "Send and start" });
-  await expect(send).toHaveAttribute("aria-disabled", "true");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await page.getByText("It is a folder without Git").click();
   await expect(page.getByText("git init")).toBeVisible();
   // `git add .` takes everything, so what to leave out comes first.
@@ -390,10 +407,10 @@ test("a folder without Git says why it cannot be read and how to change that, an
   await expect(says).toHaveText("There is no folder /Users/drew/nowhere.");
   await expect(page.getByText("It is a folder without Git")).toHaveCount(0);
   await page.getByLabel("A folder to read").fill("");
-  await send.click();
+  await send(page).click();
   await expect(page.locator("h1")).toHaveText("What is this?");
   expect(sentTo(orchard, "/threads")[0]).not.toHaveProperty("folder");
-  await expect(page.getByText("It reads")).toHaveCount(0);
+  await expect(page.getByText(/^Reads/)).toHaveCount(0);
 });
 
 test("a folder that leads to another repository needs a yes for exactly that one, and a change of it is named", async ({ page, orchard }) => {
@@ -402,15 +419,14 @@ test("a folder that leads to another repository needs a yes for exactly that one
   orchard.mock.elsewhere.set(two, "/Users/drew/work/other/.git");
   await orchard.open("threads/new");
   await givesFolder(page, one);
-  const send = page.getByRole("button", { name: "Send and start" });
   const yes = (git: string) => page.getByRole("checkbox", { name: `Read the repository at ${git}` });
   await yes("/Users/drew/work/private/.git").check();
-  await expect(send).toBeEnabled();
+  await expect(send(page)).toBeEnabled();
   await page.getByLabel("A folder to read").fill(two);
   await expect(yes("/Users/drew/work/other/.git")).not.toBeChecked();
-  await expect(send).toHaveAttribute("aria-disabled", "true");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await yes("/Users/drew/work/other/.git").check();
-  await expect(send).toBeEnabled();
+  await expect(send(page)).toBeEnabled();
   orchard.mock.elsewhere.set(two, "/Users/drew/work/third/.git");
   orchard.mock.changed();
   await expect(page.getByText("that the folder belongs to the repository at /Users/drew/work/third/.git")).toBeVisible();
@@ -422,25 +438,23 @@ test("a folder that leads to another repository needs a yes for exactly that one
 test("whoever does not see the page hears what goes out, and the button says it too", async ({ page, orchard }) => {
   await orchard.open("threads/new");
   await givesFolder(page, "/Users/drew/bells");
-  const send = page.getByRole("button", { name: "Send and start" });
   // It is there before there is anything to say, or nothing would be read out.
   await expect(page.locator("#folder-says")).toHaveRole("status");
-  await expect(send).toHaveAccessibleDescription(/The agent gets commit a41f09c on main.*company behind Claude Code/);
+  await expect(send(page)).toHaveAccessibleDescription(/The agent gets commit a41f09c on main.*company behind Claude Code/);
   orchard.mock.standsOn.set("/Users/drew/bells", undefined);
   orchard.mock.changed();
   await expect(page.locator("#folder-says")).toHaveText("The folder stands on no branch. Check one out there first.");
   await page.goto(`${orchard.url}#/threads/h1`);
   await field(page).fill("And now?");
-  await expect(send).toHaveAccessibleDescription(/It reads \/Users\/drew\/orchard again: the last commit of whichever branch/);
+  await expect(send(page)).toHaveAccessibleDescription(/^Reads \/Users\/drew\/orchard ?\. Everything in that commit goes to the company behind Codex\.$/);
 });
 
 test("after a lost answer the page says which commit goes out again, and what is newer beside it", async ({ page, orchard }) => {
   await orchard.open("threads/new");
   await givesFolder(page, "/Users/drew/bells");
-  const send = page.getByRole("button", { name: "Send and start" });
-  await expect(send).toBeEnabled();
+  await expect(send(page)).toBeEnabled();
   orchard.mock.loseAnswers = true;
-  await send.click();
+  await send(page).click();
   await expect(page.getByText("It is not known whether this thread was created.")).toBeVisible();
   orchard.mock.loseAnswers = false;
   const says = page.locator("#folder-says");
@@ -449,7 +463,7 @@ test("after a lost answer the page says which commit goes out again, and what is
   orchard.mock.changed();
   await expect(says).toContainText("The folder has commit bbbbbbb on main by now. That is not sent with this tap.");
   await expect(page.getByRole("button", { name: "I read what changed" })).toHaveCount(0);
-  await send.click();
+  await send(page).click();
   await expect(page.locator("h1")).toHaveText("What is this?");
   const [first, ...again] = sentTo(orchard, "/threads");
   for (const one of again) expect(one).toEqual(first);
@@ -459,22 +473,21 @@ test("after a lost answer the page says which commit goes out again, and what is
 test("if the Host refuses what goes out again, a newer commit is read before the next tap", async ({ page, orchard }) => {
   await orchard.open("threads/new");
   await givesFolder(page, "/Users/drew/bells");
-  const send = page.getByRole("button", { name: "Send and start" });
-  await expect(send).toBeEnabled();
+  await expect(send(page)).toBeEnabled();
   const posts = (then: "abort" | "refuse") => page.route("**/api/threads", (route) => (route.request().method() !== "POST" ? route.continue()
     : then === "abort" ? route.abort() : route.fulfill({ status: 422, json: { error: "blocked", message: "Not now." } })));
   await posts("abort");
-  await send.click();
+  await send(page).click();
   await expect(page.getByText("It is not known whether this thread was created.")).toBeVisible();
   orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
   orchard.mock.changed();
   await expect(page.locator("#folder-says")).toContainText("That is not sent with this tap.");
   await page.unroute("**/api/threads");
   await posts("refuse");
-  await send.click();
+  await send(page).click();
   await expect(page.getByRole("alert").filter({ hasText: "Not now." })).toBeVisible();
   await expect(page.getByText(/the last commit of the folder, which is bbbbbbb now/)).toBeVisible();
-  await expect(send).toHaveAttribute("aria-disabled", "true");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   expect(sentTo(orchard, "/threads")).toEqual([]);
 });
 
@@ -486,7 +499,7 @@ test("while a large folder is copied the page says so", async ({ page, orchard }
     if (route.request().method() === "POST") await new Promise<void>((done) => go.push(done));
     await route.continue();
   });
-  await page.getByRole("button", { name: "Send and start" }).click();
+  await send(page).click();
   await expect(page.getByText("Orchard is copying the folder. The first time, that can take minutes.")).toBeVisible();
   await expect(page.locator("#folder-says")).toContainText("Sent: the agent gets commit a41f09c of /Users/drew/bells.");
   for (const on of go) on();
@@ -509,7 +522,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 test("a message to an agent whose last run is still cleaned up waits, and is not refused", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const late = page.getByText("Orchard still cleans up after the last run. That takes a moment. If it takes longer than a minute, the end of its log says what may still run.");
+  const late = page.getByText("Orchard still cleans up after the last run. That takes a moment.");
   const one = mock.threads.start({ text: "One", accountId: "acc-codex" });
   mock.threads.reads(one);
   mock.threads.replies(one, "First.");
@@ -518,10 +531,10 @@ test("a message to an agent whose last run is still cleaned up waits, and is not
   await orchard.open("threads/h3");
   await field(page).fill("Two");
   await expect(late).toBeVisible();
-  await expect(page.getByRole("button", { name: "Send and start" })).toBeDisabled();
+  await expect(send(page)).toBeDisabled();
   one.isEnding = false;
   mock.changed([], [], ["h3"]);
-  await expect(page.getByRole("button", { name: "Send and start" })).toBeEnabled();
+  await expect(send(page)).toBeEnabled();
   await expect(late).toHaveCount(0);
 
   // The owner stopped the Lead, and its run has no end yet.
@@ -530,21 +543,20 @@ test("a message to an agent whose last run is still cleaned up waits, and is not
   Object.assign(lead, { status: "stopped", isEnding: true, run });
   mock.changed([], ["prj-pack"]);
   await orchard.open("projects/prj-pack/lead");
-  const words = page.getByLabel("Give the Lead work, or ask it something");
-  const send = page.getByRole("button", { name: "Send and start the Lead" });
+  const words = page.getByRole("textbox", { name: "Write to the Lead" });
   await words.fill("Is the review skill too long?");
   await expect(late).toBeVisible();
-  await expect(send).toBeDisabled();
+  await expect(send(page)).toBeDisabled();
   // Then it has one, and something of it is left.
   Object.assign(run, { ending: "stopped", endedAt: new Date().toISOString(), closing: true });
   await page.reload();
   await words.fill("Is the review skill too long?");
   await expect(late).toBeVisible();
-  await expect(send).toBeDisabled();
+  await expect(send(page)).toBeDisabled();
   lead.isEnding = false;
   Object.assign(run, { closing: undefined });
   mock.changed([], ["prj-pack"]);
   await expect(late).toHaveCount(0);
-  await send.click();
+  await send(page).click();
   await expect.poll(() => lead.status).toBe("working");
 });

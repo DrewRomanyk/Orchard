@@ -4,7 +4,7 @@ call take_messages {}
 write notes.md Tests live in tests/tide.test.js. Settled from the approved design of the sorting task.
 if clarification call answer_question {"requestId": "$id", "version": 1, "note": "In tests/tide.test.js, beside the others.", "basis": "Approved design, publication 1, Scope: new cases join tests/tide.test.js."}
 call take_messages {}
-if decision call pass_up {"requestId": "$id", "version": 1, "note": "This changes what a person sees, so it is yours. I would do as the worker recommends."}
+if decision call pass_up {"requestId": "$id", "version": 1, "note": "This changes what a person sees, so it is yours."}
 # Each message of the owner gets its own answer, the oldest first. The first question brings a list of two tasks.
 call take_messages {}
 if results call answer_result {"resultId": "$resultId", "answer": "leave_to_owner", "reason": "I am a stand-in and cannot read a change, so I leave it to you. A real Lead would read all of it."}

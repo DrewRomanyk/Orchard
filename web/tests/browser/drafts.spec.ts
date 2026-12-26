@@ -266,7 +266,7 @@ test("a lost answer of one form says nothing about another form of the same proj
   const { title, outcome, create } = form(page);
   const unsure = page.getByText(/It will not be created twice/);
   await page.getByRole("radio").first().check();
-  mock.up = false;
+  mock.leavesAtTap = true;
   await create.click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
   mock.up = true;

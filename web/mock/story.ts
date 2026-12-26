@@ -1,5 +1,5 @@
 import type {
-  Account, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
+  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
   Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import type { KeptThread } from "./threads.ts";
@@ -301,8 +301,19 @@ export function story(now = Date.now()): World {
       { n: 4, from: "agent", by: "acc-claude", at: ago(38), text: "Three places are likely: the choice of a folder, the wait for the first answer, and the first question that they do not understand.\n\nWhich of them can you measure today?" },
     ] },
   ];
-  logs.set("h1", [{ n: 1, at: ago(2998), kind: "said", text: "Answered your message." }]);
-  logs.set("h2", [{ n: 1, at: ago(38), kind: "said", text: "Answered your message." }]);
+  const log = (id: string, start: number, lines: [LogLine["kind"], string, step?: AgentStep][], run = 1) =>
+    logs.set(id, lines.map(([kind, text, step], i) => ({ n: i + 1, run, at: ago(start - i), kind, text, ...(step && { step }) })));
+  log("h1", 2999, [["orchard", "Started for your message."]]);
+  const week = [{ step: "Chose a folder", people: 412, left: 61 }, { step: "Saw an answer", people: 351, left: 118 }, { step: "Answered a question", people: 233, left: 74 }];
+  logs.set("h2", ([
+    [40, "orchard", "Started for your message."],
+    [40, "said", "I look at the numbers of last week first."],
+    [40, "ran", "git log --oneline -20 -- web/src/screens/First.tsx", { id: "c1", does: "command", state: "done", code: 0, got: "08cba06 Ask for the folder first\n4e1f0aa Say what an answer needs" }],
+    [39.5, "said", "crates/host/src/first.rs", { id: "c2", does: "read", state: "done" }],
+    [39.4, "said", "orchard numbers", { id: "c3", does: "call", state: "done", given: JSON.stringify({ since: "7 days" }), got: JSON.stringify(week) }],
+    [39, "said", "Plan", { id: "c4", does: "plan", state: "done", plan: [{ text: "Read the numbers", state: "done" }, { text: "Find where people leave", state: "done" }, { text: "Say what to measure" }] }],
+    [38.5, "edited", "notes/first-run.md", { id: "c5", does: "edit", state: "done", edits: [{ path: "notes/first-run.md", was: "Nobody knows.", now: "The first answer takes 40 seconds." }] }],
+  ] satisfies [number, LogLine["kind"], string, AgentStep?][]).map(([minutes, kind, text, step], i) => ({ n: i + 1, run: 1, at: ago(minutes), kind, text, ...(step && { step }) })));
   const tasks: Task[] = [];
 
   const run = (generation: number, accountId: string, from: number, more: Partial<Run> = {}): Run =>
@@ -346,8 +357,6 @@ export function story(now = Date.now()): World {
     });
   };
 
-  const log = (id: string, start: number, lines: [LogLine["kind"], string][]) =>
-    logs.set(id, lines.map(([kind, text], i) => ({ n: i + 1, at: ago(start - i), kind, text })));
 
   const ask = (r: Partial<HelpRequest> & Pick<HelpRequest, "id" | "taskId" | "phaseId" | "ask" | "situation" | "goal" | "safeDefault">): HelpRequest => ({
     kind: "decision", state: "open", with: "owner", version: 1, wordings: 1, blocking: true, attempts: [], options: [],
@@ -471,7 +480,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     ["problem", "late_save_after_restart fails: it expects another word for the refusal."],
     ["said", "Both words are correct. I leave the test as it is and name this as a gap."],
     ["orchard", "Save 6: Refuse a save that names an older worker"],
-  ]);
+  ], 2);
   changes.set("t-late-build", [
     {
       path: "crates/store/src/saves.rs", added: 6, removed: 2,
@@ -675,7 +684,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     { path: "scripts/list-journeys.mjs", added: 2, removed: 0, becomes: "program", patch: "--- /dev/null\n+++ b/scripts/list-journeys.mjs\n@@ -0,0 +1,2 @@\n+#!/usr/bin/env node\n+for (const one of await journeys()) console.log(one.name, one.command);\n" },
   ]);
   tasks.at(-1)!.plan.words.push({ number: 1, by: "repository", point: "merged", reached: true, resultId: "res-index-r", at: ago(440), readAt: ago(2), fresh: true, proof: "The base branch contains its commit." });
-  log("t-index-build", 550, [["orchard", "Save 2: Index with commands"]]);
+  log("t-index-build", 550, [["orchard", "Save 2: Index with commands"]], 2);
 
   // 10. A project whose Lead waits for a tap. Its question changes just as it is answered.
   add({
@@ -706,10 +715,10 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   log("t-council-build", 40, [["orchard", "Started from 4e1f0aa with design r1."]]);
 
   logs.set("lead prj-orchard", [
-    { n: 1, at: ago(556), kind: "orchard", text: "Took the question about journeys with the same name." },
-    { n: 2, at: ago(556), kind: "said", text: "The approved design sorts by name. Sorting by folder next keeps that rule and is stable." },
-    { n: 3, at: ago(5), kind: "said", text: "Deleting kept edits is a decision. Passing it up with clearer words." },
-    { n: 4, at: ago(2), kind: "orchard", text: "Took the question about cutting long titles." },
+    { n: 1, run: 3, at: ago(556), kind: "orchard", text: "Took the question about journeys with the same name." },
+    { n: 2, run: 3, at: ago(556), kind: "said", text: "The approved design sorts by name. Sorting by folder next keeps that rule and is stable." },
+    { n: 3, run: 3, at: ago(5), kind: "said", text: "Deleting kept edits is a decision. Passing it up with clearer words." },
+    { n: 4, run: 4, at: ago(2), kind: "orchard", text: "Took the question about cutting long titles." },
   ]);
   leadNotes.set("prj-orchard", [{
     path: "notes/decisions.md", added: 3, removed: 0,
