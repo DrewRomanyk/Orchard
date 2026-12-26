@@ -289,6 +289,7 @@ impl OwnerDesk for Desk {
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
+        tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
         tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);

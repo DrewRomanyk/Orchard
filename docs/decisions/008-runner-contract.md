@@ -1,6 +1,6 @@
 # 008 · The contract between Orchard and what runs agents
 
-Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](../../contracts/runner/README.md). Plugins run through it, each start with the owner's own tap. The built-in runner does not yet. See [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3).
+Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](../../contracts/runner/README.md). Plugins run through it, and only what the owner started or approved. The built-in runner does not yet. See [issue 3](https://github.com/DrewRomanyk/Orchard/issues/3).
 
 **The shape, and why:**
 
@@ -144,7 +144,7 @@ Put off. [Issue 489](https://github.com/DrewRomanyk/Orchard/issues/489) has the 
 
 **Until then there are two ways to follow a run, and each question has one place that answers it for both.** "Was it let go?" is a view in the store. "May another worker start?" is the column `stopped`, which only `nothing` sets, or the risk that the owner accepted. "How is it repaired?" is one fork in the Host. A new question gets one place too.
 
-An account of a plugin never starts by itself, and counts as one with the owner's own logins, so each run is reviewed. API keys and unknown payers are refused for now. Permissions and questions of a plugin are only shown, with a note to answer them in the product.
+An account of a plugin starts only what the owner tapped or [approved beforehand](003-dispatch.md#what-the-owner-approved-beforehand), and counts as one with the owner's own logins, which the page says at each run. API keys and unknown payers are refused for now. Permissions and questions of a plugin are only shown, with a note to answer them in the product.
 
 ## Room for later
 

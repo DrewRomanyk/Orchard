@@ -25,8 +25,8 @@ for (const which of ["first", "second"]) {
     await main.getByRole("link", { name: "Question:" }).click();
     const card = page.getByRole("article", { name: "Should the time left be rounded up or cut off?" });
     await card.getByRole("radio").first().check();
-    await card.getByRole("button", { name: "Record for r1" }).click();
-    await page.getByRole("region", { name: "Continue Implement" }).getByRole("button", { name: "Continue with Stand-in" }).click();
+    await card.getByRole("button", { name: "Answer and continue" }).click();
+    // Nobody taps to continue. The same phase goes on with the same agent.
     await expect(page.getByRole("button", { name: /^Accept commit/ })).toBeVisible();
   });
 }

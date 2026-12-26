@@ -1,22 +1,22 @@
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
-import type { Account, Continue, Message, Phase, Start, Task, WouldBring } from "../api/types.ts";
+import type { Account, Continue, Id, Message, Phase, Start, Task, WouldBring } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, More, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
-import { useConfirmed, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useHost, useRead, useSeenEnd, useStatus } from "../ui/use.ts";
+import { useShown } from "../ui/shown.ts";
+import { focusOn, useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { accountName, count, howItEnded, leadAccepts, list, messageWord, modelWord, short, silence, sureSilence } from "../ui/words.ts";
 import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
+import { AskMeFirst, KeepAgent, usualAgent } from "./ByItself.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import { LeftOn } from "./Left.tsx";
 import { Limit } from "./Limit.tsx";
-import { logOf } from "./Log.tsx";
 import { Unseen, useAsksAboutUnseen } from "./OutOfSight.tsx";
 import { Through } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -137,7 +137,11 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const held = isHeld(task, project);
   const change = useChange(`phase ${phase.id}`);
   const last = phase.run;
-  const [chosen, setChosen] = useState(last?.accountId);
+  // After a run it is that one's, and a new run is news of its own.
+  const usual = usualAgent(task, project, phase);
+  const [picked, setPicked] = useState<Id>();
+  const chosen = picked ?? usual?.accountId;
+  const [kept, keep] = useState(true);
   const newer = last && phase.newerBase;
   const would = useRead(newer ? paths.read.newerBase(phase.id, newer, phase.save?.number ?? 0) : undefined);
   const [wanted, want] = useState(false);
@@ -154,7 +158,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     aside: last?.setAside,
     kept: last?.kept,
     earlier: handedOn(task, phase),
-    needsReview: phase.needsReview,
+    agent: last ? undefined : usual,
     waiting: instructions(phase.waiting),
     without: phase.startsWithout?.says,
     accounts: accounts.map(terms),
@@ -169,19 +173,16 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     aside: "the edits that were set aside",
     kept: "the folder that was kept",
     earlier: earlierChanged,
-    needsReview: "whether you have to look at its log",
+    agent: () => (picked === undefined ? "the agent that it starts with" : undefined),
     waiting: "what the next worker is told",
     without: (_, now) => (now === undefined ? undefined : "which merged code it may not get"),
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
-  const [reviewed, setReviewed] = useConfirmed(shown);
   // Whoever goes on in this phase with the same account is asked for the same.
-  const choosing = useAsks(`${phase.id} ${last?.generation ?? 0}`, (id) => (last?.accountId === id ? last.asks : undefined));
+  const choosing = useAsks(`${phase.id} ${last?.generation ?? 0}`, (id) => (usual?.accountId === id ? usual.asks : undefined));
   const asking = choosing.of(chosen);
   const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
-  const seen = useSeenEnd(last && logOf(paths.read.log(phase.id), last));
-  const card = useRef<HTMLElement>(null);
   const verb = last ? "Continue" : "Start";
   const whyNot = (a: Account) => tooOpen(a, task.review?.whose) ?? notReady(a);
   const off =
@@ -193,20 +194,31 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : whyNot(account) ? whyNot(account)
     : account.budget === "spent" ? "This account’s budget is used up."
     : notNamed(asking) ? notNamed(asking)
-    : last && phase.needsReview && !reviewed ? "First confirm that you looked at the last worker’s log."
     : brings && !would.value && !would.refusal ? "Off until it is known what comes in."
     : undefined;
 
   // It waits for the owner only if they can do something about it here.
   const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id) ? task.startsItself : undefined;
+  const { goesOn } = phase;
+  if (goesOn?.holds && !goesOn.stuck) {
+    return (
+      <section className={cardVariants({ tone: "calm" })} aria-label={`Continue ${phase.name}`}>
+        <h4 id={`begin-${phase.id}`} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold"><Inert text={goesOn.says} /></h4>
+        {held && <p>Not before the project or this task goes on.</p>}
+        <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />
+      </section>
+    );
+  }
   const tone = task.design.publication && !phase.handoffBlocked && (!itself || itself.stuck) && !held ? "needs" : "calm";
 
   return (
-    <section ref={card} className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
+    <section className={cardVariants({ tone })} aria-label={`${verb} ${phase.name}`}>
       <h4 id={`begin-${phase.id}`} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{verb} <Inert text={phase.name} /></h4>
       {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <p><b>You approved that this starts by itself</b> on <Inert text={accountName(accounts, itself.accountId)} />. {itself.stuck ? "It could not yet, see below." : held ? "Not before the project or this task goes on." : "You need not tap."}</p>}
+      {goesOn && <p className="note">{goesOn.stuck && <b>It could not go on yet: </b>}<Inert text={goesOn.stuck ?? goesOn.says} />{goesOn.stuck && " Orchard tries again."}</p>}
+      {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
       {last && (
         <>
           <p>
@@ -240,24 +252,13 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           <More title={`${phase.takenUp.length - WHOLE} earlier ${phase.takenUp.length - WHOLE === 1 ? "one" : "ones"}`}>{() => <Messages of={phase.takenUp.slice(0, -WHOLE)} />}</More>
         )}
       </Told>
-      {last && phase.needsReview && (
-        <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-y border-border py-3">
-          <p>The last worker may have used your own logins, and Orchard cannot see everything it did there. Read its log before you go on.</p>
-          <Button variant="outline" onClick={() => view.show("log")}>Open its log</Button>
-          <Tick checked={reviewed} disabled={!seen || shown.changed.length > 0} onTick={setReviewed}>I looked at what the last worker did</Tick>
-          {!seen && <p className="text-sm text-muted-foreground">Open its log and go to the end first.</p>}
-          {seen && shown.changed.length > 0 && (
-            <p className="text-sm text-muted-foreground">Something changed while you were here. <button type="button" className="link min-h-6 touch:min-h-touch" onClick={() => card.current?.querySelector<HTMLElement>(".changed")?.focus()}>Read what changed</button> first.</p>
-          )}
-        </div>
-      )}
       <fieldset>
         <legend className="font-semibold">Which agent {last ? "goes on with it" : "does it"}?</legend>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
           : accounts.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p> : (
           <Choices>
             {accounts.map((a) => (
-              <Choice key={a.id} group={`account ${phase.id}`} checked={a.id === chosen} disabled={whyNot(a) !== undefined} onChoose={() => setChosen(a.id)} title={<Inert text={a.name} />}>
+              <Choice key={a.id} group={`account ${phase.id}`} checked={a.id === chosen} disabled={whyNot(a) !== undefined} onChoose={() => setPicked(a.id)} title={<Inert text={a.name} />}>
                 {tooOpen(a, task.review?.whose) ?? <>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></>}
               </Choice>
             ))}
@@ -284,14 +285,15 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {account && <Kept account={account} />}
       {account && <Through account={account} who="worker" />}
       {account && <ChooseAsks group={phase.id} phase={phase} account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
+      {account && !last && <KeepAgent project={project} kept={kept} keep={keep} />}
       <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
         const start = { ...chosenAccount(on), ...sentAsks(asking), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...was.pause };
         const then = { say: `${on.name} is working on ${phase.name}`, shows: paths.read.task(task.id), sent: choosing.draft, focus: `phase-${phase.id}` };
-        if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", start, then);
+        if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", { ...start, ...(kept && project && !project.agent && { keep: true }) }, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
-          ...start, reviewed, save: was.save?.number ?? 0, ...(was.aside ? { setAside: was.aside.ref } : {}),
+          ...start, save: was.save?.number ?? 0, ...(was.aside ? { setAside: was.aside.ref } : {}),
           ...(brings && was.newer ? { newerBase: was.newer } : {}),
         }, then);
       }}>

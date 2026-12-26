@@ -1,10 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
-import type { Account, Approval, CheckCommand, NewRevision, Project, Task } from "../api/types.ts";
+import type { Account, Approval, ByItself, CheckCommand, NewRevision, Project, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Tick } from "../components/choice.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
@@ -13,7 +12,7 @@ import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { accountName, count, list, ONLY_YOU, stillTemplate, tooLong } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
-import { all, canStart, Starting, starting, startingFacts, startingNames, useStartingAsks, whyNotStarting } from "./ByItself.tsx";
+import { KeepAgent, Starting, starting, startingFacts, startingNames, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, undecided } from "./facts.ts";
 import { Next, nextOf } from "./Next.tsx";
@@ -171,7 +170,7 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
-    ...startingFacts(task, accounts),
+    ...startingFacts(task, project, accounts),
     // Before the first approval the task has none of its own.
     checks: publication && known?.commands,
     closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
@@ -179,13 +178,14 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task),
   };
-  const [itself, setItself] = useState<ReturnType<typeof all>>();
-  const choosing = useStartingAsks(task);
+  const itself = useStarting(task, project);
+  const { chosen, choosing } = itself;
+  const [kept, keep] = useState(true);
   const [refused, setRefused] = useState(false);
   const { closes, running, results, leftOut: left } = now;
   const shown = useShown(known && now, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
-    checks: CHECKS, ...startingNames(itself),
+    checks: CHECKS, ...startingNames(chosen, itself.picked),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.
@@ -197,6 +197,19 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
     read(round);
     setTaken(undefined);
   }, [own, read, round]);
+  const starts = itself.phases.length > 0;
+  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off;
+  const approve = (was: typeof now, startsItself?: ByItself) => {
+    setRefused(false);
+    void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
+      revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
+      stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
+      ...(startsItself && { startsItself }),
+    }, {
+      say: (now) => `Approved r${was.revision}. ${startsItself ? now.startsItself?.says ?? "It has started." : "Nothing has started."}`,
+      shows: paths.read.task(task.id), sent: choosing.draft, focus: [APPROVED, heading], refused: () => setRefused(startsItself !== undefined),
+    });
+  };
   return (
     <section className={cardVariants({ tone: isHeld(task, project) ? "calm" : "needs" })} aria-label={`Approve r${revision}`} id="approve" tabIndex={-1}>
       <h3 className="text-lg font-semibold">{publication ? "Is this change right?" : "Is this the right thing to build?"}</h3>
@@ -217,26 +230,23 @@ function Approve({ task, project, projectUnread, accounts, shown: revision, off,
       <Plan task={task} />
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
-      {canStart(task) && (
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-y border-border py-1.5">
-          <Tick checked={itself !== undefined} onTick={(yes) => setItself(yes ? all(task) : undefined)}>Then let phases start by themselves</Tick>
-          {itself && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} chosen={itself} choose={setItself} choosing={choosing} />}
+      {starts && (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-3">
+          <Starting id={`approve ${task.id}`} task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />
+          <KeepAgent project={project} kept={kept} keep={keep} />
         </div>
       )}
       {untouched && <p id="untouched"><Inert text={stillTemplate(untouched)} /></p>}
-      <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off || (itself && whyNotStarting(task, itself, accounts, choosing))} onAct={(was) => {
-        setRefused(false);
-        void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
-          revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
-          stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-          ...(itself && { startsItself: starting(was, itself, choosing)! }),
-        }, {
-          say: (now) => `Approved r${was.revision}. ${itself ? now.startsItself?.says ?? "It has started." : "Nothing has started."}`,
-          shows: paths.read.task(task.id), sent: choosing.draft, focus: [APPROVED, heading], refused: () => setRefused(true),
-        });
-      }}>Approve r{revision}{itself && " and let agents start"}</Act>
-      {itself && refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or take away the tick and approve.</p>}
-      {!itself && <p className="text-sm text-muted-foreground">Approving starts nothing.</p>}
+      <div className="btns">
+        {starts && (
+          <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || whyNotStarting(task, chosen, accounts, choosing)} onAct={(was) => {
+              const itself = starting(was, chosen, choosing);
+              if (itself) approve(was, { ...itself, ...(kept && project && !project.agent && { keep: true }) });
+            }}>Approve and start</Act>
+        )}
+        <Act look={starts ? "plain" : "go"} second={starts} change={change} shown={shown} about={untouched && "untouched"} off={notYet} onAct={(was) => approve(was)}>{starts ? "Approve, start later" : `Approve r${revision}`}</Act>
+      </div>
+      {refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or approve it and start later.</p>}
     </section>
   );
 }

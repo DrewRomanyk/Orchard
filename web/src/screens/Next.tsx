@@ -22,6 +22,7 @@ function How({ phase, task }: { phase: Phase; task: Task }) {
   if (!phase.run && itself?.holds && itself.phaseIds.includes(phase.id)) {
     return itself.stuck ? <><Inert text={phase.name} /> could not start by itself yet: <Inert text={itself.stuck} /></> : <><Inert text={itself.says} />{held && <> {held}</>}</>;
   }
+  if (phase.goesOn?.holds) return phase.goesOn.stuck ? <><Inert text={phase.name} /> could not go on yet: <Inert text={phase.goesOn.stuck} /></> : <Inert text={phase.goesOn.says} />;
   if (held) return held;
   if (phase.status === "blocked") return phase.blockedBy === undefined ? <><Inert text={phase.name} /> has to wait.</> : <Inert text={phase.blockedBy} />;
   return (

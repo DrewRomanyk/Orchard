@@ -758,6 +758,7 @@ fn the_host_reads_what_the_client_sends() {
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
+            "SetAgent" => reads::<SetAgent>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),

@@ -463,22 +463,19 @@ test("a message that waits for the Lead needs the owner, whose tap starts it for
   await button.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { accountId: "acc-claude", generation: 0, working: false, newest: 2, reviewed: false } });
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { accountId: "acc-claude", generation: 0, working: false, newest: 2 } });
   expect(orchard.sent().at(-1)!.body).not.toHaveProperty("text");
-  // It ended without an answer, so the same messages wait again. Its log comes first now.
+  // It ended without an answer, so the same messages wait again.
   const lead = mock.project("prj-pack").lead!;
-  Object.assign(lead, { status: "stopped", needsReview: true });
+  Object.assign(lead, { status: "stopped" });
   Object.assign(lead.run!, { endedAt: new Date().toISOString(), ending: "stopped", detail: "You stopped it." });
   for (const one of mock.world.leadTalk.get("prj-pack")!) one.state = "waits";
   mock.changed([], ["prj-pack"]);
-  await expect(button).toHaveAccessibleDescription("First confirm that you looked at the Lead’s log.");
   await row.getByText("The log of its last run").click();
   await expect(row).toContainText("Started for your message.");
-  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).scrollIntoViewIfNeeded();
-  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).check();
   await button.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ generation: 1, reviewed: true });
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ generation: 1 });
 });
 
 test("the row of a Lead waits for the project, says how the last run ended and why nothing can start", async ({ page, orchard }) => {

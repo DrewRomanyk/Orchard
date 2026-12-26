@@ -435,6 +435,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             limited_until: None,
             set_aside: None,
             settled: !is_ending,
+            own_logins: false,
             automatic: false,
             asks: store::Asks::default(),
             models: None,

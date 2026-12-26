@@ -151,7 +151,6 @@ pub enum Unfit {
     /// The workflow has no phase with this name.
     NoSuchPhase(String),
     NoSuchAccount,
-    /// Each run on an account of a plugin needs its own tap.
     /// There is none with this ID in the project.
     NoSuchInitiative,
     InitiativeComplete(String),

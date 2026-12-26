@@ -24,9 +24,10 @@ const LOOKS = { go: "default", plain: "outline", stop: "destructive" } as const;
  * owner read, and nothing newer. It stays focusable while it cannot be used, so the reason can be
  * read. `off` is that reason. `about` is the ID of a heading
  * that says what it is about, where several buttons have the same name. `sending` is what it says meanwhile, and `late` what it says instead after a
- * few seconds, for something that can take long.
+ * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
+ * `change`: that one already says what changed and what the Host refused.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", sending = "Sending…", late }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", sending = "Sending…", late, second = false }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -36,6 +37,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   look?: "go" | "plain" | "stop";
   sending?: string | undefined;
   late?: string | undefined;
+  second?: boolean;
 }) {
   const { online } = useStatus();
   const id = useId();
@@ -53,8 +55,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const disabled = Boolean(reason) || change.busy;
   return (
     <div className="act">
-      <Place id={change.place} />
-      {changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
+      {!second && <Place id={change.place} />}
+      {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       <button
         ref={button}
         id={own}
@@ -77,7 +79,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       </button>
       {reason ? <span className="hint" id={id}>{reason}</span>
         : missed && <span className="hint" role="status">The page had just moved this button, so nothing was sent.</span>}
-      {change.busy && <Sending text={sending} late={late} />}
+      {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
   );
 }

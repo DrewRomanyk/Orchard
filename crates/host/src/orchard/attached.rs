@@ -1057,7 +1057,7 @@ impl Orchard {
         }
     }
 
-    /// What the Host itself allows. Each run through a plugin needs its own tap.
+    /// What the Host itself allows. Through a plugin runs only what the owner started or approved.
     pub(super) fn policy(&self, account: &AccountView) -> RoutePolicy {
         let policy = self.tools.policy(account);
         match self.of_plugin(&account.id) {

@@ -62,13 +62,6 @@ export function useLook(path: Read<unknown> | undefined) {
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
-/** Whether the end of this run's log was on screen. */
-export function useSeenEnd(run: string | undefined): boolean {
-  const host = useHost();
-  const snapshot = () => run !== undefined && host.hasSeenEnd(run);
-  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
-}
-
 /** Text the owner is writing. Kept by the Host connection, so leaving the page does not lose it. */
 export function useDraft<T>(key: string): [T | undefined, (value: T | undefined) => void] {
   const host = useHost();

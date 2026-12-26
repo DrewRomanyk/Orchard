@@ -55,6 +55,10 @@ name = "closed-room"
 path = "../../journeys/closed-room.rs"
 
 [[test]]
+name = "one-tap"
+path = "../../journeys/one-tap.rs"
+
+[[test]]
 name = "seven-steps"
 path = "../../journeys/seven-steps.rs"
 

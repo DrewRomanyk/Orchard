@@ -11,20 +11,20 @@ const RECENT = 300;
 const PAGE = 500;
 const LONG = 3000;
 
-/** Names one run, so that having read its log counts for no other. */
-export const logOf = (path: Read<LogLine[]>, run: Run) => `${path} ${run.generation}`;
+/** Of a run on a tool that is no closed room. */
+export const OWN_LOGINS = "It could use your own logins, so Orchard cannot know all that it did.";
 
 /** The newest lines first of all, and older ones on request. */
 export function Log({ path, run }: { path: Read<LogLine[]>; run: Run | undefined }) {
   const loaded = useRead(path);
   return (
     <Wait of={loaded} what="the log">
-      {(lines) => <Lines key={run?.generation} path={path} lines={lines} run={run} whole={!loaded.behind} />}
+      {(lines) => <Lines key={run?.generation} path={path} lines={lines} run={run} />}
     </Wait>
   );
 }
 
-function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogLine[]; run: Run | undefined; whole: boolean }) {
+function Lines({ path, lines, run }: { path: Read<LogLine[]>; lines: LogLine[]; run: Run | undefined }) {
   const host = useHost();
   // Without one, the newest lines are shown and older ones make room for them.
   const [from, setFrom] = useState<number>();
@@ -44,6 +44,7 @@ function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogL
   };
   return (
     <>
+      {run?.ownLogins && <p className="font-sans text-base">{OWN_LOGINS}</p>}
       {!lines.length && <p>Nothing logged yet.</p>}
       {lines.length > 0 && (
         <p className="flex flex-wrap gap-x-3 gap-y-2">
@@ -54,7 +55,6 @@ function Lines({ path, lines, run, whole }: { path: Read<LogLine[]>; lines: LogL
       <Listed lines={shown} />
       <OfRoom lines={lines.filter((line) => line.kind === "room")} whole={loaded === 1} run={run} />
       <p ref={end} tabIndex={-1} className="text-base text-muted-foreground">{run && isOver(run) ? `The log of worker ${run.generation} ends here.` : run?.endedAt ? "It ended, and its last lines can still come." : "More follows while it works."}</p>
-      {run && isOver(run) && whole && enough && <Seen key={logOf(path, run)} run={logOf(path, run)} />}
     </>
   );
 }
@@ -79,18 +79,6 @@ function OfRoom({ lines, whole, run }: { lines: LogLine[]; whole: boolean; run: 
       <Listed lines={lines.slice(more)} />
     </details>
   );
-}
-
-/** Stands below the last line. Once it is on screen, the owner has had the end of the log in front of them. */
-function Seen({ run }: { run: string }) {
-  const host = useHost();
-  const mark = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const look = new IntersectionObserver((all) => { if (all.some((one) => one.isIntersecting)) host.sawEnd(run); });
-    look.observe(mark.current!);
-    return () => look.disconnect();
-  }, [host, run]);
-  return <span ref={mark} className="block h-px" />;
 }
 
 const LOOKS: Partial<Record<LogLine["kind"], string>> = { problem: "text-destructive", orchard: "text-primary" };

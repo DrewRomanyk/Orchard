@@ -867,9 +867,7 @@ impl Orchard {
     pub fn until_status(&self, task: &str, name: &str, status: &str) -> Value {
         self.until(task, name, |phase| {
             // A run that is over still has to be cleaned up before the next one can start.
-            let settled = phase
-                .get("handoffBlocked")
-                .is_none_or(|why| why.as_str().unwrap().contains("own logins"));
+            let settled = phase.get("handoffBlocked").is_none();
             phase["status"] == status && (status == "working" || settled)
         })
     }

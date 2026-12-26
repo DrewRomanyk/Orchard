@@ -1,25 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Answer, AskLead as Ask, HelpRequest, Lead, Phase, Task } from "../api/types.ts";
-import { Button, buttonVariants } from "../components/button.tsx";
+import type { Account, Answer, AskLead as Ask, HelpRequest, Lead, Phase, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
-import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
-import { useConfirmed, useShown } from "../ui/shown.ts";
+import { go, href } from "../ui/route.ts";
+import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { accountName, askedWord, count, requestWord } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { chosenAccount, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
-import { leadChanged, theLead } from "./LeadRun.tsx";
+import { InWords } from "./Asks.tsx";
+import { accountsChanged, chosenAccount, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal, worker, workerChanged } from "./facts.ts";
+import { leadChanged } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
-import { LookedAt, lookFirst, ranAs } from "./Talk.tsx";
+import { ranAs } from "./Talk.tsx";
 import type { TaskView } from "./Task.tsx";
-import { cn } from "cn";
 
 const NONE = -1;
 
@@ -202,7 +202,19 @@ function Form({ request: r, phase, view, replaces, cancel }: {
   const [words, set, drop] = useWords(key, JSON.stringify([r.wordings, asked.ask, asked.situation, asked.options]));
   const change = useChange(`question ${r.id}`);
   const outdates = replaces ? undecided(phase) : undefined;
-  const shown = useShown({ question: wording(r), receiver: worker(phase), outdates }, { question: questionChanged, receiver: workerChanged, outdates: "the result that waits for you" });
+  const { run } = phase;
+  const account = view.accounts?.find((a) => a.id === run?.accountId);
+  const receives = worker(phase).working || !run;
+  const shown = useShown({
+    question: wording(r), receiver: worker(phase), outdates, plan: view.task.plan.version, without: phase.startsWithout?.says,
+    run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, account: account && terms(account),
+  }, {
+    question: questionChanged, receiver: workerChanged, outdates: "the result that waits for you", run: "the last worker",
+    // One at work gets the answer, whatever it costs and waits for.
+    plan: (_, now) => (receives ? undefined : now === undefined ? undefined : "what this task waits for"),
+    without: (_, now) => (receives || now === undefined ? undefined : "which merged code it may not get"),
+    account: (was, now) => (receives || !was || !now ? undefined : accountsChanged([was], [now])),
+  });
   const free = asked.options.length === 0;
   const none = free || words.choice === NONE;
   const lead = view.project?.lead;
@@ -238,7 +250,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
             {asked.options.map((o, i) => (
               <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => set({ choice: i })} title={<Inert text={o.label} />}><Inert text={o.consequence} /></Choice>
             ))}
-            <Choice group={r.id} checked={words.choice === NONE} onChoose={() => set({ choice: NONE })} title="None of these">Say what you want instead.</Choice>
+            <Choice group={r.id} checked={words.choice === NONE} onChoose={() => set({ choice: NONE })} title="Something else">Say what you want instead.</Choice>
           </Choices>
         </fieldset>
       )}
@@ -247,7 +259,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
       <OldWords words={words} set={set} />
       {none ? text("Your answer in your own words", 2) : words.choice !== undefined && text("Add a note (optional)", 1)}
       <div className="btns">
-        <Act look="go" change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates }) => {
+        <Act look="go" change={change} shown={shown} off={off} onAct={({ question: was, receiver, outdates, run, plan }) => {
           const note = words.text.trim();
           const wasAsked = own && was.original ? was.original : was;
           const option = none ? undefined : wasAsked.options[words.choice!];
@@ -255,18 +267,37 @@ function Form({ request: r, phase, view, replaces, cancel }: {
           void change.send<Task, Answer>(paths.request(r.id) + "/answer", {
             version: was.version, publication: was.publication, ...(wasAsked === was ? {} : { wording: 1 }), ...(option ? { responseId: option.responseId } : {}), ...(note ? { note } : {}),
             ...receiver, ...(outdates ? { outdates: outdates.id } : {}),
+            ...(run && !receiver.working && { continues: { ...run, plan } }),
           }, {
-            say: "Answer recorded. Nothing has started.", shows: paths.read.task(view.task.id), sent: key, focus: `a-${r.id}`,
+            say: (now) => {
+              const stuck = now.phaseDetails.find((p) => p.id === phase.id)?.goesOn?.stuck;
+              return receiver.working ? "Answer sent to the worker." : `Answer recorded. ${stuck ? `${phase.name} waits: ${stuck}` : `${phase.name} goes on.`}`;
+            }, shows: paths.read.task(view.task.id), sent: key, focus: `a-${r.id}`,
             next: () => go(href(["tasks", view.task.id], { phase: phase.id, question: r.id }), { replace: true }),
           });
-        }}>{replaces ? `Record my answer for r${r.revision}` : `Record for r${r.revision}`}</Act>
-        {replaces
-          ? <Button variant="outline" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</Button>
-          : <a className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline")} href={NEEDS_YOU} onClick={(e) => { e.preventDefault(); returnTo(NEEDS_YOU); }}>Not now</a>}
+        }}>{receives ? "Answer" : "Answer and continue"}</Act>
+        {replaces && <Button variant="outline" onClick={() => { drop(); cancel(); }}>Keep the Lead’s answer</Button>}
       </div>
       {outdates && <Outdates />}
-      <p className="text-muted-foreground">Recording starts nothing. The next worker gets your answer.</p>
+      {receives ? <p className="text-muted-foreground">The worker is at work and gets your answer.</p>
+        : account && <GoesOnWith account={account} phase={phase} held={isHeld(view.task, view.project)} />}
       {canAskLead && <AskLead request={r} view={view} lead={lead} />}
+    </>
+  );
+}
+
+/** What the answer lets go on, and what is in its way. */
+function GoesOnWith({ account, phase, held }: { account: Account; phase: Phase; held: boolean }) {
+  const why = notReady(account);
+  return (
+    <>
+      <p className="text-muted-foreground">
+        <Inert text={phase.name} /> goes on {held ? "once the project does" : "right after"}, again with <Inert text={account.name} />{account.kind !== "stand_in" && phase.run?.asks && <>, asked for <InWords asks={phase.run.asks} account={account.name} /></>}. Who pays: <Inert text={account.pays} />
+      </p>
+      {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
+      {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. It waits until you <a href={href(["accounts"])}>allow it more</a>.</p>}
+      <Limit account={account} />
+      {phase.startsWithout && <p className="note"><Inert text={phase.startsWithout.says} /></p>}
     </>
   );
 }
@@ -282,23 +313,18 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
   const { run } = lead;
   const starts = lead.status !== "working";
   const shown = useShown(account && {
-    question: wording(r), lead: terms(account), needsReview: lead.needsReview, working: lead.status === "working", waiting: instructions(lead.waiting),
+    question: wording(r), lead: terms(account), working: lead.status === "working", waiting: instructions(lead.waiting),
     run: ranAs(run), pause: pauseFor(view.project),
   }, {
     question: questionChanged,
     // If it is at work, asking starts nothing, so what a start costs changes nothing here. Another account is another reader.
     lead: (was, now) => (!starts && was.id === now.id ? undefined : leadChanged(was, now)),
-    needsReview: "whether you have to look at the Lead’s log",
     working: "whether the Lead is at work", waiting: "the other questions that the Lead gets",
     run: "the last run of the Lead",
     // One at work gets it, whatever is paused.
     pause: (was, now) => (starts ? pauseChanged(was, now) : undefined),
   });
-  const [reviewed, setReviewed] = useConfirmed(shown);
-  const off =
-    account && notReady(account) ? notReady(account)
-    : lead.needsReview && !reviewed ? lookFirst({ is: "Lead" })
-    : undefined;
+  const off = account && notReady(account);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-3">
       <p className="text-muted-foreground">
@@ -313,7 +339,6 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           <ul className="pl-4.5">{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
         </>
       )}
-      {lead.needsReview && <LookedAt to={theLead(view.task.projectId, lead)} checked={reviewed} changed={shown.changed.length > 0} onTick={setReviewed} />}
       {starts && account && <Limit account={account} />}
       {starts && account && <Kept account={account} />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
@@ -321,7 +346,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
       <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {
           version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
-          working: was.working, waiting: was.waiting.map((m) => m.id), reviewed, ...was.pause,
+          working: was.working, waiting: was.waiting.map((m) => m.id), ...was.pause,
         }, {
           say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: `phase-${r.phaseId}`,
         })}>{starts && account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Ask the Lead"}</Act>

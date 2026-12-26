@@ -41,7 +41,7 @@ test("answer a question in two steps, and nothing starts", async ({ page, orchar
   await expect(card).toContainText("If you do nothing: “Nothing is deleted");
   const answers = card.getByRole("group", { name: "Your answer" });
   for (const radio of await answers.getByRole("radio").all()) await expect(radio).not.toBeChecked();
-  const record = card.getByRole("button", { name: "Record for r2" });
+  const record = card.getByRole("button", { name: "Answer and continue" });
   await expect(record).toHaveAttribute("aria-disabled", "true");
   await record.click({ force: true });
 
@@ -58,18 +58,18 @@ test("answer a question in two steps, and nothing starts", async ({ page, orchar
   expect(orchard.mock.phase("t-aside-build")[0].run!.endedAt).toBeDefined();
 });
 
-test("none of these needs your own words, and not now sends nothing", async ({ page, orchard }) => {
+test("something else needs your own words, and leaving sends nothing", async ({ page, orchard }) => {
   await orchard.open("tasks/t-aside?question=req-keep");
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
-  await card.getByRole("radio", { name: /None of these/ }).check();
+  await card.getByRole("radio", { name: /Something else/ }).check();
   await expect(card.getByText("Write your answer first.")).toBeVisible();
   await card.getByLabel("Your answer in your own words").fill("Keep the last three.");
-  await card.getByRole("link", { name: "Not now" }).click();
+  await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
   expect(orchard.sent()).toEqual([]);
-  await page.goForward();
+  await page.goBack();
   await expect(card.getByLabel("Your answer in your own words")).toHaveValue("Keep the last three.");
-  await card.getByRole("button", { name: "Record for r2" }).click();
+  await card.getByRole("button", { name: "Answer and continue" }).click();
   await expect(card).toContainText("Your decision for r2");
   expect(orchard.sent()[0]!.body).not.toHaveProperty("responseId");
 });
@@ -78,14 +78,14 @@ test("an outdated answer is refused, shown, and has to be chosen again", async (
   await orchard.open("tasks/t-council");
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
   await card.getByRole("radio", { name: /Yes, always/ }).check();
-  await card.getByRole("button", { name: "Record for r1" }).click();
+  await card.getByRole("button", { name: "Answer and continue" }).click();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded. The question changed after this was shown.");
   await expect(card).toContainText("“Breaks” means that something written for the old contract stops working.");
   await expect(card.getByRole("radio", { name: /Yes, always/ })).not.toBeChecked();
   await card.getByRole("button", { name: "I read what changed" }).click();
   expect(orchard.mock.request("req-cost")[0].state).toBe("open");
   await card.getByRole("radio", { name: /Only when it breaks/ }).check();
-  await card.getByRole("button", { name: "Record for r1" }).click();
+  await card.getByRole("button", { name: "Answer and continue" }).click();
   await expect(card).toContainText("Your decision for r1");
 });
 
@@ -96,7 +96,7 @@ test("an answer is refused when the design was approved elsewhere, and the refus
   const [request, task] = orchard.mock.request("req-keep");
   task.design.publication!.number = 2;
   Object.assign(request, { state: "closed", closedBecause: "You approved r2 again." });
-  await card.getByRole("button", { name: "Record for r2" }).click();
+  await card.getByRole("button", { name: "Answer and continue" }).click();
   await expect(page.getByRole("alert")).toContainText("This question already has an answer.");
   await expect(card).toHaveCount(0);
   expect(request.answer).toBeUndefined();
@@ -117,7 +117,7 @@ test("a question the Lead answers can be read and corrected", async ({ page, orc
   const card = page.getByRole("article", { name: /May a long title/ });
   await expect(card).toContainText("You did not decide it.");
   await card.getByRole("radio", { name: /last whole word/ }).check();
-  await card.getByRole("button", { name: "Record my answer for r1" }).click();
+  await card.getByRole("button", { name: "Answer and continue" }).click();
   await expect(card).toContainText("Your decision for r1");
   await expect(card).toContainText("Replaced the Lead’s answer: “Cut at exactly 60”");
 });
@@ -173,7 +173,7 @@ test("the worker's own words stand open under a warning, and can be answered ins
   for (const radio of await answers.getByRole("radio").all()) await expect(radio).not.toBeChecked();
   await expect(answers).not.toContainText("Until you accept");
   await answers.getByRole("radio", { name: /Move to object storage/ }).check();
-  await card.getByRole("button", { name: "Record for r2" }).click();
+  await card.getByRole("button", { name: "Answer and continue" }).click();
   await expect(card).toContainText("This answers what the worker asked in its own words.");
   await expect(card).toContainText("What that means: “needs a service”");
   expect(orchard.sent()).toHaveLength(1);
@@ -190,14 +190,14 @@ test("what needs you also shows all of what the Lead answered", async ({ page, o
 test("take a question from the Lead, or hand one to a Lead that waits", async ({ page, orchard }) => {
   await orchard.open();
   await page.getByRole("button", { name: "Answer it myself" }).click();
-  await expect(page.getByRole("article", { name: /May a long title/ }).getByRole("button", { name: "Record for r1" })).toBeVisible();
+  await expect(page.getByRole("article", { name: /May a long title/ }).getByRole("button", { name: "Answer and continue" })).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-council`);
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
   await expect(card).toContainText("Asking starts it with Claude Code. Who pays: Your Claude plan.");
   await card.getByRole("button", { name: "Ask the Lead" }).click();
   await expect(card).toContainText("The Lead is looking at it.");
   await expect(card.getByRole("button", { name: "Answer it myself" })).toBeVisible();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/requests/req-cost/ask-lead", body: { version: 1, accountId: "acc-claude", generation: 0, reviewed: false } });
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/requests/req-cost/ask-lead", body: { version: 1, accountId: "acc-claude", generation: 0 } });
 });
 
 test("approve exactly the revision on screen after a protected edit", async ({ page, orchard }) => {
@@ -212,7 +212,7 @@ test("approve exactly the revision on screen after a protected edit", async ({ p
   const inspector = page.getByRole("tabpanel");
   await expect(inspector.locator("ins")).toContainText(["the screen says so within one second", "six points"]);
   await audit(page);
-  await approve.getByRole("button", { name: "Approve r4" }).click();
+  await approve.getByRole("button", { name: "Approve, start later" }).click();
   await expect(inspector).toContainText("Approved r4");
   await overview(page);
   await expect(page.getByText("Design approved at r4")).toBeVisible();
@@ -224,7 +224,7 @@ test("approve exactly the revision on screen after a protected edit", async ({ p
 
 test("a revision that arrives while you read never takes its place", async ({ page, orchard }) => {
   await orchard.open("tasks/t-replay?show=design");
-  await expect(page.getByRole("button", { name: "Approve r4" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
   const task = orchard.mock.task("t-replay");
   orchard.mock.addRevision(task, task.design.latest.text + "\n## Release\n\nShip it to everyone.\n", "Sam");
   orchard.mock.changed(["t-replay"]);
@@ -247,7 +247,7 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
   await expect(inspector).toContainText("A protected section changed: Scope.");
   await expect(approve).toContainText("Approving stops work that is running now:");
   await expect(approve).toContainText("Review on Claude Code.");
-  await approve.getByRole("button", { name: "Approve r2" }).click();
+  await approve.getByRole("button", { name: "Approve, start later" }).click();
   await expect(inspector).toContainText("Approved r2");
   await overview(page);
   await expect(page.getByRole("button", { name: /Review Ready to continue/ })).toBeVisible();
@@ -307,14 +307,14 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/phases/t-logs-build/stop", body: { generation: 1 } });
 });
 
-test("continue shows what was left and asks you to look first", async ({ page, orchard }) => {
+test("continue shows what was left, and the log is there for who wants it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
   await expect(next).toContainText("The last worker failed at");
   await expect(next).toContainText("The next one starts from save 2, c90d224");
   await expect(next.getByRole("radio", { name: /Codex/ })).toBeChecked();
   const go = next.getByRole("button", { name: "Continue with Codex" });
-  await expect(go).toHaveAttribute("aria-disabled", "true");
+  await expect(go).toHaveAttribute("aria-disabled", "false");
 
   await next.getByRole("button", { name: "See what was set aside" }).click();
   const inspector = opened(page);
@@ -326,13 +326,10 @@ test("continue shows what was left and asks you to look first", async ({ page, o
   }
   await next.getByRole("button", { name: "Open its log" }).click();
   await expect(inspector).toContainText("Usage limit reached. It resets at 23:40.");
-  await inspector.getByRole("button", { name: "Go to the end" }).click();
   await overview(page);
-
-  await next.getByRole("checkbox", { name: "I looked at what the last worker did" }).check();
   await go.click();
   await expect(page.getByRole("button", { name: /Build Working/ })).toBeVisible();
-  expect(orchard.sent()[0]!.body).toMatchObject({ generation: 1, reviewed: true, save: 2, setAside: "refs/orchard/aside/t-drafts-build/1" });
+  expect(orchard.sent()[0]!.body).toMatchObject({ generation: 1, save: 2, setAside: "refs/orchard/aside/t-drafts-build/1" });
 });
 
 test("accepting a commit over a failed check takes a second, plain step", async ({ page, orchard }) => {
@@ -476,7 +473,7 @@ test("offline is plain to see, turns actions off and keeps nothing for later", a
 
 test("the offline message stays in sight in every tab of a task", async ({ page, orchard }) => {
   await orchard.open("tasks/t-replay?show=design");
-  await expect(page.getByRole("button", { name: "Approve r4" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
   orchard.mock.stop();
   const message = page.getByText("Orchard is not answering.");
   await expect(message).toBeVisible();
@@ -606,9 +603,9 @@ test("a question can be answered with the keyboard alone", async ({ page, orchar
   const outline = await page.evaluate(() => getComputedStyle(document.activeElement!, "::after").outlineStyle);
   expect(outline).toBe("solid");
   await page.keyboard.press("Enter");
-  await press("Tab", at(/Until you accept the phase|None of these/));
+  await press("Tab", at(/Until you accept the phase|Something else/));
   await page.keyboard.press("Space");
-  await press("Tab", at(/^Record for r2/));
+  await press("Tab", at(/^Answer and continue/));
   await page.keyboard.press("Enter");
   await expect(page.getByText("Your decision for r2")).toBeVisible();
 });
@@ -683,7 +680,7 @@ test("write a task from a workflow, then approve its first design", async ({ pag
   // The outcome is written once. In the design it can still be put in other words.
   await expect(page.getByLabel("Design", { exact: true })).toHaveValue(/## Outcome\n\nYou see the cost of a run\.\n\n## /);
   await page.getByRole("button", { name: "Create task" }).click();
-  await page.getByRole("button", { name: "Approve r1" }).click();
+  await page.getByRole("button", { name: "Approve, start later" }).click();
   await overview(page);
   await expect(page.getByRole("button", { name: /Build Ready to start/ })).toBeVisible();
 });

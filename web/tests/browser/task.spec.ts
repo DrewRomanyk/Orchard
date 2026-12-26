@@ -171,7 +171,7 @@ test("the overview asks for the approval of a design only while one waits, and t
   await page.getByRole("tab", { name: "Overview" }).click();
   await expect(page.getByRole("button", { name: /^Approve/ })).toHaveCount(0);
   await page.getByRole("tab", { name: "Design" }).click();
-  await page.getByRole("button", { name: "Approve r1" }).click();
+  await page.getByRole("button", { name: "Approve, start later" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("Approved r1 by Drew");
   await page.getByRole("tab", { name: "Overview" }).click();
   await expect(waits).toHaveCount(0);
@@ -348,29 +348,6 @@ test("a tap on nothing does not keep the focus from where the tap before it want
   await expect(page.locator(`[id="stop-${id}"]`)).toBeFocused();
 });
 
-test("how far one phase's log was unfolded never makes another's look read", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  const [build, task] = mock.phase("t-drafts-build");
-  const review = task.phaseDetails[1]!;
-  Object.assign(review, { status: "stopped", needsReview: true, blockedBy: undefined, run: { ...structuredClone(build.run!), setAside: undefined } });
-  const lines = (many: number, name: string) => Array.from({ length: many }, (_, i) => ({ n: i + 1, at: build.run!.startedAt, kind: "said" as const, text: `${name} ${i + 1}.` }));
-  mock.world.logs.set(build.id, lines(1300, "Build")).set(review.id, lines(400, "Review"));
-  await orchard.open("tasks/t-drafts?phase=t-drafts-review");
-  const looked = page.getByRole("checkbox", { name: "I looked at what the last worker did", includeHidden: true });
-  await page.getByRole("button", { name: "Open its log" }).click();
-  await expect(opened(page).getByText("Review 400.", { exact: true })).toBeAttached();
-  await expect(looked).toBeDisabled();
-  await page.locator("#phase-t-drafts-build").click();
-  await opened(page).getByRole("button", { name: "Show 500 of 1000 earlier lines" }).click();
-  await expect(opened(page).getByText("Build 501.", { exact: true })).toBeAttached();
-  await page.locator("#phase-t-drafts-review").click();
-  await expect(opened(page).getByText("Review 400.", { exact: true })).toBeAttached();
-  await expect(opened(page).getByText("Review 101.", { exact: true })).toBeAttached();
-  await expect(looked).toBeDisabled();
-  await opened(page).getByRole("button", { name: "Go to the end" }).click();
-  await expect(looked).toBeEnabled();
-});
-
 test("another phase's checks are not a change of the ones before", async ({ page, orchard }) => {
   const [build, task] = orchard.mock.phase("t-drafts-build");
   Object.assign(task.phaseDetails[1]!, { status: "stopped", blockedBy: undefined, run: structuredClone(build.run), save: { ...build.save!, commit: "0123456789ab" } });
@@ -438,7 +415,7 @@ test("what stands beside the task becomes a tab without room, and goes back besi
 test("the revision one was reading is still there after a look at the overview", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-replay?show=design");
-  await expect(page.getByRole("button", { name: "Approve r4" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
   const tab = (name: string) => page.getByRole("tab", { name });
   const task = mock.task("t-replay");
   const revise = () => {
@@ -456,7 +433,7 @@ test("the revision one was reading is still there after a look at the overview",
   // Whoever asks for the newest by its name gets that one.
   await tab("Overview").click();
   await page.getByRole("button", { name: "Read r5" }).click();
-  await expect(page.getByRole("button", { name: "Approve r5" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Approve, start later" })).toBeVisible();
 });
 
 test("a task can be dropped with its worker, and taken up again", async ({ page, orchard }) => {
@@ -706,7 +683,6 @@ test("a result says if somebody else wrote to its agent, and blocks nothing", as
 test("that somebody wrote stays with the work when it is sent back", async ({ page, orchard }) => {
   const [build, task] = orchard.mock.phase("t-late-build");
   build.result!.steered = { word: "yes", products: ["Omnigent"], plugins: ["omnigent"] };
-  build.needsReview = false;
   await orchard.open("tasks/t-late");
   const result = page.getByRole("article", { name: "Result of Build" });
   await result.getByRole("button", { name: "Send back…" }).click();

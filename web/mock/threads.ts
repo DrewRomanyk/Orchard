@@ -17,19 +17,18 @@ export interface KeptThread {
   became?: Thread["became"];
   handedTo?: Thread["handedTo"];
   isEnding?: boolean;
-  needsReview?: boolean;
   /** The last message when the owner put it away. */
   away?: { newest: number; at: string } | undefined;
 }
 
 const open = ({ state }: ThreadMessage) => state !== undefined && state !== "answered";
 
-const shown = ({ id, talk, run, status, seen, reads, became = [], handedTo = [], isEnding = false, needsReview = false, away }: KeptThread): Thread => {
+const shown = ({ id, talk, run, status, seen, reads, became = [], handedTo = [], isEnding = false, away }: KeptThread): Thread => {
   const last = talk.at(-1)!;
   const isAway = away?.newest === last.n;
   const waits = status !== "working" && !isEnding && !isAway ? talk.find(open) : undefined;
   return {
-    id, begins: talk[0]!.text.split("\n", 1)[0]!, newest: last.n, at: last.at, status, isEnding, needsReview,
+    id, begins: talk[0]!.text.split("\n", 1)[0]!, newest: last.n, at: last.at, status, isEnding,
     unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, became, handedTo, ...(waits && { waits: waits.at }), ...(isAway && { away: away!.at }), ...(reads && { reads }),
   };
 };
@@ -77,10 +76,8 @@ export class Threads {
     if (body.text === undefined && (working || !talk.some(open))) return ["invalid", "Write a note, so the next worker knows why."];
     if (!working && one.isEnding)
       return ["blocked", "Orchard has not confirmed yet that the last run ended, so nothing was sent. If this takes longer than a minute, the end of its log says what may still run."];
-    if (!working && one.needsReview && !body.reviewed)
-      return ["blocked", "The last run did not end normally, and it had its own logins. Look at what it did and say so first."];
     if (body.text !== undefined) this.#says(one, { from: "owner", by: this.#owner, text: body.text.trim(), state: "waits" });
-    if (!working) Object.assign(one, { status: "working", needsReview: false, run: this.#run(run.generation, body.accountId, body.asks), ...(one.reads && at && { reads: { ...one.reads, at } }) });
+    if (!working) Object.assign(one, { status: "working", run: this.#run(run.generation, body.accountId, body.asks), ...(one.reads && at && { reads: { ...one.reads, at } }) });
     return undefined;
   }
 
@@ -126,9 +123,8 @@ export class Threads {
     for (const message of one.talk) if (message.state === "with_lead") message.state = "waits";
     Object.assign(one.run, { endedAt: new Date().toISOString(), ending, ...(detail && { detail }) });
     one.status = ending === "finished" ? "idle" : "stopped";
-    one.needsReview = one.status === "stopped";
   }
 
   #run = (last: number, accountId: string, asks: Run["asks"]): Run =>
-    ({ generation: last + 1, accountId, startedAt: new Date().toISOString(), publication: 0, revision: 0, ...(asks && { asks }) });
+    ({ generation: last + 1, accountId, startedAt: new Date().toISOString(), ownLogins: false, publication: 0, revision: 0, ...(asks && { asks }) });
 }

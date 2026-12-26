@@ -827,7 +827,7 @@ fn a_tap_starts_nothing_for_somebody_the_page_did_not_know() {
     only_for_the_one_shown(&path, body);
     // The made-up tool fails at once.
     orchard.until_status(&task, "Implement", "stopped");
-    let (path, mut body) = resume(&orchard.task(&task), "Implement");
+    let (path, body) = resume(&orchard.task(&task), "Implement");
     only_for_the_one_shown(&path, body);
 
     let write = json!({

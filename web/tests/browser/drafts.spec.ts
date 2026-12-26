@@ -219,7 +219,7 @@ test("what went wrong with another tap stays beside a lost answer", async ({ pag
   await page.goto(`${orchard.url}#/tasks/t-council`);
   await page.getByRole("radio", { name: /Yes, always/ }).check();
   mock.slow = 400;
-  await page.getByRole("button", { name: "Record for r1" }).click();
+  await page.getByRole("button", { name: "Answer and continue" }).click();
   await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=1`);
   await expect(page.getByText(/The answer got lost, and the draft is gone/)).toBeVisible();
   const refused = page.getByRole("alert").filter({ hasText: "About the page you left: Your answer was not recorded." });

@@ -484,7 +484,7 @@ test("write to the Lead, which reads it at work, and start it with a message onc
   mock.leadReads("prj-orchard");
   await expect(talk.getByRole("group", { name: "You" }).last()).toContainText("The Lead has read it.");
   await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ text: "And the logs?", generation: 4, working: false, newest: 4, reviewed: false });
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ text: "And the logs?", generation: 4, working: false, newest: 4 });
   // An answer changes nothing while nothing is written.
   mock.leadReplies("prj-orchard", "They are fine.");
   await expect(talk).toContainText("They are fine.");
@@ -493,42 +493,32 @@ test("write to the Lead, which reads it at work, and start it with a message onc
   await expect(button).toHaveAccessibleDescription("The message has 4001 characters. At most 4000 are possible.");
 });
 
-test("a message to the Lead that waits can start it without more words, and never on a confirmation for another run", async ({ page, orchard }) => {
+test("a message to the Lead that waits can start it without more words, and a newer run is read first", async ({ page, orchard }) => {
   const { mock } = orchard;
   const lead = mock.project("prj-pack").lead!;
   const ended = (generation: number) => {
     const at = new Date().toISOString();
-    Object.assign(lead, { status: "stopped", needsReview: true, run: { generation, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 0, revision: 0 } });
+    Object.assign(lead, { status: "stopped", run: { generation, accountId: "acc-claude", ownLogins: true, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 0, revision: 0 } });
     mock.changed([], ["prj-pack"]);
   };
   mock.world.logs.set("lead prj-pack", [{ n: 1, at: new Date().toISOString(), kind: "ran", text: "gh pr list" }]);
   ended(3);
   await orchard.open("projects/prj-pack/lead");
-  const box = page.getByRole("checkbox", { name: "I looked at what the Lead did" });
-  const look = async () => {
-    await expect(page.getByText("gh pr list")).toBeVisible();
-    await box.scrollIntoViewIfNeeded();
-    await box.check();
-  };
   await page.getByText("The log of its last run").click();
-  await look();
-  // Nothing is written yet, but that yes was for the third run.
+  await expect(page.getByText("gh pr list")).toBeVisible();
   ended(4);
   await expect(page.getByRole("group", { name: "What changed" })).toBeVisible();
-  await expect(box).not.toBeChecked();
   await page.getByRole("button", { name: "I read what changed" }).click();
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
   await expect(page.getByText("Your message above has no answer yet.")).toBeVisible();
   const button = page.getByRole("button", { name: "Start the Lead" });
-  await expect(button).toHaveAccessibleDescription("First confirm that you looked at the Lead’s log.");
-  await look();
   await button.click();
   await expect(page.getByRole("log")).toContainText("The Lead has not read it yet.");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAccessibleDescription("Write your message first.");
   // The owner's own tap is no change that they have to read.
   await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
   expect(orchard.sent()).toHaveLength(1);
-  expect(orchard.sent()[0]!.body).toMatchObject({ generation: 4, working: false, newest: 1, reviewed: true });
+  expect(orchard.sent()[0]!.body).toMatchObject({ generation: 4, working: false, newest: 1 });
   expect(orchard.sent()[0]!.body).not.toHaveProperty("text");
   // Without a Lead what was written stays, and nobody can write.
   delete mock.project("prj-pack").lead;
