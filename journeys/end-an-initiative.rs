@@ -959,6 +959,7 @@ const STILL: &[(&str, &str)] = &[
     ("decline_wish", "only says no"),
     ("put_wish_away", "only takes one off the page"),
     ("let_rule_count", "about a right, which opens nothing here"),
+    ("may_push", "refused, see ask-to-open.rs"),
     ("may_ask", "refused, see the next test"),
     ("sent", "how a tap from before went"),
     ("stopped_sending", "how a tap from before went"),
