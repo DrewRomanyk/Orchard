@@ -80,8 +80,10 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
+const here = () => place;
+
 /** Where the owner is. It changes with every step, so each step draws the page that belongs to it. */
-export const usePlace = (): Place => useSyncExternalStore(subscribe, () => place);
+export const usePlace = (): Place => useSyncExternalStore(subscribe, here, here);
 
 function arrive(): void {
   place = parse(location.hash);
