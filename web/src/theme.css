@@ -83,6 +83,8 @@
   :root { color-scheme: light dark; }
   :root[data-scheme="light"] { color-scheme: light; }
   :root[data-scheme="dark"] { color-scheme: dark; }
+  :root[data-text="small"] { font-size: 93.75%; }
+  :root[data-text="large"] { font-size: 112.5%; }
 
   /* The frame: a sidebar beside the page, or a bar above it with the sidebar in a drawer. */
   :root { --side: 0px; --bar: 3rem; }
@@ -137,5 +139,10 @@
 
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }
+  }
+  :root[data-motion="reduce"] *, :root[data-motion="reduce"] ::before, :root[data-motion="reduce"] ::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
   }
 }

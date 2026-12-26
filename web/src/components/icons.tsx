@@ -18,6 +18,7 @@ export const ChevronDown = (props: Props) => <Icon {...props}><path d="m4 6 4 4 
 export const ChevronRight = (props: Props) => <Icon {...props}><path d="m6 4 4 4-4 4" /></Icon>;
 export const Close = (props: Props) => <Icon {...props}><path d="m4 4 8 8M12 4l-8 8" /></Icon>;
 export const Menu = (props: Props) => <Icon {...props}><path d="M3 4.5h10M3 8h10M3 11.5h10" /></Icon>;
+export const MoreHorizontal = (props: Props) => <Icon {...props}><circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none" /><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" /><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none" /></Icon>;
 export const Plus = (props: Props) => <Icon {...props}><path d="M8 3.5v9M3.5 8h9" /></Icon>;
 export const Search = (props: Props) => <Icon {...props}><circle cx="7" cy="7" r="4.2" /><path d="m10.2 10.2 3.3 3.3" /></Icon>;
 export const SidePanel = (props: Props) => <Icon {...props}><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M9.8 3v10" /></Icon>;

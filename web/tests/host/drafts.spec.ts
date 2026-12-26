@@ -12,15 +12,16 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await expect(page.getByRole("link", { name: "Change the settings" })).toBeVisible();
 
   await page.goto(`${orchard.url}#/connected-tools`);
+  await page.getByRole("radiogroup", { name: "Tool" }).getByRole("radio", { name: "Other" }).check();
   await page.getByLabel("Name").fill("My laptop");
-  await page.getByRole("button", { name: "Let it read" }).click();
+  await page.getByRole("button", { name: "Allow reading" }).click();
   const tool = page.getByRole("article", { name: "My laptop" });
-  const line = await tool.locator("code:not(p code)").last().innerText();
+  const line = await tool.locator("code").innerText();
   const given = { project: await projectOf(page), title: "Quiet \u202e hours", outcome: "At night nothing rings.", design: "## Outcome\n\nQuiet.\n\n## Money\n\nBuy a bell." };
   expect(await asked(line, given)).toContain("it may not leave drafts");
-  await tool.getByText("Let it leave drafts", { exact: true }).click();
-  await tool.getByRole("button", { name: "Let My laptop leave drafts" }).click();
-  await expect(tool).toContainText("It may leave drafts of new tasks.");
+  await tool.getByText("Allow task drafts", { exact: true }).click();
+  await tool.getByRole("button", { name: "Allow My laptop to leave drafts" }).click();
+  await expect(tool).toContainText("Can leave task drafts");
   expect(await asked(line, given)).toContain("/new?draft=1");
 
   await page.goto(`${orchard.url}#/needs-you`);

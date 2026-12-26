@@ -75,9 +75,9 @@ const tap = (page: Page) => page.context().serviceWorkers()[0]!.evaluate(async (
   dispatchEvent(new (globalThis as unknown as { NotificationEvent: new (type: string, init: object) => Event }).NotificationEvent("notificationclick", { notification }));
 });
 
-async function turnOn(page: Page, orchard: Orchard, how = "With what it is", looks = false): Promise<void> {
+async function turnOn(page: Page, orchard: Orchard, how = "Show details", looks = false): Promise<void> {
   await page.context().grantPermissions(["notifications"], { origin: orchard.url });
-  await orchard.open("settings");
+  await orchard.open("settings/notifications");
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await expect(choices(page).getByRole("radio", { name: "Off" })).toBeChecked();
   await choices(page).getByRole("radio", { name: how }).click();
@@ -119,7 +119,7 @@ test("a new question comes as a notification that leads to it, and goes once it 
 });
 
 test("a notification goes when its question is settled elsewhere, and all of them after signing out", async ({ page, orchard }) => {
-  await turnOn(page, orchard, "Only that something waits");
+  await turnOn(page, orchard, "Private");
   const question = ask(orchard);
   await expect.poll(() => shown(page)).toEqual(["Orchard: Something needs you"]);
   const [request, task] = orchard.mock.request(orchard.mock.inbox().find((item) => item.title === question)!.requestId!);
@@ -133,24 +133,33 @@ test("a notification goes when its question is settled elsewhere, and all of the
   await expect.poll(() => shown(page)).toEqual([]);
 });
 
-test("a test comes at once and as often as the owner wants, with what to do if it does not", async ({ page, orchard }) => {
+test("previews compare Private and Show details, and a test comes on enable with help if it fails", async ({ page, orchard }) => {
   await turnOn(page, orchard);
+  await expect(page.getByText("Requires an open, connected Orchard tab.")).toBeVisible();
+  await expect(choices(page)).toContainText("Something needs you");
+  await expect(choices(page)).toContainText("Review: refunds go back to the card");
   const tests = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications({ tag: "test" })).map(({ title, body, timestamp }: Notification & { timestamp?: number }) => ({ title, body, timestamp })));
-  await expect(page.getByText("A test is sent. Nothing appears? Allow your browser in the system’s notification settings.")).toBeVisible();
+  await expect(page.getByText("Test notification sent. Nothing appeared? Allow this browser in your system’s notification settings and check Do Not Disturb.")).toBeVisible();
   const [first] = await tests();
   expect(first).toMatchObject({ title: "Orchard", body: "This is a test. Like this, once something needs you" });
   await page.getByRole("button", { name: "Send a test" }).click();
   await expect.poll(async () => (await tests())[0]!.timestamp).toBeGreaterThan(first!.timestamp!);
   expect(await tests()).toHaveLength(1);
+  // If sending a test fails, explain what to try.
+  await page.evaluate(() => {
+    ServiceWorkerRegistration.prototype.showNotification = () => Promise.reject(new Error("blocked"));
+  });
+  await page.getByRole("button", { name: "Send a test" }).click();
+  await expect(page.getByText(/Could not send a test notification\./)).toBeVisible();
   await page.reload();
-  await expect(page.getByText("Nothing appears? Allow your browser")).toBeVisible();
+  await expect(page.getByText("Nothing appears? Allow this browser")).toBeVisible();
   await choices(page).getByRole("radio", { name: "Off" }).click();
   await expect(page.getByRole("button", { name: "Send a test" })).toHaveCount(0);
 });
 
 test("nothing comes while the owner looks at Orchard", async ({ page, orchard }) => {
   await keepAnswer(page);
-  await turnOn(page, orchard, "With what it is", true);
+  await turnOn(page, orchard, "Show details", true);
   ask(orchard);
   await expect(page).toHaveTitle(/^\(9\)/);
   // The title changes before the page asks. Looking away earlier would change the answer.
@@ -229,9 +238,9 @@ test("without a choice nothing comes, and a browser that refuses is explained", 
     Object.defineProperty(Notification, "permission", { get: () => "denied" });
     Notification.requestPermission = async () => "denied";
   });
-  await orchard.open("settings");
+  await orchard.open("settings/notifications");
   await expect(page.getByText("This browser refuses them.")).toBeVisible();
-  await choices(page).getByRole("radio", { name: "With what it is" }).click();
+  await choices(page).getByRole("radio", { name: "Show details" }).click();
   await expect(choices(page).getByRole("radio", { name: "Off" })).toBeChecked();
   await audit(page);
   ask(orchard);

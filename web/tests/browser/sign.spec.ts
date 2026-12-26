@@ -24,7 +24,7 @@ test("the Lead's face stands beside its words, and its eyes are open only while 
 });
 
 test("Orchard's sign keeps its colors with every theme, and each picture of it loads", async ({ page, orchard }) => {
-  await orchard.open("settings");
+  await orchard.open("settings/appearance");
   const leaf = page.getByRole("link", { name: "Orchard", exact: true }).locator("svg path").first();
   const color = async () => {
     if (test.info().project.name === "phone") await expect(leaf).toBeVisible();
