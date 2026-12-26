@@ -16,7 +16,7 @@ for (const which of ["first", "second"]) {
     for (const what of ["Question:", "Continue:", "Design:"]) await expect(main.getByRole("link", { name: what })).toBeVisible();
 
     await main.getByRole("link", { name: "Result:" }).click();
-    await page.getByRole("link", { name: "Open the whole task" }).click();
+    await page.getByRole("link", { name: "Open task" }).click();
     // One check of the demo fails on purpose, so the page asks again.
     await dock(page).getByRole("button", { name: "Accept despite the checks…" }).click();
     await dock(page).getByRole("button", { name: "Accept despite the checks", exact: true }).click();
@@ -25,7 +25,7 @@ for (const which of ["first", "second"]) {
 
     await page.goto(`${orchard.url}#/needs-you`);
     await main.getByRole("link", { name: "Question:" }).click();
-    await page.getByRole("link", { name: "Open the whole task" }).click();
+    await page.getByRole("link", { name: "Open task" }).click();
     const card = page.getByRole("article", { name: "What does a member get who cancels less than two hours before?" });
     await card.getByRole("radio").first().check();
     await dock(page).getByRole("button", { name: "Answer and continue" }).click();

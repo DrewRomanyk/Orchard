@@ -178,10 +178,10 @@ test("a command is tried as it is typed, and its end is never shown under anothe
   // One that runs can be stopped, also if its command is not on the page any more.
   await page.getByLabel("Command of check 1").fill("true");
   await expect(page.getByText("This is being tried on main, with this computer’s own network: cargo test --locked")).toBeVisible();
-  await page.getByRole("button", { name: "Stop trying Tests" }).click();
+  await page.getByRole("button", { name: "Stop Tests" }).click();
   await expect.poll(() => orchard.sent().at(-1)!.path).toBe("/api/projects/prj-orchard/trials/stop");
   mock.endTrial("prj-orchard", { state: "cancelled", output: STOPPED });
-  await expect(page.getByRole("button", { name: "Stop trying Tests" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop Tests" })).toHaveCount(0);
   await page.getByLabel("Command of check 1").fill("cargo test --locked");
   await expect(first).toContainText("with this computer’s own network: it was stopped");
   await expect(first.getByText("You stopped it.")).toBeVisible();
@@ -658,7 +658,7 @@ test("a message goes to a Lead at work whatever a start would cost, and the line
   mock.leadReplies("prj-orchard", "Done.");
   await expect(page.getByRole("log").getByText("Done.")).toBeVisible();
   await page.getByRole("button", { name: /^Codex/ }).click();
-  await expect(page.getByRole("dialog").getByText("This starts an agent, the Lead, on the account Codex. Who pays: Your ChatGPT plan, which has changed.")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Paid by: Your ChatGPT plan, which has changed.")).toBeVisible();
 });
 
 test("the owner says how a result is tried, changes it and takes it away", async ({ page, orchard }) => {
@@ -1015,5 +1015,5 @@ test("somebody new signs in with a command that is there, and is led to a first 
 test("each task of a project says what it needs, also when no phase is concerned", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard");
   const row = page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Write the first-run guide" });
-  await expect(row).toContainText("Design: Read it and approve it");
+  await expect(row).toContainText("Design to approve");
 });

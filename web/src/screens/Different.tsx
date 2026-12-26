@@ -55,7 +55,7 @@ export function LookThenYes({ kind, text, off, sent, say, done, inDialog, childr
   return (
     <>
       {now && <Would id={`would ${kind.id}`} of={now} none={text === undefined ? `Then “${kind.title}” is as it came.` : "Nothing would be different."} />}
-      {inDialog ? <DialogFooter className="justify-start">{next}</DialogFooter> : next}
+      {inDialog ? <DialogFooter>{next}</DialogFooter> : next}
     </>
   );
 }
