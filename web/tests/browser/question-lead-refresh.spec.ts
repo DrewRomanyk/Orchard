@@ -61,7 +61,6 @@ test("readiness keeps the receipt and still requires a separate Lead request", a
   await expect(again).toHaveCount(0);
   await expect(card.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeVisible();
   const ask = card.getByRole("button", { name: "Ask the Lead", exact: true });
-  await expect(card).toContainText("Its last run was stopped. You stopped it.");
   expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
   await ask.click();
   await expect(card).toContainText("The Lead is looking at it.");

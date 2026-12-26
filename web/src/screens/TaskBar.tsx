@@ -32,7 +32,7 @@ import type { TaskView } from "./Task.tsx";
 
 /**
  * What stands for the task in the bar on top: the way to the next decision, what one looks up, and what one does seldom.
- * With large text on a small phone there is no room for the second, and it stands in the menu.
+ * With large text on a small phone there is no room for the second, and it stands in the menu. Nor is there for the arrow.
  */
 export function TaskBar({ task, view, phase }: { task: Task; view: TaskView; phase: Phase | undefined }) {
   return (
@@ -67,7 +67,7 @@ function NextDecision({ id }: { id: string }) {
   return (
     <a href={to} aria-keyshortcuts="J" title="On to the next decision (J)" aria-label={`${at + 1} of ${lines.length}, on to the next decision`}
       className={cn(buttonVariants({ variant: "outline" }), "min-h-7.5 gap-1 border-border pr-1.5 pl-2.25 no-underline", NEEDS_WORD)}>
-      {at + 1} of {lines.length}<ChevronRight />
+      {at + 1} of {lines.length}<ChevronRight className="max-[17rem]:hidden" />
     </a>
   );
 }

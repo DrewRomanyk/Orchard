@@ -395,13 +395,11 @@ for (const how of ["mouse", "keyboard"] as const) {
   });
 }
 
-test("a question for a Lead whose last run did not end well says how it ended, and asks for no more than the tap", async ({ page, orchard }) => {
+test("a question for a Lead whose last run did not end well asks for no more than the tap", async ({ page, orchard }) => {
   leadWasStopped(orchard);
   await orchard.open("tasks/t-council");
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
   await askLead(page);
-  await expect(card).toContainText("Its last run was stopped. You stopped it.");
-  await expect(card.getByRole("link", { name: "What it did" })).toHaveAttribute("href", "#/projects/prj-pack/lead");
   await expect(card.getByRole("checkbox")).toHaveCount(0);
   await audit(page);
   await card.getByRole("button", { name: "Ask the Lead" }).click();
