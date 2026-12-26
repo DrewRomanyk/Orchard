@@ -3280,26 +3280,6 @@ fn a_paused_project_starts_nothing_over_a_restart() {
 }
 
 /// What the page knew about starting by itself, as a tap sends it.
-fn before(task: &Value) -> Value {
-    let known = task.get("startsBefore").cloned();
-    known.unwrap_or_else(|| json!({ "number": 0, "holds": false }))
-}
-
-/// What a tap sends that lets phases start by themselves on `account`.
-fn by_itself(orchard: &Orchard, task: &Value, account: &str, names: &[&str]) -> (String, Value) {
-    let approval = approval(task);
-    let mut body = json!({
-        "accountId": account, "phases": seen_phases(task, names), "requestId": new_id(),
-        "before": before(task),
-        "signedIn": orchard.signed_in(account),
-    });
-    for part in ["publication", "newest", "plan"] {
-        body[part] = approval[part].clone();
-    }
-    let path = format!("/api/tasks/{}/start-by-itself", text(&task["id"]));
-    (path, body)
-}
-
 /// Orchard starts nothing by itself on an old answer. The owner may use another sign-in since they
 /// approved it, and that can cost money. Once they are signed in again, it goes on without them.
 #[test]
