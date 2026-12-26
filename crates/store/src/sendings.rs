@@ -5,7 +5,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
-    artifact_links::{About, Linked, LinkedBy, NewLink, link},
+    artifact_links::{About, Linked, LinkedBy, NewLink, link, stands_at},
     board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     read::upstream,
@@ -75,6 +75,17 @@ pub struct Unlinked {
     pub repository: String,
     pub number: i64,
     pub confirms: Option<String>,
+}
+
+/// What a kind says that an opened one is.
+#[derive(Clone, Copy, Debug)]
+pub struct FoundSending<'a> {
+    pub kind: &'a str,
+    pub theirs: &'a str,
+    /// The place whose rules the owner read when they sent it.
+    pub place: Option<&'a str>,
+    pub title: &'a str,
+    pub link: Option<&'a str>,
 }
 
 /// One of a task that was opened before the one that counts now.
@@ -937,15 +948,22 @@ impl Store {
     }
 
     /// Links what a kind found for the opened one `id` to its task, once. If the owner's yes did not name
-    /// this kind, or Orchard saw something else there than they agreed to, they have to confirm the
-    /// link, so that no rule acts.
+    /// this kind, or Orchard saw something else there than they agreed to, or knew it at another place,
+    /// they have to confirm the link, so that no rule acts.
     pub async fn link_sending(
         &self,
         space: &str,
         id: &str,
-        (kind, theirs, title, address): (&str, &str, &str, Option<&str>),
+        found: FoundSending<'_>,
         now: i64,
     ) -> Result<LinkedSending> {
+        let FoundSending {
+            kind,
+            theirs,
+            place,
+            title,
+            link: address,
+        } = found;
         let mut tx = self.write().await?;
         let one: Option<(String, String, Option<String>, String)> = sqlx::query_as(
             "SELECT task, result, iif(verified AND as_sent, confirms, NULL), sent_by
@@ -995,7 +1013,7 @@ impl Store {
                 let new = NewLink {
                     kind,
                     theirs,
-                    place: None,
+                    place,
                     title,
                     link: address,
                     task: &task,
@@ -1005,7 +1023,8 @@ impl Store {
                         phase: None,
                     },
                 };
-                let named = confirms.as_deref() == Some(kind);
+                let is_there = stands_at(&mut tx, space, &new).await?;
+                let named = is_there && confirms.as_deref() == Some(kind);
                 let (ids, confirmed) =
                     match link(&mut tx, space, new, (LinkedBy::Owner, &who), now).await? {
                         Linked::New(ids) => (ids, Some(named)),

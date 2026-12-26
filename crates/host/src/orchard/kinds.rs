@@ -13,7 +13,7 @@ use orchard_core::{
         Condition as OfCore, How as HowOfCore, OF_REQUESTS, Reach, Test, Titled, Type, Value,
         Values, condition_says,
     },
-    effective::{Effective, Layer, Override, Place, Resolved, resolve, same_as},
+    effective::{Effective, Layer, Override, Place, Resolved, Where, resolve, same_as},
 };
 use orchard_packs::{self as packs, CREATE, Invalid, json_of, parse_override};
 use orchard_store::{
@@ -113,11 +113,11 @@ impl Known {
         }
     }
 
-    /// Where rules can count for one as soon as it is linked. If nobody said where it is, that is any
-    /// place, because the first look right after that says it.
-    pub fn places<'a>(&'a self, there: Option<&'a ArtifactView>) -> Vec<Place<'a>> {
-        if let Some(there) = there.filter(|one| one.reading > 0 || one.place.place.is_some()) {
-            return vec![self.place(there)];
+    /// Where rules can count for one without another word of the owner. If nobody said where it is,
+    /// that is any place, because the next look can say it.
+    pub fn places<'a>(&'a self, of: &'a Where) -> Vec<Place<'a>> {
+        if let Some(place) = of.counted().filter(|_| self.kind.place.is_some()) {
+            return vec![Place::At(place)];
         }
         let named = (self.different.iter()).flat_map(super::kinds_different::Different::places);
         let named = named.map(|name| Place::At(name));

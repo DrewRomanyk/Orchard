@@ -328,6 +328,11 @@ export type Artifact = {
    * confirm it with `ConfirmPlace`.
    */
   placeBefore?: string,
+  /**
+   * What the owner's rules let happen by itself once they confirm it, for every task that it
+   * belongs to. Absent if that is nothing.
+   */
+  byItself?: Array<ActsThen>,
   id: string,
   kindId: string,
   /** The title of its kind. */
@@ -891,6 +896,11 @@ export type ConfirmPlace = {
   requestId: string,
   /** `Artifact.place` on screen. */
   place: string,
+  /**
+   * `Artifact.by_itself` as on screen. If something else can happen by itself now, the Host
+   * refuses. Absent like an empty list.
+   */
+  byItself?: Array<ActsThen>,
 };
 
 export type Continue = {
@@ -4262,7 +4272,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen" },
@@ -4293,6 +4303,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ClosedRoom: { readable: "RoomPath", servers: "RoomServer" },
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
+  ConfirmPlace: { byItself: "ActsThen" },
   Continue: { asks: "Asks" },
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },

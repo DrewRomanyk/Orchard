@@ -473,6 +473,9 @@ sent! {
         /// It was here before. What is different for the owner at `place` lets nobody act until they
         /// confirm it with `ConfirmPlace`.
         place_before: String,
+        /// What the owner's rules let happen by itself once they confirm it, for every task that it
+        /// belongs to. Absent if that is nothing.
+        by_itself: Vec<ActsThen>,
     }
 
     /// Its value is absent if nobody knows it now.
@@ -813,6 +816,9 @@ received! {
         request_id: RequestId,
         /// `Artifact.place` on screen.
         place: String,
+        /// `Artifact.by_itself` as on screen. If something else can happen by itself now, the Host
+        /// refuses. Absent like an empty list.
+        by_itself: Option<Vec<ActsThen>>,
     }
 
     /// It also takes back the yes.

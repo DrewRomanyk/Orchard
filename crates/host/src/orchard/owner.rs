@@ -675,7 +675,7 @@ impl OwnerDesk for Orchard {
         self.task_view(task).await?;
         let all = self.all_kinds().await?;
         let known = all.usable(kind)?;
-        let by_itself = self.acts_once_linked(known, (theirs, place), task).await?;
+        let (by_itself, _) = self.acts_once_linked(known, (theirs, place), task).await?;
         Ok(WouldAct { by_itself })
     }
 

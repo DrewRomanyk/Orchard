@@ -16,9 +16,9 @@ use orchard_runner::{
     SignIn, Upstream, Words, author,
 };
 use orchard_store::{
-    Arrived, CheckState, CheckView, GH, IN_LINE, LinkedSending, NewSending, PhaseView, ProjectView,
-    ResultView, SendingState, SendingView, Stood, TaskView, There as Has, UpstreamView, Worked,
-    within,
+    Arrived, CheckState, CheckView, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
+    PhaseView, ProjectView, ResultView, SendingState, SendingView, Stood, TaskView, There as Has,
+    UpstreamView, Worked, within,
 };
 use tokio::{
     runtime::Handle,
@@ -893,8 +893,8 @@ impl Orchard {
             None => (self.acts_then(known, vec![At::At(&place)], (task, None))).await?,
             Some(id) => {
                 let there = self.store.artifact(SPACE, id).await?;
-                let there = there.map(|there| there.artifact);
-                (self.acts_then(known, known.places(there.as_ref()), (task, Some(id)))).await?
+                let of = there.map(|there| there.artifact.place).unwrap_or_default();
+                (self.acts_then(known, known.places(&of), (task, Some(id)))).await?
             }
         };
         Ok(Some(Becomes {
@@ -1515,7 +1515,8 @@ impl Orchard {
             if kinds.is_empty() || tries > 0 && last.elapsed() < pause && !fault::waited() {
                 continue;
             }
-            match self.link_to_task(&kinds, &one.id, address).await? {
+            let place = place_of_kinds(&one.host, &one.repository);
+            match (self.link_to_task(&kinds, &one.id, address, &place)).await? {
                 true => lock(&self.linking).remove(&one.id),
                 false => lock(&self.linking).insert(one.id, (tries + 1, Instant::now())),
             };
@@ -1529,6 +1530,7 @@ impl Orchard {
         kinds: &[&Arc<Known>],
         sending: &str,
         address: String,
+        place: &str,
     ) -> Reply<bool> {
         for known in kinds {
             let asked = address.clone();
@@ -1541,12 +1543,14 @@ impl Orchard {
                 eprintln!("The kind {} found something else.", known.kind.name);
                 continue;
             }
-            let found = (
-                &*known.kind.name,
-                &*one.id,
-                &*one.title,
-                one.link.as_deref(),
-            );
+            // What the owner sent named the rules of this place, whatever it is called since.
+            let found = FoundSending {
+                kind: &known.kind.name,
+                theirs: &one.id,
+                place: known.kind.place.as_ref().map(|_| place),
+                title: &one.title,
+                link: one.link.as_deref(),
+            };
             fault::point("sending found");
             let linked = self.store.link_sending(SPACE, sending, found, now());
             match linked.await? {

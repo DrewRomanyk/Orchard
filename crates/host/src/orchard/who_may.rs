@@ -8,11 +8,11 @@ use orchard_core::{
         Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, Of, Reach, Standing, Test,
         Value, Values, Who, condition_says, needs, says,
     },
-    effective::{Again as OfCoreAgain, Place},
+    effective::{Again as OfCoreAgain, Place, Where},
     request::in_the_way,
 };
 use orchard_store::{
-    self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
+    self as store, Allowed, ArtifactView, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
 };
 use tokio::sync::OwnedMutexGuard;
 
@@ -37,6 +37,12 @@ pub(super) fn has_read(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> bool {
         let mut shown = shown.iter();
         shown.any(|one| (&one.action, &one.shown) == (&now.action, &now.shown))
     })
+}
+
+fn in_order(mut all: Vec<ActsThen>) -> Vec<ActsThen> {
+    all.sort_by(|a, b| (&a.title, &a.shown).cmp(&(&b.title, &b.shown)));
+    all.dedup();
+    all
 }
 
 /// For a tap that lets rules act. Whoever asks holds [`Orchard::owner_turn`] until the tap is saved.
@@ -289,27 +295,43 @@ impl Orchard {
                 });
             }
         }
-        all.sort_by(|a, b| (&a.title, &a.shown).cmp(&(&b.title, &b.shown)));
-        all.dedup();
-        Ok(all)
+        Ok(in_order(all))
     }
 
-    /// The same for one that a kind found, whether Orchard has it already or not. `place` is where the
-    /// kind said that it is.
+    /// The same for one that a kind found, whether Orchard has it already or not, and the place that this
+    /// is about. `place` is where the kind said that it is, and counts only if Orchard knows none.
     pub(super) async fn acts_once_linked(
         &self,
         known: &Known,
         (theirs, place): (&str, Option<&str>),
         task: &str,
-    ) -> Reply<Vec<ActsThen>> {
+    ) -> Reply<(Vec<ActsThen>, Option<String>)> {
         let mut there = self.store.artifacts(SPACE).await?.into_iter();
         let there = there.find(|one| one.kind == known.kind.name && one.theirs == theirs);
-        let places = match (&there, place) {
-            (None, Some(place)) => vec![Place::At(place)],
-            (there, _) => known.places(there.as_ref()),
+        let counted = there.as_ref().and_then(|one| one.place.counted());
+        let of = Where {
+            place: counted.or(place).map(Into::into),
+            before: None,
         };
         let id = there.as_ref().map(|one| &*one.id);
-        self.acts_then(known, places, (task, id)).await
+        let then = self.acts_then(known, known.places(&of), (task, id)).await?;
+        Ok((then, of.place))
+    }
+
+    /// The same at a place where the artifact is now, once the owner says that this is right. For every
+    /// task that it belongs to, because the yes is for all of them.
+    pub(super) async fn acts_once_there(
+        &self,
+        known: &Known,
+        there: &ArtifactView,
+        place: &str,
+    ) -> Reply<Vec<ActsThen>> {
+        let mut all = Vec::new();
+        for link in there.links.iter().filter(|link| link.confirmed) {
+            let at = (&*link.task, Some(&*there.id));
+            all.extend(self.acts_then(known, vec![Place::At(place)], at).await?);
+        }
+        Ok(in_order(all))
     }
 
     /// What a new rule waits for can be there already, and the last look may be from before.

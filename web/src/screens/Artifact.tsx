@@ -243,11 +243,12 @@ function OutOfSight({ asks, came }: { asks: Came[]; came: Came | undefined }) {
 /** What the owner lets happen at one place could be forbidden at the other one. */
 function Moved({ artifact, place, was }: { artifact: Artifact; place: string; was: string }) {
   const change = useChange();
-  const shown = useShown({ place }, { place: "where it is" });
+  const shown = useShown({ place, byItself: artifact.byItself ?? [] }, { place: "where it is", byItself: actsChanged });
   return (
     <section className={cardVariants({ tone: "needs" })} aria-label="It is somewhere else now">
       <p><b className="font-semibold">It was in <Inert text={was} />, and now it is in <Inert text={place} />.</b> Until you say that this is right, nobody but you can trigger anything here because of what you chose for everywhere or for a place.</p>
-      <Act change={change} shown={shown} onAct={({ place: seen }) => void change.send<Artifact, ConfirmPlace>(`${paths.artifact(artifact.id)}/place`, { place: seen }, { say: "What you chose for this place counts now", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>This is right</Act>
+      <ActsThen of={artifact.byItself ?? []} />
+      <Act change={change} shown={shown} onAct={({ place: seen, byItself }) => void change.send<Artifact, ConfirmPlace>(`${paths.artifact(artifact.id)}/place`, { place: seen, byItself }, { say: "What you chose for this place counts now", shows: paths.read.artifact(artifact.id), focus: "artifact" })}>This is right</Act>
     </section>
   );
 }

@@ -447,6 +447,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         began_again_at: None,
         place: None,
         place_before: None,
+        by_itself: None,
         ..artifact()
     };
     let field = ArtifactField {

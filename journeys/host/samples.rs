@@ -1315,7 +1315,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "ConfirmPlace",
-            json!({"requestId": "1", "place": "shop/new"}),
+            json!({"requestId": "1", "place": "shop/new", "byItself": [acts_then()]}),
         ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
@@ -2312,6 +2312,7 @@ pub fn artifact() -> Artifact {
         began_again_at: Some(s(AT)),
         place: Some(s("shop/new")),
         place_before: Some(s("shop/old")),
+        by_itself: Some(vec![acts_then()]),
     }
 }
 

@@ -1912,7 +1912,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let moved = switch::look(&orchard, &other);
     assert_eq!(moved["placeBefore"], "cafe");
     let path = switch::at(&other, "/place");
-    let there = json!({"place": "bakery"});
+    let there = json!({"place": "bakery", "byItself": moved["byItself"]});
     taps.tap("POST /api/artifacts/:id/place", &path, &there);
     let path = switch::at(&other, "/seen");
     taps.tap("POST /api/artifacts/:id/seen", &path, &json!({"newest": 0}));

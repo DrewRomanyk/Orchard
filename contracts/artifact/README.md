@@ -59,7 +59,7 @@ Orchard starts it for one question, writes [one JSON line](question.schema.json)
 
 **Only a kind that says so in `kind.json` gets or gives more:**
 
-- With `place`, `found`, `made` and each `reading` can have `place`, one line of 300 characters at most. **It names a repository, a project or a file, with its server,** because `acme/site` alone could be on two of them. Leave it out if you do not know it. With the `place` of `found`, the page names before the link only what the owner let happen there, and without it whatever could happen at any place. If the first reading then says another place, that counts as [a renaming](#what-is-different-for-the-owner).
+- With `place`, `found`, `made` and each `reading` can have `place`, one line of 300 characters at most. **It names a repository, a project or a file, with its server,** because `acme/site` alone could be on two of them. Leave it out if you do not know it. With the `place` of `found`, the page names before the link only what the owner let happen there, and without it whatever could happen at any place, also if readings before said none. If the first reading then says another place, that counts as [a renaming](#what-is-different-for-the-owner).
 - With `settings`, `act`, `did_it`, `moment` and each artifact of a `look` have `settings`, with all of them filled in for this artifact's place. So two artifacts of one question can have different ones. Until `found` or the first reading names a place, those for everywhere count. If the place has others, Orchard looks a second time before it keeps anything.
 - With `parts`, an artifact of a `look` can have `follow`: `[{"name":"acme/merge","version":"9c1d…","own":true}]`, 16 at most. The `reading` then has [`parts`](#the-parts-of-a-reading): what is known about exactly those.
 - With `later` at an action, `did` can have `"asked":true`. The change itself [comes later](#an-action-whose-outcome-comes-later) then.
@@ -451,7 +451,7 @@ An override can name, hide, fill in and allow the actions, add some, name the fi
 The page says where each value comes from, such as "from you, everywhere" or "from you, for github.com/acme/handbook".
 
 - If a kind has `place` and an artifact says none, the defaults still name and fill in the actions, but nothing in the override lets anybody but the owner act there. An exception for the place could forbid it. **An action that is another one at some place, or that is hidden there, then happens by no rule at all,** also by one of the project and also if the owner saved it just now. The owner can still do it, and the question says that nobody knows for sure where this is.
-- If an artifact's place becomes another one, such as after a renaming or because `found` said another one than the first reading, the same holds until the owner confirms the new place on the artifact.
+- If an artifact's place becomes another one, such as after a renaming or because `found` said another one than the first reading, the same holds until the owner confirms the new place on the artifact. Before that yes the page names what the owner's rules let happen there by itself.
 - If no artifact is from a place that the override names, the page says so. That finds a wrong spelling.
 
 ### What an action can say

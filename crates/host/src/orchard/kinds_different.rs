@@ -13,12 +13,13 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::{
-    Orchard, Reply, SPACE,
+    Orchard, Reply, SPACE, fault,
     kinds::{Known, condition, scalar},
     nothing_here,
     owner::{did, outdated, tap},
     runs::now,
     show::moment,
+    who_may::read_all,
 };
 use crate::{secret, types::*};
 
@@ -448,9 +449,21 @@ impl Orchard {
         confirm: ConfirmPlace,
     ) -> Reply<Artifact> {
         let tap = tap(owner, &confirm.request_id);
-        did((self.store.confirm_place(tap, artifact, &confirm.place)).await?)?;
-        self.changed();
+        let turn = self.owner_turn.lock().await;
         let all = self.all_kinds().await?;
+        if !self.store.was_made(tap).await? {
+            let there = self.store.artifact(SPACE, artifact).await?;
+            let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+            // Another place than the one on screen is refused below.
+            if let Some(known) = all.named(&there.kind) {
+                let then = self.acts_once_there(known, &there, &confirm.place).await?;
+                read_all(confirm.by_itself.as_deref(), &then)?;
+            }
+        }
+        fault::point("place compared");
+        did((self.store.confirm_place(tap, artifact, &confirm.place)).await?)?;
+        drop(turn);
+        self.changed();
         // What counts there may be another value that its program needs. If nobody can look now, the
         // artifact itself says why.
         if let Err(refusal) = self.look_now(&all, artifact).await {

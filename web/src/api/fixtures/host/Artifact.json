@@ -63,6 +63,13 @@
     "actsAs": "kim",
     "asks": 1,
     "beganAgainAt": "2026-12-21T22:20:00Z",
+    "byItself": [
+      {
+        "action": "set_percent",
+        "shown": "3f9a",
+        "title": "Change the switch"
+      }
+    ],
     "can": [
       {
         "always": [

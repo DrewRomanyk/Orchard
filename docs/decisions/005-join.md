@@ -89,7 +89,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts` | `byItself` | `kindId` `theirs` `taskId` `role` `wants` `phaseId`, and `place`, which the first reading is compared with |
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
-| `POST /api/artifacts/:id/place` | `place` | |
+| `POST /api/artifacts/:id/place` | `place` `byItself` | |
 | `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` | `action` `input` |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |

@@ -27,7 +27,7 @@ const say = (line) => process.stdout.write(JSON.stringify(line) + "\n");
 const asked = JSON.parse(readFileSync(0, "utf8"));
 appendFileSync(here("kind-asked"), JSON.stringify(asked) + "\n");
 if (asked.question === "create") writeFileSync(here("kind-login"), process.env.GH_CONFIG_DIR ?? "");
-const place = is("no-place") ? undefined : "github.com/tide/timer";
+const place = is("no-place") ? undefined : is("moves") ? "github.com/tide/clock" : "github.com/tide/timer";
 const all = () => JSON.parse(readFileSync(here("all"), "utf8"));
 const link = ({ number }) => `https://github.com/tide/timer/pull/${number}`;
 const squash = (one) => {
@@ -1452,6 +1452,65 @@ fn where_nobody_knows_the_place_nothing_happens_by_itself() {
     let would = orchard.get(&path);
     assert_eq!(would["sends"]["onto"], 7);
     assert_eq!(would["sends"]["becomes"]["byItself"], json!([]), "{would}");
+}
+
+/// GitHub calls the repository by another name as soon as the pull request is there. The owner's yes
+/// named what counts at the old one.
+#[test]
+fn what_counts_where_it_was_not_sent_to_waits_for_the_owner() {
+    let desk = Desk::new();
+    let orchard = Orchard::start(&desk.place);
+    let (_, task, path) = ready(&desk, &orchard);
+    let merges = json!({"merge": {"who": {"may": "by_itself", "conditions": [{"field": "state", "is": "open"}]}}});
+    let clock = json!({"github.com/tide/clock": {"actions": merges}});
+    differs(&orchard, json!({}), clock);
+    let would = orchard.get(&path);
+    assert_eq!(named(&would["sends"]["becomes"]["byItself"]), [""; 0]);
+    desk.set("kind-moves", true);
+    orchard.tap(&path, &draft(&would));
+    let sent = desk.is_there_once(&orchard, &task);
+    let at = format!("/api/artifacts/{}", text(&sent["artifactId"]));
+    until("it was read", || orchard.get(&at)["reading"] != 0);
+    let moved = orchard.get(&at);
+    assert_eq!(
+        (&moved["place"], &moved["placeBefore"]),
+        (
+            &json!("github.com/tide/clock"),
+            &json!("github.com/tide/timer")
+        ),
+        "{moved}"
+    );
+    assert_eq!(named(&moved["byItself"]), ["Merge"]);
+    orchard.tap(&format!("{at}/look"), &json!({}));
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(desk.merges(), 0);
+    let yes = json!({"place": moved["place"], "byItself": moved["byItself"]});
+    orchard.tap(&format!("{at}/place"), &yes);
+    until("it is merged", || desk.merges() == 1);
+}
+
+/// Another task has it already, and Orchard read it at another place than the owner sent it to.
+#[test]
+fn one_that_orchard_knows_at_another_place_waits_for_the_owners_yes() {
+    let desk = Desk::new();
+    desk.set("kind-finds-nothing", true);
+    desk.set("kind-moves", true);
+    let orchard = Orchard::start(&desk.place);
+    let (project, task, path) = ready(&desk, &orchard);
+    orchard.tap(&path, &draft(&orchard.get(&path)));
+    ended(&orchard, &task, 1);
+    let another = orchard.add_task(&project, "Another");
+    let new = json!({"kindId": KIND, "theirs": "node-7", "taskId": another, "role": "Theirs", "wants": []});
+    let there = orchard.tap("/api/artifacts", &new);
+    assert_eq!(there["place"], "github.com/tide/clock", "{there}");
+    orchard.stop();
+    desk.set("kind-finds-nothing", false);
+    let orchard = Orchard::start(&desk.place);
+    desk.is_there_once(&orchard, &task);
+    let there = orchard.get(&format!("/api/artifacts/{}", text(&there["id"])));
+    let mut links = there["links"].as_array().unwrap().iter();
+    let ours = links.find(|one| one["taskId"] == *task).unwrap();
+    assert_eq!(ours["confirmed"], false, "{there}");
 }
 
 #[test]

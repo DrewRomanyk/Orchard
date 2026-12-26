@@ -16,6 +16,7 @@ use program::*;
 use serde_json::{Value, json};
 
 const KIND: &str = "/api/kinds/acme%2Fticket";
+const NOT_READ: &str = "Your rules let something else happen by itself now. Look at it again.";
 
 struct Desk {
     place: Place,
@@ -163,13 +164,17 @@ impl Desk {
 
     /// What the page sends for that, after it looked what this is and named what rules let happen.
     fn to_link(&self, name: &str, with_place: bool) -> Value {
+        self.to_link_to(&self.task, name, with_place)
+    }
+
+    fn to_link_to(&self, task: &str, name: &str, with_place: bool) -> Value {
         let file = self.file(name);
         let file = file.display();
         let found = self.host.get(&format!("/api/artifacts/find?text={file}"));
         let one = &found["found"][0];
-        let mut new = json!({"kindId": one["kindId"], "theirs": one["theirs"], "taskId": self.task,
+        let mut new = json!({"kindId": one["kindId"], "theirs": one["theirs"], "taskId": task,
             "role": "What it is about", "wants": []});
-        let mut of = format!("task={}&kind=acme%2Fticket&theirs={file}", self.task);
+        let mut of = format!("task={task}&kind=acme%2Fticket&theirs={file}");
         if let Some(place) = one["place"].as_str().filter(|_| with_place) {
             new["place"] = place.into();
             of += &format!("&place={place}");
@@ -252,10 +257,6 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
     ] {
         desk.write(name, json!({"board": board, "agreed": true}));
     }
-    let titles = |new: &Value| -> Vec<String> {
-        let all = new["byItself"].as_array().unwrap().iter();
-        all.map(|one| text(&one["title"]).to_owned()).collect()
-    };
     let to_link = |name: &str| desk.to_link(name, true);
     assert_eq!(titles(&to_link("menu")), ["Tell the shop"]);
     assert_eq!(titles(&to_link("soup")), ["Tell the kitchen"]);
@@ -286,8 +287,18 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
         "{shown}"
     );
     assert_eq!(desk.comments("moved"), [""; 0], "{shown}");
-    let there = json!({"place": "acme/kitchen"});
-    desk.host.tap(&at(&moved, "/place"), &there);
+    // "This is right" is a yes to what counts there, so the page names that too.
+    assert_eq!(titles(&shown), ["Tell the kitchen"]);
+    let mut there = json!({"place": "acme/kitchen"});
+    let place = at(&moved, "/place");
+    let (code, why) = desk.host.refused(&place, &there);
+    assert_eq!((code, &*why), (409, NOT_READ));
+    let still = desk.waits(&moved);
+    assert_eq!(still["placeBefore"], "acme/shop", "{still}");
+    assert_eq!(desk.comments("moved"), [""; 0], "{still}");
+    there["byItself"] = still["byItself"].clone();
+    let shown = desk.host.tap(&place, &there);
+    assert_eq!(shown.get("byItself"), None, "{shown}");
     until("the kitchen heard of this one", || {
         (desk.comments("moved") == ["/kitchen"]).then_some(())
     });
@@ -314,7 +325,9 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
     let theirs = format!("/api/artifacts/{}", text(&theirs["artifact"]));
     let shown = desk.host.get(&theirs);
     assert_eq!(shown["placeBefore"], "acme/shop", "{shown}");
-    assert_eq!(shown["links"][0].get("byItself"), None, "{shown}");
+    // It belongs to no task yet, so "This is right" lets nothing happen. But the shop can come back.
+    assert_eq!(shown.get("byItself"), None, "{shown}");
+    assert_eq!(titles(&shown["links"][0]), ["Tell the shop"]);
 
     // Without a place in the link the page named all, so the first reading decides at once.
     desk.change("secret", json!({"board": "acme/shop"}));
@@ -325,6 +338,160 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
     until("the shop heard of it", || {
         (desk.comments("secret") == ["/shop"]).then_some(())
     });
+}
+
+/// "Tell" at both places, each with other words.
+fn tells(shop: &str) -> String {
+    let who = json!({"may": "by_itself", "conditions": [{"field": "agreed", "is": true}]});
+    let tells = |title: &str| {
+        json!({"actions": {"tell": {"title": title, "says": "Writes it there.", "does": "comment",
+            "with": {"text": title}, "who": who}}})
+    };
+    let kitchen = tells("Tell the kitchen");
+    over(
+        json!({}),
+        json!({"acme/shop": tells(shop), "acme/kitchen": kitchen}),
+    )
+}
+
+fn titles(new: &Value) -> Vec<&str> {
+    let all = new["byItself"].as_array().unwrap().iter();
+    all.map(|one| text(&one["title"])).collect()
+}
+
+/// Orchard read it, but its kind did not say where it is. The next look can say that.
+#[test]
+fn one_that_was_read_without_a_place_can_turn_out_to_be_at_any() {
+    let mut hold = None;
+    let desk = Desk::open(|place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "link compared");
+        hold = Some(held);
+        host
+    });
+    let hold = hold.unwrap();
+    desk.set(&tells("Tell the shop"));
+    desk.agree();
+    let nowhere = json!({"board": null, "agreed": true});
+    for name in ["any", "found", "late"] {
+        desk.write(name, nowhere.clone());
+        let there = desk.link(name);
+        assert_eq!((&there["reading"], there.get("place")), (&json!(1), None));
+    }
+    let another = desk.host.add_task(&desk.project, "Another menu");
+    let of_another = |name: &str| desk.to_link_to(&another, name, true);
+    let both = ["Tell the kitchen", "Tell the shop"];
+    let new = of_another("any");
+    assert_eq!(titles(&new), both);
+    let mut less = new.clone();
+    less["byItself"].as_array_mut().unwrap().pop();
+    let (code, why) = desk.host.refused("/api/artifacts", &less);
+    assert_eq!((code, &*why), (409, NOT_READ));
+
+    // If the kind says it with what it found, only that counts, and another one waits.
+    desk.change("found", json!({"found": "acme/shop"}));
+    let new = of_another("found");
+    assert_eq!(titles(&new), ["Tell the shop"]);
+    let found = desk.host.tap("/api/artifacts", &new);
+    desk.change("found", json!({"board": "acme/kitchen"}));
+    let shown = desk.waits(&found);
+    assert_eq!(shown["placeBefore"], "acme/shop", "{shown}");
+    assert_eq!(desk.comments("found"), [""; 0]);
+
+    // A look says another place while the tap is on its way.
+    desk.change("late", json!({"found": "acme/shop"}));
+    let new = of_another("late");
+    hold.on();
+    std::thread::scope(|scope| {
+        let tapped = scope.spawn(|| desk.host.refused("/api/artifacts", &new));
+        hold.until_there();
+        desk.change("late", json!({"board": "acme/kitchen", "agreed": false}));
+        let there = desk.host.get("/api/artifacts");
+        let mut there = there.as_array().unwrap().iter();
+        let late = there.find(|one| one["title"] == "late").unwrap();
+        assert_eq!(desk.look(late)["place"], "acme/kitchen");
+        hold.go_on();
+        assert_eq!(tapped.join().unwrap().0, 409);
+    });
+}
+
+/// What the owner chose is read only once nothing else of theirs can be saved.
+#[test]
+fn what_becomes_different_during_a_tap_needs_a_yes_of_its_own() {
+    let mut hold = None;
+    let desk = Desk::open(|place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "link asked");
+        hold = Some(held);
+        host
+    });
+    let hold = hold.unwrap();
+    desk.set(&tells("Tell the shop"));
+    desk.agree();
+    let agreed = json!({"agreed": true});
+    desk.write("menu", agreed.clone());
+    desk.write("theirs", agreed);
+    let run = desk.host.start_phase(&desk.task, "Implement");
+    let run = phase(&run, "Implement");
+    let link = json!({"names": desk.file("theirs"), "role": "Another one"});
+    let theirs = call(&desk.place, run, "link_artifact", &link).unwrap();
+    let theirs = format!("/api/artifacts/{}", text(&theirs["artifact"]));
+    let theirs = desk.host.get(&theirs)["links"][0].clone();
+    assert_eq!(titles(&theirs), ["Tell the shop"]);
+
+    let new = desk.to_link("menu", true);
+    let yes = json!({"number": theirs["number"], "role": theirs["role"], "wants": [],
+        "byItself": theirs["byItself"]});
+    let confirm = format!("/api/links/{}", text(&theirs["id"]));
+    for (path, tap, says) in [
+        ("/api/artifacts", new, "Tell all of the shop"),
+        (&confirm, yes, "Tell everybody"),
+    ] {
+        hold.on();
+        std::thread::scope(|scope| {
+            let tapped = scope.spawn(|| desk.host.refused(path, &tap));
+            hold.until_there();
+            desk.set(&tells(says));
+            hold.go_on();
+            let (code, why) = tapped.join().unwrap();
+            assert_eq!((code, &*why), (409, NOT_READ), "{path}");
+        });
+        // The next one is for what is different now.
+        desk.set(&tells("Tell the shop"));
+    }
+}
+
+/// Nothing else of the owner is saved between the comparison and the yes to a place.
+#[test]
+fn what_becomes_different_waits_for_the_yes_to_a_place() {
+    let mut hold = None;
+    let desk = Desk::open(|place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "place compared");
+        hold = Some(held);
+        host
+    });
+    let hold = hold.unwrap();
+    desk.set(&tells("Tell the shop"));
+    desk.agree();
+    desk.write("menu", json!({"agreed": false}));
+    let menu = desk.link("menu");
+    desk.change("menu", json!({"board": "acme/kitchen"}));
+    let shown = desk.look(&menu);
+    let mut yes = json!({"place": "acme/kitchen", "byItself": shown["byItself"]});
+    yes["requestId"] = new_id().into();
+    let place = at(&menu, "/place");
+    hold.on();
+    std::thread::scope(|scope| {
+        let tapped = scope.spawn(|| desk.host.tap(&place, &yes));
+        hold.until_there();
+        let saved = scope.spawn(|| desk.set(&tells("Tell everybody")));
+        sleep(Duration::from_millis(700));
+        let waits = !saved.is_finished();
+        hold.go_on();
+        tapped.join().unwrap();
+        saved.join().unwrap();
+        assert!(waits, "it was saved in between");
+    });
+    // The same tap once more is no other one, whatever is different since.
+    desk.host.tap(&place, &yes);
 }
 
 #[test]
@@ -546,9 +713,10 @@ fn by_itself_it_happens_only_where_nothing_speaks_against_it() {
     assert_eq!(desk.comments("menu").len(), 1, "{shown}");
     let old = json!({"place": "acme/shop"});
     assert_eq!(desk.host.refused(&at(&menu, "/place"), &old).0, 409);
-    let shown = desk
-        .host
-        .tap(&at(&menu, "/place"), &json!({"place": "acme/kitchen"}));
+    let shown = desk.host.tap(
+        &at(&menu, "/place"),
+        &json!({"place": "acme/kitchen", "byItself": shown["byItself"]}),
+    );
     assert_eq!(shown.get("placeBefore"), None, "{shown}");
     until("asked again", || {
         (desk.comments("menu").len() == 2).then_some(())

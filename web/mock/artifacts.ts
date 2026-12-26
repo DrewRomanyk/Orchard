@@ -270,10 +270,11 @@ export class Artifacts {
     let address = [...this.#panels].find(([, of]) => of === id)?.[0];
     if (panel && address === undefined) this.#panels.set((address = `/panels/${randomUUID()}`), id);
     const links = one.links.map((link) => {
-      const byItself = link.confirmed ? [] : this.#then(link.taskId, kind, [this.#here(one)], one);
+      const byItself = link.confirmed ? [] : this.#then(link.taskId, kind, this.#places(kind, one), one);
       return byItself.length ? { ...link, byItself } : link;
     });
-    return { ...rest, links, asks, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
+    const byItself = this.#thenThere(one);
+    return { ...rest, links, ...(byItself.length && { byItself }), asks, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
   }
 
   #panelOf = (kind: string): string | undefined => this.files.get(kind) ?? (PANELS[kind] === undefined ? undefined : file(PANELS[kind]));
@@ -306,17 +307,30 @@ export class Artifacts {
   /** What could happen by itself at it as soon as it is linked to this task. */
   would(taskId: string, kindId: string, theirs: string, place?: string): T.WouldAct {
     const kind = this.kind(kindId);
-    const text = kind.override?.text;
     const there = this.#known({ kindId, theirs });
-    const all = there ? [this.#here(there)] : (place === undefined ? [undefined, ...placesOf(text)] : [place]).map((at) => differentAt(kind, text, at));
-    return { byItself: this.#then(taskId, kind, all, there) };
+    return { byItself: this.#then(taskId, kind, this.#places(kind, there, place), there) };
+  }
+
+  /** Where rules can count for one without another word of the owner: where it counts now, or anywhere if nobody knows that. */
+  #places(kind: T.Kind, there: Kept | undefined, said?: string) {
+    const text = kind.override?.text;
+    const counted = there?.placeBefore ?? there?.place ?? said;
+    return (counted === undefined ? [undefined, ...placesOf(text)] : [counted]).map((at) => differentAt(kind, text, at));
+  }
+
+  /** What can happen by itself once the owner says that it is right where it is now. */
+  #thenThere(one: Kept): T.ActsThen[] {
+    if (one.placeBefore === undefined || one.place === undefined) return [];
+    const kind = this.kind(one.kindId);
+    const all = one.links.filter(({ confirmed }) => confirmed).flatMap(({ taskId }) => this.#then(taskId, kind, [differentAt(kind, kind.override?.text, one.place)], one));
+    return all.filter(({ action, shown }, at) => all.findIndex((each) => each.action === action && each.shown === shown) === at);
   }
 
   #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept): T.ActsThen[] {
     const { rules } = this.rules(this.#projectOf(taskId));
-    const acts = all.flatMap(({ actions, who }) => actions.filter(({ name, unsure }) => {
-      const rule = counting(rules, { action: name, kindId, artifactId: there?.id ?? "", taskId })?.rule ?? (there?.placeBefore === undefined ? who.get(name) : undefined);
-      return unsure === undefined && rule?.who === "by_itself";
+    const acts = all.flatMap(({ actions, who }) => actions.filter(({ name }) => {
+      const rule = counting(rules, { action: name, kindId, artifactId: there?.id ?? "", taskId })?.rule ?? who.get(name);
+      return rule?.who === "by_itself";
     }));
     const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown }]));
     return [...found.values()].sort((a, b) => a.title.localeCompare(b.title));
@@ -335,6 +349,7 @@ export class Artifacts {
   #link(body: T.LinkArtifact): string {
     const base = body.kindId === PULL ? pullRequest() : flag();
     const one: Kept = this.#known(body) ?? { ...base, id: `art ${body.theirs}`, title: body.kindId === PULL ? body.theirs : body.theirs.split("#").at(-1)!, news: [], actions: [], entries: [], links: [], seen: 0, ...(body.place !== undefined && { place: this.readAt ?? body.place, ...(this.readAt !== undefined && { placeBefore: body.place }) }) };
+    if (one.place === undefined && body.place !== undefined) one.place = body.place;
     if (one.links.some(({ taskId }) => taskId === body.taskId)) throw this.#refuse("blocked", "It is linked to this task already.");
     one.links.push({ id: `link-${randomUUID()}`, taskId: body.taskId, role: body.role, wants: body.wants, by: "owner", confirmed: true, number: 1, ...(body.phaseId !== undefined && { phaseId: body.phaseId }) });
     this.all.set(one.id, one);
@@ -614,6 +629,7 @@ export class Artifacts {
     else if (part === "look") one.readAt = at(0);
     else if (part === "place") {
       if ((body as T.ConfirmPlace).place !== one.place) throw this.#refuse("outdated", "It is somewhere else again since the page showed it.");
+      this.read((body as T.ConfirmPlace).byItself, this.#thenThere(one));
       delete one.placeBefore;
       this.#fire(one);
     }

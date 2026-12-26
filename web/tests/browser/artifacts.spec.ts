@@ -1090,3 +1090,24 @@ test("one whose first reading says another place than the link waits for the own
   expect(orchard.sent().findLast(({ path }) => path === "/api/artifacts")).toMatchObject({ body: { place: "github.com/acme/old", byItself: [] } });
   await audit(page);
 });
+
+test("before \"This is right\" stands which rules count at the new place, and the tap is for exactly those", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  artifacts.get("art-pull").placeBefore = "github.example/orchard/old";
+  byItself(artifacts, [["merge", "state", "open"]]);
+  await orchard.open(PULL);
+  const moved = page.getByRole("region", { name: "It is somewhere else now" });
+  await expect(moved).toContainText("Merge can then happen by itself, by your rule, also right away.");
+  await audit(page);
+  byItself(artifacts, [["merge", "state", "open"], ["comment", "state", "open"]]);
+  const right = moved.getByRole("button", { name: "This is right" });
+  await right.click();
+  await expect(moved).toContainText("Your rules let something else happen by itself now. Look at it again.");
+  await expect(moved).toContainText("Merge and Write a comment can then happen by themselves, by your rules, also right away.");
+  expect(artifacts.get("art-pull").placeBefore).toBeDefined();
+  await moved.getByRole("button", { name: "I read what changed" }).click();
+  await right.click();
+  await expect(moved).toHaveCount(0);
+  const taps = orchard.sent().filter(({ path }) => path === "/api/artifacts/art-pull/place");
+  expect(taps.at(-1)).toMatchObject({ body: { place: PLACE, byItself: [{ action: "merge" }, { action: "comment" }] } });
+});
