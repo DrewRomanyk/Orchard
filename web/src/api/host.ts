@@ -509,6 +509,8 @@ export class Host {
           this.#tell();
         }
       } while (entry.again && entry.users > 0);
+      // At once, not when whoever waits hears of it: a change between the two would join a load that looks no more.
+      delete entry.loading;
       return true;
     } catch {
       if (life === this.#life && line === this.#line) this.#lost();
