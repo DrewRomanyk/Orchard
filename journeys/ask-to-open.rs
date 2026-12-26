@@ -889,7 +889,7 @@ fn held_at(point: &str, decides: Decides) {
     let why = text(&half["problem"]);
     let says = match decides {
         Decides::No => "You said no to it",
-        Decides::AnotherRight | Decides::NoRight => "or gave another one",
+        Decides::AnotherRight | Decides::NoRight => "You took back the right that sent it",
         Decides::Pause => "This project is paused",
     };
     assert!(why.contains(says), "{point}, {decides:?}: {why}");
@@ -1000,7 +1000,7 @@ fn own_tap_held_before_the_push(what: &str) {
             orchard.tap(&path, &json!({ "upstream": other, "was": at }));
         }
         "kind" => {
-            let hidden = json!({ "create": { "hidden": true } });
+            let hidden = json!({ "create": { "hide": true } });
             differs(&orchard, hidden, json!({}));
         }
         _ => {
