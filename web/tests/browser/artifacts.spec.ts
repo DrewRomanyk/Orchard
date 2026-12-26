@@ -352,6 +352,7 @@ test("the page stays where the owner answered, and the question that follows is 
   // It comes right below the button that was tapped, so nobody has to be led there.
   await expect(unsure.getByRole("heading")).toBeInViewport();
   await expect(edge(page).filter({ hasText: "Show the question" })).toHaveCount(0);
+  await unsure.getByRole("button", { name: "It did not" }).scrollIntoViewIfNeeded();
   const there = await top();
   await unsure.getByRole("button", { name: "It did not" }).click();
   await expect(unsure).toBeHidden();
