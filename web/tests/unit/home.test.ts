@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Mock } from "../../mock/server.ts";
-import type { Check, Inbox, Phase, PhaseResult, Project, Task } from "../../src/api/types.ts";
+import type { Check, Inbox, Phase, PhaseResult, Project, Task, Weight } from "../../src/api/types.ts";
 import { keepPlaces, linesOf, nextOf } from "../../src/frame/lines.ts";
 import { acceptable, against, checksInShort, inRow, ownPriority, plainList, plainStart, reasoned, suggested } from "../../src/screens/quick.ts";
 import { howLong } from "../../src/ui/words.ts";
@@ -135,7 +135,13 @@ test("whatever speaks against a result is named in its row, and nothing else is"
   assert.deepEqual(few({ review: { word: "clear", generation: 1 }, offer: { with: "owner" }, steered: { word: "unknown", products: ["A"], plugins: ["a"] } }), [], "none of these is a word against it");
   assert.deepEqual(few({ gaps: ["One."] }), ["The agent names 1 gap"]);
   assert.deepEqual(few({ gaps: ["One.", "Two."], review: { word: "findings", generation: 1 } }), ["The review says: findings", "The reviewer names 2 gaps"]);
-  assert.deepEqual(few({ findings: [{ weight: "major", text: "It is slow.", evidence: "" } as never], review: { word: "findings", generation: 1 } }), ["The reviewer found 1 problem"]);
+  const found = (...weights: Weight[]) => few({ findings: weights.map((weight) => ({ weight, text: "It is slow.", evidence: "" })), review: { word: "findings", generation: 1 } });
+  assert.deepEqual([found("small"), found("blocks"), found("blocks", "blocks"), found("blocks", "matters", "small"), found("blocks", "blocks", "small")].flat(), [
+    "The reviewer found 1 problem", "The reviewer found 1 problem that blocks", "The reviewer found 2 problems that block", "The reviewer found 3 problems, 1 that blocks", "The reviewer found 3 problems, 2 that block",
+  ]);
+  const summary = "x".repeat(320);
+  assert.deepEqual(few({ summary }), [], "all of it stands in the row");
+  assert.deepEqual(against({ ...result, summary: `${summary}y` }, phase.checks, task, project), [{ title: "What the worker says it made", all: [`${summary}y`] }]);
   assert.deepEqual(few({ offer: { with: "owner", because: "The project has no Lead." } }), ["The project has no Lead"]);
   assert.deepEqual(few({ offer: { with: "owner", because: "It did not say yes.", note: "Look at the prices." } }), ["The Lead leaves it to you"]);
   assert.deepEqual(few({ steered: { word: "yes", products: ["A"], plugins: ["a"] } }), ["Somebody also wrote to this agent"]);
@@ -143,7 +149,7 @@ test("whatever speaks against a result is named in its row, and nothing else is"
   assert.deepEqual(few({}, task, { ...project, olderChecks: [{ taskId: task.id } as never] }), ["The project has other checks now"]);
   const [none] = against(result, [], task, project);
   assert.equal(none!.few, undefined, "how the checks ended says it already");
-  assert.match(none!.all[0]!, /no checks/);
+  assert.match(String(none!.all[0]), /no checks/);
 });
 
 test("how long something waits is said in one unit", () => {

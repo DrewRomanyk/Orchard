@@ -1,4 +1,4 @@
-import type { Account, Check, HelpOption, HelpRequest, Phase, PhaseResult, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
+import type { Account, Check, Finding, HelpOption, HelpRequest, Phase, PhaseResult, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
 import { count, steeredSays } from "../ui/words.ts";
 import { olderOf } from "./facts.ts";
 
@@ -8,7 +8,7 @@ import { olderOf } from "./facts.ts";
 /** A label that fits on a button. */
 const SHORT = 28;
 /** So many characters are about four lines of a row. */
-export const WORDS = 320;
+const WORDS = 320;
 /** So many titles of new tasks stand in a row. */
 export const TITLES = 5;
 
@@ -57,15 +57,25 @@ export function checksInShort(checks: Pick<Check, "state">[]): string {
   return parts.map(([n, how], i) => `${n}${i === 0 ? ` of ${all} checks` : ""} ${how}`).join(", ");
 }
 
-/** What else speaks against a result: in a `few` words for its row unless its checks say it there, and `all` of it for whoever accepts it there. */
-export interface Against { few?: string; title?: string; all: string[] }
+/** What has to be read before a yes in the row: `all` of it, and in a `few` words what the row does not say already. */
+export interface Against { few?: string; title?: string; all: (string | Finding)[] }
+
+function foundInShort(findings: Finding[]): string {
+  const blocks = findings.filter(({ weight }) => weight === "blocks").length;
+  const that = `that ${blocks === 1 ? "blocks" : "block"}`;
+  return `The reviewer found ${count(findings.length, "problem")}${blocks === 0 ? "" : blocks === findings.length ? ` ${that}` : `, ${blocks} ${that}`}`;
+}
+
+/** The row cuts a summary that is longer than this, so nobody says yes to it before they had the rest. */
+export const isCut = ({ summary }: Pick<PhaseResult, "summary">): boolean => summary.length > WORDS;
 
 export function against(result: PhaseResult, checks: unknown[], task: Pick<Task, "id" | "design">, project: Project | undefined): Against[] {
   const { gaps, findings = [], review, offer, steered } = result;
   const { design } = task;
   const found: (Against | false | undefined)[] = [
+    isCut(result) && { title: "What the worker says it made", all: [result.summary] },
     checks.length === 0 && { all: ["This task has no checks, so nothing but the worker’s word supports this result."] },
-    findings.length > 0 ? { few: `The reviewer found ${count(findings.length, "problem")}`, title: "What the reviewer found", all: findings.map(({ text }) => text) }
+    findings.length > 0 ? { few: foundInShort(findings), title: "What the reviewer found", all: findings }
       : review?.word === "findings" && { few: "The review says: findings", all: ["Something has to be repaired or could not be checked."] },
     gaps.length > 0 && { few: `The ${review ? "reviewer" : "agent"} names ${count(gaps.length, "gap")}`, title: review ? "What the review could not check" : "What the worker did not show", all: gaps },
     offer?.because !== undefined && { few: offer.note || offer.repair ? "The Lead leaves it to you" : bareEnd(offer.because), title: "Why you have this, and not the Lead", all: [offer.because, offer.note, offer.repair].filter((one) => one !== undefined && one !== "") as string[] },

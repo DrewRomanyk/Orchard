@@ -44,12 +44,14 @@ export function onlyPassed(was: States, now: States): boolean {
  * What the tap says and does. If the checks do not support the result, or there is something `else` to read first, it only
  * asks, and `asked` is the question. The second tap counts for exactly what was on screen at the first one.
  */
-export function useAccept<T extends { checks: States }>({ id, shown, checks, label, accept, else: rest }: {
+export function useAccept<T extends { checks: States }>({ id, shown, checks, label, accept, brief = false, else: rest }: {
   id: string;
   shown: Shown<T>;
   checks: Check[];
   label: string;
   accept: (was: T, more?: { despiteChecks: true }) => void;
+  /** The first button only says that it asks, because how the checks ended stands right beside it. */
+  brief?: boolean;
   else?: ReactNode;
 }) {
   const [confirmed, confirm] = useConfirmed(shown);
@@ -71,7 +73,7 @@ export function useAccept<T extends { checks: States }>({ id, shown, checks, lab
     leave,
     asked: undefined,
     act: {
-      children: label + (checks.some((c) => c.state === "fail") ? " despite the checks…" : problem || rest ? "…" : ""),
+      children: label + (!brief && checks.some((c) => c.state === "fail") ? " despite the checks…" : problem || rest ? "…" : ""),
       onAct: (was: T) => {
         if (!rest && was.checks.every((c) => c.state === "pass")) return accept(was);
         confirm(true);

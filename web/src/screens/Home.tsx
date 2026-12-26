@@ -26,7 +26,8 @@ import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
 import { Bars, Level } from "./Priority.tsx";
-import { acceptable, against, checksInShort, inRow, ownPriority, plainList, reasoned, suggested, TITLES, WORDS } from "./quick.ts";
+import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, TITLES } from "./quick.ts";
+import { FoundAt } from "./ReviewText.tsx";
 import { checksFor } from "./Shown.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
@@ -178,7 +179,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
 
 const idOf = (key: string) => `needs-${key.replaceAll(" ", "-")}`;
 
-const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(9.5rem,2.2fr)]";
+const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(10rem,2.2fr)]";
 
 /** Some browsers forget that something is a table once it is laid out another way, so the roles say it again. What needs the owner is the one table with a frame and heads. */
 function Table({ name, heads, framed = false, children }: { name: string; heads: string[]; framed?: boolean; children: ReactNode }) {
@@ -257,8 +258,8 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   });
   const asking = `${decides.focus}-asks`;
   const yes = useAccept({
-    id: asking, shown: decision, checks, label: "Accept",
-    else: speaks.length > 0 && speaks.map(({ title, all }, i) => all.map((one, n) => <p key={`${i} ${n}`}>{title !== undefined && n === 0 && <b className="font-semibold">{title}: </b>}<Inert text={one} /></p>)),
+    id: asking, shown: decision, checks, label: "Accept", brief: true,
+    else: speaks.length > 0 && speaks.map(({ title, all }, i) => all.map((one, n) => <p key={`${i} ${n}`}>{title !== undefined && n === 0 && <b className="font-semibold">{title}: </b>}{typeof one === "string" ? <Inert text={one} /> : <><FoundAt finding={one} /> <Inert text={one.text} /></>}</p>)),
     accept: (was, more) => {
       if (!task || !phase) return;
       decides.hold();
@@ -285,10 +286,10 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   }
   if (ready) {
     const few = [checksInShort(checks), ...speaks.flatMap(({ few }) => few ?? [])];
-    const fine = speaks.length === 0 && checks.every(({ state }) => state === "pass");
+    const fine = few.length === 1 && checks.length > 0 && checks.every(({ state }) => state === "pass");
     return draw(
       <>
-        <p className={ready.summary.length > WORDS ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>
+        {!(yes.asked && isCut(ready)) && <p className={isCut(ready) ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>}
         {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : "text-foreground")}><Inert text={few.join(" · ")} /></p>}
       </>,
       <Above>

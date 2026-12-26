@@ -362,9 +362,8 @@ test("Open stands at the end of every row, also beside its own buttons, and is n
 });
 
 const LATE = "Refuse late saves";
-test("a result with nothing against it is accepted with one tap, also if its summary is long", async ({ page, orchard }) => {
+test("a result with nothing against it is accepted with one tap", async ({ page, orchard }) => {
   plain(orchard.mock);
-  orchard.mock.phase("t-late-build")[0].result!.summary = `${"Late saves are refused. ".repeat(14)}Nobody tried a full disk.`;
   await orchard.open();
   const result = row(page, LATE);
   await expect(result).toContainText("All 2 checks passed");
@@ -376,11 +375,59 @@ test("a result with nothing against it is accepted with one tap, also if its sum
   expect(orchard.sent()[0]!.body).not.toHaveProperty("despiteChecks");
 });
 
+test("a summary that the row cuts is read whole before the yes", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  const summary = `${"Late saves are refused. ".repeat(14)}The migration is not written.`;
+  orchard.mock.phase("t-late-build")[0].result!.summary = summary;
+  await orchard.open();
+  const result = row(page, LATE);
+  await expect(result).toContainText("All 2 checks passed");
+  await expect(result.getByRole("button", { name: "Accept", exact: true })).toHaveCount(0);
+  const short = result.getByText("The migration is not written.");
+  const cut = () => short.evaluate((el) => { const p = el.closest("p")!; return p.scrollHeight > p.clientHeight + 1; });
+  expect(await cut()).toBe(true);
+  await result.getByRole("button", { name: "Accept…", exact: true }).click();
+  await expect(result).toContainText(`What the worker says it made: ${summary}`);
+  await expect(short).toHaveCount(1);
+  expect(await cut()).toBe(false);
+  expect(orchard.sent()).toEqual([]);
+  await result.getByRole("button", { name: "Accept anyway" }).click();
+  await expect(result.getByRole("status")).toHaveText("Accepted");
+  expect(orchard.sent()).toHaveLength(1);
+});
+
+test("what a reviewer found is read before the yes, with its weight and its place", async ({ page, orchard }) => {
+  plain(orchard.mock);
+  Object.assign(orchard.mock.phase("t-late-build")[0].result!, { review: { word: "findings", generation: 1 }, findings: [
+    { weight: "blocks", text: "A save gets lost.", evidence: "Stopped it twice.", place: { file: "crates/store/src/saves.rs", line: 42 } },
+    { weight: "small", text: "A word is wrong.", evidence: "Read it." },
+  ] });
+  await orchard.open();
+  const result = row(page, LATE);
+  await expect(result).toContainText("All 2 checks passed · The reviewer found 2 problems, 1 that blocks");
+  await result.getByRole("button", { name: "Accept…", exact: true }).click();
+  const lines = result.getByRole("paragraph");
+  await expect(lines.filter({ hasText: "A save gets lost." })).toHaveText(/^What the reviewer found: crates\/store\/src\/saves\.rs:42\s*Blocks A save gets lost\.$/);
+  await expect(lines.filter({ hasText: "A word is wrong." })).toHaveText(/^General\s*Small A word is wrong\.$/);
+  await expect(result).not.toContainText("Stopped it twice.");
+  await audit(page);
+  expect(orchard.sent()).toEqual([]);
+});
+
 test("a result with a failed check says so in its row, and its yes is asked for once more, as on its page", async ({ page, orchard }) => {
   await orchard.open();
   const result = row(page, LATE);
   await expect(result).toContainText("1 of 2 checks failed · The agent names 2 gaps");
-  const [first, second] = [result.getByRole("button", { name: "Accept despite the checks…" }), result.getByRole("button", { name: "Accept despite the checks", exact: true })];
+  const [first, second] = [result.getByRole("button", { name: "Accept…", exact: true }), result.getByRole("button", { name: "Accept despite the checks", exact: true })];
+  if (!phone()) {
+    // In one line with "Open", also where the page is narrow.
+    for (const width of [1440, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const [accept, open] = [(await first.boundingBox())!, (await result.getByText("Open", { exact: true }).boundingBox())!];
+      expect(accept.x + accept.width).toBeLessThanOrEqual(open.x);
+      expect(Math.abs(accept.y + accept.height / 2 - open.y - open.height / 2)).toBeLessThan(2);
+    }
+  }
   await first.dblclick();
   await expect(result).toContainText("The checks do not support this commit. Recovery journey failed. If you accept it anyway, that stays on record.");
   await expect(result).toContainText("What the worker did not show: The refusal says “outdated” after a restart, where the test expects “stopped”.");
@@ -420,14 +467,14 @@ test("a result that changes under the finger is read first, and takes the questi
   await orchard.open();
   const result = row(page, LATE);
   const second = result.getByRole("button", { name: "Accept despite the checks", exact: true });
-  await result.getByRole("button", { name: "Accept despite the checks…" }).click();
+  await result.getByRole("button", { name: "Accept…", exact: true }).click();
   await expect(second).toBeVisible();
   const [phase, task] = mock.phase("t-late-build");
   phase.checks[0]!.state = "fail";
   mock.changed();
   await expect(result).toContainText("Changed while you were here: Repository checks (passed, now failed).");
   await expect(second).toHaveCount(0);
-  await expect(result.getByRole("button", { name: "Accept despite the checks…" })).toHaveAttribute("aria-disabled", "true");
+  await expect(result.getByRole("button", { name: "Accept…", exact: true })).toHaveAttribute("aria-disabled", "true");
   phase.result!.gaps = ["Nobody tried a full disk."];
   mock.changed();
   await expect(result).toContainText("Changed while you were here: the result and Repository checks (passed, now failed).");
