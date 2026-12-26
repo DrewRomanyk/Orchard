@@ -2209,6 +2209,12 @@ async fn a_lead_settles_a_routine_question_and_the_owner_can_replace_that() -> R
     };
     let said = (receipt.decision, &*receipt.basis, &*receipt.by);
     assert_eq!(said, (false, "Acceptance", "codex"));
+    let task = team.one.task("home", &team.task).await?.unwrap();
+    assert_eq!(
+        task.summary.plan.goes_on,
+        [],
+        "only the owner's answer does that"
+    );
     let again = team.two.interpret(&lead, yes, "Acceptance", OPEN).await?;
     assert_eq!(again, Answered::Already(receipt.clone()));
     let no_ = choice(&question, Some(1), "");
