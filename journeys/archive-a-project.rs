@@ -243,7 +243,7 @@ async fn an_archived_project_is_gone_until_it_is_brought_back_paused() -> Result
 /// Every kind of thing that a tap can be about. That each tap names what it is about is for the
 /// next case, and the whole program makes every tap in `what-is-told.rs`.
 #[tokio::test]
-async fn a_page_from_before_the_removal_changes_nothing() -> Result<()> {
+async fn a_page_from_before_the_archive_changes_nothing() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let task = desk.ready("Alarms").await?;
@@ -603,7 +603,7 @@ async fn a_task_that_went_on_in_an_earlier_pause_is_held_too() -> Result<()> {
 
 /// The page can send a tap twice, and one that is old names one from before.
 #[tokio::test]
-async fn bringing_back_is_for_the_removal_on_screen() -> Result<()> {
+async fn bringing_back_is_for_the_archive_on_screen() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let card = desk.card().await?;
@@ -627,7 +627,7 @@ async fn bringing_back_is_for_the_removal_on_screen() -> Result<()> {
 }
 
 #[tokio::test]
-async fn a_crash_during_the_removal_leaves_all_or_nothing() -> Result<()> {
+async fn a_crash_while_archiving_leaves_all_or_nothing() -> Result<()> {
     let (mut before, mut cuts) = (0, 0);
     loop {
         let mut desk = Desk::open().await?;
@@ -656,7 +656,7 @@ async fn a_crash_during_the_removal_leaves_all_or_nothing() -> Result<()> {
 
 /// Number 40 had no archives.
 #[tokio::test]
-async fn data_of_number_40_can_be_removed() -> Result<()> {
+async fn data_of_number_40_can_be_archived() -> Result<()> {
     let mut desk = Desk::open().await?;
     let before = "DROP VIEW archived_projects; DROP TABLE archives; PRAGMA user_version = 40;";
     sqlx::raw_sql(before).execute(&desk.raw).await?;
