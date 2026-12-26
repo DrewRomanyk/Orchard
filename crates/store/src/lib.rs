@@ -11,6 +11,7 @@ mod copy;
 mod drafts;
 mod drops;
 mod events;
+mod home;
 mod host;
 mod initiatives;
 mod kinds;
@@ -65,6 +66,7 @@ pub use commands::{Refusal, Tap, Tapped};
 pub use copy::{NotStopped, copy_data, data_number, not_stopped, now_on_the_clock, on_the_clock};
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
+pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
     Standing, Worked,

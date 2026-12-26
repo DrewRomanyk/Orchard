@@ -11,9 +11,9 @@ import { same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useWords } from "../ui/use.ts";
 import { accountName, checkWord, count, list, modelWord, short, steeredSays, toolWord, weightWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
-import { approved, designChanged, isHeld, steeredChanged } from "./facts.ts";
+import { approved, designChanged, isHeld, olderOf, steeredChanged } from "./facts.ts";
 import { begins, Next, nextOf } from "./Next.tsx";
-import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
+import { commandsOf, Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Proof } from "./Proof.tsx";
 import { TestIt } from "./TestIt.tsx";
@@ -239,7 +239,7 @@ function ChecksThen({ then, now }: { then: SeenCheck[]; now: Check[] }) {
 
 type States = SeenCheck[];
 
-function checksChanged(was: States, now: States): string {
+export function checksChanged(was: States, now: States): string {
   const names = [...new Set([...was, ...now].map((c) => c.name))];
   const find = (checks: States, name: string) => checks.find((c) => c.name === name);
   const word = (check: States[number] | undefined) => (check ? checkWord[check.state].toLowerCase() : "not needed");
@@ -250,7 +250,7 @@ function checksChanged(was: States, now: States): string {
 }
 
 /** Whether checks only went on or passed. One that still waits, now with its number, went on. Any other end is news, and so is a check that ran again. */
-function onlyPassed(was: States, now: States): boolean {
+export function onlyPassed(was: States, now: States): boolean {
   return was.length === now.length && was.every((a, n) => {
     const b = now[n]!;
     const goesOn = a.state === "waiting" ? b.attempt - a.attempt <= 1 : a.state === "running" && b.attempt === a.attempt;

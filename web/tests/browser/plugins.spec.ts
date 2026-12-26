@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { audit, expect, opened, readWorkerLog, test, type Orchard } from "./orchard.ts";
+import { audit, expect, needsYou, opened, readWorkerLog, test, type Orchard } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -87,7 +87,7 @@ test("a plugin that holds an agent needs the owner, and says where", async ({ pa
   await orchard.open("needs-you");
   const waits = page.getByRole("region", { name: "Plugins that wait for you" });
   await expect(waits).toContainText("The plugin t3-code waits for your agreement.");
-  await expect(page.locator("h1")).toHaveText("9 things need you");
+  await needsYou(page, 9);
   await audit(page);
   await waits.getByRole("link", { name: "Accounts" }).click();
   const card = page.getByRole("article", { name: "t3-code" });
@@ -95,7 +95,7 @@ test("a plugin that holds an agent needs the owner, and says where", async ({ pa
   await card.getByRole("button", { name: "Let Orchard run t3-code" }).click();
   await expect(card.getByText("You agreed to it at")).toBeVisible();
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.locator("h1")).toHaveText("8 things need you");
+  await needsYou(page, 8);
 });
 
 test("an account that waits for its sign-in shows by itself that it is ready", async ({ page, orchard }) => {

@@ -1,4 +1,4 @@
-import { audit, expect, opened, overview, test } from "./orchard.ts";
+import { audit, expect, needsYou, opened, overview, test } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -11,29 +11,20 @@ test("sign in with a code from the terminal", async ({ page, orchard }) => {
   await expect(page.getByRole("alert")).toContainText("That code does not work");
   await page.getByLabel("One-time code").fill(orchard.mock.code);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  await needsYou(page, 8);
 });
 
 test("a code in the address signs in and leaves no trace", async ({ page, orchard }) => {
   await page.goto(`${orchard.url}#code=${orchard.mock.code}`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  await needsYou(page, 8);
   expect(page.url()).toBe(orchard.url);
   expect(await page.evaluate(() => [document.cookie, Object.keys(localStorage), sessionStorage.length])).toEqual(["", ["orchard.page-key"], 0]);
   await page.goBack();
   expect(page.url()).not.toContain("code");
 });
 
-test("the page of what needs you puts that first, and then what the Lead takes care of", async ({ page, orchard }) => {
-  await orchard.open();
-  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("rowheader")).toHaveCount(8);
-  await expect(page.locator("main table").first()).toHaveAccessibleName("Needs you");
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["What the Lead takes care of"]);
-  await expect(page).toHaveTitle("(8) Needs you · Orchard");
-});
-
 test("answer a question in two steps, and nothing starts", async ({ page, orchard }) => {
-  await orchard.open();
-  await page.getByRole("link", { name: "How long should set-aside edits be kept?" }).click();
+  await orchard.open("tasks/t-aside?phase=t-aside-build&question=req-keep");
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
   await expect(card.getByRole("heading")).toBeFocused();
   await expect(card).toContainText("The Lead says: “This deletes work, so it is your decision and not mine.");
@@ -65,7 +56,7 @@ test("none of these needs your own words, and not now sends nothing", async ({ p
   await expect(card.getByText("Write your answer first.")).toBeVisible();
   await card.getByLabel("Your answer in your own words").fill("Keep the last three.");
   await card.getByRole("link", { name: "Not now" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  await needsYou(page, 8);
   expect(orchard.sent()).toEqual([]);
   await page.goForward();
   await expect(card.getByLabel("Your answer in your own words")).toHaveValue("Keep the last three.");
@@ -104,18 +95,14 @@ test("an answer is refused when the design was approved elsewhere, and the refus
 
 test("a question the Lead answers can be read and corrected", async ({ page, orchard }) => {
   await orchard.open();
-  const waiting = page.getByRole("region", { name: "What the Lead takes care of" });
-  await expect(waiting).toContainText("The Lead is looking at it");
-  await expect(waiting.getByRole("button", { name: "Answer it myself" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: "Name branches the same way" })).toContainText("The Lead looks at its question");
   orchard.mock.leadAnswers("req-cut", "cut-2", "Design r1, Acceptance 2: “at most 60 characters”.");
-  const settled = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("row").filter({ hasText: "May a long title" });
-  await expect(settled).toContainText("The Lead answered");
-  await expect(settled).toContainText("Based on: “Design r1, Acceptance 2");
-  await expect(settled).not.toContainText(/your decision/i);
-  await settled.getByRole("link", { name: "Correct this" }).click();
+  await page.getByRole("link", { name: /^The Lead answered/ }).click();
+  await page.getByRole("link", { name: "Open its task" }).click();
 
   const card = page.getByRole("article", { name: /May a long title/ });
   await expect(card).toContainText("You did not decide it.");
+  await card.getByRole("button", { name: "Correct this" }).click();
   await card.getByRole("radio", { name: /last whole word/ }).check();
   await card.getByRole("button", { name: "Record my answer for r1" }).click();
   await expect(card).toContainText("Your decision for r1");
@@ -125,7 +112,7 @@ test("a question the Lead answers can be read and corrected", async ({ page, orc
 test("a question the Lead passes up shows both wordings", async ({ page, orchard }) => {
   await orchard.open();
   orchard.mock.leadPassesUp("req-cut", { leadNote: "The design allows both.", ask: "Where should a long branch name be cut?" });
-  await page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: "Where should a long branch name be cut?" }).click();
+  await page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: "Question: Name branches the same way everywhere" }).click();
   const card = page.getByRole("article", { name: "Where should a long branch name be cut?" });
   await expect(card).toContainText("The Lead says: “The design allows both.”");
   await expect(card).toContainText("The Lead reworded this question.");
@@ -180,15 +167,9 @@ test("the worker's own words stand open under a warning, and can be answered ins
   expect(orchard.sent()[0]!.body).toMatchObject({ version: 2, wording: 1, responseId: "keep-1c" });
 });
 
-test("what needs you also shows all of what the Lead answered", async ({ page, orchard }) => {
-  await orchard.open();
-  orchard.mock.leadAnswers("req-cut", "cut-2", "Design r1, Acceptance 2.", "Also delete the old names while you are there.");
-  const settled = page.getByRole("region", { name: "What the Lead takes care of" }).getByRole("row").filter({ hasText: "May a long title" });
-  await expect(settled).toContainText("Its note: “Also delete the old names while you are there.”");
-});
-
 test("take a question from the Lead, or hand one to a Lead that waits", async ({ page, orchard }) => {
   await orchard.open();
+  await page.getByRole("table", { name: "Being worked on" }).getByRole("link", { name: /^Name branches/ }).click();
   await page.getByRole("button", { name: "Answer it myself" }).click();
   await expect(page.getByRole("article", { name: /May a long title/ }).getByRole("button", { name: "Record for r1" })).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-council`);
@@ -202,8 +183,7 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
 
 test("approve exactly the revision on screen after a protected edit", async ({ page, orchard }) => {
   await orchard.open();
-  const row = page.getByRole("row").filter({ hasText: "r4 changes Acceptance." });
-  await row.getByRole("link", { name: "Read and approve the design Replay an approval after a restart" }).click();
+  await page.getByRole("link", { name: "Design: Replay an approval after a restart" }).click();
   const approve = page.getByRole("region", { name: "Approve r4" });
   await expect(page.getByRole("tabpanel")).toContainText("A protected section changed: Acceptance.");
   await expect(page.getByRole("tabpanel")).toContainText("Also changed: Details.");
@@ -557,7 +537,7 @@ test("text from a worker stays text", async ({ page, orchard }) => {
   orchard.mock.world.changes.get("t-late-build")![0]!.patch = `@@ ${nasty}\n+${nasty}\n-${nasty}`;
   orchard.mock.addRevision(task, `# ${nasty}\n\n- ${nasty}\n\n${nasty}`, nasty);
 
-  const pages = [["", "need you"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, "[U+202E]evorppa"])];
+  const pages = [["", "Home"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, "[U+202E]evorppa"])];
   for (const [address, heading] of pages) {
     await orchard.open(address);
     // The sidebar has the text too, also while the page still loads.
@@ -602,7 +582,7 @@ test("a question can be answered with the keyboard alone", async ({ page, orchar
     const el = document.activeElement as HTMLElement;
     return new RegExp(source!).test([el.textContent, ...((el as HTMLInputElement).labels ?? [])].map((x) => (typeof x === "string" ? x : x?.textContent)).join(" "));
   }, [name.source]);
-  await press("Tab", at(/^Question: How long should set-aside/));
+  await press("Tab", at(/^Question: Keep unfinished edits/));
   const outline = await page.evaluate(() => getComputedStyle(document.activeElement!, "::after").outlineStyle);
   expect(outline).toBe("solid");
   await page.keyboard.press("Enter");

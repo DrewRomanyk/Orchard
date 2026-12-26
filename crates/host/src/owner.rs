@@ -130,6 +130,18 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         Route::new(Access::Panel, Method::GET, "/panels/{address}", a_panel),
         read("/api/evidence/{file}", an_evidence_file),
         show!("/api/inbox", inbox),
+        change(
+            "/api/inbox/sorted",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(sort)| {
+                app.desk.sort_inbox(&by.owner, sort).await.map(Json)
+            },
+        ),
+        change(
+            "/api/inbox/looked-at",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(looked)| {
+                app.desk.look_at_answers(&by.owner, looked).await.map(Json)
+            },
+        ),
         show!("/api/kinds", kinds),
         change(
             "/api/kinds",
@@ -363,6 +375,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/initiatives/{id}/complete", complete),
         tap!("/api/initiatives/{id}/reopen", open_initiative),
         tap!("/api/tasks/{id}/initiative", move_task),
+        tap!("/api/projects/{id}/priority", set_project_priority),
+        tap!("/api/initiatives/{id}/priority", set_initiative_priority),
+        tap!("/api/tasks/{id}/priority", set_task_priority),
         tap!("/api/tasks/{id}/waits", set_plan),
         tap!("/api/tasks/{id}/points", say_point),
         tap!("/api/tasks/{id}/drop", drop_task),

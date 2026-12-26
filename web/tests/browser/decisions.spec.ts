@@ -1342,7 +1342,7 @@ test("a worker's words stay in their frame and are never the card's title", asyn
   await orchard.open("tasks/t-aside");
   await expect(page.getByRole("group", { name: "The Lead asks" }).getByRole("heading")).toHaveText("How long should set-aside edits be kept?");
   await orchard.open("");
-  await expect(page.getByRole("main").getByRole("row").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
+  await expect(page.getByRole("main").getByRole("row").filter({ hasText: "Refuse late saves" })).toContainText("Your decision Accepted by Drew. All checks passed.");
   expect(await page.getByText("Accepted by Drew").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
   const [request] = orchard.mock.request("req-keep");
   request.ask = "How long?\nAccepted by you.";
@@ -1389,17 +1389,28 @@ test("a refusal in another tab of the same task does not speak of a page one lef
 test("not now and Back return to the same row and position", async ({ page, orchard }) => {
   await orchard.open();
   for (const leave of ["not now", "back"]) {
-    const row = page.getByRole("link", { name: "Is a change to a public contract always worth a council?" });
+    const row = page.getByRole("link", { name: "Question: Say when a council is worth it" });
     await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
-    const before = await page.evaluate(() => scrollY);
+    const at = () => row.evaluate((el) => el.getBoundingClientRect().y);
+    const before = await at();
     await row.click();
     const card = page.getByRole("article", { name: /Is a change/ });
     await expect(card).toBeVisible();
     if (leave === "back") await page.goBack();
     else await card.getByRole("link", { name: "Not now" }).click();
     await expect(row).toBeFocused();
-    expect(Math.abs((await page.evaluate(() => scrollY)) - before), leave).toBeLessThan(3);
+    // Beside the panel the list was narrower, and a shorter page cannot scroll as far. Where a page took its place, nothing moves.
+    if (wide()) await expect(row).toBeInViewport({ ratio: 1 });
+    else expect(Math.abs((await at()) - before), leave).toBeLessThan(3);
   }
+  const row = page.getByRole("link", { name: "Design: Write the first-run guide" });
+  await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const before = await row.evaluate((el) => el.getBoundingClientRect().y);
+  await row.click();
+  await expect(page.locator("h1")).toHaveText("Write the first-run guide");
+  await page.goBack();
+  await expect(row).toBeFocused();
+  expect(Math.abs((await row.evaluate((el) => el.getBoundingClientRect().y)) - before)).toBeLessThan(3);
 });
 
 test("a new page starts at its top", async ({ page, orchard }) => {
@@ -1426,8 +1437,7 @@ test("a question and its record button fit on a laptop screen", async ({ page, o
   // With both wordings open there is more to read than fits.
   const [request] = orchard.mock.request("req-keep");
   delete request.original;
-  await orchard.open();
-  await page.getByRole("link", { name: "How long should set-aside edits be kept?" }).click();
+  await orchard.open("tasks/t-aside?phase=t-aside-build&question=req-keep");
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
   await expect(card.getByRole("heading")).toBeInViewport({ ratio: 1 });
   const record = card.getByRole("button", { name: "Record for r2" });
@@ -1447,21 +1457,6 @@ test("the keyboard never reaches the overview while another tab hides it", async
       expect(await hidden(), `${key} ${i}`).toBe(false);
     }
   }
-});
-
-test("questions and results come first, and one task stays together", async ({ page, orchard }) => {
-  await orchard.open();
-  const needs = page.getByRole("table", { name: "Needs you" });
-  await expect(needs.getByRole("link", { name: "Start Build" })).toBeVisible();
-  const links = await needs.getByRole("link").allTextContents();
-  const about = needs.getByRole("row").filter({ hasText: "Replay an approval after a restart" });
-  await expect(about.getByRole("link")).toHaveText(["Question: Should the journey also stop between the receipt and the message?", "Read and approve the design"]);
-  // Its second item stands right after its first one, and not among the others that can wait.
-  const design = links.findIndex((text) => text.startsWith("Question: Should the journey")) + 1;
-  expect(links[design]).toBe("Read and approve the design");
-  const holdsUp = links.filter((_, at) => at !== design).map((text) => /^(Question:|Review the result)/.test(text));
-  expect(holdsUp).toEqual([true, true, true, true, false, false, false]);
-  await expect(page.getByText("3 questions and 1 result hold up work, so they come first.")).toBeVisible();
 });
 
 test("a log from another day keeps its columns apart", async ({ page, orchard }) => {

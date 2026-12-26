@@ -400,7 +400,15 @@ pub fn summary() -> TaskSummary {
         }],
         waited_for_by: vec![s("t-3")],
         only_reads: false,
+        priority: ranked(PriorityFrom::Initiative),
         initiative_id: None,
+    }
+}
+
+pub fn ranked(from: PriorityFrom) -> Ranked {
+    Ranked {
+        level: Priority::High,
+        from,
     }
 }
 
@@ -510,6 +518,7 @@ pub fn initiative_line(state: InitiativeState) -> InitiativeSummary {
     InitiativeSummary {
         id: s("i-1"),
         project_id: s("pr-1"),
+        priority: ranked(PriorityFrom::Project),
         name: s("Quiet nights"),
         goal: s("Nobody is woken."),
         reached_when: s("A week without an alert at night."),
@@ -604,6 +613,7 @@ pub fn project(lead: Option<Lead>) -> Project {
     Project {
         id: s("pr-1"),
         name: s("Orchard"),
+        priority: ranked(PriorityFrom::Own),
         repo: s("/code/orchard"),
         git: s("/code/orchard/.git"),
         base: s("main"),
@@ -976,6 +986,42 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
         why: full.then(|| s("The test passed.")),
+        step: full.then(|| latest_step(LogKind::Ran)),
+    }
+}
+
+pub fn empty_inbox() -> Inbox {
+    Inbox {
+        items: vec![],
+        sorted: Sorted::Blocking,
+        lines: vec![],
+        asks: vec![],
+        plugins: 0,
+        kinds: vec![],
+        leads: vec![],
+        proposals: vec![],
+        threads: vec![],
+        drafts: vec![],
+        paused: vec![],
+    }
+}
+
+pub fn latest_step(kind: LogKind) -> LatestStep {
+    LatestStep {
+        kind,
+        text: s("cargo test alarm"),
+        at: s(AT),
+    }
+}
+
+pub fn inbox_line(of: LineOf, full: bool) -> InboxLine {
+    InboxLine {
+        of,
+        id: s("i-1"),
+        priority: Priority::Normal,
+        holds_up: 2,
+        message: full.then_some(7),
+        since: full.then(|| s(AT)),
     }
 }
 
@@ -1546,6 +1592,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "unchecked": [{"taskId": "t2", "state": "7"}], "waitedForBy": ["t3"]}),
         ),
         ("OpenInitiative", json!({"requestId": "1", "version": 2})),
+        ("SortInbox", json!({"requestId": "1", "sorted": "oldest"})),
+        (
+            "LookedAt",
+            json!({"requestId": "1", "questions": ["r1", "r2"]}),
+        ),
+        (
+            "SetPriority",
+            json!({"requestId": "1", "was": "low", "priority": "urgent"}),
+        ),
         (
             "MoveTask",
             json!({"requestId": "1", "was": "i1", "initiativeId": "i2"}),
@@ -1723,6 +1778,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         waits: vec![proposal_wait(None, Some(s("format")))],
         initiative_id: full.then(|| s("i-1")),
         flag: full.then(|| s("new-export")),
+        priority: full.then_some(Priority::Urgent),
         starts: full.then(|| ProposalStarts {
             account_id: s("claude"),
             phases: vec![s("Implement")],

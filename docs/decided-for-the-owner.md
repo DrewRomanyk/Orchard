@@ -72,7 +72,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | # | Question | Picked | Instead of |
 |---|---|---|---|
 | 1 | Color of buttons in the theme Lake | Blue-green. Blue already means "being worked on". | Blue |
-| 2 | What comes first in "Needs you"? | What holds up other work | What waited longest |
+| 2 | What comes first in "Needs you"? | The owner answered on 2026-12-25: what blocks others, then priority, then the oldest. They can choose another order, and the Host keeps it. | Questions and results first, one task together |
 | 19 | Where does an initiative that is ready to complete show up? | On its page and in "Needs you" | Only on its page |
 | 33 | When does Orchard notify? | Only if no window of it has the focus | Always |
 | 47 | "Try it" before the gap in the sign-in is closed, with the local network, on Linux at once? | No to all three. Only its own port, and Linux later. | Yes |

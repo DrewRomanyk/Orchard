@@ -38,3 +38,4 @@ export const Thing = (props: Props) => <Icon {...props}><path d="M8 2.2 13.2 5v6
 export const Larger = (props: Props) => <Icon {...props}><path d="M9.5 2.8h3.7v3.7M6.5 13.2H2.8V9.5M13 3 9.2 6.8M3 13l3.8-3.8" /></Icon>;
 export const Outside = (props: Props) => <Icon {...props}><path d="M6.5 3.5h-3v9h9v-3M9 3.2h3.8V7M12.6 3.4 7.5 8.5" /></Icon>;
 export const Again = (props: Props) => <Icon {...props}><path d="M12.8 8a4.8 4.8 0 1 1-1.5-3.5M12.9 2.6v2.7h-2.7" /></Icon>;
+export const Dots = (props: Props) => <Icon {...props} strokeWidth="2.4"><path d="M3.2 8h.1M8 8h.1M12.8 8h.1" /></Icon>;
