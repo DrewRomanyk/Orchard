@@ -1,0 +1,8 @@
+say I check the accepted commit in a fresh copy and change nothing.
+call get_brief {}
+call take_messages {}
+run node --test
+call save_progress {"note": "Ran the tests on the accepted commit.", "handled": "$ids"}
+call attach_evidence {"claim": "The tests pass on the accepted commit", "method": "node --test in a fresh copy", "observed": "Every test passed"}
+call finish_phase {"summary": "The tests pass on the accepted commit, also in a fresh copy.", "gaps": []}
+finish

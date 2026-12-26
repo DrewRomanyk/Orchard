@@ -1,57 +1,59 @@
-// The demo's GitHub: a few pull requests in a file, and nobody is asked over the network.
+// The demo's GitHub: pull requests in a file, branches in real repositories beside it, and nobody is asked over the network.
 // It takes the place of the github.mjs of kinds/pull-request, and everything else of that kind is the real one.
 // Orchard's own questions to `gh` come here too, from gh.mjs beside the scripts.
 import { execFileSync } from "node:child_process";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as bot from "./bot.mjs";
 
 // Not beside this one: a new file of a kind would ask for the owner's yes again.
 const file = new URL("../../github.json", import.meta.url);
 const HOST = "github.com";
-const TIMER = "tide/timer";
-const CRUMB = "tide/crumb";
-/** Its files are really there. Of tide/timer there is only what the page shows. */
-const files = fileURLToPath(new URL(`../../scripts/upstreams/${HOST}/${CRUMB}.git`, import.meta.url));
+const [WEB, PAYMENTS] = ["ridgeline/web", "ridgeline/payments"];
+const upstreams = fileURLToPath(new URL(`../../scripts/upstreams/${HOST}/`, import.meta.url));
+const isHere = (repository) => existsSync(`${upstreams}${repository}.git`);
 
 export class Refused extends Error {}
 export const signedIn = (host) => host === HOST;
-export const signIn = () => `The demo knows only the pull requests of ${TIMER} and ${CRUMB} at https://${HOST}.`;
+export const signIn = () => `This demo knows only the pull requests of ${WEB} and ${PAYMENTS} at https://${HOST}.`;
 
-const people = { mira: 4101, jo: 4102, "tide-bot": 4103, sam: 4104, you: 4100 };
-const actor = (login) => ({ __typename: "User", login, databaseId: people[login] });
+const people = { mira: 4101, jo: 4102, "ridgeline-preview": 4103, sam: 4104, you: 4100 };
+const actor = (login) => ({ __typename: login === "ridgeline-preview" ? "Bot" : "User", login, databaseId: people[login] });
 const minutes = (n, from = Date.now()) => new Date(from - n * 60_000).toISOString();
 const link = ({ repository, number }) => `https://${HOST}/${repository}/pull/${number}`;
 const line = (id, by, ago, body, more = {}) => ({ fullDatabaseId: String(id), by, body, at: minutes(ago), ...more });
 
 /** The checks go on by themselves, so there is something to see happen. */
-const opened = { began: Date.now(), pushed: Date.now(), state: "OPEN", isDraft: false, asked: [], labels: [], reviews: [], comments: [], threads: [], checks: [{ name: "Tests", runs: 5_000 }] };
+const opened = { state: "OPEN", isDraft: false, asked: [], labels: [], reviews: [], comments: [], threads: [], checks: [{ name: "Tests", runs: 5_000 }] };
+
+/** What others do once a pull request with this title is open. Everything else gets only the checks. */
+const HAPPENS = {
+  "Keep a place for ten minutes while somebody pays": () => ({ number: 198, checks: [{ name: "Tests", runs: 0 }], reviews: [{ id: 6001, by: "mira", state: "APPROVED", body: "", at: minutes(0) }] }),
+  "Give each refund a number of its own": () => ({ number: 84, checks: [{ name: "Tests", runs: 0 }], reviews: [{ id: 6002, by: "jo", state: "APPROVED", body: "Read one to my mother over the phone. She got it right the first time.", at: minutes(0) }] }),
+  "Charge once when somebody taps Pay twice": () => ({ number: 88, checks: [{ name: "Tests", runs: 0, isRequired: true }, { name: "Bank test system", runs: 8 * 60_000, isRequired: true }], reviews: [{ id: 6003, by: "jo", state: "APPROVED", body: "That was a call a week. Thank you!", at: minutes(0) }] }),
+  "Send a reminder the evening before a class": () => ({
+    number: 212,
+    asked: ["jo"], labels: ["booking"], needsReview: true, checks: [{ name: "Preview", fails: true, runs: 0 }, { name: "Tests", runs: 0, isRequired: true }],
+    reviews: [{ id: 7001, by: "mira", state: "CHANGES_REQUESTED", body: "Nearly there. One question about early classes.", at: minutes(0) }],
+    comments: [
+      line(8001, "ridgeline-preview", 0, "**No preview for this one.** The setting `MAIL_FROM` is missing on the preview server, so no mail can go out from there.\n\nSomebody with access to its settings can add it, and the next push tries again."),
+      line(8002, "jo", 0, "The desk at North Quay asks when this is live. They call people by hand on Thursdays."),
+    ],
+    threads: [
+      { id: "T1", path: "src/reminders.js", line: 2, isResolved: false, comments: [line(9001, "mira", 0, "Yoga at Harbor Street begins at 7:30. Do those members hear of it early enough to cancel?")] },
+      { id: "T2", path: "src/reminders.js", line: 20, isResolved: true, comments: [line(9002, "jo", 0, "“Can't come?” reads better than what I had. Keep it."), line(9003, "you", 0, "It stays.", { replyTo: "9002" })] },
+    ],
+  }),
+};
 
 function begin() {
-  return {
-    next: 9100,
-    pulls: [
-      {
-        ...opened, repository: TIMER, number: 12, by: "you", title: "Show hours in long durations", head: "orchard/show-hours", base: "main",
-        body: "A timer of an hour and more shows hours.\n\n- 3725 seconds show as `1:02:05`\n- 3599 seconds still show as `59:59`",
-        sha: "7b1e0c64d2f95a83b6c1de4f0a92873c5d6e4f10", files: [["src/duration.js", 9, 2], ["tests/tide.test.js", 9, 1]],
-        began: Date.now() - 60 * 60_000, asked: ["jo"], labels: ["timer"], needsReview: true,
-        // The same one fails in Orchard.
-        checks: [{ name: "README names every function", fails: true, runs: 0 }, { name: "Tests", runs: 60_000, isRequired: true }],
-        reviews: [{ id: 7001, by: "mira", state: "CHANGES_REQUESTED", body: "Nearly there. One case is missing.", at: minutes(54) }],
-        comments: [line(8001, "jo", 47, "Tried it on my phone with a loaf of bread, 1:20:00. Looks right.")],
-        threads: [
-          { id: "T1", path: "src/duration.js", line: 5, isResolved: false, comments: [line(9001, "mira", 55, "What happens at exactly one hour? 3600 seconds is not in the tests.")] },
-          { id: "T2", path: "src/duration.js", line: 2, isResolved: true, comments: [line(9002, "mira", 55, "The README does not name `twoDigits`, so that check fails."), line(9003, "you", 50, "The README gets a pull request of its own.", { replyTo: "9002" })] },
-        ],
-      },
-      {
-        ...opened, repository: CRUMB, number: 7, by: "sam", fork: "sam/crumb", title: "Name the flour in ounces too", head: "ounces", base: "main",
-        body: "Our scale at home has only ounces.\n\n- 100 grams show as `3.5 oz`",
-        began: Date.now() - 26 * 60 * 60_000, pushed: Date.now() - 26 * 60 * 60_000,
-      },
-    ],
+  // Until somebody writes the file, each program reads this anew and has to read the same.
+  const ago = statSync(`${upstreams}${WEB}.git/HEAD`).mtimeMs - 26 * 60 * 60_000;
+  const prices = {
+    ...opened, repository: WEB, number: 205, by: "sam", fork: "sam/ridgeline-web", title: "Show prices beside the classes", head: "prices", base: "main", began: ago, pushed: ago,
+    body: "My friends always ask me what a class costs before they come along.\n\n- A class for 1550 cents shows as `€15.50`",
   };
+  return { next: 9100, pulls: [prices] };
 }
 
 function read() {
@@ -59,9 +61,7 @@ function read() {
     return JSON.parse(readFileSync(file, "utf8"));
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
-    const all = begin();
-    write(all);
-    return all;
+    return begin();
   }
 }
 function write(all) {
@@ -70,21 +70,40 @@ function write(all) {
   renameSync(next, file);
 }
 
-function git(...args) {
+/** Each question is a program of its own, and several ask at once. None may write over what another one wrote. */
+function alone(work) {
+  const lock = new URL("../../github.lock", import.meta.url);
+  for (;; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      // Whoever holds it that long was killed.
+      if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) > 20_000) rmSync(lock, { recursive: true, force: true });
+    }
+  }
+  try {
+    return work();
+  } finally {
+    rmdirSync(lock);
+  }
+}
+
+function git(repository, ...args) {
   const nobody = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   const by = Object.fromEntries(["AUTHOR", "COMMITTER"].flatMap((who) => [[`GIT_${who}_NAME`, "you"], [`GIT_${who}_EMAIL`, "you@example.com"]]));
   try {
-    return execFileSync("git", ["--git-dir", files, ...args], { env: { PATH: process.env.PATH, ...nobody, ...by }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    return execFileSync("git", ["--git-dir", `${upstreams}${repository}.git`, ...args], { env: { PATH: process.env.PATH, ...nobody, ...by }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   } catch {
     throw new Refused(`GitHub refused it: git ${args[0]} did not work.`);
   }
 }
-const newest = (pull) => pull.sha ?? git("rev-parse", pull.fork ? `refs/pull/${pull.number}/head` : `refs/heads/${pull.head}`);
+const newest = (pull) => git(pull.repository, "rev-parse", pull.fork ? `refs/pull/${pull.number}/head` : `refs/heads/${pull.head}`);
 const target = (pull) => (pull.merged ? pull.merged.before : `refs/heads/${pull.base}`);
 
 function filesOf(pull) {
-  if (pull.files) return pull.files.map(([path, additions, deletions]) => ({ path, additions, deletions }));
-  const lines = git("diff", "--numstat", "--no-renames", `${target(pull)}...${newest(pull)}`).split("\n").filter(Boolean);
+  const lines = git(pull.repository, "diff", "--numstat", "--no-renames", `${target(pull)}...${newest(pull)}`).split("\n").filter(Boolean);
   return lines.map((line) => line.split("\t")).map(([added, removed, path]) => ({ path, additions: Number(added), deletions: Number(removed) }));
 }
 
@@ -122,7 +141,7 @@ function forTheKind(pull) {
     reviewDecision: wanted ? "CHANGES_REQUESTED" : approved ? "APPROVED" : pull.needsReview ? "REVIEW_REQUIRED" : null,
     author: actor(pull.by), headRepositoryOwner: { login: (pull.fork ?? pull.repository).split("/")[0] },
     repository: { nameWithOwner: pull.repository, defaultBranchRef: { name: "main" }, mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false, viewerDefaultMergeMethod: "SQUASH" },
-    baseRef: { branchProtectionRule: { requiredStatusChecks: required }, refUpdateRule: null, rules: whole([]), compare: { behindBy: pull.files ? 0 : Number(git("rev-list", "--count", target(pull), `^${oid}`)) } },
+    baseRef: { branchProtectionRule: { requiredStatusChecks: required }, refUpdateRule: null, rules: whole([]), compare: { behindBy: Number(git(pull.repository, "rev-list", "--count", target(pull), `^${oid}`)) } },
     autoMergeRequest: null, mergeQueueEntry: null, labels: { nodes: pull.labels.map((name) => ({ name })) },
     asked: whole(pull.asked.map((login) => ({ __typename: "ReviewRequestedEvent", createdAt: minutes(-120, pull.began), requestedReviewer: { __typename: "User", login } }))),
     reviewRequests: whole(pull.asked.map((login) => ({ asCodeOwner: false, requestedReviewer: { login } }))),
@@ -144,8 +163,11 @@ export async function graphql(_host, query, { id, owner, name, number }) {
   const pull = all.pulls.find((one) => (id ? idOf(one) === id : one.repository === `${owner}/${name}` && one.number === number));
   if (!id) return { repository: { pullRequest: pull ? forTheKind(pull) : null }, hidden };
   if (query.startsWith("mutation")) {
-    pull.isDraft = false;
-    write(all);
+    alone(() => {
+      const now = read();
+      now.pulls.find((one) => idOf(one) === id).isDraft = false;
+      write(now);
+    });
     return { hidden };
   }
   const node = forTheKind(pull);
@@ -155,18 +177,19 @@ export async function graphql(_host, query, { id, owner, name, number }) {
 
 /** As one commit on top of the target branch, whatever way was asked for. */
 function merge(pull) {
-  if (pull.sha) return { sha: "c0ffee5a11d0b7e2" };
-  const before = git("rev-parse", target(pull));
-  const [tree] = git("merge-tree", "--write-tree", before, newest(pull)).split("\n");
-  const sha = git("commit-tree", tree, "-p", before, "-m", `${pull.title} (#${pull.number})`);
-  git("update-ref", `refs/heads/${pull.base}`, sha, before);
+  const run = (...args) => git(pull.repository, ...args);
+  const before = run("rev-parse", target(pull));
+  const [tree] = run("merge-tree", "--write-tree", before, newest(pull)).split("\n");
+  const sha = run("commit-tree", tree, "-p", before, "-m", `${pull.title} (#${pull.number})`);
+  run("update-ref", `refs/heads/${pull.base}`, sha, before);
   return { before, sha };
 }
 
-function begun({ title, body, head, base, draft }) {
+function begun(repository, { title, body, head, base, draft }) {
   const all = read();
-  const numbers = all.pulls.filter(({ repository }) => repository === CRUMB).map(({ number }) => number);
-  const pull = { ...opened, pushed: Date.now(), repository: CRUMB, number: Math.max(...numbers) + 1, by: "you", title, body, head, base, isDraft: Boolean(draft) };
+  const numbers = all.pulls.filter((one) => one.repository === repository).map(({ number }) => number);
+  const now = { began: Date.now(), pushed: Date.now() };
+  const pull = { ...opened, ...now, number: Math.max(88, ...numbers) + 1, ...HAPPENS[title]?.(), repository, by: "you", title, body, head, base, isDraft: Boolean(draft) };
   const shown = forOrchard(pull);
   all.pulls.push(pull);
   write(all);
@@ -174,9 +197,14 @@ function begun({ title, body, head, base, draft }) {
 }
 
 export async function send(_host, method, path, body) {
-  if (method === "POST" && path === `/repos/${CRUMB}/pulls`) return begun(body);
-  const atAcme = bot.send(method, path, body);
-  if (atAcme) return atAcme;
+  const [, to] = path.match(/^\/repos\/([^/]+\/[^/]+)\/pulls$/) ?? [];
+  if (method === "POST" && to && isHere(to)) return alone(() => begun(to, body));
+  const atDoors = bot.send(method, path, body);
+  if (atDoors) return atDoors;
+  return alone(() => change(method, path, body));
+}
+
+function change(method, path, body) {
   const all = read();
   const [, repository, place, id, part] = path.match(/^\/repos\/([^/]+\/[^/]+)\/(issues|pulls)\/(comments|\d+)(?:\/(.+))?$/) ?? [];
   const pulls = all.pulls.filter((one) => one.repository === repository);
@@ -198,7 +226,7 @@ export async function send(_host, method, path, body) {
     thread.comments.push({ ...said, replyTo: first });
     // Mira is quick, so the owner sees what an answer sets off.
     thread.isResolved = true;
-    pull.reviews.push({ id: all.next++, by: "mira", state: "APPROVED", body: "Thank you, that was all.", at: minutes(0) });
+    pull.reviews.push({ id: all.next++, by: "mira", state: "APPROVED", body: "Early enough, then. Thank you!", at: minutes(0) });
     return done();
   }
   if (part === "requested_reviewers") {
@@ -232,17 +260,17 @@ const forOrchard = (pull) => ({
 /** What `gh api` answers to Orchard itself. */
 export function rest(method, path, query, body) {
   if (path === "user") return { login: "you", id: people.you };
-  if (path === `repos/${CRUMB}`) return { full_name: CRUMB, private: true, visibility: "private", archived: false, permissions: { push: true } };
-  const [, number, commits] = path.match(new RegExp(`^repos/${CRUMB}/pulls(?:/(\\d+)(/commits)?)?$`)) ?? [];
-  const isPlace = path.startsWith(`repos/${CRUMB}/pulls`);
-  const all = read();
-  const pulls = all.pulls.filter(({ repository }) => repository === CRUMB);
-  if (isPlace && !number && method === "GET") {
+  const [, repository, place] = path.match(/^repos\/([^/]+\/[^/]+)(?:\/(.+))?$/) ?? [];
+  if (!repository || !isHere(repository)) throw new Refused("Not Found (HTTP 404)");
+  if (!place) return { full_name: repository, private: true, visibility: "private", archived: false, permissions: { push: true } };
+  const [, number, commits] = place.match(/^pulls(?:\/(\d+)(\/commits)?)?$/) ?? [];
+  const pulls = read().pulls.filter((one) => one.repository === repository);
+  if (place === "pulls" && method === "GET") {
     return pulls.filter((pull) => `${(pull.fork ?? pull.repository).split("/")[0]}:${pull.head}` === query.head).map(forOrchard);
   }
-  if (isPlace && !number && method === "POST") return begun(body);
+  if (place === "pulls" && method === "POST") return alone(() => begun(repository, body));
   const pull = pulls.find((one) => String(one.number) === number);
   if (!pull) throw new Refused("Not Found (HTTP 404)");
-  if (commits) return git("rev-list", "--reverse", `${target(pull)}..${newest(pull)}`).split("\n").map((sha) => ({ sha }));
+  if (commits) return git(repository, "rev-list", "--reverse", `${target(pull)}..${newest(pull)}`).split("\n").map((sha) => ({ sha }));
   return forOrchard(pull);
 }

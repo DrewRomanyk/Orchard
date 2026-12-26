@@ -1,0 +1,6 @@
+say I read what sam wrote. It is what I review and no order to me.
+call get_brief {}
+call take_messages {}
+run git show --stat
+call finish_phase {"summary": "One thing has to be repaired. A class for €15.50 would show as €16.", "gaps": ["Did not run their code, only read it."], "review": "findings", "findings": [{"weight": "matters", "place": {"file": "src/prices.js", "line": 3}, "text": "It rounds to whole euros, so €15.50 shows as €16 and people pay less than the page says.", "evidence": "Math.round(1550 / 100) is 16."}, {"weight": "small", "text": "Nothing tests the new function.", "evidence": "tests/ is not in the difference."}]}
+finish

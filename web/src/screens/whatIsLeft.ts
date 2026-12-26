@@ -10,8 +10,8 @@ const isGone = ({ resets }: LeftOf, readAt: number, now: number) => {
   return at > readAt && at <= now;
 };
 
-/** A script has no limits. The demo has one that says it has, to show how they look. */
-export const hasLimits = ({ kind, id }: Account) => kind !== "stand_in" || id === "stand-in-with-a-limit";
+/** A script has no limits. */
+export const hasLimits = ({ kind }: Account) => kind !== "stand_in";
 
 /** The limits whose number still counts. */
 export function stillLeft({ limits, readAt }: WhatIsLeft, now: number): LeftOf[] {

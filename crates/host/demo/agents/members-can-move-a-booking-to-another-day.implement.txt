@@ -1,0 +1,48 @@
+# The one to watch: about six minutes. Whoever stops it and goes on gets the rest at once.
+say I read the brief first, and then how a booking is made today.
+call get_brief {}
+call take_messages {}
+run cat src/bookings.js
+say Moving is not cancelling and booking again. Between the two somebody else could take the place, and the member would have none. So the new place comes first.
+run git log --oneline -5
+say I begin with that rule and its test, without the page.
+apply move-rules
+run node --test
+call save_progress {"note": "The rule is there: the new place first, and if it is full, everything stays as it was.", "handled": "$ids"}
+wait 60
+say Next: which days to offer. The design says the same class, in any of the three gyms.
+run grep -n title src/timetable.js
+wait 60
+apply move-rules move-days
+run node --test
+call attach_evidence {"claim": "A full class is not offered", "method": "node --test", "observed": "With one place taken of one, the list of days is empty"}
+call save_progress {"note": "Only days with a free place are offered. The page is missing."}
+wait 45
+say Now the page. A list below the booking is enough, and its first line moves nobody.
+run cat src/style.css
+wait 40
+apply move-rules move-days move-page
+run node --test
+call save_progress {"note": "The page can move a booking. I try the cases of the design once more."}
+wait 45
+say One case is left: the class fills up while the list is open.
+run node --test tests/moves.test.js
+wait 40
+call attach_evidence {"claim": "Whoever is too late keeps the old place", "method": "node --test", "observed": "The move is refused with “You keep your place”, and the booking did not change"}
+run node scripts/accessibility.js
+wait 25
+call finish_phase {"summary": "A member picks another day for the same class, in any gym. The old place is free again only once the new one is theirs.", "gaps": ["Two members who take the last place in the same second were not tried."]}
+finish
+
+== run 2
+say I go on where the work stopped.
+call get_brief {}
+call take_messages {}
+run git status --short
+apply move-rules move-days move-page
+run node --test
+run node scripts/accessibility.js
+call save_progress {"note": "Rule, days and page are there.", "handled": "$ids"}
+call attach_evidence {"claim": "Whoever is too late keeps the old place", "method": "node --test", "observed": "The move is refused with “You keep your place”, and the booking did not change"}
+call finish_phase {"summary": "A member picks another day for the same class, in any gym. The old place is free again only once the new one is theirs.", "gaps": ["Two members who take the last place in the same second were not tried."]}
+finish

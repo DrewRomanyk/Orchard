@@ -1,0 +1,127 @@
+diff --git a/index.html b/index.html
+index 4ac131f..66d7b12 100644
+--- a/index.html
++++ b/index.html
+@@ -13,6 +13,16 @@
+   <p><label>Gym <select id="gym"><option value="">All gyms</option></select></label></p>
+   <p id="says" role="status"></p>
+   <ul id="classes"></ul>
++  <h2>Day pass for guests</h2>
++  <form id="pass">
++    <label>Name <input name="name" autocomplete="name" required></label>
++    <label>Day <input name="day" type="date" required></label>
++    <label>Adults <input name="adults" type="number" min="1" value="1"></label>
++    <label>Children <input name="children" type="number" min="0" value="0"></label>
++    <button>Buy</button>
++  </form>
++  <p id="bought" role="status"></p>
+ </main>
+ <script type="module" src="/src/page.js"></script>
++<script type="module" src="/src/pass-form.js"></script>
+ </html>
+diff --git a/server.js b/server.js
+index 8be54f1..ef8e9bf 100644
+--- a/server.js
++++ b/server.js
+@@ -1,10 +1,12 @@
+ import { readFile } from "node:fs/promises";
+ import { createServer } from "node:http";
+ import { book, freePlaces } from "./src/bookings.js";
++import { sellPass } from "./src/passes.js";
+ import { thisWeek } from "./src/timetable.js";
+ 
+ const TYPES = { html: "text/html", js: "text/javascript", css: "text/css" };
+ const MEMBER = "m-204";
++const passes = [];
+ 
+ /** Some members were quicker, so the page has something to show. */
+ const bookings = [["harbor-intro", 7], ["harbor-lead", 8], ["harbor-yoga", 3]]
+@@ -16,6 +18,7 @@ const classes = () => thisWeek(new Date()).map((one) => ({
+ 
+ const answers = {
+   "GET /api/classes": () => classes(),
++  "POST /api/passes": (wish) => sellPass(passes, wish),
+   "POST /api/bookings": ({ classId }) => book(bookings, thisWeek(new Date()).find(({ id }) => id === classId), MEMBER),
+ };
+ 
+diff --git a/src/pass-form.js b/src/pass-form.js
+new file mode 100644
+index 0000000..593bbed
+--- /dev/null
++++ b/src/pass-form.js
+@@ -0,0 +1,18 @@
++import { dayPassPrice } from "./passes.js";
++
++const form = document.querySelector("#pass");
++const bought = document.querySelector("#bought");
++const euros = (cents) => new Intl.NumberFormat("en", { style: "currency", currency: "EUR" }).format(cents / 100);
++
++const wish = () => ({ name: form.name.value, day: form.day.value, adults: Number(form.adults.value), children: Number(form.children.value) });
++const show = () => { form.querySelector("button").textContent = `Buy for ${euros(dayPassPrice(wish().adults, wish().children))}`; };
++
++form.day.valueAsDate = new Date();
++form.oninput = show;
++form.onsubmit = async (event) => {
++  event.preventDefault();
++  const answer = await fetch("/api/passes", { method: "POST", body: JSON.stringify(wish()) });
++  const said = await answer.json();
++  bought.textContent = answer.ok ? `Pass ${said.number} for ${said.name} is good for all three gyms on ${said.day}.` : said.message;
++};
++show();
+diff --git a/src/passes.js b/src/passes.js
+index e6a9c4d..c0e052b 100644
+--- a/src/passes.js
++++ b/src/passes.js
+@@ -4,3 +4,13 @@ export const DAY_PASS = { adult: 1900, child: 1200 };
+ export function dayPassPrice(adults, children) {
+   return adults * DAY_PASS.adult + children * DAY_PASS.child;
+ }
++
++/** A guest needs no account: a name, a day and how many come. One pass opens all three gyms on that day. */
++export function sellPass(passes, { name, day, adults, children }) {
++  if (!name?.trim()) throw new Error("Whose pass is it?");
++  if (!/^\d{4}-\d\d-\d\d$/.test(day)) throw new Error("Choose a day.");
++  if (adults < 1) throw new Error("Children climb with an adult.");
++  const pass = { number: passes.length + 1, name: name.trim(), day, adults, children, cents: dayPassPrice(adults, children) };
++  passes.push(pass);
++  return pass;
++}
+diff --git a/src/style.css b/src/style.css
+index 649bfa8..8fdcf5c 100644
+--- a/src/style.css
++++ b/src/style.css
+@@ -12,3 +12,7 @@ select { padding: .35rem .5rem; border: 1px solid #b9b4aa; border-radius: .4rem;
+ button { grid-row: 1 / span 2; grid-column: 3; min-width: 6rem; padding: .55rem 1rem; border: 0; border-radius: .5rem; background: var(--hold); color: white; font: inherit; font-weight: 600; cursor: pointer; }
+ button:disabled { background: #d9d5cd; color: #5d655f; cursor: default; }
+ @media (max-width: 34rem) { .class { grid-template-columns: 1fr auto; } .when { grid-row: auto; grid-column: 1; } .title, .gym { grid-column: 1; } button { grid-row: 1 / span 3; grid-column: 2; } }
++form { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
++form label { display: grid; }
++input { padding: .4rem .5rem; border: 1px solid #b9b4aa; border-radius: .4rem; background: white; font: inherit; }
++input[type=number] { width: 4.5rem; }
+diff --git a/tests/passes.test.js b/tests/passes.test.js
+index 0991eeb..1143dc0 100644
+--- a/tests/passes.test.js
++++ b/tests/passes.test.js
+@@ -1,7 +1,21 @@
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+-import { dayPassPrice } from "../src/passes.js";
++import { dayPassPrice, sellPass } from "../src/passes.js";
+ 
+ test("two adults and a child", () => {
+   assert.equal(dayPassPrice(2, 1), 5000);
+ });
++
++const guest = { name: "Noor", day: "2027-01-09", adults: 1, children: 2 };
++
++test("a guest gets a pass without an account", () => {
++  const passes = [];
++  assert.equal(sellPass(passes, guest).cents, 4300);
++  assert.equal(passes.length, 1);
++});
++
++test("children do not come alone, and no pass is sold", () => {
++  const passes = [];
++  assert.throws(() => sellPass(passes, { ...guest, adults: 0 }), /with an adult/);
++  assert.equal(passes.length, 0);
++});

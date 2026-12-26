@@ -1,0 +1,73 @@
+diff --git a/server.js b/server.js
+index 8be54f1..d78fb0e 100644
+--- a/server.js
++++ b/server.js
+@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
+ import { createServer } from "node:http";
+ import { book, freePlaces } from "./src/bookings.js";
+ import { thisWeek } from "./src/timetable.js";
++import { daysToMoveTo, move } from "./src/moves.js";
+ 
+ const TYPES = { html: "text/html", js: "text/javascript", css: "text/css" };
+ const MEMBER = "m-204";
+@@ -10,11 +11,14 @@ const MEMBER = "m-204";
+ const bookings = [["harbor-intro", 7], ["harbor-lead", 8], ["harbor-yoga", 3]]
+   .flatMap(([classId, places]) => Array.from({ length: places }, (_, n) => ({ classId, member: `m-${n}` })));
+ 
+-const classes = () => thisWeek(new Date()).map((one) => ({
+-  ...one, free: freePlaces(one, bookings), isBooked: bookings.some(({ classId, member }) => classId === one.id && member === MEMBER),
++const classes = () => thisWeek(new Date()).map((one, _, all) => ({
++  ...one, others: daysToMoveTo(all, one, bookings).map(({ id, gym, starts }) => ({ id, gym, starts })), free: freePlaces(one, bookings), isBooked: bookings.some(({ classId, member }) => classId === one.id && member === MEMBER),
+ }));
+ 
++const called = (id) => thisWeek(new Date()).find((one) => one.id === id);
++
+ const answers = {
++  "POST /api/moves": ({ from, to }) => move(bookings, called(from), called(to), MEMBER),
+   "GET /api/classes": () => classes(),
+   "POST /api/bookings": ({ classId }) => book(bookings, thisWeek(new Date()).find(({ id }) => id === classId), MEMBER),
+ };
+diff --git a/src/page.js b/src/page.js
+index 470bf93..3a3c51c 100644
+--- a/src/page.js
++++ b/src/page.js
+@@ -19,6 +19,19 @@ function part(name, className, text) {
+   return element;
+ }
+ 
++/** Another day for the same class. The first line is no choice, so nobody moves by opening the list. */
++function mover(one) {
++  const label = part("label", "move", "Move to ");
++  const days = document.createElement("select");
++  days.append(new Option("another day", ""), ...one.others.map(({ id, gym: where, starts }) => new Option(`${when.format(new Date(starts))}, ${where}`, id)));
++  days.onchange = () => ask("/api/moves", { from: one.id, to: days.value })
++    .then(() => { says.textContent = `${one.title}: you have the new place, and the old one is free again.`; })
++    .catch((error) => { says.textContent = error.message; })
++    .then(show);
++  label.append(days);
++  return label;
++}
++
+ function line(one) {
+   const button = part("button", "", one.isBooked ? "Booked" : one.free ? "Book" : "Full");
+   button.disabled = one.isBooked || !one.free;
+@@ -30,6 +43,7 @@ function line(one) {
+   element.append(part("time", "when", when.format(new Date(one.starts))), part("b", "title", one.title));
+   element.append(part("span", "gym", one.gym));
+   element.append(button);
++  if (one.isBooked && one.others.length) element.append(mover(one));
+   return element;
+ }
+ 
+diff --git a/src/style.css b/src/style.css
+index 649bfa8..f60da9e 100644
+--- a/src/style.css
++++ b/src/style.css
+@@ -9,6 +9,7 @@ select { padding: .35rem .5rem; border: 1px solid #b9b4aa; border-radius: .4rem;
+ .class { display: grid; grid-template-columns: 11rem 1fr auto; gap: 0 1rem; align-items: center; margin: .6rem 0; padding: .9rem 1rem; border-radius: .6rem; background: white; }
+ .when { grid-row: span 2; }
+ .gym { grid-column: 2; opacity: .7; }
++.move { grid-row: 3; grid-column: 2 / -1; margin-top: .5rem; }
+ button { grid-row: 1 / span 2; grid-column: 3; min-width: 6rem; padding: .55rem 1rem; border: 0; border-radius: .5rem; background: var(--hold); color: white; font: inherit; font-weight: 600; cursor: pointer; }
+ button:disabled { background: #d9d5cd; color: #5d655f; cursor: default; }
+ @media (max-width: 34rem) { .class { grid-template-columns: 1fr auto; } .when { grid-row: auto; grid-column: 1; } .title, .gym { grid-column: 1; } button { grid-row: 1 / span 3; grid-column: 2; } }
