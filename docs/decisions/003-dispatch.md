@@ -128,6 +128,18 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 
 **What may start by itself on it.** It follows the row "API key" above, also with Claude Code, because the terms for plans do not speak about it. Unlike the row it asks at first, because every run costs money and Orchard does not count it. A question starts the Lead only with that choice, the one in the project, and No limit. **Comments and a restart after a failure do not use this choice yet.** Whoever builds the first of them says so on the page, and an earlier yes does not count for it. It asks again if the address, its place, a proxy, the models, a header or the command change, and so does an approval beforehand.
 
+### An archived project
+
+**Changed 2026-12-25, see [issue 421](https://github.com/DrewRomanyk/Orchard/issues/421).** Archiving hides a project and stops its work. It is a pause that the same tap begins, so what may start is still asked in one place, and it comes back paused.
+
+- **Nothing in it changes until it is back,** also not by an old page: `Touches` in the store refuses each tap, and a journey lists the few that stay possible.
+- **Archiving asks only about what cannot be undone:** a worker that stops, or a task of another project that waits. Otherwise one tap does it, with "Undo".
+- **Outside it does nothing either.** Orchard looks at its artifacts only for an answer that is still due, tells no kind what happened until it is back, and refuses the owner's own action from an old page if no other project has that artifact.
+- **Deleting is a second step,** only for an archived project, with its name written. It takes every row that belongs to the project, which the foreign keys say, and Orchard's own folders of it. The owner's repository and the branches in it stay. The question says how many tasks have work that is in no branch there, and the tap counts only for that number.
+- **It is refused while a worker is not proven to have stopped,** because its agent could still write, and while a task of another project waits for one in it. Without that wait the other one could start.
+- **A crash in between leaves only folders.** The store names them until the Host has removed them, also at its next start.
+- The copies of the data from before an upgrade still have the project, until the owner deletes those.
+
 ### A paused project
 
 **See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111).** In a paused project only the owner's own taps start anything. Everything that starts by itself waits, also after a restart, and nobody asks a tool in the background.

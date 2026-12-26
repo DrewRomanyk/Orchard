@@ -131,6 +131,30 @@ impl Places {
         self.root.join("prepared").join(project)
     }
 
+    /// All that is here of a project that was deleted, with the folders of its `runs`.
+    pub fn of_project(&self, project: &str, runs: &[Worker]) -> Vec<PathBuf> {
+        let own = [
+            self.project(project),
+            self.notes(project),
+            self.prepared(project),
+        ];
+        let of_run = |worker: &Worker| {
+            let name = run_name(worker);
+            [
+                self.work(worker),
+                self.scratch(worker),
+                self.readable(worker),
+                self.kept(worker),
+                self.runs().join(&name),
+                self.plugin_notes().join(&name),
+                self.tool_logs().join(format!("{name}.log")),
+            ]
+        };
+        own.into_iter()
+            .chain(runs.iter().flat_map(of_run))
+            .collect()
+    }
+
     /// Copies for trials that a dead Host left, and folders it had half made or half removed.
     pub fn unused(&self) -> Vec<PathBuf> {
         let inside = |folder: PathBuf| {

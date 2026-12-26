@@ -352,7 +352,7 @@ impl Store {
             (point_name(says.point), says.reached, note),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(Ok(earlier.into()));
         }
         let board = Board::read(&mut tx, space).await?;

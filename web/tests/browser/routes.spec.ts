@@ -15,7 +15,7 @@ const ADDRESSES: Record<string, Address[]> = {
   "from when a thread could become a task": [
     ["#/threads/h2/task", "Turn into a task", "Why do people leave the first run?"],
     ["#/threads/h2/task?project=prj-orchard", "Turn into a task", "Why do people leave the first run?"],
-    ["#/projects/new?thread=h2", "Add a project", undefined],
+    ["#/projects/new?thread=h2", "Which repository?", undefined],
     ["#/projects/prj-orchard/new?thread=h2", "Write a task", undefined],
   ],
   "from when threads came": [
@@ -34,7 +34,8 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/settings/connected-tools", "Connected tools", "Settings"],
     ["#/settings/projects", "Projects", "Settings"],
     ["#/work", "All work", "All work"],
-    ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
+    // What was narrowed to a project is a page of its own now.
+    ["#/work?state=waiting&project=prj-orchard", "Orchard", "Orchard"],
   ],
   "from when a tool could read": [
     ["#/connected-tools", "Connected tools", "Settings"],
@@ -68,7 +69,7 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/inbox", "Home", "Home"],
     ["#projects", "Projects", "Settings"],
     ["#/projects/", "Projects", "Settings"],
-    ["#/projects/new", "Add a project", undefined],
+    ["#/projects/new", "Which repository?", undefined],
     ["#/projects/prj-orchard/new", "New task", undefined],
     ["#/tasks/t-late?phase=t-late-build&show=changes", "Changes", "Refuse late saves"],
     ["#/accounts", "Accounts", "Settings"],
@@ -108,9 +109,9 @@ test("back and forward go through a project, a task and what needs you", async (
   await opens("#/settings", "Settings");
   await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Projects" }).click();
   await opens("#/settings/projects", "Projects");
-  await page.getByRole("link", { name: "All projects" }).click();
-  await opens("#/projects", "Projects");
-  await page.getByRole("main").getByRole("link", { name: "Orchard", exact: true }).click();
+  await page.getByRole("main").getByRole("link", { name: /^Orchard/ }).click();
+  await opens("#/projects/prj-orchard/settings", "Settings of Orchard");
+  await (await sidebar(page)).getByRole("link", { name: "Orchard", exact: true }).last().click();
   await opens("#/projects/prj-orchard", "Orchard");
   await page.getByRole("main").getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
   await opens("#/tasks/t-late", "Refuse late saves from a stopped worker");

@@ -16,7 +16,8 @@ import { WriteTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
-import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
+import { NewProjectPage } from "./screens/NewProject.tsx";
+import { ProjectPage } from "./screens/Project.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
@@ -43,7 +44,7 @@ const ROUTES = [
   route("needs-you", () => <HomePage />),
   route("answers", () => <AnswersPage />),
   route("work", (_, query) => <WorkPage params={query} />),
-  route("projects", () => <ProjectsPage />),
+  route("projects", () => <SettingsPage section="projects" />),
   route("projects/new", (_, query) => <NewProjectPage thread={query.get("thread") || undefined} />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
   route("projects/:project/new", ({ project }, query) => (query.get("draft") === null && !query.get("thread") ? <NewTaskPage projectId={project} />

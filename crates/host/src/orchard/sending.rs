@@ -740,6 +740,8 @@ impl Orchard {
     /// With `accepting`, as if the owner had accepted that result already.
     pub(super) async fn ready_to_send(&self, task: &str, accepting: Option<&str>) -> Reply<Ready> {
         let mut view = self.view_once(task, accepting).await?;
+        // Nothing outside is asked for an archived one.
+        let project = self.project_view(&view.summary.project).await?;
         if let Some(one) = &view.sending
             && let SendingState::Half { .. } = one.state
         {
@@ -747,7 +749,6 @@ impl Orchard {
             self.look_at_sending(&view.summary.project, one).await?;
             view = self.view_once(task, accepting).await?;
         }
-        let project = self.project_view(&view.summary.project).await?;
         let instead = view.sending.as_ref().map(show::sending);
         if let Some(one) = &view.sending {
             match one.state {

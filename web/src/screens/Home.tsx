@@ -9,19 +9,17 @@ import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { beginWalk, keepPlaces, useLines, type Waiting } from "../frame/lines.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
-import type { State } from "../frame/state.ts";
 import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
-import { updateWords } from "../ui/kinds.ts";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
-import { useClock } from "../ui/settings.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useDraft, useMinute, useRead } from "../ui/use.ts";
-import { count, howLong, priorityWord, short } from "../ui/words.ts";
+import { useChange, useDraft, useRead } from "../ui/use.ts";
+import { count, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
 import { Ask } from "./Ask.tsx";
 import { approved, designChanged, worker, workerChanged } from "./facts.ts";
+import { COVERS, Long, Now, saysOf } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
@@ -171,40 +169,6 @@ function Table({ name, heads, framed = false, children }: { name: string; heads:
 
 /** A line that somebody wrote never begins a new one, so none can look like Orchard's own. */
 const ROW = "oneline relative grid items-center gap-x-3 border-t border-border hover:bg-hover has-aria-[current]:bg-accent";
-const COVERS = "font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid";
-
-/** What the owner is asked for, in one word, and the words of the row. */
-interface Says { kind: string; state: State | "complete"; title: ReactNode; about?: ReactNode }
-
-const KIND: Partial<Record<InboxItem["kind"], string>> = {
-  question: "Question", result: "Result", approve_design: "Design", start: "Start", continue: "Continue", stopped: "Stopped", unseen: "Not seen", branch: "Branch", pull_request: "Pull request", wish: "Pull request", action: "To send", news: "Updates",
-};
-
-function saysOf({ line, item, list: waits, thread, draft, initiative }: Waiting, tasks: TaskSummary[] | undefined): Says {
-  if (item) {
-    const task = tasks?.find((one) => one.id === item.taskId);
-    const phase = task?.phases.find((one) => one.id === item.phaseId)?.name;
-    const name = phase === undefined ? "the next phase" : phase;
-    // Until its task is here, the Host's own line stands there.
-    const title = <Inert text={task?.title ?? (item.kind === "question" ? item.detail : item.kind === "news" ? updateWords(item.title) : item.title)} />;
-    const about = item.kind === "question" || item.kind === "action" ? <Inert text={item.title} />
-      : item.kind === "news" ? <Inert text={updateWords(item.title)} />
-      : item.kind === "result" ? <Inert text={item.detail} />
-      : item.kind === "approve_design" ? "Read it and approve it"
-      : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>
-      : item.kind === "pull_request" ? "It stopped halfway"
-      : item.kind === "wish" ? "Decide whether it is opened"
-      : item.kind === "unseen" ? <>Orchard cannot see the worker of <Inert text={name} /></>
-      : item.kind === "stopped" ? <><Inert text={name} /> stopped{item.detail && <>. <Inert text={item.detail} /></>}</>
-      : item.kind === "continue" ? <>Continue <Inert text={name} /></> : <>Start <Inert text={name} /></>;
-    return { kind: KIND[item.kind] ?? "Task", state: item.kind as State, title, about };
-  }
-  if (line.of === "initiative") return { kind: "Initiative", state: "complete", title: <Inert text={initiative?.name ?? "An initiative"} />, about: "Is it complete?" };
-  if (waits) return { kind: "New tasks", state: "approve_design", title: "New tasks from the Lead" };
-  if (line.of === "lead") return { kind: "Lead", state: "start", title: "Your message to the Lead waits", about: "It needs your tap to start" };
-  if (line.of === "thread") return { kind: "Thread", state: "start", title: <Inert text={thread?.begins ?? "A thread"} />, about: "Your message waits for an agent" };
-  return { kind: "Draft", state: "approve_design", title: <Inert text={draft?.title ?? "A draft of a task"} />, about: draft && <>Written by <Inert text={draft.tool} /></> };
-}
 
 /** The whole row is the link, so this is no second one. A phone has no room for it. */
 const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "border-border")}>Open<ChevronRight /></span>;
@@ -239,13 +203,6 @@ function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting
   }
   if (waits) return <OfList message={waits.message} projectId={waits.projectId} project={project} decides={decides} plainly={plainly} draw={draw} />;
   return draw(plainly, OPENS);
-}
-
-/** Counts on by itself, and the exact time is a second look away. */
-function Long({ since }: { since: string }) {
-  const now = useMinute();
-  const clock = useClock();
-  return <time dateTime={since} title={clock(since)}>{howLong(since, now)}</time>;
 }
 
 /** The row draws what it says and offers. `plainly` is what it says while its decision is not short enough to be made there. */
@@ -358,15 +315,12 @@ function AtWork({ work: { inbox, tasks } }: { work: Work }) {
 
 function Running({ item, title }: { item: InboxItem; title: string }) {
   const lead = item.section === "waiting";
-  const { step } = item;
   return (
     <tr role="row" className={cn(ROW, RUNS)}>
       <td role="cell" className="flex p-0"><Glyph state="working" /></td>
       <td role="cell" className="p-0"><a href={href(["tasks", item.taskId], { phase: item.phaseId })} className={COVERS}><Inert text={title} /></a></td>
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">
-        {lead ? <>The Lead looks at its {item.kind}</>
-          : !step ? "Begins"
-          : step.kind === "ran" ? <>Runs <Inert text={step.text} /></> : step.kind === "edited" ? <>Changes <Inert text={step.text} /></> : <><Inert text={item.detail.replace(/^On /, "")} />: <Quote text={step.text} /></>}
+        <Now item={item} />
       </p></td>
       <td role="cell" className="hidden truncate p-0 text-sm text-muted-foreground @4xl:block">{!lead && <Inert text={item.detail} />}</td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={item.at} /></td>

@@ -91,7 +91,10 @@ impl Store {
         };
         let what = json(&("pause", project, newest, &shown));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let known: bool =
@@ -157,7 +160,10 @@ impl Store {
         let shown: BTreeSet<_> = starts.iter().map(|(id, n)| (&**id, *n)).collect();
         let what = json(&("go on", project, pause, &shown));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let now = ready(&mut tx, space, Some(project)).await?;
@@ -220,7 +226,7 @@ impl Store {
         let space = tap.space;
         let what = json(&("hold", task, shown));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, space, task).await? else {

@@ -393,6 +393,7 @@ impl Visitor {
             git: found.git,
             base: "main".into(),
             checks: checks.collect(),
+            how_to_try: None,
         };
         let project = desk.add_project(owner, new).await?.id;
         if self.only.is_some() {

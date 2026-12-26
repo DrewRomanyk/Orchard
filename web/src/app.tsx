@@ -9,6 +9,7 @@ import { SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/S
 import { TopBar, Where } from "./frame/TopBar.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { wayComes, whereIs } from "./frame/where.ts";
+import { JustArchived } from "./screens/Archived.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
 import { go, href, usePlace } from "./ui/route.ts";
@@ -97,6 +98,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
         {panel && room && <SidePanel panel={panel} walk={walk} />}
       </div>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
+      <JustArchived />
       <div className="warning"><Place id={FRAME} /></div>
       <Needs count={work.needs} say={voice.say} />
       <Notices inbox={work.inbox} projects={work.projects} />

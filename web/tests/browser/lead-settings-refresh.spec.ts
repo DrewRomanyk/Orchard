@@ -3,7 +3,7 @@ import { test, expect, type Orchard } from "./orchard.ts";
 const kept = { at: "2026-12-23T10:17:00Z", why: "The tool took too long." };
 
 async function settings(orchard: Orchard, page: import("@playwright/test").Page) {
-  await orchard.open("projects/prj-pack");
+  await orchard.open("projects/prj-pack/settings");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   return page.locator(".panel").filter({ hasText: "Who sees questions first?" });
 }

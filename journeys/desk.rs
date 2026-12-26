@@ -496,6 +496,7 @@ pub async fn new_project(store: &Store) -> Result<String> {
         git: "/repo/.git",
         base: "main",
         checks: &[],
+        how_to_try: None,
     };
     Ok(done(store.create_project(tap(), project).await?))
 }

@@ -112,6 +112,9 @@ test("the owner says no, and reads why one waits or is out of date", async ({ pa
   await expect(send(page)).toBeVisible();
 });
 
+/** The rule stands with where the project is on GitHub. */
+const unfold = (page: Page) => page.getByRole("button", { name: "Change where it is on GitHub" }).click();
+
 test("a no holds for the task until the owner lets their rule count there again", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = accepted(orchard);
@@ -124,6 +127,7 @@ test("a no holds for the task until the owner lets their rule count there again"
 
   await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
   const part = page.getByRole("region", { name: "On GitHub" }).getByRole("group", { name: "Who may open one without your tap" }).first();
+  await unfold(page);
   await part.getByRole("radio", { name: "The worker of a task, if it asks for one" }).check();
   await part.getByRole("button", { name: "Allow this" }).click();
   await expect(part).toContainText("You said so");
@@ -157,6 +161,7 @@ test("the owner allows it in a sentence that says all of it, and takes it back",
   accepted(orchard);
   await orchard.open("projects/prj-orchard/settings");
   const part = page.getByRole("region", { name: "On GitHub" }).getByRole("group", { name: "Who may open one without your tap" }).first();
+  await unfold(page);
   const allow = part.getByRole("button", { name: "Allow this" });
   await expect(part.getByRole("radio", { name: "Only you" })).toBeChecked();
   await expect(allow).toHaveCount(0);
@@ -180,6 +185,7 @@ test("the owner allows it in a sentence that says all of it, and takes it back",
     return one && { ...one, shown: "changed" };
   };
   await page.reload();
+  await unfold(page);
   await expect(part).toContainText("It opens nothing now.");
   await expect(says).toHaveText(String(before.says));
   await allow.click();
@@ -189,6 +195,7 @@ test("the owner allows it in a sentence that says all of it, and takes it back",
   // It goes somewhere else since, so the old yes opens nothing.
   mock.project("prj-orchard").upstream!.branch = "main";
   await page.reload();
+  await unfold(page);
   await expect(part).toContainText("It opens nothing now.");
   await expect(says).toContainText("for main");
   await expect(allow).toBeVisible();

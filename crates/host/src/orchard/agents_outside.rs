@@ -133,10 +133,7 @@ impl Orchard {
             entries.push(one);
         }
         let mut earlier = self.store.actions_of(SPACE, id).await?;
-        earlier.retain(|one| {
-            let task = one.for_task.as_ref();
-            linked.iter().any(|link| Some(&link.task) == task)
-        });
+        earlier.retain(|one| linked.iter().any(|link| one.is_for(&link.task)));
         let earlier = earlier.into_iter().take(MOST_EARLIER).map(proposed);
         Ok(ArtifactToRead {
             artifact: short.id,

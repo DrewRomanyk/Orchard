@@ -228,10 +228,12 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
                 says: says.clone(),
             })
             .collect(),
+        followed: task.followed.clone(),
         waited_for_by: task.waited_for_by.clone(),
         only_reads: task.only_reads,
         priority: ranked(task.ranked),
         initiative_id: task.initiative.clone(),
+        agent: task.agent.clone(),
     }
 }
 
@@ -1459,6 +1461,40 @@ pub fn at_work(
         }
     });
     running.collect()
+}
+
+/// `tasks` are all of the project.
+pub fn archiving(now: store::Archiving, tasks: &[store::TaskLine]) -> Archiving {
+    let title = |(task_id, title)| TaskTitle { task_id, title };
+    let requests = now.pull_requests.into_iter().map(|one| OpenRequest {
+        url: super::reviews::link(&one.host, &one.repository, &one.number.to_string()),
+        task_id: one.task,
+        title: one.title,
+        number: one.number,
+    });
+    Archiving {
+        newest: now.newest,
+        running: at_work(now.running, tasks, &[]),
+        open_tasks: now.open_tasks,
+        pull_requests: requests.collect(),
+        waited_for_by: now.waited_for_by.into_iter().map(title).collect(),
+        half_sent: now.half_sent.into_iter().map(title).collect(),
+    }
+}
+
+pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
+    ArchivedProject {
+        id: one.id,
+        name: one.name,
+        repo: one.repo,
+        base: one.base,
+        open_tasks: one.open_tasks,
+        tasks: one.tasks,
+        only_here: one.only_here,
+        pause: one.pause,
+        at: moment(one.at),
+        by: one.by,
+    }
 }
 
 /// `starts` has the reason of each one that cannot start at once. `tasks` are all of the project.

@@ -250,11 +250,12 @@ test("nothing moves for whoever asked for less motion", async ({ page }) => {
 });
 
 orchardTest("the classes of a component win over the present screens' own look", async ({ page, orchard }) => {
-  await orchard.open("projects");
-  const link = page.getByRole("main").getByRole("link", { name: "New project" });
-  await expect(link).toHaveCSS("color", "rgb(23, 42, 37)");
-  await link.evaluate((el) => el.classList.add("text-destructive"));
-  await expect(link).toHaveCSS("color", "rgb(164, 49, 42)");
+  await orchard.open("projects/prj-pack/settings");
+  await page.getByRole("button", { name: /^(Change the|Choose a) Lead$/ }).click();
+  const cancel = page.getByRole("main").getByRole("button", { name: "Cancel" });
+  await expect(cancel).toHaveCSS("color", "rgb(23, 42, 37)");
+  await cancel.evaluate((el) => el.classList.add("text-destructive"));
+  await expect(cancel).toHaveCSS("color", "rgb(164, 49, 42)");
 });
 
 test("the page itself does not contain this one", () => {

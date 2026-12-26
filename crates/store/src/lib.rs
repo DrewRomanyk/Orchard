@@ -1,4 +1,5 @@
 mod action_rules;
+mod archives;
 mod artifact_actions;
 mod artifact_links;
 mod artifact_moments;
@@ -46,6 +47,7 @@ mod workers;
 pub use action_rules::{
     Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, RulesFor, ToActFor,
 };
+pub use archives::{ArchivedProject, Archiving, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,
@@ -177,7 +179,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 52;
+pub const VERSION: i64 = 53;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -534,6 +536,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "artifact_actions",
             "settings",
             "TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings))",
+        ),
+        (
+            "artifact_actions",
+            "task_gone",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1))",
         ),
         ("artifacts", "place", "TEXT"),
         ("artifacts", "place_before", "TEXT"),

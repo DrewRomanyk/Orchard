@@ -30,7 +30,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 | Tap | Compared | The owner's own words and choices |
 |---|---|---|
-| `POST /api/projects` | `git` | `name` `repo` `base` `checks` |
+| `POST /api/projects` | `git` | `name` `repo` `base` `checks` `howToTry` |
 | `POST /api/projects/:id/settings` | `was` | `name` `base` `checks` |
 | `POST /api/projects/:id/priority` | `was` | `priority` |
 | `POST /api/projects/:id/upstream` | `was` | `upstream` |
@@ -42,6 +42,9 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/may-create` | `number` `says` `shown` | `who` `draft` `words` |
 | `POST /api/projects/:id/pause` | `newest` | `stops`, which has to name every worker that runs, or is absent |
 | `POST /api/projects/:id/go-on` | `pause` `starts` | |
+| `POST /api/projects/:id/archive` | `newest` `openTasks` `pullRequests` `waitedForBy` | `stops`, which has to name every worker that runs |
+| `POST /api/projects/:id/bring-back` | `pause` | |
+| `POST /api/projects/:id/delete` | `pause` `name` `onlyHere` | |
 | `POST /api/tasks/:id/go-on` | `pause` `pace` | |
 | `POST /api/tasks/:id/hold` | `pause` `pace` | |
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |

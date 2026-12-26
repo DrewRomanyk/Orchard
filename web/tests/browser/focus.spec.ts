@@ -165,7 +165,8 @@ test("an answer and a refusal leave the search its focus", async ({ page, orchar
   await page.keyboard.type(" saves");
   await expect(field(page)).toHaveValue("late saves");
   await closeSearch(page);
-  await expect(save).toBeFocused();
+  // Nothing is left to save, so the button is gone.
+  await expect(page.locator("#main h1")).toBeFocused();
 
   await orchard.open("tasks/t-council");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
@@ -189,6 +190,7 @@ test("an answer and a refusal leave the search its focus", async ({ page, orchar
 
 test("an answer and a refusal leave the field its focus in which the owner writes by now", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard/settings");
+  await page.getByRole("button", { name: "Change how a result is tried" }).click();
   const line = page.getByLabel("A line beside the link, if you want one");
   await page.getByLabel("Name", { exact: true }).fill("Orchard two");
   const answers = await hold(page, "**/api/projects/prj-orchard/settings");

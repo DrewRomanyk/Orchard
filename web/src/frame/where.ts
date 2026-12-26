@@ -59,7 +59,7 @@ export function whereIs([first = "", id, more]: string[], { projects, tasks, thr
     if (id === undefined) return [all];
     if (id === "new") return [all, own("New project", href(["projects", "new"]))];
     const its = project(id);
-    return its.length ? [all, ...its, ...(more !== undefined && Object.hasOwn(OF_PROJECT, more) ? [own(OF_PROJECT[more]!, href(["projects", id, more]))] : [])] : [];
+    return its.length ? [...its, ...(more !== undefined && Object.hasOwn(OF_PROJECT, more) ? [own(OF_PROJECT[more]!, href(["projects", id, more]))] : [])] : [];
   }
   if (first === "kinds") {
     const all = own("Artifact types", href(["kinds"]));

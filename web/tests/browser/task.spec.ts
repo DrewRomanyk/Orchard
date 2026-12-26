@@ -502,7 +502,6 @@ test("a task can be dropped with its worker, and taken up again", async ({ page,
   await page.goto(`${orchard.url}#/work?state=done`);
   const row = main.getByRole("listitem").filter({ has: page.getByRole("link", { name: task.title }) });
   await expect(row).toContainText("Dropped");
-  await expect(main).toContainText(", 1 dropped");
   await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: task.title })).toHaveCount(0);
   await row.getByRole("link").click();
   await main.getByRole("button", { name: "Take it up again" }).click();

@@ -35,6 +35,8 @@ export const read = {
   projects: "/api/projects" as Read<T.Project[]>,
   /** What a folder belongs to, before it is connected. */
   repository: (folder: string) => `/api/repository?folder=${encodeURIComponent(folder)}` as Read<T.Repository>,
+  /** The folders in one, to choose a repository from. Without one, those where the owner has others. */
+  folders: (at: string) => `/api/folders${at && `?at=${encodeURIComponent(at)}`}` as Read<T.Folders>,
   accounts: "/api/accounts" as Read<T.Account[]>,
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
@@ -93,6 +95,10 @@ export const read = {
   proposals: (id: T.Id) => `${project(id)}/proposals` as Read<T.Proposal[]>,
   /** What pausing it, or going on, would be about now. */
   pausing: (id: T.Id) => `${project(id)}/pause` as Read<T.Pausing>,
+  /** What archiving it would be about now. */
+  archiving: (id: T.Id) => `${project(id)}/archive` as Read<T.Archiving>,
+  /** Those that the owner can bring back, the newest first. */
+  archived: "/api/archived-projects" as Read<T.ArchivedProject[]>,
   leadNotes: (id: T.Id) => `${project(id)}/lead/notes` as Read<T.Changes>,
   kinds: kinds as Read<T.Kinds>,
   /** Of all tasks. */

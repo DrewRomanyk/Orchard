@@ -178,7 +178,7 @@ test("the owner chooses the model of the Lead with its account, and it counts fr
   const { mock } = orchard;
   const project = mock.project("prj-pack");
   project.lead = { accountId: "acc-codex", startsItself: false, status: "idle", isEnding: false, had: 0, waiting: [] };
-  await orchard.open("projects/prj-pack");
+  await orchard.open("projects/prj-pack/settings");
   const change = page.getByRole("button", { name: "Change the Lead" });
   const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
   await change.click();
@@ -198,6 +198,7 @@ test("the owner chooses the model of the Lead with its account, and it counts fr
   await panel.getByRole("button", { name: "I read what changed" }).click();
   await panel.getByRole("button", { name: "Save this Lead" }).click();
   await expect(panel).toHaveCount(0);
+  await page.getByText("What it did and what it may do").click();
   await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("Asks forgpt-large, with the effort that Codex takes by itself");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ accountId: "acc-codex", asks: { model: "gpt-large" }, was: { accountId: "acc-codex", startsItself: false } });
 
