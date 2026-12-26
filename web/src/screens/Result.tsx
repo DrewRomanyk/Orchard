@@ -202,7 +202,7 @@ function WhyYours({ offer, returning }: { offer: PhaseResult["offer"]; returning
   return (
     <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
       <p><b>Why you have this, and not the Lead:</b> <Inert text={offer.because} /></p>
-      {offer.note && <Said by="What the Lead wrote"><Doc text={offer.note} top={5} /></Said>}
+      {offer.note && <Said lead="asks" by="What the Lead wrote"><Doc text={offer.note} top={5} /></Said>}
       {offer.repair && !returning && <Said by="What the Lead would ask the worker to change"><Doc text={offer.repair} top={5} /></Said>}
     </div>
   );
@@ -215,7 +215,7 @@ function Decided({ result, phase, view: { task, open, accounts } }: { result: Ph
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 border-t border-border pt-3">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.leadSaid === undefined ? <Inert text={d.by} /> : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
-      {d.leadSaid !== undefined && <Said by="Why the Lead accepted it"><Doc text={d.leadSaid} top={5} /></Said>}
+      {d.leadSaid !== undefined && <Said lead="says" by="Why the Lead accepted it"><Doc text={d.leadSaid} top={5} /></Said>}
       {d.checks && <ChecksThen then={d.checks} now={checksFor(result.commit, phase)} />}
       {/* Until the next worker takes it, the note stands below with whatever else that one gets first. */}
       {d.note && (task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note) ? <p>The note stands below.</p> : <Said by={d.kind === "accepted" ? "What the owner tested" : d.note === repair ? "With the note, in the Lead’s words" : "With the note"}><Doc text={d.note} top={5} /></Said>)}

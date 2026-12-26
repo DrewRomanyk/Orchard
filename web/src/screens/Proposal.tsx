@@ -91,7 +91,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
       </div>
       {open && <InShort list={list} accounts={accounts} starter={starter} />}
       {!open && <Decided list={list} />}
-      <Said by={`The Lead, with ${accountName(accounts, list.accountId)}`}>
+      <Said lead={open ? "asks" : "says"} by={`The Lead, with ${accountName(accounts, list.accountId)}`}>
         <p><Inert text={list.why} /></p>
         <p className="text-sm text-muted-foreground"><When at={list.at} /></p>
       </Said>
