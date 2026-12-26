@@ -491,6 +491,19 @@ fn limits(schema: &Value) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    #[ignore = "prints a sample for contracts/worker-tools/measure.py"]
+    fn measure_agent_input() {
+        use crate::orchard::{LEAD, THREAD, WORKER};
+        for (role, prompt) in [(Role::Worker, WORKER), (Role::Lead, LEAD), (Role::Thread, THREAD)] {
+            let own = Tool::ALL.into_iter().filter(|t| t.is_for(role));
+            let tools: Vec<_> = own.map(|t| t.listed(role)).collect();
+            println!("INPUT {}", json!([role, "prompt", prompt]));
+            println!("INPUT {}", json!([role, "server", crate::bridge::INSTRUCTIONS]));
+            println!("INPUT {}", json!([role, "tools", tools]));
+        }
+    }
+
     fn names(role: Role) -> Vec<&'static str> {
         let own = Tool::ALL.into_iter().filter(|tool| tool.is_for(role));
         own.map(Tool::name).collect()

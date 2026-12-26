@@ -4195,3 +4195,41 @@ esac
     assert_eq!(phase(&ended, BUILD)["waiting"], json!([]));
     orchard.stop();
 }
+
+/// The first two replies of real runs for contracts/worker-tools/measure.py.
+#[test]
+#[ignore = "prints a sample for the measurement script"]
+fn measure_agent_input() {
+    let (place, orchard, project, task) = a_task("hang\n");
+    let sample = |role: &str, run: &Value| {
+        for tool in ["get_brief", "take_messages"] {
+            let answer = told(&place, run, tool, &json!({})).unwrap();
+            let (data, next) = answer.rsplit_once("\n\n").unwrap();
+            let mut data: Value = serde_json::from_str(data).unwrap();
+            for line in data.get_mut("conversation").and_then(Value::as_array_mut).into_iter().flatten() {
+                line["at"] = "when".into();
+            }
+            for key in ["baseCommit", "projectFiles"] {
+                if data.get(key).is_some() {
+                    data[key] = key.into();
+                }
+            }
+            let text = format!("{}\n\n{next}", serde_json::to_string_pretty(&data).unwrap());
+            println!("INPUT {}", json!([role, tool, text]));
+        }
+    };
+    place.script("lead", "hang\n");
+    place.script("thread", "hang\n");
+    orchard.add_lead(&project);
+    let thread = json!({"text": "Can I export a month?", "accountId": STAND_IN, "signedIn": STAND_IN});
+    let ask = json!({
+        "text":thread["text"], "accountId":STAND_IN, "signedIn":STAND_IN, "generation":0,
+        "working":false, "newest":0, "reviewed":false
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
+    sample("lead", &lead_at_work(&place));
+    sample("worker", phase(&orchard.start_phase(&task, BUILD), BUILD));
+    orchard.tap("/api/threads", &thread);
+    let ids = place.rows("SELECT phase FROM threads");
+    sample("thread", &json!({"id":ids[0], "run":{"generation":1}}));
+}

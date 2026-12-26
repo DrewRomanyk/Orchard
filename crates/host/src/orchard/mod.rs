@@ -77,7 +77,7 @@ use tokio::{
 pub use demo::Demo;
 pub use previews::PREVIEW_PORTS;
 #[cfg(test)]
-pub(crate) use runs::{LEAD, WORKER};
+pub(crate) use runs::{LEAD, THREAD, WORKER};
 
 use crate::{
     Feed, Host, HostKey, RoomTools,
