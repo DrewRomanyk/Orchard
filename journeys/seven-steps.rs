@@ -372,14 +372,10 @@ fn wait_for_owner(orchard: &Orchard, task: &str) -> Value {
 fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     let orchard = Orchard::demo();
     let began = Instant::now();
-    let needs_you = || {
-        let inbox = orchard.get("/api/inbox");
-        let items = inbox["items"].as_array().unwrap().iter();
-        items.filter(|item| item["section"] == "needs_you").count()
-    };
     // The link comes once everything stands where it is meant to, so the first page moves no more.
-    let first = needs_you();
-    assert_eq!(first, 8);
+    let inbox = orchard.get("/api/inbox");
+    let lines = inbox["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 8, "{lines:#?}");
     let project = orchard.get("/api/projects")[0].clone();
     let repo = PathBuf::from(text(&project["repo"]));
     assert_eq!(orchard.get("/api/session")["demo"], true);
@@ -1262,12 +1258,24 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
     let project = text(&orchard.get("/api/projects")[0]["id"]).to_owned();
     let at = |what: &str| format!("/api/projects/{project}{what}");
     let list = |what: &str| orchard.get(&at(what)).as_array().unwrap().clone();
+    // A decision can wake it before it is asked.
+    let at_rest = || {
+        let began = Instant::now();
+        loop {
+            let lead = orchard.get("/api/projects")[0]["lead"].clone();
+            if lead["status"] != "working" && lead["isEnding"] != true {
+                break lead["run"].clone();
+            }
+            assert!(began.elapsed().as_secs() < 60, "{order:?}: {lead:#}");
+            sleep(Duration::from_millis(100));
+        }
+    };
     // The answer begins like this, and brings that many lists.
     let ask = |says: &str, begins: &str, brings: usize, thread: Option<Value>| {
-        let lead = orchard.get("/api/projects")[0]["lead"].clone();
+        let run = at_rest();
         let (before, lists) = (list("/lead/messages"), list("/proposals"));
         let mut body = json!({
-            "text": says, "generation": lead["run"]["generation"], "working": false,
+            "text": says, "generation": run["generation"], "working": false,
             "newest": before.last().unwrap()["n"], "reviewed": false,
         });
         orchard.choose(&mut body, DEMO_ACCOUNT);
@@ -1275,15 +1283,7 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
             body["thread"] = thread;
         }
         orchard.tap(&at("/lead/messages"), &body);
-        let began = Instant::now();
-        let run = loop {
-            let lead = orchard.get("/api/projects")[0]["lead"].clone();
-            if lead["status"] != "working" && lead["run"]["closing"] != true {
-                break lead["run"].clone();
-            }
-            assert!(began.elapsed().as_secs() < 60, "{order:?}: {lead:#}");
-            sleep(Duration::from_millis(100));
-        };
+        let run = at_rest();
         let now = list("/lead/messages");
         let whole = (now.len(), before.len() + 2);
         assert_eq!(whole.0, whole.1, "{order:?}, {says}: {run:#} {now:#?}");

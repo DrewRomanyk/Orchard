@@ -411,7 +411,9 @@ async fn host(
             None => offer_links(door, port),
             // A half empty page would jump until its agents are done.
             Some(filled) => {
-                println!("Its projects are being filled with work. The link comes in about half a minute.");
+                println!(
+                    "Its projects are being filled with work. The link comes in about half a minute."
+                );
                 tokio::spawn(async move {
                     let _ = filled.await;
                     offer_links(door, port);

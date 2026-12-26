@@ -967,9 +967,10 @@ impl Visitor {
             let projects = desk.projects().await?;
             let lead = projects.iter().find(|one| one.id == project);
             let lead = lead.and_then(|one| one.lead.as_ref());
-            if lead
-                .is_some_and(|lead| lead.status == LeadStatus::Working || !lead.waiting.is_empty())
-            {
+            let busy = |lead: &Lead| {
+                lead.status == LeadStatus::Working || lead.is_ending || !lead.waiting.is_empty()
+            };
+            if lead.is_some_and(busy) {
                 return Ok(false);
             }
             for task in desk.project_tasks(project).await? {
