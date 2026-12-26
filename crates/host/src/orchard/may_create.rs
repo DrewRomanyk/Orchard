@@ -530,10 +530,10 @@ impl Orchard {
             };
             let count = tries.entry(one.result.clone()).or_default();
             *count += 1;
-            if *count >= TRIES || fault::waited() {
-                if let Err(no) = self.ask_owner(&one, &refusal.message).await {
-                    eprintln!("Nobody asked about a pull request: {}", no.message);
-                }
+            if (*count >= TRIES || fault::waited())
+                && let Err(no) = self.ask_owner(&one, &refusal.message).await
+            {
+                eprintln!("Nobody asked about a pull request: {}", no.message);
             }
         }
         if let Err(refusal) = self.go_on_by_rules().await {

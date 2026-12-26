@@ -498,12 +498,14 @@ fn stops(point: &str) {
 
 #[test]
 fn a_stop_before_anything_leaves_opens_it_once_all_the_same() {
-    ["wish kept", "create ready", "create recorded"].map(stops);
+    ["wish kept", "create ready", "create recorded"]
+        .into_iter()
+        .for_each(stops);
 }
 
 #[test]
 fn a_stop_while_it_leaves_opens_it_once_all_the_same() {
-    ["kind asked", "sending ended"].map(stops);
+    ["kind asked", "sending ended"].into_iter().for_each(stops);
 }
 
 /// Orchard tries once more by itself. After that the owner hears of it.
@@ -539,32 +541,61 @@ fn one_that_fails_goes_on_once_and_then_waits_for_the_owner() {
     desk.is_there_once(&orchard, &task);
 }
 
-#[test]
-fn a_right_that_ended_goes_on_with_nothing() {
+/// One stopped on its way, and then something changes about the right that sent it.
+fn does_not_go_on_after(change: Change) -> String {
     let (desk, orchard, project) = begun(None);
     desk.set("kind-refuses", true);
     allow(&orchard, &project, ("by_itself", true, false));
     let task = orchard.add_task(&project, "Alarms");
     accept_all(&orchard, &task);
     ended(&orchard, &task, 1);
-    let number = orchard.get(&may_create(&project))["number"].clone();
-    let end = with_id(&json!({ "number": number }));
-    let now = orchard.tap(&may_create(&project), &end);
-    assert_eq!((&now["now"], &now["number"]), (&Value::Null, &json!(0)));
-    orchard.tap(&may_create(&project), &end);
+    change(&desk, &orchard, &project);
     desk.set("kind-refuses", false);
     orchard.stop();
     let orchard = Orchard::start(&desk.place);
-    let other = orchard.add_task(&project, "Louder");
-    accept_all(&orchard, &other);
-    let inbox = orchard.get("/api/inbox");
-    let items = inbox["items"].as_array().unwrap();
-    assert!(
-        items.iter().any(|one| one["kind"] == "pull_request"),
-        "{inbox}"
-    );
-    assert_eq!(orchard.task(&other)["pullRequest"], Value::Null);
+    let half = || {
+        let inbox = orchard.get("/api/inbox");
+        let mut items = inbox["items"].as_array().unwrap().iter();
+        items.any(|one| one["kind"] == "pull_request")
+    };
+    until("it is for the owner now", half);
     assert_eq!(desk.asked("create").len(), 1);
+    let sent = orchard.task(&task)["pullRequest"].clone();
+    assert_eq!(
+        (&sent["state"], &sent["shown"]["tries"]),
+        (&json!("half"), &json!(1))
+    );
+    text(&sent["problem"]).to_owned()
+}
+
+#[test]
+fn a_right_that_ended_or_is_about_something_else_goes_on_with_nothing() {
+    does_not_go_on_after(|_, orchard, project| {
+        let number = orchard.get(&may_create(project))["number"].clone();
+        let end = with_id(&json!({ "number": number }));
+        let now = orchard.tap(&may_create(project), &end);
+        assert_eq!((&now["now"], &now["number"]), (&Value::Null, &json!(0)));
+        orchard.tap(&may_create(project), &end);
+    });
+    let why = does_not_go_on_after(|desk, _, _| {
+        desk.place.git(&["config", "user.name", "Lee"]);
+    });
+    assert!(why.contains("Its author would be Lee"), "{why}");
+}
+
+#[test]
+fn a_new_right_opens_nothing_that_was_accepted_before() {
+    let (desk, orchard, project) = begun(None);
+    works(&desk, "", None);
+    let old = orchard.add_task(&project, "Louder");
+    accept_all(&orchard, &old);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let new = orchard.add_task(&project, "Alarms");
+    accept_all(&orchard, &new);
+    // Orchard looks at the older one first.
+    desk.is_there_once(&orchard, &new);
+    assert_eq!(orchard.task(&old)["pullRequest"], Value::Null);
+    assert_eq!(orchard.task(&old)["wish"], Value::Null);
 }
 
 #[test]
