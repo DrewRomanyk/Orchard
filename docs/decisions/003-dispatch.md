@@ -74,7 +74,7 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 
 The rule is in [`core`](../../crates/core/src/beforehand.rs).
 
-**Each project has a usual agent,** which is an account, a model and an effort. It is only chosen already where the owner starts something, and permits nothing. The agent that a task or a phase had last wins over it. Without either, the page proposes the agent that worked last in the project, or else the only one that can start (2026-12-26). It keeps that while the owner reads, because other tasks go on meanwhile. The button names the agent, and what the owner has to know about it stays open beside it. A project keeps only an agent that the owner took themselves.
+**Each project has a usual agent,** which is an account, a model and an effort. It is only chosen already where the owner starts something, and permits nothing. The agent that a task or a phase had last wins over it. Without either, the page proposes the agent of the task in the project that changed last, or else the only one that can start (2026-12-26). That is nearly always the one that worked there last, but the list of tasks does not say when an agent worked, and any change of a task counts. The page only proposes it and promises no more. As long as a tool has not said whether it can start, no other one counts as the only one. It keeps that while the owner reads, because other tasks go on meanwhile. The button names the agent, and what the owner has to know about it stays open beside it. A project keeps only an agent that the owner took themselves. Where one was proposed, they have to tick that too.
 
 ### An answer lets its phase go on
 

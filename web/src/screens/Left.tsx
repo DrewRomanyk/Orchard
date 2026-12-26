@@ -62,16 +62,21 @@ const Unknown = ({ value }: { value: WhatIsLeft }) => (
 
 const MORE = "Its tool says something else about its limits that Orchard does not know.";
 
-/** The limits of which little is left. */
+/** What is known of an account's limits, and those of which little is left. */
 export function useLittle(account: Account | undefined) {
-  const { value, now } = useLeft(account);
+  const { value, refusal, now } = useLeft(account);
   const readAt = value?.readAt;
-  return { few: value && readAt !== undefined ? lowest(stillLeft(value, now ?? Date.parse(readAt))).filter(({ left }) => left <= LITTLE) : [], readAt, now };
+  const all = value && readAt !== undefined ? stillLeft(value, now ?? Date.parse(readAt)) : [];
+  return { known: all.length > 0, asking: value ? value.reading : !refusal, few: lowest(all).filter(({ left }) => left <= LITTLE), readAt, now };
 }
 
-/** One line beside Start, which never waits for it, and only once little is left. Start says itself if an account is not ready. */
+/**
+ * One line beside Start, which never waits for it, and only once little is left or nobody knows. Start says itself if an
+ * account is not ready, and one that is paid by use has no such limits.
+ */
 export function LeftOn({ account }: { account: Account }) {
-  const { few, readAt, now } = useLittle(account);
+  const { known, asking, few, readAt, now } = useLittle(account);
+  if (!known) return !asking && account.available && account.byUse === undefined && <p className="text-sm text-muted-foreground">Orchard does not know what is left on <b><Inert text={account.name} /></b>.</p>;
   return readAt !== undefined && few.length > 0 && (
     <p className="text-sm text-muted-foreground">
       Little is left on <b><Inert text={account.name} /></b>: {few.map((one, i) => (

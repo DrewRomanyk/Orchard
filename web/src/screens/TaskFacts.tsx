@@ -74,7 +74,7 @@ export function Details({ phase, view: { task, project, accounts }, open = false
     <>
       <Facts rows={[
         ...row(commit, "Commit", () => <code>{short(commit!)}</code>),
-        ...row(branch, "Branch", () => <code><Inert text={branch!} /></code>),
+        ...row(branch, "Branch", () => <><code><Inert text={branch!} /></code>{result && !result.decision && !task.review && !phase.readOnly && ". It comes into your repository once you accept the result"}</>),
         ...row(baseCommit, "Started from", () => <><code>{short(baseCommit!)}</code>{phase.baseMoved ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</> : ", still the newest"}</>),
         ...row(save, "Last save", () => <><Quote text={save!.note} />, <code>{short(save!.commit)}</code>, <When at={save!.at} /></>),
         ...row(result, "Made", () => <When at={result!.at} />),

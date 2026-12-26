@@ -298,6 +298,8 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       goes ? "Accepted, and Orchard is sending it" : task.review ? "Review accepted" : `Accepted commit ${short(was.result.commit)}`, goes ? one.key : `tested ${phase.id}`);
   };
   const leave = () => { setDespite(false); setReturning(undefined); focusOn(`r-${phase.id}`); };
+  // It can appear where the tap was that led here. The rest of a double click does not take that back.
+  const goBack = <Button variant="outline" onClick={(tap) => { if (tap.detail < 2) leave(); }}>Go back</Button>;
   const label = !sends ? (task.review ? "Accept review" : "Accept") : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
   const next = <Follows view={view} />;
   // Beside its own changes or checks the owner accepts it only if the page has nothing else to say that a yes rests on.
@@ -306,9 +308,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const plain = checks.length > 0 && checks.every((c) => c.state === "pass") && !result.gaps.length && !result.findings?.length && result.review?.word !== "findings" && !result.steered
     && !result.offer?.because && !tested.old && !view.projectUnread && !older && !task.design.edit && !(last && one.refusal)
     && !task.requests.some((r) => r.phaseId === phase.id && r.state === "open") && (!sends || isReady(one) && goesPlainly(task, one));
-  // A review leaves nothing behind but its words.
-  const does = task.review ? undefined : sends ? isReady(one) && <Goes of={one} />
-    : phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository, and merges nothing.</>;
+  const says = result.offer?.because || own || tested.old || (last && !back && !only);
 
   let dock: ReactNode;
   if (back) {
@@ -323,7 +323,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
           {follows === "continues" && account && <GoesOnWith account={account} phase={phase} held={isHeld(task, project)} />}
         </>
       )}>
-        <Button variant="outline" onClick={leave}>Go back</Button>
+        {goBack}
         <Act look="go" change={change} shown={about} off={follows === "loads" ? (view.projectUnread ? NO_BRANCHES : "Off until its account has loaded.") : !note.trim() && "Write what should change."} onAct={({ run, account, plan, newest, without, pause, from, ...was }) =>
           send(was, { decision: "send_back", note: note.trim(), ...(follows === "continues" && run && account && from && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }) },
             (now) => `Sent back. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(), key)}>Ask for changes</Act>
@@ -336,42 +336,49 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
           <b>The checks do not support this commit.</b> <Inert text={problem} />. If you accept it anyway, that stays on record.
         </p>
       )}>
-        <Button variant="outline" onClick={leave}>Go back</Button>
+        {goBack}
         <Act look="stop" change={change} shown={shown} off={sends && isReady(one) && one.off} onAct={(was) => accept(was, { despiteChecks: true })}>{label} despite the checks</Act>
       </Decide>
     );
   } else {
+    // What failed is repaired, unless the owner knows better. The filled button stands last.
+    const failed = !covered && checks.some((c) => c.state === "fail");
+    const changes = <Button variant={failed ? "default" : "outline"} onClick={() => setReturning(result.id)}>Ask for changes</Button>;
     const button = (
-      <Act look="go" change={change} shown={shown} off={sends && isReady(one) && one.off} late="Still asking GitHub…" onAct={(was) => {
+      <Act look={failed ? "plain" : "go"} change={change} shown={shown} off={sends && isReady(one) && one.off} late="Still asking GitHub…" onAct={(was) => {
         if (was.checks.every((c) => c.state === "pass")) return accept(was);
         setDespite(true);
         focusOn(`d-${phase.id}`);
-      }}>{label}{problem ? "…" : ""}</Act>
+      }}>{label}{failed ? " despite the checks…" : problem ? "…" : ""}</Act>
     );
     const ways: Partial<Record<Way, string>> = {
       open: isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : "Accept and open the pull request",
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide next={next} here={beside} above={covered && plain && does && <p className="text-sm text-muted-foreground">{does}</p>}>
-        <Button variant="outline" onClick={() => setReturning(result.id)}>Ask for changes</Button>
+      <Decide next={next} here={beside} above={covered && plain && sends && isReady(one) && <p className="text-sm text-muted-foreground"><Goes of={one} /></p>}>
+        {!failed && changes}
         {covered && !plain ? <Uncover of={covered} /> : last && !one.refusal ? (
-          <Ways<Way> of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {
+          <Ways<Way> plain={failed} of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {
             choose({ about: result.id, only: way === "only" });
             if (way !== "only" && isReady(one) && ways.draft) one.write({ draft: way === "draft" });
           }}>{button}</Ways>
         ) : button}
+        {failed && changes}
       </Decide>
     );
   }
   return (
-    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-4 empty:hidden">
-      <h3 id={id} className="sr-only">What a yes does</h3>
-      <WhyYours offer={result.offer} returning={back} />
-      {(own || tested.old) && <><OldWords words={tested} set={setTested} />{own && <Said by="What you tested yourself"><Doc text={own} top={4} /></Said>}</>}
-      {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} one={one} busy={change.busy} folded /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
-      {!sends && !back && does && <p className="text-sm text-muted-foreground">{does}</p>}
+    <>
+      {says && (
+        <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-4">
+          <h3 id={id} className="sr-only">Before you decide</h3>
+          <WhyYours offer={result.offer} returning={back} />
+          {(own || tested.old) && <><OldWords words={tested} set={setTested} />{own && <Said by="What you tested yourself"><Doc text={own} top={4} /></Said>}</>}
+          {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} one={one} busy={change.busy} folded /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
+        </section>
+      )}
       {dock}
-    </section>
+    </>
   );
 }

@@ -37,7 +37,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task),
   };
-  const { chosen, agent: { choosing, picked, keeps } } = itself;
+  const { chosen, agent: { choosing, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
   const { closes, running, results, leftOut: left } = now;
   const starts = itself.phases.length > 0;
@@ -46,7 +46,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   const shown = useShown(known && (itself.sure || !begins) ? now : undefined, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
-    checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked || !begins),
+    checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.
@@ -66,7 +66,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
       ...(startsItself && { startsItself }),
     }, {
-      say: (now) => `Approved r${was.revision}. ${startsItself ? now.startsItself?.says ?? "It has started." : "Nothing has started."}`,
+      say: (now) => `Approved r${was.revision}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
       shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
     });
   };

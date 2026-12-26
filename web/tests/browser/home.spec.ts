@@ -126,6 +126,7 @@ const UNUSUAL: Record<string, (mock: Mock) => void> = {
   "the account is paid by use": only((codex) => (codex.byUse = { mark: "m1", number: 1 })),
   "the account is at its limit": only((codex) => (codex.limit = { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } as NonNullable<Account["limit"]>)),
   "little is left of a limit": only((_, mock) => mock.left.set("acc-codex", { limits: [{ name: "5 hours", left: 9 }] } as never)),
+  "nobody knows what is left of its limits": only((_, mock) => mock.left.delete("acc-codex")),
   "what the owner allowed is used up": only((codex) => (codex.budget = "spent")),
   "the tool is signed out": only((codex) => Object.assign(codex, { available: false, why: "Signed out." })),
   "the tool is still asked": only((codex) => Object.assign(codex, { asking: true })),
@@ -152,11 +153,11 @@ for (const [name, change] of Object.entries(UNUSUAL)) {
     expect(orchard.sent()).toEqual([]);
   });
 }
-for (const what of ["accounts", "projects"]) {
+for (const [what, path] of [["accounts", "accounts"], ["projects", "projects"], ["limits", "accounts/acc-codex/left"]]) {
   test(`a question is only opened from its row until the ${what} have loaded`, async ({ page, orchard }) => {
     let free = () => undefined as void;
     const late = new Promise<void>((resolve) => { free = resolve; });
-    await page.route(`**/api/${what}`, async (route) => { await late; await route.continue(); });
+    await page.route(`**/api/${path}`, async (route) => { await late; await route.continue(); });
     await orchard.open();
     const question = row(page, REPLAY);
     await expect(question).toBeVisible();

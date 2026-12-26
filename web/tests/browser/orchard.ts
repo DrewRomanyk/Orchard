@@ -165,7 +165,7 @@ export async function more(page: Page, name: string | RegExp): Promise<Locator> 
 /** Takes an agent for a start. The list is there at once only where none stands beside the tap yet. */
 export async function takes(part: Page | Locator, name: string | RegExp): Promise<Locator> {
   const list = part.getByRole("group", { name: "Which agent?" });
-  const change = part.getByRole("button", { name: "Change", exact: true });
+  const change = part.getByRole("button", { name: /^Change( the agent of .*)?$/ });
   await expect(list.or(change).first()).toBeVisible();
   if (!await list.isVisible()) await change.click();
   const one = list.getByRole("radio", { name });

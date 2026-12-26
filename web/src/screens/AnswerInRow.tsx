@@ -19,8 +19,10 @@ export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task:
   const accounts = useAccounts().value;
   const of = asks && { ...asks, project, accounts };
   const { next, account } = of ? follows(of) : {};
-  const { few } = useLittle(next === "continues" && account && hasLimits(account) ? account : undefined);
-  const starts = next === "continues" && account !== undefined && plainStart(asks!.phase, project, account) && few.length === 0 ? account : undefined;
+  const limited = account !== undefined && hasLimits(account);
+  const { known, few } = useLittle(next === "continues" && limited ? account : undefined);
+  const enough = !limited || (known && few.length === 0);
+  const starts = next === "continues" && account !== undefined && plainStart(asks!.phase, project, account) && enough ? account : undefined;
   const offered = starts || next === "older" ? of : undefined;
   const shown = useAnswering(offered);
   const change = useChange();
