@@ -91,7 +91,7 @@ function KindRow({ kind }: { kind: Kind }) {
   const subtitle = rests
     ? "Some of your changes don’t fit any more"
     : diffCount > 0
-      ? override!.changes[0]!
+      ? count(diffCount, "change") + " from Orchard’s version"
       : actions.length > 0
         ? actions.slice(0, 3).map((a) => a.title).join(", ")
         : description;
@@ -99,7 +99,7 @@ function KindRow({ kind }: { kind: Kind }) {
     <li>
       <a href={href(["kinds", id])} className="flex min-h-touch items-center gap-3 px-4 py-3 text-foreground no-underline hover:bg-hover">
         <KindIcon icon={icon} />
-        <span className="min-w-0 flex-1">
+        <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="flex flex-wrap items-center gap-2">
             <span className="font-semibold"><Inert text={title} /></span>
             {needs ? <span className="text-xs"><Sign state="action">{newer ? "Update waiting" : "Needs your yes"}</Sign></span>
@@ -107,7 +107,7 @@ function KindRow({ kind }: { kind: Kind }) {
               : rests ? <span className="rounded-sm bg-destructive-soft px-1.5 py-0.5 text-xs font-semibold text-destructive">Needs attention</span>
               : diffCount > 0 && <ChangedMark />}
           </span>
-          <span className={cn("block truncate text-xs", rests ? "text-destructive" : "text-muted-foreground")}><Inert text={subtitle} /></span>
+          <span className={cn("line-clamp-1 text-xs", rests ? "text-destructive" : "text-muted-foreground")}><Inert text={subtitle} /></span>
         </span>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
       </a>
@@ -208,10 +208,10 @@ function KindDetail({ kind }: { kind: Kind }) {
         </div>
         {!hasActions ? <p className="text-sm text-muted-foreground">Only reads — no actions.</p> : (
           <div className="overflow-hidden rounded-lg border border-border bg-background">
-            <div className="hidden grid-cols-[minmax(0,1.15fr)_minmax(0,1.5fr)_auto] gap-4 border-b border-border bg-hover px-4 py-2 text-xs font-medium text-muted-foreground sm:grid">
+            <div className="hidden grid-cols-[minmax(0,1.05fr)_minmax(0,1.5fr)_11.5rem] gap-4 border-b border-border bg-hover px-4 py-2 text-xs font-medium text-muted-foreground sm:grid">
               <span>Action</span>
               <span>What it does</span>
-              <span>Who may</span>
+              <span className="text-right">Who may</span>
             </div>
             <ul className="list-none divide-y divide-border">
               {kind.actions.map((action) => (
@@ -230,10 +230,10 @@ function KindDetail({ kind }: { kind: Kind }) {
 
       {/* Section 2: Where it differs from Orchard's version, with one tap back to the original. */}
       {override && override.changes.length > 0 && (
-        <section aria-label="What is different for you now" className="grid gap-3 rounded-lg border border-border bg-background p-4">
+        <section aria-labelledby="different-from-orchard" className="grid gap-3 rounded-lg border border-border bg-background p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold">Different from Orchard’s version</h2>
+              <h2 id="different-from-orchard" className="text-base font-semibold">Different from Orchard’s version</h2>
               <ChangedMark label={count(override.changes.length, "change")} />
             </div>
             <Button variant="outline" size="sm" onClick={() => setReverting({ label: `Reset all changes on “${title}” back to Orchard’s version?`, text: undefined })}>
@@ -317,50 +317,61 @@ function ActionRow({ kind, action, onReset }: { kind: Kind; action: KindAction; 
   const def = actionOverride(kind, action.name);
   const places = actionPlaces(kind, action.name);
   const changed = Object.keys(action.from).length > 0 || def !== undefined || places.length > 0;
+  const effectiveTitle = def?.title ?? action.title;
+  const originalTitle = action.standsInFor ?? (def?.title && def.title !== action.title ? action.title : undefined);
   const defaultWho = whoIn(kind, action.name)?.who;
   const whoText = whoLabel[defaultWho ?? "owner"];
+  const fixedEntries: { key: string; label: string; value: string }[] = action.fixed.length > 0
+    ? action.fixed.map(({ name, title: label, value, valueTitle }) => ({ key: name, label, value: valueTitle ?? valueSaid(undefined, value) }))
+    : Object.entries(def?.with ?? {}).map(([key, value]) => ({
+      key,
+      label: action.input.find((one) => one.name === key)?.title ?? key,
+      value: valueSaid(undefined, value),
+    }));
+  const runsBase = def?.does && def.does !== action.name ? kind.actions.find((one) => one.name === def.does)?.title ?? def.does : undefined;
   const placeSummaries = places.map((place) => {
     const over = actionOverride(kind, action.name, place);
     if (!over) return null;
     const parts: string[] = [];
     if (over.hide) parts.push("hidden");
     if (over.title) parts.push(`called “${over.title}”`);
-    if (over.with) for (const [k, v] of Object.entries(over.with)) parts.push(`${k}: ${valueSaid(undefined, v)}`);
+    if (over.with) for (const [k, v] of Object.entries(over.with)) parts.push(`${action.input.find((one) => one.name === k)?.title ?? k}: ${valueSaid(undefined, v)}`);
     if (over.who) parts.push(whoLabel[over.who.may]);
     return { place, summary: parts.join(", ") || "changed" };
   }).filter((one): one is { place: string; summary: string } => one !== null);
 
   const resetAllForAction = () => {
-    onReset(`Reset “${action.title}” back to Orchard’s version?`, withoutActionOverrides(kind, action.name));
+    onReset(`Reset “${effectiveTitle}” back to Orchard’s version?`, withoutActionOverrides(kind, action.name));
   };
 
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)] items-start gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1.5fr)_auto]">
+    <li className="grid grid-cols-[minmax(0,1fr)] items-start gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1.5fr)_11.5rem]">
       <div className="grid min-w-0 gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <PanelLink panel={actionPanelId(kind.id, action.name)} className="font-semibold text-foreground no-underline hover:underline">
-            <Inert text={action.title} />
+            <Inert text={effectiveTitle} />
           </PanelLink>
           {changed && <ChangedMark />}
         </div>
-        {action.standsInFor && (
+        {originalTitle && (
           <p className="text-xs text-muted-foreground">
-            <s className="text-muted-foreground"><Inert text={action.standsInFor} /></s> → <span className="font-medium text-foreground"><Inert text={action.title} /></span>
+            <s className="text-muted-foreground"><Inert text={originalTitle} /></s> → <span className="font-medium text-foreground"><Inert text={effectiveTitle} /></span>
           </p>
         )}
       </div>
       <div className="grid min-w-0 gap-1 text-sm text-muted-foreground">
-        <p><Inert text={action.says} /></p>
-        {action.fixed.length > 0 && (
+        <p><Inert text={def?.says ?? action.says} /></p>
+        {runsBase && <p className="text-xs text-muted-foreground">Uses <span className="font-medium text-foreground"><Inert text={runsBase} /></span></p>}
+        {fixedEntries.length > 0 && (
           <p className="text-xs text-foreground">
-            {action.fixed.map(({ name, title: label, value, valueTitle }, i) => (
-              <span key={name}>{i > 0 && " · "}<span className="text-muted-foreground"><Inert text={label} />: </span><code className="font-mono"><Inert text={valueTitle ?? valueSaid(undefined, value)} /></code></span>
+            {fixedEntries.map(({ key, label, value }, i) => (
+              <span key={key}>{i > 0 && " · "}<span className="text-muted-foreground"><Inert text={label} />: </span><code className="rounded-sm bg-muted px-1 py-0.5 font-mono"><Inert text={value} /></code></span>
             ))}
           </p>
         )}
         {placeSummaries.map(({ place, summary }) => (
           <p key={place} className="text-xs text-foreground">
-            <span className="font-medium"><Inert text={summary} /></span>{" "}
+            <code className="rounded-sm bg-muted px-1 py-0.5 font-mono"><Inert text={summary} /></code>{" "}
             <span className="text-muted-foreground">for <Inert text={place} /></span>
           </p>
         ))}
@@ -382,7 +393,7 @@ function ActionRow({ kind, action, onReset }: { kind: Kind; action: KindAction; 
 
 function HiddenActionRow({ kind, name, onReset }: { kind: Kind; name: string; onReset: (label: string, text: string | undefined) => void }) {
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-4 gap-y-2 px-4 py-3 text-muted-foreground sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1.5fr)_auto]">
+    <li className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-4 gap-y-2 px-4 py-3 text-muted-foreground sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1.5fr)_11.5rem]">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold line-through"><Inert text={name} /></span>
         <ChangedMark label="Hidden" />
@@ -403,7 +414,7 @@ function ExtraActionRow({ kind, name, onReset }: { kind: Kind; name: string; onR
     onReset(`Remove custom action “${name}”?`, withoutActionOverrides(kind, name));
   };
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1.15fr)_minmax(0,1.5fr)_auto]">
+    <li className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1.5fr)_11.5rem]">
       <div className="flex flex-wrap items-center gap-2">
         <PanelLink panel={actionPanelId(kind.id, name)} className="font-semibold text-foreground no-underline hover:underline"><Inert text={name} /></PanelLink>
         <ChangedMark label="Custom" />
@@ -708,26 +719,28 @@ function ActionEditor({ kind, actionName, action }: { kind: Kind; actionName: st
         <p className="text-xs text-muted-foreground">Nothing is sent outside when you save.</p>
       </div>
 
-      <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-background px-4 py-3">
+      <div className="sticky bottom-0 flex flex-wrap items-start justify-end gap-2 border-t border-border bg-background px-4 py-3">
         {hasSavedOverride && (
           <Button variant="outline" onClick={() => { setHide(false); setTitle(""); setWho("owner"); setFixed({}); }}>
             Back to original
           </Button>
         )}
-        <Act
-          look="go"
-          change={change}
-          shown={shown}
-          off={!dirty ? "No changes yet." : preview.busy ? "Checking with Orchard…" : preview.look?.problems.length ? "Fix the problem above first." : preview.error ? "Could not check changes." : undefined}
-          onAct={({ text, after, files }) => {
-            const then = { say: text === undefined ? `“${kind.title}” is back to Orchard’s version` : `Saved changes to “${displayName}”`, shows: paths.read.kinds, done: closePanel };
-            void (text === undefined
-              ? change.send<Kinds, RemoveOverride>(`${paths.kind(kind.id)}/override/remove`, { after, files }, then)
-              : change.send<Kinds, SetOverride>(`${paths.kind(kind.id)}/override`, { text, after, files }, then));
-          }}
-        >
-          Save
-        </Act>
+        {!dirty ? <Button disabled>Save</Button> : (
+          <Act
+            look="go"
+            change={change}
+            shown={shown}
+            off={preview.busy ? "Checking with Orchard…" : preview.look?.problems.length ? "Fix the problem above first." : preview.error ? "Could not check changes." : undefined}
+            onAct={({ text, after, files }) => {
+              const then = { say: text === undefined ? `“${kind.title}” is back to Orchard’s version` : `Saved changes to “${displayName}”`, shows: paths.read.kinds, done: closePanel };
+              void (text === undefined
+                ? change.send<Kinds, RemoveOverride>(`${paths.kind(kind.id)}/override/remove`, { after, files }, then)
+                : change.send<Kinds, SetOverride>(`${paths.kind(kind.id)}/override`, { text, after, files }, then));
+            }}
+          >
+            Save
+          </Act>
+        )}
       </div>
     </div>
   );

@@ -179,7 +179,7 @@ export const inputSaid = (input: InputValue[], of: KindAction | undefined, artif
 const SameAs = ({ draft }: { draft: ArtifactAction }) => (draft.sameAs === undefined ? null : <p className="note"><b>{whoProposed(draft)} wrote words that do the same as “<Inert text={draft.sameAs} />”.</b></p>);
 
 /** What somebody prepared and may not do themselves. It is the only thing here that waits for the owner, so only it is amber. */
-export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction; artifact: Artifact; action: KindAction | undefined; ask: (question: Question) => void }) {
+export function Draft({ draft, artifact, action, ask, primary = true }: { draft: ArtifactAction; artifact: Artifact; action: KindAction | undefined; ask: (question: Question) => void; primary?: boolean }) {
   const [text, ...rest] = [...draft.input].sort((a, b) => Number(typeof b.value === "string") * String(b.value).length - Number(typeof a.value === "string") * String(a.value).length);
   const long = text && typeof text.value === "string" && action?.input.find((one) => one.name === text.name && !one.entries.length)?.type.endsWith("text") ? text : undefined;
   const said = inputSaid(long ? rest : draft.input, action, artifact);
@@ -193,7 +193,7 @@ export function Draft({ draft, artifact, action, ask }: { draft: ArtifactAction;
       {said && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={said} /></p>}
       <SameAs draft={draft} />
       <div className="flex flex-wrap items-start gap-2.5">
-        {action && <Button onClick={() => ask({ action, input: draft.input, from: draft })}>Change or send…</Button>}
+        {action && <Button variant={primary ? "default" : "outline"} onClick={() => ask({ action, input: draft.input, from: draft })}>Change or send…</Button>}
         <Dismiss draft={draft} />
       </div>
     </section>

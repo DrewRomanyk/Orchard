@@ -13,7 +13,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     ]);
     await audit(page);
 
-    for (const address of ["settings/appearance", "settings/notifications", "connected-tools", "settings/projects"]) {
+    for (const address of ["settings/appearance", "settings/notifications", "connected-tools", "kinds", "settings/projects"]) {
       await page.goto(`${orchard.url}#/${address}`);
       await expect(page.locator("#main h1")).toBeVisible();
       await audit(page);

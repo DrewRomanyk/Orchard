@@ -8,7 +8,9 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/projects/prj-orchard/proposal?message=3", "No new tasks from the Lead", "Orchard"],
   ],
   "from when artifacts came": [
-    ["#/kinds", "Kinds of artifacts", "Settings"],
+    ["#/kinds", "Artifact types", "Settings"],
+    ["#/settings/kinds", "Artifact types", "Settings"],
+    ["#/kinds/orchard%2Fpull-request", "Pull request", "Settings"],
   ],
   "from when a thread could become a task": [
     ["#/threads/h2/task", "Turn into a task", "Why do people leave the first run?"],

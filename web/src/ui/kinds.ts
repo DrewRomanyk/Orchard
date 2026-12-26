@@ -45,7 +45,7 @@ export function fieldTypeWord(field: Pick<KindField, "type" | "values" | "valueT
   if (field.type === "link") return "Link";
   if (field.type === "choice" && field.values.length > 0) {
     const words = field.values.map((one) => within(field, one));
-    return words.length <= 5 ? words.join(", ") : `${words.slice(0, 4).join(", ")}, and ${words.length - 4} more`;
+    return words.length <= 5 ? words.join(" · ") : `${words.slice(0, 4).join(" · ")} · +${words.length - 4} more`;
   }
   return "Text";
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActionRule, ArtifactEntry, ArtifactField, Kind, KindAction, KindField, KindInput } from "../../src/api/types.ts";
-import { changesSaid, clean, counting, entriesFor, holds, impossible, possible, ruleSaid, starts, valueSaid, whoIn, withWho, wrong } from "../../src/ui/kinds.ts";
+import { actionOverride, actionPlaces, artifactStateLine, changesSaid, clean, counting, entriesFor, extraOverrideActions, fieldOverride, fieldTypeWord, hiddenDefaultActions, holds, impossible, orderedFields, overridePlaces, possible, ruleSaid, starts, updateWords, valueSaid, whoIn, withActionOverride, withFieldReset, withoutActionOverrides, withWho, wrong } from "../../src/ui/kinds.ts";
 
 const field = (name: string, value?: string | number | boolean): ArtifactField => ({ name, title: name, type: typeof value === "number" ? "number" : "choice", ...(value !== undefined && { value }) }) as ArtifactField;
 const fields = [field("checks", "passed"), field("percent", 15), field("approved")];
@@ -131,4 +131,70 @@ test("a rule for everywhere or a place says so, in the words of the Host", () =>
   const rule = { who: "worker" as const, conditions: [], input: [] };
   assert.equal(ruleSaid(kind, { title: "Merge", input: [] }, { ...rule, scope: "everywhere" }), "The worker of a linked task may do “Merge” everywhere without asking you. Otherwise it is a draft for you.");
   assert.equal(ruleSaid(kind, { title: "Merge", input: [] }, { ...rule, who: "owner", scope: "place" }, "acme/shop"), "“Merge” waits for you each time for acme/shop.");
+});
+
+test("facts put what needs attention first, and summarize artifact state in one line", () => {
+  const list: ArtifactField[] = [
+    { name: "author", title: "Author", type: "text", value: "drew" },
+    { name: "missing", title: "Notes", type: "text" },
+    { name: "review", title: "Review", type: "choice", value: "approved", valueTitle: "yes", tone: "good" },
+    { name: "checks", title: "Checks", type: "choice", value: "failed", valueTitle: "one failed", tone: "bad" },
+    { name: "merge", title: "Merge", type: "choice", value: "not_allowed_yet", valueTitle: "not yet", tone: "warn" },
+  ];
+  assert.deepEqual(orderedFields(list).map((f) => f.name), ["checks", "merge", "review", "author", "missing"]);
+  assert.equal(artifactStateLine({ state: "known", fields: list }), "Checks: One failed · Merge: Not yet · Review: Yes");
+  assert.equal(artifactStateLine({ state: "gone", fields: list }), "It is gone");
+  assert.equal(artifactStateLine({ state: "new", fields: [] }), "Not read yet");
+  assert.equal(artifactStateLine({ state: "unknown", fields: list }, 1), "Cannot be read now · Checks: One failed");
+});
+
+test("fact types and legacy news words read in plain English without jargon or news", () => {
+  assert.equal(fieldTypeWord({ type: "yes_no", values: [], valueTitles: {} }), "Yes or no");
+  assert.equal(fieldTypeWord({ type: "number", values: [], valueTitles: {} }), "Number");
+  assert.equal(fieldTypeWord({ type: "time", values: [], valueTitles: {} }), "Date and time");
+  assert.equal(fieldTypeWord({ type: "link", values: [], valueTitles: {} }), "Link");
+  assert.equal(fieldTypeWord({ type: "choice", values: ["a", "b", "c"], valueTitles: { a: "first", b: "second, with comma" } }), "first · second, with comma · c");
+  assert.equal(fieldTypeWord({ type: "choice", values: ["1", "2", "3", "4", "5", "6"], valueTitles: {} }), "1 · 2 · 3 · 4 · +2 more");
+  assert.equal(updateWords("News from outside"), "Update from outside");
+  assert.equal(updateWords("News about who-pays"), "Update on who-pays");
+  assert.equal(updateWords("One piece of news waits for you."), "One update waits for you.");
+  assert.equal(updateWords("3 pieces of news wait for you."), "3 updates wait for you.");
+  assert.equal(updateWords("2 news at “PR”"), "2 updates at “PR”");
+});
+
+test("action and field overrides are edited and reset cleanly without leaving empty JSON behind", () => {
+  const base = { id: "orchard/pull-request" };
+  const first = withActionOverride(base, "comment", { who: { may: "lead" } });
+  assert.deepEqual(JSON.parse(first!), { format: 1, kind: "orchard/pull-request", defaults: { actions: { comment: { who: { may: "lead" } } } } });
+
+  const withPlace = withActionOverride({ ...base, override: { text: first! } as Kind["override"] & object }, "comment", { with: { text: "/ci go" } }, "github.com/acme/site");
+  const k = { ...base, actions: [{ name: "comment" } as KindAction], override: { text: withPlace! } as Kind["override"] & object };
+  assert.deepEqual(overridePlaces(k), ["github.com/acme/site"]);
+  assert.deepEqual(actionPlaces(k, "comment"), ["github.com/acme/site"]);
+  assert.deepEqual(actionOverride(k, "comment", "GITHUB.COM/ACME/SITE"), { with: { text: "/ci go" } });
+
+  // Resetting the only action across both scopes removes the override completely.
+  assert.equal(withoutActionOverrides(k, "comment"), undefined);
+
+  // Hidden default actions and custom place-only actions are discovered for display & reset.
+  const complex = {
+    id: "orchard/pull-request",
+    actions: [{ name: "comment" } as KindAction],
+    override: {
+      text: JSON.stringify({
+        format: 1,
+        kind: "orchard/pull-request",
+        defaults: { actions: { close: { hide: true } }, fields: { state: { title: "Status" } } },
+        places: { "github.com/acme/site": { actions: { run_ci: { does: "comment", with: { text: "/ci" } } } } },
+      }),
+    } as Kind["override"] & object,
+  };
+  assert.deepEqual(hiddenDefaultActions(complex), ["close"]);
+  assert.deepEqual(extraOverrideActions(complex), ["run_ci"]);
+  assert.deepEqual(fieldOverride(complex, "state"), { title: "Status" });
+
+  // Resetting the field keeps the action overrides intact.
+  const withoutField = withFieldReset(complex, "state");
+  assert.equal(fieldOverride({ override: { text: withoutField! } as Kind["override"] & object }, "state"), undefined);
+  assert.deepEqual(hiddenDefaultActions({ actions: complex.actions, override: { text: withoutField! } as Kind["override"] & object }), ["close"]);
 });

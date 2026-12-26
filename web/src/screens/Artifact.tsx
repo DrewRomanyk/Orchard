@@ -112,7 +112,9 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   };
   const drafts = actions.filter(({ state }) => state === "asks");
   const unsure = actions.filter(isOpen);
-  const hasNeeds = drafts.length > 0 || unsure.length > 0 || (mine?.held.length ?? 0) > 0 || artifact.placeBefore !== undefined || Boolean(here && !here.confirmed);
+  const movedOrConfirm = artifact.placeBefore !== undefined || Boolean(here && !here.confirmed);
+  const hasNeeds = drafts.length > 0 || unsure.length > 0 || (mine?.held.length ?? 0) > 0 || movedOrConfirm;
+  const heldPrimary = !movedOrConfirm && unsure.length === 0 && drafts.length === 0;
   const notes = task.phaseDetails.find((phase) => takesNotes(phase, task) && !isFinished(phase));
   const beginTask = () => {
     beginForm(host, task.projectId, `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n`);
@@ -159,15 +161,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       <Place id="artifact" />
       {page && <h2 className="sr-only">All about it</h2>}
 
-      {/* What waits for the owner stands first, before the calm frame. */}
-      {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
-      {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
-      {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
-      {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
-      {drafts.map((one) => <Draft key={one.id} draft={one} artifact={artifact} action={of(one.action)} ask={ask} />)}
-      {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} />}
-
-      {/* The calm frame: head, one-line state, unseen updates, quiet facts table, and one next action. */}
+      {/* The calm frame: head and one-line state first so the owner always knows what they are looking at. */}
       <section className="overflow-hidden rounded-lg border border-border bg-background" aria-label="Artifact overview">
         <header className="flex min-h-13 items-center gap-3 border-b border-border px-4 py-2.5">
           <KindIcon icon={artifact.icon} large />
@@ -181,9 +175,9 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           </div>
           <span className="flex shrink-0 items-center gap-1">
             {artifact.link && (
-              <Button variant="ghost" size="sm" aria-label="Open it outside" onClick={() => open(artifact.link)}>
-                <span className="max-sm:sr-only"><Inert text={artifact.kind} /></span><Outside />
-              </Button>
+              page
+                ? <Button variant="ghost" size="sm" aria-label="Open it outside" onClick={() => open(artifact.link)}><span className="max-sm:sr-only"><Inert text={artifact.kind} /></span><Outside /></Button>
+                : <Button variant="ghost" size="icon" aria-label="Open it outside" title="Open it outside" onClick={() => open(artifact.link)}><Outside /></Button>
             )}
             <Button variant="ghost" size="icon" aria-label="Look again" disabled={look.busy || kind?.agreedAt === undefined} focusableWhenDisabled onClick={lookAgain}><Again className={look.busy ? "animate-spin motion-reduce:animate-none" : ""} /></Button>
             <DropdownMenu>
@@ -220,17 +214,18 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           <section aria-label="Since you last looked" className="grid gap-2 border-b border-border bg-working-soft/50 px-4 py-3">
             <p className="text-xs font-semibold text-working">Since you last looked</p>
             <ol className="grid list-none gap-2">
-              {freshLines.map((line) => <UpdateLine key={line.key} line={line} fresh artifact={artifact} kind={kind} open={open} of={of} again={undefined} />)}
+              {freshLines.map((line) => <UpdateLine key={line.key} line={line} fresh badge={false} artifact={artifact} kind={kind} open={open} of={of} again={undefined} />)}
             </ol>
           </section>
         )}
 
-        {/* Active rules that act or wait by themselves stay in sight right in the frame. */}
+        {/* Active rules that act or wait by themselves stay in sight as one quiet line in the frame. */}
         {kind && activeRules.length > 0 && (
           <div className="divide-y divide-border border-b border-border px-4">
             {activeRules.map(({ action, rule }) => (
-              <div key={action.name} className="py-2.5">
-                <WhoMayLine artifact={artifact} kind={kind} action={action} projectId={task.projectId} taskId={task.id} here={rule} choose={() => choose(action)} />
+              <div key={action.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
+                <p className="min-w-0 flex-1 text-muted-foreground"><Inert text={rule.says} /></p>
+                <button type="button" className="link shrink-0 text-xs" onClick={() => choose(action)}>Change</button>
               </div>
             ))}
           </div>
@@ -242,15 +237,23 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         {/* The next action as one button. */}
         {nextAction && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
-            <p className="min-w-0 text-sm text-muted-foreground">
+            <p className="min-w-0 flex-1 text-sm text-muted-foreground">
               {nextAction.says !== nextAction.title ? <Inert text={nextAction.says} /> : "Next action"}
             </p>
             <Button variant={hasNeeds ? "outline" : "default"} onClick={() => ask({ action: nextAction, input: starts(nextAction, artifact.fields), from: "you" })}>
-              <Inert text={nextAction.title} />…
+              <span><Inert text={nextAction.title} />…</span>
             </Button>
           </div>
         )}
       </section>
+
+      {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}
+      {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
+      {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
+      {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
+      {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
+      {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} action={of(one.action)} ask={ask} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
+      {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} primary={heldPrimary} />}
 
       {kind && artifact.panel && <Panel artifact={artifact} kind={kind} asks={asks} />}
 
@@ -511,8 +514,8 @@ function linesOf({ news, actions }: Artifact): Line[] {
   return [...lines.values()].sort((a, b) => b.at.localeCompare(a.at));
 }
 
-function UpdateLine({ line: { at, news, action }, fresh, artifact, kind, open, of, again }: {
-  line: Line; fresh: boolean; artifact: Artifact; kind: Kind | undefined; open: (url: string) => void; of: (name: string) => KindAction | undefined; again: ((question: Question) => void) | undefined;
+function UpdateLine({ line: { at, news, action }, fresh, badge = true, artifact, kind, open, of, again }: {
+  line: Line; fresh: boolean; badge?: boolean; artifact: Artifact; kind: Kind | undefined; open: (url: string) => void; of: (name: string) => KindAction | undefined; again: ((question: Question) => void) | undefined;
 }) {
   const versions = news.filter(ofVersion);
   // How a request ended stands in its own line already.
@@ -526,7 +529,7 @@ function UpdateLine({ line: { at, news, action }, fresh, artifact, kind, open, o
         {said.map((one, i) => (
           <p key={one.id} className={action ? "text-muted-foreground" : undefined}>
             <span className={action ? undefined : "font-semibold"}><Inert text={one.says} /></span>
-            {fresh && i === 0 && <span className="ml-2 rounded-full bg-working-soft px-1.75 text-xs font-semibold text-working">New</span>}
+            {fresh && badge && i === 0 && <span className="ml-2 rounded-full bg-working-soft px-1.75 text-xs font-semibold text-working">New</span>}
             {one.request?.outcome !== undefined && <span className="text-muted-foreground"> · <Inert text={outcomeSaid(one.request.outcome, kind)} /></span>}
             {!ofVersion(one) && changed(one) && <span className="text-muted-foreground"> · <Inert text={changed(one)!} /></span>}
           </p>
@@ -596,7 +599,7 @@ function Did({ action, of, artifact, kind, open, again }: { action: ArtifactActi
 }
 
 /** Words of others go to no agent before the owner read them. */
-function Held({ at: { linkId, held, asksAgain }, artifact, task }: { at: TaskArtifact; artifact: Artifact; task: Task }) {
+function Held({ at: { linkId, held, asksAgain }, artifact, task, primary = true }: { at: TaskArtifact; artifact: Artifact; task: Task; primary?: boolean }) {
   const change = useChange();
   const ids = held.map(({ id }) => id);
   const shown = useShown({ ids }, { ids: "what somebody wrote there" });
@@ -611,8 +614,8 @@ function Held({ at: { linkId, held, asksAgain }, artifact, task }: { at: TaskArt
       </div>
       <ul className="grid list-none gap-3">{held.map((one) => <li key={one.id}>{one.entry ? <Entry entry={one.entry} /> : <p><Inert text={one.says} /></p>}</li>)}</ul>
       <div className="flex flex-wrap items-start gap-2.5">
-        {!over && <Act change={change} shown={shown} look="go" onAct={handle(true)}>Send it to the agent</Act>}
-        <Act change={change} shown={shown} look={over ? "go" : "plain"} onAct={handle(false)}>{over ? "I read it" : "Nobody needs it"}</Act>
+        {!over && <Act change={change} shown={shown} look={primary ? "go" : "plain"} onAct={handle(true)}>Send it to the agent</Act>}
+        <Act change={change} shown={shown} look={over && primary ? "go" : "plain"} onAct={handle(false)}>{over ? "I read it" : "Nobody needs it"}</Act>
       </div>
       {!over && people.length > 0 && <More title="Send it without asking next time">{() => people.map(([id, name]) => <Trust key={id} kindId={artifact.kindId} person={id} name={name} />)}</More>}
     </section>

@@ -4,7 +4,9 @@ import { audit, expect, test } from "./orchard.ts";
 const PULL = "tasks/t-pays?artifact=art-pull";
 const question = (page: Page) => page.getByRole("dialog");
 const merge = (page: Page) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Merge with the bot", exact: true }) });
-const happened = (page: Page) => page.locator("section", { has: page.locator("#happened") });
+const happened = (page: Page) => page.locator("details", { has: page.locator("#happened") });
+const openActions = (page: Page) => page.getByText(/^All actions & permissions/).click();
+const openHappened = (page: Page) => page.locator("#happened").click();
 
 /** A made-up company merges by a comment, and a check of its own tells how it went. */
 const ACME = {
@@ -20,6 +22,7 @@ test.beforeEach(({ orchard }) => {
 test("a merge by a comment was only asked for, until its own check says how it went", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   await orchard.open(PULL);
+  await openActions(page);
   await merge(page).getByRole("button", { name: "Merge with the bot…" }).click();
   const ask = question(page);
   await expect(ask).toContainText("This only asks for it. Orchard follows “acme/merge” and says how it went.");
@@ -27,6 +30,7 @@ test("a merge by a comment was only asked for, until its own check says how it w
   await ask.getByRole("button", { name: "Merge with the bot" }).click();
   await expect(ask).toBeHidden();
   await expect(page.getByText("“Merge with the bot” was asked for. It is not done yet.").first()).toBeVisible();
+  await openHappened(page);
   await expect(happened(page)).toContainText("Merge with the bot was asked for, and nobody answered yet by you");
   await expect(happened(page)).toContainText("“acme/merge” tells how it went.");
   await audit(page);
@@ -47,6 +51,8 @@ test("a merge by a comment was only asked for, until its own check says how it w
 test("each try stands there with its own link, and after the last one a tap asks again", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   await orchard.open(PULL);
+  await openActions(page);
+  await openHappened(page);
   await merge(page).getByRole("button", { name: /Let somebody else/ }).click();
   const choose = question(page);
   await choose.getByRole("radio", { name: /^By itself/ }).check();
@@ -86,6 +92,8 @@ test("each try stands there with its own link, and after the last one a tap asks
 test("nobody answered: the owner says how it went, or asks again and reads what that can do", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   await orchard.open(PULL);
+  await openActions(page);
+  await openHappened(page);
   await merge(page).getByRole("button", { name: "Merge with the bot…" }).click();
   await question(page).getByRole("button", { name: "Merge with the bot" }).click();
   await expect(question(page)).toBeHidden();
@@ -104,6 +112,7 @@ test("nobody answered: the owner says how it went, or asks again and reads what 
 
 test("the owner takes a ready-made choice, and sees whom it still waits for", async ({ page, orchard }) => {
   await orchard.open(PULL);
+  await openActions(page);
   await merge(page).getByRole("button", { name: /Let somebody else/ }).click();
   const choose = question(page);
   await expect(choose.getByRole("group", { name: "When?" })).toBeHidden();
