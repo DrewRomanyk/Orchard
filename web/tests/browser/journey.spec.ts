@@ -492,8 +492,8 @@ test("the offline message stays in sight with something open beside the task", a
 
 test("a lost answer is not taken for success, and trying again does nothing twice", async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;
   const add = page.getByRole("button", { name: "Add project" });
   await add.click();

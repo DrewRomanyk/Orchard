@@ -23,6 +23,7 @@ mod fault;
 mod first;
 mod fits;
 mod follow;
+mod found;
 pub mod go_back;
 mod held_room;
 mod incoming;

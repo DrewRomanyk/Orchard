@@ -13,7 +13,7 @@ const ADDRESSES: Record<string, Address[]> = {
   "from when a thread could become a task": [
     ["#/threads/h2/task", "Turn into a task", "Why do people leave the first run?"],
     ["#/threads/h2/task?project=prj-orchard", "Turn into a task", "Why do people leave the first run?"],
-    ["#/projects/new?thread=h2", "Add a project", undefined],
+    ["#/projects/new?thread=h2", "Which repository?", undefined],
     ["#/projects/prj-orchard/new?thread=h2", "Write a task", undefined],
   ],
   "from when threads came": [
@@ -62,7 +62,7 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/inbox", "Home", "Home"],
     ["#projects", "Projects", "Settings"],
     ["#/projects/", "Projects", "Settings"],
-    ["#/projects/new", "Add a project", undefined],
+    ["#/projects/new", "Which repository?", undefined],
     ["#/projects/prj-orchard/new", "New task", undefined],
     ["#/tasks/t-late?phase=t-late-build&show=changes", "Refuse late saves from a stopped worker", "Refuse late saves"],
     ["#/accounts", "Accounts", "Settings"],

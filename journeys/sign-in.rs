@@ -795,6 +795,7 @@ const DOES: &[(&str, &str)] = &[
         "Drew throw_away_draft x 1",
     ),
     ("GET /api/repository", "repository c1"),
+    ("GET /api/folders", "folders None"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
         "GET /api/projects/:id/lead/log",

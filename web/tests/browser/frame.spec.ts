@@ -50,7 +50,7 @@ test("everything new begins in one menu, and a task goes to the project one is i
   await newThings(page);
   await audit(page);
   await menu.getByRole("menuitem", { name: "Project" }).click();
-  await expect(title(page)).toHaveText("Add a project");
+  await expect(title(page)).toHaveText("Which repository?");
   await expect(title(page)).toBeFocused();
 });
 

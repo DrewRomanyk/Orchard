@@ -9,18 +9,20 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   expect(await page.evaluate(async () => (await fetch("/look.js")).headers.get("content-type"))).toMatch(/javascript/);
 
   await page.goto(`${orchard.url}#/projects/new`);
-  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
-  if (!await page.getByLabel("Check name").count()) await page.getByRole("button", { name: "Add another check" }).click();
-  await page.getByLabel("Check name").fill("Says something");
-  await page.getByLabel("Command").fill("test -s README.md");
+  await page.getByRole("button", { name: "Add a check" }).click();
+  await page.getByLabel("Name of check 1").fill("Says something");
+  await page.getByLabel("Command of check 1").fill("test -s README.md");
   await page.getByRole("button", { name: "Add project" }).click();
-  await page.getByRole("link", { name: "Change the settings" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByText("If a check wants to download something").click();
   await expect(page.locator("code").filter({ hasText: /^\/.*\/prepared\/j\d+$/ })).toBeVisible();
   await page.goBack();
-  await page.getByRole("main").getByRole("link", { name: "New task" }).click();
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Task" }).click();
   await page.getByRole("link", { name: "Write it myself" }).click();
 
   await page.getByLabel("Title").fill("Quiet hours");

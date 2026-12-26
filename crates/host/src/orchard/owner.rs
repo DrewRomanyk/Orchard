@@ -5,6 +5,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    env,
+    path::{Path, PathBuf},
     time::Instant,
 };
 
@@ -26,7 +28,7 @@ use super::{
     beforehand::{may_spend, may_use},
     blocking, brief, bundles, fault,
     first::{StartedBy, told},
-    lists, lock,
+    found, lists, lock,
     merges::Attempt,
     newer::Together,
     nothing_here, places, plans,
@@ -1065,20 +1067,44 @@ impl OwnerDesk for Orchard {
                 true => Refusal::new(Problem::NotFound, why.message),
                 false => why,
             })?;
-            repository_of(&real)
+            Ok::<_, Refusal>((repository_of(&real)?, found::fits(&real)))
         };
-        let found = blocking(look).await??;
+        let (found, (checks, how_to_try)) = blocking(look).await??;
         Ok(Repository {
             git: found.git.to_string_lossy().into_owned(),
             inside: found.inside,
             branch: found.branch,
             commit: found.commit.map(|commit| commit.as_str().to_owned()),
+            checks,
+            how_to_try,
         })
+    }
+
+    async fn folders(&self, at: Option<String>) -> Reply<Folders> {
+        let at = match at {
+            Some(at) if !Path::new(&at).is_absolute() => {
+                let why = "Enter the full path of the folder, starting with \"/\".";
+                return Err(Refusal::new(Problem::Invalid, why));
+            }
+            Some(at) => PathBuf::from(at),
+            None => {
+                let known = self.store.projects(SPACE).await?;
+                // The one that was added last is most likely where the next one is.
+                let beside = known.last().and_then(|one| Path::new(&one.repo).parent());
+                let beside = beside.filter(|folder| folder.is_dir()).map(Path::to_owned);
+                beside.or_else(env::home_dir).unwrap_or_else(|| "/".into())
+            }
+        };
+        self.not_in_a_demo(&at)?;
+        blocking(move || found::folders(at)).await?
     }
 
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
         let tap = tap(owner, &new.request_id);
         check_new(&new.name, &new.checks)?;
+        if let Some(how) = new.how_to_try.clone().map(show::stored_how_to_try) {
+            check_how_to_try(&how)?;
+        }
         let repo = real_folder(&new.repo)?;
         self.not_in_a_demo(&repo)?;
         let (path, base) = (repo.to_string_lossy().into_owned(), new.base.trim());
@@ -1093,12 +1119,14 @@ impl OwnerDesk for Orchard {
             self.not_connected_yet(&new.git, base).await?;
         }
         let checks = show::stored_checks(new.checks);
+        let how_to_try = new.how_to_try.map(show::stored_how_to_try);
         let project = store::NewProject {
             name: new.name.trim(),
             repo: &path,
             git: &new.git,
             base,
             checks: &checks,
+            how_to_try: how_to_try.as_ref(),
         };
         let id = match did(self.store.create_project(tap, project).await?)? {
             Did::Now(id) | Did::Before(id) => id,

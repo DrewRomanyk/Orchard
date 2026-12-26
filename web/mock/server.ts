@@ -93,6 +93,14 @@ export class Mock {
   readonly elsewhere = new Map<string, string>();
   /** The branch each folder stands on, if that is not `main`. Nothing stands for none. */
   readonly standsOn = new Map<string, string | undefined>();
+  /** What fits to the files in a folder. */
+  readonly fits = new Map<string, Pick<T.Repository, "checks" | "howToTry">>();
+  /** The folders on this computer, each with those that are repositories. Any other path has none. */
+  readonly folders = new Map<string, { repositories: string[]; others: string[] }>([
+    ["/Users/drew", { repositories: [], others: ["code", "Documents"] }],
+    ["/Users/drew/code", { repositories: ["door-scanner", "guide", "website"], others: ["experiments"] }],
+    ["/Users/drew/code/experiments", { repositories: ["clock"], others: [] }],
+  ]);
   /** The last commit in a folder, if it is another one than usual. */
   readonly commits = new Map<string, string>();
   /** Holds every change for this long. */
@@ -805,6 +813,7 @@ export class Mock {
       return all.filter((l) => l.n < Number(query.get("before") ?? Infinity)).slice(-LOG_PAGE);
     };
     if (kind === "repository") return this.#repository(query.get("folder") ?? "");
+    if (kind === "folders") return this.#folders(query.get("at") ?? "/Users/drew/code");
     if (kind === "inbox") return this.#inbox();
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
     if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
@@ -1541,14 +1550,23 @@ export class Mock {
     if (folder.includes("nowhere")) throw new Refused("invalid", `There is no folder ${folder}.`);
     const git = this.elsewhere.get(folder);
     const branch = this.standsOn.has(folder) ? this.standsOn.get(folder) : "main";
-    return { git: git ?? `${folder}/.git`, inside: !git, ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
+    return { git: git ?? `${folder}/.git`, inside: !git, ...(this.fits.get(folder) ?? { checks: [] }), ...(branch !== undefined && { branch, commit: this.commits.get(folder) ?? "a41f09c2be70a41f09c2be70a41f09c2be70a41f" }) };
+  }
+
+  #folders(at: string): T.Folders {
+    const here = at.replace(/(?<=.)\/+$/, "");
+    const there = this.folders.get(here);
+    if (!there) throw new Refused("not_found", `The folder ${at} cannot be opened.`);
+    const up = here.slice(0, here.lastIndexOf("/")) || "/";
+    const all = (names: string[], isRepository: boolean) => names.map((name) => ({ name, path: `${here}/${name}`, isRepository }));
+    return { at: here, folders: [...all(there.repositories, true), ...all(there.others, false)], more: 0, ...(here !== "/" && { up }) };
   }
 
   #newProject(body: T.NewProject): T.Project {
     if (!body.repo.startsWith("/")) throw new Refused("invalid", "Enter the full path of the repository, starting with “/”.");
     if (body.git !== this.#repository(body.repo).git) throw outdated("This folder belongs to another repository than the one the page showed.");
     const id = `prj-${randomUUID()}`;
-    const project: T.Project = { id, priority: usual, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0 };
+    const project: T.Project = { id, priority: usual, prepared: preparedAt(id), name: body.name, repo: body.repo, git: body.git, base: body.base, checks: body.checks, openTasks: 0, ...(body.howToTry && { howToTry: body.howToTry }) };
     this.world.projects.push(project);
     this.changed([], [project.id]);
     return project;

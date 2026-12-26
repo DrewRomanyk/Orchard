@@ -4,11 +4,11 @@ import { expect, test } from "./orchard.ts";
 
 test("a tool leaves a draft over its own line, and the owner makes a task of it", async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
-  await expect(page.getByRole("link", { name: "Change the settings" })).toBeVisible();
+  await expect(page.locator("h1")).toHaveText("Bells");
   const project = page.url().split("/projects/")[1]!;
 
   await page.goto(`${orchard.url}#/connected-tools`);

@@ -26,6 +26,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects           NewProject → Project
  * GET    /api/repository?folder=x          Repository  To look at before connecting that folder or letting a thread read it
  *                                                      `not_found` only if the folder is there, and neither it nor one above it has Git
+ *                                                      Also the checks and the way to try a result that fit to what is there. It runs nothing
+ * GET    /api/folders?at=x                 Folders     Those in this folder, to choose one from. Without `at`, where the owner has others
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it

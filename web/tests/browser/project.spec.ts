@@ -877,14 +877,11 @@ test("new work starts from the branch that the folder stands on, unless the owne
   mock.standsOn.set("/Users/drew/loose", undefined);
   await orchard.open("projects/new");
   await page.getByLabel("Name", { exact: true }).fill("Guide");
-  await expect(base(page)).toHaveValue("");
-  await expect(base(page)).toHaveAccessibleDescription("Once the folder is found, this is the branch it stands on.");
   // That folder stands on no branch, and nothing is guessed.
   await page.getByLabel("Repository folder").fill("/Users/drew/loose");
   await expect(base(page)).toHaveAccessibleDescription("Orchard cannot tell which branch this folder stands on, so enter one.");
   await expect(base(page)).toHaveValue("");
-  await add(page).click();
-  await expect(page.getByRole("alert")).toHaveText("Enter the branch new work starts from.");
+  await expect(add(page)).toHaveAccessibleDescription("Enter the branch new work starts from.");
 
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await expect(base(page)).toHaveValue("next");
@@ -912,8 +909,8 @@ test("new work starts from the branch that the folder stands on, unless the owne
 test("a lost answer is asked again for the same branch, also if the folder stands on another one by then", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(base(page)).toHaveValue("main");
   mock.loseAnswers = true;
   await add(page).click();
@@ -927,6 +924,65 @@ test("a lost answer is asked again for the same branch, also if the folder stand
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
   const [first, again] = orchard.sent();
   expect(again!.body).toEqual(first!.body);
+});
+
+test("a repository is chosen from the folders here, and comes with the checks that fit to it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const folder = "/Users/drew/code/door-scanner";
+  const checks = [{ name: "Tests", command: ["sh", "-c", "npm ci && npm run test"] }, { name: "Lint", command: ["npm", "run", "lint"] }];
+  const howToTry = { command: ["sh", "-c", "npm ci && exec node_modules/.bin/vite --port $PORT"], opens: "/" };
+  mock.fits.set(folder, { checks, howToTry });
+  await orchard.open("projects/new");
+  const folders = page.getByRole("region", { name: "Folders" });
+  await expect(folders.getByRole("listitem")).toHaveText([/^door-scanner/, /^guide/, /^website/, /^experiments$/]);
+  await audit(page);
+  // Any other folder opens, and the way back up is there.
+  await folders.getByRole("button", { name: "experiments" }).click();
+  await expect(page.getByLabel("Repository folder")).toHaveValue("/Users/drew/code/experiments/");
+  await expect(folders.getByRole("listitem")).toHaveText([/^clock/]);
+  await expect(folders).toBeFocused();
+  await folders.getByRole("button", { name: "One folder up" }).click();
+  await expect(folders.getByRole("listitem")).toHaveCount(4);
+  await page.getByLabel("Repository folder").fill("scan");
+  await expect(folders.getByRole("listitem")).toHaveText([/^door-scanner/]);
+  await folders.getByRole("button", { name: "door-scanner" }).click();
+
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Door scanner");
+  await expect(folders).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Tests" })).toContainText("npm ci && npm run test");
+  await expect(page.getByRole("region", { name: "Trying a result" })).toContainText("vite --port $PORT");
+  await audit(page);
+  // Something else fits by now. Nobody has read that, so nothing is added with it.
+  mock.fits.set(folder, { checks: [...checks, { name: "Build", command: ["npm", "run", "build"] }], howToTry });
+  mock.changed([], []);
+  await expect(page.getByText("Changed while you were here: the checks that were found")).toBeVisible();
+  await expect(add(page)).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await page.getByRole("button", { name: "Remove Lint" }).click();
+  await page.getByRole("button", { name: "Remove Build" }).click();
+  await page.getByRole("button", { name: "Add a check" }).click();
+  await expect(add(page)).toHaveAttribute("aria-disabled", "false");
+  await page.getByLabel("Name of check 2").fill("Links");
+  await expect(add(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
+  await page.getByLabel("Command of check 2").fill("npm run links");
+  await add(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Door scanner");
+  expect(orchard.sent()).toMatchObject([{ body: { name: "Door scanner", repo: folder, base: "main", howToTry, checks: [checks[0], { name: "Links", command: ["npm", "run", "links"] }] } }]);
+});
+
+test("a folder that is a project already is opened instead, and never added twice for one branch", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [own] = mock.world.projects;
+  Object.assign(own!, { repo: "/Users/drew/code/guide", git: "/Users/drew/code/guide/.git" });
+  await orchard.open("projects/new");
+  await expect(page.getByRole("link", { name: /^guide/ })).toContainText(`Added already as ${own!.name}`);
+  await page.getByLabel("Repository folder").fill(own!.repo);
+  await expect(add(page)).toHaveAccessibleDescription("It is a project already. Open that, or enter another branch.");
+  await base(page).fill("next");
+  await expect(add(page)).toHaveAttribute("aria-disabled", "false");
+  await page.getByRole("link", { name: `open ${own!.name}` }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(own!.name);
+  expect(orchard.sent()).toEqual([]);
 });
 
 for (const allowed of [true, false]) {
@@ -951,7 +1007,7 @@ test("somebody new signs in with a command that is there, and is led to a first 
   await expect(page.getByText("target/release/orchard link", { exact: true })).toBeVisible();
   await orchard.open();
   await page.getByRole("main").getByRole("link", { name: "Add a project", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Add a project");
-  await expect(page.getByRole("group", { name: "Checks" })).toContainText("sh -c '…'");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Which repository?");
+  await expect(page.getByRole("button", { name: "door-scanner" })).toBeVisible();
   await audit(page);
 });

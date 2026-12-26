@@ -502,11 +502,35 @@ sent! {
         git: String,
         /// If not, the owner has to confirm `git` before the folder is connected.
         inside: bool,
+        /// The checks that fit to what stands at the top of the folder. Orchard only read that, so
+        /// they count from when the owner takes them.
+        checks: Vec<CheckCommand>,
         ;
+        /// How a result can be tried there, found the same way.
+        how_to_try: HowToTry,
         /// The branch the folder stands on. Absent if it stands on none, or if that cannot be told.
         branch: String,
         /// The newest commit of that branch. Absent if it has none yet, or if that cannot be told.
         commit: String,
+    }
+
+    /// What the owner can choose a repository from.
+    struct Folders {
+        /// The real path of the folder that holds them.
+        at: String,
+        /// Repositories first, and at most 200.
+        folders: Vec<OneFolder>,
+        /// How many more there are.
+        more: i64,
+        ;
+        /// The folder around it.
+        up: String,
+    }
+
+    struct OneFolder {
+        name: String,
+        path: String,
+        is_repository: bool,
     }
 
     /// Questions go to the project's Lead first. It cannot decide a design or give permission.
@@ -2294,6 +2318,8 @@ received! {
         git: String,
         base: String,
         checks: Vec<CheckCommand>,
+        ;
+        how_to_try: HowToTry,
     }
 
     struct ChangeProject {

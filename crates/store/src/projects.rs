@@ -25,6 +25,7 @@ pub struct NewProject<'a> {
     pub git: &'a str,
     pub base: &'a str,
     pub checks: &'a [ProjectCheck],
+    pub how_to_try: Option<&'a HowToTry>,
 }
 
 /// What the owner can change about a project later.
@@ -190,7 +191,10 @@ impl Store {
         new: NewProject<'_>,
     ) -> Result<Tapped<String>> {
         let checks = json(new.checks);
-        let what = json(&("project", new.name, new.repo, new.git, new.base, &checks));
+        let how = new.how_to_try.map(|h| (&h.command, &h.opens, &h.note));
+        let what = json(&(
+            "project", new.name, new.repo, new.git, new.base, &checks, how,
+        ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -208,6 +212,9 @@ impl Store {
         .bind(&checks)
         .execute(&mut *tx)
         .await?;
+        if let Some(how) = new.how_to_try {
+            save_how_to_try(&mut tx, tap.space, &id, how).await?;
+        }
         // Nothing of it is accepted yet, so there is no old merge to find.
         sqlx::query("INSERT INTO first_looks(space,project,at) VALUES (?,?,?)")
             .bind(tap.space)
@@ -382,16 +389,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         if let Some(new) = new {
-            sqlx::query(
-                "INSERT INTO how_to_try(space,project,command,opens,note) VALUES (?,?,?,?,?)",
-            )
-            .bind(tap.space)
-            .bind(project)
-            .bind(json(&new.command))
-            .bind(&new.opens)
-            .bind(&new.note)
-            .execute(&mut *tx)
-            .await?;
+            save_how_to_try(&mut tx, tap.space, project, new).await?;
         }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
@@ -683,4 +681,21 @@ pub(crate) fn kind_named(name: &str) -> AccountKind {
 pub(crate) fn budget_named(name: &str) -> Budget {
     let found = BUDGETS.iter().find(|(_, known)| *known == name);
     found.map_or(Budget::Spent, |(budget, _)| *budget)
+}
+
+async fn save_how_to_try(
+    db: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    how: &HowToTry,
+) -> Result<()> {
+    sqlx::query("INSERT INTO how_to_try(space,project,command,opens,note) VALUES (?,?,?,?,?)")
+        .bind(space)
+        .bind(project)
+        .bind(json(&how.command))
+        .bind(&how.opens)
+        .bind(&how.note)
+        .execute(db)
+        .await?;
+    Ok(())
 }

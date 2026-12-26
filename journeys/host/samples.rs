@@ -614,11 +614,7 @@ pub fn project(lead: Option<Lead>) -> Project {
         repo: s("/code/orchard"),
         git: s("/code/orchard/.git"),
         base: s("main"),
-        checks: vec![CheckCommand {
-            name: s("test"),
-            command: vec![s("cargo"), s("test")],
-            loopback: None,
-        }],
+        checks: vec![check_command()],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         paused: lead.as_ref().map(|_| paused()),
@@ -742,6 +738,14 @@ pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
     WhoAccepts {
         settings: all(SinceSet::ALL, accept_setting),
         only_by_tap: Some(why),
+    }
+}
+
+fn check_command() -> CheckCommand {
+    CheckCommand {
+        name: s("test"),
+        command: vec![s("cargo"), s("test")],
+        loopback: None,
     }
 }
 
@@ -913,6 +917,21 @@ pub fn repository(branch: Option<&str>) -> Repository {
         inside: true,
         branch: branch.map(s),
         commit: branch.map(|_| read_at().commit),
+        checks: vec![check_command()],
+        how_to_try: branch.map(|_| how_to_try()),
+    }
+}
+
+pub fn folders(up: Option<&str>) -> Folders {
+    Folders {
+        at: s("/code"),
+        up: up.map(s),
+        folders: vec![OneFolder {
+            name: s("orchard"),
+            path: s("/code/orchard"),
+            is_repository: true,
+        }],
+        more: 0,
     }
 }
 

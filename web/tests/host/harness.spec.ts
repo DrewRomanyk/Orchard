@@ -14,8 +14,8 @@ async function hasOneProject(page: Page): Promise<void> {
 /** Everything about a new project, up to the tap. */
 async function fillIn(page: Page, orchard: Orchard): Promise<void> {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
 }
 
@@ -44,7 +44,7 @@ test("a slow change is under way on the page until the Host has it", async ({ pa
   const from = Date.now();
   await add(page).click();
   await expect.poll(() => orchard.sent().length).toBe(1);
-  await expect(title(page)).toHaveText("Add a project");
+  await expect(title(page)).toHaveText("Which repository?");
   await expect(title(page)).toHaveText("Bells");
   expect(Date.now() - from).toBeGreaterThanOrEqual(1000);
   expect(orchard.sent()).toHaveLength(1);

@@ -204,6 +204,11 @@ impl OwnerDesk for Desk {
         Ok(vec![samples::thread_message(None)])
     }
 
+    async fn folders(&self, at: Option<String>) -> Reply<Folders> {
+        self.note(format!("folders {at:?}"));
+        Ok(samples::folders(None))
+    }
+
     async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
         self.note(format!("news {part:?}"));
         Ok(vec![samples::news()])

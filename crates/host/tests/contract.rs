@@ -43,6 +43,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     let leads = all(LeadStatus::ALL, |status| project(Some(lead(status))));
     add(
+        "Folders",
+        vec![json(&samples::folders(None)), json(&samples::folders(Some("/")))],
+    );
+    add(
         "Repository",
         [None, Some("next")]
             .map(|branch| json(&samples::repository(branch)))

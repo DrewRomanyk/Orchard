@@ -3,22 +3,20 @@ import * as paths from "../api/paths.ts";
 import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
 import { cn } from "cn";
 import { Button, buttonVariants } from "../components/button.tsx";
-import { Tick } from "../components/choice.tsx";
-import { Close } from "../components/icons.tsx";
-import { Fold, Group, Setting } from "../components/setting.tsx";
-import { plain } from "../text/inert.ts";
+import { Group, Setting } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, CommandWords, Facts, Field, Missing, More, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
+import { Act, Facts, Field, Missing, More, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead } from "../ui/use.ts";
 import { joinCommand, list, short } from "../ui/words.ts";
+import { calledOf, CheckRow } from "./CheckRow.tsx";
 import { Downloads } from "./Downloads.tsx";
 import { FeedbackArea } from "./Feedback.tsx";
 import { HowToTryPart } from "./HowToTry.tsx";
 import { LeadArea } from "./Lead.tsx";
 import { UpstreamPart } from "./Upstream.tsx";
-import { added, agree, alike, broughtTo, commandOf, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
+import { added, agree, alike, broughtTo, commandOf, EMPTY, hasEmptyWord, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, wrongChecks, type Draft, type Typed } from "./projectDraft.ts";
 
 export function ProjectSettingsPage({ id }: { id: string }) {
   return (
@@ -50,18 +48,13 @@ function Form({ project }: { project: Project }) {
   const trials = useRead(paths.read.trials(project.id)).value;
   const host = useHost();
   const wanted = wantedOf(now);
-  const names = wanted.checks.map((c) => c.name);
-  const twice = names.find((name, i) => names.indexOf(name) !== i);
   // What was written stays as it is. Only the owner can say whether it still fits.
   const outdated = !agree(now.was, saved);
   const newChecks = !alike(wanted.checks, saved.checks);
   const off = outdated ? "First decide what counts, above."
     : !wanted.name ? "Give the project a name."
     : !wanted.base ? "Enter the branch new work starts from."
-    : wanted.checks.some((c) => !c.name || !c.command.length) ? "Every check needs a name and a command. To take one away, remove it."
-    : wanted.checks.some(hasEmptyWord) ? "No argument of a check can be empty."
-    : twice !== undefined ? "Every check needs a name of its own."
-    : undefined;
+    : wrongChecks(wanted.checks);
   const running = trials?.find((t) => t.state === "running");
   const nothing = !outdated && agree(wanted, saved);
   const elsewhere = running && !now.checks.some((c) => runsAlike(commandOf(c), running.check) && now.base.trim() === running.base) ? running : undefined;
@@ -86,10 +79,12 @@ function Form({ project }: { project: Project }) {
             <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border">
               {now.checks.map((check, i) => (
                 <li key={check.id}>
-                  <CheckRow n={i + 1} check={check} project={project.id} base={now.base.trim()} trials={trials}
+                  <CheckRow n={i + 1} check={check}
                     written={!saved.checks.some((one) => alike([one], [commandOf(check)]))}
                     edit={(next) => edit({ checks: now.checks.map((c) => (c.id === check.id ? { ...c, ...next } : c)) })}
-                    remove={() => { edit({ checks: now.checks.filter((c) => c.id !== check.id) }); focusOn("checks"); }} />
+                    remove={() => { edit({ checks: now.checks.filter((c) => c.id !== check.id) }); focusOn("checks"); }}>
+                    <Tried id={`tried-${check.id}`} project={project.id} base={now.base.trim()} command={commandOf(check)} called={calledOf(check, i + 1)} trials={trials} />
+                  </CheckRow>
                 </li>
               ))}
             </ul>
@@ -97,7 +92,7 @@ function Form({ project }: { project: Project }) {
           <div className="grid grid-cols-[minmax(0,1fr)] gap-1 py-3">
             <Button variant="outline" size="sm" className="mb-1 justify-self-start touch:min-h-touch" onClick={() => {
               const id = nextId(now.checks);
-              edit({ checks: [...now.checks, { id, name: "", line: "", loopback: false }] });
+              edit({ checks: [...now.checks, { ...EMPTY, id }] });
               focusOn(`check-${id}`);
             }}>Add a check</Button>
             <Paste project={project.id} add={(rows) => {
@@ -242,49 +237,10 @@ export function CommandLine({ check }: { check: CheckCommand }) {
 }
 
 const rights = ({ loopback }: CheckCommand) => (loopback ? "with this computer’s own network" : "without a network");
-const hasEmptyWord = ({ command }: CheckCommand) => command.some((word) => !word.trim());
 /** How a try ended. Never the words or the colors of a check, because it counts for nothing. */
 const triedWord: Record<Check["state"], string> = {
   waiting: "it waits", running: "it runs", pass: "it went well", fail: "it failed", cancelled: "it was stopped", skipped: "it was skipped", unknown: "there is no result",
 };
-
-function CheckRow({ n, check, project, base, trials, written, edit, remove }: {
-  n: number; check: Typed; project: string; base: string; trials: Trial[] | undefined; written: boolean; edit: (next: Partial<Typed>) => void; remove: () => void;
-}) {
-  const command = commandOf(check);
-  const name = plain(check.name.trim()) || `check ${n}`;
-  const called: ReactNode = check.name.trim() ? <Inert text={check.name.trim()} /> : `check ${n}`;
-  return (
-    <Fold id={`row-${check.id}`} name={check.name.trim() ? called : "New check"} says={check.line.trim() && <><code><Inert text={check.line} /></code>{check.loopback && ", with this computer’s own network"}</>} called={name} written={written}
-      also={<Button variant="ghost" size="icon" aria-label={`Remove ${name}`} title="Remove" onClick={remove}><Close /></Button>}>
-      {() => (
-        <>
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-            <div className="field">
-              <label htmlFor={`check-${check.id}`}>Name of check {n}</label>
-              <input id={`check-${check.id}`} value={check.name} autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />
-            </div>
-            <Field label={`Command of check ${n}`}>
-              {(ids) => <input {...ids} value={check.line} spellCheck={false} autoComplete="off" onChange={(e) => edit({ line: e.target.value })} />}
-            </Field>
-          </div>
-          {command.command.length > 0 ? <CommandWords command={command.command} /> : <p className="text-sm text-muted-foreground">One program with its arguments. For shell signs such as && and |, write <code>sh -c '…'</code>.</p>}
-          <div>
-            <Tick checked={check.loopback} onTick={(loopback) => edit({ loopback })}>May use this computer’s own network</Tick>
-            {check.loopback && (
-              <p className="pl-7.5 text-sm text-muted-foreground">
-                For tests that open a port. If Orchard runs on a Mac, the check can then reach every program that listens on that Mac,
-                such as a database, and other computers can reach the check if it listens on all addresses. If Orchard runs on Linux,
-                this changes nothing: a check reaches only servers that it starts itself.
-              </p>
-            )}
-          </div>
-          <Tried id={`tried-${check.id}`} project={project} base={base} command={command} called={called} trials={trials} />
-        </>
-      )}
-    </Fold>
-  );
-}
 
 /** Tries exactly the command that is typed here, on the branch that is typed above, and shows how that one ended. */
 function Tried({ id, project, base, command, called, trials }: { id: string; project: string; base: string; command: CheckCommand; called: ReactNode; trials: Trial[] | undefined }) {

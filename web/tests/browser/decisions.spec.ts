@@ -1124,8 +1124,8 @@ test("an answer about another commit is not shown", async ({ page, orchard }) =>
 
 test("a creation nobody confirmed is asked again with the same ID, even after leaving", async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
@@ -1139,18 +1139,18 @@ test("a creation nobody confirmed is asked again with the same ID, even after le
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Guide");
   expect(orchard.mock.world.projects.filter((p) => p.name === "Guide")).toHaveLength(1);
   await page.goto(`${orchard.url}#/projects/new`);
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("Repository folder")).toHaveValue("");
 });
 
 test("a folder that belongs to another repository needs a second yes, for exactly that one", async ({ page, orchard }) => {
   const folder = "/Users/drew/downloads/a-very-long-name-for-a-folder-from-somebody-else";
   orchard.mock.elsewhere.set(folder, "/Users/drew/work/private/.git");
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await page.getByLabel("Repository folder").fill("/nowhere");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(page.getByRole("alert")).toContainText("There is no folder /nowhere.");
   const add = page.getByRole("button", { name: "Add project" });
-  await expect(add).toHaveAttribute("aria-disabled", "true");
+  await expect(add).toHaveCount(0);
 
   await page.getByLabel("Repository folder").fill(folder);
   const other = page.getByRole("group", { name: "Another repository" });
@@ -1177,8 +1177,8 @@ test("a folder that belongs to another repository needs a second yes, for exactl
 
 test("a creation nobody confirmed can be let go of on purpose", async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   orchard.mock.loseAnswers = true;
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
@@ -1258,7 +1258,7 @@ test("a link to a revision opens it and keeps the unsaved edit", async ({ page, 
 
 test("signing out reaches every tab, and the next session starts empty", async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Private draft");
+  await page.getByLabel("Repository folder").fill("Private draft");
   const other = await page.context().newPage();
   await other.goto(`${orchard.url}#/settings`);
   await other.getByRole("button", { name: "Sign out" }).click();
@@ -1269,9 +1269,9 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await expect(other.locator("#main")).toBeVisible();
   await expect(page.locator("#main")).toBeVisible();
   await page.goto(`${orchard.url}#/projects/new`);
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
-  await page.getByLabel("Name", { exact: true }).fill("Next");
+  await expect(page.getByLabel("Repository folder")).toHaveValue("");
   await page.getByLabel("Repository folder").fill("/a");
+  await page.getByLabel("Name", { exact: true }).fill("Next");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Next");
   await other.close();
@@ -1279,7 +1279,7 @@ test("signing out reaches every tab, and the next session starts empty", async (
 
 test("a new session behind this tab's back drops the old token, keeps the same owner's words and says that the page is old", async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Half a name");
+  await page.getByLabel("Repository folder").fill("Half a name");
   const key = () => page.evaluate(() => localStorage.getItem("orchard.page-key"));
   const old = await key();
   // Another tab, whose news does not arrive here.
@@ -1297,9 +1297,9 @@ test("a new session behind this tab's back drops the old token, keeps the same o
   page.on("request", (request) => { if (request.method() === "POST") sent.push(request.headers()["x-orchard-page-key"]); });
   orchard.mock.dropStreams();
   await expect(page.getByText("this page is from before")).toBeVisible();
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Half a name");
-  await page.getByLabel("Name", { exact: true }).fill("Next");
+  await expect(page.getByLabel("Repository folder")).toHaveValue("Half a name");
   await page.getByLabel("Repository folder").fill("/a");
+  await page.getByLabel("Name", { exact: true }).fill("Next");
   await expect(page.getByRole("button", { name: "Add project" })).toHaveAttribute("aria-disabled", "false");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Next");
@@ -1370,10 +1370,10 @@ test("a refusal does not follow the owner to another page's field", async ({ pag
   orchard.mock.slow = 400;
   await page.getByRole("button", { name: "Record for r1" }).click();
   await page.goto(`${orchard.url}#/projects/new`);
-  await page.getByLabel("Name", { exact: true }).focus();
+  await page.getByLabel("Repository folder").focus();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).toContainText("About the page you left:");
-  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Repository folder")).toBeFocused();
 });
 
 test("a refusal in another tab of the same task does not speak of a page one left", async ({ page, orchard }) => {

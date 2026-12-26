@@ -92,7 +92,7 @@ pub fn real_folder(repo: &str) -> Reply<PathBuf> {
 }
 
 /// Whether it looks like the top folder of one.
-fn is_repository(folder: &Path) -> bool {
+pub fn is_repository(folder: &Path) -> bool {
     folder.join(".git").exists() || folder.join("HEAD").is_file()
 }
 

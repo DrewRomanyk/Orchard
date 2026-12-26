@@ -101,6 +101,8 @@ desk! {
         projects() -> Vec<Project>;
         /// The repository a folder belongs to, for the owner to see before they connect it.
         repository(folder: &str) -> Repository;
+        /// The folders in one of this computer. Without one, where the owner's projects are.
+        folders(at: Option<String>) -> Folders;
         project_tasks(project: &str) -> Vec<TaskSummary>;
         /// Those of every project.
         tasks() -> Vec<TaskSummary>;

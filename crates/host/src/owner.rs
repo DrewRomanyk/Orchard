@@ -100,6 +100,11 @@ struct Folder {
     folder: String,
 }
 
+#[derive(Deserialize)]
+struct Around {
+    at: Option<String>,
+}
+
 async fn a_panel<D: OwnerDesk>(State(app): Host<D>, Path(address): Given) -> Reply<Response> {
     Ok(panel::closed(&app.desk.panel(&address).await?))
 }
@@ -225,6 +230,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
                 app.desk.repository(&folder).await.map(Json)
+            },
+        ),
+        read(
+            "/api/folders",
+            async |State(app): Host<D>, Query(Around { at }): Query<Around>| {
+                app.desk.folders(at).await.map(Json)
             },
         ),
         read(
