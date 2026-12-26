@@ -84,7 +84,7 @@ export const newTaskIn = (work: Work, here: Here): string | undefined => project
 const ROW = "flex min-h-8.25 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";
 
 /** Names a part of the sidebar. */
-const Caption = ({ id, children }: { id: string; children: ReactNode }) => <h2 id={id} className="px-2 pt-3 pb-1 text-xs font-semibold text-muted-foreground">{children}</h2>;
+const Caption = ({ id, children }: { id: string; children: ReactNode }) => <p id={id} className="px-2 pt-3 pb-1 text-xs font-semibold text-muted-foreground">{children}</p>;
 
 /** The pages of the sidebar that belong to no project, in both of its forms. */
 const PLACES = [

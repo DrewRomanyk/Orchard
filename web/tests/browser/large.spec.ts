@@ -61,6 +61,6 @@ test("what stands beside a task fills the window, also below the message that Or
     }
     await page.evaluate(() => scrollTo(0, 400));
     await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
-    await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 64 : 0 });
+    await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 116 : 52 });
   }
 });

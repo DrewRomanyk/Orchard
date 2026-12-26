@@ -117,7 +117,12 @@ test("thirty projects with forty tasks each stay usable, with long names and in 
 test("back and forward go through Orchard and never out of it, and stand only where the browser has none", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   await expect((await sidebar(page)).getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
-  await (await page.context().newCDPSession(page)).send("Emulation.setEmulatedMedia", { features: [{ name: "display-mode", value: "standalone" }] });
+  // No browser under test can stand in for the installed app here.
+  await page.addInitScript(() => {
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = (query) => real(query.replace("(display-mode: browser)", "not all"));
+  });
+  await page.reload();
   if (phone()) await page.keyboard.press("Escape");
   await orchard.open("tasks/t-late");
   await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
@@ -144,7 +149,7 @@ test("back and forward go through Orchard and never out of it, and stand only wh
 test("what is written in the form for a task can go to another project", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/write");
   await expect(title(page)).toHaveText("Write a task");
-  const project = page.getByLabel("Project");
+  const project = page.getByLabel("Project", { exact: true });
   await expect(project).toHaveValue("prj-pack");
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Title").press("Alt+KeyN");

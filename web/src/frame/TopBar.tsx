@@ -18,7 +18,7 @@ export function Where({ steps, up = false }: { steps: Step[]; up?: boolean }) {
       <ol className="flex min-w-0 list-none items-center gap-2">
         {shown.map((step, i) => (
           <li key={step.to} className={cn("flex min-w-0 items-center gap-2", step === steps.at(-1) ? "shrink" : "max-w-56 shrink-[2]")}>
-            {i > 0 && <span aria-hidden="true" className="text-input">/</span>}
+            {i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}
             {step === steps.at(-1) ? <span aria-current="page" className="min-w-0 font-semibold"><Name of={step} /></span>
               : <a href={step.to} className="flex min-h-8 min-w-0 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch"><Name of={step} /></a>}
           </li>
