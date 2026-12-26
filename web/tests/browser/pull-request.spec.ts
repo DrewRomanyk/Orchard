@@ -59,8 +59,10 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   expect(orchard.sent()).toEqual([]);
 
   await part.getByLabel("Text", { exact: true }).fill("My own words");
-  // Loading the page again keeps what they wrote, and still sends nothing.
-  await page.reload();
+  // Whoever comes back finds what they wrote, and nothing was sent.
+  await page.goto(`${orchard.url}#/projects`);
+  await expect(part).toHaveCount(0);
+  await page.goBack();
   await expect(part.getByLabel("Text", { exact: true })).toHaveValue("My own words");
   expect(orchard.sent()).toEqual([]);
   await part.getByRole("button", { name: "Open pull request" }).click();

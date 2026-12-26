@@ -340,7 +340,8 @@ test("the page stays where the owner answered, and the question that follows is 
   expect(await top()).toBe(before);
   // The same for what the owner says about an action that may have happened.
   orchard.mock.artifacts.ends = { state: "unsure", says: "It ended too early." };
-  await page.getByRole("button", { name: "Write a comment…" }).first().click();
+  await openActions(page);
+  await doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" }).click();
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
   const unsure = page.getByRole("region", { name: "Did “Write a comment” happen?" });
@@ -360,7 +361,8 @@ test("a question that was there before is not named again", async ({ page, orcha
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
   await orchard.open(PULL);
   await expect(page.getByRole("heading", { name: "Should an agent read this?" })).not.toBeInViewport();
-  await page.getByRole("button", { name: "Write a comment…" }).first().click();
+  await openActions(page);
+  await doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" }).click();
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
   // A question would go before it.
@@ -375,7 +377,8 @@ test("a line that goes by itself keeps its place for a finger on its way, and st
   artifacts.ends = { state: "refused", says: "It is long. ".repeat(40) };
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 300 });
   await orchard.open(PULL);
-  await page.getByRole("button", { name: "Write a comment…" }).first().click();
+  await openActions(page);
+  await doing(page, "Write a comment").getByRole("button", { name: "Write a comment…" }).click();
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
   await expect(edge(page)).toContainText("It is long.");
@@ -723,7 +726,7 @@ test("what is different for the owner is one text, and they read what it changes
   await run.getByRole("button", { name: "Run CI…" }).click();
   const ask = question(page);
   await expect(ask.getByRole("textbox")).toHaveCount(0);
-  await expect(ask).toContainText("/ci run from you, everywhere");
+  await expect(ask).toContainText("/ci run (from you, everywhere)");
   await expect(ask).toContainText("This comment stands there: /ci run");
   await audit(page);
   await ask.getByRole("button", { name: "Run CI" }).click();
@@ -988,7 +991,7 @@ test("what a panel suggests never takes the place of a fixed value", async ({ pa
   await expect(ask.or(look)).toBeVisible();
   if (await look.isVisible()) await look.click();
   await expect(ask.getByRole("radio")).toHaveCount(0);
-  await expect(ask).toContainText(`merge from you, for ${PLACE}`);
+  await expect(ask).toContainText(`merge (from you, for ${PLACE})`);
   await expect(ask).not.toContainText("squash");
   await ask.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(ask).toBeHidden();
@@ -1189,7 +1192,7 @@ test("a pull request says in one line what it waits for, with its checks and rev
   await expect(page.getByLabel("How it is now")).toHaveCount(0);
   await audit(page);
   await page.getByText("Details", { exact: true }).click();
-  await expect(page.getByLabel("How it is now")).toContainText("Target branch");
+  await expect(page.getByLabel("How it is now")).toContainText("Can it be merged");
 });
 
 test("a flag has its share in one line, and one next action", async ({ page, orchard }) => {
@@ -1214,6 +1217,7 @@ test("a prepared answer that needs a warning gets the whole question, not one ta
 });
 
 test("what a kind's program hands in with another shape breaks nothing", async ({ page, orchard }) => {
+  orchard.mock.artifacts.files.set("orchard/pull-request", panel(READY));
   orchard.mock.artifacts.get("art-pull").data = JSON.stringify({ checks: [null, 7, { name: "<img src=x>", state: "failed", required: true }], reviews: "none", awaited: [{}], unapproved: [3], cut: [] });
   await orchard.open(PULL);
   const checks = page.getByRole("region", { name: "Checks" });

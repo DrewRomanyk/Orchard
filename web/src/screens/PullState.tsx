@@ -24,7 +24,7 @@ const CHECK_SIGN: Record<PrCheck["state"], { glyph: string; label: string; class
 export function ChecksList({ checks, open }: { checks: PrCheck[]; open: (url: string) => void }) {
   return (
     <section aria-label="Checks" className="grid grid-cols-[minmax(0,1fr)] border-b border-border px-4 py-2.5 last:border-b-0">
-      <h4 className="text-sm font-semibold">Checks</h4>
+      <h3 className="text-sm font-semibold">Checks</h3>
       <ul className="grid list-none divide-y divide-border/60">
         {checks.map((check, i) => {
           const sign = CHECK_SIGN[check.state] ?? CHECK_SIGN.missing;
@@ -41,7 +41,7 @@ export function ChecksList({ checks, open }: { checks: PrCheck[]; open: (url: st
                 <span aria-hidden="true" className={cn("w-3.5 shrink-0 text-center font-bold", sign.className)}>{sign.glyph}</span>
                 <span className="sr-only">{sign.label}: </span>
                 {check.link ? (
-                  <button type="button" className="link truncate text-left font-medium text-foreground" onClick={() => open(check.link!)}><Inert text={check.name} /></button>
+                  <button type="button" className="link min-h-6 min-w-0 truncate text-left font-medium text-foreground touch:min-h-touch" onClick={() => open(check.link!)}><Inert text={check.name} /></button>
                 ) : (
                   <span className="truncate font-medium"><Inert text={check.name} /></span>
                 )}
@@ -69,7 +69,7 @@ function reviewSign(review: PrReview, unapproved: string[]): { glyph: string; la
 export function ReviewersList({ data, open }: { data: PrData; open: (url: string) => void }) {
   return (
     <section aria-label="Reviewers" className="grid grid-cols-[minmax(0,1fr)] border-b border-border px-4 py-2.5 last:border-b-0">
-      <h4 className="text-sm font-semibold">Reviewers</h4>
+      <h3 className="text-sm font-semibold">Reviewers</h3>
       <ul className="grid list-none divide-y divide-border/60">
         {data.reviews.map((review) => {
           const sign = reviewSign(review, data.unapproved);
@@ -79,7 +79,7 @@ export function ReviewersList({ data, open }: { data: PrData; open: (url: string
                 <span aria-hidden="true" className={cn("w-3.5 shrink-0 text-center font-bold", sign.className)}>{sign.glyph}</span>
                 <span className="sr-only">{sign.label}: </span>
                 {review.link ? (
-                  <button type="button" className="link truncate text-left font-medium text-foreground" onClick={() => open(review.link!)}>
+                  <button type="button" className="link min-h-6 min-w-0 truncate text-left font-medium text-foreground touch:min-h-touch" onClick={() => open(review.link!)}>
                     <Inert text={review.by} />{review.app && " (app)"}
                   </button>
                 ) : (

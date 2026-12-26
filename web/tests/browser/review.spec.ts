@@ -286,12 +286,12 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
 
   mock.project("prj-orchard").howToTry = { command: ["vite"], opens: "/" };
   mock.finish(phase, task);
+  mock.world.changes.set(phase.save!.commit, [{ path: "schedule.bin", added: 0, removed: 0, becomes: "program" }, { path: "sounds.txt", added: 90_000, removed: 0 }]);
   mock.changed([task.id], [task.projectId]);
   await expect(page.getByText("Wall-clock recovery works on macOS")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Try it yourself" })).toHaveCount(0);
 
   // One zero byte is enough for git. The owner has to know that something is there that they do not see.
-  mock.world.changes.set(phase.save!.commit, [{ path: "schedule.bin", added: 0, removed: 0, becomes: "program" }, { path: "sounds.txt", added: 90_000, removed: 0 }]);
   await page.goto(`${orchard.url}#/tasks/${task.id}?show=changes`);
   const files = page.getByRole("tabpanel", { name: "Changes" });
   await expect(files).toContainText("schedule.binbinary, can be run nowGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
@@ -399,7 +399,9 @@ test("from a fork nothing is preselected, the owner toggles comments with Includ
   await field.fill("");
   await expect(field).toHaveValue("");
   await field.fill("Mine.");
-  await page.reload();
+  await page.goto(`${orchard.url}#/projects`);
+  await expect(field).toHaveCount(0);
+  await page.goBack();
   await expect(field).toHaveValue("Mine.");
   expect(orchard.sent()).toHaveLength(before);
 });

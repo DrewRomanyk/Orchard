@@ -39,10 +39,7 @@ export function ReviewPage({ projectId, link }: { projectId: string; link: strin
 function Page({ project, link }: { project: Project; link: string | undefined }) {
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
-      <div className="grid gap-1">
-        <p className="text-sm"><a className="text-primary" href={href(["projects", project.id])}><Inert text={project.name} /></a></p>
-        <Title name="Review a pull request" className="font-sans text-xl font-bold tracking-normal">Review a pull request</Title>
-      </div>
+      <Title name="Review a pull request" className="font-sans text-xl font-bold tracking-normal">Review a pull request</Title>
       {project.upstream ? (
         <Asked project={project} link={link} />
       ) : (

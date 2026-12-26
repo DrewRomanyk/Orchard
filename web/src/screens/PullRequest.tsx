@@ -202,7 +202,7 @@ function Proposal({ task, project, look, sent }: { task: Task; project: Project;
   const again = () => { setAsking(true); void host.again(path).finally(() => setAsking(false)); };
   // Asking GitHub takes a while, so no event does it. This is all that Orchard itself knows of it.
   const { shown: tried, state, stands, changed } = sent ?? {};
-  const rests = JSON.stringify([delivered(task), tried, state, stands, changed, project.upstream?.host, project.upstream?.repository, project.upstream?.branch]);
+  const rests = JSON.stringify([delivered(task), task.wish?.id, task.wish?.problem, tried, state, stands, changed, project.upstream?.host, project.upstream?.repository, project.upstream?.branch]);
   const asked = useRef(rests);
   useEffect(() => {
     if (asked.current === rests) return;

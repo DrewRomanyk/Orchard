@@ -48,8 +48,7 @@ test("what an agent asks for is in the form as its own words, and the owner send
 
   // Another one came in between, and nobody sends that unread.
   mock.asks(task, { ...WORDS, title: "Something else" }, { id: "wish-2" });
-  await card(page).getByRole("button", { name: "Open pull request" }).click();
-  await expect(card(page)).toContainText("Changed while you were here: the title that is proposed and what somebody asked for. Nothing was sent.");
+  await expect(card(page)).toContainText("Changed while you were here: the title that is proposed and what somebody asked for.");
   expect(task.pullRequest).toBeUndefined();
   await expect(title).toHaveValue("My own title");
   await card(page).getByRole("button", { name: "I read what changed" }).click();

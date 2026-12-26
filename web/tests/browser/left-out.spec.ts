@@ -41,8 +41,8 @@ test("the owner goes on without a review, and it is said wherever the task count
   await expect(left).toContainText("No agent did Review. Drew went on without it");
   await expect(left.getByRole("heading")).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { rest: { publication: 1, resultId: task.phaseDetails[0]!.result!.id, phaseIds: ["t-index-review"] } } });
-  // Above the title and in its own part.
-  await expect(page.getByText("accepted, without Review")).toHaveCount(2);
+  // Above the title, in its own part, and in the form of the pull request.
+  await expect(page.getByText("accepted, without Review")).toHaveCount(3);
   await expect(page.locator("#phase-t-index-review")).toContainText("Left out by you");
   await audit(page);
 
