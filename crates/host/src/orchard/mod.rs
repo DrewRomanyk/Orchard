@@ -198,6 +198,8 @@ pub struct Parts {
     giving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     stuck: Mutex<BTreeMap<String, (String, String)>>,
+    /// Since when a phase waits for the end of a worker that nobody has confirmed.
+    unconfirmed: Mutex<BTreeMap<String, tokio::time::Instant>>,
     /// Something changed, so a phase may start by itself now.
     maybe_free: Notify,
     /// Set once the Host listens.
@@ -396,6 +398,7 @@ impl Orchard {
             reading_head: Mutex::default(),
             giving: Mutex::default(),
             stuck: Mutex::default(),
+            unconfirmed: Mutex::default(),
             maybe_free: Notify::new(),
             outside: OnceLock::new(),
             news: Notify::new(),

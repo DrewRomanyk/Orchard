@@ -18,6 +18,28 @@
       "from": "own",
       "level": "high"
     },
+    "repo": "/code/orchard",
+    "startsFrom": "[\"main\",[\"github.com\",\"tide/timer\",\"main\"]]"
+  },
+  {
+    "base": "main",
+    "checks": [
+      {
+        "command": [
+          "cargo",
+          "test"
+        ],
+        "name": "test"
+      }
+    ],
+    "git": "/code/orchard/.git",
+    "id": "pr-1",
+    "name": "Orchard",
+    "openTasks": 1,
+    "priority": {
+      "from": "own",
+      "level": "high"
+    },
     "repo": "/code/orchard"
   },
   {
@@ -102,6 +124,7 @@
       "taskId": "t-1",
       "title": "Bells"
     },
+    "startsFrom": "[\"main\",[\"github.com\",\"tide/timer\",\"main\"]]",
     "unseenChecks": [
       "test"
     ],
@@ -216,6 +239,7 @@
       "taskId": "t-1",
       "title": "Bells"
     },
+    "startsFrom": "[\"main\",[\"github.com\",\"tide/timer\",\"main\"]]",
     "unseenChecks": [
       "test"
     ],
@@ -311,6 +335,7 @@
       "taskId": "t-1",
       "title": "Bells"
     },
+    "startsFrom": "[\"main\",[\"github.com\",\"tide/timer\",\"main\"]]",
     "unseenChecks": [
       "test"
     ],

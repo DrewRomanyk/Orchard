@@ -1262,6 +1262,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         newest: 1,
         pause: PauseShown::default(),
         without: None,
+        starts_from: None,
     };
     let said = store.send_back_and_go_on(tap(), back, on).await?;
     check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;

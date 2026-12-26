@@ -65,7 +65,9 @@ pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsVi
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
-pub use copy::{NotStopped, copy_data, data_number, not_stopped, now_on_the_clock, on_the_clock};
+pub use copy::{
+    NotStopped, copy_data, data_number, end_approvals, not_stopped, now_on_the_clock, on_the_clock,
+};
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
 pub use home::{Ranks, Step};
@@ -455,6 +457,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("beforehand", "asked_effort", "TEXT"),
         ("beforehand", "answers", "TEXT"),
         ("beforehand", "without", "TEXT"),
+        (
+            "beforehand",
+            "because",
+            "TEXT CHECK (because IN ('budget', 'starts_from'))",
+        ),
         ("beforehand_phases", "follows", "INTEGER NOT NULL DEFAULT 0"),
         ("runs", "signed_in", "TEXT"),
         ("projects", "agent_account", "TEXT"),

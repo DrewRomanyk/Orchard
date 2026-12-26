@@ -82,6 +82,8 @@ pub struct GoesOn<'a> {
     pub pause: PauseShown,
     /// Which merges the next worker does not start with, in the words that stood there.
     pub without: Option<&'a str>,
+    /// As [`crate::ByItself::starts_from`].
+    pub starts_from: Option<&'a str>,
 }
 
 impl GoesOn<'_> {
@@ -89,7 +91,13 @@ impl GoesOn<'_> {
     pub(crate) fn told(&self, what: &str) -> String {
         self.asks.with(json(&(
             (what, "goes on", self.account),
-            (self.plan, self.newest, self.pause, self.without),
+            (
+                self.plan,
+                self.newest,
+                self.pause,
+                self.without,
+                self.starts_from,
+            ),
         )))
     }
 
@@ -108,6 +116,7 @@ impl GoesOn<'_> {
             plan: self.plan,
             phases: &[(phase.into(), generation)],
             pause: Some(self.pause),
+            starts_from: self.starts_from,
         };
         if !is_as_seen(tx, space, task, seen).await? {
             return Ok(false);

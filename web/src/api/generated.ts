@@ -836,6 +836,8 @@ export type ByItself = {
   asks?: Asks,
   /** It becomes `Project.agent`, unless there is one by then. */
   keep?: boolean,
+  /** `Project.startsFrom` on screen. Compared if it is there. */
+  startsFrom?: string,
 };
 
 export type CameFrom = {
@@ -1076,6 +1078,8 @@ export type Continues = {
   /** Both as in `Start`. */
   pause?: number,
   pace?: number,
+  /** As in `ByItself`. */
+  startsFrom?: string,
 };
 
 export type Corrected = {
@@ -2871,6 +2875,11 @@ export type Project = {
    * if none runs.
    */
   runningCheck?: RunningCheck,
+  /**
+   * Changes with the base branch and with the branch outside. Only to be sent back with a tap that
+   * lets work start later. The Host always says it.
+   */
+  startsFrom?: string,
 };
 
 /** New tasks that the Lead proposes. The owner accepts all of them with one tap, or none. */
@@ -3939,6 +3948,8 @@ export type StartByItself = {
   /** `Task.plan.version` on screen. */
   plan: number,
   asks?: Asks,
+  /** As in `ByItself`. */
+  startsFrom?: string,
 };
 
 /**

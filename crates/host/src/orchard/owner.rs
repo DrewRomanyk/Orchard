@@ -299,6 +299,7 @@ fn goes_on<'a>(on: &'a Continues, asks: &'a store::Asks) -> store::GoesOn<'a> {
         newest: on.newest,
         pause: pause_shown(on.pause, on.pace),
         without: on.without.as_deref(),
+        starts_from: on.starts_from.as_deref(),
     }
 }
 
@@ -1938,6 +1939,7 @@ impl OwnerDesk for Orchard {
                     before: starts_shown(&starts.before),
                     pause: pause_shown(starts.pause, starts.pace),
                     keep: starts.keep == Some(true),
+                    starts_from: starts.starts_from.as_deref(),
                     ..self.by_itself(tap, account, who, &asks).await?
                 };
                 Some(by_itself)
@@ -1975,6 +1977,7 @@ impl OwnerDesk for Orchard {
                 phases: &phases,
                 before: starts_shown(&new.before),
                 pause: pause_shown(new.pause, new.pace),
+                starts_from: new.starts_from.as_deref(),
                 ..starts.await?
             },
             publication: new.publication,

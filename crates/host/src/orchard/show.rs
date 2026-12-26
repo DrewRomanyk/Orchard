@@ -1414,6 +1414,7 @@ pub fn project(
             title: now.task.1,
             started_at: now.since,
         }),
+        starts_from: Some(project.starts_from()),
         agent: project.agent.as_ref().map(|agent| Agent {
             account_id: agent.account.clone(),
             asks: asks::shown(&agent.asks),
