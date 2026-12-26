@@ -84,7 +84,7 @@
 
   /* The frame: a bar that says where one is, and a sidebar beside it, which folds to a row of signs, or opens as a drawer.
      The panel at the right leaves the page at least the room that it has on the smallest screen with a sidebar. */
-  :root { --side: 0px; --bar: 3rem; --over: var(--bar); --panel: clamp(22rem, var(--panel-chosen, 28rem), min(60vw, 100vw - var(--side) - 25rem)); }
+  :root { --side: 0px; --bar: 3.25rem; --over: var(--bar); --panel: clamp(22rem, var(--panel-chosen, 28rem), min(60vw, 100vw - var(--side) - 25rem)); }
   @media (min-width: 40rem) { :root { --side: 14.125rem; } }
   @media (min-width: 67.5rem) { :root { --side: 16.75rem; } }
   @media (min-width: 40rem) { :root[data-sidebar="folded"] { --side: 3.25rem; } }
