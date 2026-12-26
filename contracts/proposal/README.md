@@ -41,7 +41,9 @@ A missing budget or a signed-out tool is no reason to refuse it. The owner sees 
 
 Which phases start is no part of the tap. The Host takes those that the Lead named, or else all of them, and shows them in the list. Phases, texts and waits change only with a new list. A single line cannot be left out, because others may wait for it.
 
-**The tap also approves which checks will test each line with `accept: true`,** because a task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md). The page names them once, with their commands.
+**The tap also approves which checks will test each line with `accept: true`,** because a task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md). The page names them with their commands under “Details”.
+
+**In front stands only what the owner decides,** corrected on 2026-12-26 after the owner found the pages “really clunky and over engineered and not easy” ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)): how many tasks start, with which agent and plan, which designs the tap approves, which stay drafts, and what is unusual, such as a pack from somebody else, only some of the phases, or no checks. Workflow, phases, flag, initiative, branch, checks and what the agent can reach are one tap away. The tap rests on them as before, and if one of them changes, the page names it and holds the tap back.
 
 In one step the Host then
 

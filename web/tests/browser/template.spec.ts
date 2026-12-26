@@ -48,7 +48,7 @@ test("a Lead's list says it at each design that the tap approves, and again besi
   await expect(page.getByRole("group", { name: "Its design" }).first().getByText(words)).toBeVisible();
   // The third one stays a draft, so it says so at its own approval.
   await expect(page.getByText(words)).toHaveCount(2);
-  const decide = page.getByRole("region", { name: "What happens if you accept" });
+  const decide = page.getByRole("region", { name: "Your decision" });
   await expect(decide.locator("#untouched")).toHaveText(`“${first!.title}”: ${words}`);
   await expect(page.getByRole("button", { name: "Accept and start when ready" })).toHaveAccessibleDescription(`“${first!.title}”: ${words}`);
   await audit(page);
