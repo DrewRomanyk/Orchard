@@ -179,7 +179,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
 
 const idOf = (key: string) => `needs-${key.replaceAll(" ", "-")}`;
 
-const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(10rem,2.2fr)]";
+const WIDE = "@4xl:grid-cols-[6.5rem_minmax(0,5fr)_6.5rem_8.5rem_3.5rem_minmax(11rem,2.2fr)]";
 
 /** Some browsers forget that something is a table once it is laid out another way, so the roles say it again. What needs the owner is the one table with a frame and heads. */
 function Table({ name, heads, framed = false, children }: { name: string; heads: string[]; framed?: boolean; children: ReactNode }) {
