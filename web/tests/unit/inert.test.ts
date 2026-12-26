@@ -42,9 +42,9 @@ test("links, images and HTML stay as written", () => {
 
 test("a design keeps them as written too, wherever they are", () => {
   for (const value of HOSTILE) {
-    for (const frame of [value, `# ${value}`, `- ${value}`, `> ${value}`, `**${value}**`, `1. *${value}*`, "```\n" + value + "\n```"]) {
+    for (const frame of [value, `# ${value}`, `- ${value}`, `> ${value}`, `**${value}**`, `1. *${value}*`, "```\n" + value + "\n```", `| a |\n|---|\n| ${value} |`]) {
       const html = doc(frame);
-      for (const tag of tags(html)) assert.match(tag!, /^(div|span|p|h3|ul|ol|li|blockquote|pre|strong|em|code)$/, frame);
+      for (const tag of tags(html)) assert.match(tag!, /^(div|span|p|h3|ul|ol|li|blockquote|pre|strong|em|code|button|table|thead|tbody|tr|th|td)$/, frame);
       assert.doesNotMatch(html, /<[^>]*\s(href|src|style|on\w+)=/, frame);
       assert.ok(read(html).includes(value), frame);
     }
@@ -147,4 +147,14 @@ test("the time for a long text grows with its length, whatever is in it", () => 
     inline(shape(150_000));
     assert.ok(performance.now() - started < 700, `${name}: ${Math.round(performance.now() - started)} ms`);
   }
+});
+
+test("a table has every word of its lines, and what is no table stays as written", () => {
+  assert.deepEqual(blocks("Rows:\n| A | `b|c` |\n|---|:--:|\n| 1 | x \\| y |\n| 2 |\nAfter"), [
+    { kind: "paragraph", text: "Rows:" }, { kind: "table", head: ["A", "`b|c`"], rows: [["1", "x | y"], ["2", ""]] }, { kind: "paragraph", text: "After" },
+  ]);
+  // Its last words would be missing.
+  assert.deepEqual(blocks("a | b\n--|--\n1 | 2 | 3").map(({ kind }) => kind), ["table", "paragraph"]);
+  for (const text of ["a | b\n---", "a\n---", "a | b | c\n--|--", "a | b\nc | d"]) assert.ok(!blocks(text).some(({ kind }) => kind === "table"), text);
+  assert.equal(blocks(`${"|".repeat(50_000)}\n${"|-".repeat(50_000)}x`).length, 1);
 });

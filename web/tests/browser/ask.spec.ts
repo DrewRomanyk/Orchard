@@ -12,6 +12,32 @@ const sentTo = (orchard: Orchard, path: string) => orchard.sent().filter((one) =
 /** The Lead's conversation, beside the project or in its place. */
 const talk = (page: Page) => (phone() ? page.locator("#main") : page.getByRole("complementary", { name: "The Lead" })).getByRole("log");
 
+test("a new task that is asked for while the page still loads begins in the project of the page, unless one goes on", async ({ page, orchard }) => {
+  let [come, late] = [() => {}, Promise.resolve()];
+  const hold = () => { late = new Promise((done) => (come = done)); };
+  await page.route("**/api/tasks", async (route) => { await late; await route.fallback(); });
+  const early = async () => {
+    await expect(page.locator("h1")).toHaveText("Say when a council is worth it");
+    await expect(page.getByRole("navigation", { name: "Where you are" })).toHaveCount(phone() ? 0 : 1);
+    await page.keyboard.press("Alt+KeyN");
+  };
+  hold();
+  await orchard.open("tasks/t-council");
+  await early();
+  await expect(wish(page)).toHaveCount(0);
+  come();
+  await expect(wish(page)).toBeFocused();
+  await expect(project(page)).toHaveValue("prj-pack");
+
+  hold();
+  await page.goto(`${orchard.url}?again#/tasks/t-council`);
+  await early();
+  await page.locator("h1").click();
+  come();
+  await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Engineering pack" })).toBeVisible();
+  await expect(wish(page)).toHaveCount(0);
+});
+
 test("a new task is one prompt, and after it one sees the Lead at work on it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-council");
   await expect(page.locator("h1")).toHaveText("Say when a council is worth it");
@@ -22,9 +48,11 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await page.keyboard.type("Say in one line when a council is worth it");
   // What it costs is known, so it does not stand in the way.
   await expect(page.getByText(/^This starts an agent/)).toHaveCount(0);
-  await page.getByText("Details", { exact: true }).click();
+  await page.getByRole("button", { name: "Claude Code", exact: true }).click();
   await expect(page.getByText(/^This starts an agent, the Lead, on the account Claude Code\. Who pays: Your Claude plan/)).toBeVisible();
   await audit(page);
+  await page.keyboard.press("Escape");
+  await expect(wish(page)).toHaveValue("Say in one line when a council is worth it");
   await send(page).click();
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=lead\.prj-pack$/);
   await expect(talk(page).getByText("Say in one line when a council is worth it")).toBeVisible();
@@ -104,6 +132,15 @@ test("until the end of a tap is known, the prompt stays with its project and doe
   await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);
 });
 
+test("the prompt for a new task never stops what the Lead does", async ({ page, orchard }) => {
+  expect(orchard.mock.project("prj-orchard").lead!.status).toBe("working");
+  for (const at of ["projects/prj-orchard/new", "needs-you", "threads/h1/task?project=prj-orchard"]) {
+    await orchard.open(at);
+    await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  }
+});
+
 test("a tap whose end nobody knows belongs to its project, also once that has no Lead any more", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
@@ -126,20 +163,40 @@ test("what costs money for each use, and what is in the way, stands in front of 
   const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
   account.pays = "Your own key. About $3 for an hour.";
   account.byUse = { mark: "m", number: 1 };
-  const { lead } = orchard.mock.project("prj-pack");
-  lead!.needsReview = true;
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
-  await expect(page.getByText("Each use costs money. Your own key. About $3 for an hour.")).toBeVisible();
-  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(send(page)).toHaveAccessibleDescription(/First confirm that you looked at the Lead’s log/);
-  lead!.needsReview = false;
+  await expect(page.getByText("Costs money: Your own key. About $3 for an hour.")).toBeVisible();
   account.available = false;
   account.why = "Signed out.";
   await page.reload();
   await wish(page).fill("Ring only by day");
   await wish(page).fill("Ring only by day");
   await expect(send(page)).toHaveAccessibleDescription(/Signed out\./);
+});
+
+test("without words the prompt starts nothing, also when older messages wait", async ({ page, orchard }) => {
+  orchard.mock.leftForLead("prj-pack", "Fold the list");
+  await orchard.open("projects/prj-pack/new");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(send(page)).toHaveAccessibleDescription(/Write what you want first/);
+  await wish(page).fill("Ring only by day");
+  await expect(send(page)).not.toHaveAttribute("aria-disabled", "true");
+});
+
+test("a conversation that cannot be read says so where the button would be", async ({ page, orchard }) => {
+  await page.route(`**${PACK}`, (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "Not for this session." } }));
+  await orchard.open("projects/prj-pack/new");
+  await expect(page.getByRole("region", { name: "Write to the Lead" })).toContainText("Not for this session.");
+  await expect(send(page)).toHaveCount(0);
+});
+
+test("the form in another tab takes no words away from this one", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  const other = page.context().waitForEvent("page");
+  await page.getByRole("link", { name: "Write it myself" }).click({ modifiers: ["ControlOrMeta"] });
+  await (await other).close();
+  await expect(wish(page)).toHaveValue("Ring only by day");
 });
 
 test("each list of the Lead says for which message it is, and all that wait can be found", async ({ page, orchard }) => {

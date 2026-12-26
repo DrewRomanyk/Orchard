@@ -11,6 +11,7 @@ use orchard_core::priority::{Priority, SaidBy, Sorted};
 use orchard_store::{Ranks, Refusal, Tapped};
 use program::*;
 use serde_json::{Value, json};
+use std::fs;
 
 const BUILD: &str = "Implement";
 
@@ -133,7 +134,18 @@ fn what_holds_up_others_is_first_and_my_own_order_stays() {
 fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
     let place = Place::new();
     place.script("quiet-hours.implement", ASKS);
-    place.script("alarms.implement", "say Looking at the bells.\nhang\n");
+    // Its words come in two parts, and the first one says what this is about.
+    let words = |part: &str| {
+        json!({ "type": "stream_event", "parent_tool_use_id": null, "event":
+        { "type": "content_block_delta", "delta": { "type": "text_delta", "text": part } } })
+    };
+    let said = place.path("said.jsonl");
+    let more = "They ring twice. ".repeat(20);
+    let parts = [format!("Looking at the bells.\n{more}\n"), format!("{more}\n")];
+    let parts = parts.map(|part| words(&part));
+    fs::write(&said, parts.map(|part| format!("{part}\n")).concat()).unwrap();
+    let script = format!("repeat claude {}\nhang\n", said.display());
+    place.script("alarms.implement", &script);
     place.script("lead", LEAD);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
@@ -149,7 +161,7 @@ fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
         log.as_array()
             .unwrap()
             .iter()
-            .any(|line| line["kind"] == "said")
+            .any(|line| line["goesOn"] == true)
     });
 
     let item = |inbox: &Value, kind: &str| {
@@ -180,6 +192,43 @@ fn i_see_what_an_agent_does_now_and_look_at_an_answer_of_the_lead_once() {
     let task = orchard.task(&asks);
     assert_eq!(task["requests"][0]["answer"]["label"], "Beside the code.");
     assert_eq!(phase(&task, BUILD)["status"], "continue");
+}
+
+/// The whole program over data that it wrote before anything had a priority.
+#[test]
+fn data_of_number_44_arrives_with_priorities_that_work() {
+    let place = Place::new();
+    std::fs::create_dir_all(place.data()).unwrap();
+    let private = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    std::fs::set_permissions(place.data(), private).unwrap();
+    place.new_database(include_str!("from-44.sql"));
+    let orchard = Orchard::start(&place);
+    let tasks = orchard.get("/api/tasks");
+    let old = &tasks[0];
+    let nobody = json!({"level": "normal", "from": "nobody"});
+    assert_eq!(old["priority"], nobody);
+    assert_eq!(orchard.get("/api/inbox")["sorted"], "blocking");
+
+    // What was there before gets the priority of its project, and what is new stands in the order.
+    let project = text(&old["projectId"]);
+    let high = json!({"level": "high", "from": "own"});
+    let of_project = format!("projects/{project}");
+    assert_eq!(rank(&orchard, &of_project, None, Some("high")), high);
+    let oldest = design(&orchard, project, "Oldest");
+    design(&orchard, project, "Newest");
+    let mine = |orchard: &Orchard| {
+        let inbox = orchard.get("/api/inbox");
+        let titles = first(&inbox).into_iter().map(str::to_owned);
+        titles.collect::<Vec<_>>()
+    };
+    assert_eq!(mine(&orchard), ["Oldest", "Newest"]);
+    rank(&orchard, &format!("tasks/{oldest}"), None, Some("low"));
+    assert_eq!(mine(&orchard), ["Newest", "Oldest"]);
+    orchard.stop();
+    let orchard = Orchard::start(&place);
+    assert_eq!(mine(&orchard), ["Newest", "Oldest"]);
+    let of_old = orchard.task(text(&old["id"]))["priority"].clone();
+    assert_eq!(of_old, json!({"level": "high", "from": "project"}));
 }
 
 /// Before 50 nothing had a priority.

@@ -45,7 +45,7 @@ impl Orchard {
         Ok(threads.iter().map(shown).collect())
     }
 
-    async fn thread_view(&self, thread: &str) -> Reply<ThreadView> {
+    pub(super) async fn thread_view(&self, thread: &str) -> Reply<ThreadView> {
         let view = self.store.thread(SPACE, thread).await?;
         view.ok_or_else(|| nothing_here("thread"))
     }

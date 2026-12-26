@@ -1,4 +1,4 @@
-import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, LogLine, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
+import type { AcceptNeed, Account, ActsThen, Check, HelpRequest, InboxItem, InitiativeState, InitiativeSummary, Message, Pack, Phase, PhaseStatus, Priority, Run, Steered, SuggestedAccept, Thread, Untouched, WaitsThere, Weight } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 
 // Everything Orchard says about a state, in one place, so it uses the same words everywhere.
@@ -112,15 +112,6 @@ export const packFrom: Record<Pack["from"], string> = {
   orchard: "Comes with Orchard",
   bundle: "From the bundle",
   folder: "From your folder",
-};
-
-export const logWord: Record<LogLine["kind"], string> = {
-  said: "Said",
-  ran: "Ran",
-  edited: "Edited",
-  orchard: "Orchard",
-  room: "Room",
-  problem: "Problem",
 };
 
 export const messageWord: Record<Message["kind"], string> = {
@@ -331,6 +322,14 @@ export function joinCommand(words: string[]): string {
 }
 
 /** The Host's own words for a text that it would refuse, and counted as it does. */
+/** How long something took, in words short enough for a line of a list. */
+export function took(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} sec`;
+  const min = Math.round(s / 60);
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`;
+}
+
 export const tooLong = (what: string, text: string, most: number): string | undefined =>
   text.length > most ? `${what} has ${text.length} characters. At most ${most} are possible.` : undefined;
 

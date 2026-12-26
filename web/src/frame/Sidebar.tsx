@@ -78,8 +78,12 @@ const projectOf = ({ projects, tasks, initiatives }: Work, here: Here): string |
   return projects?.find((project) => project.id === near)?.id;
 };
 
-/** That project, or else the first one. */
-export const newTaskIn = (work: Work, here: Here): string | undefined => projectOf(work, here) ?? work.projects?.[0]?.id;
+/** That project, or else the first one. Until it is known where the owner is, there is none, or a task would begin in another project. */
+export const newTaskIn = (work: Work, here: Here): string | undefined => {
+  const { tasks, all, initiatives } = work;
+  const open = (here.task !== undefined && !tasks && !all.refusal) || (here.initiative !== undefined && !initiatives.value && !initiatives.refusal);
+  return open ? undefined : projectOf(work, here) ?? work.projects?.[0]?.id;
+};
 
 const ROW = "flex min-h-8.25 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";
 
@@ -188,6 +192,10 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
   );
 
   const near = projectOf(work, here);
+  const needsIn = (project: string) => {
+    const own = live(initiatives).filter(({ projectId }) => projectId === project);
+    return states && [project, ...own.map(({ id }) => id)].flatMap(listed).filter(({ id }) => !isQuiet(states.get(id)!)).length + own.filter(({ id }) => work.inbox?.asks.includes(id)).length;
+  };
   const row = ({ name, to, icon: Icon, pages }: typeof SETTINGS) => (
     <a key={name} href={to} aria-current={pages.includes(here.page) ? "page" : undefined} className={ROW}>
       <Icon className="size-4 shrink-0 text-muted-foreground" />{name}{to === NEEDS_YOU && needs ? <NeedsNumber n={needs} className="ml-auto" /> : null}
@@ -214,7 +222,7 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
             <ul aria-labelledby="in-projects" className="list-none">
               {projects.map((one) => (
                 <li key={one.id}>
-                  <ProjectRow project={one} needs={states && listed(one.id).concat(live(initiatives).filter(({ projectId }) => projectId === one.id).flatMap(({ id }) => listed(id))).filter(({ id }) => !isQuiet(states.get(id)!)).length} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
+                  <ProjectRow project={one} needs={needsIn(one.id)} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
                   {states && homes && !folded.includes(one.id) && (
                     <div className="ml-4 border-l border-border pl-1">
                       <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />
@@ -282,7 +290,7 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
   );
 }
 
-/** Where the owner is `near`, the project's Lead is one tap away, beside whatever is open. A folded one still says how many of its tasks need them. */
+/** Where the owner is `near`, the project's Lead is one tap away, beside whatever is open. A folded one still says how many of its tasks and initiatives need them. */
 function ProjectRow({ project, needs, near, current }: { project: Project; needs: number | undefined; near: boolean; current: "page" | "true" | undefined }) {
   const folded = useSettings().folded ?? [];
   const shut = folded.includes(project.id);

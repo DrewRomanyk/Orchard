@@ -1,4 +1,4 @@
-import type { Inbox, InboxItem, InitiativeSummary, Project } from "../api/types.ts";
+import type { Inbox, InboxItem, InitiativeSummary, Project, Thread } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { updateWords } from "./kinds.ts";
 import { href, NEEDS_YOU } from "./route.ts";
@@ -20,6 +20,8 @@ export interface Notice {
 export interface Need extends Notice {
   /** The same for as long as the same thing waits. */
   thing: string;
+  /** What to say of it where nobody else shall read what it is. */
+  bare?: string;
 }
 
 /** Where one can decide about an item. */
@@ -101,11 +103,21 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
   ];
 }
 
+/** An answer that the owner did not have on screen yet. It needs nothing from them, but they wait for it. */
+export const answersIn = (threads: Thread[]): Need[] => threads.filter(({ unread, away }) => unread && away === undefined).map(({ id, begins, newest }) => ({
+  thing: JSON.stringify(["answer", id, newest]),
+  title: "New answer",
+  bare: "There is a new answer",
+  // These are the owner's own words.
+  body: line(begins),
+  to: href(["threads", id]),
+}));
+
 /** For what waits: one thing by its name, several as a number. Nothing for nothing. */
 export function noticeOf(needs: Need[], notify: Notify): Notice | undefined {
   const [need] = needs;
   if (!need) return undefined;
   if (needs.length > 1) return { title: "Orchard", body: `${needs.length} new things need you`, to: NEEDS_YOU };
-  const { title, body, to } = need;
-  return notify === "bare" ? { title: "Orchard", body: "Something needs you", to } : { title, body, to };
+  const { title, body, to, bare = "Something needs you" } = need;
+  return notify === "bare" ? { title: "Orchard", body: bare, to } : { title, body, to };
 }
