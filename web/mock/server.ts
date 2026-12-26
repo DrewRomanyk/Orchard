@@ -1508,7 +1508,7 @@ export class Mock {
 
   /** How far a task with an accepted result is. */
   #staged(task: T.Task): void {
-    task.stage = reads(this.#known(task.id), "done") === "reached" ? "done" : "on_its_way";
+    task.stage = task.onlyReads || reads(this.#known(task.id), "done") === "reached" ? "done" : "on_its_way";
   }
 
   /** Higher than every word before it, also than those that a test put there. */
@@ -2419,7 +2419,7 @@ export class Mock {
       phase.checks = now;
       phase.status = "done";
       if (task.phaseDetails.every((p) => p.status === "done")) {
-        task.stage = "on_its_way";
+        this.#staged(task);
         this.#later(20, () => this.merged(task.id));
       }
       return this.#unblock(task);

@@ -174,9 +174,9 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       {/* The calm frame: head and one-line state first so the owner always knows what they are looking at. */}
       <section className="overflow-hidden rounded-lg border border-border bg-background" aria-label="Artifact overview">
         <header className="flex min-h-13 items-center gap-3 border-b border-border px-4 py-2.5">
-          <KindIcon icon={artifact.icon} large />
+          <span className="max-sm:hidden"><KindIcon icon={artifact.icon} large /></span>
           <div className="grid min-w-0 flex-1 gap-0.5">
-            {Heading ? <Heading name={title} className="font-sans text-xl font-bold tracking-tight wrap-anywhere">{name}</Heading> : <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>}
+            {Heading ? <Heading name={title} className="font-sans text-lg font-bold tracking-tight wrap-anywhere sm:text-xl">{name}</Heading> : <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>}
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <Inert text={artifact.kind} />
               {artifact.place && !artifact.title.includes(artifact.place) && <span className="wrap-anywhere"><Inert text={artifact.place} /></span>}
@@ -279,10 +279,16 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
       {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} primary={heldPrimary} />}
 
-      {kind && artifact.panel && <Panel artifact={artifact} kind={kind} asks={asks} />}
+      {kind && artifact.panel && !state && <Panel artifact={artifact} kind={kind} asks={asks} />}
 
       {/* Everything else folded quietly below. */}
       <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-border rounded-lg border border-border bg-background px-4">
+        {/* It has the checks and the reviews once more, so it is there for who wants to read on. */}
+        {kind && artifact.panel && state && (
+          <div className="py-1.5">
+            <More title="Conversations and files">{() => <div className="w-full"><Panel artifact={artifact} kind={kind} asks={asks} /></div>}</More>
+          </div>
+        )}
         {can.length > 0 && (
           <div className="py-1.5">
             <More title={<>All actions & permissions <span className="font-normal text-muted-foreground">({can.length})</span></>}>

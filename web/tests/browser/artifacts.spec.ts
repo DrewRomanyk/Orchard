@@ -606,6 +606,7 @@ test("a panel that suggests what cannot work gets the reason, and the owner no q
   artifacts.files.set("orchard/pull-request", panel(`${READY} document.querySelector("button").onclick = () => say("orchard/suggest", { action: "merge", input: {} }, "s");`));
   artifacts.happens("art-pull", "merged", { state: "merged" });
   await orchard.open(PULL);
+  await page.getByText("Conversations and files", { exact: true }).click();
   const frame = page.locator('iframe[title="Panel by orchard/pull-request"]');
   await frame.scrollIntoViewIfNeeded();
   await panelOf(page, "orchard/pull-request").getByRole("button", { name: "Tap" }).click();
@@ -968,6 +969,9 @@ test("the panel of a pull request suggests the way to merge that counts at this 
   mergesThere(artifacts, { starts: { method: "merge" } });
   artifacts.happens("art-pull", "ready_to_merge", { merge: "ready" });
   await orchard.open(PULL);
+  // It says once more what the checks and the reviewers say, so it is folded.
+  await expect(page.locator("iframe")).toHaveCount(0);
+  await page.getByText("Conversations and files", { exact: true }).click();
   await page.locator('iframe[title="Panel by orchard/pull-request"]').scrollIntoViewIfNeeded();
   await panelOf(page, "orchard/pull-request").getByRole("button", { name: "Suggest to merge…" }).click();
   const ask = question(page);
@@ -986,6 +990,7 @@ test("what a panel suggests never takes the place of a fixed value", async ({ pa
   mergesThere(artifacts, { with: { method: "merge" } });
   artifacts.files.set("orchard/pull-request", panel(`${READY} document.querySelector("button").onclick = () => say("orchard/suggest", { action: "merge", input: { method: "squash", base: "main" } }, "s");`));
   await orchard.open(PULL);
+  await page.getByText("Conversations and files", { exact: true }).click();
   await page.locator('iframe[title="Panel by orchard/pull-request"]').scrollIntoViewIfNeeded();
   await panelOf(page, "orchard/pull-request").getByRole("button", { name: "Tap" }).click();
   const ask = question(page);

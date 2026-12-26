@@ -145,6 +145,7 @@ test("a panel hears that it was asked for, and not that it is done", async ({ pa
     addEventListener("message", ({ data }) => { if (data.id === 7) document.querySelector("#said").textContent = JSON.stringify(data.result); });
   </script>`);
   await orchard.open(PULL);
+  await page.getByText("Conversations and files", { exact: true }).click();
   const panel = page.frameLocator('iframe[title="Panel by orchard/pull-request"][data-shown]');
   await panel.getByRole("button", { name: "Tap" }).click();
   const look = page.getByRole("button", { name: "Look at it…" });
