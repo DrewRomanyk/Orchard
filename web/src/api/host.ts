@@ -507,10 +507,11 @@ export class Host {
         if (next && round === entry.round) {
           entry.loaded = next;
           this.#tell();
-        }
+        } else if (round !== entry.round && isLook(path)) entry.again = true; // Nothing else asks for a look again.
       } while (entry.again && entry.users > 0);
       // At once, not when whoever waits hears of it: a change between the two would join a load that looks no more.
       delete entry.loading;
+      entry.unanswered = false;
       return true;
     } catch {
       if (life === this.#life && line === this.#line) this.#lost();

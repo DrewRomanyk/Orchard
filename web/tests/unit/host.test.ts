@@ -383,6 +383,41 @@ test("a pull request is looked at once, and again only when the owner says so", 
   assert.equal(asked(), 3);
 });
 
+test("whoever comes back to a pull request while GitHub is still asked gets an answer, also if something changed meanwhile", async () => {
+  const { wire, host } = await open();
+  const look = "/api/projects/p/pull-request?link=x" as Read<{ n: number }>;
+  wire.held.add(`GET ${look}`);
+  host.watch(look)();
+  await host.change("/api/thing", {});
+  await settle();
+  host.watch(look);
+  wire.held.clear();
+  wire.thing = 2;
+  wire.calls.find(({ path }) => path === look)!.answer(200, { n: 1 });
+  await settle();
+  assert.deepEqual(host.peek(look).value, { n: 2 });
+});
+
+test("an answer and the word that there was none are never there together", async () => {
+  const { wire, host } = await open();
+  const look = "/api/projects/p/pull-request?link=x" as Read<{ n: number }>;
+  wire.held.add(`GET ${look}`);
+  host.watch(look);
+  wire.calls.at(-1)!.drop();
+  // Before the connection is back, which asks again by itself.
+  while (host.look(look) !== "unanswered") await undefined;
+  const seen: unknown[] = [];
+  host.subscribe(() => {
+    void (async () => {
+      for (let turn = 0; turn < 8; turn++, await undefined) if (host.peek(look).value !== undefined) seen.push(host.look(look));
+    })();
+  });
+  wire.held.clear();
+  await settle();
+  assert.deepEqual(host.peek(look).value, { n: 1 });
+  assert.ok(seen.length > 0 && !seen.includes("unanswered"), String(seen));
+});
+
 test("a tool that hangs over the list of its models keeps nobody offline, and events ask again", async () => {
   const { wire, host } = await open();
   const slow = "/api/accounts/a/models" as Read<{ n: number }>;
