@@ -27,7 +27,7 @@ use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 /// A list reads much less of each task than its page does, and says the same.
 #[tokio::test]
 async fn a_list_says_what_was_waited_for_and_who_worked_last() -> Result<()> {
-    let mut desk = Desk::open().await?;
+    let desk = Desk::open().await?;
     let (older, open) = (desk.ready("Older").await?, desk.ready("Open").await?);
     let task = desk.ready("Update now").await?;
     let later = NewWait {

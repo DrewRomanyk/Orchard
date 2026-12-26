@@ -3,10 +3,13 @@
 //! file. The Host, its Lead and workers are stand-ins.
 
 #[allow(dead_code)] // Each journey uses its own part of it.
+mod cuts;
+#[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 
 use std::collections::BTreeSet;
 
+use cuts::cut_short;
 use desk::*;
 use orchard_core::{handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
@@ -122,6 +125,7 @@ impl Archives for Desk {
             host: "github.com".into(),
             repository: "tide/timer".into(),
             branch: "main".into(),
+            opens: None,
         };
         let set = (self.store).set_upstream(tap(), &self.project, Some(&place), None);
         done(set.await?);
@@ -137,14 +141,21 @@ impl Archives for Desk {
             files: "base".into(),
             author: "Kim <kim@example.com>".into(),
             title: "Alarms".into(),
+            request_title: None,
             text: String::new(),
             credit: "Made with Orchard".into(),
             at: 1,
             commit: "sent".into(),
             onto: None,
             joined: None,
+            draft: false,
+            chose: None,
+            shown: None,
+            opens: None,
+            confirms: None,
+            operation: String::new(),
         };
-        let sending = done(self.store.send(tap(), task, &new, None).await?);
+        let sending = done(self.store.send(tap(), task, &new, (None, None)).await?);
         Ok((sending.id, sending.tries))
     }
 }
@@ -264,7 +275,6 @@ async fn a_page_from_before_the_removal_changes_nothing() -> Result<()> {
     assert_eq!(store.take(tap(), &question, 1).await?, no);
     assert_eq!(store.choose_task(tap(), &asks, pause).await?, no);
     assert_eq!(store.hold_task(tap(), &asks, pause).await?, no);
-    assert_eq!(store.grant(tap(), &phase, "push").await?, no);
     let up = TakingUp {
         publication: 1,
         ..TakingUp::default()
@@ -371,6 +381,8 @@ async fn a_card_that_is_out_of_date_archives_nothing() -> Result<()> {
         as_sent: true,
         stood: Stood::Open,
         merged_as: None,
+        draft: false,
+        by_us: true,
     };
     let there = There {
         branch: Some(true),
@@ -704,24 +716,24 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     let note = desk.store.note(tap(), &phase, "Secret words", 1, receiver);
     done(note.await?);
     let own = desk.project.clone();
-    let delete = async |pause: i64, name: &str| {
-        let delete = desk.store.delete_project(tap(), &own, pause, name);
+    let delete = async |store: &Store, pause: i64, name: &str| {
+        let delete = store.delete_project(tap(), &own, pause, name);
         delete.await
     };
 
     // One that is in the list is not archived, whatever was typed.
     let name = desk.store.projects("home").await?[0].name.clone();
     let no = Tapped::Refused(Refusal::Outdated);
-    assert_eq!(delete(1, &name).await?, no);
+    assert_eq!(delete(&desk.store, 1, &name).await?, no);
     desk.archive().await?;
     let shown = desk.store.archived_projects("home").await?.remove(0);
     assert_eq!((shown.tasks, &*shown.name), (2, &*name));
-    assert_eq!(delete(shown.pause + 1, &name).await?, no);
-    assert_eq!(delete(shown.pause, "Another").await?, no);
+    assert_eq!(delete(&desk.store, shown.pause + 1, &name).await?, no);
+    assert_eq!(delete(&desk.store, shown.pause, "Another").await?, no);
 
     // A worker that was cut off a moment ago can still write.
     let runs = Tapped::Refused(Refusal::StillRuns);
-    assert_eq!(delete(shown.pause, &name).await?, runs);
+    assert_eq!(delete(&desk.store, shown.pause, &name).await?, runs);
     sqlx::query("UPDATE workers SET stopped=1 WHERE state<>'active'")
         .execute(&desk.raw)
         .await?;
@@ -731,10 +743,10 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     let set = desk.store.set_plan(tap(), &there, plan(0, &waits)).await?;
     done(set.unwrap());
     let waited = Tapped::Refused(Refusal::WaitedFor("Elsewhere".into()));
-    assert_eq!(delete(shown.pause, &name).await?, waited);
+    assert_eq!(delete(&desk.store, shown.pause, &name).await?, waited);
     desk.in_project(&other, async |desk| desk.archive().await)
         .await?;
-    assert_eq!(delete(shown.pause, &name).await?, waited);
+    assert_eq!(delete(&desk.store, shown.pause, &name).await?, waited);
     desk.in_project(&other, async |desk| desk.bring_back().await)
         .await?;
     let version = desk.plan(&there).await?.version;
@@ -744,9 +756,9 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
         .await?;
     done(set.unwrap());
 
-    done(delete(shown.pause, &name).await?);
+    done(delete(&desk.store, shown.pause, &name).await?);
     assert_eq!(
-        delete(shown.pause, &name).await?,
+        delete(&desk.store, shown.pause, &name).await?,
         Tapped::Refused(Refusal::Missing)
     );
     assert_eq!(desk.lists().await?, (1, 0));

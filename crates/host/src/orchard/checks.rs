@@ -75,9 +75,7 @@ impl OneEach {
             is_over: false,
         })
     }
-}
 
-impl OneEach {
     pub fn is_busy(&self, project: &str) -> bool {
         lock(&self.0).contains_key(project)
     }
@@ -265,7 +263,7 @@ impl Orchard {
         };
         // It stays the next one, and starts over once the project is back.
         let was_cut_off = state == CheckState::Cancelled && !by_owner;
-        if was_cut_off && self.store.is_archived(SPACE, &project.id).await? {
+        if was_cut_off && self.store.is_archived(SPACE, on.project).await? {
             return Ok(false);
         }
         fault::point("check ended");

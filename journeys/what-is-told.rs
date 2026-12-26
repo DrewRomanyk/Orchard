@@ -1860,6 +1860,7 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     let mut taps = Taps {
         orchard: &orchard,
         left: std::mem::take(left),
+        sent: vec![],
     };
     opening::agree(&orchard);
     let project = format!("/api/projects/{}", orchard.add_project(&desk.place));
@@ -1952,6 +1953,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let mut taps = Taps {
         orchard: &orchard,
         left: std::mem::take(left),
+        sent: vec![],
     };
     let project = orchard.add_project(&outside.place);
     let task = orchard.add_task(&project, "New menu");

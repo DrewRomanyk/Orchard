@@ -417,7 +417,9 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
                 "DELETE FROM {child} AS c WHERE {given}
                 AND NOT EXISTS (SELECT 1 FROM {parent} p WHERE {same})"
             );
-            if sqlx::query(&gone).execute(&mut *tx).await?.rows_affected() > 0 && !shrunk.contains(child) {
+            if sqlx::query(&gone).execute(&mut *tx).await?.rows_affected() > 0
+                && !shrunk.contains(child)
+            {
                 shrunk.push(child.clone());
             }
         }

@@ -2462,8 +2462,7 @@ received! {
         git: String,
         base: String,
         checks: Vec<CheckCommand>,
-        ;
-        how_to_try: HowToTry,
+        how_to_try: Option<HowToTry>,
     }
 
     struct ChangeProject {

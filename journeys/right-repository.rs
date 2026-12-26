@@ -141,9 +141,7 @@ fn a_repository_is_chosen_from_the_folders_and_brings_its_checks() {
     assert_eq!(named("notes").unwrap()["isRepository"], false);
     assert!(named("a file").is_none());
     for (at, status) in [("code", 400), ("/no/such/folder", 404)] {
-        let (got, ..) = host
-            .ask("GET", &format!("/api/folders?at={at}"), None)
-            .unwrap();
+        let (got, _) = host.try_get(&format!("/api/folders?at={at}")).unwrap();
         assert_eq!(got, status, "{at}");
     }
 
