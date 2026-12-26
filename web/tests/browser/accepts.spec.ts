@@ -215,7 +215,7 @@ test("a slow answer does not pull the owner back from another page", async ({ pa
   answer();
   await done;
   await expect(page.locator("[role=status].unseen")).toContainText("Saved.");
-  await expect(page.locator("h1")).toHaveText("Packs and bundles");
+  await expect(page.locator("h1")).toHaveText("Workflows");
   await page.goto(`${orchard.url}#/projects/prj-orchard/accepts`);
   await expect(flow(page, "Build and review")).toContainText("You chose this");
 });
