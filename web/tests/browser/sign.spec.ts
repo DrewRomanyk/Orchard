@@ -16,7 +16,7 @@ test("the Lead's face stands beside its words, and its eyes are open only while 
 
   mock.leadReplies("prj-orchard", "The export can wait.");
   await orchard.open("projects/prj-orchard/lead");
-  await expect(face(page.getByRole("group", { name: /^The Lead, with/ }).filter({ hasText: "The export can wait." }))).toHaveAttribute("data-lead", "says");
+  await expect(face(page.getByRole("log")).last()).toHaveAttribute("data-lead", "says");
 
   await orchard.open("tasks/t-aside");
   await expect(face(page.getByRole("group", { name: "The Lead asks" }))).toHaveAttribute("data-lead", "asks");

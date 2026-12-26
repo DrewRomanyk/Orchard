@@ -144,8 +144,9 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   return (
     <section aria-label={`Write to the ${to.is}`}>
       <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={tools}>
-        {to.atWork && !text.trim() && !told ? <Stop key={to.run?.generation} to={to} focus={id} />
-          : <Send to={to} talk={talk} written={written} change={change} tap={tap} focus={id} {...(done && { done })} {...send} />}
+        {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
+        {to.atWork && !text.trim() && !told ? <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />
+          : <Send key={to.stop.path} to={to} talk={talk} written={written} change={change} tap={tap} focus={id} {...(done && { done })} {...send} />}
       </Field>
     </section>
   );

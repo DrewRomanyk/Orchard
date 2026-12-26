@@ -26,7 +26,7 @@ export function OneLine({ text, className }: { text: string; className?: string 
 }
 
 /** The Lead's face. While it `asks` the owner for a decision its eyes are open, and one leaf is a ripe fruit. The label beside it says who it is. */
-function LeadFace({ asks }: { asks: boolean }) {
+export function LeadFace({ asks }: { asks: boolean }) {
   const eyes = asks ? "M29 59a5.5 6 0 0 1 11 0v8a5.5 6 0 0 1-11 0ZM59 59a5.5 6 0 0 1 11 0v8a5.5 6 0 0 1-11 0Z" : "M33 60h4a6 4 0 0 1 0 8h-4a6 4 0 0 1 0-8ZM63 60h4a6 4 0 0 1 0 8h-4a6 4 0 0 1 0-8Z";
   return (
     <svg viewBox="0 0 100 100" aria-hidden="true" data-lead={asks ? "asks" : "says"} className="size-7 shrink-0">

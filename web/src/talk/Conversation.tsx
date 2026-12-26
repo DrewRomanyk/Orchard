@@ -7,7 +7,7 @@ import { ArrowDown, ArrowRight, Terminal } from "../components/icons.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { statesOf } from "../frame/state.ts";
 import { Commit } from "../screens/Folder.tsx";
-import { Inert, OneLine } from "../text/Text.tsx";
+import { Inert, LeadFace, OneLine } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
@@ -244,13 +244,13 @@ function Who({ row: { run: generation, by, at }, to, accounts }: { row: Extract<
   const account = accounts?.find(({ id }) => id === by);
   const answered = to.run?.models?.filter((one) => one.answered).at(-1)?.name ?? to.run?.asks?.model;
   const more = [
-    ...(to.is === "Lead" ? ["Project Lead"] : to.is === "worker" && generation !== undefined ? [`Worker ${generation}`] : []),
+    ...(to.is === "Lead" ? by === undefined ? [] : [accountName(accounts, by)] : to.is === "worker" && generation !== undefined ? [`Worker ${generation}`] : []),
     ...(newest && answered !== undefined ? [answered] : []),
   ];
   return (
     <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 pt-2 pb-0.5 text-sm text-muted-foreground">
-      <ToolSign kind={account?.kind} />
-      <b className="font-semibold text-foreground">{by === undefined ? to.is === "Lead" ? "The Lead" : "An agent" : <Inert text={accountName(accounts, by)} />}</b>
+      {to.is === "Lead" ? <LeadFace asks={false} /> : <ToolSign kind={account?.kind} />}
+      <b className="font-semibold text-foreground">{to.is === "Lead" ? "The Lead" : by === undefined ? "An agent" : <Inert text={accountName(accounts, by)} />}</b>
       {more.map((one) => <span key={one}>· <Inert text={one} /></span>)}
       <span>· <When at={at} /></span>
     </p>

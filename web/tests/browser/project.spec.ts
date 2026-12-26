@@ -460,7 +460,7 @@ test("write to the Lead at work and at rest, always with the same button", async
   const [send, stop] = ["Send", "Stop"].map((name) => page.getByRole("button", { name, exact: true }));
   const mine = talk.getByRole("group", { name: "You" });
   await expect(talk).toContainText("The question about kept edits.");
-  await expect(talk.getByText("Project Lead").first()).toBeVisible();
+  await expect(talk.getByText("The Lead").first()).toBeVisible();
   // At work and with nothing written there is only Stop.
   await expect(stop!).toBeVisible();
   await expect(send!).toHaveCount(0);
