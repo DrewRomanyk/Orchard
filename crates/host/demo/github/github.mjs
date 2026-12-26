@@ -2,7 +2,7 @@
 // It takes the place of the github.mjs of kinds/pull-request, and everything else of that kind is the real one.
 // Orchard's own questions to `gh` come here too, from gh.mjs beside the scripts.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as bot from "./bot.mjs";
 
@@ -73,14 +73,14 @@ function write(all) {
 /** Each question is a program of its own, and several ask at once. None may write over what another one wrote. */
 function alone(work) {
   const lock = new URL("../../github.lock", import.meta.url);
-  for (const began = Date.now(); ; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)) {
+  for (;; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)) {
     try {
       mkdirSync(lock);
       break;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
       // Whoever holds it that long was killed.
-      if (Date.now() - began > 5_000) rmdirSync(lock);
+      if (Date.now() - (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Infinity) > 20_000) rmSync(lock, { recursive: true, force: true });
     }
   }
   try {

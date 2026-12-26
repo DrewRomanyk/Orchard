@@ -377,11 +377,20 @@ mod tests {
             "--input",
             "-",
         ];
-        let opened = ask(
-            &demo.scripts(),
-            &[&gh[..], &["repos/ridgeline/web/pulls"]].concat(),
-            &open,
-        );
+        let send =
+            |place: &str, open: &Value| ask(&demo.scripts(), &[&gh[..], &[place]].concat(), open);
+        let opened = send("repos/ridgeline/web/pulls", &open);
+        let other = json!({ "title": "Other", "body": "", "head": "main", "base": "main" });
+        // Several send at once in a demo, and none may write over what another one wrote.
+        let numbers: std::collections::BTreeSet<_> = std::thread::scope(|scope| {
+            let all: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| send("repos/ridgeline/payments/pulls", &other)))
+                .collect();
+            all.into_iter()
+                .map(|one| one.join().unwrap()["number"].as_i64())
+                .collect()
+        });
+        assert_eq!(numbers.len(), 4, "{numbers:?}");
         let find = json!({ "question": "find", "text": opened["html_url"] });
         let id = ask(&pull, node, &find)["found"]["id"].clone();
         let look = json!({ "question": "look", "artifacts": [{ "id": id }] });
