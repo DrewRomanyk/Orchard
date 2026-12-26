@@ -19,11 +19,11 @@ for (const which of ["first", "second"]) {
     await page.getByRole("button", { name: /^Accept commit/ }).click();
     await page.getByRole("button", { name: /^Accept [0-9a-f]{7} despite the checks$/ }).click();
     await expect(page.getByRole("button", { name: /Implement Done/ })).toBeVisible();
-    await expect.poll(branches).toContainEqual(expect.stringMatching(/^orchard\/.*show-hours-in-long-durations-implement$/));
+    await expect.poll(branches).toContainEqual(expect.stringMatching(/^orchard\/.*show-free-places-before-signing-in-implement$/));
 
     await page.goto(`${orchard.url}#/needs-you`);
     await main.getByRole("link", { name: "Question:" }).click();
-    const card = page.getByRole("article", { name: "Should the time left be rounded up or cut off?" });
+    const card = page.getByRole("article", { name: "What does a member get who cancels less than two hours before?" });
     await card.getByRole("radio").first().check();
     await card.getByRole("button", { name: "Record for r1" }).click();
     await page.getByRole("region", { name: "Continue Implement" }).getByRole("button", { name: "Continue with Stand-in" }).click();

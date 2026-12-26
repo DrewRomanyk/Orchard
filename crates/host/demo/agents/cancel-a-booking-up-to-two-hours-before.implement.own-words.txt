@@ -1,0 +1,18 @@
+say You answered in your own words. I build what is sure in any case and leave the late case to the desk.
+call get_brief {}
+call take_messages {}
+apply cancel-own
+run node --test
+call save_progress {"note": "Early cancelling works. The late case sends people to the desk.", "handled": "$ids"}
+call attach_evidence {"claim": "Two hours before is early enough, and a minute later is late", "method": "node --test", "observed": "At 16:00 the money goes back, at 16:01 the member is sent to the desk"}
+call finish_phase {"summary": "Until two hours before the money goes back. After that the page sends people to the desk, and the place is free for somebody else.", "gaps": ["Your answer is not a rule in the code yet. I was not sure how to count it in euros, so please say it with an example: somebody cancels a class for 24 € one hour before, and gets …"]}
+finish
+
+== run 3
+say I read your note and look at what is there.
+call get_brief {}
+call take_messages {}
+run node --test
+call save_progress {"note": "Read the note. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "Late cancelling still sends people to the desk. Nothing changed since the last result.", "gaps": ["I could not tell from the note what should be different. Say what a member gets who cancels an hour before, and I change the rule."]}
+finish

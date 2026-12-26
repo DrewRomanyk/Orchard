@@ -1,0 +1,18 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/refunds.js
+say A number that people read over the phone has to be short, and it has to mean one refund for ever.
+call request_help {"kind": "clarification", "goal": "Choose what a refund number looks like", "situation": "The desk finds refunds by the last four digits of the card today. Those could be a part of the number.", "ask": "May the number contain digits of the card?", "blocking": true, "safeDefault": "Refunds have no number, as today. The phase waits."}
+finish
+
+== run 2
+say No digits of the card, then. The year and a count are enough.
+call get_brief {}
+call take_messages {}
+apply refund-number
+run node --test
+call save_progress {"note": "Refunds count up in each year.", "handled": "$ids"}
+call attach_evidence {"claim": "A number never comes again", "method": "node --test", "observed": "After 000001 and 000007 comes 000008, and the gap stays"}
+call finish_phase {"summary": "Each refund gets a number such as R-2027-000412. It says nothing about the member or the card.", "gaps": []}
+finish

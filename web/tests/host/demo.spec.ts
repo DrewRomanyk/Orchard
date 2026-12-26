@@ -45,47 +45,47 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   const rows = main.getByRole("table", { name: "Needs you" }).getByRole("row");
   const first = await rows.allTextContents();
   await go("projects");
-  await main.getByRole("link", { name: "Crumb" }).click();
-  await main.getByRole("link", { name: "Bread for a party" }).click();
-  await expect(main.getByRole("listitem").filter({ hasText: "Bake more than one loaf" })).toContainText("Accepted");
-  await expect(main.getByRole("listitem").filter({ hasText: "Round to what a scale shows" })).toContainText("Waiting");
+  await main.getByRole("link", { name: "ridgeline-web" }).click();
+  await main.getByRole("link", { name: "Ready for Mill Road" }).click();
+  await expect(main.getByRole("listitem").filter({ hasText: "Sell day passes to guests" })).toContainText("Accepted");
+  await expect(main.getByRole("listitem").filter({ hasText: "Show the day pass as a code for the door" })).toContainText("Waiting");
   await go("needs-you");
   await expect(heading(page)).toHaveText("5 things need you");
   await expect(rows).toHaveText(first);
   expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
 
   await go("accounts");
-  const second = main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Second stand-in" }) });
-  await expect(second).toContainText("Weekly 6% left");
+  const codex = main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex" }) });
+  await expect(codex).toContainText("Weekly 6% left");
 });
 
 test("the Lead answers, and its list becomes two tasks", async ({ page, start }) => {
   const go = await open(page, start, "projects");
   const main = page.getByRole("main");
-  await main.getByRole("link", { name: "Tide" }).click();
+  await main.getByRole("link", { name: "ridgeline-web" }).click();
   await main.getByRole("link", { name: "Write to the Lead" }).click();
-  await page.getByLabel("Give the Lead work, or ask it something").fill("What is missing in Tide?");
+  await page.getByLabel("Give the Lead work, or ask it something").fill("What is missing in ridgeline-web?");
   await tap(page, "Send and start the Lead");
-  await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
+  await expect(main.getByText("Two things are open that no task is about")).toBeVisible();
   await go("needs-you");
   await expect(heading(page)).toHaveText("6 things need you");
   await main.getByRole("link", { name: /^Accept the Lead’s list of 2 new tasks/ }).click();
   await tap(page, "Accept all 2 tasks");
-  await expect(main.getByRole("link", { name: "Add a minute to a timer that rings" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "Tell the desk who did not come" })).toBeVisible();
 });
 
 test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await open(page, start, "threads/new");
   const main = page.getByRole("main");
   await page.getByLabel("What do you want to think over?").fill("How do I begin?");
-  await page.getByRole("radio", { name: /^Stand-in/ }).check();
+  await page.getByRole("radio", { name: /^Claude Code/ }).check();
   await tap(page, "Send and start");
   await expect(main.getByText("make a task of it")).toBeVisible();
   await main.getByRole("link", { name: "Turn into a task" }).click();
-  await page.getByRole("radio", { name: /^Tide/ }).check();
+  await page.getByRole("radio", { name: /^ridgeline-web/ }).check();
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
   await tap(page, "Hand it over and start the Lead");
-  await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
+  await expect(main.getByText("I left you a list with one new task")).toBeVisible();
 });
 
 /** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. Orchard takes an answer from the last five seconds, so it can take a second one. */
@@ -98,7 +98,7 @@ async function lookNow(page: Page, waiting: string) {
   const { id } = (await read("")).find(({ title }: { title: string }) => title === waiting);
   await expect(async () => {
     const { design, plan, phases: [first] } = await read(`/${id}`);
-    const data = { requestId: crypto.randomUUID(), accountId: "stand-in", signedIn: "stand-in", publication: design.publication.number, plan: plan.version, generation: 1, baseCommit: "0".repeat(40), earlier: [], waiting: [] };
+    const data = { requestId: crypto.randomUUID(), accountId: "claude", signedIn: "claude", publication: design.publication.number, plan: plan.version, generation: 1, baseCommit: "0".repeat(40), earlier: [], waiting: [] };
     const tried = await page.request.post(new URL(`/api/phases/${first.id}/start`, asked.url()).href, { headers, data });
     expect(await tried.json()).toMatchObject({ message: expect.stringContaining("has had a worker") });
     expect((await read(`/${id}`)).phases[0].status).toBe("ready");
@@ -109,11 +109,11 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   test.setTimeout(180_000);
   const go = await open(page, start, "projects");
   const main = page.getByRole("main");
-  await task(page, "Crumb", "Bake more than one loaf");
+  await task(page, "ridgeline-web", "Sell day passes to guests");
   await tap(page, "Open a pull request…");
-  await tap(page, "Send it to tide/crumb");
-  await expect(main.getByText("#8 at tide/crumb")).toBeVisible();
-  await main.getByRole("link", { name: "Bake more than one loaf" }).click();
+  await tap(page, "Send it to ridgeline/web");
+  await expect(main.getByText("#213 at ridgeline/web")).toBeVisible();
+  await main.getByRole("link", { name: "Sell day passes to guests" }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
   // So soon after another tap Orchard cannot tell that this one was the owner's, and asks. Somebody slower gets the question at once.
@@ -140,11 +140,11 @@ test("a pull request goes out and is merged, and what waited for it has a page t
 test("somebody else's pull request gets a review", async ({ page, start }) => {
   await open(page, start, "projects");
   const main = page.getByRole("main");
-  await main.getByRole("link", { name: "Crumb" }).click();
+  await main.getByRole("link", { name: "ridgeline-web" }).click();
   await main.getByRole("link", { name: "Review a pull request" }).click();
-  await page.getByLabel("Link to the pull request").fill("https://github.com/tide/crumb/pull/7");
+  await page.getByLabel("Link to the pull request").fill("https://github.com/ridgeline/web/pull/205");
   await tap(page, "Look at it");
-  await page.getByRole("radio", { name: /^Stand-in/ }).check();
-  await tap(page, "Start the review of #7 with Stand-in");
-  await expect(main.getByText("100 grams show as 4 oz and not as 3.5 oz")).toBeVisible();
+  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await tap(page, "Start the review of #205 with Codex");
+  await expect(main.getByText("It rounds to whole euros, so €15.50 shows as €16")).toBeVisible();
 });

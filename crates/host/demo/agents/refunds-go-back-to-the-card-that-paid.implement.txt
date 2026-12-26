@@ -1,0 +1,38 @@
+# About four minutes. Whoever stops it and goes on gets the rest at once.
+say I read the brief first, and then where the money goes today.
+call get_brief {}
+call take_messages {}
+run cat src/refunds.js
+wait 25
+say Today every refund becomes credit. The payment knows its card already, so the way back is there.
+run node scripts/ledger-balances.js
+wait 35
+apply refund-card
+run node --test
+call save_progress {"note": "Refunds go to the card. Cards that have ended are missing.", "handled": "$ids"}
+wait 45
+say A card can have ended since. The bank would send that money back to us after some days, and nobody would notice.
+run cat src/ledger.js
+wait 45
+apply refund-card ended-card
+run node --test
+call attach_evidence {"claim": "If the card has ended, the money becomes credit", "method": "node --test", "observed": "24.00 € stand on the member's credit, and the gym's account is at 0"}
+call save_progress {"note": "Ended cards give credit. I add up a real week once more."}
+wait 45
+run node scripts/ledger-balances.js
+wait 25
+call finish_phase {"summary": "A refund goes back to the card that paid. If that card has ended, it becomes credit, and the line in the ledger says why.", "gaps": ["The bank's test system was not asked, because it needs a key that I do not have."]}
+finish
+
+== run 2
+say I go on where the work stopped.
+call get_brief {}
+call take_messages {}
+run git status --short
+apply refund-card ended-card
+run node --test
+run node scripts/ledger-balances.js
+call save_progress {"note": "Refunds go to the card, and ended cards give credit.", "handled": "$ids"}
+call attach_evidence {"claim": "If the card has ended, the money becomes credit", "method": "node --test", "observed": "24.00 € stand on the member's credit, and the gym's account is at 0"}
+call finish_phase {"summary": "A refund goes back to the card that paid. If that card has ended, it becomes credit, and the line in the ledger says why.", "gaps": ["The bank's test system was not asked, because it needs a key that I do not have."]}
+finish

@@ -155,7 +155,7 @@ function Old() {
 function Demo() {
   return useDemo() ? (
     <p className="demo">
-      <b>This is a demo.</b> Stand-ins follow scripts and no model is asked. Everything here is gone when Orchard stops.
+      <b>This is a demo.</b> No model is asked. Everything here is gone when Orchard stops.
     </p>
   ) : null;
 }

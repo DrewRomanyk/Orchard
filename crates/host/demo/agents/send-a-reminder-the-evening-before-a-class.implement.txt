@@ -1,0 +1,19 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/timetable.js
+say “The evening before” needs an hour, and the design names none.
+call request_help {"kind": "clarification", "goal": "Send the reminder at the right time", "situation": "Classes begin between 7:30 and 19:00. The design says “the evening before” and that nobody is to be woken up.", "ask": "Which hour counts as the evening before?", "blocking": true, "safeDefault": "No reminder goes out. The phase waits."}
+finish
+
+== run 2
+say Six in the evening, in the time of the gym.
+call get_brief {}
+call take_messages {}
+apply reminders
+run node --test
+call save_progress {"note": "Reminders are chosen and written. Sending them is the mail service's part.", "handled": "$ids"}
+call attach_evidence {"claim": "Each reminder goes out once", "method": "node --test", "observed": "Between 17:50 and 18:00 there is one, and between 18:00 and 18:10 none"}
+call attach_evidence {"claim": "Whoever booked that evening gets none", "method": "node --test", "observed": "A booking of 20:00 for the next morning gives an empty list"}
+call finish_phase {"summary": "At six in the evening before, everybody with a place gets one message with the time, the class and how to cancel.", "gaps": ["The summer time change was not tried. On that day the reminder may be an hour off."]}
+finish

@@ -15,7 +15,7 @@ export default function setup(): () => void {
 }
 
 /**
- * The demo as it stands once every stand-in has finished: `data`, `scripts` and the project in `tide`, for one test alone.
+ * The demo as it stands once every stand-in has finished: `data`, `scripts` and the project in `ridgeline-web`, for one test alone.
  * The data names the project's folder, so a copy works only where it was played. So each worker plays once, at its own place.
  */
 export function preparedDemo(env: NodeJS.ProcessEnv): string {

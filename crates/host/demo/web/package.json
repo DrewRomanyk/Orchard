@@ -1,0 +1,7 @@
+{
+  "name": "ridgeline-web",
+  "private": true,
+  "type": "module",
+  "description": "Classes and day passes of the Ridgeline climbing gyms.",
+  "scripts": { "start": "node server.js", "test": "node --test" }
+}

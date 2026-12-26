@@ -1,0 +1,13 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/passes.js
+say The price is there already. What is missing is a form without an account and a pass that the desk can find.
+apply guest-pass
+run node --test
+run node scripts/accessibility.js
+call save_progress {"note": "A guest can buy a pass on the page.", "handled": "$ids"}
+call attach_evidence {"claim": "A guest needs no account", "method": "node --test", "observed": "A name, a day and one adult with two children give a pass for 43.00 €"}
+call attach_evidence {"claim": "Children do not come alone", "method": "node --test", "observed": "Without an adult no pass is sold, and the page says why"}
+call finish_phase {"summary": "Guests buy a day pass with a name and a day. The page says the price before they tap.", "gaps": []}
+finish
