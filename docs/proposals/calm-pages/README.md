@@ -2,7 +2,7 @@
 
 [`mock.html`](mock.html) shows [the brief](../calm-pages.md) for a made-up company, and `#/screens` lists all of it. Build each piece once, in `web/src/components`. Sizes are pixels, words in code are colors of `theme.css`.
 
-**Type:** text 14, conversations and designs 15 at 1.6, headings 17, a task's name 24 (on a phone 21), all bold is 600. So `--text-xl` becomes 1.5rem, and 1.0625rem is new. **Radius:** menus 6, buttons 8, cards 12. **Gutter:** 32, on a phone 16. Lines of prose end at 736.
+**Type:** text 14, conversations and designs 15 at 1.6, headings 17, a task's name 24 (phone 21), all bold is 600. `--text-xl` becomes 1.5rem, 1.0625rem is new. **Radius:** menus 6, buttons 8, cards 12. **Gutter:** 32, phone 16. Lines of prose end at 736.
 
 | Piece | Measures and states | At 390 | Replaces |
 |---|---|---|---|
