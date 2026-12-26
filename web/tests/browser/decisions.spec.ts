@@ -841,7 +841,7 @@ test.describe("while the accounts load", () => {
     await goOn.click();
     await expect.poll(() => orchard.sent().length).toBe(1);
     const { accountId } = phase.run!;
-    expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn: "somebody-7", asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number })));
+    expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn: "somebody-7", asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number, startsFrom: orchard.mock.project(task.projectId).startsFrom })));
   });
 
   test("the list of agents does not open before it is known who worked last in the project", async ({ page, orchard }) => {

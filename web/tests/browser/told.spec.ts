@@ -301,6 +301,9 @@ test("every place that lets an agent start says if nobody can tell who is signed
   await page.goto(`${orchard.url}#/accounts`);
   await expect(main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) })).toContainText(whoever);
   await page.goto(`${orchard.url}#/projects/prj-pack/lead`);
+  // Beside a conversation it stands there once a tap would send something.
+  await expect(main.getByText(whoever)).toHaveCount(0);
+  await main.getByRole("textbox", { name: "Write to the Lead" }).fill("What comes next?");
   await expect(main.getByText(whoever)).toBeVisible();
   await audit(page);
 

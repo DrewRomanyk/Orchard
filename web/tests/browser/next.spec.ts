@@ -110,7 +110,8 @@ test("the last accepted result of a project without GitHub leads to where its re
   await orchard.open("tasks/t-late?phase=t-late-build");
   await accept(page).click();
   await isAt(page, "Merged");
-  await expect(page.getByRole("main")).toContainText("name the repository on GitHub in the settings of the project");
+  await expect(page.getByRole("main")).toContainText("Set a GitHub repository in project settings to open a pull request.");
+  await expect(page.getByRole("main").getByRole("link", { name: "project settings" })).toHaveAttribute("href", "#/projects/prj-orchard/settings");
 });
 
 test("an older pull request does not take the place of the next phase", async ({ page, orchard }) => {
