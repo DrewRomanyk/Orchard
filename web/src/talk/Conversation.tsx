@@ -63,27 +63,13 @@ function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   return { all, begins: begins || path === undefined, older };
 }
 
-interface Shows {
-  to: Partner;
-  talk?: Line[] | undefined;
-  accounts: Account[] | undefined;
-  project?: string | undefined;
-  /** Shows at once what the newest run did. */
-  opened?: boolean;
-  /** Begins there and not at the end. */
-  fromTop?: boolean;
-  /** Where the owner writes. */
-  foot?: ReactNode;
-}
-
-export function Conversation(props: Shows) {
-  const loaded = useRead(props.to.log);
-  return loaded.value || loaded.refusal ? <All {...props} loaded={loaded} /> : <p className="quiet" aria-busy="true">Loading what was said…</p>;
-}
-
-function All({ to, talk = SILENT, accounts, project, opened = false, fromTop = opened, foot, loaded }: Shows & { loaded: ReturnType<typeof useRead<LogLine[]>> }) {
+/** `foot` is where the owner writes. `opened` shows at once what the newest run did. `fromTop` begins there and not at the end. */
+export function Conversation({ to, talk = SILENT, accounts, project, opened = false, fromTop = opened, foot }: {
+  to: Partner; talk?: Line[] | undefined; accounts: Account[] | undefined; project?: string | undefined; opened?: boolean; fromTop?: boolean; foot?: ReactNode;
+}) {
   const host = useHost();
   const { log, run, atWork } = to;
+  const loaded = useRead(log);
   // Without its log there is still the talk.
   const lines = loaded.value ?? NOTHING;
   const said = useHistory(to.talk, talk);
@@ -113,23 +99,27 @@ function All({ to, talk = SILENT, accounts, project, opened = false, fromTop = o
   return (
     <>
       <div ref={box} className="flex-1 [overflow-anchor:none]">
-        {from !== undefined && <Older key={from} load={older} byItself={lines.length < BY_ITSELF} />}
-        {loaded.refusal && <p className="note"><Inert text={loaded.refusal.message} /></p>}
-        <div role="log" aria-label={to.is === "worker" ? "What the worker did" : `What you and the ${to.is} wrote`}>
-          <Stays keys={keys} box={box}>
-            <Chunks all={list} keyOf={keyOf} tall="h-[150rem]">
-              {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} />}
-            </Chunks>
-          </Stays>
-          {atWork && !(last?.kind === "work" && last.live) && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><Working run={run} /></p>}
-          {!list.length && !atWork && !waiting.length && <p className="text-muted-foreground">Nothing yet.</p>}
-          {waiting.map((one) => <Owner key={one.n} message={one} waits={atWork ? "Waits in line" : "Not read yet"} />)}
-        </div>
-        {room.length > 0 && (
-          <Fold open={run?.ending === "failed" || run?.ending === "lost"} title={`What the program in the closed room printed (${allLines ? "" : "the last "}${count(room.length, "line")})`}>
-            {() => <pre className="overflow-x-auto text-xs"><Inert text={room.map(({ text }) => text).join("\n")} /></pre>}
-          </Fold>
-        )}
+        {loaded.value || loaded.refusal ? (
+          <>
+            {from !== undefined && <Older key={from} load={older} byItself={lines.length < BY_ITSELF} />}
+            {loaded.refusal && <p className="note"><Inert text={loaded.refusal.message} /></p>}
+            <div role="log" aria-label={to.is === "worker" ? "What the worker did" : `What you and the ${to.is} wrote`}>
+              <Stays keys={keys} box={box}>
+                <Chunks all={list} keyOf={keyOf} tall="h-[150rem]">
+                  {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} />}
+                </Chunks>
+              </Stays>
+              {atWork && !(last?.kind === "work" && last.live) && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><Working run={run} /></p>}
+              {!list.length && !atWork && !waiting.length && <p className="text-muted-foreground">Nothing yet.</p>}
+              {waiting.map((one) => <Owner key={one.n} message={one} waits={atWork ? "Waits in line" : "Not read yet"} />)}
+            </div>
+            {room.length > 0 && (
+              <Fold open={run?.ending === "failed" || run?.ending === "lost"} title={`What the program in the closed room printed (${allLines ? "" : "the last "}${count(room.length, "line")})`}>
+                {() => <pre className="overflow-x-auto text-xs"><Inert text={room.map(({ text }) => text).join("\n")} /></pre>}
+              </Fold>
+            )}
+          </>
+        ) : <p className="quiet" aria-busy="true">Loading what was said…</p>}
         {run && isOver(run) && ready && <Seen key={logOf(log, run)} run={logOf(log, run)} />}
       </div>
       <div className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-4 z-1 h-0"}>
