@@ -297,6 +297,8 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       goes ? "Accepted, and Orchard is sending it" : task.review ? "Review accepted" : `Accepted commit ${short(was.result.commit)}`, goes ? one.key : `tested ${phase.id}`);
   };
   const leave = () => { setDespite(false); setReturning(undefined); focusOn(`r-${phase.id}`); };
+  // It can appear where the tap was that led here. The rest of a double click does not take that back.
+  const goBack = <Button variant="outline" onClick={(tap) => { if (tap.detail < 2) leave(); }}>Go back</Button>;
   const label = !sends ? (task.review ? "Accept review" : "Accept") : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
   const next = <Follows view={view} />;
   // Beside its own changes or checks the owner accepts it only if the page has nothing else to say that a yes rests on.
@@ -320,7 +322,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
           {follows === "continues" && account && <GoesOnWith account={account} phase={phase} held={isHeld(task, project)} />}
         </>
       )}>
-        <Button variant="outline" onClick={leave}>Go back</Button>
+        {goBack}
         <Act look="go" change={change} shown={about} off={follows === "loads" ? (view.projectUnread ? NO_BRANCHES : "Off until its account has loaded.") : !note.trim() && "Write what should change."} onAct={({ run, account, plan, newest, without, pause, from, ...was }) =>
           send(was, { decision: "send_back", note: note.trim(), ...(follows === "continues" && run && account && from && { continues: { ...run, ...chosenAccount(account), plan, newest, ...(without !== undefined && { without }), ...pause?.now, ...from } }) },
             (now) => `Sent back. ${follows === "continues" ? wentOn(now, phase) : ""}`.trim(), key)}>Ask for changes</Act>
@@ -333,7 +335,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
           <b>The checks do not support this commit.</b> <Inert text={problem} />. If you accept it anyway, that stays on record.
         </p>
       )}>
-        <Button variant="outline" onClick={leave}>Go back</Button>
+        {goBack}
         <Act look="stop" change={change} shown={shown} off={sends && isReady(one) && one.off} onAct={(was) => accept(was, { despiteChecks: true })}>{label} despite the checks</Act>
       </Decide>
     );
