@@ -67,7 +67,7 @@ export function SidePanel({ panel }: { panel: Panel }) {
   return (
     <aside ref={box} aria-label={panel.name} tabIndex={-1} data-panel="" className="sticky top-0 col-start-3 h-dvh min-w-0 border-l border-border bg-background font-sans text-base outline-none [--panel-top:0px]">
       <Edge of={box} />
-      <div className="absolute top-2.5 right-2 z-2 size-8"><CloseIt /></div>
+      <div className="absolute top-2 right-2 z-2 size-8"><CloseIt /></div>
       <div key={panel.at} className="h-full overflow-y-auto overscroll-contain">{panel.body}</div>
     </aside>
   );

@@ -148,7 +148,7 @@ test("the panel is as wide as one drags it, within the window, and stays so", as
   for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowLeft");
   expect(await page.locator("#main").evaluate((it) => it.getBoundingClientRect().width)).toBeGreaterThanOrEqual(399);
   for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowRight");
-  expect(await wide(page)).toBe(320);
+  expect(await wide(page)).toBe(352);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -226,23 +226,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     const main = page.getByRole("main");
     const state = main.getByText("Build: result ready").first();
     await expect(state).toBeVisible();
-    const amber = await page.evaluate(() => {
-      const probe = document.body.appendChild(document.createElement("i"));
-      probe.className = "text-needs";
-      const { color } = getComputedStyle(probe);
-      probe.remove();
-      return color;
-    });
-    await expect(state).toHaveCSS("color", amber);
+    // The sign is a disc whose edge has the color of the words beside it, and the number is the same disc.
+    const amber = await state.evaluate((it) => getComputedStyle(it).color);
     const sign = main.locator("header svg.text-needs");
     await expect(sign).toHaveCSS("color", amber);
+    const fill = await sign.locator("circle").evaluate((it) => getComputedStyle(it).fill);
     const drawn = await sign.innerHTML();
     const nav = await sidebar(page);
     const row = nav.getByRole("link", { name: /^Refuse late saves/ }).locator("svg");
     await expect(row).toHaveCSS("color", amber);
     // The same icon for a question, a stop or a design.
     for (const one of await nav.locator("svg.text-needs").all()) expect(await one.innerHTML()).toBe(drawn);
-    await expect(nav.getByRole("link", { name: "Needs you" }).getByText("8")).toHaveCSS("background-color", amber);
+    await expect(nav.getByRole("link", { name: "Needs you" }).getByText("8")).toHaveCSS("background-color", fill);
     if (phone()) await page.keyboard.press("Escape");
     await page.goto(`${orchard.url}#/needs-you`);
     await expect(title(page)).toHaveText("8 things need you");

@@ -21,7 +21,7 @@ const RING: Partial<Record<State | "complete", [color: string, shape: ReactNode]
 export function Glyph({ state }: { state: State | "complete" }) {
   const [color, shape] = RING[state] ?? ["text-needs", (
     <>
-      <circle cx="8" cy="8" r="7" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="6.9" className="fill-needs-fill" strokeWidth="1" />
       <path d="M8 4.3v4.5M8 11.4v.1" className="stroke-needs-foreground" strokeWidth="1.8" />
     </>
   )];
@@ -45,7 +45,7 @@ export function ThreadGlyph({ thread: { waits, status } }: { thread: Pick<Thread
 }
 
 /** How many things need the owner. */
-export const NeedsNumber = ({ n, className }: { n: number; className?: string }) => <span className={cn("min-w-4.5 rounded-full bg-needs px-1 text-center text-xs leading-4.5 font-bold text-needs-foreground", className)}>{n}</span>;
+export const NeedsNumber = ({ n, className }: { n: number; className?: string }) => <span className={cn("min-w-4.5 rounded-full border border-needs bg-needs-fill px-1 text-center text-xs leading-4 font-bold text-needs-foreground", className)}>{n}</span>;
 
 const LEAF = "M45 6C26 6 9 16 9 31C9 40 15 45 23 45C36 45 44 28 45 6Z";
 

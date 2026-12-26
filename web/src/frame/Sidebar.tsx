@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Folder, Gear, Home, L
 import { OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
-import { useKeepPlace, useRead } from "../ui/use.ts";
+import { useKeepPlace, useRead, useWide } from "../ui/use.ts";
 import { stateWord, threadWord } from "../ui/words.ts";
 import { cn } from "cn";
 import { Glyph, Logo, NeedsNumber, ThreadGlyph } from "./Glyph.tsx";
@@ -81,7 +81,7 @@ const projectOf = ({ projects, tasks, initiatives }: Work, here: Here): string |
 /** That project, or else the first one. */
 export const newTaskIn = (work: Work, here: Here): string | undefined => projectOf(work, here) ?? work.projects?.[0]?.id;
 
-const ROW = "flex min-h-8 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";
+const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";
 
 /** Names a part of the sidebar. */
 const Caption = ({ id, children }: { id: string; children: ReactNode }) => <h2 id={id} className="px-2 pt-3 pb-1 text-xs font-semibold text-muted-foreground">{children}</h2>;
@@ -346,9 +346,10 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
   );
 }
 
+/** In a browser its own buttons do this. */
 function Steps() {
   usePlace();
-  return (
+  return useWide("(display-mode: browser)") ? null : (
     <>
       <Button variant="ghost" size="icon" aria-label="Back" title="Back" disabled={!step.canBack()} focusableWhenDisabled onClick={step.back} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowLeft /></Button>
       <Button variant="ghost" size="icon" aria-label="Forward" title="Forward" disabled={!step.canForward()} focusableWhenDisabled onClick={step.forward} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowRight /></Button>

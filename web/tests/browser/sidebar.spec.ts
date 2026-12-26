@@ -114,7 +114,11 @@ test("thirty projects with forty tasks each stay usable, with long names and in 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("back and forward go through Orchard and never out of it", async ({ page, orchard }) => {
+test("back and forward go through Orchard and never out of it, and stand only where the browser has none", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  await expect((await sidebar(page)).getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
+  await (await page.context().newCDPSession(page)).send("Emulation.setEmulatedMedia", { features: [{ name: "display-mode", value: "standalone" }] });
+  if (phone()) await page.keyboard.press("Escape");
   await orchard.open("tasks/t-late");
   await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
   const button = async (name: string) => (await sidebar(page)).getByRole("button", { name, exact: true });
