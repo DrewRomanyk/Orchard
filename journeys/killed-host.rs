@@ -651,7 +651,7 @@ fn a_slow_check_never_outlives_what_it_is_for() {
         lines.map(pid).collect::<Vec<_>>()
     };
     let gone = |before: &[String], why: &str| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while naps().iter().any(|id| before.contains(id)) {
             assert!(Instant::now() < deadline, "a check outlived {why}");
             sleep(SOON);
@@ -662,7 +662,9 @@ fn a_slow_check_never_outlives_what_it_is_for() {
                  finish\n";
     place.script("implement", build);
     let host = Orchard::start(&place);
-    let checks = json!([{ "name": "Slow", "command": ["sleep", nap] }]);
+    // It takes no notice when it is asked to stop, so that takes a while each time.
+    let sleeps = format!("trap '' TERM; sleep {nap}");
+    let checks = json!([{ "name": "Slow", "command": ["sh", "-c", sleeps] }]);
     let project = host.add_project_with(&place, &checks);
     let task = &host.add_task(&project, "Quiet hours");
     host.start_phase(task, "Implement");
@@ -701,10 +703,8 @@ fn a_slow_check_never_outlives_what_it_is_for() {
         "pullRequests": [], "waitedForBy": [] });
     let archived = host.tap(&path("archive"), &seen);
     let one = json!({ "pause": archived[0]["pause"], "name": archived[0]["name"] });
-    if !naps().is_empty() {
-        let (_, why) = host.refused(&path("delete"), &one);
-        assert!(why.contains("is still stopping"), "{why}");
-    }
+    let (_, why) = host.refused(&path("delete"), &one);
+    assert!(why.contains("is still stopping"), "{why}");
     gone(&third, "the project's time");
 
     // It is no result, so it starts over once the project is back.

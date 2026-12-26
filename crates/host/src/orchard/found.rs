@@ -199,6 +199,20 @@ mod tests {
     }
 
     #[test]
+    fn the_folders_to_choose_from_are_repositories_first_and_no_hidden_ones() {
+        let at = tempfile::tempdir().unwrap();
+        for one in ["Attic", "door", "door/.git", ".cache"] {
+            fs::create_dir(at.path().join(one)).unwrap();
+        }
+        fs::write(at.path().join("notes.txt"), "").unwrap();
+        let found = folders(at.path().into()).ok().unwrap().folders;
+        let found: Vec<_> = (found.iter())
+            .map(|one| (&*one.name, one.is_repository))
+            .collect();
+        assert_eq!(found, [("door", true), ("Attic", false)]);
+    }
+
+    #[test]
     fn two_tools_in_one_folder_have_a_check_of_their_own() {
         let found = lines(&[
             ("Cargo.toml", "[package]"),
