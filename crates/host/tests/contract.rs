@@ -447,6 +447,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         began_again_at: None,
         place: None,
         place_before: None,
+        by_itself: None,
         ..artifact()
     };
     let field = ArtifactField {
@@ -476,6 +477,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     };
     let link = ArtifactLink {
         phase_id: None,
+        by_itself: None,
         ..artifact_link()
     };
     let wait = PhaseWait {
@@ -503,6 +505,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let actions = all(ActionState::ALL, |state| json(&artifact_action(state)));
     let found_new = FoundArtifact {
         link: None,
+        place: None,
         artifact_id: None,
         ..found_artifact()
     };
@@ -520,6 +523,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("Kind", vec![json(&updated), json(&new_kind)]),
         ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
+        ("WouldAct", vec![json(&would_act())]),
         (
             "FoundArtifact",
             vec![json(&found_artifact()), json(&found_new)],
@@ -594,6 +598,7 @@ fn interfaces() -> BTreeMap<String, Fields> {
 /// Types without samples of their own. They occur inside the others, or are a body of one field.
 const PARTS: &[&str] = &[
     "AcceptBy",
+    "ActsThen",
     "Again",
     "Answered",
     "AskedNews",

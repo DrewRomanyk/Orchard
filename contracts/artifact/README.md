@@ -59,8 +59,8 @@ Orchard starts it for one question, writes [one JSON line](question.schema.json)
 
 **Only a kind that says so in `kind.json` gets or gives more:**
 
-- With `place`, `found`, `made` and each `reading` can have `place`, one line of 300 characters at most. **It names a repository, a project or a file, with its server,** because `acme/site` alone could be on two of them. Leave it out if you do not know it.
-- With `settings`, `act`, `did_it`, `moment` and each artifact of a `look` have `settings`, with all of them filled in for this artifact's place. So two artifacts of one question can have different ones. Until the first reading names a place, those for everywhere count. If the place has others, Orchard looks a second time before it keeps anything.
+- With `place`, `found`, `made` and each `reading` can have `place`, one line of 300 characters at most. **It names a repository, a project or a file, with its server,** because `acme/site` alone could be on two of them. Leave it out if you do not know it. With the `place` of `found`, the page names before the link only what the owner let happen there, and without it whatever could happen at any place, also if readings before said none. If the first reading then says another place, that counts as [a renaming](#what-is-different-for-the-owner).
+- With `settings`, `act`, `did_it`, `moment` and each artifact of a `look` have `settings`, with all of them filled in for this artifact's place. So two artifacts of one question can have different ones. Until `found` or the first reading names a place, those for everywhere count. If the place has others, Orchard looks a second time before it keeps anything.
 - With `parts`, an artifact of a `look` can have `follow`: `[{"name":"acme/merge","version":"9c1d…","own":true}]`, 16 at most. The `reading` then has [`parts`](#the-parts-of-a-reading): what is known about exactly those.
 - With `later` at an action, `did` can have `"asked":true`. The change itself [comes later](#an-action-whose-outcome-comes-later) then.
 
@@ -451,7 +451,7 @@ An override can name, hide, fill in and allow the actions, add some, name the fi
 The page says where each value comes from, such as "from you, everywhere" or "from you, for github.com/acme/handbook".
 
 - If a kind has `place` and an artifact says none, the defaults still name and fill in the actions, but nothing in the override lets anybody but the owner act there. An exception for the place could forbid it. **An action that is another one at some place, or that is hidden there, then happens by no rule at all,** also by one of the project and also if the owner saved it just now. The owner can still do it, and the question says that nobody knows for sure where this is.
-- If an artifact's place becomes another one, such as after a renaming, the same holds until the owner confirms the new place on the artifact.
+- If an artifact's place becomes another one, such as after a renaming or because `found` said another one than the first reading, the same holds until the owner confirms the new place on the artifact. Before that yes the page names what the owner's rules let happen there by itself.
 - If no artifact is from a place that the override names, the page says so. That finds a wrong spelling.
 
 ### What an action can say
@@ -579,11 +579,14 @@ The artifact:
   "entries": [{ "id": "c1", "sort": "Comment", "text": "…", "by": "Kim", "at": "…", "link": "https://…", "place": "src/menu.ts:12", "replyTo": "c0", "edited": false, "ours": false }],
   "news": [{ "event": "changed", "says": "The switch was changed", "at": "…", "version": "v7", "was": 5, "is": 10 }],
   "drafts": [{ "id": "…", "action": "set_percent", "input": { "percent": 25 }, "why": "…" }],
+  "actions": { "set_percent": { "input": { "percent": 10 } } },
   "data": {}
 }
 ```
 
 `state` is `new`, `known`, `unknown` or `gone`. With `unknown` everything else is from `readAt`, so a panel should not show it as new. A field without a value is absent. `entries` have the newest `at` first. Those without a time come in no order that you can rely on, so sort them yourself, such as by `place`. `data` is what the program gave, and `null` without it. `news` are the newest 20 [events](#events) that Orchard made, the newest first. With an entry, `entry` is its ID. It may be closed and opened at any time, so what the owner types in it can be lost.
+
+**`actions` has every action that the owner has here, with what Orchard’s own question about it begins with at this place.** That is the owner’s value if they chose one, or else what the kind says. An action that they hid is absent, and so is an input that has no first value or that is [fixed](#what-is-different-for-the-owner). So do not make up a value that only counts in some places, such as the way to merge: take it from here, or leave it out, and Orchard fills in the same. An older Orchard sends no `actions`, and a panel that does not know them can go on as before. Whatever a panel suggests only stands in the question. It never takes the place of a fixed value, and the owner sees it before anything happens.
 
 ### How to write one
 

@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, env, fmt::Write as _, path::PathBuf, sync::Arc, time::Duration};
 
 use orchard_core::{
-    artifact::{Value, Values, Who, shown as in_words},
+    artifact::{Value, Values, shown as in_words},
     effective::{Effective, Place as At},
     loose_words::{Does, apart, in_text, in_title, seen},
     phase::Status,
@@ -16,9 +16,9 @@ use orchard_runner::{
     SignIn, Upstream, Words, author,
 };
 use orchard_store::{
-    Arrived, CheckState, CheckView, GH, IN_LINE, LinkedSending, NewSending, PhaseView, ProjectView,
-    ResultView, SendingState, SendingView, Stood, TaskView, There as Has, UpstreamView, Worked,
-    within,
+    Arrived, CheckState, CheckView, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
+    PhaseView, ProjectView, ResultView, SendingState, SendingView, Stood, TaskView, There as Has,
+    UpstreamView, Worked, within,
 };
 use tokio::{
     runtime::Handle,
@@ -39,6 +39,7 @@ use super::{
     runs::now,
     show,
     upstream::Wants,
+    who_may::{has_read, read_all},
 };
 use crate::types::{
     Becomes, FinishPullRequest, LeavePullRequest, NotPassed, Problem, PullRequest, Refusal,
@@ -324,6 +325,17 @@ fn short_line(text: &str) -> Option<String> {
     let start: String = line.chars().take(LONGEST - 1).collect();
     let whole = start.rsplit_once(' ').map_or(&*start, |(words, _)| words);
     Some(format!("{whole}…"))
+}
+
+/// Whether the owner read all of this. What ended since and could have happened by itself is no change.
+fn is_same(shown: &Sends, now: &Sends) -> bool {
+    let (mut shown, now) = (shown.clone(), now);
+    if let (Some(was), Some(is)) = (&mut shown.becomes, &now.becomes)
+        && has_read(Some(&was.by_itself), &is.by_itself)
+    {
+        was.by_itself.clone_from(&is.by_itself);
+    }
+    shown == *now
 }
 
 /// Why this title cannot be sent. It becomes the message of a commit, where every word counts.
@@ -738,7 +750,7 @@ impl Orchard {
                     title: known.kind.title.clone(),
                     opens: creates.is_some(),
                     shown: creates.as_ref().map(|one| known.shown(one)),
-                    by_itself: self.without_a_tap(known, &place, &view, None).await?,
+                    by_itself: (self.acts_then(known, vec![At::At(&place)], (task, None))).await?,
                 })
             }
             (None, None) => None,
@@ -875,62 +887,23 @@ impl Orchard {
         let Some(known) = kind.and_then(|kind| all.named(&kind)) else {
             return Ok(None);
         };
-        let mut becomes = Becomes {
+        let place = place_of_kinds(&what.host, &what.repository);
+        let task = &*view.summary.id;
+        let by_itself = match artifact {
+            None => (self.acts_then(known, vec![At::At(&place)], (task, None))).await?,
+            Some(id) => {
+                let there = self.store.artifact(SPACE, id).await?;
+                let of = there.map(|there| there.artifact.place).unwrap_or_default();
+                (self.acts_then(known, known.places(&of), (task, Some(id)))).await?
+            }
+        };
+        Ok(Some(Becomes {
             kind_id: known.kind.name.clone(),
             title: known.kind.title.clone(),
             opens: false,
             shown: None,
-            by_itself: vec![],
-        };
-        let place = place_of_kinds(&what.host, &what.repository);
-        let artifact = artifact.map(String::as_str);
-        becomes.by_itself = (self.without_a_tap(known, &place, view, artifact)).await?;
-        Ok(Some(becomes))
-    }
-
-    /// What the owner's rules let happen there without another tap, by its title.
-    async fn without_a_tap(
-        &self,
-        known: &Known,
-        place: &str,
-        view: &TaskView,
-        artifact: Option<&str>,
-    ) -> Reply<Vec<String>> {
-        let mut titles = BTreeSet::new();
-        if let Some(id) = artifact {
-            let Some(there) = self.store.artifact(SPACE, id).await? else {
-                return Ok(vec![]);
-            };
-            let of_kind = known.of_kind(&there.artifact);
-            for one in self.store.rules_here(SPACE, id, &of_kind, now()).await? {
-                let rests = one.standing.rests || one.standing.unplaced;
-                let action = known.action_at(&there.artifact, &one.rule.action);
-                if one.rule.choice.who == Who::ByItself && !rests {
-                    titles.extend(action.map(|action| action.title));
-                }
-            }
-            return Ok(titles.into_iter().collect());
-        }
-        let task = Some(&view.summary.id);
-        let mut rules = self.store.rules(SPACE, &view.summary.project).await?;
-        rules.retain(|rule| {
-            let here = rule.task.is_none() || rule.task.as_ref() == task;
-            rule.kind == known.kind.name && rule.artifact.is_none() && here
-        });
-        // One for the task counts in place of the one for its project, and that in place of an override.
-        rules.sort_by_key(|rule| rule.task.is_none());
-        let all = known.actions_in(At::At(place)).into_iter();
-        for action in all.filter(|action| action.rests.is_none()) {
-            let choice = match rules.iter().find(|rule| rule.action == action.name) {
-                Some(rule) if rule.digest == known.shown(&action) => Some(&rule.choice),
-                Some(_) => None,
-                None => action.who.as_ref(),
-            };
-            if choice.is_some_and(|choice| choice.who == Who::ByItself) {
-                titles.insert(action.title);
-            }
-        }
-        Ok(titles.into_iter().collect())
+            by_itself,
+        }))
     }
 
     /// The owner sends what was on screen. The answer comes before anything has left.
@@ -993,7 +966,8 @@ impl Orchard {
         fault::point("send asked");
         // All of this can take long, so no other tap waits for it. The store looks again.
         let ready = self.ready_to_send(task).await.and_then(|ready| {
-            let same = ready.shown.sends == send.sends && ready.shown.instead == send.instead;
+            let same = is_same(&send.sends, &ready.shown.sends);
+            let same = same && ready.shown.instead == send.instead;
             same.then_some(ready)
                 .ok_or_else(|| outdated("What would be sent has changed."))
         });
@@ -1026,6 +1000,18 @@ impl Orchard {
         self.to_the_end(|orchard| async move {
             let tap = self::tap(&owner, &send.request_id);
             let instead = send.instead.as_ref().map(|old| (&*old.id, old.tries));
+            // All of this took a while, and the owner can have made another rule meanwhile.
+            let _turn = orchard.owner_turn.lock().await;
+            if let Some(shown) = &send.sends.becomes
+                && !orchard.store.was_made(tap).await?
+            {
+                let view = orchard.task_view(&task).await?;
+                let onto = view.sending.as_ref().and_then(|one| one.artifact.as_ref());
+                let onto = onto.filter(|_| new.onto.is_some());
+                let now = orchard.counts_for(&view, &new, new.confirms.as_ref(), onto);
+                let now = now.await?.map(|now| now.by_itself);
+                read_all(Some(&shown.by_itself), &now.unwrap_or_default())?;
+            }
             let sent = orchard.store.send(tap, &task, &new, instead).await?;
             if let Did::Now(one) = did(sent)? {
                 fault::point("send recorded");
@@ -1074,6 +1060,19 @@ impl Orchard {
         self.to_the_end(|orchard| async move {
             let tap = self::tap(&owner, &finish.request_id);
             let shown = (&*finish.shown.id, finish.shown.tries);
+            let _turn = orchard.owner_turn.lock().await;
+            if !orchard.store.was_made(tap).await? {
+                let view = orchard.task_view(&task).await?;
+                let now = match &view.sending {
+                    Some(one) => {
+                        let (named, artifact) = (one.named.as_ref(), one.artifact.as_ref());
+                        (orchard.counts_for(&view, &one.what, named, artifact)).await?
+                    }
+                    None => None,
+                };
+                let now = now.map(|now| now.by_itself).unwrap_or_default();
+                read_all(finish.by_itself.as_deref(), &now)?;
+            }
             let sent = orchard.store.send_on(tap, &task, shown).await?;
             if let Did::Now(one) = did(sent)? {
                 orchard.go_on_sending(project, one);
@@ -1516,7 +1515,8 @@ impl Orchard {
             if kinds.is_empty() || tries > 0 && last.elapsed() < pause && !fault::waited() {
                 continue;
             }
-            match self.link_to_task(&kinds, &one.id, address).await? {
+            let place = place_of_kinds(&one.host, &one.repository);
+            match (self.link_to_task(&kinds, &one.id, address, &place)).await? {
                 true => lock(&self.linking).remove(&one.id),
                 false => lock(&self.linking).insert(one.id, (tries + 1, Instant::now())),
             };
@@ -1530,6 +1530,7 @@ impl Orchard {
         kinds: &[&Arc<Known>],
         sending: &str,
         address: String,
+        place: &str,
     ) -> Reply<bool> {
         for known in kinds {
             let asked = address.clone();
@@ -1542,12 +1543,14 @@ impl Orchard {
                 eprintln!("The kind {} found something else.", known.kind.name);
                 continue;
             }
-            let found = (
-                &*known.kind.name,
-                &*one.id,
-                &*one.title,
-                one.link.as_deref(),
-            );
+            // What the owner sent named the rules of this place, whatever it is called since.
+            let found = FoundSending {
+                kind: &known.kind.name,
+                theirs: &one.id,
+                place: known.kind.place.as_ref().map(|_| place),
+                title: &one.title,
+                link: one.link.as_deref(),
+            };
             fault::point("sending found");
             let linked = self.store.link_sending(SPACE, sending, found, now());
             match linked.await? {

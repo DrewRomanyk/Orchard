@@ -5,6 +5,7 @@
         "artifactId": "artifact-1",
         "kindId": "example/switch-file",
         "link": "https://shop.test/new-menu",
+        "place": "shop/menu",
         "theirs": "/home/kim/shop/new-menu.switch.json",
         "title": "New menu"
       }

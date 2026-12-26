@@ -95,8 +95,8 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
 pub use sendings::{
-    Arrived, Before, LeftBranch, LinkedSending, NewSending, SendingState, SendingView, Stood,
-    There, Unlinked,
+    Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
+    SendingView, Stood, There, Unlinked,
 };
 pub use sessions::Role;
 pub use sqlx::Error;

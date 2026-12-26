@@ -195,6 +195,14 @@ export type ActionRule = {
  */
 export type ActionState = "asks" | "declined" | "outdated" | "running" | "asked" | "did" | "refused" | "unsure" | "did_not";
 
+/** What a rule of the owner lets happen by itself. */
+export type ActsThen = {
+  action: string,
+  title: string,
+  /** Stands for exactly what it does there, so a yes is one to that. */
+  shown: string,
+};
+
 /** Adds one accepted result to the owner's repository. */
 export type AddBranch = {
   requestId: string,
@@ -320,6 +328,11 @@ export type Artifact = {
    * confirm it with `ConfirmPlace`.
    */
   placeBefore?: string,
+  /**
+   * What the owner's rules let happen by itself once they confirm it, for every task that it
+   * belongs to. Absent if that is nothing.
+   */
+  byItself?: Array<ActsThen>,
   id: string,
   kindId: string,
   /** The title of its kind. */
@@ -439,6 +452,11 @@ export type ArtifactLink = {
   number: number,
   /** The news goes only to this phase. */
   phaseId?: string,
+  /**
+   * What can happen by itself once the owner confirms it. Only at one artifact, and only if there
+   * is any. `ChangeLink` sends it back.
+   */
+  byItself?: Array<ActsThen>,
 };
 
 export type ArtifactNews = {
@@ -641,8 +659,8 @@ export type Becomes = {
   opens: boolean,
   /** Stands for how that kind opens it there, so a yes is one to exactly that. Only with `opens`. */
   shown?: string,
-  /** Actions that a rule of the owner lets happen there without another tap, by their titles. */
-  byItself: Array<string>,
+  /** What a rule of the owner lets happen there without another tap. */
+  byItself: Array<ActsThen>,
 };
 
 export type BringBack = {
@@ -722,6 +740,8 @@ export type ChangeLink = {
   role: string,
   wants: Array<Wanted>,
   phaseId?: string,
+  /** `ArtifactLink.byItself` as on screen, for one that is not confirmed yet. */
+  byItself?: Array<ActsThen>,
 };
 
 export type ChangeProject = {
@@ -876,6 +896,11 @@ export type ConfirmPlace = {
   requestId: string,
   /** `Artifact.place` on screen. */
   place: string,
+  /**
+   * `Artifact.by_itself` as on screen. If something else can happen by itself now, the Host
+   * refuses. Absent like an empty list.
+   */
+  byItself?: Array<ActsThen>,
 };
 
 export type Continue = {
@@ -1118,6 +1143,8 @@ export type Finding = {
 export type FinishPullRequest = {
   requestId: string,
   shown: SendingShown,
+  /** `SentPullRequest.becomes.byItself` as on screen. The Host refuses if more can happen by itself now. */
+  byItself?: Array<ActsThen>,
 };
 
 export type FixedInput = {
@@ -1156,6 +1183,8 @@ export type FoundArtifact = {
   theirs: string,
   title: string,
   link?: string,
+  /** Where it is, if the kind knows that. As in `ArtifactSummary.place`. */
+  place?: string,
   /** If Orchard has it already. */
   artifactId?: string,
 };
@@ -1844,11 +1873,18 @@ export type LinkArtifact = {
   requestId: string,
   kindId: string,
   theirs: string,
+  /**
+   * `FoundArtifact.place` as on screen. If the first reading says another one, what is different
+   * there waits for the owner's `ConfirmPlace`.
+   */
+  place?: string,
   taskId: string,
   role: string,
   /** The events that are not here come as the kind suggests. */
   wants: Array<Wanted>,
   phaseId?: string,
+  /** `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now. */
+  byItself?: Array<ActsThen>,
 };
 
 /**
@@ -4156,6 +4192,11 @@ export type WorkflowPhase = {
   accept?: SuggestedAccept,
 };
 
+/** What rules of the owner let happen by itself at an artifact as soon as it is linked to a task. */
+export type WouldAct = {
+  byItself: Array<ActsThen>,
+};
+
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
 export type WouldBring = {
   /** The branch as the owner knows it. */
@@ -4231,10 +4272,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
-  ArtifactLink: { wants: "Wanted", by: "ActionBy" },
+  ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
   ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
@@ -4244,13 +4285,14 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AskedState: ["sending", "asked", "running", "happened", "failed", "no_answer"],
   AskedStop: ["new_version", "real", "condition", "no_rule", "last_try", "kind", "place", "rule", "settled"],
   AskedWhy: ["real", "flaky", "unknown", "silent", "unended", "passed"],
+  Becomes: { byItself: "ActsThen" },
   Budget: ["not_set", "no_limit", "left", "spent"],
   BudgetChoice: ["not_set", "no_limit"],
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
   ByItself: { before: "StartsShown", asks: "Asks" },
-  ChangeLink: { wants: "Wanted" },
+  ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
@@ -4261,6 +4303,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ClosedRoom: { readable: "RoomPath", servers: "RoomServer" },
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
+  ConfirmPlace: { byItself: "ActsThen" },
   Continue: { asks: "Asks" },
   Decided: { kind: "ResultVerdict", checks: "CheckThen", reviews: "ReviewThen" },
   Delivery: { state: "DeliveryState" },
@@ -4276,7 +4319,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FileKind: ["program", "ordinary", "link"],
   FileWas: ["added", "changed", "removed"],
   Finding: { weight: "Weight", place: "FoundAt" },
-  FinishPullRequest: { shown: "SendingShown" },
+  FinishPullRequest: { shown: "SendingShown", byItself: "ActsThen" },
   FolderKind: ["bundle", "pack", "runner", "kind"],
   FolderRead: { at: "ReadAt" },
   Found: { found: "FoundArtifact" },
@@ -4310,7 +4353,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeaveOut: { rest: "Rest" },
   LeavePullRequest: { shown: "SendingShown" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
-  LinkArtifact: { wants: "Wanted" },
+  LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind" },
   Message: { kind: "MessageKind" },
@@ -4424,6 +4467,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase" },
   WorkflowPhase: { accept: "SuggestedAccept" },
+  WouldAct: { byItself: "ActsThen" },
   WriteInThread: { asks: "Asks" },
   WriteToLead: { thread: "UpTo" },
 };

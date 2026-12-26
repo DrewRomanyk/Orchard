@@ -2075,8 +2075,8 @@ pub struct Becomes {
     /// Stands for how that kind opens it there, so a yes is one to exactly that. Only with `opens`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<String>,
-    /// Actions that a rule of the owner lets happen there without another tap, by their titles.
-    pub by_itself: Vec<String>,
+    /// What a rule of the owner lets happen there without another tap.
+    pub by_itself: Vec<ActsThen>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2301,7 +2301,12 @@ received! {
         draft: Option<bool>,
     }
 
-    struct FinishPullRequest { request_id: RequestId, shown: SendingShown, }
+    struct FinishPullRequest {
+        request_id: RequestId,
+        shown: SendingShown,
+        /// `SentPullRequest.becomes.byItself` as on screen. The Host refuses if more can happen by itself now.
+        by_itself: Option<Vec<ActsThen>>,
+    }
 
     /// Leaves one as it is that did not get to the end. It changes nothing at GitHub, and the owner
     /// can still finish it.

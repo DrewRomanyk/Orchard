@@ -1315,7 +1315,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "ConfirmPlace",
-            json!({"requestId": "1", "place": "shop/new"}),
+            json!({"requestId": "1", "place": "shop/new", "byItself": [acts_then()]}),
         ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
@@ -1324,13 +1324,15 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "LinkArtifact",
-            json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json",
-            "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1"}),
+            json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
+            "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
             json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
-            "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1"}),
+            "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1",
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ActOnArtifact",
@@ -1522,7 +1524,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "FinishPullRequest",
-            json!({"requestId": "1", "shown": {"id": "s", "tries": 1}}),
+            json!({"requestId": "1", "shown": {"id": "s", "tries": 1},
+            "byItself": [{"action": "merge", "title": "Merge", "shown": "c04d"}]}),
         ),
         (
             "LeavePullRequest",
@@ -1818,7 +1821,7 @@ pub fn pull_request() -> PullRequest {
                 title: s("Pull request"),
                 opens: true,
                 shown: Some(s("k1")),
-                by_itself: vec![s("Merge")],
+                by_itself: vec![merges()],
             }),
         },
         base_commit: s("c0"),
@@ -1885,7 +1888,7 @@ pub fn sent(state: SendingState) -> SentPullRequest {
             title: s("Pull request"),
             opens: false,
             shown: None,
-            by_itself: vec![s("Merge")],
+            by_itself: vec![merges()],
         }),
         problem: (state == SendingState::Half).then(|| s("Nobody knows.")),
     }
@@ -2152,6 +2155,7 @@ pub fn found_artifact() -> FoundArtifact {
         theirs: s("/home/kim/shop/new-menu.switch.json"),
         title: s("New menu"),
         link: Some(s("https://shop.test/new-menu")),
+        place: Some(s("shop/menu")),
         artifact_id: Some(s("artifact-1")),
     }
 }
@@ -2202,6 +2206,29 @@ pub fn artifact_link() -> ArtifactLink {
         confirmed: false,
         number: 1,
         phase_id: Some(s("p-1")),
+        by_itself: Some(vec![acts_then()]),
+    }
+}
+
+pub fn would_act() -> WouldAct {
+    WouldAct {
+        by_itself: vec![acts_then()],
+    }
+}
+
+fn merges() -> ActsThen {
+    ActsThen {
+        action: s("merge"),
+        title: s("Merge"),
+        shown: s("c04d"),
+    }
+}
+
+pub fn acts_then() -> ActsThen {
+    ActsThen {
+        action: s("set_percent"),
+        title: s("Change the switch"),
+        shown: s("3f9a"),
     }
 }
 
@@ -2285,6 +2312,7 @@ pub fn artifact() -> Artifact {
         began_again_at: Some(s(AT)),
         place: Some(s("shop/new")),
         place_before: Some(s("shop/old")),
+        by_itself: Some(vec![acts_then()]),
     }
 }
 

@@ -167,17 +167,28 @@ pub struct Where {
 impl Where {
     /// After a reading that says this.
     pub fn after(&self, said: Option<&str>) -> Self {
-        let same = |one: &Option<String>| {
-            one.as_deref().map(str::to_lowercase) == said.map(str::to_lowercase)
-        };
-        let counted = self.before.as_ref().or(self.place.as_ref()).cloned();
+        let counted = self.counted();
+        let is_same = counted.is_none() || said.is_some_and(|said| self.is_known_at(said));
         Self {
             place: said.map(Into::into),
-            before: match counted.is_none() || same(&counted) {
-                true => None,
-                false => counted,
-            },
+            before: counted.filter(|_| !is_same).map(Into::into),
         }
+    }
+
+    /// The only place that can count without another word of the owner, now or after the next reading.
+    /// If there is none, the next reading can name any.
+    pub fn counted(&self) -> Option<&str> {
+        self.before.as_deref().or(self.place.as_deref())
+    }
+
+    /// Where it is now, if that waits for the owner's word.
+    pub fn waits_at(&self) -> Option<&str> {
+        self.place.as_deref().filter(|_| self.before.is_some())
+    }
+
+    pub fn is_known_at(&self, place: &str) -> bool {
+        let counted = self.counted().map(str::to_lowercase);
+        counted == Some(place.to_lowercase())
     }
 
     pub fn counts(&self) -> Place<'_> {

@@ -46,6 +46,7 @@ const ANSWERS: Record<string, string> = {
   "/api/kinds": "Kinds",
   "/api/artifacts": "ArtifactSummary",
   "/api/artifacts/find": "Found",
+  "/api/artifacts/would": "WouldAct",
   "/api/artifacts/*": "Artifact",
   "/api/projects/*/rules": "Rules",
 };

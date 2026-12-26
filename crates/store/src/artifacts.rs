@@ -849,7 +849,7 @@ async fn views(
     rows.iter().map(view).collect()
 }
 
-fn place_of(row: &SqliteRow) -> Result<Where> {
+pub(crate) fn place_of(row: &SqliteRow) -> Result<Where> {
     Ok(Where {
         place: row.try_get("place")?,
         before: row.try_get("place_before")?,

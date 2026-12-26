@@ -19,8 +19,8 @@ use orchard_packs::{
     Tone as ToneOfKind,
 };
 use orchard_store::{
-    self as store, About, ArtifactNewsView, ArtifactView, EntryView, LinkView, LinkedBy, NewLink,
-    NewsWaitView, ToLook,
+    self as store, About, ArtifactNewsView, ArtifactView, EntryView, Kept, LinkView, LinkedBy,
+    NewLink, NewsWaitView, ToLook,
 };
 use tokio::{runtime::Handle, sync::OwnedMutexGuard};
 
@@ -33,11 +33,14 @@ use super::{
     owner::{Did, did, fits, needs_words, tap},
     runs::now,
     show::moment,
+    who_may::read_all,
 };
 use crate::types::*;
 
 const LONGEST_ID: usize = 500;
 const LONGEST_NAME: usize = 1_000;
+/// As in the contract for kinds.
+const LONGEST_PLACE: usize = 300;
 const LONGEST_ROLE: usize = 300;
 
 /// Why Orchard looks at something that the owner did not ask about.
@@ -295,6 +298,7 @@ impl Orchard {
             let why = "Orchard is stopping, so nobody looked.";
             return Err(Refusal::new(Problem::Blocked, why));
         }
+        let mut different = Vec::new();
         for ((one, look), there) in begun.into_iter().zip(views) {
             let missing = || {
                 let why = why.clone();
@@ -311,9 +315,17 @@ impl Orchard {
             };
             let of_kind = known.of_kind(&there);
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
-            kept.await?;
+            let kept = kept.await?;
+            // The first reading of one is no change of it.
+            if matches!(kept, Kept::Kept { reading, .. } if there.reading > 0 && reading != there.reading)
+            {
+                different.push(one.id);
+            }
         }
         self.changed();
+        if !different.is_empty() {
+            self.follow_soon(different);
+        }
         Ok(looks)
     }
 
@@ -505,6 +517,7 @@ impl Orchard {
                         theirs: named.id,
                         title: named.title,
                         link: named.link,
+                        place: named.place,
                         artifact_id,
                     });
                 }
@@ -524,6 +537,9 @@ impl Orchard {
     }
 
     pub(super) async fn link(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
+        fault::point("link asked");
+        // Everything that decides what acts is read while nothing else of the owner can be saved.
+        let turn = self.owner_turn.lock().await;
         let all = self.all_kinds().await?;
         let known = all.usable(&new.kind_id)?;
         let wants = wants(known, &new.wants)?;
@@ -531,9 +547,27 @@ impl Orchard {
         if new.theirs.trim().is_empty() || new.theirs.len() > LONGEST_ID {
             return Err(nothing_here("artifact"));
         }
+        let place = new.place.as_deref();
+        let is_one = |place: &str| {
+            let count = place.chars().count();
+            let fits = !place.trim().is_empty() && count <= LONGEST_PLACE;
+            known.kind.place.is_some() && fits && !place.contains(char::is_control)
+        };
+        if !place.is_none_or(is_one) {
+            return Err(nothing_here("place"));
+        }
+        let tap = tap(owner, &new.request_id);
+        let mut named = None;
+        if !self.store.was_made(tap).await? {
+            let then = self.acts_once_linked(known, (&new.theirs, place), &new.task_id);
+            let (then, at) = then.await?;
+            read_all(new.by_itself.as_deref(), &then)?;
+            named = at;
+        }
         let link = NewLink {
             kind: &new.kind_id,
             theirs: &new.theirs,
+            place: named.as_deref(),
             // Its first reading says what it is called.
             title: &new.theirs,
             link: None,
@@ -544,10 +578,10 @@ impl Orchard {
                 phase: new.phase_id.as_deref(),
             },
         };
-        let linked = self
-            .store
-            .link_artifact(tap(owner, &new.request_id), link, now());
-        let artifact = match did(linked.await?)? {
+        fault::point("link compared");
+        let linked = self.store.link_artifact(tap, link, now()).await?;
+        drop(turn);
+        let artifact = match did(linked)? {
             Did::Now(ids) => ids.artifact,
             Did::Before(link) => self.artifact_of(&link).await?,
         };
@@ -582,11 +616,13 @@ impl Orchard {
         link: &str,
         new: ChangeLink,
     ) -> Reply<Artifact> {
+        fault::point("link asked");
+        let turn = self.owner_turn.lock().await;
         let artifact = self.artifact_of(link).await?;
         let all = self.all_kinds().await?;
         let there = self.store.artifact(SPACE, &artifact).await?;
-        let kind = there.map(|there| there.artifact.kind).unwrap_or_default();
-        let known = all.named(&kind).ok_or_else(|| nothing_here("kind"))?;
+        let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let known = (all.named(&there.kind)).ok_or_else(|| nothing_here("kind"))?;
         let wants = wants(known, &new.wants)?;
         fits_role(&new.role)?;
         let about = About {
@@ -595,7 +631,16 @@ impl Orchard {
             phase: new.phase_id.as_deref(),
         };
         let tap = tap(owner, &new.request_id);
+        let here = there.links.iter().find(|one| one.id == link);
+        if let Some(here) = here.filter(|one| !one.confirmed)
+            && !self.store.was_made(tap).await?
+        {
+            let at = (&*here.task, Some(&*there.id));
+            let then = self.acts_then(known, known.places(&there.place), at);
+            read_all(new.by_itself.as_deref(), &then.await?)?;
+        }
         did((self.store.change_link(tap, link, new.number, about)).await?)?;
+        drop(turn);
         self.changed();
         self.rules_soon(&artifact);
         self.show_artifact(&all, &artifact).await
@@ -638,8 +683,24 @@ impl Orchard {
         let known = all.named(&whole.artifact.kind);
         let version = &whole.artifact.version;
         let there = &whole.artifact;
+        let mut summary = summary(all, there);
+        let mut by_itself = None;
+        if let (Some(known), Some(place)) = (known, there.place.waits_at()) {
+            let then = self.acts_once_there(known, there, place).await?;
+            by_itself = Some(then).filter(|then| !then.is_empty());
+        }
+        // The owner's yes to such a link is what lets their rules act.
+        if let Some(known) = known {
+            for link in summary.links.iter_mut().filter(|link| !link.confirmed) {
+                let at = (&*link.task_id, Some(&*there.id));
+                let then = self
+                    .acts_then(known, known.places(&there.place), at)
+                    .await?;
+                link.by_itself = Some(then).filter(|then| !then.is_empty());
+            }
+        }
         Ok(Artifact {
-            summary: summary(all, &whole.artifact),
+            summary,
             entries: (whole.entries.iter())
                 .map(|one| entry(known, version, one))
                 .collect(),
@@ -655,6 +716,7 @@ impl Orchard {
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
             place: there.place.place.clone(),
             place_before: there.place.before.clone(),
+            by_itself,
             data: whole.artifact.data.clone(),
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
@@ -908,6 +970,7 @@ fn link(view: &LinkView) -> ArtifactLink {
         confirmed: view.confirmed,
         number: view.number,
         phase_id: view.phase.clone(),
+        by_itself: None,
     }
 }
 

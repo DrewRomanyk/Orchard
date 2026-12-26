@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use orchard_core::{
     beforehand::{Ended, runs_as},
     point::{self, News, Point, Reading, Source, Stage, Word},
-    wait::{self, About, Affected, Flag, Listed, Step, Wait, holding, in_vain, sentence, turned},
+    wait::{
+        self, About, Affected, Flag, Listed, Sent, Step, Wait, holding, in_vain, sentence, turned,
+    },
 };
 use sqlx::{Error, Result, Row, SqliteConnection};
 
@@ -282,6 +284,9 @@ pub(crate) struct Known {
     pace: i64,
     /// It reviews a commit of somebody else.
     pub only_reads: bool,
+    /// How the newest pull request that Orchard sent stood at the last look, if it has exactly a
+    /// result of this task, and that result.
+    sent: Option<(String, Sent)>,
 }
 
 impl Known {
@@ -336,6 +341,13 @@ impl Known {
         merged
             .max_by_key(|word| word.at)
             .is_some_and(|word| word.reached)
+    }
+
+    /// What GitHub said last about the accepted result, for a wait that only a merge ends.
+    fn sent(&self, until: Point) -> Option<Sent> {
+        let is_merge = until == Point::Merged || until == Point::Done && self.flag.is_none();
+        let (result, sent) = self.sent.as_ref().filter(|_| is_merge)?;
+        (Some(&**result) == self.result()).then_some(*sent)
     }
 
     pub fn list(&self) -> Vec<Wait<String>> {
@@ -434,6 +446,7 @@ impl Board {
                 held: row.try_get("held")?,
                 pace: row.try_get("pace")?,
                 only_reads: row.try_get("only_reads")?,
+                sent: None,
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;
@@ -471,6 +484,18 @@ impl Board {
             };
             let listed = Listed { wait, by_owner };
             tasks[place(&task)?].waits.push((listed, why));
+        }
+
+        let sent: Vec<(String, String, bool)> = sqlx::query_as(
+            "SELECT task, result, stood='merged' FROM sendings
+            WHERE space=? AND state='opened' AND later IS NULL AND as_sent=1 AND stood<>'closed'",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (task, result, merged) in sent {
+            let sent = if merged { Sent::Merged } else { Sent::Open };
+            tasks[place(&task)?].sent = Some((result, sent));
         }
 
         for (task, one) in beforehand::read(tx, space, None).await? {
@@ -618,6 +643,10 @@ impl<'a> Look<'a> {
         task.stage(known.said.done.is_some())
     }
 
+    fn sent(&self, wait: &Wait<String>) -> Option<Sent> {
+        self.board.find(&wait.on)?.sent(wait.until)
+    }
+
     fn title(&self, id: &str) -> &'a str {
         self.board.find(id).map_or("", |other| &other.title)
     }
@@ -636,9 +665,9 @@ impl<'a> Look<'a> {
         } else {
             &missing
         };
-        sentence(known.name_of(at.max(wait.step)), missing, |id| {
-            self.title(id)
-        })
+        let sent = |wait: &Wait<String>| self.sent(wait);
+        let title = |id: &String| self.title(id);
+        sentence(known.name_of(at.max(wait.step)), missing, sent, title)
     }
 
     /// The other task, the point and the sentence of each wait whose point is not reached.
@@ -715,7 +744,8 @@ impl<'a> Look<'a> {
         let at = self.step(known);
         let says = at.and_then(|step| {
             let holding = holding(&list, step, |on, point| self.reads(on, point));
-            sentence(known.name_of(step), &holding, |id| self.title(id))
+            let sent = |wait: &Wait<String>| self.sent(wait);
+            sentence(known.name_of(step), &holding, sent, |id| self.title(id))
         });
         let waits = known.waits.iter().map(|(listed, why)| {
             let wait = &listed.wait;
