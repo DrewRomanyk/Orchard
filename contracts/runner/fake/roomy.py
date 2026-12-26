@@ -36,7 +36,7 @@ class Roomy(Runner):
         return {
             "program": str(owner / "tool/host"), "args": ["--in-a-room"],
             "readable": [str(owner / "tool"), str(owner / "sign-in")],
-            "servers": ["agents.example.com:443"],
+            "servers": ["agents.example.com:443"], "pinned": True,
         }
 
     def prepare(self, ask):

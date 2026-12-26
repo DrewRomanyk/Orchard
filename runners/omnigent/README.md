@@ -30,6 +30,7 @@ All of it has to be in Orchard's `PATH`. What is missing stands on the Accounts 
 
 - **An account is one person in one place.** Its ID comes from the server, your name there, and the person and ChatGPT account in Codex. If one of them changes, it is a new account that you confirm again.
 - **The room** holds Omnigent, its Python, Codex's own folder and the file with Codex's sign-in, all only to read. It reaches two servers: the shared Omnigent and `chatgpt.com`.
+- **The agent's commands get the programs that the project pins,** first in their `PATH` and only to read. Omnigent and Codex themselves start without them, so a `codex` in the project's list is never the one of the run. Orchard finds the versions ([how](../../crates/runner/README.md#what-a-project-pins)).
 - **Codex's sign-in is never renewed in a room.** Codex could not keep the new one there, and yours would be used up ([decision 008](../../docs/decisions/008-runner-contract.md)). So the server that renews it is out of reach, and an account is ready only if the sign-in lasts at least six more hours. If it does not, the page says so.
 - **An account with admin rights is refused,** at the sign-in and before each start, because an agent that got to the access could act as an admin. If the server does not say it, the account is not ready either. `refuseAdmin` in `server.mjs` is the only place that decides this. If an account becomes one during a run, the run ends as failed at the next look and gets no new access.
 - **A run belongs to the sign-in that it began with.** If you sign in to another server or as somebody else meanwhile, Orchard no longer sees that run and cannot close it, and says so. It neither asks the new server about it nor puts the new access into its room. Sign in as before to end it.
@@ -85,6 +86,7 @@ Both sign-ins lie in the room. **Only Codex's sandbox keeps the agent's own comm
 
 - Before Omnigent starts, the first program in the room tries that sandbox, with the same `codex` that Omnigent finds. A command has to work in there. Reading either sign-in or the number of the room has to fail, and so has a connection to the room's way out. If one of them gets through, nothing starts, and the run says that the sandbox does not work.
 - Omnigent finds only a `codex` that the plugin wrote. It takes the few ways in which Omnigent starts Codex for a run and refuses everything else, also `resume`. It sets the permissions last, where nothing on the command line outweighs them.
+- **A pinned folder cannot bring its own sandbox.** Codex looks for `bwrap` in the `PATH` of the agent's commands, and starts it outside of any sandbox. That was tried: a `bwrap` in a pinned folder could write where the sign-ins lie. So a folder with only a link to the right one stands before all others. With a program of each name in `/usr/bin` in a pinned folder, no other one ran outside.
 - **No setting in the project counts.** Omnigent calls every project trusted. Without this, a `.codex` folder in a project ended the sandbox and started programs beside it. That was tried.
 
 ### Who can get past it
@@ -147,11 +149,11 @@ ORCHARD_RUNNER_BENCH=runners/omnigent/trial/bench.py mise exec -- uv run --pytho
 
 The server, Omnigent, Codex and both sign-ins are made up in there. The full check runs both, and so does `--changed` after a change here. On a Mac only the sign-in is tried, and that `describe` says why it cannot work. The same holds for a Linux without `/usr/bin/tmux`, and the output says so.
 
-Nine cases of the contract are skipped:
+Ten cases of the contract are skipped:
 
 - Two need a program that outlives its stop. None outlives its room.
 - One needs a gap about something that was sent. The plugin says that it never sees that.
-- Six need a call that this version does not take: `decide`, `answer`, `hint` or `models`.
+- Seven need a call that this version does not take: `decide`, `answer`, `hint` or `models`.
 
 **By hand,** with the real Omnigent, the real Codex and Orchard's own closed room. Only the person, the sign-ins and the model are made up, so it costs nothing and needs no network:
 
@@ -159,6 +161,6 @@ Nine cases of the contract are skipped:
 ORCHARD_REAL_OMNIGENT=/path/bin/omnigent ORCHARD_REAL_CODEX=/path/bin/codex mise exec -- cargo test --locked -p orchard-host --test real-omnigent -- --ignored
 ```
 
-There the agent tries to read both sign-ins, to change the plugin's `codex` and to reach the server. A person sends a command with `!` through Omnigent, types another one in Codex's window, and tries the other ways to a shell. And the project brings a `.codex` folder that would open the sandbox. The way to sign in through a browser page was only tried with the made-up server.
+There the agent tries to read both sign-ins, to change the plugin's `codex` and to reach the server. A person sends a command with `!` through Omnigent, types another one in Codex's window, and tries the other ways to a shell. And the project brings a `.codex` folder that would open the sandbox. In a second run the project pins the Node, Rust and mise that this test itself runs with, copied into a made-up home folder, and the agent builds and starts something with them. Beside them lie another version, caches, settings and a link that leads out, and none of them can be read, also after the agent pinned the other version. A pinned `codex` comes with a `bwrap` of its own, and neither runs beside the sandbox. The way to sign in through a browser page was only tried with the made-up server.
 
 `text.mjs` and a part of `notes.mjs` are copies from the plugin for T3 Code. You agree to the files of one folder, so a plugin cannot take them from another. The full check fails if they differ.

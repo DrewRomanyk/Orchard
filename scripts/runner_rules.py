@@ -73,6 +73,16 @@ def check_place(request):
         others = [private, *open_[:number]]
         apart = all(path != o and not inside(path, o) and not inside(o, path) for o in others)
         ensure(apart, f"{path} overlaps with another folder")
+    programs = place.get("programs")
+    if not programs:
+        return
+    shown = programs["readable"]
+    apart = not any(touches(one, other) for one in shown for other in [private, *open_])
+    ensure(apart, "A program overlaps with another folder")
+    known = all(any(touches(path, one) for one in shown) for path in programs["path"])
+    ensure(known, "A folder for PATH shows no program")
+    names = [one["name"] for one in programs["variables"]]
+    ensure(len(names) == len(set(names)), "A variable has two values")
 
 
 # The system as it runs. A service behind a socket there would work for the agent outside its room.
@@ -99,8 +109,9 @@ def check_room(room, home, closed, confirmed=None):
 
 
 def in_any_order(room):
-    """The arguments keep theirs, because that has a meaning."""
-    return room | {name: sorted(room[name]) for name in ("readable", "servers")}
+    """The arguments keep theirs, because that has a meaning. A plugin from before knows no pinned."""
+    orders = {name: sorted(room[name]) for name in ("readable", "servers")}
+    return {"pinned": False} | room | orders
 
 
 def is_or_holds(path, other):

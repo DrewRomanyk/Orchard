@@ -9,7 +9,8 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Assignment, Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, try_programs,
+    Adapter, Assignment, Outcome, Pinned, Toolbox, Tried, Where, before_mise, mise_ignores,
+    try_programs,
 };
 use orchard_store::{ProjectView, Worker};
 
@@ -59,6 +60,11 @@ impl Programs {
         tools
     }
 
+    /// For a closed room, from what is in the folder now. `strange` is the same as above. Blocks.
+    pub fn pinned(path: &str, folder: &Path, scratch: &Path, strange: bool) -> Pinned {
+        Pinned::of(path, &home(), folder, scratch, strange)
+    }
+
     /// The brief of a run through a plugin. Its commands run in the shell of that product, which
     /// knows nothing of what the project pins. So the worker puts it before each command itself.
     pub(super) fn tell_outside(&self, worker: &Worker, product: &str, tools: &Toolbox) {
@@ -77,20 +83,10 @@ impl Programs {
         lock(&self.told).insert(runs::key(worker), commands);
     }
 
-    /// The brief of a run in a closed room. What the owner has beyond the system is not in there.
-    pub(super) fn tell_in_room(&self, worker: &Worker, tools: &Toolbox) {
-        let missing = tools.missing.iter().map(|one| not_installed(one));
-        let commands = Commands {
-            tried_in: "Nothing was tried. Your commands run in a closed room. It has the programs \
-                       of this computer's system and what the owner confirmed for this account, and \
-                       no others. So a program that this project pins can be missing. Say so in \
-                       your result, and do not try to install it."
-                .into(),
-            run: vec![],
-            do_not_run: missing.collect(),
-            first: None,
-        };
-        lock(&self.told).insert(runs::key(worker), commands);
+    /// The brief of a run in a closed room. What the owner has beyond the system is not in there,
+    /// apart from what the project pins, if its plugin `takes` that.
+    pub(super) fn tell_in_room(&self, worker: &Worker, pinned: &Pinned, takes: bool) {
+        lock(&self.told).insert(runs::key(worker), in_a_room(pinned, takes));
     }
 
     pub fn told(&self, worker: &Worker) -> Option<Commands> {
@@ -203,6 +199,49 @@ fn first(set: &str) -> String {
     )
 }
 
+fn in_a_room(pinned: &Pinned, takes: bool) -> Commands {
+    let left_out = match takes {
+        true => &[][..],
+        false => &pinned.there,
+    };
+    let left_out = left_out.iter().map(|one| {
+        format!("{one}: the project pins it, but the plugin of this account does not take it along")
+    });
+    let elsewhere = pinned.elsewhere.iter().map(|one| {
+        format!("{one}: the project pins it, but Orchard cannot show just this one in a room")
+    });
+    let missing = pinned.missing.iter().map(|one| not_installed(one));
+    let is_there = takes && !pinned.there.is_empty();
+    let mise = match is_there && pinned.has_mise {
+        true => {
+            " `mise exec` works too. It starts what is in your PATH, also if the project names \
+             another version by now."
+        }
+        false => "",
+    };
+    let there = match is_there {
+        true => {
+            "It has the programs of this computer's system, what the owner confirmed for this \
+             account and the pinned versions under run, and no others. Those come first in your \
+             PATH, and you can only read them. A pin that you change brings in nothing during this \
+             run."
+        }
+        false => {
+            "It has the programs of this computer's system and what the owner confirmed for this \
+             account, and no others."
+        }
+    };
+    Commands {
+        tried_in: format!(
+            "Nothing was tried. Your commands run in a closed room. {there}{mise} So a program that \
+             this project needs can be missing. Say so in your result, and do not try to install it."
+        ),
+        run: (pinned.there.iter().filter(|_| is_there).cloned()).collect(),
+        do_not_run: missing.chain(elsewhere).chain(left_out).collect(),
+        first: None,
+    }
+}
+
 fn not_installed(pinned: &str) -> String {
     format!("{pinned}: the project pins it, but it is not installed here")
 }
@@ -283,6 +322,42 @@ mod tests {
             "npm: Operation not permitted",
         ];
         assert_eq!(commands.do_not_run, not);
+    }
+
+    #[test]
+    fn the_brief_of_a_closed_room_says_what_is_there_and_why_the_rest_is_not() {
+        let one = |name: &str| vec![name.to_owned()];
+        let mut pinned = Pinned {
+            there: one("node 22.23.4, pinned as 22"),
+            missing: one("go 1.2"),
+            elsewhere: one("lychee 1"),
+            has_mise: true,
+            ..Pinned::default()
+        };
+        let not = [
+            "go 1.2: the project pins it, but it is not installed here",
+            "lychee 1: the project pins it, but Orchard cannot show just this one in a room",
+        ];
+        let brief = in_a_room(&pinned, true);
+        assert_eq!(brief.run, pinned.there);
+        assert_eq!(brief.do_not_run, not);
+        for said in ["in a closed room", "under run", "`mise exec` works"] {
+            assert!(brief.tried_in.contains(said), "{}", brief.tried_in);
+        }
+        // A plugin from before that was possible.
+        let brief = in_a_room(&pinned, false);
+        assert_eq!(brief.run, [""; 0]);
+        assert_eq!(brief.do_not_run[..2], not);
+        let left_out = "node 22.23.4, pinned as 22: the project pins it, but the plugin of this \
+                        account does not take it along";
+        assert_eq!(brief.do_not_run[2..], [left_out]);
+        for brief in [brief, in_a_room(&Pinned::default(), true)] {
+            assert!(!brief.tried_in.contains("under run"), "{}", brief.tried_in);
+            assert!(!brief.tried_in.contains("mise"), "{}", brief.tried_in);
+        }
+        pinned.has_mise = false;
+        let brief = in_a_room(&pinned, true);
+        assert!(!brief.tried_in.contains("mise"), "{}", brief.tried_in);
     }
 
     #[test]

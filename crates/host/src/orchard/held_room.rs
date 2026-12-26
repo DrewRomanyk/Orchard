@@ -5,8 +5,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use orchard_runner::{
-    AgentRoom, Assignment, Ending, Event, GuardCommand, LineKind, Needs, Run, RunFolder, Tools,
-    end_room,
+    AgentRoom, Assignment, Ending, Event, GuardCommand, LineKind, Needs, Pinned, Run, RunFolder,
+    Tools, end_room,
 };
 use orchard_store::{LogKind, PluginAccount, Worker};
 use tokio::sync::{mpsc, watch};
@@ -46,6 +46,8 @@ pub(super) struct Own<'a> {
     /// What the plugin prepared.
     pub home: PathBuf,
     pub token: &'a str,
+    /// None if its room does not take them.
+    pub pinned: Pinned,
     pub readable: Vec<PathBuf>,
 }
 
@@ -120,7 +122,7 @@ impl Orchard {
         let (guard, helper) = (command("guard"), command("room"));
         let closed = self.closed_to(plugin);
         let proxy = self.options.room_proxy.clone();
-        let (home, readable) = (own.home, own.readable);
+        let (home, readable, pinned) = (own.home, own.readable, own.pinned);
         let (folder, scratch, run) = (
             own.assignment.folder.clone(),
             own.assignment.scratch.clone(),
@@ -137,6 +139,7 @@ impl Orchard {
                 scratch: &scratch,
                 home: &home,
                 readable: &readable,
+                pinned: &pinned,
                 routes: &routes,
                 proxy: proxy.as_deref(),
                 tools,

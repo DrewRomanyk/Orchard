@@ -96,6 +96,8 @@ def room():
         "args": ["-I", str(AGENT / "host.py"), *product.get("args", [])],
         "readable": [str(AGENT)],
         "servers": product.get("others", {}).get(ask["account"], product.get("servers", [])),
+        # One from before that was possible does not say it at all.
+        **{name: product[name] for name in ["pinned"] if name in product},
     }
 
 
@@ -122,6 +124,7 @@ def go():
         put("talk/session.json", json.dumps({
             "run": str(len(before) + 1), "folder": demands["place"]["folder"],
             "tools": [tools["program"], *tools["args"]],
+            "programs": demands["place"].get("programs"),
             "script": "lead.txt" if demands["title"].startswith("Lead of") else "implement.txt",
         }))
     except OSError:
@@ -232,6 +235,27 @@ if how in ("leads out what it says", "leads out its folder and what it says"):
         talk.symlink_to(private)
     (home / "ended").touch()
     time.sleep(600)
+installs = agent.parent / ".local/share/mise/installs"
+
+
+def looks_at_what_is_pinned():
+    def tried(act):
+        try:
+            return act()
+        except OSError:
+            return "no"
+    print("Pinned:", json.dumps({
+        "versions": [name for name in ("22.23.4", "24.1.0") if (installs / "node" / name).exists()],
+        "says": tried(lambda: (installs / "node/22.23.4/bin/node").read_text()),
+        "settings": tried(lambda: (installs / "node/22.23.4/etc/npmrc").read_text()),
+        "writes": tried(lambda: (installs / "node/22.23.4/new").write_text("x")),
+        "cache": tried(lambda: os.listdir(agent.parent / ".npm")),
+        "programs": session["programs"],
+    }), flush=True)
+
+
+if how == "looks at what is pinned":
+    looks_at_what_is_pinned()
 if how == "is stubborn":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
@@ -257,6 +281,10 @@ if how == "another comes":
         time.sleep(0.02)
     starts("another.txt", None, "another").wait()
     (home / "another").touch()
+if how == "looks at what is pinned":
+    while "Written." not in (talk / "said").read_text():
+        time.sleep(0.02)
+    looks_at_what_is_pinned()
 if how == "breaks later":
     while "Written." not in (talk / "said").read_text():
         time.sleep(0.02)
@@ -904,6 +932,141 @@ fn nothing_starts_in_a_room_that_the_owner_did_not_confirm() {
     });
     let log = shop.log(&task);
     assert!(!log.contains("I am up."), "{log}");
+    shop.host.stop();
+}
+
+/// Two versions of Node, with settings of the owner's in one of them, and a cache beside them.
+fn installs_node(place: &Place) -> PathBuf {
+    let write = |name: &str, text: &str| {
+        let file = place.path("owner").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    };
+    let node = ".local/share/mise/installs/node";
+    for version in ["22.23.4", "24.1.0"] {
+        write(&format!("{node}/{version}/bin/node"), version);
+    }
+    write(&format!("{node}/22.23.4/etc/npmrc"), "a token");
+    write(".npm/package", "from elsewhere");
+    place.path("owner").join(node)
+}
+
+/// What the program in the room saw, in the order of its looks.
+fn seen(shop: &Workshop, task: &str) -> Vec<Value> {
+    let log = shop.log(task);
+    let lines = log.lines().filter_map(|line| line.strip_prefix("Pinned: "));
+    lines
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn commands(shop: &Workshop, task: &str) -> Value {
+    let view = shop.host.task(task);
+    let brief = call(
+        &shop.place,
+        phase(&view, "Implement"),
+        "get_brief",
+        &json!({}),
+    );
+    brief.unwrap()["commands"].clone()
+}
+
+#[test]
+fn what_a_project_pins_is_in_the_room_and_no_other_version() {
+    let looks = "looks at what is pinned";
+    let script = "call get_brief {}\nwrite .tool-versions node 24.1.0\nsay Written.\nhang\n";
+    let shop = Workshop::with(&json!({ "pinned": true }), looks, script);
+    let node = installs_node(&shop.place);
+    // So far it pins nothing.
+    let task = shop.begin();
+    until(|| seen(&shop, &task).len() == 2, || shop.log(&task));
+    let nothing = json!({
+        "versions": [], "says": "no", "settings": "no", "writes": "no", "cache": "no",
+        "programs": null,
+    });
+    assert_eq!(seen(&shop, &task), [nothing.clone(), nothing]);
+    let said = commands(&shop, &task);
+    assert_eq!((&said["run"], &said["doNotRun"]), (&json!([]), &json!([])));
+    shop.stop(&task);
+    shop.ended(&task);
+    shop.until_clean();
+
+    shop.place
+        .add_to_main(".tool-versions", "nodejs 22.23.4\ngo 1.2\n");
+    let main = shop.place.git(&["rev-parse", "main"]);
+    let is_seen = || {
+        let task = shop.host.add_task(&shop.project, "Another one");
+        start(&shop.host.task(&task), "Implement").1["baseCommit"] == main.trim()
+    };
+    until(is_seen, || "nobody saw the new commit".into());
+    let task = shop.begin();
+    until(|| seen(&shop, &task).len() == 2, || shop.log(&task));
+    let version = node.join("22.23.4");
+    let there = json!({
+        "versions": ["22.23.4"], "says": "22.23.4", "settings": "", "writes": "no", "cache": "no",
+        "programs": { "readable": [version], "path": [version.join("bin")], "variables": [] },
+    });
+    // Also after the agent pinned another version.
+    assert_eq!(seen(&shop, &task), [there.clone(), there]);
+    let said = commands(&shop, &task);
+    assert_eq!(said["run"], json!(["node 22.23.4"]));
+    let missing = "go 1.2: the project pins it, but it is not installed here";
+    assert_eq!(said["doNotRun"], json!([missing]));
+    shop.stop(&task);
+    shop.ended(&task);
+    shop.until_clean();
+    assert_eq!(
+        fs::read_to_string(version.join("etc/npmrc")).unwrap(),
+        "a token"
+    );
+    shop.host.stop();
+}
+
+/// The owner confirmed its room before there were pinned programs. That yes goes on as it is, until
+/// a newer plugin takes them.
+#[test]
+fn an_older_plugin_works_without_what_is_pinned_and_a_newer_one_asks_again() {
+    let shop = Workshop::new("looks at what is pinned", HANGS);
+    installs_node(&shop.place);
+    shop.place.add_to_main(".tool-versions", "nodejs 22.23.4\n");
+    let task = shop.begin();
+    until(|| seen(&shop, &task).len() == 2, || shop.log(&task));
+    let first = &seen(&shop, &task)[0];
+    assert_eq!(
+        (&first["versions"], &first["programs"]),
+        (&json!([]), &Value::Null)
+    );
+    let said = commands(&shop, &task);
+    assert_eq!(said["run"], json!([]));
+    let left_out = "node 22.23.4: the project pins it, but the plugin of this account does not \
+                    take it along";
+    assert_eq!(said["doNotRun"], json!([left_out]));
+    shop.stop(&task);
+    shop.ended(&task);
+    shop.until_clean();
+
+    behaves(&shop.place, &json!({ "pinned": true }));
+    let plugin = plugin_when(&shop.host, "shown as another one", |plugin| {
+        plugin["accounts"][0]["changed"].is_string()
+    });
+    let offered = &plugin["accounts"][0];
+    let changed = "whether the programs that a project pins are in its room";
+    assert!(text(&offered["changed"]).contains(changed), "{offered:#}");
+    let task = shop.host.add_task(&shop.project, "Quiet hours again");
+    let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
+    shop.host.refused(&path, &body);
+    let shown = text(&offered["room"]["pinned"]);
+    let agreed = "The versions of programs that a project pins, only to read.";
+    assert!(shown.starts_with(agreed), "{shown}");
+    let confirm = json!({ "theirs": offered["theirs"], "shown": offered["shown"] });
+    shop.host.tap("/api/plugins/workshop/accounts", &confirm);
+    let (path, body) = shop.on_it(start(&shop.host.task(&task), "Implement"));
+    shop.host.tap(&path, &body);
+    until(|| !seen(&shop, &task).is_empty(), || shop.log(&task));
+    assert_eq!(seen(&shop, &task)[0]["versions"], json!(["22.23.4"]));
+    shop.stop(&task);
+    shop.ended(&task);
+    shop.until_clean();
     shop.host.stop();
 }
 

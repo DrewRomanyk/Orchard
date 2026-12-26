@@ -342,6 +342,9 @@ class Computer:
         self.codex = self.root / f"codex/{codex}"
         self.program(self.omnigent / "bin/omnigent")
         self.program(self.codex / "bin/codex")
+        # For a system without its own.
+        (self.codex / "codex-resources").mkdir(exist_ok=True)
+        (self.codex / "codex-resources/bwrap").touch(mode=0o755)
         package = {"version": codex, "entrypoint": "bin/codex"}
         (self.codex / "codex-package.json").write_text(json.dumps(package))
 

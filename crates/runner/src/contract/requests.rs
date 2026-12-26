@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::words::{Argument, Few, FullPath, Id, Message, Name, RunId, Set, Wait, Words};
+use super::words::{Argument, Few, FullPath, Id, Message, Name, RunId, Set, Variable, Wait, Words};
 use crate::adapter::Effort;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +102,26 @@ pub struct Local {
     /// Orchard's own folder. No command of the agent may read it.
     pub private: FullPath,
     pub tools: Tools,
+    /// Only for a runner whose room says that it takes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub programs: Option<Programs>,
+}
+
+/// What the project pins. The project chooses it, so it is for the agent's commands alone, and for
+/// nothing that starts the product or builds a sandbox.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Programs {
+    pub readable: Few<FullPath, 1, 100>,
+    /// They come first in `PATH`.
+    pub path: Few<FullPath, 1, 100>,
+    /// No name is there twice.
+    pub variables: Few<Setting, 0, 20>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Setting {
+    pub name: Variable,
+    pub value: Argument,
 }
 
 /// The MCP server with Orchard's tools, for this run's agent and nobody else.

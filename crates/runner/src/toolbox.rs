@@ -139,7 +139,7 @@ fn first(mut folders: Vec<PathBuf>, path: &str) -> String {
 }
 
 /// Without links.
-fn mise_on(path: &str) -> Option<PathBuf> {
+pub(crate) fn mise_on(path: &str) -> Option<PathBuf> {
     let mut folders = env::split_paths(path).filter(|folder| folder.is_absolute());
     let runs = |file: &PathBuf| {
         fs::metadata(file).is_ok_and(|f| f.is_file() && f.permissions().mode() & 0o111 != 0)
@@ -149,7 +149,7 @@ fn mise_on(path: &str) -> Option<PathBuf> {
 
 /// mise's own program, if it is where its installer for Linux puts it. All its links lead there.
 /// Only that file, because anything can lie beside it.
-fn mise_itself(path: &str, home: &Path) -> Option<PathBuf> {
+pub(crate) fn mise_itself(path: &str, home: &Path) -> Option<PathBuf> {
     let usual = fs::canonicalize(home.join(".local/bin/mise")).ok()?;
     (mise_on(path)? == usual).then_some(usual)
 }
@@ -239,7 +239,7 @@ pub fn before_mise(project: &Path, scratch: &Path) -> Option<String> {
 
 /// Where Rust's tools really are if not in their usual place, as in Rust's own container or
 /// behind a link. Only the real folders are open to a check.
-fn moved(name: &str, usual: &str, home: &Path) -> Option<String> {
+pub(crate) fn moved(name: &str, usual: &str, home: &Path) -> Option<String> {
     let usual = home.join(usual);
     let place = env::var_os(name).map_or_else(|| usual.clone(), PathBuf::from);
     let real = fs::canonicalize(&place).ok()?;
@@ -248,7 +248,7 @@ fn moved(name: &str, usual: &str, home: &Path) -> Option<String> {
 }
 
 /// Where mise keeps each version of each tool.
-const INSTALLS: &str = ".local/share/mise/installs";
+pub(crate) const INSTALLS: &str = ".local/share/mise/installs";
 /// One link to mise for each program of any of them.
 const SHIMS: &str = ".local/share/mise/shims";
 
@@ -418,9 +418,20 @@ fn open_first(path: &str, readable: &[PathBuf]) -> String {
         .unwrap_or_else(|| path.into())
 }
 
-fn pins(project: &Path) -> Vec<(String, String)> {
-    let read = |name: &str| small_file(project, name);
+pub(crate) fn pins(project: &Path) -> Vec<(String, String)> {
     let mut pins: Vec<(String, String)> = Vec::new();
+    for (tool, version) in listed(project) {
+        let new = pins.iter().all(|(known, _)| *known != tool);
+        if new && plain_name(&tool) && plain_name(&version) {
+            pins.push((tool, version));
+        }
+    }
+    pins
+}
+
+/// All that its files name, also what is no plain name.
+pub(crate) fn listed(project: &Path) -> Vec<(String, String)> {
+    let read = |name: &str| small_file(project, name);
     let settings = MISE.iter().filter_map(|name| read(name));
     let versions = read(".tool-versions");
     let listed = settings.flat_map(|text| mise_tools(&text)).chain(
@@ -432,22 +443,18 @@ fn pins(project: &Path) -> Vec<(String, String)> {
                 Some((words.next()?.to_owned(), words.next()?.to_owned()))
             }),
     );
-    for (tool, version) in listed {
-        let tool = match &*tool {
-            "nodejs" => "node".into(),
-            "golang" => "go".into(),
-            _ => tool,
-        };
-        let new = pins.iter().all(|(known, _)| *known != tool);
-        if new && plain_name(&tool) && plain_name(&version) {
-            pins.push((tool, version));
-        }
-    }
-    pins
+    let known = |tool: String| match &*tool {
+        "nodejs" => "node".into(),
+        "golang" => "go".into(),
+        _ => tool,
+    };
+    listed
+        .map(|(tool, version)| (known(tool), version))
+        .collect()
 }
 
 /// They become part of a path and of the environment.
-fn plain_name(text: &str) -> bool {
+pub(crate) fn plain_name(text: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || "._-+".contains(c);
     text.starts_with(|c: char| c.is_ascii_alphanumeric())
         && text.len() < 64
@@ -521,7 +528,7 @@ fn chooses_npm(project: &Path) -> bool {
 
 /// The folder with the programs of a version without `bin`: the one with mise's own links to them, or
 /// the only folder if nothing lies beside it, as uv is packed.
-fn unpacked(version: PathBuf) -> PathBuf {
+pub(crate) fn unpacked(version: PathBuf) -> PathBuf {
     let own = fs::canonicalize(version.join(".mise-bins")).ok();
     if let Some(folder) = own.filter(|folder| folder.is_dir()) {
         return folder;

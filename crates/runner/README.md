@@ -140,6 +140,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 `AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds) and holds it with a guard. Linux only. So far no owner can use it, only Orchard's own tests. `sh scripts/try-linux-sandbox.sh` says whether a computer can build one. `try_out`, `start` and `end_room` are for the Host alone, and nothing here checks who asks.
 
 - **It holds what the owner confirmed,** looked at again before each start, and a network with nothing but one way out: a small proxy in the Host's process that knows `CONNECT name:port` for the confirmed servers.
+- **[What the project pins](#what-a-project-pins)** is in it, if the owner confirmed a room with that.
 - **A server is on the internet, in the owner's own network or on this computer.** The owner confirms which. A name may change its address, but not its kind. Addresses such as 169.254.169.254 are never reached.
 - **The Host's port leads only to the tools of this run,** and only for the session that calls one first.
 - **The log names each connection,** its time and its size, and never its content.
@@ -157,6 +158,19 @@ What stays open:
 - `/tmp` is memory without a limit, so a room can fill the computer's memory.
 - If the guard is killed in its first milliseconds, half of bubblewrap can stay behind. The place then stays taken until somebody ends that process.
 - Without `orchard serve --room-proxy` nothing connects on a computer that reaches the internet only through a proxy.
+
+### What a project pins
+
+`Pinned` finds it, in the project's settings for mise and in what rustup reads. An ordinary run can read every tool of the owner. What an agent in a room prints can end up on somebody else's server, so there:
+
+- **One folder for each version is shown, and nothing around it:** no other version, no download and no settings of these tools. mise's own program is the one file beside them, because most projects start everything with `mise exec`.
+- **Orchard looks once, before the start.** A pin that the agent writes counts for the next run.
+- **A version is shown only if its real folder lies directly in its tool's place in mise, in rustup's, or among the Pythons of `uv`.** Everything else is named in the brief and left out. That holds for a toolchain that the owner linked in, for Homebrew's programs, which need the libraries of others, for tools that `uv` installed, which need a Python from elsewhere, and for names with a colon such as `npm:x`.
+- **Rust is the folder of its toolchain** and not `rustup`, which would look for its settings in the owner's home folder.
+- **Settings that npm, pip, conda and git keep inside a version are empty in there,** because they can hold a sign-in to a private registry.
+- **mise leaves the tools to `PATH`.** Without its own folders it would try to install all of them anew. So it gets their names in `MISE_DISABLE_TOOLS`.
+
+What stays open: packages that the owner installed for all projects, as `npm install --global` does, lie inside a version's folder, and the agent can read them. The owner reads that before they confirm. A secret in a file with another name in there is not found. A program that ends because a folder outside its version is missing still stands in the brief, because nothing is tried in a room.
 
 ## Checks
 

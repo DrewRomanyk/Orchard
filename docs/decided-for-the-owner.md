@@ -145,6 +145,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 164 | Codex renews its sign-in during a run | The log hides the text from then on, and says why. The old sign-in is only known if it is stored. | Go on |
 | 165 | A command with `!` got no answer when the agent ended | The run ends as failed. A wrong "failed" costs less. | Count it as refused |
 | 170 | May Codex in Omnigent ask a person with its own tool? | No, through Orchard only, where the Lead is asked first | Yes |
+| 498 | An agent in a room needs the project's programs. Which? | The folder of each pinned version, and mise. An owner who confirmed before is asked again. | Every installed tool |
 
 ## Accounts, models and gateways
 

@@ -85,10 +85,11 @@ impl Sandbox {
     pub(crate) fn around_agent(
         &self,
         shown: &[(&'static str, &Path)],
+        emptied: &[PathBuf],
         door: &Path,
         folder: &Path,
     ) -> Result<(PathBuf, Vec<String>, Ids)> {
-        let (program, args, ids) = system::agent_command(shown, door, self, folder)?;
+        let (program, args, ids) = system::agent_command(shown, emptied, door, self, folder)?;
         let args: Result<_> = args.iter().map(|path| text(path)).collect();
         Ok((program, args?, ids))
     }

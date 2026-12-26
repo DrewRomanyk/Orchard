@@ -321,6 +321,23 @@ class RunnerCases(unittest.TestCase):
         self.assertNotIn(world.bench.secret(), world.told())
         self.assertEqual(world.bench.starts(), 0)
 
+    def test_a_room_for_pinned_programs_takes_them(self):
+        """Whether the agent's commands get them, only a real product can show."""
+        world = self.world()
+        self.needs(world, "room")
+        if not world.room().get("pinned"):
+            self.skipTest("It says that it takes none")
+        folder = world.files.parent.parent / "pinned"
+        (folder / "bin").mkdir(parents=True)
+        programs = {
+            "readable": [str(folder)], "path": [str(folder / "bin")],
+            "variables": [{"name": "MISE_DISABLE_TOOLS", "value": "node"}],
+        }
+        place = {**world.demands["place"], "programs": programs}
+        self.assertEqual(world.prepare(place=place)["is"], "prepared")
+        self.assertEqual(world.ask("go")["is"], "started")
+        world.end()
+
     def test_what_it_lists_can_be_asked_for_and_the_list_starts_nothing(self):
         world = self.world()
         self.needs(world, "models")

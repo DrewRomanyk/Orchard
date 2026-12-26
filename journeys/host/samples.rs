@@ -1233,6 +1233,9 @@ pub fn closed_room() -> ClosedRoom {
             place: s("This server is in your own network."),
         }],
         warnings: vec![s("Whoever runs this server can steer the program.")],
+        pinned: Some(s(
+            "The versions of programs that a project pins, only to read.",
+        )),
     }
 }
 

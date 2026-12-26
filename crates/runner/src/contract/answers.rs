@@ -325,6 +325,9 @@ pub struct RoomPlan {
     pub readable: Set<FullPath, 0, 20>,
     /// Nothing else can be reached.
     pub servers: Set<Server, 0, 20>,
+    /// It takes [`super::Local::programs`] for the agent's commands. An older one does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

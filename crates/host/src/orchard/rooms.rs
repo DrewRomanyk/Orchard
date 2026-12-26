@@ -46,6 +46,10 @@ pub(super) const REACH: &str = "Orchard keeps the agent in a closed room. It can
     and Orchard's tools for its task. The plugin fills the agent's home folder. Orchard does not \
     check what it puts there.";
 
+/// Beside the places that the owner confirms, if the plugin takes these programs.
+const PINNED: &str = "The versions of programs that a project pins, only to read. That is the whole \
+    folder of each version, also with packages that you added there, and the program mise.";
+
 /// How long a plugin may take to say what belongs in one room.
 const ASK: Duration = Duration::from_secs(10);
 /// And the system, to say where all its servers are.
@@ -204,6 +208,9 @@ pub(super) struct Facts {
     proxy: Option<Proxy>,
     /// The tools whose sign-in lies in a place, by its path.
     sign_ins: BTreeMap<String, BTreeSet<String>>,
+    /// It gets what a project pins. A yes from before that was possible does not say it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pinned: bool,
 }
 
 /// Or in one sentence, why there is none.
@@ -266,7 +273,12 @@ impl Facts {
             readable,
             servers,
             proxy,
+            pinned: plan.pinned.unwrap_or(false),
         }
+    }
+
+    pub fn takes_pinned(&self) -> bool {
+        self.pinned
     }
 
     /// As the contract has it. `None` if a later Orchard no longer allows what is stored.
@@ -274,7 +286,7 @@ impl Facts {
         let servers: Vec<_> = self.servers.keys().collect();
         let plan = serde_json::json!({
             "program": self.program, "args": self.args, "readable": self.readable,
-            "servers": servers,
+            "servers": servers, "pinned": self.pinned,
         });
         serde_json::from_value(plan).ok()
     }
@@ -310,6 +322,10 @@ impl Facts {
             ),
             ("what its room can read", self.readable != before.readable),
             ("which of your sign-ins are in its room", more_sign_ins),
+            (
+                "whether the programs that a project pins are in its room",
+                self.pinned != before.pinned,
+            ),
             (
                 "which servers its room reaches",
                 names(self) != names(before),
@@ -349,6 +365,7 @@ impl Facts {
                     sign_in: self.sign_ins.get(path).map(sign_in),
                 })
                 .collect(),
+            pinned: self.pinned.then(|| PINNED.into()),
             servers: (self.servers.iter())
                 .map(|(name, reach)| RoomServer {
                     name: said(name),
@@ -748,6 +765,7 @@ mod tests {
                 .collect(),
             proxy: None,
             sign_ins: BTreeMap::new(),
+            pinned: false,
         }
     }
 

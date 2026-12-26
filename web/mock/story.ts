@@ -149,6 +149,7 @@ export const roomy = (): PluginAccount => ({
       { path: "/home/drew/.codex/auth.json", signIn: "Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it." },
       { path: "/opt/agent" },
     ],
+    pinned: "The versions of programs that a project pins, only to read. That is the whole folder of each version, also with packages that you added there, and the program mise.",
     servers: [
       { name: "agents.example.com:443", place: "This server is in your own network." },
       { name: "chatgpt.com:443", place: "This server is on the internet." },

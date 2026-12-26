@@ -25,8 +25,8 @@ use common::{
     own_program::own,
 };
 use orchard_runner::{
-    AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Route, Run, RunFolder,
-    Tools, contract::RoomPlan, end_room,
+    AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Pinned, Reach, Route, Run,
+    RunFolder, Tools, contract::RoomPlan, end_room,
 };
 use serde_json::{Value, json};
 use sha2::Digest;
@@ -70,6 +70,7 @@ struct Stage {
     /// The owner's, also if nothing goes through it.
     proxy: Option<String>,
     tools: Tools,
+    pinned: Pinned,
 }
 
 impl Stage {
@@ -101,6 +102,7 @@ impl Stage {
                 port: 4567,
                 take: Arc::new(drop),
             },
+            pinned: Pinned::default(),
         }
     }
 
@@ -155,6 +157,7 @@ impl Stage {
                 scratch: &own("scratch"),
                 home: &own("private/notes/home"),
                 readable: &[token],
+                pinned: &self.pinned,
                 routes: &routes,
                 proxy: self.proxy.as_deref(),
                 tools: self.tools.clone(),
@@ -310,6 +313,72 @@ print(json.dumps({{
         names.iter().all(|name| known.contains(&&**name)),
         "{names:?}"
     );
+}
+
+/// Around it are the owner's own things, in it a link out and their settings.
+#[test]
+fn of_a_pinned_program_only_its_own_folder_is_there() {
+    let mut stage = Stage::new();
+    let one = stage.path("installs/22");
+    for (name, text) in [
+        ("installs/22/bin/node", "22"),
+        ("installs/22/etc/npmrc", "a token"),
+        ("installs/24/bin/node", "24"),
+        ("installs/settings", "a token"),
+    ] {
+        fs::create_dir_all(stage.path(name).parent().unwrap()).unwrap();
+        fs::write(stage.path(name), text).unwrap();
+    }
+    std::os::unix::fs::symlink(stage.path("installs/settings"), one.join("leads out")).unwrap();
+    std::os::unix::fs::symlink("../24", one.join("other")).unwrap();
+    stage.pinned = Pinned {
+        readable: vec![one.clone()],
+        closed: vec![one.join("etc/npmrc")],
+        ..Pinned::default()
+    };
+    let program = format!(
+        r#"
+import json, os
+def tried(act):
+    try: return act()
+    except OSError: return False
+installs = {:?}
+print(json.dumps({{
+    "there": [name for name in ("22", "24", "settings") if os.path.exists(installs + "/" + name)], "read": open(installs + "/22/bin/node").read(),
+    "settings": open(installs + "/22/etc/npmrc").read(),
+    "out": [tried(lambda: open(installs + "/22/" + name).read()) for name in ("leads out", "other/bin/node")],
+    "written": [tried(lambda: open(installs + "/22/" + name, "a")) for name in ("new", "bin/node", "etc/npmrc")],
+}}), flush=True)
+"#,
+        stage.path("installs")
+    );
+    let (_run, events) = stage.play(&program);
+    let (lines, end) = ended(&events);
+    assert_eq!(end.ending, Ending::Finished, "{lines:?}");
+    let said: Value = serde_json::from_str(&lines[0]).unwrap();
+    let is = json!({
+        "there": ["22"], "read": "22", "settings": "", "out": [false, false],
+        "written": [false, false, false],
+    });
+    assert_eq!(said, is);
+}
+
+#[test]
+fn a_pinned_program_brings_nothing_into_a_room_that_no_room_may_hold() {
+    let home = env::home_dir().unwrap().canonicalize().unwrap();
+    for (path, because) in [
+        (home, "It is the home folder"),
+        ("/run".into(), "It reaches into the running system"),
+        ("private/runs".into(), "It reaches into a folder of Orchard"),
+        ("other".into(), "It reaches into a folder of Orchard"),
+    ] {
+        let mut stage = Stage::new();
+        fs::write(stage.path("tool/program.py"), "").unwrap();
+        stage.pinned.readable = vec![stage.path(path.to_str().unwrap())];
+        let why = stage.start(&stage.plan()).err().unwrap().to_string();
+        assert!(why.contains(because), "{}: {why}", path.display());
+        assert!(!stage.path("private/runs/p1-1/room.json").exists());
+    }
 }
 
 /// Starts threads until there are enough or no more. They stay until the end.

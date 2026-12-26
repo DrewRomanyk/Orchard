@@ -184,6 +184,7 @@ class Runner {
       readable: [LAUNCHER, ...its.readable, folder, file],
       // Never auth.openai.com. Codex renews its sign-in there and could not keep the new one.
       servers: [...new Set([place(server), "chatgpt.com:443"])],
+      pinned: true,
     };
   }
 

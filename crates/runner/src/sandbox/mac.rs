@@ -57,6 +57,7 @@ const NEEDS_LINUX: &str = "that needs Linux with bubblewrap.";
 
 pub(super) fn agent_command(
     _: &[(&'static str, &Path)],
+    _: &[PathBuf],
     _: &Path,
     _: &Sandbox,
     _: &Path,

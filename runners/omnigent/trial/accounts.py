@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 import uuid
 from pathlib import Path
@@ -144,6 +145,7 @@ class Accounts(Case):
             PLUGIN / "inside.sh", self.omnigent, self.root / "python", self.codex, self.owner / ".codex/auth.json",
         ))))
         self.assertEqual(room["servers"], [f"127.0.0.1:{self.server.server_port}", "chatgpt.com:443"])
+        self.assertIs(room["pinned"], True)
         self.allow(server="https://omnigent.example.com")
         self.assertEqual(self.room()["servers"][0], "omnigent.example.com:443")
 
@@ -232,14 +234,14 @@ class Accounts(Case):
 
     # A run.
 
-    def prepare(self, **more):
+    def prepare(self, programs=None, **more):
         self.files = self.root / uuid.uuid4().hex
         self.files.mkdir()
         run = {"run": uuid.uuid4().hex, "files": str(self.files)}
         account = self.account()
         tools = {"program": "/usr/bin/true", "args": ["mcp"], "names": ["get_brief"]}
         place = {"is": "local", "folder": "/some/it's here", "scratch": "/some/scratch", "readable": [],
-                 "private": "/some/private", "tools": tools}
+                 "private": "/some/private", "tools": tools, **({"programs": programs} if programs else {})}
         demands = {"title": "A case", "account": account["id"], "pays": account["pays"],
                    "reach": account["reach"], "setup": "clean", "sandbox": True, "model": "gpt-6-luna",
                    "effort": "low", "place": place, "message": "works", **more}
@@ -379,6 +381,32 @@ class Accounts(Case):
         ):
             for before in ([], server):
                 self.assertEqual(codex(*before, *words), (1, []), words)
+
+    def test_only_the_agent_s_commands_get_what_the_project_pins(self):
+        def settings():
+            its = tomllib.loads((self.files / "home/.codex/config.toml").read_text())
+            return its["permissions"]["orchard"]["filesystem"], its["shell_environment_policy"]["set"]
+        self.prepare()
+        plain, its = settings()
+        self.assertEqual(its, {"TMPDIR": "/some/scratch", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
+        self.assertFalse((self.files / "home/first").exists())
+
+        node, mise = "/some/node 22/22.23.4", "/some/bin/mise"
+        self.prepare(programs={
+            "readable": [node, mise], "path": [f"{node}/bin", "/some/bin"],
+            "variables": [{"name": "MISE_DISABLE_TOOLS", "value": "node"}, {"name": "TMPDIR", "value": "/some/other"}],
+        })
+        home = self.files / "home"
+        rules, more = settings()
+        self.assertEqual(rules, {**plain, node: "read", mise: "read"})
+        path = [f"{home}/first", f"{node}/bin", "/some/bin", f"{home}/bin", f"{self.codex}/bin", "/usr/bin", "/bin"]
+        self.assertEqual(more, {**its, "MISE_DISABLE_TOOLS": "node", "PATH": ":".join(path)})
+        # Codex takes the first one there for its sandbox. A pinned folder can have one, too.
+        self.assertEqual([one.name for one in (home / "first").iterdir()], ["bwrap"])
+        first = (home / "first/bwrap").resolve(strict=True)
+        self.assertIn(first, [Path("/usr/bin/bwrap").resolve(), self.codex / "codex-resources/bwrap"])
+        # The PATH of everything else in the room stays the one that this starts with.
+        self.assertIn('export PATH="$HOME/bin:$2:/usr/bin:/bin"', (PLUGIN / "inside.sh").read_text())
 
     def test_what_codex_would_take_as_a_command_is_no_task(self):
         for message in ("!cat x", " \n!x", "/permissions", "\u200b\u00a0!x", "\x1b!x", "\ufe0f/x"):

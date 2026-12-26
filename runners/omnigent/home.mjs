@@ -25,13 +25,36 @@ const LONGEST_ANSWER = 500_000, LONGEST_CALL = 900;
 /** A text of JSON is also one of TOML, apart from one character that no path here has. */
 const quoted = (text) => JSON.stringify(text.replaceAll("\u007f", ""));
 
+/** Codex looks in the PATH of the agent's commands for the program that builds its sandbox, and starts it
+ * outside of any. A project chooses what is in the pinned folders, so this link stands before them. */
+const FIRST = "first", BUILDS = "bwrap";
+
+function builder(codex) {
+  const known = [join("/usr/bin", BUILDS), join(codex, "codex-resources", BUILDS)];
+  const its = known.find((file) => existsSync(file));
+  if (!its) throw new Unfit("There is no bubblewrap that Codex could build its sandbox with.");
+  return its;
+}
+
+/** Only for the agent's commands. Omnigent and Codex themselves start with the PATH of inside.sh, which ends
+ * like this one, so a `codex` that a project pins is never the one of the run. */
+function variables(home, place, codex) {
+  const { path, variables: more } = place.programs ?? { path: [], variables: [] };
+  const own = { TMPDIR: place.scratch, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+  const all = { ...Object.fromEntries(more.map(({ name, value }) => [name, value])), ...own };
+  if (path.length) {
+    all.PATH = [join(home, FIRST), ...path, join(home, "bin"), join(codex, "bin"), "/usr/bin", "/bin"].join(":");
+  }
+  return Object.entries(all).map(([name, value]) => `${name} = ${quoted(value)}`).join(", ");
+}
+
 /** Codex's own settings. In the room there are none of the owner's. Codex may not ask a person anything there,
  * because Omnigent keeps no trace of the answer. The agent asks through Orchard's tools. */
-function settings(place, codex) {
+function settings(home, place, codex) {
   const { program, args, names } = place.tools;
   const rules = [
     [":root", "deny"], [":minimal", "read"], [":slash_tmp", "deny"], [codex, "read"],
-    [place.private, "deny"], ...place.readable.map((path) => [path, "read"]),
+    [place.private, "deny"], ...[...place.readable, ...place.programs?.readable ?? []].map((path) => [path, "read"]),
     [place.scratch, "write"],
   ];
   return `approval_policy = "never"
@@ -59,7 +82,7 @@ network = { enabled = false }
 [permissions.orchard.filesystem]
 ${rules.map(([path, access]) => `${quoted(path)} = "${access}"\n`).join("")}[shell_environment_policy]
 inherit = "core"
-set = { TMPDIR = ${quoted(place.scratch)}, GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_NOSYSTEM = "1" }
+set = { ${variables(home, place, codex)} }
 [mcp_servers.orchard]
 command = ${quoted(program)}
 args = [${args.map(quoted).join(", ")}]
@@ -122,10 +145,16 @@ export function fill(home, { place, host, codex, auth, access }) {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     writeFileSync(file, text, { mode });
   };
-  write(".codex/config.toml", settings(place, codex));
+  write(".codex/config.toml", settings(home, place, codex));
   rmSync(join(home, ".codex/auth.json"), { force: true });
   symlinkSync(auth, join(home, ".codex/auth.json"));
   write("bin/codex", guarded(place.folder, codex), 0o700);
+  if (place.programs) {
+    const first = join(home, FIRST, BUILDS);
+    mkdirSync(dirname(first), { recursive: true, mode: 0o700 });
+    rmSync(first, { force: true });
+    symlinkSync(builder(codex), first);
+  }
   for (const profile of PROFILES) write(profile, REFUSES);
   write("host", host);
   write(ACCESS, access);

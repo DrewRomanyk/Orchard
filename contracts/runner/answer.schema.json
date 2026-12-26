@@ -288,7 +288,8 @@
         "program": { "description": "The first program in the room. All of the room ends with it.", "$ref": "#/$defs/path" },
         "args": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 4000 } },
         "readable": { "description": "Files and folders that are there to read, at the same place. Nothing of the owner's is there to write.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/path" } },
-        "servers": { "description": "Every server that something in the room can reach, by its name and port. Orchard lets nothing else through.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/server" } }
+        "servers": { "description": "Every server that something in the room can reach, by its name and port. Orchard lets nothing else through.", "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/server" } },
+        "pinned": { "description": "True if this runner takes the programs that the project of a run pins, which prepare names. The same as false if it is missing.", "type": "boolean" }
       }
     },
     "models": {

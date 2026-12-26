@@ -95,6 +95,7 @@ CAUGHT = {
     "Keeps_its_notes_in_its_head": "one_run_starts_once_whatever_is_repeated",
     "Says_more_than_its_answer": "each_end_says_how",
     "Fails_after_its_answer": "each_end_says_how",
+    "Refuses_what_it_takes": "a_room_for_pinned_programs_takes_them",
     "Goes_without_its_room": "an_orchard_that_has_no_rooms_starts_nothing",
     "Does_not_wait_for_its_room": "a_go_waits_until_its_room_is_ready",
 }
@@ -647,7 +648,7 @@ class ContractTests(unittest.TestCase):
                     check_room(changed, *where)
                 with self.without(because):
                     check_room(changed, *where)
-        self.assertEqual(rooms["changed"].keys(), room.keys() - {"call", "is"})
+        self.assertEqual(rooms["changed"].keys(), room.keys() - {"call", "is"} | {"pinned"})
         for key, value in rooms["changed"].items():
             with self.subTest(changed=key):
                 check_room(room | {key: value}, *where)

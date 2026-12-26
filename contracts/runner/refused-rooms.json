@@ -3,8 +3,8 @@
   "home": "/home/ann",
   "closed": ["/srv/orchard/private", "/srv/orchard/work", "/srv/plugins/other"],
   "room": {"call": "room", "is": "room", "program": "/opt/tool/host", "args": ["--in", "--quiet"], "readable": ["/opt/tool", "/home/ann/.codex/auth.json"], "servers": ["agents.example.com:443", "chatgpt.com:443"]},
-  "same": {"readable": ["/home/ann/.codex/auth.json", "/opt/tool"], "servers": ["chatgpt.com:443", "agents.example.com:443"]},
-  "changed": {"program": "/opt/tool/other", "args": ["--quiet", "--in"], "readable": ["/opt/tool"], "servers": ["agents.example.com:443"]},
+  "same": {"readable": ["/home/ann/.codex/auth.json", "/opt/tool"], "servers": ["chatgpt.com:443", "agents.example.com:443"], "pinned": false},
+  "changed": {"program": "/opt/tool/other", "args": ["--quiet", "--in"], "readable": ["/opt/tool"], "servers": ["agents.example.com:443"], "pinned": true},
   "refused": [
     {"why": "the owner's home folder", "change": {"readable": ["/home/ann"]}, "because": "It is the home folder, or that is in it"},
     {"why": "a folder with the home folder in it", "change": {"readable": ["/home"]}, "because": "It is the home folder, or that is in it"},
@@ -31,6 +31,7 @@
     {"why": "every port of a server", "change": {"servers": ["agents.example.com"]}},
     {"why": "a port that does not exist", "change": {"servers": ["agents.example.com:65536"]}},
     {"why": "a server in two ways", "change": {"servers": ["Agents.example.com:443"]}},
+    {"why": "which programs a project pins, because Orchard finds them", "change": {"pinned": ["/opt/node"]}},
     {"why": "a variable, which could hold a sign-in", "change": {"env": {"TOKEN": "3f9c"}}}
   ]
 }

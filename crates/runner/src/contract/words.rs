@@ -82,6 +82,15 @@ word!(
 );
 
 word!(
+    /// The name of a variable for the agent's commands. Never `PATH`, which has a place of its own.
+    Variable,
+    |text| (1..=64).contains(&text.len())
+        && text != "PATH"
+        && text.starts_with(|c: char| c.is_ascii_uppercase())
+        && text.bytes().all(|b| matches!(b, b'A'..=b'Z' | b'0'..=b'9' | b'_'))
+);
+
+word!(
     /// Absolute, and written in one way only, so that two paths can be compared as words. It says
     /// nothing about links on the disk.
     FullPath,

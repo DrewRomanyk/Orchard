@@ -1762,6 +1762,9 @@ sent! {
         servers: Vec<RoomServer>,
         /// Show each before the owner confirms, and not as a small note.
         warnings: Vec<String>,
+        ;
+        /// What else the agent can read, by a rule and not by its path. Show it with `readable`.
+        pinned: String,
     }
 
     /// Absolute and real.

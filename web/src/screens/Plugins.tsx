@@ -180,16 +180,17 @@ function Offered({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
 }
 
 /** All that is in the closed room of its agent. The owner agrees to exactly this, so nothing of it is folded away. */
-function Room({ room: { command, readable, servers, warnings } }: { room: ClosedRoom }) {
+function Room({ room: { command, readable, pinned, servers, warnings } }: { room: ClosedRoom }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-md border border-border px-3 py-2.5">
       <h5 id={id} className="font-semibold">Its closed room</h5>
       <Facts rows={[
         ["Runs in it", <Mono text={command} />],
-        ["The agent can read", readable.length === 0 ? "Nothing more of yours" : (
+        ["The agent can read", readable.length === 0 && pinned === undefined ? "Nothing more of yours" : (
           <ul className="grid gap-1.5">
             {readable.map(({ path, signIn }) => <li key={path}><Mono text={path} />{signIn !== undefined && <><br /><b><Inert text={signIn} /></b></>}</li>)}
+            {pinned !== undefined && <li><Inert text={pinned} /></li>}
           </ul>
         )],
         ["It can reach", servers.length === 0 ? "No server, only Orchard’s tools for its task" : (

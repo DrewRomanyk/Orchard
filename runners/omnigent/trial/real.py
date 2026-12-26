@@ -4,6 +4,8 @@
 real.py <omnigent> <folder>: prints one line of JSON once it is up, and ends with its input. In the
 folder it writes `tried`, which is what the agent's command said. Then the agent waits for `go-on`, and
 meanwhile a person writes commands with `!` and tries other doors. What became of it stands in `written`.
+
+If the folder has a file `runs`, that is the agent's command instead. Then nobody writes and nobody waits.
 """
 import base64
 import io
@@ -61,7 +63,10 @@ class Model(BaseHTTPRequestHandler):
         # Codex also asks for a title, without Orchard's tools.
         has_tools = "mcp__orchard" in json.dumps(said["input"])
         item = {"type": "message", "id": "m", "role": "assistant", "content": [{"type": "output_text", "text": "Done"}]}
-        if did:
+        own = FOLDER / "runs"
+        if did and own.exists():
+            (FOLDER / "tried").write_text(json.dumps(did[0]["output"]))
+        elif did:
             # Codex can ask once more, and the person writes only once.
             if not (FOLDER / "tried").exists():
                 threading.Thread(target=a_person_writes, daemon=True).start()
@@ -74,7 +79,8 @@ class Model(BaseHTTPRequestHandler):
                     "namespace": "mcp__orchard", "arguments": "{}"}
         elif has_tools:
             (FOLDER / "offered").write_text(json.dumps([one.get("tools") for one in said["input"]]))
-            command = json.dumps({"cmd": TRIES.replace("PORT", str(PORT))})
+            runs = own.read_text() if own.exists() else TRIES.replace("PORT", str(PORT))
+            command = json.dumps({"cmd": runs, "yield_time_ms": 30_000, "max_output_tokens": 20_000})
             item = {"type": "custom_tool_call", "id": "f", "call_id": "tries", "name": "exec",
                     "input": f"text(await tools.exec_command({command}));"}
         usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}

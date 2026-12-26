@@ -17,6 +17,7 @@
             "reach": "Everything that you can",
             "room": {
               "command": "/opt/agent/host --in-a-room",
+              "pinned": "The versions of programs that a project pins, only to read.",
               "readable": [
                 {
                   "path": "/home/drew/.codex/auth.json",

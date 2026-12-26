@@ -424,6 +424,13 @@ class Room_with_one_more_server(Roomy):
         return told
 
 
+class Refuses_what_it_takes(Roomy):
+    """Its room says pinned, and then such a project can never start."""
+    def why_not(self, ask):
+        told = "What are these programs?" if "programs" in ask["place"] else None
+        return told or super().why_not(ask)
+
+
 class Goes_without_its_room(Roomy):
     """An Orchard that knows no rooms would start this one in the open."""
     def is_ready(self, ask):

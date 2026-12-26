@@ -342,6 +342,7 @@ const SECOND_ROOM: &str = "--unshare-all --ro-bind / / --proc /proc --dev /dev -
 /// The outer half stays when everything is asked to stop, so that the agent has its time to end.
 fn agent(
     shown: &[(&'static str, &Path)],
+    emptied: &[PathBuf],
     door: &Path,
     sandbox: &Sandbox,
     folder: &Path,
@@ -361,6 +362,12 @@ fn agent(
     // Before the folders, because one of them can lie in there.
     all.extend(AGENT_OWN.split(' ').map(PathBuf::from));
     all.extend(folders(shown, &sandbox.private, Way::Whole));
+    // No device: the agent's own sandbox opens none, and a program can end over a file that it sees
+    // and may not read.
+    let nothing = &sandbox.how.written.nothing;
+    all.extend(
+        (emptied.iter()).flat_map(|file| ["--ro-bind".into(), nothing.clone(), file.clone()]),
+    );
     all.extend(["--ro-bind".into(), door.into(), DOOR.into()]);
     all.extend(ending(Way::Whole).map(PathBuf::from));
     all.extend(["--chdir".into(), folder.into(), "--".into()]);
@@ -370,6 +377,7 @@ fn agent(
 /// The program that builds the room, its arguments, and what each path in it was made of.
 pub(super) fn agent_command(
     shown: &[(&'static str, &Path)],
+    emptied: &[PathBuf],
     door: &Path,
     sandbox: &Sandbox,
     folder: &Path,
@@ -378,7 +386,7 @@ pub(super) fn agent_command(
         .iter()
         .map(|(_, path)| Ok(((*path).into(), at(path)?)))
         .collect();
-    let args = agent(shown, door, sandbox, folder, Some(WITH_PARENT));
+    let args = agent(shown, emptied, door, sandbox, folder, Some(WITH_PARENT));
     Ok((SHELL.into(), args, ids?))
 }
 
@@ -418,7 +426,7 @@ pub(super) fn try_agent(sandbox: &Sandbox, helper: &GuardCommand) -> Result<()> 
     }
     let program = helper.program.canonicalize()?;
     let shown = [sandbox.program.as_path(), &program].map(|path| ("--ro-bind", path));
-    let around = |door: &Path| agent(&shown, door, sandbox, Path::new("/"), None);
+    let around = |door: &Path| agent(&shown, &[], door, sandbox, Path::new("/"), None);
     let processes = Some(InRoom::now()?);
     try_inside(sandbox, helper, around, Some(DOOR), processes, SECOND_ROOM)
 }
@@ -556,6 +564,8 @@ struct Written {
     agents_filter: PathBuf,
     /// The owner's own list can name servers of a company.
     hosts: PathBuf,
+    /// An empty file.
+    nothing: PathBuf,
 }
 
 const HOSTS: &str = "127.0.0.1 localhost\n::1 localhost\n";
@@ -579,6 +589,7 @@ impl Written {
             filter: write("check-filter", &filter)?,
             agents_filter: write("agent-filter", &agents_filter)?,
             hosts: write("check-hosts", HOSTS.as_bytes())?,
+            nothing: write("nothing", b"")?,
         })
     }
 }

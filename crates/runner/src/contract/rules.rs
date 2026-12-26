@@ -408,6 +408,7 @@ fn check_place(ask: &Prepare) -> Fits {
         readable,
         private,
         tools,
+        programs,
     }) = &ask.place;
     let notes = &ask.files;
     ensure(
@@ -440,5 +441,24 @@ fn check_place(ask: &Prepare) -> Fits {
         ensure(apart, "A folder overlaps with another one")?;
         others.push(path);
     }
-    Ok(())
+    let Some(programs) = programs else {
+        return Ok(());
+    };
+    // Two programs may share a place. Nothing else may lie in it, or it would become readable or
+    // stop to be writable.
+    let shown = &programs.readable;
+    let apart = shown
+        .iter()
+        .all(|one| (others.iter()).all(|other| !one.within(other) && !other.within(one)));
+    ensure(apart, "A program overlaps with another folder")?;
+    let is_known = |path: &FullPath| shown.iter().any(|one| path.within(one) || one.within(path));
+    ensure(
+        programs.path.iter().all(is_known),
+        "A folder for PATH shows no program",
+    )?;
+    let names = programs.variables.iter().map(|one| &one.name);
+    ensure(
+        names.collect::<BTreeSet<_>>().len() == programs.variables.len(),
+        "A variable has two values",
+    )
 }

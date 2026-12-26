@@ -508,6 +508,7 @@ test("the owner reads all that is in the closed room of an agent before they con
   await expect(room).toContainText("/opt/agent/bin/host --server https://agents.example.com");
   const beside = (text: string) => room.getByRole("listitem").filter({ hasText: text });
   await expect(beside("/home/drew/.codex/auth.json")).toContainText("Your sign-in to Codex is in here. The agent can read all of it, also the part that renews it.");
+  await expect(beside("The versions of programs that a project pins, only to read.")).toContainText("and the program mise.");
   await expect(beside("agents.example.com:443")).toContainText("This server is in your own network.");
   await expect(beside("chatgpt.com:443")).toContainText("This server is on the internet.");
   await expect(room).toContainText("Whoever runs one of these servers can steer the program in this room.");
@@ -526,6 +527,8 @@ test("the owner reads all that is in the closed room of an agent before they con
   far!.place = "Through your proxy proxy.example:3128. The proxy decides where this name leads.";
   const decides = "The proxy decides where such a name leads, also to a server inside your company, and Orchard cannot check or prevent that.";
   now.room!.warnings.splice(1, 0, `Your proxy proxy.example:3128 is a computer in your own network that passes your connections on. Through it go the connections to chatgpt.com:443. ${decides} If this proxy opens encrypted connections, its operator can read your token and work, change replies and steer the agent. Orchard cannot tell whether it does this.`);
+  // It names no place of the owner's any more, and the programs stay.
+  now.room!.readable = [];
   plugin.accounts = [{ ...now, shown: "r2" }];
   orchard.mock.changed();
   const use = account.getByRole("button", { name: "Use Codex through t3-code" });
@@ -533,6 +536,8 @@ test("the owner reads all that is in the closed room of an agent before they con
   await expect(use).toHaveAttribute("aria-disabled", "true");
   await expect(beside("agents.example.com:443")).toContainText("Orchard connects to it directly, and not through your proxy.");
   await expect(beside("chatgpt.com:443")).toContainText("Through your proxy proxy.example:3128.");
+  await expect(beside("The versions of programs that a project pins")).toBeVisible();
+  await expect(room).not.toContainText("Nothing more of yours");
   await expect(room).toContainText(decides);
   await audit(page);
   await page.getByRole("button", { name: "I read what changed" }).click();

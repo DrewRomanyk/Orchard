@@ -50,6 +50,15 @@ pub(crate) fn stays_out(path: &Path, home: &Path) -> Fits {
     )
 }
 
+/// The same as for a path that a plugin names, for one that Orchard found by itself.
+pub(crate) fn may_be_shown(path: &Path, home: &Path, closed: &[&Path]) -> Fits {
+    stays_out(path, home)?;
+    is_not_home(path, home)?;
+    let reaches =
+        |one: &&Path| touches(path, one) || is_or_holds(path, one) || is_or_holds(one, path);
+    ensure(!closed.iter().any(reaches), CLOSED)
+}
+
 /// The same folder can be mounted with another name, so this asks for the disk and the number on it.
 pub(crate) fn is_not_home(path: &Path, home: &Path) -> Fits {
     ensure(!is_or_holds(path, home), HOME)
@@ -91,6 +100,7 @@ impl RoomPlan {
             && self.args == other.args
             && sorted(&self.readable) == sorted(&other.readable)
             && sorted(&self.servers) == sorted(&other.servers)
+            && self.pinned.unwrap_or(false) == other.pinned.unwrap_or(false)
     }
 
     /// Whether the same names lead there, to something that a room can hold, and not to a closed

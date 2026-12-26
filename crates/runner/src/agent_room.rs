@@ -12,12 +12,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     adapter::{Ending, Exit, LineKind, LogLine, Reader, Stream},
-    contract::{NoAnswer, RoomPlan, is_not_home, stays_out},
+    contract::{NoAnswer, RoomPlan, is_not_home, may_be_shown, stays_out},
     error::{Error, Result, failed, refused},
     group::{Recorded, Seen, Stopped, this_start},
     guard::{COUNTS_APART, HOLDS, stop_guarded},
     in_room::{Inside, environment},
     limits::InRoom,
+    pinned::Pinned,
     private::RunFolder,
     run::{Event, GuardCommand, Launch, Run, Waiting},
     sandbox::{Sandbox, text},
@@ -78,6 +79,8 @@ pub struct Needs<'a> {
     /// Its tools, and the folder with its token. The folders around a single file are not the
     /// owner's own in there. See [`RunFolder::write_token_for_room`].
     pub readable: &'a [PathBuf],
+    /// What the project pins, if the owner agreed to that for this room.
+    pub pinned: &'a Pinned,
     /// As the owner confirmed it for each server of the plan.
     pub routes: &'a BTreeMap<String, Route>,
     /// A name with a port, also if all servers are reached without it. No program in the room gets
@@ -135,11 +138,19 @@ impl AgentRoom {
             is_not_home(own, &home).map_err(not_in_a_room)?;
         }
 
+        let Pinned {
+            readable, closed, ..
+        } = needs.pinned;
+        for one in readable {
+            may_be_shown(one, &home, needs.closed).map_err(not_in_a_room)?;
+        }
+
         let servers = servers(needs)?;
 
         let program = helper.program.canonicalize()?;
         let readable = plan.readable.iter().map(|path| Path::new(&**path));
-        let readable = readable.chain(needs.readable.iter().map(PathBuf::as_path));
+        let own = needs.readable.iter().chain(&needs.pinned.readable);
+        let readable = readable.chain(own.map(PathBuf::as_path));
         let readable = readable.chain([Path::new(&*plan.program), &program]);
         let writable = [needs.folder, needs.scratch, needs.home];
         // The run's own come last, so they win. Sorted, so none covers one inside it.
@@ -149,7 +160,8 @@ impl AgentRoom {
             .collect();
         let shown: Vec<_> = shown.into_iter().map(|(path, how)| (how, path)).collect();
         let door = run.folder("door")?;
-        let (bwrap, mut args, made_of) = self.0.around_agent(&shown, &door, needs.folder)?;
+        let (bwrap, mut args, made_of) =
+            self.0.around_agent(&shown, closed, &door, needs.folder)?;
         let inside = serde_json::to_string(&Inside {
             made_of,
             door: DOOR.into(),

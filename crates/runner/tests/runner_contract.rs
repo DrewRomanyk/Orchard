@@ -496,7 +496,11 @@ fn every_key_at_every_depth_is_there_once_and_nothing_else() {
                 fewer.remove(key);
                 match &**key {
                     // An old plugin does not know it.
-                    "steered" => drop(Answer::read(change(json!(fewer)).as_bytes()).unwrap()),
+                    "steered" | "pinned" => {
+                        Answer::read(change(json!(fewer)).as_bytes()).unwrap();
+                    }
+                    // Only a plugin that knows them gets them.
+                    "programs" => drop(Request::read(change(json!(fewer)).as_bytes()).unwrap()),
                     _ => refused(&change(json!(fewer)), &format!("{key} is missing")),
                 }
                 let again = format!("{},{}:{value}", value, json!(key));
@@ -525,6 +529,24 @@ fn every_list_ends_where_its_schema_says() {
             "local/properties/tools/properties/args",
             "prepare",
             "/place/tools/args",
+        ),
+        (
+            0,
+            "local/properties/programs/properties/readable",
+            "prepare",
+            "/place/programs/readable",
+        ),
+        (
+            0,
+            "local/properties/programs/properties/path",
+            "prepare",
+            "/place/programs/path",
+        ),
+        (
+            0,
+            "local/properties/programs/properties/variables",
+            "prepare",
+            "/place/programs/variables",
         ),
         (1, "describe/properties/accounts", "describe", "/accounts"),
         (

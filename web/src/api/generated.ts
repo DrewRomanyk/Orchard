@@ -843,6 +843,8 @@ export type ClosedRoom = {
   servers: Array<RoomServer>,
   /** Show each before the owner confirms, and not as a small note. */
   warnings: Array<string>,
+  /** What else the agent can read, by a rule and not by its path. Show it with `readable`. */
+  pinned?: string,
 };
 
 /**
