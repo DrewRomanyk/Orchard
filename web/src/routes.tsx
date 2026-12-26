@@ -43,7 +43,7 @@ const ROUTES = [
   route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <LeadTalkPage key={project} id={project} />),
-  route("projects/:project/proposal", ({ project }) => <ProposalPage key={project} id={project} />),
+  route("projects/:project/proposal", ({ project }, query) => <ProposalPage key={`${project} ${query.get("message")}`} id={project} message={query.has("message") ? Number(query.get("message")) : undefined} />),
   route("projects/:project/settings", ({ project }) => <ProjectSettingsPage key={project} id={project} />),
   route("projects/:project/accepts", ({ project }, query) => <AcceptsPage key={project} id={project} params={query} />),
   route("tasks/:task", ({ task }, query) => <TaskPage key={task} id={task} params={query} />),

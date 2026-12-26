@@ -65,7 +65,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
   const shown = needs?.filter(fits);
   const completes = asks.filter((one) => (kind === undefined || kind === "initiative") && (only === undefined || one.projectId === only));
   const talks = inbox.value?.leads.filter((project) => (kind === undefined || kind === "lead") && (only === undefined || project === only)) ?? [];
-  const lists = inbox.value?.proposals.filter((project) => (kind === undefined || kind === "list") && (only === undefined || project === only)) ?? [];
+  const lists = inbox.value?.proposals.filter(({ projectId }) => (kind === undefined || kind === "list") && (only === undefined || projectId === only)) ?? [];
   // They belong to no project. The one that waits the longest comes first.
   const threads = (work.threads ?? []).filter((one) => inbox.value?.threads.includes(one.id) && (kind === undefined || kind === "thread") && only === undefined)
     .sort((a, b) => (a.waits ?? "").localeCompare(b.waits ?? ""));
@@ -117,7 +117,7 @@ export function NeedsPage({ params }: { params: URLSearchParams }) {
             {many > 0 ? (
               <Things name={{ "aria-label": "Needs you" }} of={about.map((one, i) => (i ? one.replace(/^[IT]/, (first) => first.toLowerCase()) : one)).join(" or ")} what="What you decide" at="Waiting since">
                 {byTask(shown!).map((item) => <NeedsRow key={item.id} item={item} task={tasks.get(item.taskId)} />)}
-                {lists.map((id) => <ListWaits key={id} id={id} project={work.projects?.find((one) => one.id === id)} />)}
+                {lists.map((one) => <ListWaits key={`${one.projectId} ${one.message}`} of={one} project={work.projects?.find(({ id }) => id === one.projectId)} />)}
                 {left.map(({ number, draft }) => <DraftWaits key={number} number={number} draft={draft} project={work.projects?.find((one) => one.id === draft?.projectId)} />)}
                 {talks.map((id) => <LeadWaits key={id} id={id} project={work.projects?.find((one) => one.id === id)} />)}
                 {threads.map((one) => <ThreadWaits key={one.id} thread={one} />)}
