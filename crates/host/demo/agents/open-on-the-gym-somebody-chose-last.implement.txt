@@ -3,7 +3,7 @@ call get_brief {}
 call take_messages {}
 run cat src/page.js
 say The gym can stand in the address of the page or stay in this browser. That changes what a link does that somebody sends to a friend.
-call request_help {"kind": "clarification", "goal": "Remember the gym that somebody chose", "situation": "The page forgets the gym each time. It could keep it in its address, such as ?gym=North+Quay, or only in the browser.", "ask": "Should the address of the page carry the gym, or should only this browser remember it?", "blocking": true, "safeDefault": "The page opens with all gyms, as it does today. The phase waits."}
+call request_help {"kind": "clarification", "goal": "Remember the gym that somebody chose", "situation": "The page forgets the gym each time. It could keep it in its address, such as ?gym=North+Quay, or only in the browser.", "ask": "Should the address of the page carry the gym, or should only this browser remember it?", "blocking": true, "safeDefault": "The page opens with all gyms, as it does today. The task waits."}
 finish
 
 == run 2
