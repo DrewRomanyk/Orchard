@@ -110,7 +110,6 @@ test("a long log opens at its beginning, loads what is older by itself, and draw
   const at = "2026-12-22T09:00:00Z";
   orchard.mock.world.logs.set("t-drafts-build", Array.from({ length: 1301 }, (_, i) => ({ n: i + 1, run: 1, at, kind: "said" as const, text: `Line ${i + 1}.` })));
   await orchard.open("tasks/t-drafts");
-  await page.getByText("What it did so far").click();
   const log = page.getByRole("log", { name: "What the worker did" });
   await expect(log.getByText("Line 1.", { exact: true })).toBeAttached();
   await expect(log.getByText(/^Worked/)).toBeVisible();
@@ -126,8 +125,7 @@ test("the way to the latest words stands above the bar, whatever the bar holds, 
   // One whose bar has buttons, and one whose bar has the field for the worker, which grows with what one writes.
   for (const id of ["t-drafts", "t-pays"]) {
     await orchard.open(`tasks/${id}`);
-    if (id === "t-drafts") await page.getByText("What it did so far").click();
-    else await page.getByLabel("Tell the worker something").fill("One.\nTwo.\nThree.\nFour.\nFive.");
+    if (id === "t-pays") await page.getByLabel("Tell the worker something").fill("One.\nTwo.\nThree.\nFour.\nFive.");
     await page.getByRole("log").getByText("Line 1.", { exact: true }).scrollIntoViewIfNeeded();
     const [latest, bar] = [page.getByRole("button", { name: "Latest" }), dock(page)];
     await expect(async () => {
