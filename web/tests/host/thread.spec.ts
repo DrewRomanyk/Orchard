@@ -104,7 +104,9 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
 
   const project = new URL(page.url().replace("#/", "")).pathname.replace(/\/lead$/, "");
   await page.goto(`${orchard.url}#${project}/proposal`);
-  await expect(page.getByText(/^From the thread/)).toHaveText("From the thread Why is the export slow?");
+  const line = page.getByRole("region", { name: "Cache the export" });
+  await line.getByText("Details", { exact: true }).click();
+  await expect(line.locator("dl > *").filter({ hasText: "From the thread" })).toContainText("Why is the export slow?");
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("link", { name: "Cache the export" }).first().click();
   await expect(page.locator("h1")).toHaveText("Cache the export");
