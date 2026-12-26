@@ -490,6 +490,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let link = ArtifactLink {
         phase_id: None,
         by_itself: None,
+        made_by: None,
         ..artifact_link()
     };
     let wait = PhaseWait {
@@ -553,6 +554,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("ArtifactField", vec![json(&artifact_field()), json(&field)]),
         ("ArtifactEntry", vec![json(&artifact_entry()), json(&entry)]),
         ("ArtifactNews", vec![json(&artifact_news()), json(&news)]),
+        ("MadeBy", vec![json(&made_by())]),
         ("ArtifactLink", vec![json(&artifact_link()), json(&link)]),
         ("TaskArtifact", vec![json(&task_artifact())]),
         ("PhaseWait", vec![json(&phase_wait()), json(&wait)]),

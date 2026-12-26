@@ -2252,6 +2252,15 @@ pub fn artifact_link() -> ArtifactLink {
         number: 1,
         phase_id: Some(s("p-1")),
         by_itself: Some(vec![acts_then()]),
+        made_by: Some(made_by()),
+    }
+}
+
+pub fn made_by() -> MadeBy {
+    MadeBy {
+        artifact_id: s("artifact-2"),
+        artifact: s("Old menu"),
+        action: s("Try it again"),
     }
 }
 

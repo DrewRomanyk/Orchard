@@ -563,8 +563,7 @@ sent! {
         role: String,
         wants: Vec<Wanted>,
         by: ActionBy,
-        /// The owner linked it or confirmed it, or it came of an action in this task. Rules count only
-        /// then. `ChangeLink` confirms it.
+        /// The owner linked it or confirmed it. Rules count only then. `ChangeLink` confirms it.
         confirmed: bool,
         /// Goes up with each change. `ChangeLink` and `Unlink` send it back.
         number: i64,
@@ -574,6 +573,16 @@ sent! {
         /// What can happen by itself once the owner confirms it. Only at one artifact, and only if there
         /// is any. `ChangeLink` sends it back.
         by_itself: Vec<ActsThen>,
+        /// An action through Orchard made the artifact, and so it was linked.
+        made_by: MadeBy,
+    }
+
+    struct MadeBy {
+        artifact_id: Id,
+        /// How that artifact is called now.
+        artifact: String,
+        /// How the action was called then.
+        action: String,
     }
 
     /// What rules of the owner let happen by itself at an artifact as soon as it is linked to a task.

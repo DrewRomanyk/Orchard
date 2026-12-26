@@ -17,8 +17,8 @@ use orchard_core::{
     effective::{Place, Where},
 };
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, Completing, Draft,
-    Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule, NotNow, OfKind, Refusal,
+    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, Completing,
+    Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule, NotNow, OfKind, Refusal,
     RulePlace, Seen, Tapped, ToActFor, Wanted, WantedAction, Worker,
 };
 use outside::{Letter, link, see};
@@ -371,7 +371,8 @@ async fn the_same_wish_of_two_tasks_is_two_drafts() -> Result<()> {
     Ok(())
 }
 
-/// Each makes the next one, so no single letter ever has ten.
+/// Each makes the next one, so no single letter ever has ten. The owner confirms each new one before a
+/// rule counts for it.
 #[tokio::test]
 async fn what_came_of_an_action_goes_on_with_its_count() -> Result<()> {
     let mut post = Post::open().await?;
@@ -386,14 +387,33 @@ async fn what_came_of_an_action_goes_on_with_its_count() -> Result<()> {
             entry: None,
             made: Some(MadeArtifact {
                 theirs: &theirs,
+                place: None,
                 title: "The next one",
                 link: None,
             }),
         };
         assert!(post.desk.store.end_action("home", &id, end, 1).await?);
         let made = post.desk.store.action("home", &id).await?.unwrap().made;
+        let before = post.ids.artifact.clone();
         post.ids.artifact = made.unwrap();
         post.see(&signed(1)).await?;
+        let not_yet = Allowed::No(NotNow::Rule(No::NotConfirmed));
+        assert_eq!(post.by_rule(None, 1).await?, not_yet);
+        let next = post.desk.store.artifact("home", &post.ids.artifact).await?;
+        let link = next.unwrap().artifact.links.remove(0);
+        let from = link.made_by.as_ref().unwrap();
+        assert_eq!((&*from.artifact, link.confirmed), (&*before, false));
+        let about = About {
+            role: &link.role,
+            wants: &[],
+            phase: None,
+        };
+        let store = &post.desk.store;
+        done(
+            store
+                .change_link(tap(), &link.id, link.number, about)
+                .await?,
+        );
     }
     let too_often = Allowed::No(NotNow::Rule(No::TooOften));
     assert_eq!(post.by_rule(None, 1).await?, too_often);

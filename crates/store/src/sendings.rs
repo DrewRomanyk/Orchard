@@ -1269,18 +1269,18 @@ impl Store {
                 };
                 let is_there = stands_at(&mut tx, space, &new).await?;
                 let named = is_there && confirms.as_deref() == Some(kind);
-                let (ids, confirmed) =
-                    match link(&mut tx, space, new, (LinkedBy::Owner, &who), now).await? {
-                        Linked::New(ids) => (ids, Some(named)),
-                        // What the owner confirmed already stays so.
-                        Linked::Already(ids) => (ids, named.then_some(true)),
-                        _ => return Ok(LinkedSending::Over),
-                    };
+                let by = (LinkedBy::Owner, &*who, named);
+                let (Linked::New(ids) | Linked::Already(ids)) =
+                    link(&mut tx, space, new, by, now).await?
+                else {
+                    return Ok(LinkedSending::Over);
+                };
+                // What the owner confirmed already stays so.
                 sqlx::query(
-                    "UPDATE artifact_links SET confirmed=?1 WHERE space=?2 AND id=?3
-                        AND confirmed<>?1",
+                    "UPDATE artifact_links SET confirmed=1 WHERE ?1 AND space=?2 AND id=?3
+                        AND confirmed=0",
                 )
-                .bind(confirmed)
+                .bind(named)
                 .bind(space)
                 .bind(&ids.link)
                 .execute(&mut *tx)

@@ -429,7 +429,8 @@ CREATE INDEX IF NOT EXISTS artifact_news_by_artifact ON artifact_news (space, ar
 -- What an artifact is for a task. `wants` has the events that come otherwise than the kind suggests.
 -- `phase` is there if only that one gets its news. `confirmed` means that the owner linked it or saw
 -- it, and rules count only then. `number` goes up with each change. `batches` counts how often words
--- of others went to an agent by themselves since the owner did something about it.
+-- of others went to an agent by themselves since the owner did something about it. `who` is the action
+-- if one made the artifact, and that link waits for the owner too.
 CREATE TABLE IF NOT EXISTS artifact_links (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
