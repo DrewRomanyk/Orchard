@@ -3828,12 +3828,16 @@ export type Task = {
   stage: TaskStage,
   /** What still holds it back or will, one line for each point that is not reached. */
   waits: Array<WaitLine>,
+  /** The tasks that it waited for and waits for no more. */
+  followed: Array<string>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
   onlyReads: boolean,
   priority: Ranked,
   initiativeId?: string,
+  /** The account of the agent that worked on it last. Absent if none ever did. */
+  agent?: string,
 };
 
 /** The same, for the page of the task. */
@@ -3894,12 +3898,16 @@ export type TaskSummary = {
   stage: TaskStage,
   /** What still holds it back or will, one line for each point that is not reached. */
   waits: Array<WaitLine>,
+  /** The tasks that it waited for and waits for no more. */
+  followed: Array<string>,
   /** The tasks that wait for this one and are not finished. */
   waitedForBy: Array<string>,
   /** It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end. */
   onlyReads: boolean,
   priority: Ranked,
   initiativeId?: string,
+  /** The account of the agent that worked on it last. Absent if none ever did. */
+  agent?: string,
 };
 
 /**

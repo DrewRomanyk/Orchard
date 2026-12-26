@@ -2363,12 +2363,14 @@ export class Mock {
     this.changed([phase.taskId]);
   }
 
-  #summary({ id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, initiativeId, phaseDetails }: T.Task): T.TaskSummary {
+  #summary({ id, projectId, title, workflow, updatedAt, stage, waits, followed: known, waitedForBy, onlyReads, initiativeId, phaseDetails, plan }: T.Task): T.TaskSummary {
     const phases = phaseDetails.map(({ id, name, status }): T.PhaseLine => {
       const unseen = status === "working" ? this.unseen.get(id) : undefined;
       return { id, name, status, ...(unseen && { unseen: { since: unseen.since, why: unseen.why } }) };
     });
-    return { id, projectId, title, workflow, updatedAt, stage, waits, waitedForBy, onlyReads, ...(initiativeId !== undefined && { initiativeId }), priority: this.home.ofTask({ id, projectId, ...(initiativeId !== undefined && { initiativeId }) }), phases };
+    const agent = phaseDetails.findLast(({ run }) => run)?.run!.accountId;
+    const followed = plan.waits.length ? [...new Set(plan.waits.map(({ on }) => on))].filter((on) => !waits.some((one) => one.on === on)).sort() : known;
+    return { id, projectId, title, workflow, updatedAt, stage, waits, followed, waitedForBy, onlyReads, ...(agent !== undefined && { agent }), ...(initiativeId !== undefined && { initiativeId }), priority: this.home.ofTask({ id, projectId, ...(initiativeId !== undefined && { initiativeId }) }), phases };
   }
 
   /** The last change first, as the Host gives them. */

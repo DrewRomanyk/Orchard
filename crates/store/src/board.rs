@@ -683,6 +683,14 @@ impl<'a> Look<'a> {
         says.collect()
     }
 
+    /// The other tasks that it waited for and waits for no more, each once.
+    pub fn followed(&self, known: &Known) -> Vec<String> {
+        let missing = self.missing(known);
+        let waits = known.waits.iter().map(|(listed, _)| &listed.wait);
+        let over = waits.filter(|wait| !missing.iter().any(|(on, ..)| *on == wait.on));
+        BTreeSet::from_iter(over.map(|wait| wait.on.clone())).into_iter().collect()
+    }
+
     /// What the owner approved to start by itself, for the next phase that it is about.
     fn starts(&self, known: &Known) -> Option<StartsView> {
         let one = known.beforehand.as_ref()?;

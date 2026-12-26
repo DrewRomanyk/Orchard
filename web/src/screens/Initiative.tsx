@@ -1,11 +1,11 @@
 import { useMemo, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Complete, Id, InboxItem, Initiative, InitiativeState, OpenInitiative, SeenTask, TaskSummary, WarnedTask } from "../api/types.ts";
+import type { Complete, Id, Initiative, InitiativeState, OpenInitiative, SeenTask, TaskSummary, WarnedTask } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Sign } from "../frame/Glyph.tsx";
-import { useWork } from "../frame/Sidebar.tsx";
+import { useWork, type Work } from "../frame/Sidebar.tsx";
 import type { State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Title, WaitPage, When } from "../ui/parts.tsx";
@@ -14,7 +14,7 @@ import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { count, dayOf, initiativeWord, withoutOf } from "../ui/words.ts";
 import { PriorityMenu } from "./Priority.tsx";
-import { WorkRow } from "./Work.tsx";
+import { PAGE, WorkView } from "./WorkView.tsx";
 
 const SIGN: Record<Exclude<InitiativeState, "asks">, State> = {
   empty: "waiting", under_way: "working", open_again: "waiting", completing: "working", completed: "done",
@@ -24,27 +24,25 @@ export const initiativeSign = (state: InitiativeState, asks: boolean): State | "
 
 export function InitiativePage({ id }: { id: string }) {
   const initiative = useRead(paths.read.initiative(id));
-  const { all: work, states } = useWork();
+  const known = useWork();
+  const work = known.all;
   // Its tasks have names only in the list of all tasks, and nobody should decide about a number. What each is at rests on the inbox too.
   return (
     <WaitPage of={useMemo(() => together({ initiative, work }), [initiative, work])} name="initiative">
       {({ initiative, work: { tasks, inbox } }) => (
-        <Page initiative={initiative} tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} states={states!} inbox={inbox.items} asks={inbox.asks.includes(id)} />
+        <Page initiative={initiative} tasks={initiative.tasks.flatMap((one) => tasks.find((task) => task.id === one) ?? [])} all={tasks} work={known} asks={inbox.asks.includes(id)} />
       )}
     </WaitPage>
   );
 }
 
-function Page({ initiative, tasks, all, states, inbox, asks }: {
-  initiative: Initiative; tasks: TaskSummary[]; all: TaskSummary[]; states: Map<string, State>; inbox: InboxItem[]; asks: boolean;
-}) {
+function Page({ initiative, tasks, all, work, asks }: { initiative: Initiative; tasks: TaskSummary[]; all: TaskSummary[]; work: Work; asks: boolean }) {
   const { state, name, goal, reachedWhen, wantedBy, running, warning } = initiative;
-  const about = useMemo(() => Map.groupBy(inbox, (item) => item.taskId), [inbox]);
   const over = state === "completing" || state === "completed";
   // Opened again, it can hold workers of its own. Those of dropped tasks still have to stop.
   const stopping = state === "completing" ? running : running.filter(({ phaseId }) => tasks.some((t) => t.stage === "dropped" && t.phases.some((p) => p.id === phaseId)));
   return (
-    <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
+    <div className={PAGE}>
       <div className="grid gap-1">
         <p><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}</Sign></p>
         <div className="flex items-start gap-2">
@@ -75,13 +73,7 @@ function Page({ initiative, tasks, all, states, inbox, asks }: {
           })}</ul>
         </div>
       )}
-      <section aria-labelledby="its-tasks" className="grid grid-cols-[minmax(0,1fr)] gap-1">
-        <h2 id="its-tasks" className="text-lg font-semibold">Tasks</h2>
-        {tasks.length === 0 && <p>None yet.</p>}
-        <ul className="list-none divide-y divide-border">
-          {tasks.map((task) => <WorkRow key={task.id} task={task} project={undefined} state={states.get(task.id)!} about={about.get(task.id) ?? []} />)}
-        </ul>
-      </section>
+      <WorkView work={work} of={{ project: initiative.projectId, initiative: initiative.id }} />
       {(state === "under_way" || state === "empty") && (
         <More title="Complete it now">{() => (
           <>

@@ -560,6 +560,8 @@ sent! {
         stage: TaskStage,
         /// What still holds it back or will, one line for each point that is not reached.
         waits: Vec<WaitLine>,
+        /// The tasks that it waited for and waits for no more.
+        followed: Vec<Id>,
         /// The tasks that wait for this one and are not finished.
         waited_for_by: Vec<Id>,
         /// It reviews what somebody else wrote. Nothing of it is ever merged, so accepted is its end.
@@ -567,6 +569,8 @@ sent! {
         priority: Ranked,
         ;
         initiative_id: Id,
+        /// The account of the agent that worked on it last. Absent if none ever did.
+        agent: Id,
     }
 
     /// The whole sentence is Orchard's. `on` is the other task, for a link.

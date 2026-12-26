@@ -394,10 +394,12 @@ pub fn summary() -> TaskSummary {
             until: Point::Merged,
             says: s("Build waits until “Alarms” is merged."),
         }],
+        followed: vec![s("t-4")],
         waited_for_by: vec![s("t-3")],
         only_reads: false,
         priority: ranked(PriorityFrom::Initiative),
         initiative_id: None,
+        agent: None,
     }
 }
 
@@ -413,6 +415,7 @@ pub fn summaries() -> Vec<TaskSummary> {
     all(TaskStage::ALL, |stage| TaskSummary {
         stage,
         initiative_id: Some(s("i-1")),
+        agent: Some(s("codex")),
         ..summary()
     })
 }

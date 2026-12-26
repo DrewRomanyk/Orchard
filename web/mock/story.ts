@@ -49,7 +49,7 @@ export const usual = { level: "normal", from: "nobody" } satisfies Ranked;
 
 /** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
-  stage: "open", priority: usual, pace: 0, waits: [], waitedForBy: [], onlyReads: false, artifacts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
+  stage: "open", priority: usual, pace: 0, waits: [], followed: [], waitedForBy: [], onlyReads: false, artifacts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];

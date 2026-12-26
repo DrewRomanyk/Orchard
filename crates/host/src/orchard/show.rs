@@ -227,10 +227,12 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
                 says: says.clone(),
             })
             .collect(),
+        followed: task.followed.clone(),
         waited_for_by: task.waited_for_by.clone(),
         only_reads: task.only_reads,
         priority: ranked(task.ranked),
         initiative_id: task.initiative.clone(),
+        agent: task.agent.clone(),
     }
 }
 

@@ -1,0 +1,58 @@
+import type { InboxItem, TaskSummary } from "../api/types.ts";
+import type { Waiting } from "../frame/lines.ts";
+import type { State } from "../frame/state.ts";
+import { Inert } from "../text/Text.tsx";
+import { useClock } from "../ui/settings.ts";
+import { useMinute } from "../ui/use.ts";
+import { howLong } from "../ui/words.ts";
+import type { ReactNode } from "react";
+
+// What a task, or something else that waits for the owner, is at in one line. Home and every list of work say it with these.
+
+/** A link that covers its whole row or card. What is around it needs `relative`. */
+export const COVERS = "font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-sm focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid";
+
+/** What the owner is asked for, in one word, and the words of the row. */
+export interface Says { kind: string; state: State | "complete"; title: ReactNode; about?: ReactNode }
+
+const KIND: Partial<Record<InboxItem["kind"], string>> = {
+  question: "Question", result: "Result", approve_design: "Design", start: "Start", continue: "Continue", stopped: "Stopped", unseen: "Not seen", branch: "Branch", pull_request: "Pull request", action: "To send", news: "News",
+};
+
+export function saysOf({ line, item, list: waits, thread, draft, initiative }: Waiting, tasks: TaskSummary[] | undefined): Says {
+  if (item) {
+    const task = tasks?.find((one) => one.id === item.taskId);
+    const phase = task?.phases.find((one) => one.id === item.phaseId)?.name;
+    const name = phase === undefined ? "the next phase" : phase;
+    // Until its task is here, the Host's own line stands there.
+    const title = <Inert text={task?.title ?? (item.kind === "question" ? item.detail : item.title)} />;
+    const about = item.kind === "question" || item.kind === "action" || item.kind === "news" ? <Inert text={item.title} />
+      : item.kind === "result" ? <Inert text={item.detail} />
+      : item.kind === "approve_design" ? "Read it and approve it"
+      : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>
+      : item.kind === "pull_request" ? "It stopped halfway"
+      : item.kind === "unseen" ? <>Orchard cannot see the worker of <Inert text={name} /></>
+      : item.kind === "stopped" ? <><Inert text={name} /> stopped{item.detail && <>. <Inert text={item.detail} /></>}</>
+      : item.kind === "continue" ? <>Continue <Inert text={name} /></> : <>Start <Inert text={name} /></>;
+    return { kind: KIND[item.kind] ?? "Task", state: item.kind as State, title, about };
+  }
+  if (line.of === "initiative") return { kind: "Initiative", state: "complete", title: <Inert text={initiative?.name ?? "An initiative"} />, about: "Is it complete?" };
+  if (waits) return { kind: "New tasks", state: "approve_design", title: "New tasks from the Lead" };
+  if (line.of === "lead") return { kind: "Lead", state: "start", title: "Your message to the Lead waits", about: "It needs your tap to start" };
+  if (line.of === "thread") return { kind: "Thread", state: "start", title: <Inert text={thread?.begins ?? "A thread"} />, about: "Your message waits for an agent" };
+  return { kind: "Draft", state: "approve_design", title: <Inert text={draft?.title ?? "A draft of a task"} />, about: draft && <>Written by <Inert text={draft.tool} /></> };
+}
+
+/** Counts on by itself, and the exact time is a second look away. */
+export function Long({ since }: { since: string }) {
+  const now = useMinute();
+  const clock = useClock();
+  return <time dateTime={since} title={clock(since)}>{howLong(since, now)}</time>;
+}
+
+/** What happens right now. `item` is about a worker, or about a question or a result that the Lead looks at. */
+export function Now({ item: { section, kind, step } }: { item: InboxItem }) {
+  if (section === "waiting") return <>The Lead looks at its {kind}</>;
+  if (!step) return "Begins";
+  return step.kind === "ran" ? <>Runs <Inert text={step.text} /></> : step.kind === "edited" ? <>Changes <Inert text={step.text} /></> : <Inert text={step.text} />;
+}

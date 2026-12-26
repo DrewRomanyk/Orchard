@@ -1,22 +1,20 @@
 import { type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
-import type { NewProject, Project, Repository, TaskSummary } from "../api/types.ts";
-import { Sign } from "../frame/Glyph.tsx";
-import { needing } from "../frame/state.ts";
+import type { NewProject, Project, Repository } from "../api/types.ts";
+import { useWork } from "../frame/Sidebar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { type Change, useChange, useDemo, useDraft, useRead, useSettled, useUnsure } from "../ui/use.ts";
-import { count, initiativeWord, list, phaseTone, phaseWord, splitCommand } from "../ui/words.ts";
+import { count, list, splitCommand } from "../ui/words.ts";
 import { FeedbackArea } from "./Feedback.tsx";
-import { initiativeSign } from "./Initiative.tsx";
 import { LeadArea } from "./Lead.tsx";
-import { PhaseUnseen } from "./OutOfSight.tsx";
 import { PauseArea } from "./Pause.tsx";
 import { PriorityMenu } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
+import { WorkView } from "./WorkView.tsx";
 
 export function ProjectsPage() {
   return (
@@ -46,12 +44,7 @@ export function ProjectsPage() {
 
 export function ProjectPage({ id }: { id: string }) {
   const projects = useRead(paths.read.projects);
-  const tasks = useRead(paths.read.tasks(id));
-  const initiatives = useRead(paths.read.initiatives);
-  const inbox = useRead(paths.read.inbox).value;
-  const none = initiatives.value !== undefined && !initiatives.value.some((one) => one.projectId === id);
-  // Initiatives stand above the tasks, and below them if there are none yet. So neither is drawn before that is known, or the page would jump.
-  const placed = initiatives.value !== undefined || initiatives.refusal !== undefined;
+  const work = useWork();
   return (
     <WaitPage of={projects} name="project">
       {(all) => {
@@ -68,18 +61,9 @@ export function ProjectPage({ id }: { id: string }) {
                 <PriorityMenu of="project" id={id} priority={project.priority} />
               </div>
             </div>
-            <PauseArea key={id} project={project} tasks={tasks.value} />
+            <PauseArea key={id} project={project} tasks={work.tasks} />
             {project.unseenChecks && <Unseen project={id} names={project.unseenChecks} />}
-            {placed && !none && <Initiatives project={id} />}
-            <section aria-labelledby="tasks">
-              <h2 id="tasks">Tasks</h2>
-              <Wait of={placed ? tasks : {}} what="tasks">
-                {(list) => list.length
-                  ? <ul className="plain rows">{list.map((t) => <TaskRow key={t.id} task={t} needs={needing(inbox?.items.filter((item) => item.taskId === t.id) ?? [])} />)}</ul>
-                  : <p>No tasks yet. A task is one outcome with a design you approve.</p>}
-              </Wait>
-            </section>
-            {none && <Initiatives project={id} />}
+            <WorkView work={work} of={{ project: id }} />
             <LeadArea project={project} />
             <section aria-labelledby="about">
               <h2 id="about">Repository</h2>
@@ -122,45 +106,6 @@ const Unseen = ({ project, names }: { project: string; names: string[] }) => (
 );
 
 const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
-
-/** Without any it stands after the tasks, so that it is in nobody's way. */
-function Initiatives({ project }: { project: string }) {
-  const all = useRead(paths.read.initiatives);
-  const mine = all.value?.filter((one) => one.projectId === project);
-  const asks = useRead(paths.read.inbox).value?.asks ?? [];
-  return (
-    <section aria-labelledby="initiatives">
-      <h2 id="initiatives">Initiatives</h2>
-      <Wait of={all} what="initiatives">{() => !mine?.length ? <p>None yet. An initiative joins several tasks to one goal.</p> : (
-        <ul className="plain rows">
-          {mine.map((one) => (
-            <li key={one.id} className="item">
-              <a className="cover" href={href(["initiatives", one.id])}><Inert text={one.name} /></a>
-              <p><Sign state={initiativeSign(one.state, asks.includes(one.id))}>{initiativeWord(one)}</Sign></p>
-              <p className="quiet">{count(one.tasks.length, "task")}</p>
-            </li>
-          ))}
-        </ul>
-      )}</Wait>
-      <p className="pt-2"><a className="btn" href={href(["projects", project, "new-initiative"])}>New initiative</a></p>
-    </section>
-  );
-}
-
-function TaskRow({ task, needs }: { task: TaskSummary; needs: Set<string | undefined> }) {
-  return (
-    <li className="item">
-      <a className="cover" href={href(["tasks", task.id])}><Inert text={task.title} /></a>
-      <ol className="trail">
-        {task.phases.map((p) => {
-          const words = <><Inert text={p.name} />: {phaseWord[p.status].toLowerCase()}<PhaseUnseen phase={p} /></>;
-          return needs.has(p.id) ? <li key={p.id} className="is-act"><Sign state="action">{words}</Sign></li> : <li key={p.id} className={`is-${phaseTone[p.status].replace("act", "wait")}`}><span>{words}</span></li>;
-        })}
-      </ol>
-      <p className="quiet">{task.stage === "dropped" && "Dropped. "}Changed <When at={task.updatedAt} /></p>
-    </li>
-  );
-}
 
 const PROJECTS = "/api/projects";
 

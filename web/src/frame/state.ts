@@ -79,3 +79,13 @@ export const phaseWordColor = ({ id }: { id: string }, needs: Set<string | undef
 /** The color of a phase's piece in a row of phases. Whoever uses it also writes the word. */
 export const phaseColor = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
   (needs.has(id) ? "bg-needs" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");
+
+/** Where a task stands in a list of work, in the order of the list. One that a Lead looks at is being worked on. */
+export const GROUPS = { needs: "Needs you", working: "Being worked on", on_its_way: "On its way", waiting: "Waits", done: "Done" };
+export type Group = keyof typeof GROUPS;
+
+export function groupOf(state: State, about: InboxItem[]): Group {
+  if (!isQuiet(state)) return "needs";
+  if (state === "dropped") return "done";
+  return state === "waiting" && about.some((item) => item.section === "waiting" && (item.kind === "question" || item.kind === "result")) ? "working" : state;
+}
