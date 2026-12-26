@@ -20,10 +20,12 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], design: { text: "# Cache it", accept: false } }] };
   orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  const lead = page.getByRole("complementary", { name: "The Lead" });
+  // A phone has no room beside the page.
+  const beside = test.info().project.name !== "phone";
+  const lead = beside ? page.getByRole("complementary", { name: "The Lead" }) : page.getByRole("main");
   await expect(lead.getByText("Make the export fast again.").first()).toBeVisible();
   await expect(lead.getByText("One task waits for you.")).toBeVisible();
-  await expect(page.locator("h1")).toHaveText("Bells");
+  await expect(page.locator("h1")).toHaveText(beside ? "Bells" : "The Lead of Bells");
 
   await lead.getByRole("link", { name: "Read its list of new tasks and decide" }).click();
   await expect(page).toHaveURL(/proposal\?message=1$/);
