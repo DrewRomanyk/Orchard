@@ -110,6 +110,24 @@ function byItself(mock: Orchard["mock"], action: string) {
   mock.artifacts.change(["projects", "prj-orchard", "rules"], rule as never, "prj-orchard");
 }
 
+test("what a pull request can set off is said only where something is not usual", async ({ page, orchard }) => {
+  accepted(orchard);
+  const { mock } = orchard;
+  const says = "Goes out as you on GitHub, where it can start programs with the repository’s secrets. Mails about it cannot be taken back.";
+  const cases: [Partial<ReturnType<typeof sends>>, boolean][] = [
+    [{}, false], [{ public: true }, true], [{ internal: true }, true], [{ base: "release" }, true], [{ repository: "tide/clock" }, true], [{ programs: [".github/workflows/check.yml"] as never[] }, true],
+    [{ becomes: { ...sends().becomes, kindId: "acme/pull-request" } }, true],
+  ];
+  for (const [differs, stands] of cases) {
+    mock.wouldSend = { sends: { ...sends(), ...differs } };
+    const part = await look(page, orchard);
+    await expect(part).toContainText(`${differs.repository ?? "tide/timer"} · ${differs.public ? "Public" : differs.internal ? "Internal" : "Private"} · Drew <drew@example.com>`);
+    await expect(part.getByText(says), JSON.stringify(differs)).toHaveCount(stands ? 1 : 0);
+    await page.goto(`${orchard.url}#/projects`);
+    await expect(part).toHaveCount(0);
+  }
+});
+
 test("conflict warnings appear only when conflicts exist or cannot be checked", async ({ page, orchard }) => {
   const { mock } = orchard;
   accepted(orchard);
