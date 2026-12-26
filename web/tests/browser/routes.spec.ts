@@ -27,6 +27,10 @@ const ADDRESSES: Record<string, Address[]> = {
   ],
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
+    ["#/settings/appearance", "Appearance", "Settings"],
+    ["#/settings/notifications", "Notifications", "Settings"],
+    ["#/settings/connected-tools", "Connected tools", "Settings"],
+    ["#/settings/projects", "Projects", "Settings"],
     ["#/work", "All work", "All work"],
     ["#/work?state=waiting&project=prj-orchard", "All work", "All work"],
   ],
@@ -100,7 +104,9 @@ test("back and forward go through a project, a task and what needs you", async (
   };
   await (await sidebar(page)).getByRole("link", { name: "Settings" }).click();
   await step("#/settings", "Settings");
-  await page.getByRole("link", { name: "Projects" }).click();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Projects" }).click();
+  await step("#/settings/projects", "Projects");
+  await page.getByRole("link", { name: "All projects" }).click();
   await step("#/projects", "Projects");
   await page.getByRole("main").getByRole("link", { name: "Orchard", exact: true }).click();
   await step("#/projects/prj-orchard", "Orchard");
