@@ -209,7 +209,8 @@
         "by": "agent",
         "byItself": [
           {
-            "atOnce": true,
+            "action": "set_percent",
+            "shown": "3f9a",
             "title": "Change the switch"
           }
         ],
@@ -513,7 +514,8 @@
         "by": "agent",
         "byItself": [
           {
-            "atOnce": true,
+            "action": "set_percent",
+            "shown": "3f9a",
             "title": "Change the switch"
           }
         ],

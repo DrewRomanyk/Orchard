@@ -102,7 +102,7 @@ const asksOutside = (path: string) => /\/pull-request(\/finish|\?link=.*)?$/.tes
  * A look at somebody else's pull request can take a minute, and the Host keeps only the last one of a project. So once
  * there is an answer, only the owner has it look again. Nothing in Orchard changes what it says.
  */
-const isLook = (path: string) => /\/pull-request\?link=|\/artifacts\/(find|would)\?/.test(path);
+const isLook = (path: string) => /\/pull-request\?link=|\/artifacts\/find\?/.test(path);
 
 /** It waits for the program of a kind, which has a minute, and then maybe for the next look. */
 const runsKind = (path: string) => /^\/api\/artifacts(\/[^/]+\/(act|look))?$/.test(path);

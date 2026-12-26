@@ -113,6 +113,18 @@ impl Known {
         }
     }
 
+    /// Where rules can count for one as soon as it is linked. Without a reading that is any place,
+    /// because the first look right after that says which one it is.
+    pub fn places<'a>(&'a self, there: Option<&'a ArtifactView>) -> Vec<Place<'a>> {
+        if let Some(there) = there.filter(|there| there.reading > 0) {
+            return vec![self.place(there)];
+        }
+        let named = (self.different.iter()).flat_map(super::kinds_different::Different::places);
+        let named = named.map(|name| Place::At(name));
+        let named = named.filter(|_| self.kind.place.is_some());
+        [Place::Everywhere].into_iter().chain(named).collect()
+    }
+
     /// What anybody can do at this artifact. Those that rest are there with the reason.
     pub fn actions_at(&self, there: &ArtifactView) -> Vec<Effective> {
         self.actions_in(self.place(there))
@@ -221,7 +233,10 @@ impl Known {
 
     /// As it is for this artifact.
     pub fn of_kind(&self, there: &ArtifactView) -> OfKind {
-        let place = self.place(there);
+        self.of_kind_in(self.place(there))
+    }
+
+    pub fn of_kind_in(&self, place: Place<'_>) -> OfKind {
         let here = self.at(place);
         let titled = here.fields;
         let reach = |action: &Effective| match (action.from.get("who"), place) {

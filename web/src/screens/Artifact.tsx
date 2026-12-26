@@ -15,7 +15,7 @@ import { Act, More, Place, Quote, Title, Wait, WaitPage, When } from "../ui/part
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
-import { actsThen, isFinished, list } from "../ui/words.ts";
+import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { Note, takesNotes } from "./Note.tsx";
@@ -300,21 +300,23 @@ function OpenLink({ url, close }: { url: string | undefined; close: () => void }
   );
 }
 
-/** What happens without another tap as soon as rules of the owner count for it. That is a part of the tap that links it. */
+/** What can happen without another tap as soon as rules of the owner count for it. The tap that links it is a yes to that. */
 export function ActsThen({ of }: { of: WillAct[] }) {
   if (!of.length) return null;
   return <p><b className="font-semibold"><Inert text={actsThen(of)} /></b></p>;
 }
 
+export const actsChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what your rules do by themselves" : undefined);
+
 /** An agent linked it, or Orchard did for one that the owner opened. Until the owner says yes, no rule counts for it. */
 function Confirm({ link, artifact }: { link: ArtifactLink; artifact: Artifact }) {
   const change = useChange();
-  const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [] }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: "what your rules do by themselves" });
+  const shown = useShown({ number: link.number, role: link.role, wants: link.wants, phaseId: link.phaseId, byItself: link.byItself ?? [] }, { number: "how it is linked", role: "its role", wants: "what the task hears", phaseId: "the phase", byItself: actsChanged });
   return (
     <section className={cardVariants()} aria-label="A link that you did not make">
       <p><b className="font-semibold">{link.by === "owner" ? "Orchard" : link.by === "lead" ? "The Lead" : "A worker"} linked this</b> as <Quote text={link.role} />. Your rules do not count for it before you say that it belongs here.</p>
       <ActsThen of={link.byItself ?? []} />
-      <Act change={change} shown={shown} onAct={({ number, role, wants, phaseId }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
+      <Act change={change} shown={shown} onAct={({ number, role, wants, phaseId, byItself }) => void change.send<Artifact, ChangeLink>(paths.link(link.id), { number, role, wants, byItself, ...(phaseId !== undefined && { phaseId }) }, { say: "It belongs to this task", shows: paths.read.artifact(artifact.id) })}>It belongs here</Act>
     </section>
   );
 }

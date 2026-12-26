@@ -66,7 +66,8 @@ impl Acme {
         let found = self.host.get(&format!("/api/artifacts/find?text={link}"));
         let one = &found["found"][0];
         let link = json!({"kindId": one["kindId"], "theirs": one["theirs"], "taskId": self.task,
-            "role": "For the site of Acme", "wants": []});
+            "role": "For the site of Acme", "wants": [],
+            "byItself": self.would(text(&one["theirs"]))["byItself"]});
         let artifact = self.host.tap("/api/artifacts", &link);
         format!("/api/artifacts/{}", text(&artifact["id"]))
     }
@@ -122,14 +123,31 @@ impl Acme {
 #[test]
 fn the_bot_merges_after_a_fault_of_the_machines_and_the_task_hears_of_a_real_failure() {
     let acme = Acme::demo();
-    // What counts at this place is known only after a look, and all of it is said before the link.
-    let of = "/api/artifacts/find?text=https://github.com/acme/site/pull/41";
-    let found = acme.host.get(of)["found"][0]["theirs"].clone();
-    let merges = json!([{"title": "Merge with the bot", "atOnce": true}]);
-    assert_eq!(acme.would(text(&found))["byItself"], merges);
-    // Nobody can read where this one is. So it can be where the bot merges.
-    let merges = json!([{"title": "Merge with the bot"}]);
-    assert_eq!(acme.would("github.com/nothing")["byItself"], merges);
+    // Nobody knows where a pull request is before the first look, and that look comes with the link. So the
+    // page names whatever can happen at one of the places, and the tap is a yes to that.
+    let titles = |theirs: &str| -> Vec<String> {
+        let all = acme.would(theirs)["byItself"].take();
+        let all = all.as_array().unwrap().iter();
+        all.map(|one| text(&one["title"]).to_owned()).collect()
+    };
+    let find = |link: &str| {
+        let of = format!("/api/artifacts/find?text=https://github.com/{link}");
+        acme.host.get(&of)["found"][0].clone()
+    };
+    let found = find("acme/site/pull/41");
+    assert_eq!(
+        titles(text(&found["theirs"])),
+        ["Merge with the bot", "Run CI"]
+    );
+    let unread = json!({"kindId": found["kindId"], "theirs": found["theirs"], "taskId": acme.task,
+        "role": "For the site of Acme", "wants": []});
+    let (code, why) = acme.host.refused("/api/artifacts", &unread);
+    let no = "Your rules let something else happen by itself now. Look at it again.";
+    assert_eq!((code, &*why), (409, no));
+    // This one was read, at another place. Nothing of Acme can happen there.
+    let timer = find("tide/timer/pull/12");
+    assert!(timer["artifactId"].is_string(), "{timer}");
+    assert_eq!(titles(text(&timer["theirs"])), [""; 0]);
     let (flaky, real) = (acme.add(41), acme.add(42));
 
     // Only the machines failed. Nobody is asked, and Orchard says when it asks again.

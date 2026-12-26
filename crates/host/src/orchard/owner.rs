@@ -665,7 +665,11 @@ impl OwnerDesk for Orchard {
     }
 
     async fn would_act(&self, task: &str, kind: &str, theirs: &str) -> Reply<WouldAct> {
-        self.would_act_at(task, kind, theirs).await
+        self.task_view(task).await?;
+        let all = self.all_kinds().await?;
+        let known = all.usable(kind)?;
+        let by_itself = self.acts_once_linked(known, theirs, task).await?;
+        Ok(WouldAct { by_itself })
     }
 
     async fn artifact(&self, artifact: &str) -> Reply<Artifact> {

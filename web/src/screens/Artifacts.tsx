@@ -9,8 +9,8 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { ActsThen, ArtifactView, FieldValue, KindIcon } from "./Artifact.tsx";
+import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
+import { actsChanged, ActsThen, ArtifactView, FieldValue, KindIcon } from "./Artifact.tsx";
 
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.
 
@@ -168,33 +168,23 @@ function Link({ one, kind, task, pasted, keep, open }: { one: FoundArtifact; kin
       {there ? <Button variant="outline" className="justify-self-start" onClick={() => open(one.artifactId!)}>It is on this task. Open it</Button> : (
         <>
           <Field label="What it is here" hint="An agent reads this too.">{(ids) => <Input {...ids} value={role} onChange={(e) => keep({ ...pasted, role: e.target.value })} />}</Field>
-          <AddIt one={one} kind={kind} task={task} role={role} open={open} />
+          <AddIt one={one} task={task} role={role} open={open} />
         </>
       )}
     </div>
   );
 }
 
-/** The rules of the owner count for it at once. So what they do by themselves is known before the tap. */
-function AddIt({ one, kind, task, role, open }: { one: FoundArtifact; kind: Kind | undefined; task: Task; role: string; open: (id: string) => void }) {
+/** The rules of the owner count for it at once. So the tap is also a yes to what they let happen. */
+function AddIt({ one, task, role, open }: { one: FoundArtifact; task: Task; role: string; open: (id: string) => void }) {
   const change = useChange();
-  const host = useHost();
-  const path = paths.read.would(task.id, one.kindId, one.theirs);
-  const would = useRead(path);
-  // The Host may have to run the program of the kind for it, so no event does. Another rule makes it another answer.
-  const rules = useRead(paths.read.rules(task.projectId)).value;
-  const rests = rules && JSON.stringify([rules, kind?.shown, kind?.override]);
-  const asked = useRef(rests);
-  useEffect(() => {
-    if (asked.current !== undefined && rests !== undefined && asked.current !== rests) void host.again(path);
-    asked.current = rests ?? asked.current;
-  }, [host, path, rests]);
-  const byItself = would.value?.byItself;
-  const shown = useShown(byItself && { kindId: one.kindId, theirs: one.theirs, byItself }, { kindId: "its kind", theirs: "what was found", byItself: "what your rules do by themselves" });
+  const { value, refusal } = useRead(paths.read.would(task.id, one.kindId, one.theirs));
+  const shown = useShown(value && { kindId: one.kindId, theirs: one.theirs, byItself: value.byItself }, { kindId: "its kind", theirs: "what was found", byItself: actsChanged });
   return (
     <>
-      <Wait of={would} what="what your rules would do">{({ byItself: all }) => <ActsThen of={all} />}</Wait>
-      <Act change={change} shown={shown} look="go" off={!role.trim() && "Say what it is here."} late="Orchard reads it for the first time…" onAct={({ kindId, theirs }) => void change.send<Artifact, LinkArtifact>(paths.artifacts, { kindId, theirs, taskId: task.id, role: role.trim(), wants: [] }, {
+      {!value && refusal && <p className="note"><Inert text={refusal.message} /></p>}
+      <ActsThen of={value?.byItself ?? []} />
+      <Act change={change} shown={shown} look="go" off={!role.trim() && "Say what it is here."} late="Orchard reads it for the first time…" onAct={(was) => void change.send<Artifact, LinkArtifact>(paths.artifacts, { ...was, taskId: task.id, role: role.trim(), wants: [] }, {
         say: `“${one.title}” is on this task`, sent: `add-artifact ${task.id}`, next: ({ id }) => { open(id); focusOn("beside"); },
       })}>Add it to this task</Act>
     </>

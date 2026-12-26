@@ -1325,12 +1325,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json",
-            "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1"}),
+            "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
             json!({"requestId": "1", "number": 1, "role": "The switch of the new menu",
-            "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1"}),
+            "wants": [{"event": "test_failed", "how": "batch"}], "phaseId": "p-1",
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ActOnArtifact",
@@ -1522,7 +1524,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "FinishPullRequest",
-            json!({"requestId": "1", "shown": {"id": "s", "tries": 1}}),
+            json!({"requestId": "1", "shown": {"id": "s", "tries": 1},
+            "byItself": [{"action": "merge", "title": "Merge", "shown": "c04d"}]}),
         ),
         (
             "LeavePullRequest",
@@ -1818,7 +1821,7 @@ pub fn pull_request() -> PullRequest {
                 title: s("Pull request"),
                 opens: true,
                 shown: Some(s("k1")),
-                by_itself: vec![s("Merge")],
+                by_itself: vec![merges()],
             }),
         },
         base_commit: s("c0"),
@@ -1885,7 +1888,7 @@ pub fn sent(state: SendingState) -> SentPullRequest {
             title: s("Pull request"),
             opens: false,
             shown: None,
-            by_itself: vec![s("Merge")],
+            by_itself: vec![merges()],
         }),
         problem: (state == SendingState::Half).then(|| s("Nobody knows.")),
     }
@@ -2212,10 +2215,19 @@ pub fn would_act() -> WouldAct {
     }
 }
 
+fn merges() -> ActsThen {
+    ActsThen {
+        action: s("merge"),
+        title: s("Merge"),
+        shown: s("c04d"),
+    }
+}
+
 pub fn acts_then() -> ActsThen {
     ActsThen {
+        action: s("set_percent"),
         title: s("Change the switch"),
-        at_once: Some(true),
+        shown: s("3f9a"),
     }
 }
 

@@ -195,11 +195,12 @@ export type ActionRule = {
  */
 export type ActionState = "asks" | "declined" | "outdated" | "running" | "asked" | "did" | "refused" | "unsure" | "did_not";
 
+/** What a rule of the owner lets happen by itself. */
 export type ActsThen = {
-  /** The title of the action. */
+  action: string,
   title: string,
-  /** Whether it happens right away. Absent if nobody could read what that rests on. */
-  atOnce?: boolean,
+  /** Stands for exactly what it does there, so a yes is one to that. */
+  shown: string,
 };
 
 /** Adds one accepted result to the owner's repository. */
@@ -447,8 +448,8 @@ export type ArtifactLink = {
   /** The news goes only to this phase. */
   phaseId?: string,
   /**
-   * What rules of the owner do by themselves once they confirm it. Only at one artifact, and only
-   * if there is any.
+   * What can happen by itself once the owner confirms it. Only at one artifact, and only if there
+   * is any. `ChangeLink` sends it back.
    */
   byItself?: Array<ActsThen>,
 };
@@ -653,8 +654,8 @@ export type Becomes = {
   opens: boolean,
   /** Stands for how that kind opens it there, so a yes is one to exactly that. Only with `opens`. */
   shown?: string,
-  /** Actions that a rule of the owner lets happen there without another tap, by their titles. */
-  byItself: Array<string>,
+  /** What a rule of the owner lets happen there without another tap. */
+  byItself: Array<ActsThen>,
 };
 
 export type BringBack = {
@@ -734,6 +735,8 @@ export type ChangeLink = {
   role: string,
   wants: Array<Wanted>,
   phaseId?: string,
+  /** `ArtifactLink.byItself` as on screen, for one that is not confirmed yet. */
+  byItself?: Array<ActsThen>,
 };
 
 export type ChangeProject = {
@@ -1130,6 +1133,8 @@ export type Finding = {
 export type FinishPullRequest = {
   requestId: string,
   shown: SendingShown,
+  /** `SentPullRequest.becomes.byItself` as on screen. The Host refuses if more can happen by itself now. */
+  byItself?: Array<ActsThen>,
 };
 
 export type FixedInput = {
@@ -1861,6 +1866,8 @@ export type LinkArtifact = {
   /** The events that are not here come as the kind suggests. */
   wants: Array<Wanted>,
   phaseId?: string,
+  /** `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now. */
+  byItself?: Array<ActsThen>,
 };
 
 /**
@@ -4168,7 +4175,7 @@ export type WorkflowPhase = {
   accept?: SuggestedAccept,
 };
 
-/** What rules of the owner do by themselves at an artifact as soon as it is linked to a task. */
+/** What rules of the owner let happen by itself at an artifact as soon as it is linked to a task. */
 export type WouldAct = {
   byItself: Array<ActsThen>,
 };
@@ -4261,13 +4268,14 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AskedState: ["sending", "asked", "running", "happened", "failed", "no_answer"],
   AskedStop: ["new_version", "real", "condition", "no_rule", "last_try", "kind", "place", "rule", "settled"],
   AskedWhy: ["real", "flaky", "unknown", "silent", "unended", "passed"],
+  Becomes: { byItself: "ActsThen" },
   Budget: ["not_set", "no_limit", "left", "spent"],
   BudgetChoice: ["not_set", "no_limit"],
   Bundle: { later: "BundlePart" },
   BundlePart: { part: "PartKind" },
   Bundles: { refused: "Refused", attached: "Bundle" },
   ByItself: { before: "StartsShown", asks: "Asks" },
-  ChangeLink: { wants: "Wanted" },
+  ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
@@ -4293,7 +4301,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FileKind: ["program", "ordinary", "link"],
   FileWas: ["added", "changed", "removed"],
   Finding: { weight: "Weight", place: "FoundAt" },
-  FinishPullRequest: { shown: "SendingShown" },
+  FinishPullRequest: { shown: "SendingShown", byItself: "ActsThen" },
   FolderKind: ["bundle", "pack", "runner", "kind"],
   FolderRead: { at: "ReadAt" },
   Found: { found: "FoundArtifact" },
@@ -4327,7 +4335,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeaveOut: { rest: "Rest" },
   LeavePullRequest: { shown: "SendingShown" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
-  LinkArtifact: { wants: "Wanted" },
+  LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind" },
   Message: { kind: "MessageKind" },

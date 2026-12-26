@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ArtifactAction, AskedOutside } from "../../src/api/types.ts";
+import type { ActsThen, ArtifactAction, AskedOutside } from "../../src/api/types.ts";
 import { openRequest, requestFacts, requestNeedsYou, requestSaid } from "../../src/ui/asked.ts";
-import { actsThen } from "../../src/ui/words.ts";
+import { actsMore, actsThen } from "../../src/ui/words.ts";
 import { ruleSaid, standing, whoIn, withWho } from "../../src/ui/kinds.ts";
 
 const request = (more: Partial<AskedOutside>): AskedOutside => ({ state: "asked", also: [], tries: [{ actionId: "a", at: "2026-12-01T08:00:00Z", state: "asked" }], ...more });
@@ -66,10 +66,19 @@ test("each condition that does not hold has what is there now, and one that coun
     [["“Checks” is “passed”", "failed"], ["“Open” is “yes”", undefined], ["“acme/e2e” is “passed”", "not known"]]);
 });
 
-test("what rules do by themselves is one sentence, however many there are", () => {
+test("what rules let happen by itself is one sentence, however many there are", () => {
+  const acts = (...titles: string[]) => titles.map((title) => ({ action: title.toLowerCase(), title, shown: "k1" }));
   assert.equal(actsThen([]), "");
-  assert.equal(actsThen([{ title: "Merge", atOnce: true }]), "Merge then happens by itself right away, by your rule.");
-  assert.equal(actsThen([{ title: "Close", atOnce: true }, { title: "Merge", atOnce: true }]), "Close and Merge then happen by themselves right away, by your rules.");
-  assert.equal(actsThen([{ title: "Merge", atOnce: false }]), "Merge can then happen by itself, but not right away, by your rule.");
-  assert.equal(actsThen([{ title: "Close", atOnce: true }, { title: "Merge" }]), "Close then happens by itself right away, and Merge can then happen by itself, and Orchard cannot tell whether right away, by your rules.");
+  assert.equal(actsThen(acts("Merge")), "Merge can then happen by itself, by your rule, also right away.");
+  assert.equal(actsThen(acts("Close", "Merge")), "Close and Merge can then happen by themselves, by your rules, also right away.");
+  assert.equal(actsThen(acts("Merge", "Merge")), "Merge can then happen by itself, by your rule, also right away.");
+});
+
+test("only more that can happen by itself is news, or the same action if it does something else", () => {
+  const [close, merge] = ["close", "merge"].map((action) => ({ action, title: action, shown: "k1" })) as [ActsThen, ActsThen];
+  assert.equal(actsMore([close, merge], [merge]), false);
+  assert.equal(actsMore([], []), false);
+  assert.equal(actsMore([merge], [close, merge]), true);
+  assert.equal(actsMore([merge], [close]), true);
+  assert.equal(actsMore([merge], [{ ...merge, shown: "k2" }]), true);
 });

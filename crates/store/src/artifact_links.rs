@@ -1032,12 +1032,7 @@ pub(crate) async fn link(
     Ok(Linked::New(LinkIds { link: id, artifact }))
 }
 
-pub(crate) async fn change(
-    tx: &mut SqliteConnection,
-    space: &str,
-    id: &str,
-    about: About<'_>,
-) -> Result<()> {
+async fn change(tx: &mut SqliteConnection, space: &str, id: &str, about: About<'_>) -> Result<()> {
     sqlx::query(
         "UPDATE artifact_links SET role=?, wants=?, phase=?, confirmed=1, number=number+1
         WHERE space=? AND id=?",

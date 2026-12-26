@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import type { PullRequest } from "../../src/api/types.ts";
+import type { ActsThen, PullRequest } from "../../src/api/types.ts";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
@@ -88,7 +88,7 @@ function sends() {
   return {
     resultId: "res-index-r", host: "github.com", repository: "tide/timer", public: false, internal: false, base: "next", branch: "orchard/t-index", parent: "66714c6e02ab",
     author: "Drew <drew@example.com>", credit: "Made with Orchard by Codex and Claude Code", programs: [], notPassed: [],
-    becomes: { kindId: "orchard/pull-request", title: "Pull request", opens: true, shown: "files-of-pull-request", byItself: [] as string[] },
+    becomes: { kindId: "orchard/pull-request", title: "Pull request", opens: true, shown: "files-of-pull-request", byItself: [] as ActsThen[] },
   };
 }
 
@@ -592,7 +592,7 @@ test("what a rule does by itself then is named before each tap that leads to it"
   byItself(mock, "merge");
   mock.github = "lost";
   const part = await look(page, orchard);
-  const says = "What you allowed in this project for “Pull request” counts for it at once. Merge can then happen by itself, by your rule, right away if all that it waits for is so.";
+  const says = "What you allowed in this project for “Pull request” counts for it at once. Merge can then happen by itself, by your rule, also right away.";
   await expect(part).toContainText(`it merges nothing with this tap.From then on Orchard follows it under this task. ${says}`);
   await part.getByRole("button", { name: "Send it to tide/timer" }).click();
   await expect(part).toContainText("is sending it");
@@ -600,14 +600,20 @@ test("what a rule does by itself then is named before each tap that leads to it"
   await expect(part).toContainText(`Orchard follows it under this task once it is there. ${says}`);
   await audit(page);
   byItself(mock, "close");
-  Object.assign(task.pullRequest!.becomes!, { byItself: ["Close without a merge", "Merge"] });
+  Object.assign(task.pullRequest!.becomes!, { byItself: mock.artifacts.would(task.id, "orchard/pull-request", "tide/timer#7").byItself });
   mock.changed([task.id], [task.projectId]);
   await expect(part).toContainText("Changed while you were here: how it is opened and followed, and what happens by itself.");
-  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, right away if all that they wait for is so.");
+  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, also right away.");
   await part.getByRole("button", { name: "I read what changed" }).click();
+  // One less is no news to whoever said yes to it.
+  task.pullRequest!.becomes!.byItself.shift();
+  mock.changed([task.id], [task.projectId]);
+  await expect(part).toContainText(`Orchard follows it under this task once it is there. ${says}`);
+  await expect(part).not.toContainText("Changed while you were here");
   mock.github = "takes";
   await part.getByRole("button", { name: "Finish" }).click();
   await expect(part).toContainText("is sending it");
+  expect(orchard.sent().findLast(({ path }) => path.endsWith("/pull-request/finish"))).toMatchObject({ body: { byItself: [{ action: "merge" }] } });
   mock.sent(task);
   await expect(part).toContainText("Opened: #7 at tide/timer");
   await expect(part).not.toContainText("by themselves");
@@ -616,10 +622,32 @@ test("what a rule does by itself then is named before each tap that leads to it"
   task.pullRequest!.resultId = "res-older";
   mock.changed([task.id], [task.projectId]);
   await part.getByRole("button", { name: "Send the later result…" }).click();
-  await expect(part).toContainText("it merges nothing with this tap.Orchard follows it under this task. What you allowed in this project for “Pull request” counts for it at once. Close without a merge and Merge can then happen by themselves, by your rules, right away if all that they wait for is so.");
+  await expect(part).toContainText("it merges nothing with this tap.Orchard follows it under this task. What you allowed in this project for “Pull request” counts for it at once. Close without a merge and Merge can then happen by themselves, by your rules, also right away.");
   await expect(part).toContainText("Orchard adds the commit to the branch of #7, as you on GitHub.");
   await expect(part).toContainText("Mails about it cannot be taken back.");
   await audit(page);
+});
+
+test("a rule that begins after the page showed what can happen holds the send back, and one that ended does not", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  byItself(mock, "merge");
+  const part = await look(page, orchard);
+  await expect(part).toContainText("Merge can then happen by itself, by your rule, also right away.");
+  // Nobody asks GitHub again for it, so the page still shows what was there before.
+  byItself(mock, "close");
+  const send = part.getByRole("button", { name: "Send it to tide/timer" });
+  await send.click();
+  await expect(part).toContainText("What would be sent has changed.");
+  await expect(part).toContainText("Close without a merge and Merge can then happen by themselves, by your rules, also right away.");
+  await expect(part).toContainText("Changed while you were here: how it is opened and followed, and what happens by itself.");
+  await expect(send).toBeDisabled();
+  expect(task.pullRequest).toBeUndefined();
+  await audit(page);
+  await part.getByRole("button", { name: "I read what changed" }).click();
+  mock.artifacts.rules = () => ({ rules: [], everywhere: [] });
+  await send.click();
+  await expect(part).toContainText("is sending it");
 });
 
 test("who opens it can change while the owner reads, and then nothing is sent", async ({ page, orchard }) => {

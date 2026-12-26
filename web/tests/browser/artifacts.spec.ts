@@ -975,54 +975,77 @@ const byItself = (artifacts: Artifacts, rules: [action: "merge" | "comment", fie
   artifacts.rules = () => ({ rules: all, everywhere: [] });
 };
 
-test("what rules of the owner do by themselves is said before the tap that adds it", async ({ page, orchard }) => {
+async function find(page: Page, link: string) {
+  await page.getByText("Add an artifact").click();
+  await page.getByLabel("Paste a link or a path").fill(link);
+  await page.getByRole("button", { name: "Look what it is" }).click();
+  return page.getByRole("button", { name: "Add it to this task" });
+}
+
+test("what rules of the owner let happen is said before the tap that adds it, and the tap carries it", async ({ page, orchard }) => {
   const { mock } = orchard;
   const { artifacts } = mock;
-  byItself(artifacts, [["merge", "state", "open"]]);
-  let answer = () => {};
-  const answered = new Promise<void>((done) => { answer = done; });
-  await page.route("**/api/artifacts/would?*", async (route) => { await answered; await route.continue(); });
+  const changed = () => mock.changed(["t-pays"], [mock.task("t-pays").projectId]);
+  byItself(artifacts, [["merge", "draft", true]]);
   await orchard.open("tasks/t-pays");
-  await page.getByText("Add an artifact").click();
-  await page.getByLabel("Paste a link or a path").fill("https://github.com/acme/site/pull/41");
-  await page.getByRole("button", { name: "Look what it is" }).click();
-  // Nobody can say yes to it before that is known.
-  const add = page.getByRole("button", { name: "Add it to this task" });
-  await expect(add).toBeDisabled();
-  answer();
-  await expect(page.getByText("Merge then happens by itself right away, by your rule.")).toBeVisible();
+  const add = await find(page, "https://github.com/acme/site/pull/41");
+  await expect(page.getByText("Merge can then happen by itself, by your rule, also right away.")).toBeVisible();
   await expect(add).toBeEnabled();
   await audit(page);
 
   byItself(artifacts, [["merge", "draft", true], ["comment", "state", "open"]]);
-  mock.changed(["t-pays"], [mock.task("t-pays").projectId]);
+  changed();
   await expect(page.getByText("Changed while you were here: what your rules do by themselves.")).toBeVisible();
-  await expect(page.getByText("Write a comment then happens by itself right away, and Merge can then happen by itself, but not right away, by your rules.")).toBeVisible();
+  await expect(page.getByText("Merge and Write a comment can then happen by themselves, by your rules, also right away.")).toBeVisible();
   await expect(add).toBeDisabled();
+  await page.getByRole("button", { name: "I read what changed" }).click();
+
+  // One less is no news to whoever said yes to it.
+  byItself(artifacts, [["comment", "state", "open"]]);
+  changed();
+  await expect(page.getByText("Write a comment can then happen by itself, by your rule, also right away.")).toBeVisible();
+  await expect(add).toBeEnabled();
+  await add.click();
+  await expect(page.getByRole("heading", { name: "acme/site#41" })).toBeVisible();
+  const { shown } = artifacts.kind("orchard/pull-request");
+  expect(orchard.sent().findLast(({ path }) => path === "/api/artifacts")).toMatchObject({ body: { theirs: "acme/site#41", taskId: "t-pays", byItself: [{ action: "comment", title: "Write a comment", shown }] } });
+});
+
+test("a rule that began just before the tap holds the link back, and the page then names it", async ({ page, orchard }) => {
+  const { artifacts } = orchard.mock;
+  await orchard.open("tasks/t-pays");
+  const add = await find(page, "https://github.com/acme/site/pull/41");
+  await expect(add).toBeEnabled();
+  await expect(page.getByText(/can then happen by/)).toHaveCount(0);
   byItself(artifacts, [["merge", "state", "open"]]);
-  mock.changed(["t-pays"], [mock.task("t-pays").projectId]);
-  await expect(page.getByText("Merge then happens by itself right away, by your rule.")).toBeVisible();
+  await add.click();
+  await expect(page.getByText("Your rules let something else happen by itself now. Look at it again.")).toBeVisible();
+  await expect(page.getByText("Merge can then happen by itself, by your rule, also right away.")).toBeVisible();
+  await expect(add).toBeDisabled();
+  await audit(page);
   await page.getByRole("button", { name: "I read what changed" }).click();
   await add.click();
   await expect(page.getByRole("heading", { name: "acme/site#41" })).toBeVisible();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts", body: { theirs: "acme/site#41", taskId: "t-pays" } });
-  await expect(page.locator("section", { has: page.locator("#happened") })).toContainText("Merge");
 });
 
-test("a rule that nobody can compare yet is named before the tap that lets it count", async ({ page, orchard }) => {
+test("the yes to a link of somebody else names the same, and is held back the same", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
   byItself(artifacts, [["merge", "state", "open"]]);
-  artifacts.reads = { state: "unknown", fields: [] };
-  await orchard.open("tasks/t-pays");
-  await page.getByText("Add an artifact").click();
-  await page.getByLabel("Paste a link or a path").fill("https://github.com/acme/site/pull/41");
-  await page.getByRole("button", { name: "Look what it is" }).click();
-  await expect(page.getByText("Merge can then happen by itself, and Orchard cannot tell whether right away, by your rule.")).toBeVisible();
-
-  // Somebody else linked it, and the owner's yes is what lets the rule count.
   Object.assign(artifacts.get("art-pull").links[0]!, { by: "agent", confirmed: false });
   await orchard.open(PULL);
   const card = page.getByRole("region", { name: "A link that you did not make" });
-  await expect(card).toContainText("Merge then happens by itself right away, by your rule.");
+  await expect(card).toContainText("Merge can then happen by itself, by your rule, also right away.");
   await audit(page);
+  byItself(artifacts, [["merge", "state", "open"], ["comment", "state", "open"]]);
+  const belongs = card.getByRole("button", { name: "It belongs here" });
+  await belongs.click();
+  await expect(card).toContainText("Your rules let something else happen by itself now. Look at it again.");
+  await expect(card).toContainText("Merge and Write a comment can then happen by themselves, by your rules, also right away.");
+  await expect(belongs).toBeDisabled();
+  await card.getByRole("button", { name: "I read what changed" }).click();
+  await belongs.click();
+  await expect(card).toHaveCount(0);
+  // The page also tells what was seen, at any time.
+  const taps = orchard.sent().filter(({ path }) => path === "/api/links/link-pull");
+  expect(taps.at(-1)).toMatchObject({ body: { byItself: [{ action: "merge" }, { action: "comment" }] } });
 });

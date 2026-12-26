@@ -13,7 +13,7 @@ import { heard } from "../ui/points.ts";
 import { same, useShown, type Shown } from "../ui/shown.ts";
 import { fromWord } from "../ui/kinds.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { checkWord, count, list, short, withoutOf } from "../ui/words.ts";
+import { actsMore, actsThen, checkWord, count, list, short, withoutOf } from "../ui/words.ts";
 import { Rows, type Opens } from "./Artifacts.tsx";
 import { delivered } from "./Drop.tsx";
 import { Files } from "./Files.tsx";
@@ -84,15 +84,18 @@ const NAMES: Record<keyof Sends, string> = {
   programs: "the files that GitHub can run", notPassed: "the checks that had not passed", onto: "the pull request that it goes onto", joined: "what came in from the base branch",
   becomes: "how it is opened and followed, and what happens by itself",
 };
-const sendsChanged = (was: Sends, now: Sends) => [...new Set((Object.keys(NAMES) as (keyof Sends)[]).filter((name) => !same(was[name], now[name])).map((name) => NAMES[name]))].join(", ");
+/** One action less that can happen by itself is no change to whoever agrees to it. */
+const becomesChanged = (was: Sends["becomes"], now: Sends["becomes"]) =>
+  !same({ ...was, byItself: [] }, { ...now, byItself: [] }) || actsMore(was?.byItself ?? [], now?.byItself ?? []) ? NAMES.becomes : undefined;
+const sendsChanged = (was: Sends, now: Sends) => [...new Set((Object.keys(NAMES) as (keyof Sends)[])
+  .filter((name) => (name === "becomes" ? becomesChanged(was[name], now[name]) : !same(was[name], now[name]))).map((name) => NAMES[name]))].join(", ") || undefined;
 
 /** What the owner chose for the kind counts as soon as this is there. So whatever a rule does then is a part of the tap. */
 function Counts({ of: { title, byItself }, follows }: { of: Becomes; follows: string }) {
-  const many = byItself.length > 1;
   return (
     <p>
       {follows} What you allowed in this project for “<Inert text={title} />” counts for it at once.
-      {byItself.length > 0 && <> <b><Inert text={list(byItself)} /> can then happen by {many ? "themselves, by your rules, right away if all that they wait for is so" : "itself, by your rule, right away if all that it waits for is so"}.</b></>}
+      {byItself.length > 0 && <> <b><Inert text={actsThen(byItself)} /></b></>}
     </p>
   );
 }
@@ -398,7 +401,7 @@ function Since({ task, sent, result }: { task: Task; sent: SentPullRequest; resu
 function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; own: boolean; anew: () => void }) {
   const change = useChange();
   const { shown: which, problem, becomes } = sent;
-  const shown = useShown({ which, problem, becomes }, { which: "the pull request", problem: "how far it came", becomes: NAMES.becomes });
+  const shown = useShown({ which, problem, becomes }, { which: "the pull request", problem: "how far it came", becomes: becomesChanged });
   const leave = () => {
     if (change.busy) return;
     void change.send<Task, LeavePullRequest>(paths.task(task.id) + "/pull-request/leave", { shown: which, problem: problem ?? "" }, {
@@ -411,7 +414,7 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
       {own && becomes && <Counts of={becomes} follows="Orchard follows it under this task once it is there." />}
       <div className="btns">
         {own && <Act look="go" change={change} shown={shown} late="Still asking GitHub…" onAct={(was) =>
-          void change.send<Task, FinishPullRequest>(paths.task(task.id) + "/pull-request/finish", { shown: was.which }, {
+          void change.send<Task, FinishPullRequest>(paths.task(task.id) + "/pull-request/finish", { shown: was.which, byItself: was.becomes?.byItself ?? [] }, {
             say: "Orchard goes on with it", shows: paths.read.task(task.id), focus: HEAD,
           })}>Finish</Act>}
         <Button variant="outline" onClick={anew}>Send it anew…</Button>

@@ -163,6 +163,7 @@ fn the_page_has_the_types_of_the_host() {
     all.push(declared::<Sends>(&cfg));
     all.push(declared::<NotPassed>(&cfg));
     all.push(declared::<Becomes>(&cfg));
+    all.push(declared::<ActsThen>(&cfg));
     all.push(declared::<SendingShown>(&cfg));
     all.sort();
     let all: Vec<_> = all.into_iter().map(|(_, text)| text).collect();

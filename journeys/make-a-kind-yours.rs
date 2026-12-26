@@ -158,8 +158,12 @@ impl Desk {
     }
 
     fn link(&self, name: &str) -> Value {
-        let new = json!({"kindId": "acme/ticket", "theirs": self.file(name), "taskId": self.task,
-            "role": "What it is about", "wants": []});
+        let (file, task) = (self.file(name), &self.task);
+        let theirs = file.display();
+        let of = format!("task={task}&kind=acme%2Fticket&theirs={theirs}");
+        let would = self.host.get(&format!("/api/artifacts/would?{of}"));
+        let new = json!({"kindId": "acme/ticket", "theirs": file, "taskId": task,
+            "role": "What it is about", "wants": [], "byItself": would["byItself"]});
         self.host.tap("/api/artifacts", &new)
     }
 

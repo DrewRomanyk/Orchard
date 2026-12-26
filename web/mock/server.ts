@@ -4,7 +4,7 @@ import type * as T from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { seen } from "../src/text/inert.ts";
-import { isFinished, withoutOf } from "../src/ui/words.ts";
+import { actsMore, isFinished, withoutOf } from "../src/ui/words.ts";
 import { BY_OWNER, DECIDED, Previews, storedHow } from "./previews.ts";
 import { onlyByTap, setAccepts } from "./accepts.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
@@ -1158,7 +1158,9 @@ export class Mock {
     const now = this.#proposed(task);
     if (sends.onto && text) throw new Refused("invalid", "The text of a pull request that is open stays as it is. Change it at GitHub.");
     if (sends.onto && draft) throw new Refused("invalid", "Only a pull request that this opens can be a draft.");
-    if (JSON.stringify([now.sends, now.instead]) !== JSON.stringify([sends, instead])) throw outdated("What would be sent has changed.");
+    const { becomes, ...rest } = now.sends;
+    const same = JSON.stringify([rest, { ...becomes, byItself: [] }, now.instead]) === JSON.stringify([{ ...sends, becomes: undefined }, { ...sends.becomes, byItself: [] }, instead]);
+    if (!same || actsMore(sends.becomes?.byItself ?? [], becomes?.byItself ?? [])) throw outdated("What would be sent has changed.");
     const given: Record<string, unknown> = { title, text, draft };
     const other = now.create?.fixed.find(({ name, value }) => given[name] !== value);
     if (other) throw new Refused("invalid", `“${other.title}” is always “${other.value === true ? "yes" : other.value === false ? "no" : other.value}” there, as you chose it.`);
@@ -1174,9 +1176,10 @@ export class Mock {
     this.#later(3, () => this.sent(task));
   }
 
-  #finish(task: T.Task, { shown }: T.FinishPullRequest): void {
+  #finish(task: T.Task, { shown, byItself }: T.FinishPullRequest): void {
     const one = task.pullRequest;
     if (one?.state !== "half" || JSON.stringify(one.shown) !== JSON.stringify(shown)) throw outdated("This was replaced by another one.");
+    this.artifacts.read(byItself, one.becomes?.byItself ?? []);
     delete one.problem;
     delete one.becomes;
     Object.assign(one, { state: "sending", letBe: false, shown: { ...shown, tries: shown.tries + 1 } });
@@ -1194,7 +1197,7 @@ export class Mock {
   readonly #becomes = new Set<string>();
   /** Whose choices count for a pull request of this task. For one that is there, only if the owner's yes named that kind. */
   #counts(task: T.Task, upstream: T.Upstream, isThere: boolean): T.Becomes | undefined {
-    const becomes = this.artifacts.becomes(isThere ? { ...upstream, opens: "gh" } : upstream, task.projectId, task.id);
+    const becomes = this.artifacts.becomes(isThere ? { ...upstream, opens: "gh" } : upstream, task.id);
     if (!isThere || !becomes) return becomes;
     const { artifactId } = task.pullRequest ?? {};
     const counts = artifactId === undefined ? this.#becomes.has(task.id) : this.artifacts.get(artifactId).links.some((link) => link.taskId === task.id && link.confirmed);

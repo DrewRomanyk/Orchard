@@ -127,7 +127,8 @@
               "by": "agent",
               "byItself": [
                 {
-                  "atOnce": true,
+                  "action": "set_percent",
+                  "shown": "3f9a",
                   "title": "Change the switch"
                 }
               ],
@@ -806,7 +807,11 @@
       "base": "next",
       "becomes": {
         "byItself": [
-          "Merge"
+          {
+            "action": "merge",
+            "shown": "c04d",
+            "title": "Merge"
+          }
         ],
         "kindId": "orchard/pull-request",
         "opens": false,

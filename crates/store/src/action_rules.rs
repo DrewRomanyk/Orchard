@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition, Field, Grounds, Limit, Look, No, Of, Reading, Standing, Test,
-        Value, Values, Who,
+        Asker, Choice, Condition, Field, Grounds, Limit, No, Of, Reading, Standing, Test, Value,
+        Values, Who,
     },
     effective::Again,
     request::Unmet,
@@ -17,8 +17,7 @@ use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store, Worker,
     artifact_actions::{ActionBy, ActionWords, done_since},
-    artifact_links::{Linked, LinkedBy, NewLink, change, link},
-    artifacts::{OfKind, keep_first, to_json, value_of, values, values_json},
+    artifacts::{OfKind, to_json, value_of, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     overrides::{self, BY_ITSELF},
@@ -563,35 +562,81 @@ impl Store {
         kind: &OfKind,
         now: i64,
     ) -> Result<Vec<RuleHere>> {
-        here(&mut *self.0.begin().await?, space, artifact, kind, now).await
+        let mut tx = self.0.begin().await?;
+        let Some(there) = known(&mut tx, space, artifact).await? else {
+            return Ok(vec![]);
+        };
+        let tasks: Vec<(String, String)> = sqlx::query_as(
+            "SELECT DISTINCT l.task, t.project FROM artifact_links l
+            JOIN tasks t ON t.space=l.space AND t.id=l.task
+            WHERE l.space=? AND l.artifact=? AND l.ended IS NULL ORDER BY l.at, l.id",
+        )
+        .bind(space)
+        .bind(artifact)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut all = Vec::new();
+        let which = tasks
+            .iter()
+            .flat_map(|of| kind.acts.keys().map(move |action| (of, action)));
+        let which: Vec<_> = which.collect();
+        for ((task, project), action) in which {
+            let place = Place {
+                space,
+                project,
+                task,
+                artifact,
+                action,
+            };
+            let Some(rule) = counts(&mut tx, place, &there.kind, kind).await? else {
+                continue;
+            };
+            if is_over(&mut tx, space, task, rule.choice.who).await? {
+                continue;
+            }
+            let standing = standing(&mut tx, place, &rule, &there, kind, now).await?;
+            let next_try = match standing.last.and_then(|last| last.next_in) {
+                Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
+                _ => None,
+            };
+            all.push(RuleHere {
+                next_try,
+                rule,
+                task: task.clone(),
+                standing,
+                fields: there.reading.fields.clone(),
+            });
+        }
+        Ok(all)
     }
 
-    /// The same for one task, as it would be right after the owner links this one to it. It is linked
-    /// for that, and nothing of it is kept. So this can never say anything else than what counts then.
-    /// `first` is what a look said about one that Orchard did not read yet.
-    pub async fn rules_if_linked(
+    /// The rules that let something happen by itself for a task, at an artifact or where none is yet.
+    /// `kind` is as it is at that place. Whether anything holds them back now is another question.
+    pub async fn by_itself_at(
         &self,
         space: &str,
-        new: NewLink<'_>,
-        first: Option<&Look>,
-        kind: &OfKind,
-        now: i64,
-    ) -> Result<Vec<RuleHere>> {
-        let mut tx = self.write().await?;
-        let ids = match link(&mut tx, space, new, (LinkedBy::Owner, ""), now).await? {
-            Linked::New(ids) => ids,
-            Linked::Already(ids) => {
-                change(&mut tx, space, &ids.link, new.about).await?;
-                ids
-            }
-            _ => return Ok(vec![]),
+        (task, artifact): (&str, Option<&str>),
+        kind: (&str, &OfKind),
+    ) -> Result<Vec<RuleView>> {
+        let (name, of_kind) = kind;
+        let mut tx = self.0.begin().await?;
+        let Some(project) = project_of(&mut tx, space, task).await? else {
+            return Ok(vec![]);
         };
-        if let Some(look) = first {
-            keep_first(&mut tx, (space, &ids.artifact), kind, look, now).await?;
+        let mut all = Vec::new();
+        for (action, act) in of_kind.acts.iter().filter(|(_, act)| !act.may_differ) {
+            let place = Place {
+                space,
+                project: &project,
+                task,
+                artifact: artifact.unwrap_or_default(),
+                action,
+            };
+            let rule = counts(&mut tx, place, name, of_kind).await?;
+            all.extend(
+                rule.filter(|rule| rule.choice.who == Who::ByItself && rule.digest == act.digest),
+            );
         }
-        let mut all = here(&mut tx, space, &ids.artifact, kind, now).await?;
-        tx.rollback().await?;
-        all.retain(|one| one.task == new.task);
         Ok(all)
     }
 
@@ -727,60 +772,6 @@ impl Store {
         tx.commit().await?;
         Ok(changed)
     }
-}
-
-async fn here(
-    tx: &mut SqliteConnection,
-    space: &str,
-    artifact: &str,
-    kind: &OfKind,
-    now: i64,
-) -> Result<Vec<RuleHere>> {
-    let Some(there) = known(tx, space, artifact).await? else {
-        return Ok(vec![]);
-    };
-    let tasks: Vec<(String, String)> = sqlx::query_as(
-        "SELECT DISTINCT l.task, t.project FROM artifact_links l
-        JOIN tasks t ON t.space=l.space AND t.id=l.task
-        WHERE l.space=? AND l.artifact=? AND l.ended IS NULL ORDER BY l.at, l.id",
-    )
-    .bind(space)
-    .bind(artifact)
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut all = Vec::new();
-    let which = tasks
-        .iter()
-        .flat_map(|of| kind.acts.keys().map(move |action| (of, action)));
-    let which: Vec<_> = which.collect();
-    for ((task, project), action) in which {
-        let place = Place {
-            space,
-            project,
-            task,
-            artifact,
-            action,
-        };
-        let Some(rule) = counts(tx, place, &there.kind, kind).await? else {
-            continue;
-        };
-        if is_over(tx, space, task, rule.choice.who).await? {
-            continue;
-        }
-        let standing = standing(tx, place, &rule, &there, kind, now).await?;
-        let next_try = match standing.last.and_then(|last| last.next_in) {
-            Some(0) => requests_outside::due(tx, (space, artifact, action), now).await?,
-            _ => None,
-        };
-        all.push(RuleHere {
-            next_try,
-            rule,
-            task: task.clone(),
-            standing,
-            fields: there.reading.fields.clone(),
-        });
-    }
-    Ok(all)
 }
 
 /// Every rule that lets this action happen here by itself, for any of the tasks.

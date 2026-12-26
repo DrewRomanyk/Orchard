@@ -68,6 +68,17 @@ pub struct InputValue {
     pub value: Scalar,
 }
 
+/// What a rule of the owner lets happen by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct ActsThen {
+    pub action: Id,
+    pub title: String,
+    /// Stands for exactly what it does there, so a yes is one to that.
+    pub shown: String,
+}
+
 /// How a task wants one event. `event` is one of `Kind.events`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -555,21 +566,13 @@ sent! {
         ;
         /// The news goes only to this phase.
         phase_id: Id,
-        /// What rules of the owner do by themselves once they confirm it. Only at one artifact, and only
-        /// if there is any.
+        /// What can happen by itself once the owner confirms it. Only at one artifact, and only if there
+        /// is any. `ChangeLink` sends it back.
         by_itself: Vec<ActsThen>,
     }
 
-    /// What rules of the owner do by themselves at an artifact as soon as it is linked to a task.
+    /// What rules of the owner let happen by itself at an artifact as soon as it is linked to a task.
     struct WouldAct { by_itself: Vec<ActsThen>, }
-
-    struct ActsThen {
-        /// The title of the action.
-        title: String,
-        ;
-        /// Whether it happens right away. Absent if nobody could read what that rests on.
-        at_once: bool,
-    }
 
     /// The same, for the page of the task.
     struct TaskArtifact {
@@ -842,6 +845,8 @@ received! {
         /// The events that are not here come as the kind suggests.
         wants: Vec<Wanted>,
         phase_id: Option<Id>,
+        /// `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now.
+        by_itself: Option<Vec<ActsThen>>,
     }
 
     /// Also confirms a link that an agent made.
@@ -851,6 +856,8 @@ received! {
         role: String,
         wants: Vec<Wanted>,
         phase_id: Option<Id>,
+        /// `ArtifactLink.byItself` as on screen, for one that is not confirmed yet.
+        by_itself: Option<Vec<ActsThen>>,
     }
 
     struct Unlink { request_id: RequestId, number: i64, }

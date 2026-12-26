@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import type * as T from "../src/api/types.ts";
 import { requestNeedsYou } from "../src/ui/asked.ts";
 import { AGAIN, changesSaid, conditionSaid, counting, fixedNow, holds, partOf, ruleSaid, within, wrong, type Scope } from "../src/ui/kinds.ts";
-import { at as differentAt, unsureAt, look } from "./different.ts";
+import { actsMore } from "../src/ui/words.ts";
+import { at as differentAt, unsureAt, look, placesOf } from "./different.ts";
 import { asPanel } from "./panel.ts";
 
 // Stands in for the store, the Host and two kinds with their programs: a pull request and a feature flag.
@@ -11,8 +12,6 @@ import { asPanel } from "./panel.ts";
 const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const file = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
 const PULL = "orchard/pull-request";
-/** Its rules act once GitHub has answered, not with the tap. */
-const OPENED = "The pull request of this work";
 const FLAG = "orchard/flag-file";
 const HERE = "https://github.example/orchard/orchard/pull/482";
 
@@ -271,7 +270,7 @@ export class Artifacts {
     let address = [...this.#panels].find(([, of]) => of === id)?.[0];
     if (panel && address === undefined) this.#panels.set((address = `/panels/${randomUUID()}`), id);
     const links = one.links.map((link) => {
-      const byItself = link.confirmed ? [] : this.#then(one, link.taskId);
+      const byItself = link.confirmed ? [] : this.#then(link.taskId, kind, [this.#here(one)], one);
       return byItself.length ? { ...link, byItself } : link;
     });
     return { ...rest, links, asks, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
@@ -296,43 +295,45 @@ export class Artifacts {
     return { found: [{ kindId, theirs: theirs!, title: there?.title ?? title!, ...(pull && { link: text.trim() }), ...(there && { artifactId: there.id }) }], problems: [], hints: [] };
   }
 
-  /** The one that is there, or how a new one is read for the first time. */
-  #first({ kindId, theirs }: Pick<T.LinkArtifact, "kindId" | "theirs">): Kept {
-    const there = [...this.all.values()].find((one) => one.kindId === kindId && (one.id === `art ${theirs}` || one.link?.replace("/pull/", "#").endsWith(`/${theirs}`)));
-    const base = kindId === PULL ? pullRequest() : flag();
-    return there ?? { ...base, id: `art ${theirs}`, title: kindId === PULL ? theirs : theirs.split("#").at(-1)!, news: [], actions: [], entries: [], links: [], seen: 0, ...this.reads };
-  }
+  #known = ({ kindId, theirs }: Pick<T.LinkArtifact, "kindId" | "theirs">): Kept | undefined =>
+    [...this.all.values()].find((one) => one.kindId === kindId && (one.id === `art ${theirs}` || one.link?.replace("/pull/", "#").endsWith(`/${theirs}`)));
 
-  /** How the first look at a new one ends. */
-  reads: Partial<Kept> = {};
-
-  /** What would happen by itself at it if it was linked to this task. */
+  /** What could happen by itself at it as soon as it is linked to this task. Of a new one nobody knows the place yet. */
   would(taskId: string, kindId: string, theirs: string): T.WouldAct {
-    this.titleOf(taskId);
-    return { byItself: this.#then(this.#first({ kindId, theirs }), taskId) };
+    const kind = this.kind(kindId);
+    const text = kind.override?.text;
+    const there = this.#known({ kindId, theirs });
+    const all = there ? [this.#here(there)] : [undefined, ...placesOf(text)].map((place) => differentAt(kind, text, place));
+    return { byItself: this.#then(taskId, kind, all, there) };
   }
 
-  #then(one: Kept, taskId: string): T.ActsThen[] {
-    const before = this.all.get(one.id);
-    const link: T.ArtifactLink = { id: "would", taskId, role: "", wants: [], by: "owner", confirmed: true, number: 1 };
-    this.all.set(one.id, { ...one, links: [link] });
-    const { rules, can } = this.shown(one.id);
-    if (before) this.all.set(one.id, before);
-    else this.all.delete(one.id);
-    return rules.filter(({ who, rests }) => who === "by_itself" && !rests).map(({ action, conditions }) => {
-      const was = one.actions.some((each) => each.by === "rule" && each.action === action && each.version === one.version);
-      const atOnce = was || conditions.some(({ holds: does }) => does === false) ? false : conditions.some(({ holds: does }) => does === undefined) ? undefined : true;
-      return { title: can.find(({ name }) => name === action)!.title, ...(atOnce !== undefined && { atOnce }) };
-    }).sort((a, b) => a.title.localeCompare(b.title));
+  #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept): T.ActsThen[] {
+    const { rules } = this.rules(this.#projectOf(taskId));
+    const acts = all.flatMap(({ actions, who }) => actions.filter(({ name, unsure }) => {
+      const rule = counting(rules, { action: name, kindId, artifactId: there?.id ?? "", taskId })?.rule ?? (there?.placeBefore === undefined ? who.get(name) : undefined);
+      return unsure === undefined && rule?.who === "by_itself";
+    }));
+    const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown }]));
+    return [...found.values()].sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  /** Refuses a tap whose page named less than what can happen by itself now. */
+  read(shown: T.ActsThen[] | undefined, now: T.ActsThen[]): void {
+    if (actsMore(shown ?? [], now)) throw this.#refuse("outdated", "Your rules let something else happen by itself now. Look at it again.");
   }
 
   link(body: T.LinkArtifact): string {
-    const one = this.#first(body);
+    this.read(body.byItself, this.would(body.taskId, body.kindId, body.theirs).byItself);
+    return this.#link(body);
+  }
+
+  #link(body: T.LinkArtifact): string {
+    const base = body.kindId === PULL ? pullRequest() : flag();
+    const one: Kept = this.#known(body) ?? { ...base, id: `art ${body.theirs}`, title: body.kindId === PULL ? body.theirs : body.theirs.split("#").at(-1)!, news: [], actions: [], entries: [], links: [], seen: 0 };
     if (one.links.some(({ taskId }) => taskId === body.taskId)) throw this.#refuse("blocked", "It is linked to this task already.");
     one.links.push({ id: `link-${randomUUID()}`, taskId: body.taskId, role: body.role, wants: body.wants, by: "owner", confirmed: true, number: 1, ...(body.phaseId !== undefined && { phaseId: body.phaseId }) });
     this.all.set(one.id, one);
     this.changed(one);
-    if (body.role !== OPENED) this.#fire(one);
     return one.id;
   }
 
@@ -347,18 +348,17 @@ export class Artifacts {
   }
 
   /** The kind of a pull request that Orchard opens, if it may run. */
-  becomes(upstream: T.Upstream, projectId: string, taskId: string): T.Becomes | undefined {
+  becomes(upstream: T.Upstream, taskId: string): T.Becomes | undefined {
     const one = this.kinds.find(({ id, agreedAt }) => id === PULL && agreedAt !== undefined);
     if (!one) return undefined;
     const here = differentAt(one, one.override?.text, `${upstream.host}/${upstream.repository}`);
-    const rules = here.actions.map(({ name, title }) => ({ title, who: (counting(this.rules(projectId).rules, { action: name, kindId: PULL, artifactId: "", taskId })?.rule ?? here.who.get(name))?.who }));
     const how = this.opening(upstream);
-    return { kindId: one.id, title: one.title, opens: how !== undefined, ...(how && { shown: how.shown }), byItself: rules.filter(({ who }) => who === "by_itself").map(({ title }) => title).sort() };
+    return { kindId: one.id, title: one.title, opens: how !== undefined, ...(how && { shown: how.shown }), byItself: this.#then(taskId, one, [here]) };
   }
 
   /** What Orchard opened stands at its task, and is confirmed only if the owner's tap named its kind. */
   opened(taskId: string, { repository, number, address, branch, base, draft, title }: T.SentPullRequest, confirmed: boolean): string {
-    const id = this.link({ requestId: randomUUID(), kindId: PULL, theirs: `${repository}#${number}`, taskId, role: OPENED, wants: [] });
+    const id = this.#link({ requestId: randomUUID(), kindId: PULL, theirs: `${repository}#${number}`, taskId, role: "The pull request of this work", wants: [] });
     const one = this.get(id);
     const now: Record<string, string | number | boolean> = { state: "open", draft, checks: "waiting", number: number!, repository, base, head: branch };
     Object.assign(one, { title, link: address, reading: 1, fields: reading(PULL, now) });
@@ -511,7 +511,7 @@ export class Artifacts {
         else {
           const { problems, changes } = look(withCreate(one), text);
           if (problems[0]) throw this.#refuse("invalid", `${problems[0].at}: ${problems[0].why}.`);
-          const places = Object.keys((JSON.parse(text) as { places?: object }).places ?? {});
+          const places = placesOf(text);
           one.override = { number: ++this.#number, text, changes, rests: [], unusedPlaces: places.filter((place) => ![...this.all.values()].some((each) => each.place === place)), by: this.owner, at: at(0) };
         }
         for (const each of this.all.values()) if (each.kindId === id) this.#fire(each);
@@ -571,6 +571,7 @@ export class Artifacts {
       } else {
         const { number, ...next } = body as T.ChangeLink;
         if (number !== link.number) throw this.#refuse("outdated", "This has changed since the page showed it.");
+        if (part !== "unlink" && !link.confirmed) this.read(next.byItself, this.shown(one.id).links.find((each) => each.id === id)?.byItself ?? []);
         if (part === "unlink") one.links = one.links.filter((each) => each !== link);
         else Object.assign(link, { role: next.role, wants: next.wants, confirmed: true, number: number + 1, phaseId: next.phaseId });
       }

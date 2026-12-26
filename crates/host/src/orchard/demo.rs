@@ -455,7 +455,10 @@ impl Visitor {
                 let why = known.problems.join(" ");
                 return Err(Refusal::new(Problem::Failed, why));
             };
+            let task_id = &task.summary.id;
+            let then = desk.would_act(task_id, &one.kind_id, &one.theirs).await?;
             let link = LinkArtifact {
+                by_itself: Some(then.by_itself),
                 request_id: Self::tap(),
                 kind_id: one.kind_id,
                 theirs: one.theirs,
