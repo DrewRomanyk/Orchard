@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, test } from "./orchard.ts";
+import { audit, expect, more, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
@@ -182,7 +182,7 @@ test("a rule says in one sentence what happens by itself, and the page shows who
 
 test("an artifact is added with a link, and a kind that waits says so", async ({ page, orchard }) => {
   await orchard.open("tasks/t-pays");
-  await page.getByText("Add an artifact").click();
+  await more(page, "Add an artifact…");
   const field = page.getByLabel("Paste a link or a path");
   await field.fill("https://tracker.example.com/T-7");
   await field.press("Enter");
@@ -213,7 +213,7 @@ test("a kind that cannot say anything stays behind the one that knows it", async
   const find = artifacts.find.bind(artifacts);
   artifacts.find = (text) => ({ ...find(text), problems: ["You did not agree to the kind Ticket."] });
   await orchard.open("tasks/t-pays");
-  await page.getByText("Add an artifact").click();
+  await more(page, "Add an artifact…");
   await page.getByLabel("Paste a link or a path").fill("/home/kim/flags.json#menu");
   await page.getByRole("button", { name: "Look what it is" }).click();
   await expect(page.getByRole("button", { name: "Add it to this task" })).toBeVisible();
@@ -996,7 +996,7 @@ const byItself = (artifacts: Artifacts, rules: [action: "merge" | "comment", fie
 };
 
 async function find(page: Page, link: string) {
-  await page.getByText("Add an artifact").click();
+  await more(page, "Add an artifact…");
   await page.getByLabel("Paste a link or a path").fill(link);
   await page.getByRole("button", { name: "Look what it is" }).click();
   return page.getByRole("button", { name: "Add it to this task" });

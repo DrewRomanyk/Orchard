@@ -1,5 +1,5 @@
 import type { Account } from "../../src/api/types.ts";
-import { audit, expect, test } from "./orchard.ts";
+import { audit, dock, expect, test } from "./orchard.ts";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
 
@@ -142,7 +142,7 @@ test("nothing on the page waits while a tool hangs over what is left, also with 
   await expect(codex).toContainText("Weekly 42% left");
   await expect(card.getByText("On Codex:")).toContainText("Weekly 42% left");
   await card.getByRole("radio", { name: /Codex/ }).check();
-  await card.getByRole("button", { name: "Start with Codex" }).click();
+  await dock(page).getByRole("button", { name: "Start with Codex" }).click();
   await expect.poll(() => orchard.sent().at(-1)?.path).toContain("/start");
 });
 
@@ -154,7 +154,7 @@ test("the page asks once more after a limit started again, whatever is drawn mea
   const line = card.getByText("On Codex:");
   await expect(line).toContainText("Weekly 42% left");
   // While it opens, the page reads everything a second time. After that only an event or its own clock makes it ask.
-  await expect(card.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
   left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 42 }], readAt: ago(41) });
   orchard.mock.changed();
   await expect(line).toContainText("Five hours 3% left");

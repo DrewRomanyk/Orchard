@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, more, NOTHING_SENT, sidebar, standing, step, test } from "./orchard.ts";
+import { audit, dock, expect, more, NOTHING_SENT, sidebar, standing, startLater, step, test } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -53,11 +53,7 @@ const approveAgain = (o: Orchard, id: string) => {
 };
 const pick = (name: RegExp) => async (page: Page) => page.getByRole("radio", { name }).check();
 const passing = (o: Orchard) => o.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
-/** The filled button approves alone, once the owner chose that way. */
-const later = async (page: Page) => {
-  await dock(page).getByRole("button", { name: "Other ways" }).click();
-  await page.getByRole("menuitemradio", { name: "Approve, start later" }).click();
-};
+const later = async (page: Page) => void await startLater(page);
 const noteFor = async (page: Page) => (await more(page, "Leave a note for the worker…")).getByLabel("Note", { exact: true }).fill("Look at Continue too.");
 const reopens = async (page: Page) => (await more(page, "Reopen Build…")).getByLabel("What should change?").fill("Add the new journey.");
 const askLead = (page: Page) => page.getByText("Ask the Lead instead").click();

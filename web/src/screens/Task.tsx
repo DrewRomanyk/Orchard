@@ -5,7 +5,7 @@ import { ROWS } from "../components/row.tsx";
 import { DockPlace } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
-import { Place, Quote, Title, WaitPage } from "../ui/parts.tsx";
+import { More, Place, Quote, Title, WaitPage } from "../ui/parts.tsx";
 import { go, href, type Params } from "../ui/route.ts";
 import { focusOn, useRead, useWide } from "../ui/use.ts";
 import { isLast, keyOf, placeIn, wayOf, type At, type Tab } from "../ui/way.ts";
@@ -151,9 +151,9 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                   : phase && <PhaseBody key={phase.id} phase={phase} view={view} log={log === true} question={params.get("question")} correct={params.has("correct")} />}
               </div>
               {at === "ok" && phase && <Others of={task.requests.filter((one) => one.phaseId === phase.id && one.state === "open")} task={task} />}
-              {at === "ok" && task.review && <Reviews of={task.review} />}
+              {task.review && (at === "ok" ? <Reviews of={task.review} /> : at !== "design" && <More title="What is reviewed">{() => <Reviews of={task.review!} />}</More>)}
               {at === "ok" && <ReviewTextPart task={task} open={params.has("text")} look={(open) => go(address({ text: open ? "1" : undefined }), open ? { opened: true } : { replace: true })} />}
-              {(at === "ok" || typeof at !== "string") && <LeftOutPart task={task} />}
+              {at !== "design" && <LeftOutPart task={task} />}
               {at !== "design" && <ArtifactsPart task={task} {...artifacts} />}
               {phase && at !== "design" && <Details phase={phase} view={view} />}
             </div>

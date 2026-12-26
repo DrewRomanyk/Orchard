@@ -140,14 +140,11 @@ export async function more(page: Page, name: string | RegExp): Promise<Locator> 
   return window;
 }
 
-/** What a link in the overview of a task opens: it stands beside the task, or on a phone in its place. */
-export const opened = (page: Page): Locator => page.getByRole(test.info().project.name === "phone" ? "tabpanel" : "complementary");
-
-/** Goes back to the overview of a task, if another tab took its place. */
-export async function overview(page: Page): Promise<void> {
-  const tab = page.getByRole("tab", { name: "Overview" });
-  if (await tab.getAttribute("aria-selected") !== "true") await tab.click();
-  await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
+/** The filled button of a design approves it and starts nothing, once the owner chose that way. */
+export async function startLater(page: Page): Promise<Locator> {
+  await dock(page).getByRole("button", { name: "Other ways" }).click();
+  await page.getByRole("menuitemradio", { name: "Approve, start later" }).click();
+  return dock(page).getByRole("button", { name: "Approve, start later" });
 }
 
 /** Finds what automated checks can find: names, headings, contrast, touch size and sideways scroll. */
@@ -164,7 +161,7 @@ export async function audit(page: Page): Promise<void> {
       el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest("[inert]") && !el.closest(".unseen, .skip");
 
     if (document.documentElement.scrollWidth > innerWidth) problems.push(`scrolls sideways by ${document.documentElement.scrollWidth - innerWidth}`);
-    for (const el of document.querySelectorAll("[role=tabpanel], .page")) if (el.scrollWidth > el.clientWidth + 1) say("scrolls sideways", el);
+    for (const el of document.querySelectorAll(".page")) if (el.scrollWidth > el.clientWidth + 1) say("scrolls sideways", el);
 
     const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
     for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) problems.push(`the ID ${id} is used twice`);

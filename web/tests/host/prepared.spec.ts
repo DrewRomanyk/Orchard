@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { dock, step } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test.use({ prepared: true });
@@ -16,17 +17,17 @@ for (const which of ["first", "second"]) {
 
     await main.getByRole("link", { name: "Review the result of Implement" }).click();
     // One check of the demo fails on purpose, so the page asks again.
-    await page.getByRole("button", { name: /^Accept commit/ }).click();
-    await page.getByRole("button", { name: /^Accept [0-9a-f]{7} despite the checks$/ }).click();
-    await expect(page.getByRole("button", { name: /Implement Done/ })).toBeVisible();
+    await dock(page).getByRole("button", { name: "Accept…" }).click();
+    await dock(page).getByRole("button", { name: "Accept despite the checks" }).click();
+    await expect(step(page, "Implement")).toHaveAccessibleName("Implement, done");
     await expect.poll(branches).toContainEqual(expect.stringMatching(/^orchard\/.*show-hours-in-long-durations-implement$/));
 
     await page.goto(`${orchard.url}#/needs-you`);
     await main.getByRole("link", { name: "Question:" }).click();
     const card = page.getByRole("article", { name: "Should the time left be rounded up or cut off?" });
     await card.getByRole("radio").first().check();
-    await card.getByRole("button", { name: "Answer and continue" }).click();
+    await dock(page).getByRole("button", { name: "Answer and continue" }).click();
     // Nobody taps to continue. The same phase goes on with the same agent.
-    await expect(page.getByRole("button", { name: /^Accept commit/ })).toBeVisible();
+    await expect(page.getByRole("region", { name: "What else there is" }).getByRole("link", { name: "The result of Implement" })).toBeVisible();
   });
 }

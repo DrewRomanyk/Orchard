@@ -1,5 +1,5 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, test, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const project = (orchard: Orchard) => orchard.mock.project("prj-orchard");
@@ -303,7 +303,7 @@ test("a task keeps its older checks until the owner takes the new ones, also bes
   await audit(page);
   await group.getByRole("button", { name: "Use the new checks for this task" }).click();
   await expect(group).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Build: checks" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Must pass" })).toBeFocused();
   // What the older command found says nothing about the new one.
   const checks = () => mock.phase("t-late-build")[0].checks.map(({ name, state }) => `${name}: ${state}`);
   expect(checks()).toEqual(["Repository checks: pass", "Recovery journey: running"]);
@@ -328,12 +328,12 @@ More.`, "Lead");
   // What another window takes is news, also beside the approval.
   project(orchard).olderChecks = [{ taskId: "t-logs", title: logs.title, checks: older }];
   mock.changed([], ["prj-orchard"]);
-  await expect(approve.getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
-  await expect(approve.getByRole("button", { name: /^Approve r/ })).toHaveAttribute("aria-disabled", "true");
-  await approve.getByRole("button", { name: "I read what changed" }).click();
+  await expect(dock(page).getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveAttribute("aria-disabled", "true");
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
   delete project(orchard).olderChecks;
   mock.changed([], ["prj-orchard"]);
-  await expect(approve.getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
+  await expect(dock(page).getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
 
   // If the list changes under the tap, the owner reads it first.
   project(orchard).olderChecks = [{ taskId: "t-logs", title: logs.title, checks: older }];
@@ -352,20 +352,20 @@ test("a result says that its checks are older ones, and other ones withdraw acce
   const { mock } = orchard;
   const older = structuredClone(project(orchard).checks);
   await orchard.open("tasks/t-late");
-  const result = page.getByRole("article", { name: "Result of Build" });
-  const accept = result.getByRole("button", { name: /^Accept commit/ });
+  const result = page.getByRole("region", { name: "Result of Build" });
+  const accept = dock(page).getByRole("button", { name: /^Accept/ });
   await expect(accept).toHaveAttribute("aria-disabled", "false");
-  await expect(result.getByText("The project has other checks now.")).toHaveCount(0);
+  await expect(result.getByText(/^The project has other checks now\./)).toHaveCount(0);
 
   // The same names and other commands: nothing else on the card would tell.
   project(orchard).checks = older.map((check) => ({ ...check, command: ["true"] }));
   project(orchard).olderChecks = [{ taskId: "t-late", title: mock.task("t-late").title, checks: older }];
   mock.changed([], ["prj-orchard"]);
-  await expect(result.getByText("The project has other checks now.")).toBeVisible();
-  await expect(result.getByText("Changed while you were here: the checks of the project")).toBeVisible();
+  await expect(result.getByText(/^The project has other checks now\./)).toBeVisible();
+  await expect(dock(page).getByText("Changed while you were here: the checks of the project")).toBeVisible();
   await expect(accept).toHaveAttribute("aria-disabled", "true");
   await audit(page);
-  await result.getByRole("button", { name: "Compare them" }).click();
+  await result.getByRole("button", { name: /^Checks/ }).click();
   await expect(page.getByRole("group", { name: "Older checks" })).toBeVisible();
 });
 
@@ -377,7 +377,7 @@ test("an approval waits for the project, and neither its late arrival nor the ow
   const held = new Promise<void>((go) => { answer = go; });
   await page.route("**/api/projects", async (route) => { await held; await route.continue(); });
   await orchard.open("tasks/t-logs?show=design");
-  const button = page.getByRole("region", { name: /^Approve r/ }).getByRole("button", { name: /^Approve r/ });
+  const button = dock(page).getByRole("button", { name: /^Approve/ });
   await expect(button).toHaveAttribute("aria-disabled", "true");
   answer();
   await expect(button).toHaveAttribute("aria-disabled", "false");

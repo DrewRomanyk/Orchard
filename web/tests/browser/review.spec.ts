@@ -1,10 +1,15 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, test, type Orchard } from "./orchard.ts";
 
 const LINK = "https://github.com/tide/timer/pull/12";
 const address = (link = LINK) => `projects/prj-orchard/review?link=${encodeURIComponent(link)}`;
 const place = ({ mock }: Orchard) => { mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" }; };
 const card = (page: Page) => page.getByRole("region", { name: "Pull request" });
+/** What a review is about stands open once it says something, and closed until then. */
+const reviewed = async (page: Page) => {
+  await page.getByText("What is reviewed").first().click();
+  return page.getByRole("region", { name: "What is reviewed" });
+};
 const start = (page: Page) => page.getByRole("button", { name: /^Start the review of #12/ });
 
 /** An account that works outside of the sandbox. */
@@ -41,7 +46,7 @@ test("the owner looks at a pull request from somebody else's copy, and one tap r
   await checks.check();
   await start(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy");
-  const task = page.getByRole("region", { name: "What is reviewed" });
+  const task = await reviewed(page);
   await expect(task).toContainText("Somebody else’s copy, sam/timer");
   await expect(task).toContainText("on the author’s code");
   // Nothing of a review goes to a branch, so none is named.
@@ -71,7 +76,7 @@ test("a newer commit takes the start and the word about its code away until the 
   await expect(start(page)).toHaveAttribute("aria-disabled", "true");
   await part.getByRole("button", { name: "I read what changed" }).click();
   await start(page).click();
-  await expect(page.getByRole("region", { name: "What is reviewed" })).toContainText("None runs the author’s code");
+  await expect(await reviewed(page)).toContainText("None runs the author’s code");
   expect(orchard.sent().map(({ body }) => [body.version, body.checks])).toEqual([["f".repeat(40), []]]);
 });
 
@@ -182,9 +187,9 @@ test("what waits for a review waits until it is accepted, because nobody merges 
   await orchard.open(address());
   await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
   await start(page).click();
-  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  await expect(page.getByText("What is reviewed")).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-logs`);
-  await page.getByText("Let it wait for another task").click();
+  await more(page, "Let it wait for another task…");
   await page.getByRole("button", { name: "Choose a task to wait for" }).click();
   await page.getByRole("combobox", { name: "Task to wait for" }).fill("Review #12");
   await page.keyboard.press("Enter");
@@ -192,7 +197,7 @@ test("what waits for a review waits until it is accepted, because nobody merges 
   await expect(until.getByRole("option")).toHaveText(["Its design is approved", "It is accepted"]);
   await expect(until).toHaveValue("accepted");
   await page.getByRole("button", { name: "Save what it waits for" }).click();
-  await expect(page.getByRole("region", { name: "What it waits for" })).toContainText("is accepted.");
+  await expect(page.getByRole("region", { name: "Waits for this" })).toContainText("is accepted.");
   expect(mock.task("t-logs").plan.waits.map((wait) => wait.until)).toEqual(["accepted"]);
 });
 
@@ -223,7 +228,7 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   await orchard.open(address());
   await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
   await start(page).click();
-  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  await expect(page.getByText("What is reviewed")).toBeVisible();
   const task = mock.world.tasks.at(-1)!;
   const phase = task.phaseDetails[0]!;
 
@@ -234,12 +239,13 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   phase.status = "asks";
   mock.changed([task.id], [task.projectId]);
   await expect(page.getByRole("button", { name: /^Answer and continue/ })).toBeVisible();
-  await expect(page.getByText("Or ask the project’s Lead")).toHaveCount(0);
+  await expect(page.getByText("Ask the Lead instead")).toHaveCount(0);
 
   task.requests = [];
   Object.assign(phase.run!, { endedAt: "2026-12-24T10:00:00Z", ending: "stopped" });
   phase.status = "stopped";
   mock.changed([task.id], [task.projectId]);
+  await page.getByText(/^With /).click();
   await expect(page.getByRole("radio", { name: /^Codex through t3-code An agent through a plugin works outside/ })).toBeDisabled();
 
   mock.project("prj-orchard").howToTry = { command: ["vite"], opens: "/" };
@@ -251,7 +257,7 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   // One zero byte is enough for git. The owner has to know that something is there that they do not see.
   mock.world.changes.set(phase.save!.commit, [{ path: "ring.txt", added: 0, removed: 0, becomes: "program" }, { path: "sounds.txt", added: 90_000, removed: 0 }]);
   await page.goto(`${orchard.url}#/tasks/${task.id}?show=changes`);
-  const files = page.getByRole("tabpanel", { name: "Changes" });
+  const files = page.getByRole("main");
   await expect(files).toContainText("ring.txtbinary, can be run nowGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
   await expect(files).toContainText("sounds.txt90000 added, 0 removedToo large to show here.");
 });
@@ -262,12 +268,12 @@ test("what a review found stands in the order of its weight, each at its place, 
   await orchard.open(address());
   await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
   await start(page).click();
-  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  await expect(page.getByText("What is reviewed")).toBeVisible();
   const task = mock.world.tasks.at(-1)!;
   const phase = task.phaseDetails[0]!;
   mock.finish(phase, task);
   mock.changed([task.id], [task.projectId]);
-  const result = page.getByRole("article", { name: "Result of Review" });
+  const result = page.getByRole("region", { name: "Result of Review" });
   const found = result.getByRole("group", { name: "What the review found" });
   const all = found.getByRole("list");
   await expect(all).toHaveCount(3);
@@ -277,23 +283,22 @@ test("what a review found stands in the order of its weight, each at its place, 
   }
   await expect(all.first()).toContainText("ring.sh, line 4The timer rings a minute late");
   await expect(all.first()).toContainText("How it knows: Line 4 adds up what it slept");
-  await expect(result).toContainText("The review names nothing that it could not check.");
-  await expect(result).not.toContainText("The worker names no gaps.");
+  await expect(result).not.toContainText("What the review could not check");
   await audit(page);
 
   // Another list is another result to the owner, also when nothing else changed. Its words are only words.
-  const accept = result.getByRole("button", { name: /^Accept commit/ });
+  const accept = dock(page).getByRole("button", { name: /^Accept/ });
   await expect(accept).toHaveAttribute("aria-disabled", "false");
   phase.result!.findings = [{ weight: "small", place: { file: `a\n${"long/".repeat(60)}<b>b</b>` }, text: "<img src=x> [here](https://example.com)", evidence: "Read it." }];
   mock.changed([task.id], [task.projectId]);
   await expect(accept).toHaveAttribute("aria-disabled", "true");
-  await expect(result).toContainText("the words of the result");
+  await expect(dock(page)).toContainText("the words of the result");
   await expect(found).toContainText("a␊long/");
   await expect(found).toContainText("<b>b</b>");
   await expect(found.locator("img, a, b")).toHaveCount(0);
   phase.result!.gaps = ["Not the sounds."];
   mock.changed([task.id], [task.projectId]);
-  await expect(result.getByRole("group", { name: "What the review could not check" })).toContainText("Not the sounds.");
+  await expect(result.getByText("What the review could not check").locator("..")).toContainText("Not the sounds.");
   await audit(page);
 });
 
@@ -304,12 +309,12 @@ async function accepted(page: Page, orchard: Orchard) {
   await orchard.open(address());
   await card(page).getByRole("radio", { name: /^Codex Who pays/ }).check();
   await start(page).click();
-  await expect(page.getByRole("region", { name: "What is reviewed" })).toBeVisible();
+  await expect(page.getByText("What is reviewed")).toBeVisible();
   const task = mock.world.tasks.at(-1)!;
   mock.finish(task.phaseDetails[0]!, task);
   mock.changed([task.id], [task.projectId]);
   const tell = page.getByRole("region", { name: "Tell the author" });
-  const accept = page.getByRole("button", { name: /^Accept commit/ });
+  const accept = dock(page).getByRole("button", { name: /^Accept/ });
   await expect(accept).toBeVisible();
   await expect(tell).toHaveCount(0);
   await accept.click();

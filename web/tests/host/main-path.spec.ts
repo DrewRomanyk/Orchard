@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { dock, step } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, orchard }) => {
@@ -32,8 +33,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   const approve = page.getByRole("region", { name: "Approve r1" });
   await approve.getByRole("radio", { name: /Stand-in/ }).check();
   await expect(approve.getByRole("checkbox", { name: "Take this agent for new work in Bells" })).toBeChecked();
-  await approve.getByRole("button", { name: "Approve and start" }).click();
-  await expect(page.locator("#approved")).toContainText("Implement could not start by itself yet: Decide first what");
+  await dock(page).getByRole("button", { name: "Approve and start" }).click();
+  await expect(page.getByRole("region", { name: "Starts by itself" })).toContainText("It could not start yet: Decide first what");
   const task = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${orchard.url}#/accounts`);
   await page.getByRole("button", { name: "Allow without a limit" }).click();
@@ -41,11 +42,13 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
 
   const card = page.getByRole("article", { name: "Which clock counts?" });
   await card.getByRole("radio", { name: /The phone/ }).check();
-  await card.getByRole("button", { name: "Answer and continue" }).click();
+  await dock(page).getByRole("button", { name: "Answer and continue" }).click();
   await expect(card).toContainText("Your decision for r1");
+  // The page stays with the answer until the owner goes on to what the task is at.
+  await page.goto(`${orchard.url}#${task}`);
 
-  const accept = page.getByRole("button", { name: /^Accept commit [0-9a-f]{7}$/ });
-  await expect(page.getByRole("listitem").filter({ hasText: "Says something" }).first()).toContainText(/passed/i);
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible();
   // The check may have ended while the result was on screen. Then the page asks to read that first.
   const read = page.getByRole("button", { name: "I read what changed" });
   await expect(async () => {
@@ -53,9 +56,9 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
     await expect(accept).toBeEnabled({ timeout: 500 });
   }).toPass();
   await accept.click();
-  await expect(page.getByRole("button", { name: /Implement Done/ })).toBeVisible();
-  // The last phase starts too.
-  await expect(page.getByRole("button", { name: /^Verify Result/ })).toBeVisible();
+  await expect(step(page, "Implement")).toHaveAccessibleName("Implement, done");
+  // The last phase starts too, and its result waits under the owner's yes.
+  await expect(step(page, "Your OK")).toHaveAccessibleName("Your OK, now");
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd: orchard.repo, encoding: "utf8" }).trim();
   const added = () => git("branch", "--list", "--format=%(refname:short)", "orchard/*");
@@ -69,7 +72,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
 
   // What the task is for is part of what the owner agreed to.
   await page.goto(`${orchard.url}#${task}?show=design`);
-  const design = page.getByRole("tabpanel");
+  const design = page.getByRole("main");
   await design.getByRole("button", { name: "Edit the design" }).click();
   const words = design.getByRole("textbox", { name: "Design" });
   await words.fill((await words.inputValue()).replace("## Outcome\n", "## Outcome\n\nIn the morning it rings again.\n"));

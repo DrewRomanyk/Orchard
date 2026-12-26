@@ -14,7 +14,7 @@ import type { TaskView } from "./Task.tsx";
 import { useHeldBy } from "./Waits.tsx";
 
 /** What the inbox says about this task. Nothing until it is here, because only it knows whether something needs the owner. */
-export function useStanding(task: Task): { about: NonNullable<ReturnType<typeof aboutOf>>; state: State } | undefined {
+function useStanding(task: Task): { about: NonNullable<ReturnType<typeof aboutOf>>; state: State } | undefined {
   const about = aboutOf(task, useRead(paths.read.inbox).value?.items);
   return about && { about, state: statesOf([task], about).get(task.id)! };
 }

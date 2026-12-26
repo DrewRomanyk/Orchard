@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { audit, expect, opened, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, test, type Orchard } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -64,7 +64,7 @@ test("the owner agrees to a plugin, takes its account and accepts how a run on i
   await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
   await expect(card).toContainText(FULL);
   await expect(card).toContainText("This one starts. Nothing else starts in this task after it until you accept that on Accounts.");
-  await card.getByRole("button", { name: "Start with Codex through t3-code" }).click();
+  await dock(page).getByRole("button", { name: "Start with Codex through t3-code" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { accountId: "plugin-t3-code" } });
 });
 
@@ -317,11 +317,11 @@ test("a start is for the confirmation of the account that was on screen", async 
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
   await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
-  const go = card.getByRole("button", { name: "Start with Codex through t3-code" });
+  const go = dock(page).getByRole("button", { name: "Start with Codex through t3-code" });
   // The owner confirms it again on another device, and this page has not heard of it yet.
   account.signedIn = "confirmed-1";
   await go.click();
-  await expect(card).toContainText("You confirmed this account again since this page showed it.");
+  await expect(page.getByRole("main")).toContainText("You confirmed this account again since this page showed it.");
   expect(orchard.sent()[0]?.body).toMatchObject({ accountId: account.id, signedIn: "confirmed-0" });
   orchard.mock.changed();
   await expect(page.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("what you confirmed about Codex through t3-code");
@@ -355,7 +355,7 @@ test("a list of a plugin that leaves models out helps, and another name still go
   // Nobody knows what this one has, so the list of the others does not limit it.
   await efforts.getByRole("radio", { name: "medium" }).check();
   await expect(chosen).toContainText("Nobody told Orchard which of these this model has.");
-  await card.getByRole("button", { name: "Start with Codex through t3-code" }).click();
+  await dock(page).getByRole("button", { name: "Start with Codex through t3-code" }).click();
   await expect.poll(() => orchard.sent()[0]?.body.asks).toEqual({ model: "gpt-older", effort: "medium" });
 
   await orchard.open("accounts");
@@ -372,11 +372,10 @@ test("a start notices that the owner took a risk back", async ({ page, orchard }
   await card.getByRole("radio", { name: /Codex through t3-code/ }).check();
   account.risk = { number: 2, says: account.risk!.says };
   orchard.mock.changed();
-  await expect(card.getByRole("button", { name: "Start with Codex through t3-code" })).toHaveAttribute("aria-disabled", "true");
+  await expect(dock(page).getByRole("button", { name: "Start with Codex through t3-code" })).toHaveAttribute("aria-disabled", "true");
 
   // The owner's yes to the design also counts there, for exactly this account.
-  const offer = page.locator("details").filter({ hasText: /themselves/ });
-  await offer.getByText("Let phases start by themselves").click();
+  const offer = await more(page, "Let phases start by themselves…");
   await offer.getByRole("radio", { name: /Codex through t3-code/ }).check();
   await expect(offer).toContainText(FULL);
   await expect(page.getByRole("button", { name: "Let them start by themselves" })).toHaveAttribute("aria-disabled", "false");
@@ -393,7 +392,8 @@ test("a Lead through a plugin says what it can reach, where it is chosen and whe
   orchard.mock.project(orchard.mock.task("t-council").projectId).lead!.accountId = "plugin-t3-code";
   orchard.mock.changed();
   await page.goto(`${orchard.url}#/tasks/t-council`);
-  await expect(page.getByRole("button", { name: "Ask the Lead" })).toBeVisible();
+  await page.getByText("Ask the Lead instead").click();
+  await expect(page.getByRole("button", { name: "Ask the Lead", exact: true })).toBeVisible();
   await expect(page.getByRole("main")).toContainText(FULL);
 });
 
@@ -405,7 +405,7 @@ test("what the program in a closed room printed is folded away, and open at once
   lines.push({ ...last, n: last.n + 1, kind: "room", text: "Connected as orchard-c8b79fe7" }, { ...last, n: last.n + 2, text: "The worker ended." });
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
-  await page.getByRole("button", { name: "Open its log" }).click();
+  await page.getByText("What it did so far").click();
   const title = page.getByText("What the program in the closed room printed (1 line)");
   const line = page.getByRole("listitem").filter({ hasText: "Connected as orchard-c8b79fe7" });
   await expect(title).toBeVisible();
@@ -431,8 +431,8 @@ for (const many of [300, 1200]) test(`a problem before ${many} lines of the clos
   mock.world.logs.set(phase.id, [{ n: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
-  await page.getByRole("button", { name: "Open its log" }).click();
-  const log = opened(page);
+  await page.getByText("What it did so far").click();
+  const log = page.locator("details").filter({ hasText: "What it did so far" });
   await expect(log.getByText("It lost some lines.")).toBeInViewport();
   await expect(log.getByRole("button", { name: /earlier lines?$/ })).toHaveCount(0);
   await log.getByText(`What the program in the closed room printed (${many} lines)`).click();
@@ -443,39 +443,40 @@ for (const many of [300, 1200]) test(`a problem before ${many} lines of the clos
   }
 });
 
-test("a run says which model worked, while it works, at its result and among the workers so far", async ({ page, orchard }) => {
+test("a run says which model worked, in the details and among the workers so far", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [review, task] = mock.phase("t-pays-review");
   const main = page.getByRole("main");
   await orchard.open("tasks/t-pays");
-  const worker = page.getByRole("region", { name: "Worker of Review" });
-  await expect(worker).toBeVisible();
+  await main.getByText("Details", { exact: true }).click();
+  const agent = main.getByRole("definition").filter({ hasText: /^Claude Code/ });
   // Nobody chose or named one.
-  await expect(worker).not.toContainText(/model/i);
+  await expect(agent).toHaveText("Claude Code");
   const models = (...named: [string, boolean][]) => {
     review.run!.models = named.map(([name, answered]) => ({ name, answered }));
     mock.changed([task.id]);
   };
   models();
-  await expect(worker).toContainText("Model not known.");
+  await expect(agent).toContainText("Model not known.");
   models(["gpt-one", false]);
-  await expect(worker).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
+  await expect(agent).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
   models(["gpt-one", false], ["gpt-one", true], ["gpt-two", true]);
-  await expect(worker).toContainText("Model: gpt-one, then gpt-two.");
+  await expect(agent).toContainText("Model: gpt-one, then gpt-two.");
   models(["gpt-one", false], ["<b>gpt-two</b>", true]);
-  await expect(worker).toContainText("Asked for the model gpt-one, but <b>gpt-two</b> answered.");
+  await expect(agent).toContainText("Asked for the model gpt-one, but <b>gpt-two</b> answered.");
   await audit(page);
   // A tool of Orchard's own that does not say it.
   delete review.run!.models;
   review.run!.asks = { model: "gpt-one" };
   mock.changed([task.id]);
-  await expect(worker).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
+  await expect(agent).toContainText("Asked for the model gpt-one. Nobody said which one answered.");
 
   const [build] = mock.phase("t-late-build");
   build.run!.models = [{ name: "gpt-one", answered: true }];
   await page.goto(`${orchard.url}#/tasks/t-late`);
-  await expect(page.getByRole("article", { name: "Result of Build" })).toContainText("Model: gpt-one");
-  await main.getByText("2 workers so far").click();
+  await main.getByText("Details", { exact: true }).click();
+  await expect(main.getByRole("definition").filter({ hasText: /^Codex/ })).toContainText("Model: gpt-one");
+  await expect(main.getByRole("heading", { name: "2 workers so far" })).toBeVisible();
   await expect(main.getByRole("listitem").filter({ hasText: "Worker 2" })).toContainText("Model: gpt-one.");
   await audit(page);
 });

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, sidebar, standing, test, type Orchard } from "./orchard.ts";
 
 // In a paused project only the owner's own taps start anything, and nothing in it asks them.
 
@@ -209,11 +209,11 @@ test("a start in a paused project lets that task go on, until the owner holds it
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start).toContainText("Orchard is paused. With this tap this task goes on, and the others stay paused.");
   await expect(card(page)).toContainText("Nothing of this task starts by itself.");
-  await expect(page.locator("header").getByText("Waits, because its project is paused")).toBeVisible();
+  await expect(standing(page)).toContainText("Waits");
   await audit(page);
   await start.getByRole("radio", { name: /Codex/ }).check();
-  await start.getByRole("button", { name: "Start with Codex" }).click();
-  await expect(page.getByRole("region", { name: "Worker of Build" })).toBeVisible();
+  await dock(page).getByRole("button", { name: "Start with Codex" }).click();
+  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { pause: 1, pace: 0 } });
 
   const goes = page.getByRole("region", { name: "This task goes on" });
@@ -222,7 +222,7 @@ test("a start in a paused project lets that task go on, until the owner holds it
   await goes.getByRole("button", { name: "Hold it again" }).click();
   await expect(card(page).getByRole("heading")).toBeFocused();
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/tasks/t-logs/hold", body: { pause: 1, pace: 1 } });
-  await expect(page.getByRole("region", { name: "Worker of Build" })).toBeVisible();
+  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
   await card(page).getByRole("button", { name: "Let this task go on" }).click();
   await expect(goes.getByRole("heading")).toBeFocused();
   expect(orchard.sent()[2]).toMatchObject({ path: "/api/tasks/t-logs/go-on", body: { pause: 1, pace: 2 } });
@@ -242,19 +242,19 @@ test("a page from before a pause starts nothing until its owner read about the p
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await start.getByRole("radio", { name: /Codex/ }).check();
-  const tap = start.getByRole("button", { name: "Start with Codex" });
+  const tap = dock(page).getByRole("button", { name: "Start with Codex" });
   await expect(tap).toBeEnabled();
   mock.pause("prj-orchard");
-  await expect(changed(start)).toContainText("that the project is paused now");
+  await expect(changed(dock(page))).toContainText("that the project is paused now");
   await expect(tap).toHaveAttribute("aria-disabled", "true");
-  await start.getByRole("button", { name: "I read what changed" }).click();
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
   // Held or let go on another device, it is another decision again.
   mock.task("t-logs").pace = 5;
   mock.changed(["t-logs"]);
-  await expect(changed(start)).toContainText("what you said about this task while its project is paused");
-  await start.getByRole("button", { name: "I read what changed" }).click();
+  await expect(changed(dock(page))).toContainText("what you said about this task while its project is paused");
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await tap.click();
-  await expect(page.getByRole("region", { name: "Worker of Build" })).toBeVisible();
+  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ pause: 1, pace: 5 });
 });

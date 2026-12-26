@@ -217,7 +217,7 @@ function onlyPassed(was: States, now: States): boolean {
 }
 
 /** What the owner tried themselves, for one result. */
-export const useTested = (phase: Phase, result: PhaseResult) => useWords(`tested ${phase.id}`, result.id);
+const useTested = (phase: Phase, result: PhaseResult) => useWords(`tested ${phase.id}`, result.id);
 
 /** For the menu of the task. What stands here is part of the acceptance, once the owner gives it. */
 export function Tested({ phase, result, reads, close }: { phase: Phase; result: PhaseResult; reads: boolean; close: () => void }) {
