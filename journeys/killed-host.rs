@@ -1098,21 +1098,23 @@ fn a_page_does_not_bring_the_folders_of_a_deleted_project_back() {
 #[test]
 fn a_folder_that_cannot_be_removed_holds_up_no_other_project() {
     let place = Place::new();
-    place.script(
-        "implement",
-        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
-    );
     let (host, fail) = Orchard::start_and_fail_at(&place, "deleted folders removed");
     let mut all = vec![host.add_project_with(&place, &json!([]))];
     place.git(&["branch", "next"]);
     let other = json!({ "name": "Next", "repo": place.repo(), "git": place.repo().join(".git"),
         "base": "next", "checks": [] });
     all.push(text(&host.tap("/api/projects", &other)["id"]).to_owned());
+    for project in &all {
+        // Orchard makes its copy once somebody reads there.
+        host.get(&format!("/api/projects/{project}/downloads"));
+        assert!(!folders_of(&place, project).is_empty());
+    }
     // Whichever is deleted first is the one that stays, so the next deletion meets it.
     let archived = archive(&host, &all[0]);
     fs::write(&fail, "").unwrap();
     assert_eq!(delete(&host, &archived), None);
-    assert!(!fail.exists() && !folders_of(&place, &all[0]).is_empty());
+    assert!(!fail.exists(), "nobody tried to remove them");
+    assert!(!folders_of(&place, &all[0]).is_empty(), "it did not fail");
     let archived = archive(&host, &all[1]);
     fs::write(&fail, "").unwrap();
     assert_eq!(delete(&host, &archived), None);

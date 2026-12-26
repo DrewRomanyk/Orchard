@@ -1089,7 +1089,8 @@ async fn nothing_is_deleted_before_the_edits_of_a_stopped_worker_are_kept() -> R
     assert_eq!(store.not_kept("home", &shown.id).await?, []);
     desk.all_stopped().await?;
     assert_eq!(delete().await?, Tapped::Refused(Refusal::EditsNotKept));
-    assert_eq!(store.not_kept("home", &shown.id).await?, [worker.clone()]);
+    let left = store.not_kept("home", &shown.id).await?;
+    assert_eq!(left, std::slice::from_ref(&worker));
     assert!(store.set_aside(&worker, None).await?);
     assert_eq!(store.not_kept("home", &shown.id).await?, []);
     done(delete().await?);

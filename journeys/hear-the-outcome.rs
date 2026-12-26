@@ -549,21 +549,6 @@ fn a_line_for_a_bot_stands_in_and_the_job_of_the_bot_tells_how_it_went() {
     assert!(why.contains("Nobody can tell now what is at work"), "{why}");
     assert_eq!(desk.wishes(), 0);
 
-    // A page from before the project was archived does not even make Orchard look.
-    let path = |tap: &str| format!("/api/projects/{}/{tap}", desk.project);
-    let card = desk.host.get(&path("archive"));
-    let seen = json!({"newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
-        "pullRequests": [], "waitedForBy": []});
-    let archived = desk.host.tap(&path("archive"), &seen);
-    let looks = desk.follow().len();
-    let (_, why) = desk.host.refused(&at(&desk.artifact, "/act"), &tap(&now));
-    assert!(why.contains("You archived this project"), "{why}");
-    assert_eq!(desk.follow().len(), looks);
-    let pause = &archived[0]["pause"];
-    desk.host.tap(&path("bring-back"), &json!({"pause": pause}));
-    desk.host
-        .tap(&path("go-on"), &json!({"pause": pause, "starts": []}));
-
     // The old run failed. That says nothing about the line that comes now.
     let old = job(JOB, "1", "failed", Some("timed_out"));
     jobs(json!([old]));
@@ -797,5 +782,30 @@ fn a_tap_looks_first_for_a_part_that_is_only_a_proof() {
     assert_eq!(done["request"]["state"], "asked", "{done}");
     let now = desk.look();
     assert_eq!(now["actions"][0]["request"]["state"], "asked", "{now}");
+    desk.stop();
+}
+
+/// A page from before the project was archived does not even make Orchard look.
+#[test]
+fn a_tap_looks_at_nothing_in_an_archived_project() {
+    let desk = Desk::open(with_a_bot(), Orchard::start);
+    desk.says(
+        &json!({"turn_off": {"does": "remark", "with": {"text": "/off"},
+        "later": {"happened": [{"part": JOB, "is": "passed"}]}}}),
+    );
+    let now = desk.look();
+    let can = now["can"].as_array().unwrap();
+    let off = can.iter().find(|one| one["name"] == "turn_off").unwrap();
+    let mut tap = desk.tap();
+    tap["shown"] = off["shown"].clone();
+    let path = format!("/api/projects/{}/archive", desk.project);
+    let card = desk.host.get(&path);
+    let seen = json!({"newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": []});
+    desk.host.tap(&path, &seen);
+    let looks = desk.follow().len();
+    let (_, why) = desk.host.refused(&at(&desk.artifact, "/act"), &tap);
+    assert!(why.contains("You archived this project"), "{why}");
+    assert_eq!((desk.follow().len(), desk.wishes()), (looks, 0));
     desk.stop();
 }
