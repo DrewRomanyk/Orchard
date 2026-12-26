@@ -11,7 +11,10 @@ use std::{
 
 use futures_util::future::try_join_all;
 use serde::Deserialize;
-use tokio::{sync::oneshot, time::sleep};
+use tokio::{
+    sync::{Semaphore, oneshot},
+    time::sleep,
+};
 
 use super::{BEGAN, Demo, HOST, OVERRIDES, REVIEWED, REVIEWERS_COUNT};
 use crate::{
@@ -204,6 +207,8 @@ struct Visitor {
     folder: PathBuf,
     /// Tests know only one account.
     only: Option<&'static str>,
+    /// One permit for each task that goes out, once its work waits for its checks.
+    handed_in: Semaphore,
 }
 
 impl Orchard {
@@ -216,6 +221,7 @@ impl Orchard {
             owner: owner.into(),
             folder: demo.folder().into(),
             only: Some(STAND_IN),
+            handed_in: Semaphore::new(0),
         };
         visitor.let_spend(STAND_IN).await?;
         let web = story().projects.iter().find(|one| one.name == WEB);
@@ -244,6 +250,7 @@ impl Orchard {
             owner: owner.into(),
             folder: demo.folder().into(),
             only: None,
+            handed_in: Semaphore::new(0),
         };
         let (reviewers, tells) = (visitor(), visitor());
         self.until_closing("No rule waits for the reviewers", async move {
@@ -287,22 +294,8 @@ impl Visitor {
         for account in self.orchard.accounts().await? {
             self.let_spend(&account.id).await?;
         }
-        self.agree_to_kinds().await?;
-        // All of them first, because one can wait for another project's.
-        let mut all = Vec::new();
-        let mut projects = BTreeMap::new();
-        for told in &story.projects {
-            let id = self.add_project(told).await?;
-            let goals = self.add_initiatives(&id, told).await?;
-            for one in &told.tasks {
-                let mut task = self.new_task(&id, one).await?;
-                if let Some(name) = &one.initiative {
-                    task = self.put_into(&goals[name], &task).await?;
-                }
-                all.push((task, one));
-            }
-            projects.insert(&*told.name, id);
-        }
+        let (tasks, ()) = tokio::try_join!(self.add_all(), self.agree_to_kinds())?;
+        let (projects, mut all) = tasks;
         for project in projects.values() {
             self.let_a_flag_go_on(project).await?;
         }
@@ -315,7 +308,14 @@ impl Visitor {
         for project in projects.values() {
             self.set_lead(project).await?;
         }
+        let goes_out = |told: &ToDo| told.to >= Stand::Accepted;
+        let many = all.iter().filter(|(_, told)| goes_out(told)).count() as u32;
         let bring = async |task: &Task, told: &ToDo| {
+            // Checks run one after the other, and what goes out has the longest way after its own.
+            if !goes_out(told) {
+                let all = self.handed_in.acquire_many(many).await;
+                drop(all.expect("nobody closes it"));
+            }
             let links = told.links.iter().map(|link| self.link(task, link));
             tokio::try_join!(try_join_all(links), self.bring(task, told, told.to))?;
             match &told.ask {
@@ -337,6 +337,25 @@ impl Visitor {
         )?;
         try_join_all(projects.values().map(|id| self.until_still(id))).await?;
         Ok(())
+    }
+
+    /// All of them first, because one can wait for another project's.
+    async fn add_all(&self) -> Reply<(BTreeMap<&'static str, String>, Vec<(Task, &'static ToDo)>)> {
+        let mut all = Vec::new();
+        let mut projects = BTreeMap::new();
+        for told in &story().projects {
+            let id = self.add_project(told).await?;
+            let goals = self.add_initiatives(&id, told).await?;
+            for one in &told.tasks {
+                let mut task = self.new_task(&id, one).await?;
+                if let Some(name) = &one.initiative {
+                    task = self.put_into(&goals[name], &task).await?;
+                }
+                all.push((task, one));
+            }
+            projects.insert(&*told.name, id);
+        }
+        Ok((projects, all))
     }
 
     fn account<'a>(&self, told: &'a str) -> &'a str {
@@ -501,6 +520,11 @@ impl Visitor {
             phase.handoff_blocked.is_none()
                 && (answered || phase.status == PhaseStatus::Asks || is_proposed(phase))
         };
+        if to >= Stand::Accepted {
+            let handed = |phase: &Phase| phase.result.is_some();
+            self.wait(&task, 0, handed).await?;
+            self.handed_in.add_permits(1);
+        }
         loop {
             let now = self.wait(&task, 0, asks).await?;
             let phase = &now.phase_details[0];
@@ -671,6 +695,7 @@ impl Visitor {
             title: shown.title,
             text: shown.text,
             draft: shown.draft,
+            wish: None,
         };
         desk.send_pull_request(&self.owner, id, send).await?;
         for _ in 0..TRIES {
@@ -956,7 +981,7 @@ impl Visitor {
         Ok(())
     }
 
-    /// Nobody works in the project any more but those that the owner can watch, and no check runs.
+    /// Nobody works in the project any more but those that the owner can watch, and no result waits for a check.
     async fn until_still(&self, project: &str) -> Reply<()> {
         let desk = &self.orchard;
         let watched = |task: &TaskSummary| {
@@ -978,8 +1003,12 @@ impl Visitor {
                     continue;
                 }
                 let task = desk.task(&task.id).await?;
-                let rests =
-                    |phase: &Phase| phase.status != PhaseStatus::Working && is_checked(phase);
+                // The checks of a result say what there is to decide. Those of a question do not.
+                let rests = |phase: &Phase| match phase.status {
+                    PhaseStatus::Working => false,
+                    PhaseStatus::Asks | PhaseStatus::Continue => true,
+                    _ => is_checked(phase),
+                };
                 if !task.phase_details.iter().all(rests) {
                     return Ok(false);
                 }
