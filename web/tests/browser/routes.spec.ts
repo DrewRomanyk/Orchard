@@ -27,6 +27,10 @@ const ADDRESSES: Record<string, Address[]> = {
   ],
   "from the new frame": [
     ["#/settings", "Settings", "Settings"],
+    ["#/settings/appearance", "Appearance", "Settings"],
+    ["#/settings/notifications", "Notifications", "Settings"],
+    ["#/settings/connected-tools", "Connected tools", "Settings"],
+    ["#/settings/projects", "Projects", "Settings"],
     ["#/work", "All work", "All work"],
     // What was narrowed to a project is a page of its own now.
     ["#/work?state=waiting&project=prj-orchard", "Orchard", "Orchard"],
@@ -101,9 +105,11 @@ test("back and forward go through a project, a task and what needs you", async (
   };
   await (await sidebar(page)).getByRole("link", { name: "Settings" }).click();
   await step("#/settings", "Settings");
-  await page.getByRole("link", { name: "Projects" }).click();
-  await step("#/projects", "Projects");
-  await page.getByRole("main").getByRole("link", { name: "Orchard", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Projects" }).click();
+  await step("#/settings/projects", "Projects");
+  await page.getByRole("main").getByRole("link", { name: /^Orchard/ }).click();
+  await step("#/projects/prj-orchard/settings", "Settings of Orchard");
+  await (await sidebar(page)).getByRole("link", { name: "Orchard", exact: true }).last().click();
   await step("#/projects/prj-orchard", "Orchard");
   await page.getByRole("main").getByRole("link", { name: "Refuse late saves from a stopped worker" }).click();
   await step("#/tasks/t-late", "Refuse late saves from a stopped worker");

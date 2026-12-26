@@ -18,8 +18,6 @@ import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage } from "./screens/NewProject.tsx";
 import { ProjectPage } from "./screens/Project.tsx";
-import { ProjectsPage } from "./screens/Projects.tsx";
-import { ConnectedToolsPage } from "./screens/ConnectedTools.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
@@ -45,7 +43,7 @@ const ROUTES = [
   route("needs-you", () => <HomePage />),
   route("answers", () => <AnswersPage />),
   route("work", (_, query) => <WorkPage params={query} />),
-  route("projects", () => <ProjectsPage />),
+  route("projects", () => <SettingsPage section="projects" />),
   route("projects/new", (_, query) => <NewProjectPage thread={query.get("thread") || undefined} />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
   route("projects/:project/new", ({ project }, query) => (query.get("draft") === null && !query.get("thread") ? <NewTaskPage projectId={project} />
@@ -65,10 +63,14 @@ const ROUTES = [
   route("threads/:thread/task", ({ thread }, query) => <HandOverPage key={thread} id={thread} chosen={query.get("project") ?? undefined} />),
   route("threads/:thread", ({ thread }) => <ThreadPage key={thread} id={thread} />),
   route("accounts", () => <AccountsPage />),
-  route("connected-tools", () => <ConnectedToolsPage />),
+  route("connected-tools", () => <SettingsPage section="connected-tools" />),
   route("packs", (_, query) => <PacksPage params={query} />),
   route("kinds", () => <KindsPage />),
   route("settings", () => <SettingsPage />),
+  route("settings/appearance", () => <SettingsPage section="appearance" />),
+  route("settings/notifications", () => <SettingsPage section="notifications" />),
+  route("settings/connected-tools", () => <SettingsPage section="connected-tools" />),
+  route("settings/projects", () => <SettingsPage section="projects" />),
 ];
 
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. */

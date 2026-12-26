@@ -57,7 +57,7 @@ for (const name of tasks) {
 }
 
 for (const [file, name, path] of [
-  ["Home", "HomePage", paths.read.inbox], ["Projects", "ProjectsPage", paths.read.projects],
+  ["Home", "HomePage", paths.read.inbox],
   ["Accounts", "AccountsPage", paths.read.accounts], ["Packs", "PacksPage", paths.read.packs], ["Work", "WorkPage", paths.read.allTasks],
 ] as const) {
   test(`${name} is drawn`, async () => {
