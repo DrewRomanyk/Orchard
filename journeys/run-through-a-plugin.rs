@@ -641,7 +641,6 @@ hang
     let view = shop.host.until_status(&task, "Implement", "continue");
     // That agent had its own logins, so the owner says that they looked at what it did.
     let (path, mut goes_on) = resume(&view, "Implement");
-    goes_on["reviewed"] = true.into();
     shop.on_it((path, goes_on));
 
     shop.until_said(&task, "orchard take_messages: ");
@@ -1000,8 +999,7 @@ fn a_screen_from_before_the_account_was_confirmed_again_starts_nothing() {
     let lead = json!({ "accountId": shop.account, "startsItself": false });
     shop.host
         .tap(&format!("/api/projects/{project}/lead"), &lead);
-    let message = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0,
-        "reviewed": false });
+    let message = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0 });
     let taps = [
         resume(&stopped, "Implement"),
         start(&shop.host.task(&next), "Implement"),
@@ -1056,8 +1054,7 @@ fn an_account_that_the_owner_took_back_ends_its_run_and_is_as_new() {
     let lead = json!({ "accountId": shop.account, "startsItself": false });
     shop.host
         .tap(&format!("/api/projects/{project}/lead"), &lead);
-    let hello = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0,
-        "reviewed": false });
+    let hello = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0 });
     let hello = (format!("/api/projects/{project}/lead/messages"), hello);
     let taps = [start(&shop.host.task(&next), "Implement"), hello];
     let old = taps.clone().map(|(path, mut body)| {
@@ -1900,7 +1897,6 @@ fn that_somebody_wrote_to_the_agent_stays_with_the_work() {
     let view = shop.host.tap(&path, &back);
     says(&shop, &json!(false));
     let (path, mut goes_on) = resume(&view, "Implement");
-    goes_on["reviewed"] = true.into();
     shop.on_it((path, goes_on));
     let is_second =
         |one: &Value| one["run"]["generation"] == 2 && one["result"]["decision"].is_null();

@@ -71,6 +71,10 @@ impl Asks {
     }
 }
 
+/// Here a tap once said whether the owner had read what the last run did. It keeps its place, so
+/// that a tap from before that can come again.
+pub(crate) const LOOKED: bool = false;
+
 /// Where to run the next worker of a phase.
 #[derive(Clone, Copy, Debug)]
 pub struct Order<'a> {
@@ -99,8 +103,6 @@ pub struct Shown<'a> {
     pub save: i64,
     /// Where its later edits are kept, if it left any.
     pub set_aside: Option<&'a str>,
-    /// They say they looked at what it did with its own logins.
-    pub reviewed: bool,
     /// The accepted results of earlier phases that the next worker is told about.
     pub earlier: &'a [String],
     /// The messages that waited for the next worker. See [`crate::PhaseView::waiting`].
@@ -275,7 +277,7 @@ impl Store {
                 shown.base,
                 shown.save,
                 shown.set_aside,
-                shown.reviewed,
+                LOOKED,
                 (&earlier, &waiting),
             ),
         );
@@ -315,9 +317,6 @@ impl Store {
             && knew_the_pause(&mut tx, tap.space, phase, order.pause).await?;
         if !current {
             return Ok(Refusal::Outdated.into());
-        }
-        if shown.reviewed {
-            review(&mut tx, &old, tap.owner).await?;
         }
         let (is_for, builds_on) = (facts.is_for.clone(), facts.base.is_some());
         let handed = match hand_over(&mut tx, &old, Asker::Owner, &order, facts).await? {
@@ -410,15 +409,6 @@ impl Store {
             )
             .await?;
         Ok(stopped.rows_affected() == 1)
-    }
-
-    /// A person looked at what a stopped worker did with its own logins. Not before it stopped,
-    /// because it could still do more.
-    pub async fn confirm_reviewed(&self, worker: &Worker, person: &str) -> Result<bool> {
-        let mut tx = self.write().await?;
-        let reviewed = review(&mut tx, worker, person).await?;
-        tx.commit().await?;
-        Ok(reviewed)
     }
 
     /// Hand a fenced worker's phase to a new one. Everything it had not handled moves over.
@@ -861,6 +851,8 @@ pub(crate) async fn hand_over(
         Asker::Owner => Trigger::OwnerRequest,
         Asker::Host => Trigger::Replacement,
         Asker::News => Trigger::Awaited,
+        Asker::Answer => Trigger::Answered,
+        Asker::Approval => Trigger::ApprovedStart,
     };
     let policy = dispatch(
         tx,
@@ -888,7 +880,8 @@ pub(crate) async fn hand_over(
     ) {
         return Ok(Next::Refused(Refusal::Outdated));
     }
-    let handed = follow(tx, old, facts, order, asker != Asker::Owner).await?;
+    let automatic = !matches!(asker, Asker::Owner | Asker::Answer);
+    let handed = follow(tx, old, facts, order, automatic).await?;
     Ok(Next::Handed(handed))
 }
 
@@ -982,9 +975,8 @@ pub(crate) async fn insert_worker(
 
 /// What the Host knows about a fenced worker. `None` if it is active, replaced or unknown.
 pub(crate) async fn fenced(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Fenced>> {
-    let facts: Option<(bool, bool, bool, bool, bool, bool)> = sqlx::query_as(
-        "SELECT own_logins, stopped, reviewed_by IS NOT NULL, automatic,
-        let_go, aside_files IS NOT NULL
+    let facts: Option<(bool, bool, bool, bool, bool)> = sqlx::query_as(
+        "SELECT own_logins, stopped, automatic, let_go, aside_files IS NOT NULL
         FROM workers JOIN runs USING(space,phase,generation)
         JOIN ran_on USING(space,phase,generation)
         WHERE space=? AND phase=? AND generation=? AND state='fenced'",
@@ -994,36 +986,16 @@ pub(crate) async fn fenced(tx: &mut SqliteConnection, worker: &Worker) -> Result
     .bind(worker.generation)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((own_logins, stopped, reviewed, automatic, had_process, edits_kept)) = facts else {
+    let Some((own_logins, stopped, automatic, had_process, edits_kept)) = facts else {
         return Ok(None);
     };
     Ok(Some(Fenced {
         own_logins,
         stopped,
-        reviewed,
         automatic,
         had_process,
         edits_kept,
     }))
-}
-
-/// See [`Store::confirm_reviewed`].
-pub(crate) async fn review(
-    tx: &mut SqliteConnection,
-    worker: &Worker,
-    person: &str,
-) -> Result<bool> {
-    let reviewed = sqlx::query(
-        "UPDATE workers SET reviewed_by=?
-        WHERE space=? AND phase=? AND generation=? AND state='fenced' AND stopped=1",
-    )
-    .bind(person)
-    .bind(&worker.space)
-    .bind(&worker.phase)
-    .bind(worker.generation)
-    .execute(tx)
-    .await?;
-    Ok(reviewed.rows_affected() == 1)
 }
 
 pub(crate) async fn latest_save(

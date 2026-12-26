@@ -15,7 +15,6 @@ use orchard_store::{
 use sqlx::Result;
 
 const OLD: Tapped<Option<Handed>> = Tapped::Refused(Refusal::Outdated);
-const NOT_REVIEWED: Refusal = Refusal::Handoff(Blocked::NotReviewed);
 
 /// A thread that reads no folder.
 const EMPTY: Finds<'_> = Finds {
@@ -36,7 +35,6 @@ fn shown(thread: &ThreadView) -> TalkShown {
     TalkShown {
         generation: thread.run.generation,
         working: thread.status == LeadStatus::Working,
-        reviewed: false,
         newest: thread.newest,
     }
 }
@@ -201,7 +199,6 @@ async fn what_the_owner_writes_meanwhile_is_read_first_or_waits_for_a_tap() -> R
     let view = desk.thread(&id).await?;
     assert_eq!(view.status, LeadStatus::Stopped);
     assert!(view.waits.is_some());
-    assert!(!view.needs_review, "it had no logins of its own");
     let states: Vec<_> = desk.says(&id).await?.into_iter().map(|one| one.1).collect();
     let (answered, waits) = (Some(TalkState::Answered), Some(TalkState::Waits));
     assert_eq!(states, [answered, None, waits]);
@@ -305,7 +302,7 @@ async fn an_agent_answers_only_what_it_was_given() -> Result<()> {
 }
 
 #[tokio::test]
-async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account() -> Result<()> {
+async fn after_a_bad_end_the_owner_goes_on_also_on_another_account() -> Result<()> {
     let desk = Desk::open().await?;
     let store = &desk.store;
     let claude = AccountKind::Claude;
@@ -317,11 +314,7 @@ async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account
     assert!(limited.await?);
     desk.is_gone(&first).await?;
     let view = desk.thread(&id).await?;
-    assert_eq!(
-        (view.status, view.needs_review),
-        (LeadStatus::Stopped, true)
-    );
-    assert_eq!(desk.write(&id, None).await?, NOT_REVIEWED.into());
+    assert_eq!(view.status, LeadStatus::Stopped);
     let asks = Asks {
         model: Some("large".into()),
         effort: None,
@@ -335,12 +328,7 @@ async fn after_a_bad_end_the_owner_says_that_they_looked_also_on_another_account
         let wrote = store.write_in_thread(tap(), &id, None, shown, EMPTY, other);
         wrote.await
     };
-    assert_eq!(write(shown(&view)).await?, NOT_REVIEWED.into());
-    let looked = TalkShown {
-        reviewed: true,
-        ..shown(&view)
-    };
-    done(write(looked).await?).unwrap();
+    done(write(shown(&view)).await?).unwrap();
     let view = desk.thread(&id).await?;
     assert_eq!(
         (&*view.run.account, &view.run.asks, view.run.generation),

@@ -546,7 +546,6 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         // Nothing goes along by itself. The page sends what is on screen.
         let (path, mut body) = resume(&host.task(&task), "Implement");
         host.choose(&mut body, &account);
-        body["reviewed"] = true.into();
         host.tap(&path, &body);
         let after = host.until_status(&task, "Implement", "stopped");
         let after = phase(&after, "Implement");

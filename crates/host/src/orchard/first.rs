@@ -42,7 +42,7 @@ impl Orchard {
         // What is known already comes first, so that no tool is asked for nothing.
         told(&view, position)?;
         if let StartedBy::Itself = by
-            && let Some(why) = self.tools.just_said_no(account)
+            && let Some(why) = self.just_said_no(account)
         {
             // Or a tool that is signed out would be asked again after every change here.
             return Err(Refusal::new(Problem::Blocked, why));

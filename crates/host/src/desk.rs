@@ -188,6 +188,7 @@ desk! {
         /// Starts the project's program from a result, and answers before its page is there.
         start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
         stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
+        set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;

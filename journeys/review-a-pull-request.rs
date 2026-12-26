@@ -375,7 +375,7 @@ fn one_tap_reviews_exactly_what_was_shown() {
     assert!(because.contains("no Lead reads it"), "{because}");
     let hand_over = json!({
         "requestId": new_id(), "version": question["version"], "accountId": STAND_IN,
-        "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [], "reviewed": false,
+        "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
     });
     let to_lead = format!("/api/requests/{}/ask-lead", text(&question["id"]));
     let (_, why) = orchard.refused(&to_lead, &hand_over);

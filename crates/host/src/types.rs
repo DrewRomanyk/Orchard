@@ -248,6 +248,9 @@ sent! {
         prepared: String,
         /// Absent means every question goes to the owner.
         lead: Lead,
+        /// What new work in the project runs on unless its task or its phase had another one. It is
+        /// only a proposal: each tap still names its own. Absent if the owner chose none yet.
+        agent: Agent,
         /// Tasks under way that keep the checks from their first approval, because the
         /// project's changed since. Absent if there are none.
         older_checks: Vec<OlderChecks>,
@@ -259,6 +262,13 @@ sent! {
         /// The one check that runs in the project now. Those of its other tasks wait for it. Absent
         /// if none runs.
         running_check: RunningCheck,
+    }
+
+    struct Agent {
+        account_id: Id,
+        ;
+        /// Absent if the owner chose nothing.
+        asks: Asks,
     }
 
     /// Only the owner's own taps start anything in a paused project. Everything that would ask them
@@ -505,8 +515,6 @@ sent! {
         is_ending: bool,
         /// Questions and results that it got since the owner last did something in the project.
         had: i64,
-        /// Asking it needs the owner to say they looked at what its last run did.
-        needs_review: bool,
         /// Questions it has not settled yet. Its next run gets them.
         waiting: Vec<Message>,
         ;
@@ -669,7 +677,7 @@ sent! {
         /// Send it back with Ask me first.
         number: i64,
         account_id: Id,
-        /// Those that had no worker yet.
+        /// Those that got no worker since.
         phase_ids: Vec<Id>,
         by: String,
         at: String,
@@ -681,6 +689,21 @@ sent! {
         /// What each of them asks its tool for. Absent if the owner chose nothing.
         asks: Asks,
         /// It should have started and could not, in a sentence. Orchard tries again.
+        stuck: String,
+    }
+
+    /// The owner answered with Answer and continue, and the phase did not go on yet. Any other start of
+    /// it uses this up.
+    struct GoesOn {
+        /// Send it back with Ask me first.
+        number: i64,
+        account_id: Id,
+        /// False once it ended. `says` then has the reason, and the owner can still continue it.
+        holds: bool,
+        /// A sentence.
+        says: String,
+        ;
+        /// As in `StartsItself`.
         stuck: String,
     }
 
@@ -899,8 +922,6 @@ sent! {
         status: PhaseStatus,
         /// The project's base branch has newer commits than `baseCommit`.
         base_moved: bool,
-        /// Continue needs the owner to say they looked at what the last worker did.
-        needs_review: bool,
         /// It began, and now it waits for something in another task. It goes on, and
         /// `Task.plan.says` names what is missing.
         went_ahead: bool,
@@ -941,6 +962,8 @@ sent! {
         /// do that without asking. Absent for a phase that builds on another one, that only reads or
         /// that cannot be continued now.
         newer_base: String,
+        /// Absent if no answer lets it go on by itself, and once it did.
+        goes_on: GoesOn,
         run: Run,
         save: Save,
         result: PhaseResult,
@@ -957,6 +980,8 @@ sent! {
         generation: i64,
         account_id: Id,
         started_at: String,
+        /// It could reach outside with logins of its own, so Orchard cannot know all that it did.
+        own_logins: bool,
         /// The design approval it worked from, and the revision that approved.
         publication: i64,
         revision: i64,
@@ -1304,8 +1329,6 @@ sent! {
         /// Orchard still cleans up after the last run, so no other one can start yet. That takes a
         /// moment. If it takes long, the log says why.
         is_ending: bool,
-        /// The next run needs the owner to say that they looked at what the last one did.
-        needs_review: bool,
         /// An agent wrote something that the owner did not have on screen yet, on any device. Never
         /// for the owner's own words.
         unread: bool,
@@ -2401,6 +2424,14 @@ received! {
         asks: Option<Asks>,
     }
 
+    struct SetAgent {
+        request_id: RequestId,
+        /// Absent takes it away. The page then asks at each start.
+        agent: Option<Agent>,
+        /// `Project.agent` on screen.
+        was: Option<Agent>,
+    }
+
     struct LeadShown { account_id: Id, starts_itself: bool, asks: Option<Asks>, }
 
     /// One tap for a review: the task, its design as shown, and its first worker. Everything is
@@ -2464,7 +2495,8 @@ received! {
         starts_itself: Option<ByItself>,
     }
 
-    /// Phases without a worker so far, and the account that they start on.
+    /// The phases that start by themselves, and the account for that. One that had a worker goes on
+    /// from its save.
     struct ByItself {
         account_id: Id,
         phase_ids: Vec<Id>,
@@ -2473,9 +2505,12 @@ received! {
         /// `Task.startsBefore`, or 0 and false if it is absent.
         before: StartsShown,
         asks: Option<Asks>,
+        /// It becomes `Project.agent`, unless there is one by then.
+        keep: Option<bool>,
     }
 
-    /// The same for a design that is approved already. It takes the place of an earlier one.
+    /// The same for a design that is approved already, and only for phases without a worker so far.
+    /// It takes the place of an earlier one.
     struct StartByItself {
         request_id: RequestId,
         account_id: Id,
@@ -2492,10 +2527,10 @@ received! {
         asks: Option<Asks>,
     }
 
-    /// Nothing of the task starts by itself any more.
+    /// Nothing of this starts by itself any more.
     struct AskFirst {
         request_id: RequestId,
-        /// `StartsItself.number` on screen.
+        /// `StartsItself.number` or `GoesOn.number` on screen.
         number: i64,
     }
 
@@ -2558,6 +2593,8 @@ received! {
         /// `Task.pace` on screen, with `pause`.
         pace: Option<i64>,
         asks: Option<Asks>,
+        /// As in `ByItself`.
+        keep: Option<bool>,
     }
 
     struct Continue {
@@ -2575,8 +2612,6 @@ received! {
         /// What the next worker gets, as shown.
         earlier: Vec<Id>,
         waiting: Vec<Id>,
-        /// The owner looked at what the last worker did.
-        reviewed: bool,
         /// The newest save and set-aside edits on screen.
         save: i64,
         set_aside: Option<String>,
@@ -2777,6 +2812,18 @@ received! {
         generation: i64,
         working: bool,
         outdates: Option<Id>,
+        /// With the same tap: the phase goes on once, as soon as it can. Absent only records the
+        /// answer.
+        continues: Option<Continues>,
+    }
+
+    /// `Phase.run` on screen, which goes on with the same account, model and effort. Refused if it was
+    /// at work.
+    struct Continues {
+        account_id: Id,
+        asks: Option<Asks>,
+        /// `Task.plan.version` on screen.
+        plan: i64,
     }
 
     struct Take { request_id: RequestId, version: i64, }
@@ -2795,8 +2842,6 @@ received! {
         /// That run was still going on, so the question goes to it and nothing starts.
         working: bool,
         waiting: Vec<Id>,
-        /// The owner looked at what the Lead's last run did.
-        reviewed: bool,
         /// `Paused.number` on screen. Not compared if the Lead was at work. Absent if the project is
         /// not paused.
         pause: Option<i64>,
@@ -2818,8 +2863,6 @@ received! {
         working: bool,
         /// The last message on screen, or 0.
         newest: i64,
-        /// The owner looked at what the Lead's last run did.
-        reviewed: bool,
         /// As in `AskLead`.
         pause: Option<i64>,
     }
@@ -2883,8 +2926,6 @@ received! {
         working: bool,
         /// `Thread.newest` on screen.
         newest: i64,
-        /// The owner looked at what the last run did.
-        reviewed: bool,
     }
 
     /// The page showed the thread. It starts nothing and approves nothing.

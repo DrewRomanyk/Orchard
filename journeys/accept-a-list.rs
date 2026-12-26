@@ -524,7 +524,6 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
             Unfit::DesignWaits(task(&there)),
         ),
         (starts("nobody", "Implement"), Unfit::NoSuchAccount),
-        (starts("plugged", "Implement"), Unfit::AccountOfPlugin),
         (starts("codex", "Paint"), Unfit::NoSuchPhase("Paint".into())),
         (waits(new("format"), merged), Unfit::Wait(Refused::Itself)),
         (
@@ -816,7 +815,6 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
             generation: 1,
             working: true,
             newest: newest.last().map_or(0, |line| line.seq),
-            reviewed: false,
         };
         let says = Some(says.into());
         let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
@@ -867,7 +865,6 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
         generation: 1,
         working: false,
         newest: own,
-        reviewed: true,
     };
     let says = Some("Make the export smaller.".into());
     let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
@@ -1028,7 +1025,6 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
     let shown = TalkShown {
         generation: lead.generation,
         working: false,
-        reviewed: true,
         newest: said[0].seq,
     };
     let says = Some("And now?".into());

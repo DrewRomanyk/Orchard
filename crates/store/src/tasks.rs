@@ -5,7 +5,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, add, is_as_shown, told},
+    beforehand::{ByItself, Had, add, is_as_shown, told},
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
     drafts::{End, end},
@@ -164,7 +164,8 @@ impl Store {
     }
 
     /// Approve exactly one revision. It closes the questions about the approval before it, stops
-    /// every worker of the task and tells each unfinished phase that had one. It starts nothing.
+    /// every worker of the task and tells each unfinished phase that had one. It starts nothing
+    /// itself. [`Approve::starts`] says what may start from here on.
     ///
     /// The number is always new, so an answer to a closed question can never match again, even
     /// if an old revision is restored. A finished phase stays done for the revision it was for.
@@ -284,7 +285,7 @@ impl Store {
         }
         settle(&mut tx, space, &[task], New::default()).await?;
         if let Some(starts) = shown.starts
-            && let Err(refusal) = add(&mut tx, tap, task, starts).await?
+            && let Err(refusal) = add(&mut tx, tap, task, starts, Had::Workers).await?
         {
             return Ok(refusal.into());
         }

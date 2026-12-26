@@ -13,7 +13,7 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, StartsShown, add},
+    beforehand::{ByItself, Had, StartsShown, add},
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
@@ -152,7 +152,6 @@ pub enum Unfit {
     NoSuchPhase(String),
     NoSuchAccount,
     /// Each run on an account of a plugin needs its own tap.
-    AccountOfPlugin,
     /// There is none with this ID in the project.
     NoSuchInitiative,
     InitiativeComplete(String),
@@ -488,7 +487,7 @@ impl Store {
                 before: StartsShown::default(),
                 asks: asks.get(&*line.key).unwrap_or(&Asks::NOTHING),
             };
-            if let Err(why) = add(&mut tx, tap, task, by_itself).await? {
+            if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));
             }
         }
@@ -953,18 +952,14 @@ async fn fits(
         if let Some(name) = starts.phases.iter().find(|name| !has(name)) {
             return Ok(line.unfit(Unfit::NoSuchPhase(name.clone())));
         }
-        let of_plugin: Option<bool> = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
-            FROM accounts a WHERE a.space=? AND a.id=?",
-        )
-        .bind(space)
-        .bind(&starts.account)
-        .fetch_optional(&mut *tx)
-        .await?;
-        match of_plugin {
-            None => return Ok(line.unfit(Unfit::NoSuchAccount)),
-            Some(true) => return Ok(line.unfit(Unfit::AccountOfPlugin)),
-            Some(false) => {}
+        let is_there: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts WHERE space=? AND id=?)")
+                .bind(space)
+                .bind(&starts.account)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !is_there {
+            return Ok(line.unfit(Unfit::NoSuchAccount));
         }
     }
     Ok(Ok(()))

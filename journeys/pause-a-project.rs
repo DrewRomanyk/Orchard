@@ -399,7 +399,6 @@ async fn a_page_that_missed_what_was_said_about_a_task_lets_nothing_go() -> Resu
             base: "base",
             save: 0,
             set_aside: None,
-            reviewed: false,
             earlier: &[],
             waiting: &[],
             newer: None,
