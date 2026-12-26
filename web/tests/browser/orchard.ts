@@ -102,10 +102,12 @@ export async function sidebar(page: Page): Promise<Locator> {
   return nav;
 }
 
-/** The menu "New", which this opens. On a phone it stands above the page. Until the projects are here, it cannot name a task. */
+/** The menu "New", which this opens. On a phone it stands above the page, or in the drawer if the page needs that room. Until the projects are here, it cannot name a task. */
 export async function newThings(page: Page): Promise<Locator> {
   await expect(page.locator("[role=dialog][data-closed]")).toHaveCount(0);
-  await page.getByRole("button", { name: "New", exact: true }).click();
+  const button = page.getByRole("button", { name: "New", exact: true });
+  if (!await button.isVisible()) await sidebar(page);
+  await button.click();
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   return menu;
@@ -128,32 +130,45 @@ export async function asBefore(page: Page, path: string): Promise<{ asked: Promi
   return { asked, hear: () => page.unroute(path) };
 }
 
-/** What a link in the overview of a task opens: it stands beside the task, or on a phone in its place. */
-export const opened = (page: Page): Locator => page.getByRole(test.info().project.name === "phone" ? "tabpanel" : "complementary");
-
-/** Goes back to the overview of a task, if another tab took its place. */
-export async function overview(page: Page): Promise<void> {
-  const tab = page.getByRole("tab", { name: "Overview" });
-  if (await tab.getAttribute("aria-selected") !== "true") await tab.click();
-  await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
+/** One of the things that one can do with a page, in its "…". */
+export async function pick(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
-/** Goes to the end of an open log, like whoever wants to have it in front of them. */
-export async function toEnd(page: Page): Promise<void> {
-  const log = opened(page).getByRole("log");
-  await expect(log).toBeVisible();
-  const down = opened(page).getByRole("button", { name: "Latest" });
-  // A short one has its end on screen already.
-  await page.waitForTimeout(100);
-  if (await down.count()) await down.click();
-  await expect(down).toHaveCount(0);
+/** The bar at the bottom, with what the owner decides now. */
+export const dock = (page: Page): Locator => page.locator("#dock");
+
+/** A step on the way of a task. It is a link, unless nobody got there yet. */
+export const step = (page: Page, name: string): Locator =>
+  page.getByRole("list", { name: "The way of this task" }).getByRole("link", { name: new RegExp(`^${name} ?, `) });
+
+/** What a task is at, and who worked on it last. */
+export const standing = (page: Page): Locator => page.locator("#main header p").first();
+
+/** Opens the menu of a task, takes this from it, and gives the window that it opens. */
+export async function more(page: Page, name: string | RegExp): Promise<Locator> {
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await page.getByRole("menuitem", { name }).click();
+  const window = page.getByRole("dialog");
+  await expect(window).toBeVisible();
+  return window;
 }
 
-/** Opens the last worker's log and goes to its end, as the owner has to before they say they looked. */
-export async function readWorkerLog(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Open its log" }).click();
-  await toEnd(page);
-  await overview(page);
+/** Opens what one looks up now and then about a task, and gives it. */
+export async function about(page: Page): Promise<Locator> {
+  await page.getByRole("link", { name: "About this task" }).click();
+  // On a phone it takes the place of the page.
+  const panel = page.getByRole("complementary", { name: "This task" }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: "This task" }) }));
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** The filled button of a design approves it and starts nothing, once the owner chose that way. */
+export async function startLater(page: Page): Promise<Locator> {
+  await dock(page).getByRole("button", { name: "Other ways" }).click();
+  await page.getByRole("menuitemradio", { name: "Approve, start later" }).click();
+  return dock(page).getByRole("button", { name: "Approve, start later" });
 }
 
 /** Finds what automated checks can find: names, headings, contrast, touch size and sideways scroll. */
@@ -170,7 +185,7 @@ export async function audit(page: Page): Promise<void> {
       el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest("[inert]") && !el.closest(".unseen, .skip");
 
     if (document.documentElement.scrollWidth > innerWidth) problems.push(`scrolls sideways by ${document.documentElement.scrollWidth - innerWidth}`);
-    for (const el of document.querySelectorAll("[role=tabpanel], .page")) if (el.scrollWidth > el.clientWidth + 1) say("scrolls sideways", el);
+    for (const el of document.querySelectorAll(".page")) if (el.scrollWidth > el.clientWidth + 1) say("scrolls sideways", el);
 
     const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
     for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) problems.push(`the ID ${id} is used twice`);

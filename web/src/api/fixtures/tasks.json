@@ -19,6 +19,7 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
     "onlyReads": false,
     "priority": {
@@ -46,6 +47,7 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
     "onlyReads": false,
     "priority": {
@@ -73,6 +75,7 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
     "onlyReads": false,
     "priority": {
@@ -100,6 +103,7 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
     "onlyReads": false,
     "priority": {
@@ -127,6 +131,7 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
     "onlyReads": false,
     "priority": {
@@ -154,6 +159,7 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
     "onlyReads": false,
     "priority": {
@@ -181,6 +187,7 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
     "onlyReads": false,
     "priority": {
@@ -208,6 +215,7 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
     "onlyReads": false,
     "priority": {
@@ -235,6 +243,7 @@
     ],
     "stage": "on_its_way",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
     "onlyReads": false,
     "priority": {

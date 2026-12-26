@@ -119,7 +119,8 @@ export function openAddress(later: (code: string) => void): string | undefined {
   const first = takeCode();
   arrive();
   addEventListener("click", (event) => {
-    link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]") ?? undefined;
+    // One of the frame can lead to where a link of the page leads too, and is not there to come back to.
+    link = (event.target as Element | null)?.closest<HTMLAnchorElement>("#main a[href]") ?? undefined;
   }, true);
   addEventListener("popstate", () => {
     leave();
@@ -204,9 +205,3 @@ export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shif
 /** Opens something in the panel, or puts it in the place of what is open there. */
 export const openPanel = (panel: string): void => go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
 export const closePanel = (): void => back(withPanel(place.hash), true);
-
-/** Goes back if the owner came from there, so that their place is kept. */
-export function returnTo(to: string): void {
-  if (entry.from !== undefined && same(entry.from) === same(to)) history.back();
-  else go(to);
-}

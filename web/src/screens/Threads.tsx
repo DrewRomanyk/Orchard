@@ -130,7 +130,7 @@ function Begin({ last }: { last: Thread | undefined }) {
     <section aria-label="Your first message" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <Field id="new-thread" label="What do you want to think over?" placeholder="Think something over with an agent…" busy={closed} tap={tap} written={{ text: draft.text, told: undefined, set: (text = "") => set({ text }) }}
         tools={<ThreadTool group="new-thread" accounts={accounts} payer={paying} disabled={closed} pick={(id) => set({ account: id !== before?.accountId ? id : undefined })} />}>
-        <Act look="go" {...(tries ? { size: "sm" as const } : { className: ROUND })} button={tap} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && COPYING)} about={`${notesOf("new-thread")} ${FOLDER_SAYS}`} onAct={(was) => {
+        <Act look="go" {...(tries ? { size: "sm" as const } : { className: ROUND })} button={tap} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && COPYING)} about={`${notesOf("new-thread", account)} ${FOLDER_SAYS}`.trim()} onAct={(was) => {
           const by = payer.of(was.payer);
           if (!by) return;
           const { path, git, commit } = was.folder ?? {};
@@ -159,8 +159,8 @@ function ThreadTool({ group, accounts, payer, disabled, pick }: { group: string;
   return <Tool account={payer.payer.account} asks={payer.asking.asks} who="thread" disabled={disabled}><Pays group={group} accounts={accounts} payer={payer} pick={pick} /></Tool>;
 }
 
-export const theAgent = ({ id, status, run, needsReview }: Thread): Answers => ({
-  is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run, needsReview,
+export const theAgent = ({ id, status, run }: Thread): Answers => ({
+  is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run,
   stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) },
 });
 

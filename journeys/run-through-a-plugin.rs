@@ -61,7 +61,7 @@ def describe():
     chooses = "yes" if lists else "no"
     can |= {"sandbox": "no", "model": chooses, "effort": chooses, "confirmStop": product["proves"]}
     return {"format": 1, "name": "Workshop", "version": "1", "accounts": [{
-        "id": "somebody", "name": "Agent", "version": "1", "pays": "nobody", "reach": "own_logins",
+        "id": "somebody", "name": "Agent", "version": "1", "pays": product.get("pays", "nobody"), "reach": "own_logins",
         "about": product.get("about", "It follows a script."), "ready": {"is": "yes"}, "can": can,
         "calls": ["models"] if lists else [],
     }]}
@@ -411,15 +411,20 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     let task = shop.begin();
     let done = shop.host.until_checked(&task, "Implement");
     assert_eq!(phase(&done, "Implement")["status"], "result");
-    // The next phase needs a tap of its own, whatever the account may spend.
-    let ask = json!({
-        "accountId": shop.account, "phaseIds": [phase(&done, "Verify")["id"]], "publication": 1,
+    // The owner approves that the next phase starts there too, for what they confirmed about it.
+    let mut ask = json!({
+        "accountId": shop.account, "phases": seen_phases(&done, &["Verify"]), "publication": 1,
         "newest": 1, "plan": done["plan"]["version"], "before": { "number": 0, "holds": false },
+        "signedIn": "somebody else",
     });
     let path = format!("/api/tasks/{task}/start-by-itself");
-    let (status, why) = shop.host.refused(&path, &ask);
-    assert_eq!(status, 422);
-    assert!(why.contains("each start on it needs your tap"), "{why}");
+    assert_eq!(shop.host.refused(&path, &ask).0, 409);
+    shop.host.choose(&mut ask, &shop.account);
+    shop.host.tap(&path, &ask);
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let account = &shop.account;
+    shop.host
+        .tap(&format!("/api/accounts/{account}/budget"), &budget);
     // Its lines come about once a second, so they can be later than its result.
     shop.until_said(&task, "I am done.");
     let last_line = Instant::now();
@@ -436,6 +441,47 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     assert_eq!(log.matches("I am done.").count(), 1, "{log}");
     assert!(!log.contains("may be missing"), "{log}");
     has_no_token(&log);
+    // Nobody tapped again.
+    shop.host.until_status(&task, "Verify", "result");
+    assert_eq!(shop.starts(), 2);
+    shop.host.stop();
+}
+
+/// The approval of a design is the owner's yes to each run that it names, on a Claude plan too. So what
+/// stands beside the account must not promise a tap before each.
+#[test]
+fn what_the_page_says_about_a_claude_plan_is_what_happens() {
+    let shop = Workshop::like(&json!({ "proves": "yes", "pays": "claude_plan" }), WORKS);
+    let pays = shop.shown()["pays"].clone();
+    assert_eq!(
+        pays,
+        "The plugin says: your Claude plan, within its limits. It runs only what you start, \
+         approve or answer."
+    );
+    let budget = json!({ "budget": "no_limit", "was": "not_set" });
+    let path = format!("/api/accounts/{}/budget", shop.account);
+    shop.host.tap(&path, &budget);
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.host.add_task(&project, "Quiet hours");
+    let shown = shop.host.task(&task);
+    let mut starts = json!({
+        "accountId": shop.account, "publication": 1, "newest": 1,
+        "phases": seen_phases(&shown, &["Implement", "Verify"]),
+        "plan": shown["plan"]["version"], "before": { "number": 0, "holds": false },
+    });
+    shop.host.choose(&mut starts, &shop.account);
+    let path = format!("/api/tasks/{task}/start-by-itself");
+    shop.host.tap(&path, &starts);
+    for (name, ran) in [("Implement", 1), ("Verify", 2)] {
+        shop.host.until_status(&task, name, "result");
+        assert_eq!(shop.starts(), ran, "{name}");
+        shop.host.accept(&task, name, true);
+    }
+    // It names no other phase, so there the owner starts the next one.
+    std::thread::sleep(Duration::from_secs(1));
+    let shown = shop.host.task(&task);
+    assert_eq!(phase(&shown, "Review")["status"], "ready");
+    assert_eq!(shop.starts(), 2);
     shop.host.stop();
 }
 
@@ -639,10 +685,7 @@ hang
     shop.host.tap(&path, &back);
     shop.until_clean();
     let view = shop.host.until_status(&task, "Implement", "continue");
-    // That agent had its own logins, so the owner says that they looked at what it did.
-    let (path, mut goes_on) = resume(&view, "Implement");
-    goes_on["reviewed"] = true.into();
-    shop.on_it((path, goes_on));
+    shop.on_it(resume(&view, "Implement"));
 
     shop.until_said(&task, "orchard take_messages: ");
     let log = shop.log(&task);
@@ -1000,8 +1043,7 @@ fn a_screen_from_before_the_account_was_confirmed_again_starts_nothing() {
     let lead = json!({ "accountId": shop.account, "startsItself": false });
     shop.host
         .tap(&format!("/api/projects/{project}/lead"), &lead);
-    let message = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0,
-        "reviewed": false });
+    let message = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0 });
     let taps = [
         resume(&stopped, "Implement"),
         start(&shop.host.task(&next), "Implement"),
@@ -1056,8 +1098,7 @@ fn an_account_that_the_owner_took_back_ends_its_run_and_is_as_new() {
     let lead = json!({ "accountId": shop.account, "startsItself": false });
     shop.host
         .tap(&format!("/api/projects/{project}/lead"), &lead);
-    let hello = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0,
-        "reviewed": false });
+    let hello = json!({ "text": "Hello.", "generation": 0, "working": false, "newest": 0 });
     let hello = (format!("/api/projects/{project}/lead/messages"), hello);
     let taps = [start(&shop.host.task(&next), "Implement"), hello];
     let old = taps.clone().map(|(path, mut body)| {
@@ -1899,8 +1940,7 @@ fn that_somebody_wrote_to_the_agent_stays_with_the_work() {
     back["note"] = "Say when.".into();
     let view = shop.host.tap(&path, &back);
     says(&shop, &json!(false));
-    let (path, mut goes_on) = resume(&view, "Implement");
-    goes_on["reviewed"] = true.into();
+    let (path, goes_on) = resume(&view, "Implement");
     shop.on_it((path, goes_on));
     let is_second =
         |one: &Value| one["run"]["generation"] == 2 && one["result"]["decision"].is_null();

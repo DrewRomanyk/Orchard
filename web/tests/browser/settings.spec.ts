@@ -162,7 +162,7 @@ test("projects in settings leads straight to each project's settings", async ({ 
 });
 
 test("12 or 24 hours counts for every time, also in another tab", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-aside");
+  await orchard.open("tasks/t-pays");
   const times = page.locator("time");
   const all = async () => { await expect(times.first()).toBeVisible(); return times.allTextContents(); };
   for (const time of await all()) expect(time).toMatch(/\d\d:\d\d$/);
@@ -173,7 +173,7 @@ test("12 or 24 hours counts for every time, also in another tab", async ({ page,
 
   await expect(times.first()).toHaveText(/ [ap]m$/);
   for (const time of await all()) expect(time).toMatch(/\d?\d:\d\d [ap]m$/);
-  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await page.goto(`${orchard.url}#/tasks/t-late?show=log`);
   for (const time of await all()) expect(time).toMatch(/\d?\d:\d\d [ap]m$/);
   orchard.mock.stop();
   await expect(page.getByText(/This is how things were at \d?\d:\d\d [ap]m\./)).toBeVisible();

@@ -8,7 +8,9 @@ use std::{
 };
 
 use orchard_core::RunFor;
-use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
+use orchard_runner::{
+    Branch, Chosen, Commit, Error, Project, Repository, move_away, remove_what_moved,
+};
 use orchard_store::{
     self as store, Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker,
 };
@@ -24,7 +26,7 @@ use super::{
     owner::outdated,
     places, runner, sentence, show,
 };
-use crate::types::{CheckCommand, Problem, Refusal};
+use crate::types::{CheckCommand, CheckState, Preview, PreviewState, Problem, Refusal, Trial};
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
 /// is always read again.
@@ -92,7 +94,7 @@ pub fn real_folder(repo: &str) -> Reply<PathBuf> {
 }
 
 /// Whether it looks like the top folder of one.
-fn is_repository(folder: &Path) -> bool {
+pub fn is_repository(folder: &Path) -> bool {
     folder.join(".git").exists() || folder.join("HEAD").is_file()
 }
 
@@ -204,6 +206,45 @@ fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen
 }
 
 impl Orchard {
+    /// Whether something that Orchard started for it still reads or writes there. Its workers are in the
+    /// store.
+    pub(super) fn uses_its_folders(&self, project: &str) -> bool {
+        let tried = |trial: &Trial| trial.state == CheckState::Running;
+        let shown = |one: &Preview| one.project_id == project && one.state != PreviewState::Ended;
+        self.checks.is_busy(project)
+            || self.trials_of(project).iter().any(tried)
+            || self.all_previews().iter().any(shown)
+    }
+
+    /// The folders of deleted projects. What is left over is tried again at the next start.
+    pub(super) async fn remove_deleted(&self) {
+        let removed = async {
+            for (project, runs) in self.store.deletions(SPACE).await? {
+                let folders = self.places.of_project(&project, &runs);
+                let mut open = self.copies.lock().await;
+                folders.iter().for_each(|folder| drop(open.remove(folder)));
+                drop(open);
+                // One that cannot go keeps none of the others here.
+                let gone = blocking(move || {
+                    let away: Vec<_> = folders.iter().map(|one| move_away(one)).collect();
+                    fault::point("deleted folders moved away");
+                    let gone: Vec<_> = folders.iter().map(|one| remove_what_moved(one)).collect();
+                    away.into_iter().try_for_each(|one| one.map(drop))?;
+                    gone.into_iter().collect::<orchard_runner::Result<()>>()
+                });
+                gone.await??;
+                self.store.deleted(SPACE, &project).await?;
+            }
+            Ok::<_, Refusal>(())
+        };
+        if let Err(why) = removed.await {
+            eprintln!(
+                "Some folders of a deleted project are still there: {}",
+                why.message
+            );
+        }
+    }
+
     /// A demo touches nothing of the owner's.
     pub(super) fn not_in_a_demo(&self, folder: &Path) -> Reply<()> {
         if self

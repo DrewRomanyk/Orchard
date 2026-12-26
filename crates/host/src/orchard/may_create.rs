@@ -21,7 +21,7 @@ use super::{
     Orchard, Reply, SPACE,
     agents_outside::NOT_YOURS,
     artifacts::is_of_gh,
-    fault,
+    fault, lock,
     owner::{did, outdated, tap},
     runner,
     runs::now,
@@ -337,14 +337,20 @@ impl Orchard {
         })
     }
 
-    /// The one that the owner can send now with their own tap.
+    /// The one that the owner can send now with their own tap. With `accepting`, also one that only
+    /// waits until these files are accepted.
     pub(super) async fn wish_to_send(
         &self,
         view: &TaskView,
         project: &ProjectView,
+        accepting: Option<&str>,
     ) -> Reply<Option<WishView>> {
         let wish = self.store.wish(SPACE, &view.summary.id).await?;
-        let Some(wish) = wish.filter(|wish| wish.state == WishState::Asks) else {
+        let Some(wish) = wish.filter(|wish| match wish.state {
+            WishState::Asks => true,
+            WishState::Waits => accepting.is_some() && accepting == wish.files.as_deref(),
+            _ => false,
+        }) else {
             return Ok(None);
         };
         let old = self.is_old(&wish, project).await?;
@@ -732,6 +738,10 @@ impl Orchard {
             if self.is_closing() {
                 return;
             }
+            // The owner sends this one with the tap that accepted it.
+            if lock(&self.accepting).contains(&one.task) {
+                continue;
+            }
             fault::point("create chosen");
             let Err(refusal) = self.create_one(&one).await else {
                 tries.remove(&one.result);
@@ -789,7 +799,7 @@ impl Orchard {
         if wish.is_none() && (rule.right.who != Who::ByItself || !one.is_new) {
             return Ok(());
         }
-        let ready = self.ready_to_send(&one.task).await?;
+        let ready = self.ready_to_send(&one.task, None).await?;
         let becomes = ready.shown.sends.becomes.as_ref();
         let becomes = becomes.map(|one| (&one.kind_id, one.shown.as_ref()));
         if becomes != Some((&rule.kind, Some(&rule.digest))) {

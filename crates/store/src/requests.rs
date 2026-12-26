@@ -8,13 +8,15 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    beforehand::{Seen, add_answer, is_as_seen},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     leads::route_question,
+    pauses::PauseShown,
     results::{Receiver, outdate_proposal},
     runs::{Ending, close_run},
     values::{PhaseFacts, from_json, json, new_id},
-    workers::{Progress, Saving, Worker, ended_with, save_in},
+    workers::{Asks, Progress, Saving, Worker, ended_with, save_in},
 };
 
 /// What a question says, as plain text or simple Markdown. A Lead can change all of it.
@@ -66,6 +68,63 @@ pub struct Choice<'a> {
     /// `None` means none of these, which needs a note.
     pub response: Option<&'a str>,
     pub note: &'a str,
+}
+
+/// What the owner saw of the run that goes on with their answer, or with the result they sent back.
+#[derive(Clone, Copy, Debug)]
+pub struct GoesOn<'a> {
+    pub account: &'a str,
+    pub asks: &'a Asks,
+    /// See [`crate::PlanView::version`].
+    pub plan: i64,
+    /// The newest revision, which can be another one than the approved one.
+    pub newest: i64,
+    pub pause: PauseShown,
+    /// Which merges the next worker does not start with, in the words that stood there.
+    pub without: Option<&'a str>,
+}
+
+impl GoesOn<'_> {
+    /// What the tap says beside the rest, so that the same one says one thing only.
+    pub(crate) fn told(&self, what: &str) -> String {
+        self.asks.with(json(&(
+            (what, "goes on", self.account),
+            (self.plan, self.newest, self.pause, self.without),
+        )))
+    }
+
+    /// `generation` is the run that asked or made the result, for this approval.
+    pub(crate) async fn is_as_shown(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        (task, phase): (&str, &str),
+        publication: i64,
+        generation: i64,
+    ) -> Result<bool> {
+        let seen = Seen {
+            publication,
+            newest: self.newest,
+            plan: self.plan,
+            phases: &[(phase.into(), generation)],
+            pause: Some(self.pause),
+        };
+        if !is_as_seen(tx, space, task, seen).await? {
+            return Ok(false);
+        }
+        let run = sqlx::query(
+            "SELECT account, asked_model, asked_effort FROM runs
+            WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .fetch_optional(tx)
+        .await?;
+        let Some(run) = run else { return Ok(false) };
+        let account: &str = run.try_get("account")?;
+        Ok(account == self.account && Asks::from(&run)? == *self.asks)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,19 +228,44 @@ impl Store {
     }
 
     /// The owner answers, or replaces what the Lead answered. The phase gets the decision in the
-    /// same step, for its next worker. This starts nothing and permits nothing else. `outdates` is
-    /// the result that nobody decided yet, if the phase has one.
+    /// same step, for its next worker. This starts nothing and permits nothing else.
     pub async fn answer(
         &self,
         tap: Tap<'_>,
         choice: Choice<'_>,
         receiver: Receiver<'_>,
     ) -> Result<Tapped<Receipt>> {
+        self.answered(tap, choice, receiver, None).await
+    }
+
+    /// The same, and the phase goes on once, as soon as it can. The Host does that with
+    /// [`Store::start_approved`].
+    pub async fn answer_and_go_on(
+        &self,
+        tap: Tap<'_>,
+        choice: Choice<'_>,
+        receiver: Receiver<'_>,
+        goes_on: GoesOn<'_>,
+    ) -> Result<Tapped<Receipt>> {
+        self.answered(tap, choice, receiver, Some(goes_on)).await
+    }
+
+    async fn answered(
+        &self,
+        tap: Tap<'_>,
+        choice: Choice<'_>,
+        receiver: Receiver<'_>,
+        goes_on: Option<GoesOn<'_>>,
+    ) -> Result<Tapped<Receipt>> {
         let what = json(&(
             ("answer", choice.request, choice.version),
             (choice.publication, choice.response, choice.note),
             receiver,
         ));
+        let what = match goes_on {
+            None => what,
+            Some(on) => on.told(&what),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Request(choice.request))
@@ -198,7 +282,20 @@ impl Store {
             basis: "",
             choice,
         };
-        let is_there = (receiver.is_there(&mut tx, tap.space, &found.phase)).await?;
+        let is_there = (receiver.is_there(&mut tx, tap.space, &found.phase)).await?
+            && match goes_on {
+                None => true,
+                // An older answer is only a message for whoever comes next. Another worker went on since.
+                Some(on) => {
+                    let of = (&*found.task, &*found.phase);
+                    let last = receiver.generation;
+                    !receiver.working
+                        && last == found.generation
+                        && on
+                            .is_as_shown(&mut tx, tap.space, of, choice.publication, last)
+                            .await?
+                }
+            };
         let receipt = match said.record(&mut tx, tap.space, &found).await? {
             Answered::Recorded(receipt) => receipt,
             Answered::Refused(why) => return Ok(Refusal::Answer(why).into()),
@@ -210,6 +307,10 @@ impl Store {
         if !is_there {
             return Ok(Refusal::Outdated.into());
         }
+        if let Some(on) = goes_on {
+            let (request, last) = (choice.request, receiver.generation);
+            add_answer(&mut tx, tap, request, &found.phase, last, on.without).await?;
+        }
         tap.record(&mut tx, &what, choice.request, Some(&found.project))
             .await?;
         tx.commit().await?;
@@ -219,7 +320,10 @@ impl Store {
 
 /// A question as it is now.
 pub(crate) struct Found {
+    pub task: String,
     pub phase: String,
+    /// The run that asked.
+    pub generation: i64,
     pub project: String,
     pub question: Question,
     /// The newest wording's number, and the question's version that it came with.
@@ -256,7 +360,9 @@ impl Found {
         };
         let scope: Option<String> = row.try_get("requested_scope")?;
         Ok(Some(Self {
+            task: row.try_get("task")?,
             phase: row.try_get("phase")?,
+            generation: row.try_get("generation")?,
             project: row.try_get("project")?,
             question: Question {
                 kind: kind_of(&row)?,

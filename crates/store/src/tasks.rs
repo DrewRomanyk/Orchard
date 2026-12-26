@@ -5,7 +5,7 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, add, is_as_shown, told},
+    beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
     drafts::{End, end},
@@ -104,7 +104,10 @@ impl Store {
             Some(Began::Thread(thread)) => json(&(sent, thread)),
         };
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(new.project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let project: bool =
@@ -164,7 +167,8 @@ impl Store {
     }
 
     /// Approve exactly one revision. It closes the questions about the approval before it, stops
-    /// every worker of the task and tells each unfinished phase that had one. It starts nothing.
+    /// every worker of the task and tells each unfinished phase that had one. It starts nothing
+    /// itself. [`Approve::starts`] says what may start from here on.
     ///
     /// The number is always new, so an answer to a closed question can never match again, even
     /// if an old revision is restored. A finished phase stays done for the revision it was for.
@@ -197,11 +201,8 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
-        let (exists, newest, latest, plan): (bool, i64, i64, i64) = sqlx::query_as(
-            "SELECT EXISTS (SELECT 1 FROM revisions WHERE space=?1 AND task=?2 AND number=?3),
-            (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
-            (SELECT coalesce(max(number),0) FROM publications WHERE space=?1 AND task=?2),
-            (SELECT version FROM plans WHERE space=?1 AND task=?2)",
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM revisions WHERE space=? AND task=? AND number=?)",
         )
         .bind(space)
         .bind(task)
@@ -236,22 +237,29 @@ impl Store {
         )
         .bind(space)
         .bind(task)
-        .bind(latest)
+        .bind(shown.publication)
         .fetch_all(&mut *tx)
         .await?;
         let undecided: BTreeSet<_> = undecided.iter().map(String::as_str).collect();
-        let same = match shown.starts {
-            Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
-            None => true,
+        let seen = Seen {
+            publication: shown.publication,
+            newest: shown.newest,
+            plan: shown.plan,
+            phases: shown.starts.map_or(&[], |starts| starts.phases),
+            pause: shown.starts.map(|starts| starts.pause),
         };
+        let same = is_as_seen(&mut tx, space, task, seen).await?
+            && match shown.starts {
+                Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
+                None => true,
+            };
         if !same
             || !is_left_out(&mut tx, space, task, shown.left_out).await?
-            || (newest, latest, plan) != (shown.newest, shown.publication, shown.plan)
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());
         }
-        let number = latest + 1;
+        let number = shown.publication + 1;
         publish(&mut tx, tap, task, number, shown.revision).await?;
         sqlx::query(
             "UPDATE requests SET state='closed', closed_by=?
@@ -283,10 +291,13 @@ impl Store {
             tell_design(&mut tx, space, task, &phase).await?;
         }
         settle(&mut tx, space, &[task], New::default()).await?;
-        if let Some(starts) = shown.starts
-            && let Err(refusal) = add(&mut tx, tap, task, starts).await?
-        {
-            return Ok(refusal.into());
+        if let Some(starts) = shown.starts {
+            if starts.keep {
+                keep_agent(&mut tx, space, &project, starts).await?;
+            }
+            if let Err(refusal) = add(&mut tx, tap, task, starts, Had::Workers).await? {
+                return Ok(refusal.into());
+            }
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;

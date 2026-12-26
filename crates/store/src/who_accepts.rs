@@ -145,7 +145,10 @@ impl Store {
             was.map(|was| (was.number, was.ended)),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         type Known = (bool, Option<String>, i64);
@@ -225,7 +228,10 @@ impl Store {
         let numbers: BTreeSet<_> = numbers.iter().copied().collect();
         let what = json(&("take back who accepts", project, &numbers));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         if numbers.is_empty() {

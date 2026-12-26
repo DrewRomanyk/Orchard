@@ -200,7 +200,7 @@ impl Desk {
         signed_in: Option<&str>,
     ) -> Result<Tapped<i64>> {
         let all = self.phases(task).await?;
-        let phases: Vec<_> = phases.iter().map(|at| all[*at].0.clone()).collect();
+        let phases: Vec<_> = phases.iter().map(|at| (all[*at].0.clone(), 0)).collect();
         let starts = StartsByItself {
             starts: ByItself {
                 account: "codex",
@@ -209,6 +209,8 @@ impl Desk {
                 signed_in,
                 before,
                 asks: &orchard_store::Asks::NOTHING,
+                pause: self.sees(task).await?,
+                keep: false,
             },
             publication: 1,
             newest: 1,
@@ -277,7 +279,6 @@ impl Desk {
             base: "base",
             save: view.save.as_ref().map_or(0, |save| save.number),
             set_aside: None,
-            reviewed: false,
             earlier: &[],
             waiting: &waiting,
             newer: None,
@@ -495,6 +496,7 @@ pub async fn new_project(store: &Store) -> Result<String> {
         git: "/repo/.git",
         base: "main",
         checks: &[],
+        how_to_try: None,
     };
     Ok(done(store.create_project(tap(), project).await?))
 }

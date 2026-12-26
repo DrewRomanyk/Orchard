@@ -94,6 +94,8 @@ pub struct WishView {
     pub how: String,
     /// Why it waits for the owner although a rule of theirs covers it, or empty.
     pub problem: String,
+    /// What its worker handed in, once it did.
+    pub files: Option<String>,
     pub state: WishState,
     pub at: i64,
     /// When it came, on the one clock.
@@ -214,8 +216,8 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
             .bind(row.try_get::<i64, _>("generation")?)
             .fetch_optional(&mut *tx)
             .await?;
-    let problem = match own {
-        Some(own) => kept_for_owner(tx, space, &task, &own).await?,
+    let problem = match &own {
+        Some(own) => kept_for_owner(tx, space, &task, own).await?,
         None => None,
     };
     Ok(WishView {
@@ -227,6 +229,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         why: row.try_get("why")?,
         how: row.try_get("how")?,
         problem: problem.unwrap_or_default(),
+        files: own,
         at: row.try_get("at")?,
         turn: row.try_get("turn")?,
         task,
@@ -750,7 +753,7 @@ impl Store {
     pub async fn decline_wish(&self, tap: Tap<'_>, task: &str, id: &str) -> Result<Tapped<()>> {
         let what = json(&("decline wish", task, id));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = crate::tasks::project_of(&mut tx, tap.space, task).await? else {
@@ -789,7 +792,7 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let what = json(&("put wish away", task, id));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = crate::tasks::project_of(&mut tx, tap.space, task).await? else {
@@ -825,7 +828,7 @@ impl Store {
     ) -> Result<Tapped<()>> {
         let what = json(&("let rule count", task, id, number));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = crate::tasks::project_of(&mut tx, tap.space, task).await? else {
@@ -863,7 +866,10 @@ impl Store {
             new.map(|(right, says, ..)| (name(right.who), right.draft, right.words, says)),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let lead: Option<Option<String>> =

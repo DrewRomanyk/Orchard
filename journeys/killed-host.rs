@@ -262,13 +262,10 @@ impl Story {
                     }
                     let last = implement["run"]["generation"].as_i64().unwrap_or(0);
                     self.write_script(&task, last + 1);
-                    let (path, mut body) = match &*status {
+                    let (path, body) = match &*status {
                         "ready" => start(&task, "Implement"),
                         _ => resume(&task, "Implement"),
                     };
-                    if status != "ready" {
-                        body["reviewed"] = implement["needsReview"].clone();
-                    }
                     self.starts += 1;
                     self.tap(&path, body);
                 }
@@ -651,7 +648,7 @@ fn a_slow_check_never_outlives_what_it_is_for() {
         lines.map(pid).collect::<Vec<_>>()
     };
     let gone = |before: &[String], why: &str| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while naps().iter().any(|id| before.contains(id)) {
             assert!(Instant::now() < deadline, "a check outlived {why}");
             sleep(SOON);
@@ -662,7 +659,9 @@ fn a_slow_check_never_outlives_what_it_is_for() {
                  finish\n";
     place.script("implement", build);
     let host = Orchard::start(&place);
-    let checks = json!([{ "name": "Slow", "command": ["sleep", nap] }]);
+    // It takes no notice when it is asked to stop, so that takes a while each time.
+    let sleeps = format!("trap '' TERM; sleep {nap}");
+    let checks = json!([{ "name": "Slow", "command": ["sh", "-c", sleeps] }]);
     let project = host.add_project_with(&place, &checks);
     let task = &host.add_task(&project, "Quiet hours");
     host.start_phase(task, "Implement");
@@ -693,9 +692,40 @@ fn a_slow_check_never_outlives_what_it_is_for() {
     let commit = |task: &Value| phase(task, "Implement")["checks"][0]["commit"].clone();
     assert_ne!(commit(&before), commit(&after));
 
+    // Archiving stops it.
+    let path = |tap: &str| format!("/api/projects/{project}/{tap}");
+    let archive = || {
+        let card = host.get(&path("archive"));
+        let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+            "pullRequests": [], "waitedForBy": [] });
+        host.tap(&path("archive"), &seen)[0].clone()
+    };
+    let bring_back = |archived: &Value| {
+        let pause = &archived["pause"];
+        host.tap(&path("bring-back"), &json!({ "pause": pause }));
+        host.tap(&path("go-on"), &json!({ "pause": pause, "starts": [] }));
+    };
     let third = naps();
+    let archived = archive();
+    gone(&third, "the project's time");
+
+    // It is no result, so it starts over once the project is back.
+    bring_back(&archived);
+    runs(&host, 2);
+
+    // Nothing is deleted before it has ended. By now nothing else of the project goes on.
+    let fourth = naps();
+    let archived = archive();
+    let delete = json!({ "pause": archived["pause"], "name": archived["name"] });
+    let (_, why) = host.refused(&path("delete"), &delete);
+    assert!(why.contains("is still stopping"), "{why}");
+    gone(&fourth, "the project's time");
+    bring_back(&archived);
+    runs(&host, 3);
+
+    let last = naps();
     assert!(host.stop().success());
-    gone(&third, "the end of Orchard");
+    gone(&last, "the end of Orchard");
     assert_eq!(place.processes(&[]), Vec::<String>::new());
 }
 
@@ -868,6 +898,94 @@ fn workers_that_a_pause_stopped_are_ended_by_the_next_host() {
     assert_eq!(host.get("/api/inbox")["paused"], there);
 }
 
+/// The project is gone from the store when the Host dies, and its folders are not. The next start
+/// removes them, and the answer that got lost does no harm.
+#[test]
+fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
+    dies_while_deleting("project deleted");
+}
+
+#[test]
+fn what_was_only_moved_away_of_a_deleted_project_goes_too() {
+    dies_while_deleting("deleted folders moved away");
+}
+
+fn dies_while_deleting(at: &str) {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start_and_die_at(&place, Some(at));
+    let project = host.add_project_with(&place, &json!([]));
+    place.git(&["branch", "next"]);
+    let other = json!({ "name": "Next", "repo": place.repo(), "git": place.repo().join(".git"),
+        "base": "next", "checks": [] });
+    let other = text(&host.tap("/api/projects", &other)["id"]).to_owned();
+    for project in [&project, &other] {
+        let task = host.add_task(project, "Quiet hours");
+        host.start_phase(&task, "Implement");
+        host.until_status(&task, "Implement", "result");
+    }
+    let kept = |project: &str| {
+        let mut found = Vec::new();
+        let mut folders = vec![place.data()];
+        while let Some(folder) = folders.pop() {
+            for one in fs::read_dir(folder).unwrap().flatten() {
+                // What was moved away has a dot before its name.
+                let name = one.file_name().to_string_lossy().into_owned();
+                if name.trim_start_matches('.').starts_with(project) || name.ends_with(".old") {
+                    found.push(one.path());
+                } else if one.file_type().unwrap().is_dir() {
+                    folders.push(one.path());
+                }
+            }
+        }
+        found
+    };
+    assert!(!kept(&project).is_empty() && !kept(&other).is_empty());
+    let path = |tap: &str| format!("/api/projects/{project}/{tap}");
+    let card = host.get(&path("archive"));
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": [] });
+    let archived = host.tap(&path("archive"), &seen);
+    assert_eq!(archived[0]["onlyHere"], 1, "its result was not accepted");
+    let body = json!({ "pause": archived[0]["pause"], "name": archived[0]["name"],
+        "onlyHere": 1, "requestId": new_id() });
+    // What was cut off with the archive takes a moment to end.
+    let deadline = Instant::now() + LONG;
+    while let Some((status, said)) = host.try_tap(&path("delete"), &body) {
+        assert_eq!(status, 503, "{said}");
+        assert!(Instant::now() < deadline, "{said}");
+        sleep(SOON);
+    }
+    host.died();
+    let left = kept(&project);
+    assert!(!left.is_empty(), "nothing was removed yet");
+    let moved = left
+        .iter()
+        .any(|one| one.to_string_lossy().ends_with(".old"));
+    assert_eq!(moved, at != "project deleted", "{left:?}");
+
+    let host = Orchard::start(&place);
+    let deadline = Instant::now() + LONG;
+    while !kept(&project).is_empty() {
+        assert!(Instant::now() < deadline, "{:?}", kept(&project));
+        sleep(SOON);
+    }
+    assert_eq!(host.tap(&path("delete"), &body), json!([]));
+    let there = host.get("/api/projects");
+    let there: Vec<_> = there
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["id"])
+        .collect();
+    assert_eq!(there, [&json!(other)]);
+    assert!(!kept(&other).is_empty(), "the other one keeps its copy");
+    place.git(&["rev-parse", "main"]);
+}
+
 /// The Host lives on, but something goes wrong right after the store's change. The runs are cut off
 /// already, so no new tap can end them. The same one again does, and says the same reason.
 #[test]
@@ -965,8 +1083,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let set = format!("/api/projects/{project}/lead");
     host.tap(&set, &lead);
     let hello = json!({ "text": "Hello.", "accountId": "stand-in", "signedIn": "stand-in",
-        "generation": 0, "working": false, "newest": 0,
-        "reviewed": false });
+        "generation": 0, "working": false, "newest": 0 });
     host.tap(&format!("{set}/messages"), &hello);
     until("the Lead works", &|| agents() == 1);
     let was = host.get("/api/projects")[0]["lead"].clone();

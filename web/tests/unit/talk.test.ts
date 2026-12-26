@@ -9,7 +9,7 @@ const at = (minute: number) => `2026-12-25T10:${String(minute).padStart(2, "0")}
 let n = 0;
 const line = (minute: number, kind: LogLine["kind"], text: string, step?: Partial<AgentStep>, more: Partial<LogLine> = {}): LogLine =>
   ({ n: ++n, run: 1, at: at(minute), kind, text, ...(step && { step: { id: `s${n}`, does: "command", state: "done", ...step } }), ...more });
-const run = (generation: number, more: Partial<Run> = {}): Run => ({ generation, accountId: "acc", startedAt: at(0), publication: 0, revision: 0, ...more });
+const run = (generation: number, more: Partial<Run> = {}): Run => ({ generation, accountId: "acc", ownLogins: false, startedAt: at(0), publication: 0, revision: 0, ...more });
 const owner = (n: number, minute: number, state = "answered"): Spoken => ({ n, from: "owner", by: "Drew", at: at(minute), text: `Asks ${n}`, state });
 const agent = (n: number, minute: number): Spoken => ({ n, from: "agent", by: "acc", at: at(minute), text: `Says ${n}` });
 /** What stands on the page, in short. */

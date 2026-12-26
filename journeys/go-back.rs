@@ -13,6 +13,7 @@ use std::{
 };
 
 use program::*;
+use serde_json::Value;
 
 const PART: &str = "Implement";
 
@@ -200,6 +201,51 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     assert_eq!(self::newer(&place), [kept, second].into());
     let orchard = Orchard::start(&place);
     assert_eq!(save_of(&orchard, &task), older);
+    orchard.stop();
+}
+
+/// Data from before number 52 does not say whom a run worked for. That counts again after every update,
+/// also after one that was undone. So an answer to such a run is kept, and the owner continues it.
+#[test]
+fn after_going_back_and_updating_again_an_open_question_waits_for_the_owner() {
+    let place = Place::new();
+    place.script("implement", ASKS);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, PART);
+    orchard.until_status(&task, PART, "asks");
+    orchard.stop();
+    place.rows("UPDATE runs SET signed_in=NULL RETURNING phase");
+    let number = make_older(&place);
+    place.script(
+        "implement",
+        "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    let answered = |orchard: &Orchard| {
+        let (path, body) = answer_and_go_on(&orchard.task(&task));
+        orchard.tap(&path, &body);
+        let ended = |phase: &Value| phase["goesOn"]["holds"] == false;
+        let shown = orchard.until(&task, PART, ended);
+        assert_eq!(shown["requests"][0]["state"], "answered");
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let shown = orchard.task(&task);
+        assert_eq!(phase(&shown, PART)["run"]["generation"], 1);
+        assert_eq!(phase(&shown, PART)["status"], "continue");
+    };
+
+    let orchard = Orchard::start(&place);
+    answered(&orchard);
+    orchard.stop();
+    went_back(&place, &[], &format!("{number}\n"));
+    assert_eq!(self::number(&place), number);
+
+    let orchard = Orchard::start(&place);
+    let again = orchard.task(&task);
+    assert_eq!(open_question(&again)["state"], "open", "as it was then");
+    answered(&orchard);
+    orchard.resume(&task, PART);
+    orchard.until_status(&task, PART, "result");
     orchard.stop();
 }
 

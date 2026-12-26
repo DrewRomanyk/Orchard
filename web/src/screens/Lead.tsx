@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import { PanelLink } from "../frame/SidePanel.tsx";
-import type { Account, Lead, Project, SetLead } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Setting } from "../components/setting.tsx";
+import type { Account, Lead, Project, SetLead, WhoAccepts } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
@@ -23,58 +24,58 @@ const STATUS: Record<Lead["status"], string> = {
   stopped: "Stopped",
 };
 
+/** In the settings of a project. What it did is folded, because its conversation is in the panel. */
 export function LeadArea({ project }: { project: Project }) {
   const accounts = useAccounts().value;
   const [editing, setEditing] = useState(false);
-  const lead = project.lead;
+  const { lead } = project;
+  const account = accounts?.find((a) => a.id === lead?.accountId);
+  const accepts = useRead(paths.read.accepts(project.id)).value;
+  const may = lead && accepts && !accepts.onlyByTap ? standing(accepts.settings, lead) : [];
   return (
-    <section aria-labelledby="lead">
-      <h2 id="lead" tabIndex={-1}>Project Lead</h2>
-      <Place id="lead" />
-      {lead ? <Current project={project} lead={lead} accounts={accounts} /> : (
-        <p>No Lead. Every question from a worker comes straight to you.</p>
+    <Setting id="lead" name="Project Lead"
+      says={!lead ? "None. Every question from a worker comes straight to you." : (
+        <><Inert text={accountName(accounts, lead.accountId)} />. {lead.startsItself && account?.byUse !== undefined && account.starts === "ask" ? <>Only when you tap, until you <a className="text-primary" href={href(["accounts"])}>allow it for the account</a> too</>
+          : lead.startsItself ? `By itself, when a worker asks${may.length ? " or leaves a result that it may accept" : ""}` : "Starts only when you tap"}</>
       )}
-      {editing && accounts
-        ? <Settings project={project} accounts={accounts} close={() => { setEditing(false); focusOn("lead"); }} />
-        : <button type="button" className="btn plain" onClick={() => setEditing(true)}>{lead ? "Change the Lead" : "Choose a Lead"}</button>}
-    </section>
+      end={!editing && <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => setEditing(true)}>{lead ? "Change the Lead" : "Choose a Lead"}</Button>}>
+      <Place id="lead" />
+      {editing && accounts && <Settings project={project} accounts={accounts} close={() => { setEditing(false); focusOn("lead"); }} />}
+      {lead && <Current project={project} lead={lead} accounts={accounts} accepts={accepts} may={may} />}
+    </Setting>
   );
 }
 
-function Current({ project, lead, accounts }: { project: Project; lead: Lead; accounts: Account[] | undefined }) {
+function Current({ project, lead, accounts, accepts, may }: { project: Project; lead: Lead; accounts: Account[] | undefined; accepts: WhoAccepts | undefined; may: ReturnType<typeof standing> }) {
   const run = lead.run;
-  const account = accounts?.find((a) => a.id === lead.accountId);
-  const asksFirst = account?.byUse !== undefined && account.starts === "ask";
-  const accepts = useRead(paths.read.accepts(project.id)).value;
-  const may = accepts && !accepts.onlyByTap ? standing(accepts.settings, lead) : [];
   const inFlows = may.filter((one) => one.since === "same").length;
   return (
     <>
-      <p className="quiet">Sees a worker’s question before you do. It can answer a routine one or pass it to you. It cannot decide a design or give permission. It accepts results only where you let it.</p>
-      <Facts rows={[
-        ["Account", <Inert text={accountName(accounts, lead.accountId)} />],
-        ...(lead.asks ? [["Asks for", <InWords asks={lead.asks} account={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
-        ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
-        ["Starts", lead.startsItself && asksFirst ? <>Only when you tap, until you <a href={href(["accounts"])}>allow it for the account</a> too</>
-          : lead.startsItself ? `By itself, when a worker asks${may.length ? " or leaves a result that it may accept" : ""}` : "Only when you write to it, or tap “Ask the Lead” on a question"],
-        ...(lead.had ? [["Since your last tap here", `It got ${count(lead.had, "question")}${may.length ? ` or ${lead.had === 1 ? "result" : "results"}` : ""}.`] as [string, ReactNode]] : []),
-        ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : may.length ? "Only for older tasks. " : "None. ")}<a href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],
-        ...(run ? [["Last run", <>
-          {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}
-          {modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}
-          {run.detail && <>. <Inert text={run.detail} /></>}
-        </>] as [string, ReactNode]] : []),
-      ]} />
-      <p><PanelLink panel={`lead.${project.id}`}>Write to the Lead</PanelLink></p>
       <ListsWait project={project.id} />
       {lead.detail && <p className="note">New questions skip the Lead for now. <Inert text={lead.detail} /></p>}
       {lead.status === "working" && run && (
-        <>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <StopLead project={project} generation={run.generation} />
-          <p className="quiet">A question it is looking at then comes to you.</p>
-        </>
+          <p className="text-sm text-muted-foreground">It is at work. A question that it is looking at then comes to you.</p>
+        </div>
       )}
-      <More title="The Lead’s notes">{() => <Notes id={project.id} />}</More>
+      <More title="What it did and what it may do">{() => (
+        <>
+          <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot decide a design or give permission.</p>
+          <Facts rows={[
+            ...(lead.asks ? [["Asks for", <InWords asks={lead.asks} account={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
+            ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
+            ...(lead.had ? [["Since your last tap here", `It got ${count(lead.had, "question")}${may.length ? ` or ${lead.had === 1 ? "result" : "results"}` : ""}.`] as [string, ReactNode]] : []),
+            ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : may.length ? "Only for older tasks. " : "None. ")}<a className="text-primary" href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],
+            ...(run ? [["Last run", <>
+              {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}
+              {modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}
+              {run.detail && <>. <Inert text={run.detail} /></>}
+            </>] as [string, ReactNode]] : []),
+          ]} />
+          <More title="The Lead’s notes">{() => <Notes id={project.id} />}</More>
+        </>
+      )}</More>
     </>
   );
 }
@@ -121,7 +122,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
   const asking = choosing.of(account?.id);
   return (
     <div className="panel">
-      <h3>Who sees questions first?</h3>
+      <h4 className="font-semibold">Who sees questions first?</h4>
       <fieldset>
         <legend className="unseen">Account for the Lead</legend>
         <ul className="plain options">

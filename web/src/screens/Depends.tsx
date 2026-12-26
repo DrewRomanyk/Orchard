@@ -1,0 +1,164 @@
+import { useId, useMemo } from "react";
+import type { InitiativeSummary, Project, TaskSummary } from "../api/types.ts";
+import { Glyph } from "../frame/Glyph.tsx";
+import { groupEdge, GROUPS } from "../frame/state.ts";
+import { Inert } from "../text/Text.tsx";
+import { draw, type Placed, type Tie } from "../ui/graph.ts";
+import { Summary } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
+import { count, list } from "../ui/words.ts";
+import { cn } from "cn";
+import { COVERS, saysOf } from "./InShort.tsx";
+import { Dots, type Shown } from "./WorkView.tsx";
+
+// What waits for what, from left to right, in an area for each initiative. No styles are allowed here, so the room above
+// a card is an empty picture of that height, and the lines are one picture behind the cards.
+
+/** In sixteenths of a rem, so that it all grows with the text. */
+const SIZES = { width: 232, height: 80, across: 44, down: 16 };
+const rem = (n: number) => `${n / 16}rem`;
+
+interface Line extends Tie {
+  /** What it waits for more than for the other task to be done. */
+  until?: "merge" | "flag";
+  over: boolean;
+}
+
+/** What waits for `task`, or rather for what it waits. One line for each other task, with the last thing that is missing there. */
+function linesTo(task: TaskSummary): Line[] {
+  const missing = Map.groupBy(task.waits, ({ on }) => on);
+  return [
+    ...task.followed.map((from) => ({ from, to: task.id, over: true })),
+    ...[...missing].map(([from, waits]): Line => {
+      const until = waits.some((one) => one.until.startsWith("flag")) ? "flag" : waits.some((one) => one.until === "merged") ? "merge" : undefined;
+      return { from, to: task.id, over: false, ...(until && { until, own: true }) };
+    }),
+  ];
+}
+
+interface Area { key: string; one: InitiativeSummary | undefined; project: Project; shown: Shown[] }
+
+export function DependsView({ shown, tasks, initiatives, projects, many, one: alone }: {
+  shown: Shown[];
+  tasks: TaskSummary[];
+  /** In the order in which they are drawn. */
+  initiatives: InitiativeSummary[];
+  projects: Project[];
+  /** Each area names its project too. */
+  many: boolean;
+  /** The page is about this one area, and names it already. */
+  one: boolean;
+}) {
+  const areas = useMemo(() => {
+    const byProject = Map.groupBy(shown, ({ task }) => task.projectId);
+    return projects.flatMap((project) => {
+      const its = Map.groupBy(byProject.get(project.id) ?? [], ({ task }) => initiatives.find(({ id }) => id === task.initiativeId)?.id);
+      return [...initiatives.filter((one) => one.projectId === project.id), undefined].map((one): Area => ({ key: `${project.id} ${one?.id}`, one, project, shown: its.get(one?.id) ?? [] }));
+    }).filter((area) => area.shown.length > 0);
+  }, [shown, initiatives, projects]);
+  return <div className="grid grid-cols-[minmax(0,1fr)] gap-4">{areas.map((area) => <AreaOf key={area.key} area={area} tasks={tasks} initiatives={initiatives} many={many} alone={alone} />)}</div>;
+}
+
+/** So few of them say more as cards than as a number. */
+const FEW = 3;
+
+function AreaOf({ area: { one, project, shown }, tasks, initiatives, many, alone }: { area: Area; tasks: TaskSummary[]; initiatives: InitiativeSummary[]; many: boolean; alone: boolean }) {
+  const id = useId();
+  const cards = useMemo(() => new Map(shown.map((one) => [one.task.id, one])), [shown]);
+  const others = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
+  const { parts, loose, past } = useMemo(() => {
+    const drawn = shown.filter(({ state }) => state !== "dropped").map(({ task }) => task);
+    const lines = drawn.flatMap(linesTo);
+    // What is missing in another area stands here too, or nobody would see why something waits.
+    const far = new Set(lines.filter(({ from, over }) => !over && !cards.has(from) && others.has(from)).map(({ from }) => from));
+    const { parts, loose } = draw([...far, ...drawn.map((task) => task.id)], lines, SIZES);
+    const isOver = (id: string) => cards.get(id)?.group === "done";
+    const live = parts.filter(({ columns }) => !columns.flat().every(({ id }) => isOver(id)));
+    const inLive = new Set(live.flatMap(({ columns }) => columns.flat().map(({ id }) => id)));
+    const past = shown.filter(({ task, group }) => group === "done" && !inLive.has(task.id));
+    const few = past.length <= FEW && past.every(({ state }) => state !== "dropped");
+    return { parts: live, loose: [...loose.filter((id) => !isOver(id)), ...(few ? past.map(({ task }) => task.id) : [])], past: few ? [] : past };
+  }, [shown, cards, others]);
+  const card = (at: string) => {
+    const its = cards.get(at);
+    return its ? <Card key={at} one={its} tasks={others} /> : <Elsewhere key={at} task={others.get(at)!} here={project} initiatives={initiatives} />;
+  };
+  return (
+    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg bg-muted/70 px-4 pt-3 pb-4">
+      <h2 id={id} className={alone ? "sr-only" : "text-base font-semibold tracking-normal"}>
+        {one ? <a href={href(["initiatives", one.id])} className="text-foreground underline-offset-3 hover:underline touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={one.name} /></a> : "Without an initiative"}
+        {many && <span className="font-normal text-muted-foreground"> <Inert text={project.name} /></span>}
+      </h2>
+      {parts.length > 0 && <div className="grid grid-cols-[minmax(0,1fr)] gap-5 overflow-x-auto p-px">{parts.map((part, i) => <Part key={i} part={part} card={card} />)}</div>}
+      {loose.length > 0 && <ul className="flex list-none flex-wrap gap-4">{loose.map(card)}</ul>}
+      {past.length > 0 && (
+        <details>
+          <Summary className="font-normal text-muted-foreground">{past.length} done</Summary>
+          <ul className="flex list-none flex-wrap gap-x-5 gap-y-1 pt-1 pl-5.5 text-sm">
+            {past.map(({ task, state }) => <li key={task.id}><a href={href(["tasks", task.id])} data-task={task.id} className="text-muted-foreground touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={task.title} /></a>{state === "dropped" && ", dropped"}</li>)}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function Part({ part: { columns, lines, width, height }, card }: { part: Placed<Line>; card: (id: string) => React.ReactNode }) {
+  return (
+    <div className="relative w-max">
+      <svg width={rem(width)} height={rem(height)} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" className="pointer-events-none absolute top-0 left-0 fill-none stroke-input stroke-[1.3]">
+        {lines.map(({ tie, path }) => <path key={`${tie.from} ${tie.to}`} d={`${path}m-5-4 5 4-5 4`} data-tie={tie.over ? "over" : tie.until ?? "done"} className={tie.over ? "opacity-40" : tie.until ? "stroke-[1.6]" : "opacity-75"} strokeDasharray={tie.over || !tie.until ? undefined : tie.until === "merge" ? "7 4" : "1.5 4"} strokeLinecap="round" />)}
+        {/* Its own edge in the color of what is behind keeps a word readable on its line. */}
+        {lines.map(({ tie, x, y }) => tie.until && <text key={`${tie.from} ${tie.to}`} x={x - 2} y={y - 6} textAnchor="middle" className="fill-muted-foreground stroke-muted stroke-[4] text-[11px] font-medium [paint-order:stroke]">{tie.until}</text>)}
+      </svg>
+      <div role="list" className="relative flex gap-11">
+        {columns.map((some, i) => (
+          <div key={i} className="w-58">
+            {some.map(({ id, y }, j) => {
+              const room = y - (j ? some[j - 1]!.y + SIZES.height / 2 : 0) - SIZES.height / 2;
+              return <div key={id} className="contents">{room > 0 && <svg width="1" height={rem(room)} aria-hidden="true" className="block" />}{card(id)}</div>;
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const CARD = "relative flex h-20 w-58 list-none flex-col justify-between rounded-md border px-3 py-2.25 text-sm";
+const TITLE = "line-clamp-2 min-w-0 leading-[1.3] touch:min-h-touch";
+
+/** What it needs or holds up, where that is not only another task. */
+function short({ task, needs, group }: Shown): string {
+  if (task.waitedForBy.length > 0 && group !== "done") return `Blocks ${count(task.waitedForBy.length, "task")}`;
+  if (needs) return saysOf(needs, undefined).kind;
+  const lines = group === "waiting" ? linesTo(task) : [];
+  return lines.some(({ until }) => until === "flag") ? "Waits for a flag" : lines.some(({ until }) => until === "merge") ? "Waits for a merge" : "";
+}
+
+function Card({ one, tasks }: { one: Shown; tasks: Map<string, TaskSummary> }) {
+  const { task, state, group } = one;
+  const quiet = group === "done";
+  const waits = [...new Set(task.waits.map(({ on }) => tasks.get(on)?.title).filter((title) => title !== undefined))];
+  return (
+    <div role="listitem" className={cn(CARD, groupEdge(group), !quiet && "bg-background", group !== "needs" && !quiet && "hover:border-input")}>
+      <div className="flex justify-between gap-2">
+        <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, TITLE, quiet && "font-medium text-muted-foreground")}><Inert text={task.title} /></a>
+        <Glyph state={state} />
+      </div>
+      <p className="sr-only">{GROUPS[group]}.{waits.length > 0 && <Inert text={` Waits for ${list(waits.map((title) => `“${title}”`))}.`} />}</p>
+      {!quiet && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span className="truncate">{short(one)}</span><Dots one={one} /></div>}
+    </div>
+  );
+}
+
+/** A task of another area for which something here waits. */
+function Elsewhere({ task, here, initiatives }: { task: TaskSummary; here: Project; initiatives: InitiativeSummary[] }) {
+  const its = initiatives.find(({ id }) => id === task.initiativeId);
+  return (
+    <div role="listitem" className={cn(CARD, "border-dashed border-input hover:border-foreground")}>
+      <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, TITLE, "font-medium")}><Inert text={task.title} /></a>
+      <p className="truncate text-xs text-muted-foreground">{its ? <Inert text={its.name} /> : task.projectId === here.id ? "Without an initiative" : "In another project"}</p>
+    </div>
+  );
+}

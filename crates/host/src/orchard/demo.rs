@@ -425,6 +425,7 @@ impl Visitor {
             git: found.git,
             base: "main".into(),
             checks: checks.iter().map(check).collect(),
+            how_to_try: None,
         };
         Ok(desk.add_project(&self.owner, new).await?.id)
     }
@@ -631,6 +632,7 @@ impl Visitor {
             pause: None,
             pace: None,
             asks: None,
+            keep: None,
         };
         self.orchard.start(&self.owner, &phase.id, start).await?;
         Ok(())

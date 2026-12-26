@@ -215,13 +215,19 @@ test("one opens a decision beside the list, takes it, and J leads to the next on
   const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
   await expect(panel.getByRole("heading", { name: "Refuse late saves from a stopped worker" })).toBeVisible();
   const next = panel.getByRole("button", { name: /^Next decision/ });
+  // The link beside the title is not under what lies over it.
+  const whole = panel.getByRole("link", { name: "Open the whole task" });
+  await whole.click({ trial: true });
+  const [link, over] = [(await whole.boundingBox())!, (await next.boundingBox())!];
+  expect(link.x + link.width).toBeLessThanOrEqual(over.x);
   await expect(next).toHaveText(/^\d \/ 8$/);
   await audit(page);
-  await panel.getByRole("button", { name: /^Send back/ }).click();
-  await panel.getByLabel("What should change?").fill("Also say it in the log. J stands in here too.");
+  const back = panel.getByRole("button", { name: "Ask for changes", exact: true });
+  await back.click();
+  await panel.getByRole("textbox").fill("Also say it in the log. J stands in here too.");
   await expect(page).toHaveURL(/panel=phase\.t-late\./);
-  await panel.getByRole("button", { name: "Send back", exact: true }).click();
-  await expect(panel.getByText("Sent back", { exact: false }).first()).toBeVisible();
+  await back.click();
+  await expect(panel.getByText("Also say it in the log.", { exact: false }).first()).toBeVisible();
   await expect(page).toHaveURL(/#\/(home)?\?panel=phase\.t-late\./);
   const was = page.url();
   await page.locator("h1").first().focus();
@@ -249,9 +255,9 @@ test("the field sends what should be done to the Lead of the chosen project and 
   await orchard.open();
   const field = page.getByLabel("What should be done?");
   await expect(page.locator("h1")).toBeFocused();
-  // Before there is something to send, the button leads into the field.
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(field).toBeFocused();
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  await expect(send).toHaveAttribute("aria-disabled", "true");
+  await expect(send).toHaveAccessibleDescription("Write what you want first.");
   expect(orchard.sent()).toEqual([]);
   await audit(page);
   await field.fill("Ring only by day");
@@ -350,14 +356,14 @@ test("the owner gives a priority from the menu or with P, and only there stands 
   await page.goto(`${orchard.url}#/tasks/t-guide`);
   await expect(page.locator("h1")).toHaveText("Write the first-run guide");
   await expect(page.locator("#main")).not.toContainText("High");
-  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("button", { name: "More about this task" }).click();
   await expect(page.getByRole("menuitemradio", { name: /^As its project/ })).toBeChecked();
   await expect(page.getByRole("menuitemradio", { name: /^As its project/ })).toContainText("High");
   await page.getByRole("menuitemradio", { name: "Urgent" }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-guide/priority", body: { priority: "urgent" } });
   expect(orchard.sent().at(-1)!.body).not.toHaveProperty("was");
-  await menu(page, "More", /^As its project/);
+  await menu(page, "More about this task", /^As its project/);
   await expect.poll(() => orchard.sent().at(-1)!.body.was).toBe("urgent");
   expect(orchard.sent().at(-1)!.body).not.toHaveProperty("priority");
 });

@@ -49,7 +49,7 @@ for (const name of tasks) {
       const html = await draw("Task", "TaskPage", { id: task.id, params: new URLSearchParams({ phase: phase.id }) },
         [paths.read.task(task.id), paths.read.projects, paths.read.accounts], { ...common, [paths.read.task(task.id)]: task });
       assert.match(html, /<h1/);
-      assert.match(html, /aria-expanded="true"/);
+      assert.match(html, /aria-current="page"/);
       assert.doesNotMatch(html, /undefined|NaN|\[object/);
       assert.doesNotMatch(html, /\bgeneration\b|\bpublication\b/i, "people do not know these words");
     }
@@ -57,7 +57,7 @@ for (const name of tasks) {
 }
 
 for (const [file, name, path] of [
-  ["Home", "HomePage", paths.read.inbox], ["Projects", "ProjectsPage", paths.read.projects],
+  ["Home", "HomePage", paths.read.inbox],
   ["Accounts", "AccountsPage", paths.read.accounts], ["Packs", "PacksPage", paths.read.packs], ["Work", "WorkPage", paths.read.allTasks],
 ] as const) {
   test(`${name} is drawn`, async () => {

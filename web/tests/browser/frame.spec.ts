@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, needsYou, newThings, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, sidebar, standing, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -50,14 +50,14 @@ test("everything new begins in one menu, and a task goes to the project one is i
   await newThings(page);
   await audit(page);
   await menu.getByRole("menuitem", { name: "Project" }).click();
-  await expect(title(page)).toHaveText("Add a project");
+  await expect(title(page)).toHaveText("Which repository?");
   await expect(title(page)).toBeFocused();
 });
 
 test("the Lead opens beside its project, and Back, Escape and its button close it", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   await orchard.open("projects/prj-orchard");
-  const link = page.getByRole("main").getByRole("link", { name: "Write to the Lead" });
+  const link = page.getByRole("link", { name: "Lead", exact: true });
   await link.scrollIntoViewIfNeeded();
   const shut = async () => {
     await expect(panel(page)).toHaveCount(0);
@@ -155,8 +155,9 @@ test("the panel is as wide as one drags it, within the window, and stays so", as
 test("news in the panel and its end never move the page", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   for (let i = 0; i < 12; i++) orchard.mock.leadReplies("prj-orchard", `Line ${i}\n\n${"More of it. ".repeat(20)}`);
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
   await orchard.open("projects/prj-orchard");
-  await expect(page.getByRole("main").getByRole("link", { name: "Write to the Lead" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Lead", exact: true })).toBeVisible();
   await page.mouse.wheel(0, 250);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(250);
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
@@ -172,15 +173,16 @@ test("news in the panel and its end never move the page", async ({ page, orchard
 });
 
 test("the page stays where it is while the focus goes through the frame", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
   await orchard.open("projects/prj-orchard");
-  if (!phone()) await page.getByRole("main").getByRole("link", { name: "Write to the Lead" }).click();
+  if (!phone()) await page.getByRole("link", { name: "Lead", exact: true }).click();
   if (!phone()) await expect(field(page)).toBeFocused();
   await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
-  await page.evaluate(() => scrollTo(0, 400));
+  await page.evaluate(() => scrollTo(0, 300));
   const moved = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-frame], [data-panel], nav[aria-label='Where you are']")].filter((part) => getComputedStyle(part).position !== "static")
     .flatMap((part) => [...part.querySelectorAll<HTMLElement>("a[href], button, textarea, [tabindex='0']")]).map((one) => { one.focus(); return scrollY; }));
   expect(moved.length).toBeGreaterThan(2);
-  expect(new Set(moved)).toEqual(new Set([400]));
+  expect(new Set(moved)).toEqual(new Set([300]));
 });
 
 test("the Lead takes the place of an artifact beside the task, and gives it back", async ({ page, orchard }) => {
@@ -200,7 +202,7 @@ test("the Lead takes the place of an artifact beside the task, and gives it back
   await page.getByRole("button", { name: "Close what is beside the task" }).click();
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
   await expect(field(page)).toBeFocused();
-  await page.getByRole("region", { name: "Artifacts" }).getByRole("link", { name: "who-pays" }).click();
+  await page.getByRole("region", { name: "Beside this task" }).getByRole("link", { name: "who-pays" }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(beside).toBeVisible();
 });
@@ -263,17 +265,18 @@ test("the bar on top says where one is, with the way up", async ({ page, orchard
   await orchard.open("tasks/t-late");
   const way = page.getByRole("navigation", { name: "Where you are" });
   if (phone()) {
-    await expect(page.getByRole("banner")).toContainText("Refuse late saves from a stopped worker");
+    // The task itself stands right below, with its name.
+    await expect(page.getByRole("banner")).not.toContainText("Refuse late saves from a stopped worker");
     await expect(way.getByRole("link")).toHaveText(["Orchard", "Nothing is lost when a worker stops"]);
     await audit(page);
     await way.getByRole("link", { name: "Nothing is lost" }).click();
     return expect(title(page)).toHaveText("Nothing is lost when a worker stops");
   }
-  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops", "Refuse late saves from a stopped worker"]);
-  await expect(way.locator("[aria-current=page]")).toHaveText("Refuse late saves from a stopped worker");
+  // The task itself stands right below, with its name.
+  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops"]);
   await way.getByRole("link", { name: "Orchard", exact: true }).click();
   await expect(title(page)).toHaveText("Orchard");
-  await expect(way.getByRole("listitem")).toContainText(["Projects", "Orchard"]);
+  await expect(way.getByRole("listitem")).toHaveText(["Orchard"]);
   for (const [address, last] of [["accounts", "Accounts"], ["threads/h2/task", "Turn into a task"], ["projects/prj-orchard/accepts", "Who accepts results"], ["initiatives/i-handoff/change", "Change"], ["needs-you", "Home"]] as const) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(way.locator("[aria-current=page]")).toHaveText(last);
@@ -287,11 +290,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await orchard.open("tasks/t-late");
     const main = page.getByRole("main");
-    const state = main.getByText("Build: result ready").first();
+    const state = standing(page).getByText("Result ready");
     await expect(state).toBeVisible();
     // The sign is a disc whose edge has the color of the words beside it, and the number is the same disc.
     const amber = await state.evaluate((it) => getComputedStyle(it).color);
-    const sign = main.locator("header svg.text-needs");
+    const sign = standing(page).locator("svg.text-needs");
     await expect(sign).toHaveCSS("color", amber);
     const fill = await sign.locator("circle").evaluate((it) => getComputedStyle(it).fill);
     const drawn = await sign.innerHTML();

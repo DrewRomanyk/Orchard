@@ -1,5 +1,5 @@
 import type { Account } from "../../src/api/types.ts";
-import { audit, expect, test } from "./orchard.ts";
+import { audit, dock, expect, test } from "./orchard.ts";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
 
@@ -48,7 +48,7 @@ test("an account that is paid by use starts by itself only after the owner allow
   await expect(work).toContainText("This account asks you first.");
 
   // The project's own yes can be given before, and says what else it needs.
-  await orchard.open("projects/prj-pack");
+  await orchard.open("projects/prj-pack/settings");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await page.getByRole("radio", { name: /Work/ }).check();
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
@@ -142,7 +142,7 @@ test("nothing on the page waits while a tool hangs over what is left, also with 
   await expect(codex).toContainText("Weekly 42% left");
   await expect(card.getByText("On Codex:")).toContainText("Weekly 42% left");
   await card.getByRole("radio", { name: /Codex/ }).check();
-  await card.getByRole("button", { name: "Start with Codex" }).click();
+  await dock(page).getByRole("button", { name: "Start with Codex" }).click();
   await expect.poll(() => orchard.sent().at(-1)?.path).toContain("/start");
 });
 
@@ -154,7 +154,7 @@ test("the page asks once more after a limit started again, whatever is drawn mea
   const line = card.getByText("On Codex:");
   await expect(line).toContainText("Weekly 42% left");
   // While it opens, the page reads everything a second time. After that only an event or its own clock makes it ask.
-  await expect(card.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
   left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 42 }], readAt: ago(41) });
   orchard.mock.changed();
   await expect(line).toContainText("Five hours 3% left");
@@ -162,7 +162,8 @@ test("the page asks once more after a limit started again, whatever is drawn mea
   left.set("acc-codex", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 41 }] });
   // The limit has started again by then, and the Host asks the tool only a minute after it last did.
   await page.clock.fastForward(9000);
-  await card.getByRole("radio", { name: /Claude Code/ }).check();
+  // It has no models, so this asks for nothing. An answer would set the page's clock back.
+  await card.getByRole("radio", { name: /Stand-in/ }).check();
   await expect(line).toContainText("Weekly 42% left");
   await page.clock.runFor(12_000);
   await expect(line).toContainText("Weekly 41% left");

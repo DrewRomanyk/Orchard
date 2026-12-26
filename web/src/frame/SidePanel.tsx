@@ -24,11 +24,12 @@ export const useRoomForPanel = (): boolean => useWide("(min-width: 60rem)");
 
 const Whole = createContext(false);
 
-/** Stays at the top of the panel, beside the button that closes it. In place of a page it is that page's title. */
-export function PanelTitle({ name, children }: { name: string; children: ReactNode }) {
+/** Stays at the top of the panel, beside the button that closes it. In place of a page it is that page's title. `end` stands at its right. */
+export function PanelTitle({ name, end, children }: { name: string; end?: ReactNode; children: ReactNode }) {
   return (
-    <div className={`sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center border-b border-border bg-background py-2 pl-4 ${useWalk() ? "pr-33" : "pr-13"}`}>
+    <div className={`sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center justify-between gap-2 border-b border-border bg-background py-2 pl-4 ${useWalk() ? "pr-33" : "pr-13"}`}>
       {useContext(Whole) ? <Title name={name} className="font-sans text-lg font-semibold tracking-normal">{children}</Title> : <h2 className="text-lg font-semibold">{children}</h2>}
+      {end}
     </div>
   );
 }
@@ -46,8 +47,8 @@ export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">
   );
 }
 
-/** `walk` leads on to the next decision, for whoever came here from Home. */
-const Corner = ({ walk, className }: { walk: ReactNode; className: string }) => <div className={`flex items-center justify-end gap-1.5 ${className}`}>{walk}<CloseIt /></div>;
+/** `walk` leads on to the next decision, for whoever came here from Home. It lies over the title, where a link of the panel can stand too. */
+const Corner = ({ walk, className }: { walk: ReactNode; className: string }) => <div className={`pointer-events-none flex items-center justify-end gap-1.5 *:pointer-events-auto ${className}`}>{walk}<CloseIt /></div>;
 
 const CloseIt = () => <Button variant="ghost" size="icon" className="-scroll-mt-20" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
 

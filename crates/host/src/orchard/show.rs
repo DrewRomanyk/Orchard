@@ -8,6 +8,7 @@ use std::{
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
     accept::Need,
+    beforehand::Ended,
     delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
     document,
     handoff::Blocked,
@@ -227,10 +228,12 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
                 says: says.clone(),
             })
             .collect(),
+        followed: task.followed.clone(),
         waited_for_by: task.waited_for_by.clone(),
         only_reads: task.only_reads,
         priority: ranked(task.ranked),
         initiative_id: task.initiative.clone(),
+        agent: task.agent.clone(),
     }
 }
 
@@ -786,8 +789,18 @@ fn phase(
             .filter(|_| newer::can_get(view, position))
             .cloned(),
         base_commit,
-        needs_review: full.needs_review,
         went_ahead: full.went_ahead,
+        goes_on: goes_on(&view.summary, &line.id).map(|one| GoesOn {
+            number: one.number,
+            account_id: one.account.clone(),
+            holds: one.ended.is_none(),
+            says: match one.ended {
+                Some(why) => goes_no_more(why),
+                None if view.summary.plan.held => "It goes on once the project does.".into(),
+                None => format!("It goes on with {}.", around.account(&one.account)),
+            },
+            stuck: around.stuck(&line.id).filter(|_| one.ended.is_none()),
+        }),
         run: runs.next(),
         history: runs.collect(),
         save: full.save.as_ref().map(|save| Save {
@@ -875,7 +888,9 @@ pub fn run(run: &store::RunView) -> Run {
     Run {
         generation: run.generation,
         account_id: run.account.clone(),
+        signed_in: run.signed_in.clone(),
         started_at: run.started_at.clone(),
+        own_logins: run.own_logins,
         last_sign: None,
         ended_at: run.ended_at.clone(),
         ending: run.ending.map(|ending| match ending {
@@ -1144,6 +1159,7 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         id: request.id.clone(),
         task_id: request.task.clone(),
         phase_id: request.phase.clone(),
+        generation: request.generation,
         state: match request.state {
             State::Open => HelpState::Open,
             State::Interpreted | State::Decided => HelpState::Answered,
@@ -1360,7 +1376,6 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
 
 pub fn project(
     project: &store::ProjectView,
-    needs_review: bool,
     asked: &Asked,
     prepared: &Path,
     unseen: Vec<String>,
@@ -1399,6 +1414,10 @@ pub fn project(
             title: now.task.1,
             started_at: now.since,
         }),
+        agent: project.agent.as_ref().map(|agent| Agent {
+            account_id: agent.account.clone(),
+            asks: asks::shown(&agent.asks),
+        }),
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),
             starts_itself: lead.starts_itself,
@@ -1410,7 +1429,6 @@ pub fn project(
             },
             is_ending: lead.is_ending,
             had: lead.had,
-            needs_review,
             waiting: lead.waiting.iter().map(message).collect(),
             run: lead.run.as_ref().map(run),
             detail: lead.skip.map(|skip| skip.words().into()),
@@ -1443,6 +1461,40 @@ pub fn at_work(
         }
     });
     running.collect()
+}
+
+/// `tasks` are all of the project.
+pub fn archiving(now: store::Archiving, tasks: &[store::TaskLine]) -> Archiving {
+    let title = |(task_id, title)| TaskTitle { task_id, title };
+    let requests = now.pull_requests.into_iter().map(|one| OpenRequest {
+        url: super::reviews::link(&one.host, &one.repository, &one.number.to_string()),
+        task_id: one.task,
+        title: one.title,
+        number: one.number,
+    });
+    Archiving {
+        newest: now.newest,
+        running: at_work(now.running, tasks, &[]),
+        open_tasks: now.open_tasks,
+        pull_requests: requests.collect(),
+        waited_for_by: now.waited_for_by.into_iter().map(title).collect(),
+        half_sent: now.half_sent.into_iter().map(title).collect(),
+    }
+}
+
+pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
+    ArchivedProject {
+        id: one.id,
+        name: one.name,
+        repo: one.repo,
+        base: one.base,
+        open_tasks: one.open_tasks,
+        tasks: one.tasks,
+        only_here: one.only_here,
+        pause: one.pause,
+        at: moment(one.at),
+        by: one.by,
+    }
 }
 
 /// `starts` has the reason of each one that cannot start at once. `tasks` are all of the project.
@@ -1590,9 +1642,6 @@ pub fn blocked(why: Blocked) -> &'static str {
              computer."
         }
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
-        Blocked::NotReviewed => {
-            "The last worker had its own logins. Look at what it did and say so first."
-        }
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
              before that is settled. The log of that phase says why. If nobody can prove that it \
@@ -2152,6 +2201,27 @@ fn ready_since(
     waits.chain(approved).chain(before.map(Into::into)).max()
 }
 
+/// What the owner's answer lets go on, if nothing started since.
+fn goes_on<'a>(task: &'a store::TaskSummary, phase: &str) -> Option<&'a store::GoesOnView> {
+    let mut all = task.plan.goes_on.iter();
+    all.find(|(id, _)| id == phase).map(|(_, one)| one)
+}
+
+fn goes_no_more(why: Ended) -> String {
+    format!(
+        "It does not go on by itself any more, because {}.",
+        why.words()
+    )
+}
+
+/// Whether the owner said already that this phase starts or goes on by itself.
+fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
+    let holds = |ended: Option<Ended>| ended.is_none();
+    goes_on(task, phase).is_some_and(|one| holds(one.ended))
+        || (task.plan.starts.as_ref())
+            .is_some_and(|one| holds(one.ended) && one.phases.contains(phase))
+}
+
 fn phase_item(
     task: &store::TaskSummary,
     position: usize,
@@ -2169,6 +2239,15 @@ fn phase_item(
     };
     let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
     let left = ended.unwrap_or_else(|| "It ended without a result.".into());
+    let can = matches!(
+        phase.status,
+        Status::Ready | Status::Continue | Status::Stopped | Status::Waits
+    );
+    // It is about to go on. If it cannot, the owner has to know.
+    let stuck = match can && is_about_to(task, &phase.id) {
+        true => Some(around.stuck(&phase.id)?),
+        false => None,
+    };
     Some(match phase.status {
         Status::Blocked(_) | Status::Done | Status::LeftOut => return None,
         Status::Asks => {
@@ -2210,9 +2289,12 @@ fn phase_item(
         Status::Continue => {
             let over = around.news_waits.get(&phase.id);
             let why = over.and_then(|wait| wait.why.clone());
+            let ended = goes_on(task, &phase.id).and_then(|one| one.ended);
             InboxItem {
                 kind: InboxKind::Continue,
-                detail: why
+                detail: stuck
+                    .or(ended.map(goes_no_more))
+                    .or(why)
                     .or_else(|| around.stuck(&phase.id))
                     .unwrap_or_else(|| "Something waits for the next worker.".into()),
                 // What came while the last worker was there waits only since it ended.
@@ -2232,12 +2314,10 @@ fn phase_item(
         },
         Status::Ready => {
             let approved = task.publication.as_ref()?.revision;
-            let detail = match task.plan.starts.as_ref() {
-                Some(one) if one.ended.is_some() => one.says.clone(),
-                // It is about to start. If it cannot, the owner has to know.
-                Some(one) if one.phases.contains(&phase.id) => around.stuck(&phase.id)?,
-                _ => format!("Design r{approved} is approved."),
-            };
+            let ended = task.plan.starts.as_ref().filter(|one| one.ended.is_some());
+            let detail = stuck
+                .or_else(|| ended.map(|one| one.says.clone()))
+                .unwrap_or_else(|| format!("Design r{approved} is approved."));
             InboxItem {
                 kind: InboxKind::Start,
                 detail,

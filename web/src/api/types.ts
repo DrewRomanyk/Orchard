@@ -26,6 +26,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects           NewProject → Project
  * GET    /api/repository?folder=x          Repository  To look at before connecting that folder or letting a thread read it
  *                                                      `not_found` only if the folder is there, and neither it nor one above it has Git
+ *                                                      Also the checks and the way to try a result that fit to what is there. It runs nothing
+ * GET    /api/folders?at=x                 Folders     Those in this folder, to choose one from. Without `at`, where the owner has others
  * GET    /api/projects/:id/tasks           TaskSummary[]
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
@@ -35,6 +37,11 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/pause           Pausing     What a tap on one of the next two would be about now
  * POST   /api/projects/:id/pause PauseProject → Project  From then on only the owner's taps start anything in it
  * POST   /api/projects/:id/go-on GoOn → Project  Starts what was approved to start by itself and is ready
+ * GET    /api/projects/:id/archive          Archiving    What archiving it would be about now
+ * POST   /api/projects/:id/archive ArchiveProject → ArchivedProject[]  Deletes nothing. It takes no tap until it is back
+ * POST   /api/projects/:id/bring-back BringProjectBack → Project  It comes back paused
+ * GET    /api/archived-projects             ArchivedProject[]  The newest first
+ * POST   /api/projects/:id/delete DeleteProject → ArchivedProject[]  For good, and only an archived one of which nothing runs. The repository stays
  * POST   /api/tasks/:id/go-on    InPause → Task  This one goes on while its project stays paused
  * POST   /api/tasks/:id/hold     InPause → Task  Takes that back. What runs goes on
  * POST   /api/projects/:id/how-to-try SetHowToTry → Project  Starts nothing
@@ -98,6 +105,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
  * POST   /api/requests/:id/take  {version} → Task    The owner takes it over from the Lead
  * POST   /api/requests/:id/ask-lead AskLead → Task     Starts the Lead for it, on the owner's tap
+ * POST   /api/projects/:id/agent SetAgent → Project   Who does new work, unless the owner chooses another one there
  * POST   /api/projects/:id/lead  SetLead → Project
  * POST   /api/projects/:id/lead/stop {generation} → Project
  * GET    /api/projects/:id/lead/log        LogLine[]   The same for the Lead

@@ -47,7 +47,7 @@ export const instead = (): HTMLElement | null => came() ?? title();
 /** Where the focus goes from something above the page that led to another page. That page can have taken it for a place of its own. */
 export const landed = (): HTMLElement | false | null => (document.activeElement?.closest("#main") ? false : instead());
 
-const title = () => document.querySelector<HTMLElement>("#main h1");
+export const title = (): HTMLElement | null => document.querySelector<HTMLElement>("#main h1");
 
 /** What came while something lay above the page. If nobody can see it by now, the title says where the owner is. */
 export const came = (): HTMLElement | null => (missed && !missed.checkVisibility() ? title() : missed ?? null);

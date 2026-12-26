@@ -35,6 +35,7 @@
   --color-needs: light-dark(#a55400, #ffbd6b);
   --color-needs-fill: light-dark(#ffcb88, #ffbd6b);
   --color-needs-foreground: #3a2200;
+  --color-needs-soft: light-dark(#fff1dc, #41301a);
   --color-working: light-dark(#245fa3, #90bff5);
   --color-working-soft: light-dark(#e3eefa, #1d3048);
   --color-done: light-dark(#26704b, #83d3a8);
@@ -56,6 +57,10 @@
   --text-lg--line-height: 1.35;
   --text-xl: 1.3125rem;
   --text-xl--line-height: 1.25;
+  --text-title: 1.0625rem;
+  --text-title--line-height: 1.35;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 1.2;
   /* Below this size, a phone zooms in as soon as one starts to type. */
   --text-field: max(1rem, 16px);
 

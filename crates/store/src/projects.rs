@@ -1,7 +1,8 @@
 use orchard_core::{
     AccountKind, Budget, Disposition, ExecutionRoute, Pace, RoutePolicy, Trigger, lead::Skip,
 };
-use sqlx::{Result, SqliteConnection};
+use serde::Serialize;
+use sqlx::{Result, Row as _, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store, Worker,
@@ -25,6 +26,7 @@ pub struct NewProject<'a> {
     pub git: &'a str,
     pub base: &'a str,
     pub checks: &'a [ProjectCheck],
+    pub how_to_try: Option<&'a HowToTry>,
 }
 
 /// What the owner can change about a project later.
@@ -33,6 +35,27 @@ pub struct Settings<'a> {
     pub name: &'a str,
     pub base: &'a str,
     pub checks: &'a [ProjectCheck],
+}
+
+/// Where work runs, as the page proposes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Agent {
+    pub account: String,
+    pub asks: Asks,
+}
+
+impl Agent {
+    pub(crate) fn from(project: &SqliteRow) -> Result<Option<Self>> {
+        let account: Option<String> = project.try_get("agent_account")?;
+        let Some(account) = account else {
+            return Ok(None);
+        };
+        let asks = Asks {
+            model: project.try_get("agent_model")?,
+            effort: project.try_get("agent_effort")?,
+        };
+        Ok(Some(Self { account, asks }))
+    }
 }
 
 /// Who leads a project, and how.
@@ -190,7 +213,10 @@ impl Store {
         new: NewProject<'_>,
     ) -> Result<Tapped<String>> {
         let checks = json(new.checks);
-        let what = json(&("project", new.name, new.repo, new.git, new.base, &checks));
+        let how = new.how_to_try.map(|h| (&h.command, &h.opens, &h.note));
+        let what = json(&(
+            "project", new.name, new.repo, new.git, new.base, &checks, how,
+        ));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -208,6 +234,9 @@ impl Store {
         .bind(&checks)
         .execute(&mut *tx)
         .await?;
+        if let Some(how) = new.how_to_try {
+            save_how_to_try(&mut tx, tap.space, &id, how).await?;
+        }
         // Nothing of it is accepted yet, so there is no old merge to find.
         sqlx::query("INSERT INTO first_looks(space,project,at) VALUES (?,?,?)")
             .bind(tap.space)
@@ -240,7 +269,10 @@ impl Store {
             (was.name, was.base, &had),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let now: Option<(String, String, String)> =
@@ -310,7 +342,10 @@ impl Store {
         };
         let what = json(&("upstream", project, words(new), words(was)));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let known: bool =
@@ -361,7 +396,10 @@ impl Store {
         let words = |one: Option<&HowToTry>| one.map(|h| json(&(&h.command, &h.opens, &h.note)));
         let what = json(&("how to try", project, words(new), words(was)));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let known: bool =
@@ -382,16 +420,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         if let Some(new) = new {
-            sqlx::query(
-                "INSERT INTO how_to_try(space,project,command,opens,note) VALUES (?,?,?,?,?)",
-            )
-            .bind(tap.space)
-            .bind(project)
-            .bind(json(&new.command))
-            .bind(&new.opens)
-            .bind(&new.note)
-            .execute(&mut *tx)
-            .await?;
+            save_how_to_try(&mut tx, tap.space, project, new).await?;
         }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
@@ -455,6 +484,43 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
+    /// The agent that the page proposes for new work in this project. It permits nothing, and each
+    /// approval and each start still names its own. `was` is what the screen showed.
+    pub async fn choose_agent(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        new: Option<&Agent>,
+        was: Option<&Agent>,
+    ) -> Result<Tapped<()>> {
+        let space = tap.space;
+        let what = json(&("agent", project, new, was));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let row = sqlx::query("SELECT * FROM projects WHERE space=? AND id=?")
+            .bind(space)
+            .bind(project)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let Some(row) = row else {
+            return Ok(Refusal::Missing.into());
+        };
+        if Agent::from(&row)?.as_ref() != was {
+            return Ok(Refusal::Outdated.into());
+        }
+        if let Some(new) = new
+            && stored_policy(&mut tx, space, &new.account).await?.is_none()
+        {
+            return Ok(Refusal::Missing.into());
+        }
+        set_agent(&mut tx, space, project, new, false).await?;
+        tap.record(&mut tx, &what, project, Some(project)).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
     /// The same as [`Store::choose_lead`] for one whose tool takes its own model.
     pub async fn set_lead(
         &self,
@@ -503,7 +569,10 @@ impl Store {
             false => json(&(what, &asks, &asked)),
         };
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         type Before = (Option<String>, bool, Option<String>, Option<String>);
@@ -597,6 +666,29 @@ impl Store {
     }
 }
 
+/// With `only_the_first`, one that the project has by now stays.
+pub(crate) async fn set_agent(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    agent: Option<&Agent>,
+    only_the_first: bool,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE projects SET agent_account=?, agent_model=?, agent_effort=?
+        WHERE space=? AND id=? AND (agent_account IS NULL OR NOT ?)",
+    )
+    .bind(agent.map(|agent| &agent.account))
+    .bind(agent.and_then(|agent| agent.asks.model.as_ref()))
+    .bind(agent.and_then(|agent| agent.asks.effort.as_ref()))
+    .bind(space)
+    .bind(project)
+    .bind(only_the_first)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// What the owner decided about an account, with every other gate open. The Host's own policy
 /// covers those, and the stricter of the two holds.
 pub(crate) async fn stored_policy(
@@ -683,4 +775,21 @@ pub(crate) fn kind_named(name: &str) -> AccountKind {
 pub(crate) fn budget_named(name: &str) -> Budget {
     let found = BUDGETS.iter().find(|(_, known)| *known == name);
     found.map_or(Budget::Spent, |(budget, _)| *budget)
+}
+
+async fn save_how_to_try(
+    db: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    how: &HowToTry,
+) -> Result<()> {
+    sqlx::query("INSERT INTO how_to_try(space,project,command,opens,note) VALUES (?,?,?,?,?)")
+        .bind(space)
+        .bind(project)
+        .bind(json(&how.command))
+        .bind(&how.opens)
+        .bind(&how.note)
+        .execute(db)
+        .await?;
+    Ok(())
 }

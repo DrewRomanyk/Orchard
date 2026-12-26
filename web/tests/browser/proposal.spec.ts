@@ -86,9 +86,9 @@ test("the owner chooses who starts each task, and nothing starts where they want
   orchard.mock.proposes();
   await orchard.open(AT);
   const format = line(page, "Write a month as CSV");
-  // It says why an account cannot be chosen.
-  await expect(format.getByRole("radio", { name: /By themselves with Claude Code/ })).toBeDisabled();
-  await expect(format).toContainText("First decide what Claude Code may spend.");
+  // One without a budget can be chosen, and the page says what it waits for.
+  await format.getByRole("radio", { name: /By themselves with Claude Code/ }).check();
+  await expect(decide(page)).toContainText("Nothing starts before you decide what Claude Code may spend.");
   await format.getByRole("radio", { name: /By themselves with Stand-in/ }).check();
   await expect(decide(page).getByRole("group", { name: /^Starts with/ })).toHaveAccessibleName("Starts with Stand-in");
   await format.getByRole("radio", { name: /Ask me first/ }).check();
@@ -98,7 +98,7 @@ test("the owner chooses who starts each task, and nothing starts where they want
   expect(lists(orchard)[0]!.body).toMatchObject({ proposal: 4, starts: [] });
 });
 
-test("a budget that goes away is read first, and then only this task has to ask", async ({ page, orchard }) => {
+test("a budget that goes away is read first, and the list can still be accepted", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.proposes();
   await orchard.open(AT);
@@ -108,13 +108,14 @@ test("a budget that goes away is read first, and then only this task has to ask"
   await expect(changed(page)).toContainText("what Codex costs or may do");
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
-  await expect(accept(page)).toHaveAccessibleDescription("“Write a month as CSV” cannot start by itself. First decide what Codex may spend. Or choose “Ask me first” for it.");
+  await expect(accept(page)).toHaveAccessibleDescription("");
+  await expect(decide(page)).toContainText("Nothing starts before you decide what Codex may spend.");
   await line(page, "Write a month as CSV").getByRole("radio", { name: /Ask me first/ }).check();
   await expect(accept(page)).toHaveAccessibleDescription("");
   // What an account costs that nothing uses here is no news.
   mock.world.accounts.find(({ id }) => id === "acc-codex")!.pays = "Your own card.";
   mock.changed();
-  await expect(line(page, "Write a month as CSV")).toContainText("First decide what Codex may spend.");
+  await expect(line(page, "Write a month as CSV")).toContainText("Your own card.");
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
 });
@@ -266,7 +267,7 @@ test("declining creates nothing and leads to the Lead, and a lost answer changes
   const { mock } = orchard;
   mock.proposes();
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("link", { name: "Read its list of new tasks and decide" }).click();
+  await page.getByRole("main").getByRole("link", { name: "New tasks from the Lead" }).click();
   const before = mock.world.tasks.length;
   mock.loseAnswers = true;
   await decide(page).getByRole("button", { name: "Decline the list" }).click();

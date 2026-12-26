@@ -37,9 +37,10 @@ export function LeadFace({ asks }: { asks: boolean }) {
   );
 }
 
-/** Words of a worker or the Lead. The frame, its label and the Lead's face are Orchard's, so nothing inside can pass for them. */
-export function Said({ by, lead, children }: { by: string; lead?: "says" | "asks" | undefined; children: ReactNode }) {
+/** Words of a worker or the Lead. The frame, its label and the Lead's face are Orchard's, so nothing inside can pass for them. `plain` has no frame, for what the page is about. */
+export function Said({ by, lead, plain = false, children }: { by: string; lead?: "says" | "asks" | undefined; plain?: boolean; children: ReactNode }) {
   const id = useId();
+  if (plain) return <div className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-1.5 text-[1rem]/[1.6] [&_*]:max-w-none [&_ul]:pl-4.5" role="group" aria-labelledby={id}><p className="text-sm text-muted-foreground" id={id}>{by}</p>{children}</div>;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 border-l-3 border-input py-0.5 pl-3.5 [&_ul]:pl-4.5" role="group" aria-labelledby={id}>
       <p className="flex items-center gap-2 text-sm font-semibold text-muted-foreground" id={id}>{lead && <LeadFace asks={lead === "asks"} />}<span className="min-w-0">{by}</span></p>

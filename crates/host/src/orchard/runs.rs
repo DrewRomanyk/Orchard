@@ -115,6 +115,7 @@ pub enum Why {
     LeadChanged,
     Dropped,
     Paused,
+    Archived,
     /// To the plugin or to its account.
     YesTakenBack,
     TooLate,
@@ -134,6 +135,7 @@ impl Why {
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
+            Self::Archived => "Stopped because you archived its project.",
             // The plugin may not answer, so this must not say that the agent has stopped.
             Self::YesTakenBack => {
                 "Orchard ends this run, because you took back your yes to its account."
@@ -473,6 +475,11 @@ impl Live {
         lock(&self.0).contains_key(&key(worker))
     }
 
+    /// The phases with a run that is not over, also one whose folders are still put in order.
+    pub fn phases(&self) -> Vec<String> {
+        self.all().into_iter().map(|worker| worker.phase).collect()
+    }
+
     fn all(&self) -> Vec<Worker> {
         let live = lock(&self.0);
         let workers = live.keys().map(|(phase, generation)| Worker {
@@ -538,7 +545,15 @@ impl Orchard {
         who: Option<String>,
         mut told: watch::Receiver<Option<Why>>,
     ) {
-        let (end, remains) = match self.of_plugin(&account) {
+        let known = self.of_plugin(&account);
+        let marks = known.as_ref().and_then(|_| self.mark_of(&account));
+        if let Some(who) = marks.as_ref().or(who.as_ref())
+            && let Err(error) = self.store.runs_for(&worker, who).await
+        {
+            // An answer to it then asks for a tap more.
+            eprintln!("Whom a run works for could not be recorded: {error}");
+        }
+        let (end, remains) = match known {
             Some(known) => self.run_through_plugin(&worker, &known, &mut told).await,
             None => self.run_itself(&worker, &account, who, &mut told).await,
         };

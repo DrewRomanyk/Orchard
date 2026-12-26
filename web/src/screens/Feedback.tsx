@@ -1,6 +1,8 @@
 import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Feedback, Id } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Setting } from "../components/setting.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { More, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -12,21 +14,22 @@ const FEW = 5;
 /** What got in the way of the project's workers, newest first. */
 export function FeedbackArea({ project }: { project: Id }) {
   const [all, setAll] = useState(false);
+  const given = useRead(paths.read.feedback(project));
   return (
-    <section aria-labelledby="feedback">
-      <h2 id="feedback">What workers reported</h2>
-      <Wait of={useRead(paths.read.feedback(project))} what="what workers reported">
-        {(given) => (
-          <>
-            {!given.length && <p>Nothing yet. Workers can report here what got in their way.</p>}
-            <ul className="plain rows">{(all ? given : given.slice(0, FEW)).map((one) => <li key={one.id} className="item"><One given={one} /></li>)}</ul>
-            {!all && given.length > FEW && (
-              <button type="button" className="btn plain" onClick={() => setAll(true)}>Show {count(given.length - FEW, "older report")}</button>
+    <Setting id="feedback" name="What workers reported" says={given.value?.length === 0 ? "Nothing yet. Workers can report here what got in their way." : undefined}>
+      {given.value?.length !== 0 && (
+        <More title={given.value ? count(given.value.length, "report") : "Reports"}>{() => (
+          <Wait of={given} what="what workers reported">
+            {(given) => (
+              <>
+                <ul className="plain rows">{(all ? given : given.slice(0, FEW)).map((one) => <li key={one.id} className="item"><One given={one} /></li>)}</ul>
+                {!all && given.length > FEW && <Button variant="outline" onClick={() => setAll(true)}>Show {count(given.length - FEW, "older report")}</Button>}
+              </>
             )}
-          </>
-        )}
-      </Wait>
-    </section>
+          </Wait>
+        )}</More>
+      )}
+    </Setting>
   );
 }
 

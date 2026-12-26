@@ -17,6 +17,9 @@ export const Check = (props: Props) => <Icon {...props}><path d="m3.5 8.5 3 3 6-
 export const ChevronDown = (props: Props) => <Icon {...props}><path d="m4 6 4 4 4-4" /></Icon>;
 export const ChevronRight = (props: Props) => <Icon {...props}><path d="m6 4 4 4-4 4" /></Icon>;
 export const Close = (props: Props) => <Icon {...props}><path d="m4 4 8 8M12 4l-8 8" /></Icon>;
+export const Changed = (props: Props) => <Icon {...props}><path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 8.5h4M6 11h4" /></Icon>;
+export const Failed = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="6" /><path d="m6 6 4 4M10 6l-4 4" /></Icon>;
+export const Dots = (props: Props) => <Icon {...props}><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth="2" /></Icon>;
 export const Menu = (props: Props) => <Icon {...props}><path d="M3 4.5h10M3 8h10M3 11.5h10" /></Icon>;
 export const MoreHorizontal = (props: Props) => <Icon {...props}><circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none" /><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" /><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none" /></Icon>;
 export const Plus = (props: Props) => <Icon {...props}><path d="M8 3.5v9M3.5 8h9" /></Icon>;
@@ -41,4 +44,5 @@ export const ArrowDown = (props: Props) => <Icon {...props}><path d="M8 3v9.5M4 
 export const Square = (props: Props) => <Icon {...props}><rect x="4" y="4" width="8" height="8" rx="1" /></Icon>;
 export const Terminal = (props: Props) => <Icon {...props}><rect x="1.8" y="3" width="12.4" height="10" rx="1.5" /><path d="m4.5 6 2 2-2 2M8.2 10.2h3" /></Icon>;
 export const Again = (props: Props) => <Icon {...props}><path d="M12.8 8a4.8 4.8 0 1 1-1.5-3.5M12.9 2.6v2.7h-2.7" /></Icon>;
-export const Dots = (props: Props) => <Icon {...props} strokeWidth="2.4"><path d="M3.2 8h.1M8 8h.1M12.8 8h.1" /></Icon>;
+export const Pause = (props: Props) => <Icon {...props}><path d="M6 4v8M10 4v8" /></Icon>;
+export const Archive = (props: Props) => <Icon {...props}><path d="M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9.2h3" /></Icon>;

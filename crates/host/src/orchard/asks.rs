@@ -81,7 +81,8 @@ impl Orchard {
         account: &AccountView,
         asks: &store::Asks,
     ) -> Reply<()> {
-        if *asks == store::Asks::NOTHING {
+        // A plugin says what it can choose, and that costs no question. See [`Self::can_ask`].
+        if *asks == store::Asks::NOTHING || self.of_plugin(&account.id).is_some() {
             return Ok(());
         }
         let unfit = unfit(account, asks, true);

@@ -104,7 +104,10 @@ impl Store {
         let what = json(&("review", project, order.account, sent));
         let what = order.asks.with(with_pause(what, order.pause));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let Some((task, review)) = new else {

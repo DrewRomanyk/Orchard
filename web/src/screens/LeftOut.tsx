@@ -1,7 +1,7 @@
 import * as paths from "../api/paths.ts";
 import type { BringBack, LeaveOut, Task, WaitLine } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, More, When } from "../ui/parts.tsx";
+import { Act, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { list, short } from "../ui/words.ts";
@@ -26,14 +26,16 @@ function useWaiting(task: Task): Waiting[] | undefined {
 /** Whether the accepted result is merged, as far as anybody knows. */
 const wasMerged = (task: Task) => task.plan.merged.includes(delivered(task) ?? "");
 
-/** The way on without the last phases, if those only read, and what the owner said about them. */
+/** What the owner went on without, and the way back. */
 export function LeftOutPart({ task }: { task: Task }) {
   if (task.stage === "dropped") return null;
-  if (task.leftOut) return <Without key={task.leftOut.id} task={task} left={task.leftOut} />;
-  return task.rest ? <GoOn task={task} rest={task.rest} /> : null;
+  return task.leftOut ? <Without key={task.leftOut.id} task={task} left={task.leftOut} /> : null;
 }
 
-function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
+/** The names of the phases that the owner can go on without now. */
+export const restOf = (task: Task): string | undefined => task.rest && list(task.phaseDetails.filter((p) => task.rest!.phaseIds.includes(p.id)).map((p) => p.name));
+
+export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
   const change = useChange();
   const waiting = useWaiting(task);
   const last = task.phaseDetails.find((p) => p.result?.id === rest.resultId);
@@ -46,7 +48,6 @@ function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
   const names = list(phases.map((p) => p.name));
   const title = <>Go on without <Inert text={names} /></>;
   return (
-    <More title={title}>{() => (
       <>
         <p>No agent does <Inert text={names} />. The task then counts as accepted with the result of <Inert text={last?.name ?? "the phase before"} />{last?.result && <> at <code>{short(last.result.commit)}</code></>}. The task says that {phases.length === 1 ? "this was" : "these were"} left out, and so does the text that Orchard proposes for a pull request.</p>
         <p>You can bring {phases.length === 1 ? "it" : "them"} back until something of the task was sent or merged.</p>
@@ -63,7 +64,6 @@ function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
             say: `You went on without ${names}`, shows: paths.read.task(task.id), focus: HEAD,
           })}><span>{title}</span></Act>
       </>
-    )}</More>
   );
 }
 

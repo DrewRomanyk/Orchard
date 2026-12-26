@@ -8,7 +8,9 @@ use std::{
 };
 
 use orchard_core::{Budget, handoff::Blocked};
-use orchard_store::{self as store, AccountView, ByItself, Order, Tap, ToContinue, ToStart};
+use orchard_store::{
+    self as store, AccountView, ByItself, Order, Tap, TaskView, ToContinue, ToStart,
+};
 
 use super::{
     Orchard, Reply, SPACE,
@@ -89,6 +91,11 @@ impl Orchard {
     async fn start_one(&self, one: &ToStart) -> Reply<()> {
         let account = self.account(&one.account).await?;
         may_use(one, &account)?;
+        let (view, _) = self.phase_in_task(&one.phase).await?;
+        self.may_go_on(&view, &one.account)?;
+        if one.follows > 0 {
+            return self.follow_one(one, &account).await;
+        }
         // Before the tool, so that it is not asked for nothing again and again.
         self.is_known_to_have(&account, &one.asks).await?;
         let by = StartedBy::Itself;
@@ -100,7 +107,7 @@ impl Orchard {
         }
         let ready = self.ready_to_start(&one.phase, &one.account, head).await?;
         // A merge can have come since it was looked at.
-        self.has_its_merges(&ready.view, ready.position, &ready.base)
+        self.has_its_merges(&ready.view, ready.position, &ready.base, None)
             .await?;
         let order = Order {
             publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
@@ -111,16 +118,61 @@ impl Orchard {
                 &one.asks,
             )
         };
-        let who = self.tools.who(&ready.account.id);
-        let handed =
-            (self.store).start_approved(SPACE, &one.phase, &ready.base, order, who.as_deref());
+        self.hand_to(one, &ready.base, order).await
+    }
+
+    /// The same for a phase that had a worker. It goes on from its save, on what the owner chose.
+    async fn follow_one(&self, one: &ToStart, account: &AccountView) -> Reply<()> {
+        self.is_known_to_have(account, &one.asks).await?;
+        if let Some(why) = self.just_said_no(&one.account) {
+            return Err(Refusal::new(Problem::Blocked, why));
+        }
+        let (view, position) = self.phase_in_task(&one.phase).await?;
+        let attempt = self.attempt(&view, StartedBy::Itself);
+        self.look_before_start(&view, &attempt).await?;
+        self.goes_on_with_its_merges(&view, position, one).await?;
+        self.ask_right_now(&one.account).await?;
+        self.can_ask(account, &one.asks, For::Start).await?;
+        let _turn = self.owner_turn.lock().await;
+        if self.is_closing() {
+            return Ok(());
+        }
+        let account = self.usable(&one.account).await?;
+        let (view, position) = self.phase_in_task(&one.phase).await?;
+        self.goes_on_with_its_merges(&view, position, one).await?;
+        let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
+        let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
+        self.hand_to(one, "", order).await
+    }
+
+    async fn goes_on_with_its_merges(
+        &self,
+        view: &TaskView,
+        position: usize,
+        one: &ToStart,
+    ) -> Reply<()> {
+        let seen = one.without.as_deref();
+        match &view.phases[position].base {
+            Some(base) => self.has_its_merges(view, position, base, seen).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Call this under the owner's turn. `base` is for the first worker of a task.
+    async fn hand_to(&self, one: &ToStart, base: &str, order: Order<'_>) -> Reply<()> {
+        let account = order.account.to_owned();
+        let who = self.mark_of(&account);
+        let handed = (self.store).start_approved(SPACE, &one.phase, base, order, who.as_deref());
         let handed = match handed.await? {
             Ok(handed) => handed,
-            // The owner paused the project since this was found. It waits, and nothing is wrong.
-            Err(store::Refusal::Handoff(Blocked::Paused)) => return Ok(()),
+            // The owner paused the project since this was found, or Orchard still cleans up after the
+            // last worker. It waits, and nothing is wrong.
+            Err(store::Refusal::Handoff(
+                Blocked::Paused | Blocked::NotStopped | Blocked::EditsNotKept,
+            )) => return Ok(()),
             Err(why) => return Err(refused(why)),
         };
-        self.launch(handed.worker, ready.account.id, who);
+        self.launch(handed.worker, account, who);
         Ok(())
     }
 
@@ -170,10 +222,16 @@ impl Orchard {
         one: &ToStart,
         account: &AccountView,
     ) -> Option<String> {
-        if one.signed_in.is_none() || one.signed_in == self.tools.who(&account.id) {
+        let now = self.mark_of(&account.id);
+        if one.signed_in == now {
             return None;
         }
         let name = &account.name;
+        if one.signed_in.is_none() {
+            return Some(format!(
+                "Orchard does not know whom {name} worked for then, so it asks you again."
+            ));
+        }
         Some(match account.by_use {
             Some(_) => format!("{name} was changed since you approved this, so it asks you again."),
             None => format!(
@@ -185,7 +243,8 @@ impl Orchard {
 
     /// The tap is for the person whom the page knew. Ask the tool first, so that this is about who
     /// is signed in now. From here on pass on `shown`: whoever a second look finds was never on
-    /// screen. For an account of a plugin it is about the confirmation that was on screen.
+    /// screen. For an account of a plugin it is about the confirmation that was on screen, because that
+    /// names who is signed in there.
     pub(super) fn same_person(&self, account: &str, shown: &Option<String>) -> Reply<()> {
         if self.mark_of(account) == *shown {
             return Ok(());
@@ -204,39 +263,29 @@ impl Orchard {
         Err(Refusal::new(Problem::Outdated, why))
     }
 
-    /// What the owner's tap says about starting by itself, for the store.
+    /// Who pays for what the owner's tap lets start by itself. The caller adds the rest that was on
+    /// screen.
     pub(super) async fn by_itself<'a>(
         &self,
         tap: Tap<'_>,
         account: &'a str,
-        phases: &'a [Id],
-        before: &StartsShown,
         signed_in: &'a Option<String>,
         asks: &'a store::Asks,
     ) -> Reply<ByItself<'a>> {
         let view = self.account(account).await?;
-        if self.of_plugin(account).is_some() {
-            let why = format!(
-                "{} works through a plugin, so each start on it needs your tap.",
-                view.name
-            );
-            return Err(Refusal::new(Problem::Blocked, why));
-        }
         // The same tap again only shows what it did.
         if !self.store.was_made(tap).await? {
-            may_spend(&view)?;
             self.same_person(account, signed_in)?;
         }
         Ok(ByItself {
             account,
-            phases,
-            policy: self.tools.policy(&view),
+            phases: &[],
+            policy: self.policy(&view),
             signed_in: signed_in.as_deref(),
-            before: store::StartsShown {
-                number: before.number,
-                holds: before.holds,
-            },
+            before: store::StartsShown::default(),
             asks,
+            pause: store::PauseShown::default(),
+            keep: false,
         })
     }
 }
@@ -247,7 +296,11 @@ pub(super) fn may_use(one: &ToStart, account: &AccountView) -> Reply<()> {
         let why = format!("{} has reached its limit for now.", account.name);
         return Err(Refusal::new(Problem::Blocked, why));
     }
-    may_spend(account)
+    match account.budget {
+        // One run that the owner asked for, as with a tap on Continue.
+        Budget::NotSet if one.answers => Ok(()),
+        _ => may_spend(account),
+    }
 }
 
 pub(super) fn may_spend(account: &AccountView) -> Reply<()> {

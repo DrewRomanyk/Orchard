@@ -18,24 +18,42 @@ import { useAccounts } from "./Limit.tsx";
 /** Where a refusal appears if its button has gone, because the project was paused or goes on meanwhile. */
 const PLACE = "pause";
 
+/** The menu that has the way to pause. */
+const MORE = "more";
+
 // Which card stands there comes from the project, and that can arrive well after the answer to the tap.
 // So the card that goes hands the focus to the one that comes.
-const AFTER_ASKING = ["paused", "ask-pause"] as const;
-const AFTER_PACE = ["task-paused", "overview"] as const;
+const AFTER_ASKING = ["paused", MORE] as const;
+const AFTER_PACE = ["task-paused", "title"] as const;
 
-/** On the page of a project: the way to pause it, or what the pause holds back and the way to end it. */
-export function PauseArea({ project, tasks }: { project: Project; tasks: TaskSummary[] | undefined }) {
+/**
+ * Pausing from the menu of a project. With nobody at work one tap is enough. Otherwise `asked` says that the owner is asked
+ * what becomes of those.
+ */
+export function usePausing(project: Project) {
   const [asked, setAsked] = useState(false);
-  const { paused } = project;
+  const now = useRead(paths.read.pausing(project.id)).value;
+  const change = useChange(PLACE);
   // It can be paused from another device too. Once it goes on, nobody asked anything here.
-  if (paused && asked) setAsked(false);
-  const close = () => { setAsked(false); focusOn("ask-pause"); };
+  if (project.paused && asked) setAsked(false);
+  return {
+    asked,
+    pause: () => {
+      if (now?.running.length === 0) return void change.send<Project, PauseProject>(paths.project(project.id) + "/pause", { newest: now.newest }, { say: `${project.name} is paused`, focus: "paused" });
+      setAsked(true);
+      focusOn("pausing");
+    },
+    cancel: () => { setAsked(false); focusOn(MORE); },
+  };
+}
+
+/** On the page of a project: what the pause holds back and the way to end it. */
+export function PauseArea({ project, tasks, asked, cancel }: { project: Project; tasks: TaskSummary[] | undefined } & Pick<ReturnType<typeof usePausing>, "asked" | "cancel">) {
+  const { paused } = project;
   return (
-    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3 font-sans text-base empty:hidden">
+    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3 empty:hidden">
       <Place id={PLACE} />
-      {paused ? <IsPaused project={project} paused={paused} tasks={tasks} />
-        : asked ? <PauseIt project={project} cancel={close} />
-        : <Button id="ask-pause" variant="outline" className="justify-self-start" onClick={() => { setAsked(true); focusOn("pausing"); }}>Pause this project</Button>}
+      {paused ? <IsPaused project={project} paused={paused} tasks={tasks} /> : asked && <PauseIt project={project} cancel={cancel} />}
     </div>
   );
 }
@@ -107,7 +125,7 @@ function IsPaused({ project, paused, tasks }: { project: Project; paused: Paused
   const there = useRead(paths.read.inbox).value?.paused.find(({ projectId }) => projectId === project.id);
   const running = read.value?.running ?? [];
   const box = useRef<HTMLElement>(null);
-  useHandsOver(box, "ask-pause");
+  useHandsOver(box, MORE);
   const goOn = paused.goesOn.flatMap((id) => tasks?.find((task) => task.id === id) ?? []);
   const { questions = 0, others = 0 } = there ?? {};
   return (
@@ -169,7 +187,7 @@ function Ends({ project, paused, starts }: { project: Project; paused: Paused; s
       <Act look="go" change={change} shown={shown} onAct={(was) =>
         void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
           pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
-        }, { say: `${project.name} goes on`, focus: "ask-pause" })}>
+        }, { say: `${project.name} goes on`, focus: MORE })}>
         Go on{now.length > 0 && ` and start ${count(now.length, "agent")}`}
       </Act>
       {now.length === 0 && <p className="text-sm text-muted-foreground">{later.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
@@ -194,7 +212,7 @@ function Pace({ task, project, paused, held }: { task: Task; project: Project; p
   });
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="task-paused">
-      <h3 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><Inert text={project.name} /> is paused</> : "This task goes on"}</h3>
+      <h2 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><Inert text={project.name} /> is paused</> : "This task goes on"}</h2>
       {held
         ? <p>Paused by <Inert text={paused.by} />, <When at={paused.at} />. Nothing of this task starts by itself. You can let this one go on while the others stay paused. {task.startsItself?.holds ? "What you approved to start by itself then starts once it is ready." : "That tap starts nothing."}</p>
         : <p><Inert text={project.name} /> is paused, but not for this task. You let it go on, or you started something in it.</p>}

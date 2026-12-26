@@ -26,6 +26,12 @@ call finish_phase {"summary": "Quiet at night", "gaps": ["Holidays"], "handled":
 finish
 `;
 
+const VERIFY = `
+call get_brief {}
+call finish_phase {"summary": "It is quiet", "gaps": []}
+finish
+`;
+
 /** The numbers of the owner's messages are 1, 3 and 5, because an answer has one too. */
 const THREAD = `
 call get_brief {}
@@ -56,7 +62,7 @@ function empty(): { dir: string; repo: string } {
   const repo = join(dir, "repo");
   mkdirSync(repo);
   mkdirSync(join(dir, "scripts"));
-  for (const [name, text] of [["default", "crash 3\n"], ["implement", SCRIPT], ["thread", THREAD]] as const) writeFileSync(join(dir, "scripts", `${name}.txt`), text);
+  for (const [name, text] of [["default", "crash 3\n"], ["implement", SCRIPT], ["verify", VERIFY], ["thread", THREAD]] as const) writeFileSync(join(dir, "scripts", `${name}.txt`), text);
   writeFileSync(join(repo, "README.md"), "Bells\n");
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: repo });
   git("init", "--quiet", "--initial-branch=main");

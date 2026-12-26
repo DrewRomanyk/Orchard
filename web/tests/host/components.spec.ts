@@ -15,6 +15,6 @@ test("every component opens under the policy of the real Host", async ({ page, o
     await expect(page.getByRole(opened)).toHaveCount(0);
   }
   await page.getByRole("button", { name: "Below" }).focus();
-  await page.getByRole("tab", { name: "Log" }).click();
-  await expect(page.getByText("What the worker said.")).toBeVisible();
+  await page.getByRole("button", { name: /^Done/ }).click();
+  await expect(page.getByText("Twelve finished tasks.")).toBeVisible();
 });

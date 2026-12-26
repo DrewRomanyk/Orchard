@@ -1,4 +1,4 @@
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, more, pick, standing, startLater, step, test, type Orchard } from "./orchard.ts";
 
 const NAME = "Go on without Review";
 
@@ -28,8 +28,7 @@ function changed({ mock }: Orchard) {
 test("the owner goes on without a review, and it is said wherever the task counts as accepted", async ({ page, orchard }) => {
   const task = changed(orchard);
   await orchard.open("tasks/t-index");
-  await page.getByText(NAME).click();
-  const part = page.getByRole("group").filter({ hasText: NAME });
+  const part = await more(page, `${NAME}…`);
   await expect(part).toContainText("No agent does Review. The task then counts as accepted with the result of Build at");
   await expect(part).toContainText("Agents may start right after this.");
   await expect(part.getByRole("listitem")).toHaveText([/^Keep long logs readable\. Build waits until/]);
@@ -41,17 +40,17 @@ test("the owner goes on without a review, and it is said wherever the task count
   await expect(left).toContainText("No agent did Review. Drew went on without it");
   await expect(left.getByRole("heading")).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { rest: { publication: 1, resultId: task.phaseDetails[0]!.result!.id, phaseIds: ["t-index-review"] } } });
-  // Above the title, in its own part, and in the form of the pull request.
-  await expect(page.getByText("accepted, without Review")).toHaveCount(3);
-  await expect(page.locator("#phase-t-index-review")).toContainText("Left out by you");
+  // Above the title, and at its step.
+  await expect(standing(page)).toContainText("Accepted, without Review");
+  await expect(step(page, "Review")).toHaveAccessibleName(/^Review ?, left out$/);
   await audit(page);
 
   await left.getByRole("button", { name: "Bring it back" }).click();
   await expect(left).toHaveCount(0);
-  await expect(page.locator("#phase-t-index-review")).toContainText("Ready to continue");
+  await expect(standing(page)).toContainText("Ready to continue");
+  await expect(step(page, "Review")).toHaveAccessibleName(/^Review ?, now$/);
 
-  await page.getByText(NAME).click();
-  await part.getByRole("button", { name: NAME }).click();
+  await (await more(page, `${NAME}…`)).getByRole("button", { name: NAME }).click();
   const card = page.getByRole("region", { name: "Pull request" });
   await expect(card).toContainText("Accepted, without Review.");
   const proposed = await card.getByLabel("Text", { exact: true }).inputValue();
@@ -67,7 +66,7 @@ test("the owner goes on without a review, and it is said wherever the task count
 test("a worker that starts meanwhile takes the way on away", async ({ page, orchard }) => {
   const task = changed(orchard);
   await orchard.open("tasks/t-index");
-  await page.getByText(NAME).click();
+  await more(page, `${NAME}…`);
   task.phaseDetails.at(-1)!.status = "working";
   orchard.mock.changed([task.id], [task.projectId]);
   await expect(page.getByRole("button", { name: NAME })).toHaveCount(0);
@@ -79,8 +78,7 @@ test("one more task that waits holds the tap until it was read", async ({ page, 
   task.waitedForBy = [];
   waits(mock, task.id, "merged");
   await orchard.open("tasks/t-index");
-  await page.getByText(NAME).click();
-  const part = page.getByRole("group").filter({ hasText: NAME });
+  const part = await more(page, `${NAME}…`);
   await expect(part).toContainText("These tasks wait for more than that. From then on Orchard looks whether this one is merged");
   waits(mock, task.id, "accepted", "t-council");
   mock.changed([task.id, "t-council"]);
@@ -113,25 +111,25 @@ test("reopening says that the phases come back, and a note does not wait for a w
   await expect(page.getByRole("region", { name: "Accepted, without Review" })).toContainText("Nothing starts by itself with that, also not what you let start before.");
 
   await orchard.open("tasks/t-index?phase=t-index-build");
-  await page.getByText("Reopen this phase").click();
-  await expect(page.getByText("You went on without Review. That was for the work you accepted, so reopening brings it back.")).toBeVisible();
-  await page.getByLabel("What should change?").fill("Add the new journey.");
-  await page.getByRole("button", { name: "Reopen Build" }).click();
+  const reopens = await more(page, "Reopen Build…");
+  await expect(reopens.getByText("You went on without Review. That was for the work you accepted, so reopening brings it back.")).toBeVisible();
+  await reopens.getByLabel("What should change?").fill("Add the new journey.");
+  await reopens.getByRole("button", { name: "Reopen Build" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-index-build/reopen", body: { leftOut: "left-1" } });
-  await expect(page.locator(`#phase-${review.id}`)).not.toContainText("Left out by you");
+  await expect(page.getByRole("list", { name: "The way of this task" })).not.toContainText("left out");
 });
 
 test("approving another design says that the phases come back", async ({ page, orchard }) => {
-  const { task, review } = left(orchard);
+  const { task } = left(orchard);
   const { latest } = task.design;
   const next = { ...latest, number: latest.number + 1, text: `${latest.text}\n\n## More\n\nAlso the old ones.\n` };
   Object.assign(task.design, { latest: next, edit: { closes: [], protectedSections: [], otherSections: ["More"] } });
   await orchard.open("tasks/t-index?show=design");
   const card = page.getByRole("region", { name: `Approve r${next.number}` });
   await expect(card).toContainText("You went on without Review. That was for the design before this one, so approving brings it back.");
-  await card.getByRole("button", { name: `Approve r${next.number}` }).click();
+  await (await startLater(page)).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/approve", body: { leftOut: "left-1" } });
-  await expect(page.locator(`#phase-${review.id}`)).not.toContainText("Left out by you");
+  await expect(page.getByRole("list", { name: "The way of this task" })).not.toContainText("left out");
 });
 
 test("it is said where others waited for it, and nothing comes back after a merge", async ({ page, orchard }) => {
@@ -147,7 +145,7 @@ test("it is said where others waited for it, and nothing comes back after a merg
   await expect(page.getByText("is accepted, without Review. Build waited for it.")).toBeVisible();
 
   await orchard.open(`initiatives/${initiative.id}`);
-  await page.getByText("Complete it now").click();
+  await pick(page, "Complete it");
   await expect(page.getByText("You accepted it, without Review.")).toBeVisible();
 
   const resultId = task.phaseDetails[0]!.result!.id;
@@ -164,8 +162,8 @@ test("nobody accepts or tries what a phase that was left out had proposed", asyn
   const { decision: _, ...result } = task.phaseDetails[0]!.result!;
   review.result = { ...result, id: "res-old" };
   await orchard.open(`tasks/t-index?phase=${review.id}`);
-  const card = page.getByRole("article", { name: "Result of Review" });
+  const card = page.getByRole("region", { name: "Result of Review" });
   await expect(card).toContainText("You went on without this phase, so nobody decides about this any more.");
-  await expect(card.getByRole("button", { name: /Accept|Send back|Try it/ })).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("button", { name: /^(Accept|Ask for changes|Try it)/ })).toHaveCount(0);
   await expect(card.getByRole("region", { name: "Try it yourself" })).toHaveCount(0);
 });

@@ -29,7 +29,6 @@ export interface Answers extends Partner {
   talk: Read<Line[]>;
   /** What the Host answers with to the owner's words. */
   answers: Read<unknown>;
-  needsReview: boolean;
   /** Where to end the run, and what the Host answers with. */
   stop: { path: string; shows?: Read<unknown> };
 }
@@ -98,10 +97,10 @@ export const CLEANS_UP = "Orchard still cleans up after the last run. That takes
 
 /** The field that `Note` stands in. */
 const In = createContext("");
-/** What the owner should know before a tap, such as what it costs. The button names it too. */
-const NOTES = ["cost", "limit", "pause"] as const;
-export const Note = ({ of, children }: { of: (typeof NOTES)[number]; children: ReactNode }) => <span id={`${useContext(In)} ${of}`.replaceAll(/\s/g, "-")}>{children}</span>;
-export const notesOf = (id: string) => NOTES.map((of) => `${id} ${of}`.replaceAll(/\s/g, "-")).join(" ");
+/** What the owner should know before a tap, such as what it costs. The button names those that `notesOf` finds. */
+export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; children: ReactNode }) => <span id={`${useContext(In)}-${of}`}>{children}</span>;
+export const notesOf = (id: string, account: Account | undefined, paused?: Paused) =>
+  [account?.byUse !== undefined && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
 
 /** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. */
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, undo, children }: {
@@ -200,7 +199,7 @@ interface Sending {
  */
 export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, reads, thread, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
   const { account } = payer;
-  const { run, needsReview, atWork } = to;
+  const { run, atWork } = to;
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
   const starts = !atWork;
   const text = written.text.trim();
@@ -208,11 +207,11 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   const idle = !text && (without !== undefined || thread !== undefined || !(starts && talk.some(isWaiting)));
   const silent = () => undefined;
   const shown = useShown(account ? {
-    payer: payer.facts, needsReview, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },
+    payer: payer.facts, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },
   } : undefined, {
     payer: (was, now) => (idle ? undefined : payer.changed(was, now, starts)),
     // How the last run ended stands in the conversation.
-    needsReview: silent, run: silent, newest: silent,
+    run: silent, newest: silent,
     // A tap here starts only this one.
     pause: silent,
     // What was sent goes out again as it was, and the page names what is newer beside it. If the Host refuses that, the newer
@@ -226,11 +225,11 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text ? undefined : "Send it now";
   return (
     <Act change={change} shown={shown} off={off} hush={idle} look="go" button={tap} {...(says ? { size: "sm" as const } : { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
-      about={[starts && notesOf(focus), starts && reads, thread?.says].filter(Boolean).join(" ")} onAct={(was) => {
+      about={[starts && notesOf(focus, account, paused), starts && reads, thread?.says].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;
       const told = written.told ?? {
-        ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, reviewed: was.needsReview, ...was.pause,
+        ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...was.pause,
         ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
       };
       const over = () => written.tell(undefined);

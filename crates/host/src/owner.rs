@@ -71,6 +71,11 @@ struct Text {
 }
 
 #[derive(Deserialize)]
+struct Accepting {
+    result: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Would {
     task: String,
     kind: String,
@@ -98,6 +103,11 @@ struct Link {
 #[derive(Deserialize)]
 struct Folder {
     folder: String,
+}
+
+#[derive(Deserialize)]
+struct Around {
+    at: Option<String>,
 }
 
 async fn a_panel<D: OwnerDesk>(State(app): Host<D>, Path(address): Given) -> Reply<Response> {
@@ -180,10 +190,20 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/previews", previews),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
+        show!("/api/projects/{id}/archive", archiving, id),
+        show!("/api/archived-projects", archived_projects),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
         show!("/api/tasks/{id}/review-text", review_text, id),
-        show!("/api/tasks/{id}/pull-request", pull_request, id),
+        read(
+            "/api/tasks/{id}/pull-request",
+            async |State(app): Host<D>,
+                   Path(id): Given,
+                   Query(Accepting { result }): Query<Accepting>| {
+                let would = app.desk.pull_request(&id, result.as_deref());
+                would.await.map(Json)
+            },
+        ),
         show!("/api/initiatives", initiatives),
         show!("/api/initiatives/{id}", initiative, id),
         read(
@@ -232,6 +252,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
                 app.desk.repository(&folder).await.map(Json)
+            },
+        ),
+        read(
+            "/api/folders",
+            async |State(app): Host<D>, Query(Around { at }): Query<Around>| {
+                app.desk.folders(at).await.map(Json)
             },
         ),
         read(
@@ -325,6 +351,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/settings", change_project),
         tap!("/api/projects/{id}/upstream", set_upstream),
         tap!("/api/projects/{id}/how-to-try", set_how_to_try),
+        tap!("/api/projects/{id}/agent", set_agent),
         tap!("/api/projects/{id}/accepts", set_accepts),
         tap!("/api/projects/{id}/accepts/take-back", take_back_accepts),
         tap!("/api/projects/{id}/rules", set_rule),
@@ -332,6 +359,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/may-create", set_may_create),
         tap!("/api/projects/{id}/pause", pause),
         tap!("/api/projects/{id}/go-on", go_on),
+        tap!("/api/projects/{id}/archive", archive_project),
+        tap!("/api/projects/{id}/bring-back", bring_project_back),
+        tap!("/api/projects/{id}/delete", delete_project),
         tap!("/api/tasks/{id}/go-on", choose_task),
         tap!("/api/tasks/{id}/hold", hold_task),
         tap!("/api/projects/{id}/trials", try_check),

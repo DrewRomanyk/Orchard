@@ -239,7 +239,9 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
         ..order().policy
     };
     let (approved, ready) = (desk.ready("Approved").await?, desk.ready("Ready").await?);
-    let phases = [desk.phases(&approved).await?.remove(0).0];
+    let phases = [(desk.phases(&approved).await?.remove(0).0, 0)];
+    // The approval is saved also during a pause, and holds back until the end of it.
+    done(desk.pause(Running::MayFinish).await?);
     let starts = StartsByItself {
         starts: ByItself {
             account: "claude",
@@ -248,13 +250,13 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
             signed_in: Some("drew"),
             asks: &Asks::NOTHING,
             before: StartsShown::default(),
+            pause: desk.sees(&approved).await?,
+            keep: false,
         },
         publication: 1,
         newest: 1,
         plan: 0,
     };
-    // The approval is saved also during a pause, and holds back until the end of it.
-    done(desk.pause(Running::MayFinish).await?);
     done(store.start_by_itself(tap(), &approved, starts).await?);
     assert!(store.to_start("home").await?.is_empty());
     let held = desk.held().await?;
@@ -272,7 +274,7 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
     assert_eq!(start(&only, Some("drew")).await?.unwrap_err(), ask);
     assert_eq!(store.to_start("home").await?.len(), 1);
     // Somebody else signed in meanwhile. The approval was not for them.
-    assert_eq!(start(&phases[0], Some("ana")).await?.unwrap_err(), ask);
+    assert_eq!(start(&phases[0].0, Some("ana")).await?.unwrap_err(), ask);
     assert!(store.to_start("home").await?.is_empty());
     Ok(())
 }
@@ -399,7 +401,6 @@ async fn a_page_that_missed_what_was_said_about_a_task_lets_nothing_go() -> Resu
             base: "base",
             save: 0,
             set_aside: None,
-            reviewed: false,
             earlier: &[],
             waiting: &[],
             newer: None,
@@ -846,7 +847,6 @@ async fn a_page_from_before_the_pause_starts_no_lead() -> Result<()> {
         generation: 1,
         working: true,
         newest: store.talk_before("home", &desk.project, None, 1).await?[0].seq,
-        ..shown
     };
     assert_eq!(done(write("And this", shown, 0).await?), None);
     assert_eq!(done(desk.give(&question, 1, 0).await?), None);

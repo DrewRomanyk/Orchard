@@ -56,8 +56,6 @@ button, input, textarea, select { font: inherit; color: inherit; }
 
 .oneline .inert, .oneline.inert { white-space: normal; }
 
-/* Words of a worker or the Lead. The bar runs along all of them, so a line inside cannot look like Orchard's own. */
-
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: absolute; left: 12px; top: -80px; z-index: 9; background: var(--paper); padding: 12px 16px; }
 .skip:focus { top: 8px; }
@@ -82,8 +80,6 @@ time { white-space: nowrap; }
 .page > section > :is(ul, dl, details, .panel) { width: 100%; }
 .alone { max-width: 460px; margin: 12vh auto 0; padding: 0 20px; display: grid; gap: 16px; }
 .alone form { display: grid; gap: 12px; justify-items: start; }
-.crumb { font-size: .875rem; margin: -12px 0 -18px; }
-.crumb a { display: inline-block; padding: 12px 0; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 
 /* Controls */
@@ -104,9 +100,6 @@ time { white-space: nowrap; }
 .trouble:focus { outline: 2px solid var(--red); outline-offset: 2px; }
 .whole { display: contents; }
 .hint { font-size: .8125rem; color: var(--sub); }
-.links { display: flex; flex-wrap: wrap; gap: 0 20px; font-size: .875rem; }
-.links .link { min-height: 44px; }
-.links .link::after { content: none; }
 input:not([type="radio"], [type="checkbox"]), textarea, select { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--paper); }
 textarea { display: block; line-height: 1.5; resize: vertical; }
 /* A text by somebody else: all of it in sight. A browser without this takes the rows. */
@@ -120,8 +113,6 @@ input:disabled { opacity: .5; }
 .field { display: grid; gap: 6px; width: 100%; }
 .form { max-width: 720px; justify-items: start; }
 .form fieldset { display: grid; gap: 12px; width: 100%; justify-items: start; }
-.check-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px 14px; width: 100%; }
-.check-row .wide { grid-column: 1 / -1; }
 .options { width: 100%; }
 .options li { border-top: 1px solid var(--line); }
 .options li:last-child { border-bottom: 1px solid var(--line); }
@@ -149,8 +140,6 @@ input:disabled { opacity: .5; }
 .rows > li:not(.item) { display: grid; gap: 10px; padding: 20px 0; border-top: 1px solid var(--line); justify-items: start; }
 .rows > li:not(.item) > * { max-width: 100%; }
 .rows > li:not(.item) > :is(dl, details) { width: 100%; }
-.steps { padding-left: 20px; display: grid; gap: 8px; }
-.terms > div { padding: 8px 0; }
 
 .panel { display: grid; gap: 12px; padding: 16px; border-radius: 14px; background: var(--paper); border: 1px solid var(--line); grid-template-columns: minmax(0, 1fr); }
 .panel > .btn { justify-self: start; }
@@ -158,7 +147,6 @@ input:disabled { opacity: .5; }
 
 /* A design, and what one looks at beside it */
 blockquote { border-left: 2px solid var(--edge); padding-left: 14px; display: grid; gap: 8px; }
-.shown { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .doc { display: grid; gap: 10px; max-width: 70ch; grid-template-columns: minmax(0, 1fr); }
 .doc :is(h3, h4, h5, h6) { margin-top: 10px; }
 .doc > :first-child { margin-top: 0; }
@@ -179,8 +167,9 @@ ins, del { text-decoration: none; }
   .offline { padding: 10px 16px; }
   .warning { top: auto; bottom: 14px; }
   /* Room to scroll the last button out from under the warning. */
-  body:has(.warning .note) :is(.page, .task) { padding-bottom: 280px; }
-  .check-row { grid-template-columns: minmax(0, 1fr); }
+  body:has(.warning .note) .page { padding-bottom: 280px; }
+  /* What the owner decides stays in reach at the bottom. */
+  body:has(#dock:not(:empty)) .warning { top: calc(var(--bar) + 14px); bottom: auto; }
 }
 @media (forced-colors: active) {
   input:checked::before { background: SelectedItem; }

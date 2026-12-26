@@ -1,9 +1,9 @@
 import type { Page } from "@playwright/test";
 import type { Preview } from "../../src/api/types.ts";
 import { DECIDED } from "../../mock/previews.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, step, test, type Orchard } from "./orchard.ts";
 
-const card = (page: Page) => page.getByRole("article", { name: "Result of Build" });
+const card = (page: Page) => page.getByRole("region", { name: "Result of Build" });
 const part = (page: Page) => card(page).getByRole("region", { name: "Try it yourself" });
 const go = (page: Page) => part(page).getByRole("button", { name: /^Try it/ });
 const link = (page: Page) => part(page).getByRole("link", { name: "Open the page in a new tab" });
@@ -24,8 +24,8 @@ test("the owner opens the page of a result, and stops it", async ({ page, orchar
   await orchard.open("tasks/t-late");
   const how = structuredClone(project(orchard).howToTry!);
   const { result } = mock.phase("t-late-build")[0];
-  await expect(part(page)).toContainText("This runs code that an agent wrote, on this computer. It proves nothing and is no check.");
-  await expect(part(page)).toContainText(`Runs sh -c '${how.command[2]}'`);
+  await expect(part(page)).toContainText("This runs code that an agent wrote, on this computer, and gives you a link. It is no check.");
+  await expect(part(page)).toContainText(`with sh -c '${how.command[2]}'`);
   await audit(page);
   await go(page).click();
   await expect(part(page)).toContainText("It is not open yet.");
@@ -172,9 +172,9 @@ test("a decided or replaced result has no link any more, and only one that waits
 
   phase.checks = phase.checks.map((c) => ({ ...c, state: "pass" }));
   mock.changed([task.id], []);
-  const accept = card(page).getByRole("button", { name: /^Accept commit/ });
-  await card(page).getByRole("button", { name: "I read what changed" }).click();
-  await accept.click();
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
+  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await step(page, "Build").click();
   await expect(card(page)).toContainText("Accepted by");
   await expect(link(page)).toHaveCount(0);
   await expect(part(page)).toContainText("It is being stopped.");
@@ -203,7 +203,7 @@ test("one that runs already is named and can be stopped here, also of another pr
   // Another window was faster, and this one hears of it by the refusal.
   runs(orchard, { id: "faster", state: "starting" });
   await go(page).click();
-  await expect(card(page).locator("..").getByRole("alert")).toContainText('A result of "Show the tide" in Tide is open already. Stop that one first.');
+  await expect(page.getByRole("main").getByRole("alert")).toContainText('A result of "Show the tide" in Tide is open already. Stop that one first.');
   expect(orchard.sent().at(-1)!.body).toMatchObject({ newest: "other" });
   await expect(part(page).getByRole("button", { name: "Stop the other one" })).toBeVisible();
 });
@@ -256,22 +256,29 @@ test("a tap on Stop never decides about the result, however late it comes", asyn
   await go(page).click();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
-  const accept = card(page).getByRole("button", { name: /^Accept commit/ });
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
   await expect(accept).toHaveAttribute("aria-disabled", "false");
   await stop(page).scrollIntoViewIfNeeded();
   const at = (await stop(page).boundingBox())!;
-  const before = await accept.boundingBox();
+  const before = (await accept.boundingBox())!;
+  // Less than two pixels, because the page above it does not end on a whole one.
+  const stays = async () => {
+    const now = (await accept.boundingBox())!;
+    expect(Math.hypot(now.x - before.x, now.y - before.y)).toBeLessThan(2);
+  };
   // The Host is not sure, so the link and its line go while the owner's finger is on its way.
   mock.previewIs("starting");
   await expect(part(page)).toContainText("There is no link right now.");
-  expect(await accept.boundingBox()).toEqual(before);
+  await stays();
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await page.mouse.click(at.x + 10, at.y + 4);
+  // What stands there by now may open, such as the changes. That decides nothing.
+  await page.goto(`${orchard.url}#/tasks/t-late`);
   mock.previewIs("stopping");
   await expect(part(page)).toContainText("It is being stopped.");
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await page.waitForTimeout(100);
-  expect(await accept.boundingBox()).toEqual(before);
+  await stays();
   expect(orchard.sent().filter((sent) => sent.path.endsWith("/result"))).toEqual([]);
 });
 
@@ -287,7 +294,7 @@ test("a new result has to be read before it is tried, also one that came during 
   await expect(go(page)).toHaveAttribute("aria-disabled", "false");
   arrives("res-2", "2".repeat(40));
   await expect(news).toContainText("the result, from commit a41f09c to 2222222");
-  await expect(card(page).getByRole("region", { name: "Accept it or send it back" }).getByRole("group", { name: /^What changed, for: Accept commit 2222222/ })).toBeVisible();
+  await expect(dock(page).getByRole("group", { name: /^What changed, for: Accept/ })).toBeVisible();
   await go(page).click({ force: true });
   await page.waitForTimeout(60);
   expect(orchard.sent()).toEqual([]);
@@ -368,7 +375,7 @@ test("the owner copies how to get exactly this commit, and how to remove it agai
   phase.result = { ...phase.result!, id: "res-newer", commit: "d".repeat(40) };
   phase.save!.commit = phase.result.commit;
   mock.changed();
-  await expect(card(page)).toContainText("Commit ddddddd");
+  await expect(card(page)).toContainText("This puts commit ddddddd into");
   await expect(card(page).getByText("Copied.")).toHaveCount(0);
   await copies(page).click();
   await expect.poll(async () => (await pasted()).split("d".repeat(40)).length).toBe(3);

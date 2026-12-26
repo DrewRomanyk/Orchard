@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
+import { about } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const withStandIn = async (page: Page) => {
@@ -84,8 +85,8 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await page.getByRole("button", { name: "More about this thread" }).click();
   await page.getByRole("menuitem", { name: "Turn into a task" }).click();
   await page.getByRole("main").getByRole("link", { name: "Add a project" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
@@ -107,7 +108,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("link", { name: "Cache the export" }).first().click();
   await expect(page.locator("h1")).toHaveText("Cache the export");
-  await page.getByText(/^From the thread/).getByRole("link").click();
+  await (await about(page)).getByRole("link", { name: "Why is the export slow?" }).click();
   await expect(page.getByText(/^Became/)).toHaveText("Became Cache the export.");
   await expect(page.getByText(/^Handed to the Lead of Bells at/)).toBeVisible();
 });

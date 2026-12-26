@@ -16,7 +16,7 @@ use orchard_runner::{
     Sent, SignIn, Upstream, Words, author,
 };
 use orchard_store::{
-    Arrived, CheckState, CheckView, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
+    Arrived, CheckState, CheckView, Decided, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
     PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Stood, TaskView,
     There as Has, UpstreamView, Worked, within,
 };
@@ -43,7 +43,7 @@ use super::{
 };
 use crate::types::{
     Becomes, FinishPullRequest, LeavePullRequest, NotPassed, Problem, PullRequest, Refusal,
-    SendPullRequest, Sends, StaysThere, WishToSend,
+    ResultDecision, SendPullRequest, Sends, SendsThen, StaysThere, Verdict, WishToSend,
 };
 
 /// What Orchard writes below the words of somebody else, too.
@@ -635,8 +635,44 @@ impl Earlier<'_> {
 }
 
 impl Orchard {
-    pub(super) async fn would_send(&self, task: &str) -> Reply<PullRequest> {
-        Ok(self.ready_to_send(task).await?.shown)
+    pub(super) async fn would_send(
+        &self,
+        task: &str,
+        accepting: Option<&str>,
+    ) -> Reply<PullRequest> {
+        Ok(self.ready_to_send(task, accepting).await?.shown)
+    }
+
+    /// The task, as it is once the owner accepted this result too.
+    async fn view_once(&self, task: &str, accepted: Option<&str>) -> Reply<TaskView> {
+        let mut view = self.task_view(task).await?;
+        let Some(result) = accepted else {
+            return Ok(view);
+        };
+        let phases = view.summary.phases.iter_mut();
+        let phase = { phases }.find(|phase| {
+            let own = phase.result.as_ref();
+            phase.status == Status::Result && own.is_some_and(|own| own.id == result)
+        });
+        let Some(phase) = phase else {
+            return Err(outdated("This result does not wait for you any more."));
+        };
+        phase.status = Status::Done;
+        if let Some(own) = &mut phase.result {
+            own.decision = Some(Decided {
+                accepted: true,
+                by: String::new(),
+                at: String::new(),
+                note: String::new(),
+                lead_said: None,
+                despite_checks: false,
+                rested_on: None,
+            });
+        }
+        if view.summary.plan.stage == Stage::Open {
+            view.summary.plan.stage = Stage::OnItsWay;
+        }
+        Ok(view)
     }
 
     /// Everything that has to be so before anything is sent, for the first tap and for Finish.
@@ -701,16 +737,18 @@ impl Orchard {
         })
     }
 
-    pub(super) async fn ready_to_send(&self, task: &str) -> Reply<Ready> {
-        let mut view = self.task_view(task).await?;
+    /// With `accepting`, as if the owner had accepted that result already.
+    pub(super) async fn ready_to_send(&self, task: &str, accepting: Option<&str>) -> Reply<Ready> {
+        let mut view = self.view_once(task, accepting).await?;
+        // Nothing outside is asked for an archived one.
+        let project = self.project_view(&view.summary.project).await?;
         if let Some(one) = &view.sending
             && let SendingState::Half { .. } = one.state
         {
             // It can be there after all. Then nothing takes its place.
             self.look_at_sending(&view.summary.project, one).await?;
-            view = self.task_view(task).await?;
+            view = self.view_once(task, accepting).await?;
         }
-        let project = self.project_view(&view.summary.project).await?;
         let instead = view.sending.as_ref().map(show::sending);
         if let Some(one) = &view.sending {
             match one.state {
@@ -900,7 +938,8 @@ impl Orchard {
             text: after(text),
         };
         let own_draft = matches!(begins("draft"), Some((Value::YesNo(true), _)));
-        let wish = self.wish_to_send(&view, &project).await?;
+        let wish = (self.wish_to_send(&view, &project, accepting.map(|_| finished.files.as_str())))
+            .await?;
         let mut words = own.clone();
         let (mut draft, mut gave) = (own_draft, Vec::new());
         // Words of the owner stay, and what is open already keeps its text.
@@ -927,7 +966,7 @@ impl Orchard {
             own_text: own.text,
             own_draft,
         });
-        self.still_the_same(&view, &project).await?;
+        self.still_the_same(&view, &project, accepting).await?;
         let Programs { run, removed } = there.programs.clone();
         let programs = [&run[..], &removed].concat();
         let unsure = !programs.is_empty() && there.said.takes_workflows.is_none();
@@ -1033,6 +1072,78 @@ impl Orchard {
 
     /// The owner sends what was on screen. The answer comes before anything has left.
     pub(super) async fn send(&self, owner: &str, task: &str, send: SendPullRequest) -> Reply<()> {
+        let new = self.prepare(owner, task, &send, None).await?;
+        self.record(owner, task, send, new).await
+    }
+
+    /// One tap accepts a result and sends it. All of it is looked at before, so what changed refuses
+    /// both. Once it is accepted, it stays so.
+    pub(super) async fn accept_and_send(
+        &self,
+        owner: &str,
+        (task, phase): (&str, &str),
+        decision: ResultDecision,
+        then: SendsThen,
+    ) -> Reply<()> {
+        let result = decision.result_id.clone();
+        if decision.decision != Verdict::Accept || then.sends.result_id != result {
+            let why = "Only the result that this accepts can be sent with it.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        let send = SendPullRequest {
+            request_id: decision.request_id.second(),
+            sends: then.sends,
+            instead: then.instead,
+            title: then.title,
+            text: then.text,
+            draft: then.draft,
+            wish: then.wish,
+        };
+        let tap = tap(owner, &decision.request_id);
+        let accepted = |why: Refusal| Refusal {
+            message: format!(
+                "The result is accepted. Nothing was sent yet: {}",
+                why.message
+            ),
+            ..why
+        };
+        // A repeat of the tap goes on where the first one ended.
+        let was_made = self.store.was_made(tap).await?;
+        let new = match was_made {
+            false => self.prepare(owner, task, &send, Some(&result)).await,
+            true => (self.prepare(owner, task, &send, None).await).map_err(accepted),
+        };
+        let new = match new {
+            // The same tap can have come through on another way in the meantime.
+            Err(_) if !was_made && self.store.was_made(tap).await? => {
+                (self.prepare(owner, task, &send, None).await).map_err(accepted)?
+            }
+            new => new?,
+        };
+        let (owner, task, phase) = (owner.to_owned(), task.to_owned(), phase.to_owned());
+        self.to_the_end(|orchard| async move {
+            // A right to open must not send it first, without the words that the owner saw.
+            lock(&orchard.accepting).insert(task.clone());
+            let done = async {
+                orchard.decide(&owner, &phase, decision).await?;
+                let sent = orchard.record(&owner, &task, send, new).await;
+                sent.map_err(accepted)
+            };
+            let done = done.await;
+            lock(&orchard.accepting).remove(&task);
+            done
+        })
+        .await
+    }
+
+    /// Looks at everything again that the owner had on screen. None if the same tap was made before.
+    async fn prepare(
+        &self,
+        owner: &str,
+        task: &str,
+        send: &SendPullRequest,
+        accepting: Option<&str>,
+    ) -> Reply<Option<NewSending>> {
         let tap = tap(owner, &send.request_id);
         let old = send.instead.as_ref().map(|old| (&*old.id, old.tries));
         let instead = (old, send.wish.as_deref());
@@ -1045,7 +1156,7 @@ impl Orchard {
         if self.store.was_made(tap).await? {
             // It only says whether that was the same one.
             did(self.store.send(tap, task, &new, instead).await?)?;
-            return Ok(());
+            return Ok(None);
         }
         let long = |text: &str, most: usize| text.chars().count() > most;
         let problem = title_problem(&send.title).or_else(|| {
@@ -1071,7 +1182,8 @@ impl Orchard {
         }
         fault::point("send asked");
         // All of this can take long, so no other tap waits for it. The store looks again.
-        let ready = self.ready_to_send(task).await.and_then(|ready| {
+        let ready = self.ready_to_send(task, accepting).await;
+        let ready = ready.and_then(|ready| {
             let wish = ready.shown.wish.as_ref().map(|wish| &wish.id);
             let same = is_same(&send.sends, &ready.shown.sends)
                 && ready.shown.instead == send.instead
@@ -1084,7 +1196,7 @@ impl Orchard {
             // The same tap can have come through on another way in the meantime.
             Err(_) if self.store.was_made(tap).await? => {
                 did(self.store.send(tap, task, &new, instead).await?)?;
-                return Ok(());
+                return Ok(None);
             }
             Err(refusal) => return Err(refusal),
         };
@@ -1104,6 +1216,18 @@ impl Orchard {
         new.chose = ready.chose;
         new.commit = self.commit_of(&project, &new).await?.as_str().into();
         fault::point("send ready");
+        Ok(Some(new))
+    }
+
+    async fn record(
+        &self,
+        owner: &str,
+        task: &str,
+        send: SendPullRequest,
+        new: Option<NewSending>,
+    ) -> Reply<()> {
+        let Some(new) = new else { return Ok(()) };
+        let project = self.task_view(task).await?.summary.project;
         let (owner, task) = (owner.to_owned(), task.to_owned());
         self.to_the_end(|orchard| async move {
             let tap = self::tap(&owner, &send.request_id);
@@ -1944,8 +2068,13 @@ impl Orchard {
     }
 
     /// All of this took a while. What is shown has to be about one moment.
-    async fn still_the_same(&self, view: &TaskView, project: &ProjectView) -> Reply<()> {
-        let now = self.task_view(&view.summary.id).await?;
+    async fn still_the_same(
+        &self,
+        view: &TaskView,
+        project: &ProjectView,
+        accepting: Option<&str>,
+    ) -> Reply<()> {
+        let now = self.view_once(&view.summary.id, accepting).await?;
         let place = self.project_view(&project.id).await?;
         let task = |view: &TaskView| {
             let phases = view.summary.phases.iter().zip(&view.phases);

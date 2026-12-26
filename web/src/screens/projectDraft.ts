@@ -28,7 +28,18 @@ const isSame = (a: CheckCommand, b: CheckCommand) => a.name === b.name && runsAl
 export const alike = (a: CheckCommand[], b: CheckCommand[]) => a.length === b.length && a.every((c, i) => isSame(c, b[i]!));
 export const agree = (a: SettingsShown, b: SettingsShown) => a.name === b.name && a.base === b.base && alike(a.checks, b.checks);
 
-const typed = (from: CheckCommand, id: number): Typed => ({ id, name: from.name, line: joinCommand(from.command), loopback: from.loopback ?? false, from });
+export const typed = (from: CheckCommand, id: number): Typed => ({ id, name: from.name, line: joinCommand(from.command), loopback: from.loopback ?? false, from });
+/** One that the owner adds. */
+export const EMPTY = { name: "", line: "", loopback: false };
+export const hasEmptyWord = ({ command }: CheckCommand) => command.some((word) => !word.trim());
+/** Why these cannot be saved. */
+export function wrongChecks(checks: CheckCommand[]): string | undefined {
+  const names = checks.map((c) => c.name);
+  return checks.some((c) => !c.name || !c.command.length) ? "Every check needs a name and a command. To take one away, remove it."
+    : checks.some(hasEmptyWord) ? "No argument of a check can be empty."
+    : names.some((name, i) => names.indexOf(name) !== i) ? "Every check needs a name of its own."
+    : undefined;
+}
 export const isEmpty = ({ name, line }: Typed) => !name.trim() && !line.trim();
 export const nextId = (checks: Typed[]) => Math.max(-1, ...checks.map((c) => c.id)) + 1;
 

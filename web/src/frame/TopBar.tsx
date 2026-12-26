@@ -1,37 +1,43 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { Button } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
 import { Menu, Search } from "../components/icons.tsx";
 import { OneLine } from "../text/Text.tsx";
 import { landed } from "../ui/focus.ts";
+import { BarEndPlace } from "./Bar.tsx";
 import { NeedsNumber } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import type { Step } from "./where.ts";
 
 /** The way to the page that one is on, above it. Where the bar on top has only room for the page itself, `up` shows the rest of the way. While that still `comes`, its place is kept, or the page would jump under a finger. */
 export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?: boolean; comes?: boolean }) {
+  const last = steps.at(-1);
   const shown = up ? steps.slice(0, -1) : steps;
+  if (up && last?.above) return null;
   if (up && shown.length === 0) return comes ? <div data-way-comes="" className="-mb-3 min-h-8 touch:min-h-touch" /> : null;
   return (
-    <nav aria-label="Where you are" className={cn("flex items-center bg-background px-4 font-sans text-foreground [&_a]:-scroll-mt-20", up ? "-mb-3 text-sm" : "sticky top-0 z-6 h-(--bar) border-b border-border text-base sm:px-6")}>
+    <nav aria-label="Where you are" className={cn("flex items-center bg-background px-4 font-sans text-foreground [&_a]:-scroll-mt-20 [&_button]:-scroll-mt-20", up ? "-mb-3 text-sm" : "sticky top-0 z-6 h-(--bar) border-b border-border text-base sm:px-6")}>
       <ol className="flex min-w-0 list-none items-center gap-2">
         {shown.map((step, i) => (
-          <li key={step.to} className={cn("flex min-w-0 items-center gap-2", step === steps.at(-1) ? "shrink" : "max-w-56 shrink-[2]")}>
+          <li key={step.to} className={cn("flex min-w-0 items-center gap-2", step === last ? "shrink" : "max-w-56 shrink-[2]")}>
             {i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}
-            {step === steps.at(-1) ? <span aria-current="page" className="min-w-0 font-semibold"><Name of={step} /></span>
-              : <a href={step.to} className="flex min-h-8 min-w-0 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch"><Name of={step} /></a>}
+            {step === last && !step.above ? <span aria-current="page" className="min-w-0 font-semibold"><Name of={step} /></span> : <Up step={step} />}
           </li>
         ))}
       </ol>
+      {!up && <BarEndPlace />}
     </nav>
   );
 }
 
+const Up = ({ step }: { step: Step }) => <a href={step.to} className="flex min-h-8 min-w-0 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch"><Name of={step} /></a>;
+
 const Name = ({ of: { name, own } }: { of: Step }) => (own ? <span className="block truncate">{name}</span> : <OneLine text={name} />);
 
 /** What a small screen has instead of the sidebar, which it opens as a drawer. */
-export function TopBar({ place, here, searching, needs, target, onSearch, children }: { place: string; here: Step | undefined; searching: boolean; needs: number | undefined; target: string | undefined; onSearch: () => void; children: ReactNode }) {
+export function TopBar({ place, steps, searching, needs, target, onSearch, children }: { place: string; steps: Step[]; searching: boolean; needs: number | undefined; target: string | undefined; onSearch: () => void; children: ReactNode }) {
+  const here = steps.at(-1);
   const [open, setOpen] = useState(false);
   const left = useRef<"page" | "search">(undefined);
   useEffect(() => { if (open) left.current = undefined; }, [open]);
@@ -43,7 +49,7 @@ export function TopBar({ place, here, searching, needs, target, onSearch, childr
   useEffect(() => leave(), [place]);
   useEffect(() => { if (searching) leave("search"); }, [searching]);
   return (
-    <header data-frame="" className="sticky top-0 z-6 col-span-2 flex h-(--bar) items-center gap-1 border-b border-border bg-background px-1.5 font-sans [&_button]:-scroll-mt-20 text-base text-foreground">
+    <header data-frame="" className="sticky top-0 z-6 col-span-2 flex h-(--bar) items-center gap-1 border-b border-border bg-background px-1.5 font-sans [&_a]:-scroll-mt-20 [&_button]:-scroll-mt-20 text-base text-foreground">
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label={needs ? `Open the sidebar, needs you: ${needs}` : "Open the sidebar"} />}>
           <Menu />
@@ -63,9 +69,14 @@ export function TopBar({ place, here, searching, needs, target, onSearch, childr
           {children}
         </DialogContent>
       </Dialog>
-      <p className="min-w-0 flex-1 px-1.5 font-semibold">{here && <Name of={here} />}</p>
-      <Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button>
-      <New target={target} look="ghost" />
+      {here?.above ? (
+        <nav aria-label="Where you are" className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-sm">
+          {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}<Up step={step} /></Fragment>)}
+        </nav>
+      ) : <p className="min-w-0 flex-1 px-1.5 font-semibold">{here && <Name of={here} />}</p>}
+      <BarEndPlace />
+      {/* What belongs to the page needs the room. Both are in the sidebar too. */}
+      <div className="flex gap-1 [:not(:empty)+&]:hidden"><Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button><New target={target} look="ghost" /></div>
     </header>
   );
 }

@@ -127,6 +127,18 @@ impl From<(LogKind, &str)> for NewLine {
 }
 
 impl Store {
+    /// Whoever is signed in to the tool as it starts, see [`crate::ByItself::signed_in`].
+    pub async fn runs_for(&self, worker: &Worker, signed_in: &str) -> Result<()> {
+        let run =
+            sqlx::query("UPDATE runs SET signed_in=? WHERE space=? AND phase=? AND generation=?")
+                .bind(signed_in)
+                .bind(&worker.space)
+                .bind(&worker.phase)
+                .bind(worker.generation);
+        self.change(run).await?;
+        Ok(())
+    }
+
     /// Record the process of a worker before telling it to go. Without a true answer, do not let
     /// it go: it was fenced meanwhile, or another process or a plugin is already recorded.
     pub async fn record_process(&self, worker: &Worker, process: &Process) -> Result<bool> {

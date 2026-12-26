@@ -16,11 +16,13 @@ import { WriteTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
-import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
+import { NewProjectPage } from "./screens/NewProject.tsx";
+import { ProjectPage } from "./screens/Project.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
+import { TaskPanel } from "./screens/TaskFacts.tsx";
 import { NewThreadPage, ThreadPage, ThreadsPage } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
@@ -42,7 +44,7 @@ const ROUTES = [
   route("needs-you", () => <HomePage />),
   route("answers", () => <AnswersPage />),
   route("work", (_, query) => <WorkPage params={query} />),
-  route("projects", () => <ProjectsPage />),
+  route("projects", () => <SettingsPage section="projects" />),
   route("projects/new", (_, query) => <NewProjectPage thread={query.get("thread") || undefined} />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
   route("projects/:project/new", ({ project }, query) => (query.get("draft") === null && !query.get("thread") ? <NewTaskPage projectId={project} />
@@ -77,6 +79,7 @@ const ROUTES = [
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. */
 const PANELS: Record<string, { name: string; draw: (of: string) => ReactNode }> = {
   lead: { name: "The Lead", draw: (project) => <LeadPanel key={project} id={project} /> },
+  task: { name: "This task", draw: (task) => <TaskPanel key={task} id={task} /> },
   action: { name: "Action", draw: (of) => <KindActionPanel key={of} of={of} /> },
   phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
 };

@@ -247,7 +247,7 @@ test("screens 13, 14, and 15 render calmly with real mock data and zero broken v
     task, project: mock.project("prj-orchard"), looking: undefined, look: () => {}, chosen: undefined, open: () => {}, to: () => "#",
   }, [paths.read.pullRequest(task.id)], { ...baseAnswers, [paths.read.pullRequest(task.id)]: proposed });
   const prFormText = textOf(prFormHtml);
-  assert.match(prFormText, /Open pull request/);
+  // Its button is in the bar of the page, which only a browser draws.
   assert.match(prFormText, /tide\/timer · Private · Drew/);
   assert.match(prFormHtml, /value="next"/);
   assert.doesNotMatch(prFormText, /No file conflicts|With this tap it leaves your computer|Everybody can read this/);

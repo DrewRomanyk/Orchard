@@ -21,8 +21,7 @@ The Host refuses the whole list, and says which line and why, if
 - it does not say which message it is for, or no Lead of the project has read that one,
 - something it names does not exist, was dropped, or is not open to this project or this run,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
-- `design.accept` is `true` and designing still waits for something that the same tap does not settle,
-- `starts` names an account of a plugin, because [each run there needs its own tap](../../docs/decisions/003-dispatch.md#what-the-owner-approved-beforehand).
+- `design.accept` is `true` and designing still waits for something that the same tap does not settle.
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner sees both beside the line and can repair them.
 
@@ -42,7 +41,7 @@ A missing budget or a signed-out tool is no reason to refuse it. The owner sees 
 In one step the Host then
 
 1. looks whether this proposal is the newest for its message, is open and still passes every check above, and whether the workflows, the checks, the base branch, the awaited flags and the tool of each chosen account are the ones shown,
-2. looks at each start as at [any other approval beforehand](../../docs/decisions/003-dispatch.md): the account has a budget or No limit, and a tool that says who is signed in names somebody,
+2. looks at each start as at [any other approval beforehand](../../docs/decisions/003-dispatch.md): the account can be used, and a tool that says who is signed in names somebody. A missing or spent budget only lets it wait,
 3. creates the tasks with their designs, waits, flags and initiatives, and approves the designs with `accept: true`, with their starts.
 
 Nothing starts inside the tap. The same tap twice works once. The waits count as the owner's from then on.
@@ -57,7 +56,7 @@ Nothing is created, not even a line that starts nothing, and the list stays open
 |---|---|---|
 | `outdated` | A newer list, a decision elsewhere, or another base branch, flag, tool or person signed in | Look at the page again and tap |
 | `not_found`, `invalid` | A list, account or line that Orchard does not have, or a line named twice | |
-| `blocked`, about a start | The account has no budget or has used it up, cannot be used now, or does not say who is signed in | Repair it, or choose “Ask me first” |
+| `blocked`, about a start | The account cannot be used now, or does not say who is signed in | Repair it, or choose “Ask me first” |
 | `blocked`, about the list | A workflow or the project's checks changed, an initiative was completed, an awaited task was dropped, or the waits no longer fit | Ask the Lead for a new one |
 
 After declining, the Lead sees with `read_plan` what became of its list, among the last ten. What should be different goes to it as a message.

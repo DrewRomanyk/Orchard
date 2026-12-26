@@ -43,6 +43,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     let leads = all(LeadStatus::ALL, |status| project(Some(lead(status))));
     add(
+        "Folders",
+        vec![
+            json(&samples::folders(None)),
+            json(&samples::folders(Some("/"))),
+        ],
+    );
+    add(
         "Repository",
         [None, Some("next")]
             .map(|branch| json(&samples::repository(branch)))
@@ -126,6 +133,20 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..full_task().starts_itself.unwrap()
     };
     add("StartsItself", vec![json(&over), json(&starts)]);
+    let on = full_phase().goes_on.unwrap();
+    let on_time = GoesOn {
+        stuck: None,
+        ..full_phase().goes_on.unwrap()
+    };
+    add("GoesOn", vec![json(&on), json(&on_time)]);
+    let agent = |asks| Agent {
+        account_id: s("codex"),
+        asks,
+    };
+    add(
+        "Agent",
+        vec![json(&agent(None)), json(&agent(Some(asks())))],
+    );
     add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
     add("Wait", waits().iter().map(json).collect());
     add("Word", words().iter().map(json).collect());
@@ -232,6 +253,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         })],
     );
     add("Pausing", vec![json(&pausing())]);
+    add("Archiving", vec![json(&archiving())]);
+    add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
+    add("TaskTitle", vec![json(&archiving().half_sent[0])]);
+    add("ArchivedProject", vec![json(&archived_project())]);
     add("Paused", vec![json(&paused())]);
     add("WaitsThere", vec![json(&waits_there())]);
     let mut running = pausing().running;
@@ -435,7 +460,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("PullRequest", vec![json(&pull_request()), json(&fine)]);
     add(
         "Refusal",
-        all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
+        [
+            all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
+            vec![json(&Refusal {
+                archived_project: Some(s("tide")),
+                ..Refusal::new(Problem::Blocked, "No.")
+            })],
+        ]
+        .concat(),
     );
     for (name, values) in things_outside() {
         add(name, values);
@@ -705,6 +737,7 @@ const PARTS: &[&str] = &[
     "LeftBranch",
     "Model",
     "Original",
+    "OneFolder",
     "PhaseLine",
     "RevisionLine",
     "RunningWorker",
@@ -795,6 +828,7 @@ fn the_host_reads_what_the_client_sends() {
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
+            "SetAgent" => reads::<SetAgent>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
@@ -803,6 +837,10 @@ fn the_host_reads_what_the_client_sends() {
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
             "PauseProject" => reads::<PauseProject>(name, &body, required),
+            "ArchiveProject" => reads::<ArchiveProject>(name, &body, required),
+            "SeenPullRequest" => reads::<SeenPullRequest>(name, &body, required),
+            "BringProjectBack" => reads::<BringProjectBack>(name, &body, required),
+            "DeleteProject" => reads::<DeleteProject>(name, &body, required),
             "GoOn" => reads::<GoOn>(name, &body, required),
             "SeenStart" => reads::<SeenStart>(name, &body, required),
             "InPause" => reads::<InPause>(name, &body, required),
@@ -810,7 +848,9 @@ fn the_host_reads_what_the_client_sends() {
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
+            "SendsThen" => reads::<SendsThen>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
+            "Continues" => reads::<Continues>(name, &body, required),
             "Note" => reads::<Note>(name, &body, required),
             "AddBranch" => reads::<AddBranch>(name, &body, required),
             "RunChecks" => reads::<RunChecks>(name, &body, required),

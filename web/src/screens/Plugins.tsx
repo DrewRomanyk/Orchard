@@ -169,7 +169,7 @@ function Offered({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }
             ["It says", <Quote text={offered.about} />],
           ]} />
           {offered.notes.length > 0 && <ul className="grid list-disc gap-1 pl-5">{offered.notes.map((note) => <li key={note}><Inert text={note} /></li>)}</ul>}
-          <p>Each run on it needs your own tap. Nothing starts there by itself. Your yes holds until something named here changes. It rests while Orchard runs without this plugin. You can take it back above, at the account.</p>
+          <p>Only work that you started or approved runs on it. Your yes holds until something named here changes. It rests while Orchard runs without this plugin. You can take it back above, at the account.</p>
           {offered.room !== undefined && <Room room={offered.room} />}
           <FullAccess reach={offered.reach} />
           <Confirm key={confirmedAt} plugin={plugin} offered={offered} />
@@ -206,7 +206,7 @@ function Room({ room: { command, readable, servers, warnings } }: { room: Closed
 /** In full size, wherever the owner lets an agent of a plugin work. */
 export function FullAccess({ reach }: { reach: string }) {
   // Nothing works on an account whose yes the owner took back.
-  return reach !== "" && <p className="max-w-none rounded-md border border-input px-3 py-2.5 font-sans text-base"><b>What it can reach:</b> <Inert text={reach} /></p>;
+  return reach !== "" && <p className="font-sans text-base"><b>What it can reach:</b> <Inert text={reach} /></p>;
 }
 
 function Confirm({ plugin, offered }: { plugin: Plugin; offered: PluginAccount }) {
@@ -274,16 +274,21 @@ const WHAT_STARTS = {
   thread: "This one starts. Nothing else starts in this thread after it",
 };
 
-export function Through({ account, who }: { account: Account; who: "worker" | "Lead" | "thread" }) {
+export function Through({ account, who }: { account: Account; who: keyof typeof WHAT_STARTS }) {
   return account.plugin !== undefined && (
     <>
       <FullAccess reach={account.reach} />
-      {account.risk && account.risk.acceptedAt === undefined && (
-        <p className="note">
-          <Inert text={account.risk.says} /> {WHAT_STARTS[who]} until you accept that on <Accounts />.
-        </p>
-      )}
+      <NotAccepted account={account} who={who} />
     </>
+  );
+}
+
+/** What a run through a plugin may leave behind, as long as the owner did not accept it. */
+export function NotAccepted({ account: { plugin, risk }, who }: { account: Account; who: keyof typeof WHAT_STARTS }) {
+  return plugin !== undefined && risk && risk.acceptedAt === undefined && (
+    <p className="note">
+      <Inert text={risk.says} /> {WHAT_STARTS[who]} until you accept that on <Accounts />.
+    </p>
   );
 }
 
