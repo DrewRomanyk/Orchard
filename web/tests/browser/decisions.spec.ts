@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, more, NOTHING_SENT, sidebar, standing, startLater, step, test, takes } from "./orchard.ts";
+import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, step, test, takes } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -1726,8 +1726,10 @@ test("without an agent that worked in the project, the only one that can start s
   await expect(approve.getByRole("group", { name: "Which agent?" })).toBeVisible();
   await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
   // One that works meanwhile takes no place beside a tap that the owner looks at.
-  mock.phase("t-pays-review")[0].run = { ...mock.phase("t-aside-build")[0].run!, generation: 1, accountId: "acc-codex", startedAt: "2026-12-26T09:00:00Z" };
-  mock.changed(["t-pays"], [project.id]);
+  await reads(page, "/api/tasks", () => {
+    mock.phase("t-pays-review")[0].run = { ...mock.phase("t-aside-build")[0].run!, generation: 1, accountId: "acc-codex", startedAt: "2026-12-26T09:00:00Z" };
+    mock.changed(["t-pays"], [project.id]);
+  });
   await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
   // Whoever chooses with a key goes on from there. Their choice is the project's too, unless they say no.
   const own = approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Claude Code/ });

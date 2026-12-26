@@ -331,6 +331,24 @@ test("another usual agent is read first, and the Host refuses a tap that did not
   expect(lists(orchard).at(-1)!.body).toMatchObject({ starts: [{ key: "format", accountId: "acc-codex" }, { key: "kept", accountId: "acc-claude" }], usual: { agent: { accountId: "acc-claude" } } });
 });
 
+test("two tasks are both of them, and the way to another list keeps its words apart", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [format, kept, button] = mock.proposes().tasks;
+  mock.world.proposals = [];
+  usual(orchard);
+  mock.proposes({ tasks: [format!, kept!], message: { n: 1, text: "A first wish" } });
+  mock.proposes({ tasks: [button!, { ...button!, key: "second", title: "Import button" }], message: { n: 2, text: "Something else" } });
+  await orchard.open(`${AT}?message=1`);
+  await expect(decide(page)).toContainText("Both tasks are created in Orchard");
+  await expect(decide(page)).toContainText("Both start by themselves with Codex, on your ChatGPT plan.");
+  await expect(page.getByRole("main")).toContainText("Both start by themselves, on Codex. You decide at the end.");
+  const other = page.getByRole("link", { name: "2 new tasks, for “Something else”" });
+  // A blank at the end of a flex item is not drawn, and only what is drawn says so.
+  expect(await other.evaluate((link) => (link as HTMLElement).innerText)).toBe("2 new tasks, for “Something else”");
+  await other.click();
+  await expect(decide(page).getByRole("button", { name: "Accept both", exact: true })).toBeVisible();
+});
+
 test("while the project is paused the page says that nothing starts yet", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.proposes();

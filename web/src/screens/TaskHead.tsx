@@ -8,6 +8,7 @@ import { Title } from "../ui/parts.tsx";
 import { useRead } from "../ui/use.ts";
 import { accountName, count, stateWord } from "../ui/words.ts";
 import { type At, nextIn, wayOf, type WayStep } from "../ui/way.ts";
+import { goesOnWithOlder } from "./facts.ts";
 import { nextOf } from "./Next.tsx";
 import { CannotSee } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -87,3 +88,6 @@ export function Follows({ view: { task, project } }: { view: Pick<TaskView, "tas
   const [next] = nextIn(wayOf(task, project));
   return next && <>Then {typeof next.at === "string" ? THEN[next.at] : <Inert text={next.word} />}</>;
 }
+
+/** Beside a start in the side panel. The page of the task says it at its top. */
+export const DesignWaits = ({ view: { task, beside } }: { view: TaskView }) => beside && task.design.edit && <p className="note">{goesOnWithOlder(task)}</p>;

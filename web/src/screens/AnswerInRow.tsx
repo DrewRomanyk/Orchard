@@ -21,8 +21,9 @@ export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task:
   const of = asks && { ...asks, project, accounts };
   const { next, account } = of ? follows(of) : {};
   const limited = account !== undefined && hasLimits(account);
-  const { known, few } = useLittle(next === "continues" && limited ? account : undefined);
-  const enough = !limited || (known && few.length === 0);
+  const { known, asking, few } = useLittle(next === "continues" && limited ? account : undefined);
+  // Some tools never say what is left, and that is nothing unusual.
+  const enough = !limited || ((known || !asking) && few.length === 0);
   const starts = next === "continues" && account !== undefined && plainStart(asks!.phase, project, account) && enough ? account : undefined;
   const offered = starts || next === "older" ? of : undefined;
   const shown = useAnswering(offered);
@@ -42,7 +43,7 @@ export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task:
 /** The tap starts the worker, so who that is and who pays stands beside it. */
 const GoesOn = ({ task, phase, account }: { task: Task; phase: Phase; account: Account }): ReactNode => (
   <>
-    <p>Then <Inert text={phase.name} /> goes on with <AgentWords account={account} asks={phase.run?.asks} />.{account.runsAs !== undefined && <> <Inert text={account.runsAs} /></>}</p>
-    {task.design.edit && <p>{goesOnWithOlder(task)}</p>}
+    <p>Then <Inert text={phase.name} /> goes on with <AgentWords account={account} asks={phase.run?.asks} />{account.runsAs !== undefined && ", as whoever is signed in there"}.</p>
+    {task.design.edit && <p>{goesOnWithOlder(task, true)}</p>}
   </>
 );

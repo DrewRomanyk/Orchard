@@ -15,7 +15,7 @@ import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
-import { count, priorityWord, short } from "../ui/words.ts";
+import { count, every, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
 import { Ask } from "./Ask.tsx";
@@ -235,7 +235,6 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
         {asks.ownerBecause !== undefined && <p><Inert text={asks.ownerBecause} /></p>}
         {options.map(({ responseId, label, consequence }) => consequence && <p key={responseId}><b className="font-semibold"><Inert text={label} />:</b> <Inert text={consequence} /></p>)}
         {why !== undefined && <p>The worker suggests: <Quote text={why} /></p>}
-        <p>If nobody answers: <Quote text={asks.safeDefault} /></p>
         {answer.line}
       </>,
       <Above><Act size="sm" about={decides.focus} change={answer.change} shown={answer.shown} {...first!} also={others}>{first!.name}</Act></Above>,
@@ -284,7 +283,7 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
       void change.send<Proposal[], AcceptProposal>(`${paths.project(projectId)}/proposals/accept`, { proposal: was.list.number, ...was.from, flags: was.flags, starts: [] }, {
         say: `${count(many, "task")} created`, shows: paths.read.proposals(projectId), focus: decides.focus, done: () => decides.says(`${count(many, "task")} created`),
       }).then(decides.over);
-    }}>{many === 1 ? "Accept" : `Accept all ${many}`}</Act></Above>,
+    }}>{many === 1 ? "Accept" : `Accept ${every(many)}`}</Act></Above>,
   );
 }
 

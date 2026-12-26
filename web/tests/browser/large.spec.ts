@@ -84,6 +84,8 @@ test("with text twice as large, nothing covers the title of the changes", async 
 test("what stands beside a task fills the window, also below the message that Orchard is gone", async ({ page, orchard }) => {
   only("desktop");
   orchard.mock.artifacts.fill();
+  const log = orchard.mock.world.logs.get("t-pays-review")!;
+  for (let n = 0; n < 40; n++) log.push({ n: 100 + n, run: 1, at: new Date().toISOString(), kind: "said", text: `I looked at part ${n}.` });
   await orchard.open("tasks/t-pays?artifact=art-pull");
   const beside = page.getByRole("complementary");
   await expect(beside.getByRole("button", { name: "Close what is beside the task" })).toBeVisible();

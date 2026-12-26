@@ -74,7 +74,12 @@ impl Desk {
 
     /// The newest first.
     async fn drafts(&self, ids: &LinkIds) -> Result<Vec<(ActionState, Option<String>)>> {
-        let all = self.store.actions_of("home", &ids.artifact).await?;
+        let all = self
+            .store
+            .artifact("home", &ids.artifact)
+            .await?
+            .unwrap()
+            .actions;
         Ok(all.into_iter().map(|one| (one.state, one.why)).collect())
     }
 
@@ -184,8 +189,10 @@ async fn a_proposal_is_not_made_twice_and_goes_away_with_its_reason() -> Result<
     assert_eq!(desk.drafts(&ids).await?, [asks(), asks()]);
     let newest = desk
         .store
-        .actions_of("home", &ids.artifact)
+        .artifact("home", &ids.artifact)
         .await?
+        .unwrap()
+        .actions
         .remove(0);
     assert_eq!(newest.task.as_deref(), Some(&*task));
     assert_eq!(newest.by, ActionBy::Kind);
@@ -252,8 +259,10 @@ async fn an_end_is_a_reason_until_it_is_taken_back() -> Result<()> {
     desk.keep(&linked, &[proposes(4.0)]).await?;
     let draft = desk
         .store
-        .actions_of("home", &ids.artifact)
+        .artifact("home", &ids.artifact)
         .await?
+        .unwrap()
+        .actions
         .remove(0);
     let yes = orchard_store::NewAction {
         artifact: &ids.artifact,

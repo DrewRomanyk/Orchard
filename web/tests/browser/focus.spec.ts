@@ -36,7 +36,7 @@ async function refuses(page: Page, message: string): Promise<() => void> {
 async function onItsWay(page: Page, orchard: Orchard): Promise<() => void> {
   const arrives = await hold(page, "**/api/tasks/t-late");
   await orchard.open("tasks/t-late");
-  // On a phone the bar keeps the room of the task's own buttons from the first moment.
+  // The bar on top of a phone leaves its room to the page of a task from the first moment.
   await expect(page.getByRole("button", { name: phone() ? /^Open the sidebar/ : "New", exact: !phone() })).toBeVisible();
   await expect(page.getByText("Loading the task…")).toBeVisible();
   return arrives;
@@ -83,17 +83,19 @@ test("a page that arrives after the search has closed takes the focus", async ({
 });
 
 test("the focus goes back to where it was before the search, also if a page arrived meanwhile", async ({ page, orchard }) => {
-  test.skip(phone(), "Beside a task, its bar has no button for the search there.");
   const arrives = await onItsWay(page, orchard);
-  const button = page.locator("[data-frame]").getByRole("button", { name: "Search", exact: true });
+  // On a phone the page of a task has the room of the button, which is in the drawer instead.
+  const button = (phone() ? await sidebar(page) : page.locator("[data-frame]")).getByRole("button", { name: "Search", exact: true });
   await button.click();
+  await expect(field(page)).toBeFocused();
   await page.keyboard.type("late");
   arrives();
   await expect(title(page)).toHaveText(LATE);
   await page.keyboard.type(" saves");
   await expect(field(page)).toHaveValue("late saves");
   await closeSearch(page);
-  await expect(button).toBeFocused();
+  // The drawer closed when the search opened.
+  await expect(phone() ? title(page) : button).toBeFocused();
 });
 
 test("a page that arrives leaves the open sidebar its focus", async ({ page, orchard }) => {

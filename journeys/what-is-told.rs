@@ -1619,7 +1619,9 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         "setAside" => json!("refs/orchard/aside/p99/1"),
         "newerBase" => json!("1".repeat(40)),
         "was" => json!({ "accountId": STAND_IN, "startsItself": true }),
-        "continues" => json!({ "accountId": STAND_IN, "plan": 99, "newest": 99 }),
+        "continues" => {
+            json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
+        }
         "instead" => json!({ "id": "s99", "tries": 1 }),
         // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
         "sends" if right.is_none() => return vec![],
@@ -2274,11 +2276,15 @@ fn tap_a_list(taps: &mut Taps, place: &Place, project: &str) {
         serde_json::from_str(include_str!("../contracts/proposal/example.json")).unwrap();
     let mut list = json!({ "why": "Small.", "tasks": [list["tasks"][1]] });
     list["tasks"][0]["waits"] = json!([]);
+    let id = project.trim_start_matches("/api/projects/");
     for (tap, more, state) in [
         ("decline", json!({}), "declined"),
         (
             "accept",
-            json!({ "starts": [], "base": "main", "flags": [] }),
+            json!({
+                "starts": [], "base": "main", "flags": [],
+                "startsFrom": taps.orchard.starts_from(&json!({ "projectId": id })),
+            }),
             "accepted",
         ),
     ] {
@@ -3426,6 +3432,7 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
     let yes = |starts: Value| {
         json!({
             "proposal": shown["number"], "base": shown["base"], "flags": shown["flags"],
+            "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
             "starts": starts,
         })
     };

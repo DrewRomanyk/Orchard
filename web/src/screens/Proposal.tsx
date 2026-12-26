@@ -12,7 +12,7 @@ import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/p
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
-import { accountName, count, list as both, stillTemplate } from "../ui/words.ts";
+import { accountName, count, every, list as both, stillTemplate } from "../ui/words.ts";
 import { Agents, AgentWords, BeforeStart, Changeable } from "./AgentLine.tsx";
 import { type Choosing, notNamed, PickAsks, sentAsks, useAsks } from "./Asks.tsx";
 import { useUsualIn, whyNotItself } from "./ByItself.tsx";
@@ -65,7 +65,7 @@ export function ProposalPage({ id, message }: { id: Id; message: number | undefi
             {others.length > 0 && (
               <section aria-labelledby="others" className="grid justify-items-start gap-1 border-t border-border pt-4">
                 <h2 id="others" className="font-semibold">Other lists that wait</h2>
-                {others.map((one) => <a key={one.number} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch" href={listAt({ projectId: id, ...(one.message && { message: one.message.n }) })}>{count(one.tasks.length, "new task")}{one.message && <>, for <Quote text={one.message.text} /></>}</a>)}
+                {others.map((one) => <a key={one.number} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch" href={listAt({ projectId: id, ...(one.message && { message: one.message.n }) })}><span>{count(one.tasks.length, "new task")}{one.message && <>, for <Quote text={one.message.text} /></>}</span></a>)}
               </section>
             )}
           </div>
@@ -137,12 +137,16 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
   );
 }
 
+const atStart = (words: string) => words[0]!.toUpperCase() + words.slice(1);
+/** How many of the tasks, at the start of a sentence. */
+const share = (n: number, many: number) => (n < many ? `${n} of ${many}` : n === 1 ? "It" : atStart(every(n)));
+
 /** What the decision comes to, for whoever has not read all of it yet. It stands far below on a phone. */
 function InShort({ list: { tasks }, accounts, begins }: { list: Proposal; accounts: Account[] | undefined; begins: Begins[] }) {
   const on = begins.map(({ accountId }) => accountId);
   return (
     <p>
-      {on.length === 0 ? "Nothing starts by itself." : <>{on.length} of {tasks.length} {on.length === 1 ? "starts by itself" : "start by themselves"}, on <Inert text={both([...new Set(on)].map((id) => accountName(accounts, id)))} />.</>}
+      {on.length === 0 ? "Nothing starts by itself." : <>{share(on.length, tasks.length)} {on.length === 1 ? "starts by itself" : "start by themselves"}, on <Inert text={both([...new Set(on)].map((id) => accountName(accounts, id)))} />.</>}
       {" "}You decide <button type="button" className="link touch:min-h-touch" onClick={() => focusOn("decide")}>at the end</button>.
     </p>
   );
@@ -281,7 +285,7 @@ function Outcome({ many, used, accounts, choosing }: { many: number; used: [Id, 
   if (n === 0) return "Nothing starts. Each task asks you first.";
   return (
     <>
-      {many === 1 ? "It starts" : `${n} of ${many} ${n === 1 ? "starts" : "start"}`} by {n === 1 ? "itself" : "themselves"}{used.length > 1 && ":"}
+      {share(n, many)} {n === 1 ? "starts by itself" : "start by themselves"}{used.length > 1 && ":"}
       {used.map(([id, mine], i) => {
         const account = accounts?.find((a) => a.id === id);
         return <span key={id}>{i > 0 && ";"}{used.length > 1 && ` ${mine.length}`} with {account && <AgentWords account={account} asks={choosing.of(id).asks} />}</span>;
@@ -333,12 +337,12 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
           return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];
         }),
         ...(begins.some((one) => one.usual) && { usual: was.agent ? { agent: was.agent } : {} }),
-      }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : tasks.length === 1 ? "Accept" : `Accept all ${tasks.length}`}</Act>
+      }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
   return (
     <section ref={box} className={cardVariants({ tone: "needs" })} aria-labelledby="decide">
       <h2 id="decide" tabIndex={-1} className="text-lg font-semibold">What happens if you accept</h2>
-      <p>{tasks.length === 1 ? "This task is" : `All ${tasks.length} tasks are`} created in <Inert text={project.name} />, and {tasks.length === 1 ? "its work starts" : "their work starts"} from the branch <code><Inert text={base} /></code>. Until then {tasks.length === 1 ? "it does not exist" : "none exists"}.</p>
+      <p>{tasks.length === 1 ? "This task is" : `${atStart(every(tasks.length))} tasks are`} created in <Inert text={project.name} />, and {tasks.length === 1 ? "its work starts" : "their work starts"} from the branch <code><Inert text={base} /></code>. Until then {tasks.length === 1 ? "it does not exist" : "none exists"}.</p>
       {approved.length > 0 && (
         <div className="grid gap-1">
           <p><b>You approve {approved.length === 1 ? "the design" : `${approved.length} designs`}</b> of <Titles of={approved} />{checks.length ? `, and that ${checks.length === 1 ? "this check tests" : "these checks test"} the work:` : ". This project has no checks."}</p>

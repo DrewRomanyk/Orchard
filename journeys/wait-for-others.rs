@@ -17,10 +17,10 @@ use orchard_core::{
     wait::{Refused, Step, Wait},
 };
 use orchard_store::{
-    Asks, Choice, Ending, GoesOn, GoesOnView, Impossible, LeadSaid, LeadShown, LeadStarted, List,
-    NO_RESET, NewWait, Order, PauseShown, Plan, Planned, Progress, Proposed, Receiver, Refusal,
-    Report, Rest, Role, Saving, Says, Speaker, StartsShown, Store, Taken, TalkShown, TalkState,
-    Tapped, TaskSummary, Undoes, WaitView, Word, Worker,
+    Asks, ByItself, Choice, Ending, GoesOn, GoesOnView, Impossible, LeadSaid, LeadShown,
+    LeadStarted, List, NO_RESET, NewWait, Order, PauseShown, Plan, Planned, Progress, Proposed,
+    Receiver, Refusal, Report, Rest, Role, Saving, Says, Speaker, StartsByItself, StartsShown,
+    Store, Taken, TalkShown, TalkState, Tapped, TaskSummary, Undoes, WaitView, Word, Worker,
 };
 use serde_json::Value;
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
@@ -502,6 +502,46 @@ async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> 
     assert_eq!(start.await?.unwrap_err(), ask);
     let answered = store.request("home", &question).await?.unwrap();
     assert!(answered.decision.is_some(), "the answer is kept");
+    Ok(())
+}
+
+/// The owner sees that its worker ended, and still continues it with a tap of its own.
+#[tokio::test]
+async fn an_approval_names_no_phase_that_had_a_worker() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("Alarms").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    store.fence(&worker).await?;
+    store.confirm_stopped(&worker).await?;
+    let from = desk.starts_from().await?;
+    let approve = async |at: usize, ran: i64| {
+        let phase = &desk.phases(&task).await?[at];
+        assert_eq!(phase.2, ran);
+        let plan = desk.plan(&task).await?;
+        // Everything is as the page shows it.
+        let starts = StartsByItself {
+            starts: ByItself {
+                account: "codex",
+                phases: &[(phase.0.clone(), ran)],
+                policy: order().policy,
+                signed_in: Some("drew"),
+                before: plan.starts_shown,
+                asks: &Asks::NOTHING,
+                pause: desk.sees(&task).await?,
+                keep: false,
+                starts_from: &from,
+            },
+            publication: 1,
+            newest: 1,
+            plan: plan.version,
+        };
+        store.start_by_itself(tap(), &task, starts).await
+    };
+    let ended = approve(0, 1).await?;
+    assert_eq!(ended, Tapped::Refused(Refusal::Outdated));
+    done(approve(1, 0).await?);
+    assert!(store.to_start("home").await?.is_empty());
     Ok(())
 }
 

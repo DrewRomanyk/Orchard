@@ -990,6 +990,89 @@ fn an_answer_says_that_it_waits_for_an_end_that_nobody_confirmed() {
     shop.host.stop();
 }
 
+/// One tap answers, and the same agent goes on. The page says so while a pause holds that back. It is for
+/// whoever the owner confirmed, and nobody else.
+#[test]
+fn an_answer_through_a_plugin_goes_on_only_for_whom_the_owner_confirmed() {
+    let mut shop = Workshop::new("yes", ASKS);
+    shop.host.stop();
+    shop.host = Orchard::start_as(&shop.place, REAL_LIMITS);
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    plugin_when(&shop.host, "described", is_ready);
+    let project = shop.host.add_project(&shop.place);
+    let tasks = ["The same one", "Another one"].map(|_| {
+        let task = shop.begin_in(&project);
+        shop.host.until_status(&task, "Implement", "asks");
+        shop.until_clean();
+        task
+    });
+    let works = WORKS.replace(
+        "call finish_phase",
+        "call take_messages {}\ncall finish_phase",
+    );
+    shop.place.script("implement", &works);
+    let pause = format!("/api/projects/{project}/pause");
+    let go_on = format!("/api/projects/{project}/go-on");
+    // The number of the pause, and what the page says will start after it.
+    let answer = |task: &str| {
+        let newest = shop.host.get(&pause)["newest"].clone();
+        let paused = shop.host.tap(&pause, &json!({ "newest": newest }));
+        let number = paused["paused"]["number"].clone();
+        let asks = shop.host.task(task);
+        let (path, mut body) = answer_and_go_on(&shop.host, &asks);
+        body["continues"]["signedIn"] = shop.host.signed_in(&shop.account);
+        body["continues"]["pause"] = number.clone();
+        body["continues"]["pace"] = asks["pace"].clone();
+        shop.host.tap(&path, &body);
+        number
+    };
+    let held = || {
+        let starts = shop.host.get(&pause)["starts"].clone();
+        assert_eq!(starts.as_array().unwrap().len(), 1, "{starts:#}");
+        starts[0].clone()
+    };
+    let ends = |number: &Value, one: &Value| {
+        let one = json!({ "phaseId": one["phaseId"], "approval": one["approval"] });
+        let body = json!({ "pause": number, "starts": [one] });
+        shop.host.tap(&go_on, &body);
+    };
+
+    let [same, other] = &tasks;
+    let number = answer(same);
+    let one = held();
+    assert_eq!(one["detail"], Value::Null, "nothing is in its way");
+    ends(&number, &one);
+    let shown = shop.host.until_status(same, "Implement", "result");
+    assert_eq!(phase(&shown, "Implement")["run"]["generation"], 2);
+    assert_eq!(shop.starts(), 3);
+    shop.until_clean();
+
+    let number = answer(other);
+    behaves(
+        &shop.place,
+        &json!({ "proves": "yes", "about": "Mallory pays." }),
+    );
+    let ask = format!("/api/accounts/{}/ask", shop.account);
+    shop.host.tap(&ask, &json!({}));
+    let is_other = |plugin: &Value| !plugin["accounts"][0]["changed"].is_null();
+    let now = plugin_when(&shop.host, "another one", is_other)["accounts"][0].clone();
+    let confirm = json!({ "theirs": now["theirs"], "shown": now["shown"] });
+    shop.host.tap("/api/plugins/workshop/accounts", &confirm);
+    let one = held();
+    let why = text(&one["detail"]);
+    assert!(why.starts_with("Another person is signed in to"), "{why}");
+    ends(&number, &one);
+    let began = Instant::now();
+    while phase(&shop.host.task(other), "Implement")["goesOn"]["holds"] != false {
+        assert!(began.elapsed().as_secs() < 40, "it still waits to go on");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let shown = shop.host.task(other);
+    assert_eq!(phase(&shown, "Implement")["status"], "continue");
+    assert_eq!(shop.starts(), 3, "the owner taps again first");
+    shop.host.stop();
+}
+
 /// As with T3 Code: its thread is closed, and nobody can prove that nothing got away.
 #[test]
 fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
