@@ -61,7 +61,7 @@ function Conversation({ project: { id, lead, paused }, talk, opened = false }: {
       <Messages to={theLead(id, lead)} talk={talk} accounts={accounts} />
       <ListsWait project={id} />
       {lead ? <WriteToIt project={id} paused={paused} lead={lead} talk={talk} opened={opened} />
-        : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id])}>Choose one on the project’s page</a>, and then you can write to it.</p>}
+        : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id, "settings"])}>Choose one in the project’s settings</a>, and then you can write to it.</p>}
       <End ready={accounts !== undefined} />
     </>
   );
@@ -71,7 +71,7 @@ function Now({ lead, accounts, project }: { lead: Lead; accounts: Account[] | un
   return (
     <p className="text-muted-foreground">
       {lead.status === "working" ? <span className="font-semibold text-working">At work</span> : "Not at work"}. Its account is <Inert text={accountName(accounts, lead.accountId)} />.{" "}
-      <a className="text-primary" href={href(["projects", project])}>Its log and its settings</a>
+      <a className="text-primary" href={href(["projects", project, "settings"])}>Its log and its settings</a>
     </p>
   );
 }

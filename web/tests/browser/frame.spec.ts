@@ -57,7 +57,7 @@ test("everything new begins in one menu, and a task goes to the project one is i
 test("the Lead opens beside its project, and Back, Escape and its button close it", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   await orchard.open("projects/prj-orchard");
-  const link = page.getByRole("main").getByRole("link", { name: "Write to the Lead" });
+  const link = page.getByRole("link", { name: "Lead", exact: true });
   await link.scrollIntoViewIfNeeded();
   const shut = async () => {
     await expect(panel(page)).toHaveCount(0);
@@ -156,7 +156,7 @@ test("news in the panel and its end never move the page", async ({ page, orchard
   test.skip(phone(), "There is no room beside a page.");
   for (let i = 0; i < 12; i++) orchard.mock.leadReplies("prj-orchard", `Line ${i}\n\n${"More of it. ".repeat(20)}`);
   await orchard.open("projects/prj-orchard");
-  await expect(page.getByRole("main").getByRole("link", { name: "Write to the Lead" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Lead", exact: true })).toBeVisible();
   await page.mouse.wheel(0, 250);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(250);
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
@@ -173,7 +173,7 @@ test("news in the panel and its end never move the page", async ({ page, orchard
 
 test("the page stays where it is while the focus goes through the frame", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard");
-  if (!phone()) await page.getByRole("main").getByRole("link", { name: "Write to the Lead" }).click();
+  if (!phone()) await page.getByRole("link", { name: "Lead", exact: true }).click();
   if (!phone()) await expect(field(page)).toBeFocused();
   await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
   await page.evaluate(() => scrollTo(0, 400));
@@ -222,7 +222,7 @@ test("the bar on top says where one is, with the way up", async ({ page, orchard
   await expect(way.locator("[aria-current=page]")).toHaveText("Refuse late saves from a stopped worker");
   await way.getByRole("link", { name: "Orchard", exact: true }).click();
   await expect(title(page)).toHaveText("Orchard");
-  await expect(way.getByRole("listitem")).toContainText(["Projects", "Orchard"]);
+  await expect(way.getByRole("listitem")).toHaveText(["Orchard"]);
   for (const [address, last] of [["accounts", "Accounts"], ["threads/h2/task", "Turn into a task"], ["projects/prj-orchard/accepts", "Who accepts results"], ["initiatives/i-handoff/change", "Change"], ["needs-you", "Home"]] as const) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(way.locator("[aria-current=page]")).toHaveText(last);

@@ -158,7 +158,7 @@ export function NoLead({ project, accounts }: { project: Project; accounts: Acco
       {account && <Through account={account} who="Lead" />}
       {account && <Kept account={account} />}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
-      {account && <p className="text-muted-foreground">It also sees the questions of workers in this project before you do. It starts only when you tap. You can change that on <a className={LINK} href={href(["projects", project.id])}>the project’s page</a>.</p>}
+      {account && <p className="text-muted-foreground">It also sees the questions of workers in this project before you do. It starts only when you tap. You can change that in <a className={LINK} href={href(["projects", project.id, "settings"])}>the project’s settings</a>.</p>}
       <Act look="go" change={change} shown={shown} off={account ? notReady(account) : "Choose an account first."} {...askingFirst(account)} onAct={(was) => {
         const by = was.accounts.find(({ id }) => id === chosen);
         if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, startsItself: false }, { say: "The project has a Lead now. Nothing has started.", focus: WISH });

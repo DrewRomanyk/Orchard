@@ -128,6 +128,12 @@ export async function asBefore(page: Page, path: string): Promise<{ asked: Promi
   return { asked, hear: () => page.unroute(path) };
 }
 
+/** One of the things that one can do with a page, in its "…". */
+export async function pick(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
 /** What a link in the overview of a task opens: it stands beside the task, or on a phone in its place. */
 export const opened = (page: Page): Locator => page.getByRole(test.info().project.name === "phone" ? "tabpanel" : "complementary");
 

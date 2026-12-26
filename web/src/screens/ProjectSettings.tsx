@@ -1,16 +1,22 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ChangeProject, CheckCommand, Project, Check, SettingsShown, StopTrial, Trial, TryCheck } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
+import { cn } from "cn";
+import { Button, buttonVariants } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
+import { Close } from "../components/icons.tsx";
+import { Fold, Group, Setting } from "../components/setting.tsx";
+import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, CommandWords, Field, Missing, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
+import { Act, CommandWords, Facts, Field, Missing, More, Output, Summary, Title, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { joinCommand, short } from "../ui/words.ts";
+import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead } from "../ui/use.ts";
+import { joinCommand, list, short } from "../ui/words.ts";
 import { Downloads } from "./Downloads.tsx";
+import { FeedbackArea } from "./Feedback.tsx";
 import { HowToTryPart } from "./HowToTry.tsx";
+import { LeadArea } from "./Lead.tsx";
 import { UpstreamPart } from "./Upstream.tsx";
 import { added, agree, alike, broughtTo, commandOf, isUntouched, nextId, pastedChecks, runsAlike, settled, typedOf, unsent, wantedOf, type Draft, type Typed } from "./projectDraft.ts";
 
@@ -27,7 +33,9 @@ export function ProjectSettingsPage({ id }: { id: string }) {
 
 const shownOf = ({ name, base, checks }: Project): SettingsShown => ({ name, base, checks });
 
-const PART = "grid grid-cols-[minmax(0,1fr)] gap-3 border-t border-border pt-4";
+const SAVE = "save";
+/** Once there is nothing to save any more. */
+const AFTER_SAVING = [SAVE, "main"] as const;
 
 function Form({ project }: { project: Project }) {
   const key = `settings ${project.id}`;
@@ -48,7 +56,6 @@ function Form({ project }: { project: Project }) {
   const outdated = !agree(now.was, saved);
   const newChecks = !alike(wanted.checks, saved.checks);
   const off = outdated ? "First decide what counts, above."
-    : agree(wanted, saved) ? "Nothing is changed."
     : !wanted.name ? "Give the project a name."
     : !wanted.base ? "Enter the branch new work starts from."
     : wanted.checks.some((c) => !c.name || !c.command.length) ? "Every check needs a name and a command. To take one away, remove it."
@@ -56,97 +63,134 @@ function Form({ project }: { project: Project }) {
     : twice !== undefined ? "Every check needs a name of its own."
     : undefined;
   const running = trials?.find((t) => t.state === "running");
+  const nothing = !outdated && agree(wanted, saved);
   const elsewhere = running && !now.checks.some((c) => runsAlike(commandOf(c), running.check) && now.base.trim() === running.base) ? running : undefined;
   return (
-    <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
-      <div className="grid gap-1">
-        <p className="text-sm"><a className="text-primary" href={href(["projects", project.id])}><Inert text={project.name} /></a></p>
-        <Title name={`Settings of ${project.name}`} className="font-sans text-xl font-bold tracking-normal">Settings of <Inert text={project.name} /></Title>
-        <p className="text-sm"><a className="text-primary" href={href(["projects", project.id, "accepts"])}>Who accepts results</a></p>
-      </div>
-      {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn("save"); }} drop={() => { set(undefined); focusOn("save"); }} />}
-      <Field label="Name">
-        {(ids) => <input {...ids} value={now.name} autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />}
-      </Field>
-      <Field label="Branch new work starts from" hint="Work that you let start by itself still does. What has not begun by then starts from the new branch.">
-        {(ids) => <input {...ids} value={now.base} spellCheck={false} autoComplete="off" onChange={(e) => edit({ base: e.target.value })} />}
-      </Field>
-      <section aria-labelledby="checks" className={PART}>
-        <h2 id="checks" tabIndex={-1} className="text-lg font-semibold">Checks</h2>
-        <p className="text-muted-foreground">
-          Orchard runs these on every saved commit, one after the other. Each one is a single program with its arguments.
-          For shell signs such as && and |, write <code>sh -c '…'</code>.
-        </p>
-        <p className="text-muted-foreground">You can try a command first. That saves nothing and counts for no task.</p>
-        <Downloads project={project} />
-        {elsewhere && (
-          <div className="grid justify-items-start gap-1.5">
-            <p>This is being tried on <code><Inert text={elsewhere.base} /></code>, {rights(elsewhere.check)}: <code><Inert text={joinCommand(elsewhere.check.command)} /></code></p>
-            <StopTry key={elsewhere.id} project={project.id} trial={elsewhere} focus="checks" />
-          </div>
-        )}
-        {project.olderChecks && (
-          <details>
-            <Summary>{project.olderChecks.length === 1 ? "One task keeps" : `${project.olderChecks.length} tasks keep`} older checks</Summary>
-            <p className="pl-5.5">A task has the checks from its first approval. To take the project’s present ones for a task, open it.</p>
-            <ul className="pt-1 pb-1 pl-10">
-              {project.olderChecks.map((o) => <li key={o.taskId}><a className="text-primary" href={href(["tasks", o.taskId], { show: "checks" })}><Inert text={o.title} /></a></li>)}
+    <div className="min-h-[calc(100dvh-var(--bar))] bg-background px-4 pt-5 pb-16 font-sans text-base sm:px-8 sm:pt-8">
+      <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] content-start gap-9">
+        <Title name={`Settings of ${project.name}`} className="sr-only">Settings of <Inert text={project.name} /></Title>
+        {outdated && <Newer saved={saved} keep={() => { set(broughtTo(now, saved)); focusOn(AFTER_SAVING); }} drop={() => { set(undefined); focusOn("main"); }} />}
+        <Group id="workflow" name="Workflow">
+          <Setting id="accepts" name="Who accepts results" says="You, or the Lead where you let it"
+            end={<a className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline touch:min-h-touch")} href={href(["projects", project.id, "accepts"])} aria-label="Change who accepts results">Change</a>} />
+        </Group>
+        <Group id="checks" name="Checks" says="Orchard runs these on every saved commit, one after the other.">
+          {project.unseenChecks && <p className="py-3">Nobody has seen yet whether <Inert text={project.unseenChecks.length > 3 ? `${project.unseenChecks.length} checks` : list(project.unseenChecks)} /> can pass here. They run in a closed room without the internet, so try {project.unseenChecks.length === 1 ? "it" : "them"} before a worker’s result needs {project.unseenChecks.length === 1 ? "it" : "them"}.</p>}
+          {elsewhere && (
+            <div className="grid justify-items-start gap-1.5 py-3">
+              <p>This is being tried on <code><Inert text={elsewhere.base} /></code>, {rights(elsewhere.check)}: <code><Inert text={joinCommand(elsewhere.check.command)} /></code></p>
+              <StopTry key={elsewhere.id} project={project.id} trial={elsewhere} focus="checks" />
+            </div>
+          )}
+          {now.checks.length === 0 ? <p className="py-3">None. Results will have no checks to back them up.</p> : (
+            <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border">
+              {now.checks.map((check, i) => (
+                <li key={check.id}>
+                  <CheckRow n={i + 1} check={check} project={project.id} base={now.base.trim()} trials={trials}
+                    written={!saved.checks.some((one) => alike([one], [commandOf(check)]))}
+                    edit={(next) => edit({ checks: now.checks.map((c) => (c.id === check.id ? { ...c, ...next } : c)) })}
+                    remove={() => { edit({ checks: now.checks.filter((c) => c.id !== check.id) }); focusOn("checks"); }} />
+                </li>
+              ))}
             </ul>
-          </details>
-        )}
-        {now.checks.length === 0 && <p>None. Results will have no checks to back them up.</p>}
-        <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
-          {now.checks.map((check, i) => (
-            <li key={check.id} className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-md border border-border p-3.5">
-              <CheckFields n={i + 1} check={check} project={project.id} base={now.base.trim()} trials={trials}
-                edit={(next) => edit({ checks: now.checks.map((c) => (c.id === check.id ? { ...c, ...next } : c)) })}
-                remove={() => { edit({ checks: now.checks.filter((c) => c.id !== check.id) }); focusOn("checks"); }} />
-            </li>
-          ))}
-        </ul>
-        <Button variant="outline" className="justify-self-start" onClick={() => {
-          const id = nextId(now.checks);
-          edit({ checks: [...now.checks, { id, name: "", line: "", loopback: false }] });
-          focusOn(`check-${id}`);
-        }}>Add a check</Button>
-        <Paste project={project.id} add={(rows) => {
-          const more = added(now.checks, rows);
-          if (more[0]) {
-            edit({ checks: [...now.checks, ...more] });
-            focusOn(`check-${more[0].id}`);
-          }
-          return more.length;
-        }} />
-      </section>
-      <section aria-labelledby="save" className={PART}>
-        <h2 id="save" tabIndex={-1} className="text-lg font-semibold">Save</h2>
-        {newChecks && (
-          <p>The new checks count for every task whose design you approve for the first time from now on. A task that you approved before keeps the checks it has.</p>
-        )}
-        <Act look="go" change={change} shown={shown} off={off} onAct={() => {
-          edit({ sent: { settings: wanted, checks: now.checks } });
-          void change.send<Project, ChangeProject>(paths.project(project.id) + "/settings", { ...wanted, was: now.was }, {
-            say: "Settings saved", sent: key, focus: "save",
-            refused: () => {
-              const since = host.draft<Draft>(key);
-              if (since) host.setDraft(key, unsent(since));
-            },
-            done: (answer) => {
-              const since = host.draft<Draft>(key);
-              if (since) host.setDraft(key, settled(since, shownOf(answer)));
-              host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p)));
-            },
-          });
-        }}>Save the settings</Act>
-        {draft && !outdated && !agree(wanted, saved) && (
-          <Button variant="link" className="justify-self-start px-0" onClick={() => { set(undefined); focusOn("save"); }}>Drop my changes</Button>
-        )}
-      </section>
-      <HowToTryPart project={project} className={PART} />
-      <UpstreamPart project={project} className={PART} />
+          )}
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-1 py-3">
+            <Button variant="outline" size="sm" className="mb-1 justify-self-start touch:min-h-touch" onClick={() => {
+              const id = nextId(now.checks);
+              edit({ checks: [...now.checks, { id, name: "", line: "", loopback: false }] });
+              focusOn(`check-${id}`);
+            }}>Add a check</Button>
+            <Paste project={project.id} add={(rows) => {
+              const more = added(now.checks, rows);
+              if (more[0]) {
+                edit({ checks: [...now.checks, ...more] });
+                focusOn(`check-${more[0].id}`);
+              }
+              return more.length;
+            }} />
+            <Downloads project={project} />
+            {project.olderChecks && (
+              <details>
+                <Summary>{project.olderChecks.length === 1 ? "One task keeps" : `${project.olderChecks.length} tasks keep`} older checks</Summary>
+                <p className="pl-5.5">A task has the checks from its first approval. To take the project’s present ones for a task, open it.</p>
+                <ul className="pt-1 pb-1 pl-10">
+                  {project.olderChecks.map((o) => <li key={o.taskId}><a className="text-primary" href={href(["tasks", o.taskId], { show: "checks" })}><Inert text={o.title} /></a></li>)}
+                </ul>
+              </details>
+            )}
+          </div>
+        </Group>
+        <Group id="agents" name="Agents">
+          <LeadArea project={project} />
+          <OwnTools />
+          <FeedbackArea project={project.id} />
+        </Group>
+        <Group id="repository" name="Repository">
+          <Setting id="folder" name="Folder" says={<><Inert text={project.repo} />{!isInside(project) && <>, which belongs to the repository <Inert text={project.git} /></>}</>} />
+          <Typed name="Work starts from" label="Branch new work starts from" says="What has not begun by then starts from the new branch." value={now.base} onChange={(base) => edit({ base })} />
+          <UpstreamPart project={project} />
+          <HowToTryPart project={project} />
+        </Group>
+        <Group id="project" name="Project">
+          <Typed name="Name" label="Name" value={now.name} onChange={(name) => edit({ name })} />
+        </Group>
+      </div>
+      {!nothing && (
+        <SaveBar>
+            {newChecks && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">The new checks count for every task whose design you approve for the first time from now on.</p>}
+            {!outdated && <Button variant="ghost" onClick={() => { set(undefined); focusOn("main"); }}>Drop my changes</Button>}
+            <Act look="go" change={change} shown={shown} off={off} onAct={() => {
+              edit({ sent: { settings: wanted, checks: now.checks } });
+              void change.send<Project, ChangeProject>(paths.project(project.id) + "/settings", { ...wanted, was: now.was }, {
+                say: "Settings saved", sent: key, focus: AFTER_SAVING,
+                refused: () => {
+                  const since = host.draft<Draft>(key);
+                  if (since) host.setDraft(key, unsent(since));
+                },
+                done: (answer) => {
+                  const since = host.draft<Draft>(key);
+                  if (since) host.setDraft(key, settled(since, shownOf(answer)));
+                  host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p)));
+                },
+              });
+            }}>Save the settings</Act>
+        </SaveBar>
+      )}
     </div>
   );
 }
+
+/** There only while something is not saved. */
+function SaveBar({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useHandsOver(box, "main");
+  return (
+    <div ref={box} id={SAVE} role="group" aria-label="Save" tabIndex={-1} className="sticky bottom-0 z-2 mt-9 border-t border-border bg-background py-3">
+      <div className="mx-auto flex max-w-216 flex-wrap items-center justify-end gap-x-4 gap-y-2">{children}</div>
+    </div>
+  );
+}
+
+const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
+
+/** A setting that is one line of words. */
+function Typed({ name, label, says, value, onChange }: { name: string; label: string; says?: string; value: string; onChange: (next: string) => void }) {
+  const id = useId();
+  return <Setting id={id} name={name} says={says} end={<input aria-label={label} className="min-h-9! w-full! py-1.5! sm:w-72!" value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} />} />;
+}
+
+/** A choice comes once the Host can let them in (issue 4). Until then this says what its runner does, as in crates/runner/README.md. */
+const OwnTools = () => (
+  <Setting id="own" name="Your own tools" says="Agents get Orchard’s tools and skills, not the skills and MCP servers you use in the terminal.">
+    <More title="What each still takes from you">{() => (
+      <Facts rows={[
+        ["Claude Code", "Only settings that an organization manages. It does not load your own CLAUDE.md."],
+        ["Codex", "Your own AGENTS.md."],
+        ["Antigravity", "Your own rules and skills. It cannot leave out plugins, hooks, settings that allow actions, or MCP servers, not even disabled ones, so Orchard does not start it while you have any there."],
+      ]} />
+    )}</More>
+  </Setting>
+);
 
 /** Fills in the fields of several checks at once. The owner reads them there and saves them like any other. */
 function Paste({ project, add }: { project: string; add: (rows: Pick<Typed, "name" | "line">[]) => number }) {
@@ -204,36 +248,41 @@ const triedWord: Record<Check["state"], string> = {
   waiting: "it waits", running: "it runs", pass: "it went well", fail: "it failed", cancelled: "it was stopped", skipped: "it was skipped", unknown: "there is no result",
 };
 
-function CheckFields({ n, check, project, base, trials, edit, remove }: {
-  n: number; check: Typed; project: string; base: string; trials: Trial[] | undefined; edit: (next: Partial<Typed>) => void; remove: () => void;
+function CheckRow({ n, check, project, base, trials, written, edit, remove }: {
+  n: number; check: Typed; project: string; base: string; trials: Trial[] | undefined; written: boolean; edit: (next: Partial<Typed>) => void; remove: () => void;
 }) {
   const command = commandOf(check);
+  const name = plain(check.name.trim()) || `check ${n}`;
   const called: ReactNode = check.name.trim() ? <Inert text={check.name.trim()} /> : `check ${n}`;
   return (
-    <>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <div className="field">
-          <label htmlFor={`check-${check.id}`}>Name of check {n}</label>
-          <input id={`check-${check.id}`} value={check.name} autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />
-        </div>
-        <Field label={`Command of check ${n}`}>
-          {(ids) => <input {...ids} value={check.line} spellCheck={false} autoComplete="off" onChange={(e) => edit({ line: e.target.value })} />}
-        </Field>
-      </div>
-      <CommandWords command={command.command} />
-      <div>
-        <Tick checked={check.loopback} onTick={(loopback) => edit({ loopback })}>May use this computer’s own network</Tick>
-        {check.loopback && (
-          <p className="pl-7.5 text-sm text-muted-foreground">
-            For tests that open a port. If Orchard runs on a Mac, the check can then reach every program that listens on that Mac,
-            such as a database, and other computers can reach the check if it listens on all addresses. If Orchard runs on Linux,
-            this changes nothing: a check reaches only servers that it starts itself.
-          </p>
-        )}
-      </div>
-      <Tried id={`tried-${check.id}`} project={project} base={base} command={command} called={called} trials={trials} />
-      <Button variant="link" className="justify-self-start px-0 text-destructive" onClick={remove}><span>Remove {called}</span></Button>
-    </>
+    <Fold id={`row-${check.id}`} name={check.name.trim() ? called : "New check"} says={check.line.trim() && <><code><Inert text={check.line} /></code>{check.loopback && ", with this computer’s own network"}</>} called={name} written={written}
+      also={<Button variant="ghost" size="icon" aria-label={`Remove ${name}`} title="Remove" onClick={remove}><Close /></Button>}>
+      {() => (
+        <>
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+            <div className="field">
+              <label htmlFor={`check-${check.id}`}>Name of check {n}</label>
+              <input id={`check-${check.id}`} value={check.name} autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />
+            </div>
+            <Field label={`Command of check ${n}`}>
+              {(ids) => <input {...ids} value={check.line} spellCheck={false} autoComplete="off" onChange={(e) => edit({ line: e.target.value })} />}
+            </Field>
+          </div>
+          {command.command.length > 0 ? <CommandWords command={command.command} /> : <p className="text-sm text-muted-foreground">One program with its arguments. For shell signs such as && and |, write <code>sh -c '…'</code>.</p>}
+          <div>
+            <Tick checked={check.loopback} onTick={(loopback) => edit({ loopback })}>May use this computer’s own network</Tick>
+            {check.loopback && (
+              <p className="pl-7.5 text-sm text-muted-foreground">
+                For tests that open a port. If Orchard runs on a Mac, the check can then reach every program that listens on that Mac,
+                such as a database, and other computers can reach the check if it listens on all addresses. If Orchard runs on Linux,
+                this changes nothing: a check reaches only servers that it starts itself.
+              </p>
+            )}
+          </div>
+          <Tried id={`tried-${check.id}`} project={project} base={base} command={command} called={called} trials={trials} />
+        </>
+      )}
+    </Fold>
   );
 }
 

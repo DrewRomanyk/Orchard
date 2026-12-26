@@ -1,4 +1,4 @@
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, pick, test, type Orchard } from "./orchard.ts";
 
 const NAME = "Go on without Review";
 
@@ -149,7 +149,7 @@ test("it is said where others waited for it, and nothing comes back after a merg
   await expect(page.getByText("is accepted, without Review. Build waited for it.")).toBeVisible();
 
   await orchard.open(`initiatives/${initiative.id}`);
-  await page.getByText("Complete it now").click();
+  await pick(page, "Complete it");
   await expect(page.getByText("You accepted it, without Review.")).toBeVisible();
 
   const resultId = task.phaseDetails[0]!.result!.id;

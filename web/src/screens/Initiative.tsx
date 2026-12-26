@@ -1,18 +1,23 @@
-import { useMemo, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Complete, Id, Initiative, InitiativeState, OpenInitiative, SeenTask, TaskSummary, WarnedTask } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Tick } from "../components/choice.tsx";
+import { DropdownMenuItem, DropdownMenuLink } from "../components/dropdown-menu.tsx";
+import { Check, Gear } from "../components/icons.tsx";
+import { BarEnd } from "../frame/Bar.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import type { State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, More, Title, WaitPage, When } from "../ui/parts.tsx";
+import { Act, Facts, Title, WaitPage, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { useChange, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { count, dayOf, initiativeWord, withoutOf } from "../ui/words.ts";
+import { AskLead, LeadButton } from "./Ask.tsx";
 import { PriorityMenu } from "./Priority.tsx";
 import { Page, WorkView } from "./WorkView.tsx";
 
@@ -41,29 +46,38 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
   const over = state === "completing" || state === "completed";
   // Opened again, it can hold workers of its own. Those of dropped tasks still have to stop.
   const stopping = state === "completing" ? running : running.filter(({ phaseId }) => tasks.some((t) => t.stage === "dropped" && t.phases.some((p) => p.id === phaseId)));
+  const [asked, ask] = useState(false);
+  const project = work.projects?.find(({ id }) => id === initiative.projectId);
+  const done = tasks.filter(({ stage }) => stage === "done").length;
+  const ends = !over && (state === "asks" || asked);
   return (
     <Page>
-      <div className="grid gap-1">
-        <p><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}</Sign></p>
-        <div className="flex items-start gap-2">
-          <Title name={name} className="mr-auto font-sans text-xl font-bold tracking-normal"><Inert text={name} /></Title>
-          <PriorityMenu of="initiative" id={initiative.id} priority={initiative.priority} above="project" />
-        </div>
+      <Title name={name} className="sr-only"><Inert text={name} /></Title>
+      <BarEnd>
+        <PriorityMenu of="initiative" id={initiative.id} priority={initiative.priority} above="project"
+          last={!over && state !== "asks" && <DropdownMenuItem onClick={() => { ask(true); focusOn("complete"); }}><Check />Complete it</DropdownMenuItem>}>
+          {!over && <DropdownMenuLink href={href(["initiatives", initiative.id, "change"])}><Gear />Change it</DropdownMenuLink>}
+        </PriorityMenu>
+        <LeadButton project={initiative.projectId} asks={false} />
+      </BarEnd>
+      <div className="grid max-w-216 gap-1">
+        <p><span className="sr-only">Goal: </span><Inert text={goal} /></p>
+        <p className="text-sm text-muted-foreground">Reached when: <Inert text={reachedWhen} /></p>
+        <p className="text-sm text-muted-foreground"><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}{tasks.length > 0 && !over && `, ${done} of ${tasks.length} done`}</Sign>{wantedBy !== undefined && <span className="ml-3">Wanted by {dayOf(wantedBy)}</span>}</p>
       </div>
-      <Facts rows={[
-        ["Goal", <Inert text={goal} />],
-        ["Reached when", <Inert text={reachedWhen} />],
-        ...(wantedBy === undefined ? [] : [["Wanted by", dayOf(wantedBy)] as [string, ReactNode]]),
-      ]} />
-      {!over && <p><a className="text-primary" href={href(["initiatives", initiative.id, "change"])}>Change it</a></p>}
-      {over ? <Over initiative={initiative} /> : state === "asks" || state === "open_again" ? (
+      {over && <Over initiative={initiative} />}
+      {ends && (
         <section className={cardVariants({ tone: asks ? "needs" : "calm" })} aria-labelledby="complete">
-          <h2 id="complete" tabIndex={-1} className="text-lg font-semibold">{state === "asks" ? "Is this initiative complete?" : "You opened this again"}</h2>
-          <p>{state === "asks" ? "Nothing in it is open any more. Compare what it delivered with its goal." : "Nothing in it is open, and nothing was delivered or dropped since. Orchard asks again once something was."}</p>
-          <Delivered tasks={tasks} />
+          <h2 id="complete" tabIndex={-1} className="text-lg font-semibold">{state === "asks" ? "Is this initiative complete?" : "Complete this initiative?"}</h2>
+          <p>{state === "asks" ? "Nothing in it is open any more. Compare what it delivered with its goal."
+            : warning.open.length ? "Not all of it is done. Completing it now drops the rest. You can open it again, and take up each task again."
+            : tasks.length === 0 ? "It has no tasks yet. You can open it again."
+            : "Nothing in it is open. You can open it again."}</p>
+          {(state === "asks" || state === "open_again") && <Delivered tasks={tasks} />}
           <CompleteIt initiative={initiative} all={all} />
+          {state !== "asks" && <Button variant="ghost" className="justify-self-start" onClick={() => { ask(false); focusOn("more"); }}>Not now</Button>}
         </section>
-      ) : null}
+      )}
       {stopping.length > 0 && (
         <div role="status">
           <p>{stopping.length === 1 ? "This worker is" : "These workers are"} still being stopped:</p>
@@ -74,14 +88,7 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
         </div>
       )}
       <WorkView work={work} of={{ project: initiative.projectId, initiative: initiative.id }} />
-      {(state === "under_way" || state === "empty") && (
-        <More title="Complete it now">{() => (
-          <>
-            <p>{warning.open.length ? "Not all of it is done. Completing it now drops the rest." : `${tasks.length ? "Everything in it was dropped" : "It has no tasks yet"}.`} You can open it again, and take up each task again.</p>
-            <CompleteIt initiative={initiative} all={all} />
-          </>
-        )}</More>
-      )}
+      {project && <AskLead project={project} />}
     </Page>
   );
 }

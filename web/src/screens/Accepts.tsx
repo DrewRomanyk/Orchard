@@ -52,12 +52,12 @@ function Accepts({ project, accepts, packs, accounts, open }: Facts & { packs: P
         <p className="text-sm"><a className={LINK} href={href(["projects", project.id])}><Inert text={project.name} /></a></p>
         <Title name={TITLE} className="font-sans text-xl font-bold tracking-normal">{TITLE}</Title>
         {accepts.onlyByTap && lead && <NoneByItself why={accepts.onlyByTap} project={project.id} account={accountName(accounts, lead.accountId)} />}
-        {!lead && <p className="note"><b>This project has no Lead, so you accept every result.</b> <a className={LINK} href={href(["projects", project.id])}>Choose a Lead</a> first.</p>}
+        {!lead && <p className="note"><b>This project has no Lead, so you accept every result.</b> <a className={LINK} href={href(["projects", project.id, "settings"])}>Choose a Lead</a> first.</p>}
         <p>
           You accept the result of every phase, unless you let the Lead of this project do it. The Lead first reads the change and what the checks said.
           Its yes lets the task go on as yours would. When there is a reason for doubt, the result comes to you.
         </p>
-        {lead && !accepts.onlyByTap && <p className={QUIET}>The Lead works on <Inert text={accountName(accounts, lead.accountId)} />. <a className={LINK} href={href(["projects", project.id])}>Change the Lead</a></p>}
+        {lead && !accepts.onlyByTap && <p className={QUIET}>The Lead works on <Inert text={accountName(accounts, lead.accountId)} />. <a className={LINK} href={href(["projects", project.id, "settings"])}>Change the Lead</a></p>}
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-border border-y border-border">
         {flows.map(({ flow, pack }) => (
@@ -74,7 +74,7 @@ function Accepts({ project, accepts, packs, accounts, open }: Facts & { packs: P
 /** Why the Lead gets no result, whatever is chosen below. The Host says it by the rule that starts a Lead. */
 function NoneByItself({ why, project, account }: { why: OnlyByTap; project: string; account: string }) {
   const name = <Inert text={account} />;
-  const lead = <a className={LINK} href={href(["projects", project])}>Change the Lead</a>;
+  const lead = <a className={LINK} href={href(["projects", project, "settings"])}>Change the Lead</a>;
   const accounts = <a className={LINK} href={href(["accounts"])}>Go to Accounts</a>;
   const [says, then]: [ReactNode, ReactNode] = {
     plan: [<>This Lead is on a Claude plan, so Orchard never starts it by itself.</>, lead] as const,

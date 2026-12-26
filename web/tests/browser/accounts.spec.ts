@@ -48,7 +48,7 @@ test("an account that is paid by use starts by itself only after the owner allow
   await expect(work).toContainText("This account asks you first.");
 
   // The project's own yes can be given before, and says what else it needs.
-  await orchard.open("projects/prj-pack");
+  await orchard.open("projects/prj-pack/settings");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await page.getByRole("radio", { name: /Work/ }).check();
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();

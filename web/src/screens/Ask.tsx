@@ -2,21 +2,24 @@ import { useEffect } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
+import { buttonVariants } from "../components/button.tsx";
+import { PanelLink } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
+import { LeadFace } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
 import { Missing, Title, WaitPage } from "../ui/parts.tsx";
-import { go, href, openPanel } from "../ui/route.ts";
+import { go, href, openPanel, usePlace } from "../ui/route.ts";
 import { useChange, useHost, useRead } from "../ui/use.ts";
 import { NoLead, WISH } from "./HandOver.tsx";
 import { theLead, ToLead } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { beginForm } from "./NewTask.tsx";
-import { useWish, Write } from "./Talk.tsx";
+import { useWish, useWritten, Write } from "./Talk.tsx";
 
 // A new task is one wish. The Lead of its project makes a list of tasks of it, and none is there before the owner accepts them.
 // See docs/decisions/003-dispatch.md.
 
-const ASK = "new task";
+export const ASK = "new task";
 
 export function NewTaskPage({ projectId }: { projectId: string }) {
   return (
@@ -35,8 +38,8 @@ export function NewTaskPage({ projectId }: { projectId: string }) {
   );
 }
 
-/** What the owner writes here stays when they `pick` another project. After it was sent they see what the Lead makes of it. On Home it is one field among other things, and the Lead opens beside them. */
-export function Ask({ project, projects, pick, home = false }: { project: Project; projects: Project[]; pick: (project: string) => void; home?: boolean }) {
+/** What the owner writes here stays when they `pick` another project. After it was sent they see what the Lead makes of it. On Home it is one field among other things, and the Lead opens beside them. An empty project asks for its `first` task the same way, and only there. */
+export function Ask({ project, projects, pick, home = false, first = false }: { project: Project; projects: Project[]; pick: (project: string) => void; home?: boolean; first?: boolean }) {
   const { id, lead, paused } = project;
   const host = useHost();
   const accounts = useAccounts().value;
@@ -53,7 +56,7 @@ export function Ask({ project, projects, pick, home = false }: { project: Projec
   const quiet = home && !written.text && !written.told && !change.busy;
   return (
     <>
-      <Write to={theLead(id, lead)} talk={talk ?? []} apart={id} written={written} change={change} id={WISH} label="What should be done?" look={home ? "box" : "page"} done={theirs} beside={
+      <Write to={theLead(id, lead)} talk={talk ?? []} apart={id} written={written} change={change} id={WISH} label={first ? "Describe it" : "What should be done?"} look={home ? "box" : "page"} done={theirs} beside={!first &&
         <select aria-label="Project" className={cn("min-h-8.5 w-auto max-w-full py-1 touch:min-h-touch", home && "border-0 bg-transparent px-2 text-sm font-semibold text-muted-foreground hover:bg-hover")} disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
           {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
         </select>
@@ -67,3 +70,30 @@ export function Ask({ project, projects, pick, home = false }: { project: Projec
     </>
   );
 }
+
+/** At the bottom of a page of work. What one writes here is the same as in the panel of the Lead, so it goes while that is open. */
+export function AskLead({ project }: { project: Project }) {
+  const { id, lead, paused } = project;
+  const { query } = usePlace();
+  const accounts = useAccounts().value;
+  const talk = useRead(paths.read.leadTalk(id)).value;
+  const written = useWritten(`lead ${id}`);
+  const change = useChange(undefined, true);
+  const panel = `lead.${id}`;
+  if (query.get("panel") === panel) return null;
+  const theirs = () => openPanel(panel);
+  return (
+    <div className="sticky bottom-0 z-2 mt-auto bg-background pt-2 pb-4 [&_textarea]:scroll-mb-0">
+      <Write to={theLead(id, lead)} talk={talk ?? []} apart={id} written={written} change={change} id={WISH} label={`Ask the Lead of ${plain(project.name)}`} look="box" done={theirs}>
+        {!written.text && !written.told && !change.busy ? null
+          : lead ? talk && <ToLead project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />
+          : <NoLead project={project} accounts={accounts} />}
+      </Write>
+    </div>
+  );
+}
+
+/** The Lead is one tap away, beside the page. */
+export const LeadButton = ({ project, asks }: { project: string; asks: boolean }) => (
+  <PanelLink panel={`lead.${project}`} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "border-border text-foreground no-underline aria-[current]:bg-accent [&>svg]:size-5 touch:min-h-touch")}><LeadFace asks={asks} />Lead</PanelLink>
+);

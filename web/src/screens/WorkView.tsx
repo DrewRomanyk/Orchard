@@ -26,9 +26,9 @@ import { Bars } from "./Priority.tsx";
 
 // The one view of work. All work, a project and an initiative show it, each with its own tasks. See docs/proposals/calm-pages.md.
 
-/** Around the page that shows it, and on its own ground. */
+/** Around the page that shows it, and on its own ground. What stands last in it with `mt-auto` stays at the bottom of the window. */
 export const Page = ({ children }: { children: ReactNode }) => (
-  <div className="min-h-dvh bg-background px-4 pt-4 pb-16 font-sans text-base sm:px-8 sm:pt-7"><div className="mx-auto grid max-w-280 grid-cols-[minmax(0,1fr)] content-start gap-4">{children}</div></div>
+  <div className="flex min-h-[calc(100dvh-var(--bar))] flex-col bg-background px-4 pt-4 font-sans text-base sm:px-8 sm:pt-7"><div className="mx-auto flex w-full max-w-277 flex-1 flex-col gap-4 *:shrink-0">{children}</div></div>
 );
 
 const VIEWS: Record<View, string> = { list: "List", graph: "Dependencies", board: "Board" };
@@ -237,7 +237,7 @@ export function What({ one: { task, state, group, about, needs }, tasks }: { one
     const now = about.filter(({ section }) => section === "working" || section === "waiting");
     return now.length > 1 ? <><Now item={now[0]!} /> <span className="whitespace-nowrap">and {now.length - 1} more</span></> : now[0] && <Now item={now[0]} />;
   }
-  if (group === "on_its_way" || group === "done") return state === "dropped" ? "Dropped" : <Inert text={withoutOf(task.phases).replace(/^, w/, "W")} />;
+  if (group === "on_its_way" || group === "done") return state === "dropped" ? "Dropped" : group === "done" ? <Inert text={withoutOf(task.phases).replace(/^, w/, "W")} /> : <>Accepted<Inert text={withoutOf(task.phases)} /></>;
   if (about.some(({ section }) => section === "paused")) return "Its project is paused";
   const [first, ...more] = task.waits.filter((wait, i, all) => all.findIndex(({ on }) => on === wait.on) === i);
   if (!first) return task.phases.some(({ status }) => status === "waits") ? "For news" : null;
@@ -251,6 +251,8 @@ const DOT = "size-1.75 shrink-0 rounded-full border";
 export function Dots({ one: { task, state, about }, className }: { one: Shown; className?: string }) {
   const needs = needing(about);
   const words = task.phases.map((phase) => `${plain(phase.name)}: ${phaseWord[phase.status].toLowerCase()}`);
+  // A design to approve is about no phase, but nothing begins before it.
+  if (needs.has(undefined)) needs.add(task.phases.find(({ status }) => status !== "done")?.id);
   if (!task.onlyReads) words.push(`Merged: ${state === "done" ? "done" : "not yet"}`);
   return (
     <span role="img" aria-label={words.join(", ")} className={cn("flex h-5 items-center gap-0.75 forced-color-adjust-none", className)}>

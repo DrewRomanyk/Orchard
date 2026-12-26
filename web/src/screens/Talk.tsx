@@ -223,7 +223,7 @@ export function Write({ to, talk, apart, written, change, id, label, look, besid
   }, [talk]);
   const waits = to.atWork ? 0 : waiting(talk).length;
   return (
-    <section aria-label={`Write to the ${to.is}`} className={cn("grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2", !beside && "border-t border-border pt-4", box && "gap-1 rounded-lg border border-input bg-popover px-2 pb-2 focus-within:border-primary has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-primary")}>
+    <section aria-label={`Write to the ${to.is}`} className={cn("grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2", !beside && !box && "border-t border-border pt-4", box && "gap-1 rounded-lg border border-input bg-popover px-2 pb-2 focus-within:border-primary has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-primary")}>
       {box ? <label htmlFor={id} className="sr-only">{label}</label> : beside ? <div className="flex w-full flex-wrap items-center justify-between gap-2"><label htmlFor={id} className="font-semibold">{label}</label>{beside}</div> : <label htmlFor={id} className="font-semibold">{label}</label>}
       <Textarea ref={field} id={id} rows={box ? 1 : 3} {...(box && { placeholder: label })} className={cn("scroll-mb-32", box ? "min-h-11 resize-none border-0 bg-transparent px-2 pt-3 pb-1 text-lg outline-none" : beside && "min-h-28")} disabled={change.busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)} />
       {told !== undefined && !change.busy && <p>It is not known whether this arrived. If you send it again, it does not arrive twice.</p>}

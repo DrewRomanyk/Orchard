@@ -1,20 +1,13 @@
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { NewProject, Project, Repository } from "../api/types.ts";
-import { useWork } from "../frame/Sidebar.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, Field, Missing, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
+import { Act, Field, Title, Unsure, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useNothingShown, useShown } from "../ui/shown.ts";
 import { type Change, useChange, useDemo, useDraft, useRead, useSettled, useUnsure } from "../ui/use.ts";
-import { count, list, splitCommand } from "../ui/words.ts";
-import { FeedbackArea } from "./Feedback.tsx";
-import { LeadArea } from "./Lead.tsx";
-import { PauseArea } from "./Pause.tsx";
-import { PriorityMenu } from "./Priority.tsx";
-import { CommandLine } from "./ProjectSettings.tsx";
-import { WorkView } from "./WorkView.tsx";
+import { count, splitCommand } from "../ui/words.ts";
 
 export function ProjectsPage() {
   return (
@@ -41,71 +34,6 @@ export function ProjectsPage() {
     </div>
   );
 }
-
-export function ProjectPage({ id }: { id: string }) {
-  const projects = useRead(paths.read.projects);
-  const work = useWork();
-  return (
-    <WaitPage of={projects} name="project">
-      {(all) => {
-        const project = all.find((p) => p.id === id);
-        if (!project) return <Missing title="This project does not exist" />;
-        return (
-          <div className="page">
-            <div className="top">
-              <Title name={project.name}><Inert text={project.name} /></Title>
-              <div className="btns">
-                {/* Only at its place on GitHub can somebody have opened one. */}
-                {project.upstream && <a className="btn plain" href={href(["projects", id, "review"])}>Review a pull request</a>}
-                <a className="btn go" href={href(["projects", id, "new"])}>New task</a>
-                <PriorityMenu of="project" id={id} priority={project.priority} />
-              </div>
-            </div>
-            <PauseArea key={id} project={project} tasks={work.tasks} />
-            {project.unseenChecks && <Unseen project={id} names={project.unseenChecks} />}
-            <WorkView work={work} of={{ project: id }} />
-            <LeadArea project={project} />
-            <section aria-labelledby="about">
-              <h2 id="about">Repository</h2>
-              <Facts rows={[
-                ["Folder", <Inert text={project.repo} />],
-                ...(isInside(project) ? [] : [["Its repository", <Inert text={project.git} />] as [string, ReactNode]]),
-                ["Work starts from", <Inert text={project.base} />],
-                ["Checks", project.checks.length ? (
-                  <ul className="plain">
-                    {project.checks.map((c) => <li key={c.name}><CommandLine check={c} /></li>)}
-                  </ul>
-                ) : "None. Results will have no checks to back them up."],
-              ]} />
-              <a className="btn plain" href={href(["projects", id, "settings"])}>Change the settings</a>
-            </section>
-            {/* A choice comes once the Host can let them in (issue 4). Until then this says what its runner does, as in crates/runner/README.md. */}
-            <section aria-labelledby="own">
-              <h2 id="own">Your own tools</h2>
-              <p>Agents get Orchard’s tools and skills, not the skills and MCP servers you use in the terminal. What each still takes from you:</p>
-              <Facts rows={[
-                ["Claude Code", "Only settings that an organization manages. It does not load your own CLAUDE.md."],
-                ["Codex", "Your own AGENTS.md."],
-                ["Antigravity", "Your own rules and skills. It cannot leave out plugins, hooks, settings that allow actions, or MCP servers, not even disabled ones, so Orchard does not start it while you have any there."],
-              ]} />
-            </section>
-            <FeedbackArea project={id} />
-          </div>
-        );
-      }}
-    </WaitPage>
-  );
-}
-
-/** Before the first task, because a check that cannot pass there otherwise shows only after a worker has finished. */
-const Unseen = ({ project, names }: { project: string; names: string[] }) => (
-  <p>
-    Orchard has not seen yet whether <Inert text={names.length > 3 ? `${names.length} checks` : list(names)} /> can pass here. Checks run in a closed
-    room without the internet, so <a href={href(["projects", project, "settings"])}>try {names.length === 1 ? "it" : "them"} in the settings</a> before a worker’s result needs {names.length === 1 ? "it" : "them"}.
-  </p>
-);
-
-const isInside = ({ repo, git }: Project) => git === repo || git.startsWith(`${repo}/`);
 
 const PROJECTS = "/api/projects";
 

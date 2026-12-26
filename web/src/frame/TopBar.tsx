@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../components
 import { Menu, Search } from "../components/icons.tsx";
 import { OneLine } from "../text/Text.tsx";
 import { landed } from "../ui/focus.ts";
+import { BarEndPlace } from "./Bar.tsx";
 import { NeedsNumber } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import type { Step } from "./where.ts";
@@ -24,6 +25,7 @@ export function Where({ steps, up = false }: { steps: Step[]; up?: boolean }) {
           </li>
         ))}
       </ol>
+      {!up && <BarEndPlace />}
     </nav>
   );
 }
@@ -64,8 +66,9 @@ export function TopBar({ place, here, searching, needs, target, onSearch, childr
         </DialogContent>
       </Dialog>
       <p className="min-w-0 flex-1 px-1.5 font-semibold">{here && <Name of={here} />}</p>
-      <Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button>
-      <New target={target} look="ghost" />
+      <BarEndPlace />
+      {/* What belongs to the page needs the room. Both are in the sidebar too. */}
+      <div className="flex gap-1 [:not(:empty)+&]:hidden"><Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button><New target={target} look="ghost" /></div>
     </header>
   );
 }

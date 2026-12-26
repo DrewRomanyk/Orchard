@@ -181,7 +181,7 @@ test("the owner chooses the model of the Lead with its account, and it counts fr
   const { mock } = orchard;
   const project = mock.project("prj-pack");
   project.lead = { accountId: "acc-codex", startsItself: false, status: "idle", isEnding: false, had: 0, needsReview: false, waiting: [] };
-  await orchard.open("projects/prj-pack");
+  await orchard.open("projects/prj-pack/settings");
   const change = page.getByRole("button", { name: "Change the Lead" });
   const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
   await change.click();
