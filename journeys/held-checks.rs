@@ -76,9 +76,25 @@ struct Checked {
 
 impl Checked {
     fn new(checks: &Value) -> Self {
+        Self::on(checks, Orchard::start)
+    }
+
+    /// Its Host waits at `point` from the first check on.
+    fn and_hold_at(point: &str, checks: &Value) -> (Self, Hold) {
+        let mut hold = None;
+        let story = Self::on(checks, |place| {
+            let (host, its) = Orchard::start_and_hold_at(place, point);
+            its.on();
+            hold = Some(its);
+            host
+        });
+        (story, hold.unwrap())
+    }
+
+    fn on(checks: &Value, start: impl FnOnce(&Place) -> Orchard) -> Self {
         let place = Place::new();
         place.script("implement", FINISH);
-        let host = Orchard::start(&place);
+        let host = start(&place);
         let project = host.add_project_with(&place, checks);
         let task = host.add_task(&project, "Quiet hours");
         host.start_phase(&task, BUILD);
@@ -288,16 +304,14 @@ fn a_worker_finishes_a_task_that_has_no_checks() {
 #[test]
 fn the_owner_stops_one_check_and_the_others_go_on() {
     let checks = json!([
-        { "name": "Hangs", "command": ["sh", "-c", "echo Waiting for the door; touch printed; sleep 600"] },
+        { "name": "Hangs", "command": ["sh", "-c", "echo Waiting for the door; sleep 600"] },
         { "name": "Quick", "command": ["true"] },
     ]);
-    let story = Checked::new(&checks);
+    let (story, hold) = Checked::and_hold_at("check printed|check ended", &checks);
     let host = story.host();
     host.until_status(&story.task, BUILD, "result");
-    let printed = |folder: &PathBuf| folder.join("copy/printed").exists();
-    wait_for("it hangs", || story.attempts().iter().any(printed));
-    // What it printed needs a moment to get here.
-    sleep(Duration::from_secs(1));
+    hold.until_there();
+    hold.go_on();
     let task = host.get(&format!("/api/tasks/{}", story.task));
     let implement = phase(&task, BUILD);
     let (hangs, quick) = (&implement["checks"][0], &implement["checks"][1]);
@@ -322,8 +336,12 @@ fn the_owner_stops_one_check_and_the_others_go_on() {
     let (status, why) = host.refused(&path, &tap(quick));
     assert_eq!(status, 409, "it waits: {why}");
     let stop = tap(hangs);
+    // The second one comes while it ends.
+    hold.on();
     host.tap(&path, &stop);
+    hold.until_there();
     host.tap(&path, &stop);
+    hold.go_on();
     let task = host.until_checked(&story.task, BUILD);
     let checks = &phase(&task, BUILD)["checks"];
     assert_eq!(checks[0]["state"], "cancelled");
@@ -344,6 +362,40 @@ fn the_owner_stops_one_check_and_the_others_go_on() {
         status == 422 && why.contains("Not every check has passed"),
         "{why}"
     );
+}
+
+/// It ends between the two looks of Orchard at it. That is what the owner wanted.
+#[test]
+fn a_stop_that_comes_after_the_end_is_not_refused() {
+    let checks = json!([{ "name": "Hangs", "command": ["sh", "-c", "echo Here; sleep 600"] }]);
+    let (story, hold) = Checked::and_hold_at("check printed|check to stop read", &checks);
+    let host = story.host();
+    host.until_status(&story.task, BUILD, "result");
+    // One that has not begun yet can end without anybody knowing what it left.
+    hold.until_there();
+    hold.go_on();
+    let task = host.task(&story.task);
+    let shown = phase(&task, BUILD);
+    let check = &shown["checks"][0];
+    let path = format!("/api/phases/{}/checks/stop", text(&shown["id"]));
+    let stop = || {
+        let body = json!({
+            "requestId": new_id(), "commit": check["commit"], "name": check["name"],
+            "attempt": check["attempt"],
+        });
+        host.tap(&path, &body)
+    };
+    hold.on();
+    std::thread::scope(|scope| {
+        let late = scope.spawn(stop);
+        hold.until_there();
+        stop();
+        host.until_checked(&story.task, BUILD);
+        hold.go_on();
+        let told = late.join().unwrap();
+        let check = &phase(&told, BUILD)["checks"][0];
+        assert_eq!(check["state"], "cancelled", "{check:#}");
+    });
 }
 
 /// A project runs one check at a time. While another task waits for it, the project names it.

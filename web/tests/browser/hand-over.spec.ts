@@ -204,6 +204,29 @@ test("a project without a Lead gets one on the same page, by a tap that starts n
   await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");
 });
 
+for (const goesOn of [false, true]) {
+  test(`however long the page still reads after that, ${goesOn ? "it leaves the focus with an owner who went on" : "the focus goes to the wish"}`, async ({ page, orchard }) => {
+    delete orchard.mock.project("prj-pack").lead;
+    let read = () => {};
+    const may = new Promise<void>((done) => (read = done));
+    await page.route(`**${PACK}`, async (route) => { await may; await route.continue(); });
+    await orchard.open("threads/h2/task?project=prj-pack");
+    await page.getByRole("radio", { name: /^Codex/ }).check();
+    const reads = page.waitForRequest(`**${PACK}`);
+    await page.getByRole("button", { name: "Make it the Lead" }).click();
+    await reads;
+    // It looked for the field once by then, and nothing was there.
+    await page.waitForTimeout(200);
+    const other = page.getByRole("radio", { name: /^Engineering pack/ });
+    if (goesOn) await other.focus();
+    read();
+    await expect(wish(page)).toBeVisible();
+    // Whatever wants the focus has taken it by then.
+    if (goesOn) await page.waitForTimeout(100);
+    await expect(goesOn ? other : wish(page)).toBeFocused();
+  });
+}
+
 test("a project that the owner adds from here is chosen when they come back", async ({ page, orchard }) => {
   orchard.mock.standsOn.set("/Users/drew/guide", "main");
   await orchard.open("threads/h2/task");
