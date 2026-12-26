@@ -19,7 +19,9 @@ use orchard_runner::{
 use orchard_store::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 use tokio::time::sleep;
 
-use super::{Orchard, Reply, SPACE, blocking, downloads::changed_since, fault, lock, runner};
+use super::{
+    Orchard, Reply, SPACE, blocking, downloads::changed_since, fault, lock, owner::outdated, runner,
+};
 use crate::types::StopCheck;
 
 /// How often to look whether a running check still matters.
@@ -222,8 +224,25 @@ impl Orchard {
         self.tell_project(&project.id);
         fault::point("check started");
         let outcome = self.run_while_wanted(on, attempt, check, &stop).await;
-        // From here on it is too late to stop it.
-        let now = lock(&self.checks.now).remove(&project.id);
+        // It counts as running until its end is stored, so that a stop meanwhile is not refused.
+        let kept = self.keep_outcome(on, attempt, outcome).await;
+        lock(&self.checks.now).remove(&project.id);
+        let kept = kept?;
+        if kept {
+            self.changed();
+            self.tell_project(&project.id);
+        }
+        Ok(kept)
+    }
+
+    /// False if the next start runs it again.
+    async fn keep_outcome(
+        &self,
+        on: CheckOn<'_>,
+        attempt: i64,
+        outcome: Reply<Reply<Outcome>>,
+    ) -> Reply<bool> {
+        let now = lock(&self.checks.now).get(on.project).cloned();
         let by_owner = now.is_some_and(|now| now.by_owner);
         let (state, output) = match outcome {
             Ok(outcome) => match outcome?.told(by_owner, REPLACED) {
@@ -234,8 +253,6 @@ impl Orchard {
         };
         fault::point("check ended");
         self.store.end_check(on, attempt, state, &output).await?;
-        self.changed();
-        self.tell_project(&project.id);
         Ok(true)
     }
 
@@ -271,9 +288,29 @@ impl Orchard {
         lock(&self.checks.now).get(project).cloned()
     }
 
-    /// The owner stops this one. The project's other checks go on. False if it does not run, or
-    /// ends right now.
-    pub(super) fn stop_running(&self, project: &str, stop: &StopCheck) -> bool {
+    /// Whether it stops or has ended. It can end between the two looks here, so a no counts only if it
+    /// comes twice.
+    pub(super) async fn stops(&self, phase: &str, stop: &StopCheck) -> Reply<bool> {
+        let (view, position) = self.phase_in_task(phase).await?;
+        let full = &view.phases[position];
+        let same_save = full.save.as_ref().is_some_and(|s| s.commit == stop.commit);
+        let mut now = full.checks.iter();
+        let now = now.find(|now| now.name == stop.name && now.attempt == stop.attempt);
+        let Some(now) = now.filter(|_| same_save) else {
+            return Err(outdated(
+                "This check runs for another save or a newer try now.",
+            ));
+        };
+        let waits = [CheckState::Waiting, CheckState::Running].contains(&now.state);
+        // One that has ended is what the owner wanted, also when the tap comes twice. Another task
+        // can run another command under this name, and that one is not on this screen.
+        fault::point("check to stop read");
+        Ok(!waits || now.counts && self.stop_running(&view.summary.project, stop))
+    }
+
+    /// The owner stops this one. The project's other checks go on. False if it does not run. One that
+    /// ends right now stays as it ended.
+    fn stop_running(&self, project: &str, stop: &StopCheck) -> bool {
         let mut now = lock(&self.checks.now);
         let one = now.get_mut(project);
         let Some(one) = one.filter(|one| one.is(&stop.commit, &stop.name, stop.attempt)) else {
@@ -496,6 +533,7 @@ fn in_room(
     let ran = extension.run(&job, &mut |told| {
         if let Some(output) = &told.output {
             printed.clone_from(output);
+            fault::point("check printed");
         }
     });
     Ok((ran, printed))
