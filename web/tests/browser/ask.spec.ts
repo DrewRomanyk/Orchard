@@ -133,6 +133,7 @@ test("what costs money for each use, and what is in the way, stands in front of 
   account.why = "Signed out.";
   await page.reload();
   await wish(page).fill("Ring only by day");
+  await wish(page).fill("Ring only by day");
   await expect(send(page)).toHaveAccessibleDescription(/Signed out\./);
 });
 

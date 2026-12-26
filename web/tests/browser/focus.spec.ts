@@ -91,7 +91,8 @@ test("the focus goes back to where it was before the search, also if a page arri
   await page.keyboard.type(" saves");
   await expect(field(page)).toHaveValue("late saves");
   await closeSearch(page);
-  await expect(button).toBeFocused();
+  // On a phone the page that arrived needs the room of the button, which is in the drawer from then on.
+  await expect(phone() ? title(page) : button).toBeFocused();
 });
 
 test("a page that arrives leaves the open sidebar its focus", async ({ page, orchard }) => {
@@ -133,19 +134,16 @@ test("the browser's Back closes the changes behind the open sidebar, which keeps
 });
 
 test("an answer leaves an open menu its focus", async ({ page, orchard }) => {
-  orchard.mock.leftForLead("prj-pack", "Is the review skill still too long?");
   await orchard.open("needs-you");
-  const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
-  await expect(row).toBeVisible();
-  const answers = await hold(page, "**/lead/messages");
-  await row.getByRole("button", { name: "Start the Lead" }).click();
-  const button = page.getByRole("button", { name: /^Kind:/ });
+  const answers = await hold(page, "**/answer");
+  await page.getByRole("button", { name: /, suggested$/ }).first().click();
+  const button = page.getByRole("button", { name: /^Order:/ });
   await button.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   answers();
-  await expect(row).toHaveCount(0);
+  await expect(page.getByText("Decided", { exact: true })).toBeAttached();
   await page.waitForTimeout(150);
   await expect(menu).toBeVisible();
   await page.keyboard.press("Escape");
@@ -249,6 +247,7 @@ test("a refusal out of sight of the field in which the owner writes is named, wi
 });
 
 test("a refusal leaves the panel its focus in which the owner writes by now", async ({ page, orchard }) => {
+  test.skip(phone(), "There the panel takes the place of the task, so nothing is sent beside it.");
   const { artifacts } = orchard.mock;
   artifacts.fill();
   artifacts.files.set("orchard/flag-file", `<!doctype html><input aria-label="Reason"><script>
@@ -285,6 +284,7 @@ test("what came behind the search and is hidden again leaves its focus to the ti
 });
 
 test("a question that another window answered leaves the field its focus in which the owner writes", async ({ page, orchard }) => {
+  test.skip(phone(), "There the Lead takes the place of the question.");
   await orchard.open("tasks/t-aside?question=req-keep&panel=lead.prj-orchard");
   const link = page.getByRole("complementary", { name: "The Lead" }).getByRole("textbox");
   await link.focus();

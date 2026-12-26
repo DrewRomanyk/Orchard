@@ -33,7 +33,7 @@ export function Note({ phase, task, field = false, children }: { phase: Phase; t
     return (
       <div className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
         <OldWords words={words} set={set} />
-        <Textarea rows={1} aria-label="Tell the worker something" placeholder="Tell the worker something" value={words.text} onChange={(e) => set({ text: e.target.value })} className="max-h-[40dvh] min-h-9 resize-none border-0 bg-transparent px-2 py-1.5 outline-none" />
+        <Textarea rows={1} aria-label="Tell the worker something" placeholder="Tell the worker something" value={words.text} onChange={(e) => set({ text: e.target.value })} className="max-h-[40dvh] min-h-9 resize-none touch:min-h-touch border-0 bg-transparent px-2 py-1.5 outline-none" />
         <div className="flex flex-wrap justify-end gap-2">{words.text.trim() ? send("Send") : children}</div>
       </div>
     );

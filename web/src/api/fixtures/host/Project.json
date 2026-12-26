@@ -14,6 +14,10 @@
     "id": "pr-1",
     "name": "Orchard",
     "openTasks": 1,
+    "priority": {
+      "from": "own",
+      "level": "high"
+    },
     "repo": "/code/orchard"
   },
   {
@@ -87,6 +91,10 @@
       "number": 2
     },
     "prepared": "/data/orchard/prepared/pr-1",
+    "priority": {
+      "from": "own",
+      "level": "high"
+    },
     "repo": "/code/orchard",
     "runningCheck": {
       "name": "test",
@@ -197,6 +205,10 @@
       "number": 2
     },
     "prepared": "/data/orchard/prepared/pr-1",
+    "priority": {
+      "from": "own",
+      "level": "high"
+    },
     "repo": "/code/orchard",
     "runningCheck": {
       "name": "test",
@@ -288,6 +300,10 @@
       "number": 2
     },
     "prepared": "/data/orchard/prepared/pr-1",
+    "priority": {
+      "from": "own",
+      "level": "high"
+    },
     "repo": "/code/orchard",
     "runningCheck": {
       "name": "test",

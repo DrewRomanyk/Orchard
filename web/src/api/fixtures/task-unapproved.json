@@ -83,5 +83,9 @@
     "waits": [],
     "words": [],
     "merged": []
+  },
+  "priority": {
+    "level": "normal",
+    "from": "nobody"
   }
 }

@@ -507,23 +507,23 @@ impl Store {
     /// The projects in which a message of the owner has no answer, and only their tap starts the
     /// Lead. It leaves out one whose Lead is at work, still stops, or has questions that wait:
     /// those start it soon or go to the owner. See [`Store::start_lead`].
-    pub async fn leads_to_start(&self, space: &str) -> Result<Vec<String>> {
+    pub async fn leads_to_start(&self, space: &str) -> Result<Vec<(String, String)>> {
         let mut tx = self.0.begin().await?;
-        let projects: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT project FROM lead_messages m
+        let projects: Vec<(String, String)> = sqlx::query_as(
+            "SELECT project, min(at) FROM lead_messages m
             WHERE space=? AND speaker='owner' AND answer IS NULL AND NOT EXISTS
                 (SELECT 1 FROM lead_queue q WHERE q.space=m.space AND q.project=m.project
                 AND q.taken=0)
-            ORDER BY project",
+            GROUP BY project ORDER BY project",
         )
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
         let mut idle = vec![];
-        for project in projects {
+        for (project, since) in projects {
             let lead = Lead::read(&mut tx, space, &project).await?;
             if lead.is_some_and(|lead| lead.settled && lead.last != LastRun::Working) {
-                idle.push(project);
+                idle.push((project, since));
             }
         }
         Ok(idle)

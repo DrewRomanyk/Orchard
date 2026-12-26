@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, sidebar, standing, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, needsYou, sidebar, standing, test, type Orchard } from "./orchard.ts";
 
 // In a paused project only the owner's own taps start anything, and nothing in it asks them.
 
@@ -54,14 +54,13 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
   const nav = await sidebar(page);
   await expect(nav.getByRole("link", { name: "Orchard , Paused" })).toBeVisible();
   await expect(nav.getByText("ready to complete")).toHaveCount(0);
-  await expect(nav.getByRole("link", { name: "Needs you 1" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Home 1" })).toBeVisible();
 
   // Only the other project still asks. What waits here is one quiet line, and it leads to the project.
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.locator("h1")).toHaveText("One thing needs you");
+  await needsYou(page, 1);
   const quiet = page.getByRole("list", { name: "Paused projects" });
   await expect(quiet).toHaveText("Orchard is paused. 2 workers wait for your answer, and 6 other things wait there.");
-  await expect(page.getByRole("region", { name: "What the Lead takes care of" })).not.toContainText("How long should set-aside edits be kept?");
   await audit(page);
   await quiet.getByRole("link", { name: "Orchard" }).click();
   await expect(card(page)).toBeVisible();
@@ -72,7 +71,7 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
   await expect(page.getByRole("button", { name: "Pause this project" })).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/go-on", body: { pause: 1, starts: [] } });
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.locator("h1")).toHaveText("9 things need you");
+  await needsYou(page, 9);
   await expect(quiet).toHaveCount(0);
 });
 

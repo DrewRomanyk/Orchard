@@ -173,7 +173,7 @@ test("one that did not get to the end is finished with a tap, or sent anew", asy
 test("one that waits for the owner stands under what needs them, and leads to its card", async ({ page, orchard }) => {
   const task = accepted(orchard);
   const { mock } = orchard;
-  const row = page.getByRole("link", { name: "Look at the pull request that stopped halfway List every journey in one index" });
+  const row = page.getByRole("link", { name: "Pull request: List every journey in one index" });
   const others = page.getByRole("table", { name: "Needs you" }).getByRole("row");
   await orchard.open("needs-you");
   await expect(others.first()).toBeVisible();
@@ -200,7 +200,7 @@ test("one that waits for the owner stands under what needs them, and leads to it
   task.plan.words.push({ ...word, number: 91, reached: false });
   mock.changed([task.id], [task.projectId]);
   await expect(row).toBeVisible();
-  await expect(page.getByRole("row", { name: /Look at the pull request/ })).toContainText("Nobody knows whether the pull request was opened.");
+  await expect(page.getByRole("row").filter({ has: row })).toContainText("It stopped halfway");
   await audit(page);
   await row.click();
   await expect(card(page)).toContainText("It did not get to the end.");

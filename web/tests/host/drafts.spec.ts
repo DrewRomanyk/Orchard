@@ -26,7 +26,7 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   expect(await asked(line, given)).toContain("/new?draft=1");
 
   await page.goto(`${orchard.url}#/needs-you`);
-  await page.getByRole("link", { name: /Read a draft by My laptop/ }).click();
+  await page.getByRole("link", { name: /^Draft: Quiet/ }).click();
   await expect(page.locator(".note").first()).toContainText("It says something under Money.");
   await expect(page.getByLabel("Title")).toHaveValue("Quiet \\u{202e} hours");
   await page.getByLabel("Title").fill("Quiet hours");
@@ -36,7 +36,8 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
   await expect(await aboutTask(page)).toContainText("First written byMy laptop, a connected tool");
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.getByText("Read a draft by")).toHaveCount(0);
+  await expect(page.locator("main [data-slot=many]")).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Draft:/ })).toHaveCount(0);
 });
 
 /** What the tool hears, started with exactly the line that the page shows. */

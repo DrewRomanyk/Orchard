@@ -24,7 +24,9 @@ type Known = Pick<Work, "projects" | "tasks" | "threads" | "initiatives">;
 export function whereIs([first = "", id, more]: string[], { projects, tasks, threads, initiatives }: Known, show?: string | null): Step[] {
   const project = (of: string | undefined) => (projects ?? []).filter((one) => one.id === of).map((one): Step => ({ name: one.name, to: href(["projects", one.id]) }));
   const initiative = (of: string | undefined) => (initiatives.value ?? []).filter((one) => one.id === of).map((one): Step => ({ name: one.name, to: href(["initiatives", one.id]) }));
-  if (["", "inbox", "needs-you"].includes(first)) return [own("Needs you", NEEDS_YOU)];
+  const home = own("Home", NEEDS_YOU);
+  if (["", "home", "inbox", "needs-you"].includes(first)) return [home];
+  if (first === "answers") return [home, own("The Lead’s answers", href(["answers"]))];
   if (first === "work") return [own("All work", href(["work"]))];
   if (first === "tasks") {
     const task = tasks?.find((one) => one.id === id);

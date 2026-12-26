@@ -44,6 +44,8 @@ export interface TaskView {
   show: (what: Show, more?: Params) => void;
   /** Opens what the task is at now, or this phase. */
   open: (phase?: Phase) => void;
+  /** It stands beside another page, which stays there after a decision. */
+  beside?: true;
 }
 
 export function TaskPage({ id, params }: { id: string; params: URLSearchParams }) {
@@ -67,13 +69,23 @@ const useBeside = (params: URLSearchParams) => useWide("(min-width: 67.5rem)") &
 
 const TITLES: Record<Tab, string> = { changes: "Changes", checks: "Checks" };
 
+const addressIn = (task: Task, to: At | undefined, more: Params = {}): string =>
+  href(["tasks", task.id], { ...(typeof to === "string" ? { show: to } : { phase: to?.phase }), ...more });
+
+/** Every step with the address of what it made. */
+export const stepsOf = (task: Task, project: Project | undefined, at: At, panel?: string) => wayOf(task, project).map((step) => {
+  const its = typeof step.at === "string" ? undefined : task.phaseDetails.find(({ id }) => id === (step.at as { phase: string }).phase);
+  // What the last phase made is under "Your OK", so its own step says how.
+  const did = its?.run && (["done", "result"].includes(its.status) && isLast(task, its));
+  return { ...step, to: step.is === "later" ? undefined : addressIn(task, step.is === "now" ? undefined : step.at, { panel, ...(step.is !== "now" && did && { show: "log" }) }), here: step.key === keyOf(at) };
+});
+
 /** One task: where it stands, its way, and one thing below that. Everything that is open stands in the address. */
 function Loaded({ task, project, projectUnread, accounts, params }: {
   task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
   const wide = useBeside(params);
   const { at, tab, log, phase } = placeIn(task, project, params);
-  const way = wayOf(task, project);
   const artifact = params.get("artifact") ?? undefined;
   const opener = useRef<HTMLElement | null>(null);
   const dropped = task.stage === "dropped";
@@ -85,16 +97,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     if (all.show !== "changes") delete all.of;
     return href(["tasks", task.id], all);
   };
-  const place = (to: At | undefined, more: Params = {}): string => {
-    const panel = params.get("panel") ?? undefined;
-    return href(["tasks", task.id], { panel, ...(typeof to === "string" ? { show: to } : { phase: to?.phase }), ...more });
-  };
-  const steps = way.map((step) => {
-    const its = typeof step.at === "string" ? undefined : task.phaseDetails.find(({ id }) => id === (step.at as { phase: string }).phase);
-    // What the last phase made is under "Your OK", so its own step says how.
-    const did = its?.run && (["done", "result"].includes(its.status) && isLast(task, its));
-    return { ...step, to: step.is === "now" ? place(undefined) : step.is === "later" ? undefined : place(step.at, did ? { show: "log" } : {}), here: step.key === keyOf(at) };
-  });
+  const panel = params.get("panel") ?? undefined;
+  const place = (to: At | undefined, more: Params = {}) => addressIn(task, to, { panel, ...more });
   const show: TaskView["show"] = (what, more) => {
     if (!tab) opener.current = document.activeElement as HTMLElement | null;
     const its = what === "design" ? {} : { phase: phase?.id };
@@ -137,7 +141,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 <Title name={`${TITLES[tab]}: ${task.title}`} className="font-sans text-xl font-bold tracking-normal">{TITLES[tab]}</Title>
                 {tab === "changes" ? <ChangesPage phase={phase} view={view} of={params.get("of") ?? undefined} /> : <ChecksPage phase={phase} view={view} />}
               </div>
-            ) : <Head task={task} accounts={accounts} steps={steps} />}
+            ) : <Head task={task} accounts={accounts} steps={stepsOf(task, project, at, panel)} />}
             {/* It stays while its changes or its checks are open, so that nothing the owner chose is lost and they can decide from there. */}
             <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6 [&_details+details]:-mt-4">
               <Place id="task" />
@@ -170,7 +174,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
 }
 
 /** Everything about one phase until its result is accepted: what it asks, what it does, or what it waits for. */
-function PhaseBody({ phase, view, log, question, correct }: { phase: Phase; view: TaskView; log: boolean; question: string | null; correct: boolean }) {
+export function PhaseBody({ phase, view, log, question, correct }: { phase: Phase; view: TaskView; log: boolean; question: string | null; correct: boolean }) {
   const { task } = view;
   const mine = task.requests.filter((r) => r.phaseId === phase.id);
   const dropped = task.stage === "dropped";
@@ -202,7 +206,8 @@ function PhaseBody({ phase, view, log, question, correct }: { phase: Phase; view
   );
 }
 
-const LINE = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1.5 py-2";
+const LINE = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1.5 py-2 touch:py-0";
+const LINK = "text-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center";
 
 /** What else there is about a phase. Each opens in the place of what stands above. */
 function Others({ of, task, result }: { of: HelpRequest[]; task: Task; result?: Phase | undefined }) {
@@ -212,13 +217,13 @@ function Others({ of, task, result }: { of: HelpRequest[]; task: Task; result?: 
       <ul className={ROWS}>
         {result && (
           <li className={LINE}>
-            <a className="text-foreground no-underline hover:underline" href={href(["tasks", task.id], { phase: result.id })}>The result of <Inert text={result.name} /></a>
+            <a className={LINK} href={href(["tasks", task.id], { phase: result.id })}>The result of <Inert text={result.name} /></a>
             <span className="text-sm text-muted-foreground">{result.status === "result" ? "Waits for you" : "Decided"}</span>
           </li>
         )}
         {of.map((r) => (
           <li key={r.id} className={LINE}>
-            <a className="text-foreground no-underline hover:underline" href={href(["tasks", task.id], { phase: r.phaseId, question: r.id })}><Quote text={r.ask} /></a>
+            <a className={LINK} href={href(["tasks", task.id], { phase: r.phaseId, question: r.id })}><Quote text={r.ask} /></a>
             <span className="text-sm text-muted-foreground">{r.state === "open" ? r.with === "lead" ? "With the Lead" : "Also open" : r.state === "closed" ? "Closed" : "Answered"}</span>
           </li>
         ))}

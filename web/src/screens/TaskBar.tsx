@@ -1,18 +1,20 @@
 import { cn } from "cn";
 import { useEffect, useState, type ReactNode } from "react";
-import * as paths from "../api/paths.ts";
 import type { Phase, Task } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ChevronRight, Dots, SidePanel } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
+import { useLines, useWalk } from "../frame/lines.ts";
+import { useWork } from "../frame/Sidebar.tsx";
 import { NEEDS_WORD } from "../frame/state.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { isField, onTop } from "../ui/focus.ts";
+import { placeOf } from "../ui/notices.ts";
 import { go, href, withPanel } from "../ui/route.ts";
-import { DoneContext, useRead } from "../ui/use.ts";
+import { DoneContext, useChange } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
 import { Add } from "./Artifacts.tsx";
@@ -23,6 +25,7 @@ import { ChangeWaits } from "./ChangeWaits.tsx";
 import { Drop } from "./Drop.tsx";
 import { GoOn, restOf } from "./LeftOut.tsx";
 import { Note, takesNotes } from "./Note.tsx";
+import { PriorityChoices, usePriorityKey } from "./Priority.tsx";
 import { Reopen } from "./Reopen.tsx";
 import { Tested } from "./Result.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -41,14 +44,15 @@ export function TaskBar({ task, view, phase }: { task: Task; view: TaskView; pha
   );
 }
 
-/** Which of the tasks that need the owner this one is, as Home lists them, and the way to the next. */
+/** Which of all that needs the owner this one is, as Home lists it, and the way to the next. Whoever came from Home has that way already. */
 function NextDecision({ id }: { id: string }) {
-  const items = useRead(paths.read.inbox).value?.items.filter(({ section }) => section === "needs_you") ?? [];
-  const all = [...new Set(items.map(({ taskId }) => taskId))];
-  const at = all.indexOf(id);
-  const next = all[(at + 1) % all.length];
-  // A task that needs nothing is no part of that list.
-  const to = at < 0 || next === undefined || next === id ? undefined : href(["tasks", next]);
+  const walks = useWalk() !== undefined;
+  const lines = useLines(useWork()) ?? [];
+  const at = walks ? -1 : lines.findIndex(({ item }) => item?.taskId === id);
+  // What else this task asks for stands on this page.
+  const next = [...lines.slice(at + 1), ...lines.slice(0, Math.max(at, 0))].find(({ item }) => item?.taskId !== id);
+  // Something that needs nothing is no part of that list.
+  const to = at < 0 || !next ? undefined : next.item ? placeOf(next.item) : next.to;
   useEffect(() => {
     if (to === undefined) return undefined;
     const press = (event: KeyboardEvent) => {
@@ -61,9 +65,9 @@ function NextDecision({ id }: { id: string }) {
   }, [to]);
   if (to === undefined) return null;
   return (
-    <a href={to} aria-keyshortcuts="J" title="On to the next decision (J)" aria-label={`${at + 1} of ${all.length}, on to the next decision`}
+    <a href={to} aria-keyshortcuts="J" title="On to the next decision (J)" aria-label={`${at + 1} of ${lines.length}, on to the next decision`}
       className={cn(buttonVariants({ variant: "outline" }), "min-h-7.5 gap-1 border-border pr-1.5 pl-2.25 no-underline", NEEDS_WORD)}>
-      {at + 1} of {all.length}<ChevronRight />
+      {at + 1} of {lines.length}<ChevronRight />
     </a>
   );
 }
@@ -76,6 +80,9 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
   // Only which one. What stands in it is drawn from what the Host says now.
   const [chosen, choose] = useState<string>();
   const close = () => choose(undefined);
+  const [opened, setOpened] = useState(false);
+  const change = useChange("task");
+  usePriorityKey(() => setOpened(true));
   const goes = task.stage === "open" || task.stage === "on_its_way";
   const running = goes ? task.phaseDetails.filter(isRunning) : [];
   const noted = task.phaseDetails.find((one) => takesNotes(one, task) && !["done", "left_out"].includes(one.status));
@@ -104,12 +111,13 @@ function Menu({ task, view, phase }: { task: Task; view: TaskView; phase: Phase 
   const groups = items.map((group) => group.filter((one): one is Item => Boolean(one))).filter((group) => group.length);
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More about this task" />}><Dots /></DropdownMenuTrigger>
+      <DropdownMenu open={opened} onOpenChange={setOpened}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More about this task" title="More about this task (P sets the priority)" aria-keyshortcuts="P" />}><Dots /></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          <PriorityChoices of="task" id={task.id} priority={task.priority} above={task.initiativeId === undefined ? "project" : "initiative"} change={change} />
           {groups.map((group, i) => (
             <div key={i} role="none">
-              {i > 0 && <DropdownMenuSeparator />}
+              <DropdownMenuSeparator />
               {group.map((one) => <DropdownMenuItem key={one.key} variant={one.bad ? "destructive" : "default"} onClick={() => choose(one.key)}><Inert text={one.name} /></DropdownMenuItem>)}
             </div>
           ))}

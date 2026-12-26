@@ -43,11 +43,11 @@ test("a message without an answer asks for nothing while its thread is away, and
   await expect(page.getByRole("button", { name: "Put away" })).toHaveCount(0);
   orchard.mock.threads.ends(one, "lost", "Orchard ended while it ran.");
   orchard.mock.changed([], [], [one.id]);
-  await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you9");
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");
   await closeDrawer(page);
   await page.getByRole("button", { name: "Put away" }).click();
   await expect(page.getByText(/^You put this thread away at/)).toBeVisible();
-  await expect((await sidebar(page)).getByRole("link", { name: "Needs you" })).toHaveText("Needs you8");
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
 });
 
 test("an answer that comes is no reason to ask again, and whatever is written later brings the thread back", async ({ page, orchard }) => {

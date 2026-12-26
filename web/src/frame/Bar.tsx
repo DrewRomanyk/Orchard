@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
@@ -7,16 +7,20 @@ import { goes } from "../ui/moved.ts";
 import { cn } from "cn";
 
 // Two places of the frame that a page fills: the end of the bar on top, and the bar at the bottom that holds what the owner decides.
+// A panel beside the page has a bar at the bottom of its own.
 
 const END = "bar-end";
-const DOCK = "dock";
+const Dock = createContext("dock");
+
+/** Whatever is decided in here, beside a page, is decided at the bottom of this. */
+export const DockBeside = ({ children }: { children: ReactNode }) => <Dock value="dock-beside">{children}</Dock>;
 
 /** Where the page puts what belongs to it into the bar on top. */
 export const BarEndPlace = () => <div id={END} className="ml-auto flex shrink-0 items-center gap-1 pl-2 empty:hidden" />;
 
 /** Stays at the bottom of the window while there is something to decide. It is the last thing of a page, also for a keyboard. */
 export const DockPlace = ({ className }: { className?: string }) => (
-  <div id={DOCK} className={cn("sticky bottom-0 z-5 mt-auto border-t border-border bg-background px-(--gutter) py-2.75 font-sans text-base empty:hidden", className)} />
+  <div id={useContext(Dock)} className={cn("sticky bottom-0 z-5 mt-auto border-t border-border bg-background px-(--gutter) py-2.75 font-sans text-base empty:hidden", className)} />
 );
 
 const never = () => () => {};
@@ -49,7 +53,7 @@ export function Decide({ next, above, children }: { next?: ReactNode; above?: Re
   // The next decision takes its place, with other buttons.
   useLayoutEffect(() => goes, []);
   return (
-    <Into id={DOCK}>
+    <Into id={useContext(Dock)}>
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
         {above}
         <div className={`flex items-center justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>

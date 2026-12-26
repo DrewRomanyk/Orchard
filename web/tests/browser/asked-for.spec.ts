@@ -28,7 +28,7 @@ test("what an agent asks for is in the form as its own words, and the owner send
   const task = accepted(orchard);
   mock.asks(task, WORDS);
   await orchard.open("needs-you");
-  const row = page.getByRole("link", { name: "Decide about a pull request for this work List every journey in one index" });
+  const row = page.getByRole("link", { name: "Pull request: List every journey in one index" });
   await expect(row).toBeVisible();
   await audit(page);
   await row.click();

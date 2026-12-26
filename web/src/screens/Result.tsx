@@ -13,9 +13,9 @@ import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, checkWord, isFinished, list, modelWord, short, steeredSays, toolWord, weightWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
-import { accountsChanged, approved, chosenAccount, designChanged, isHeld, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
+import { accountsChanged, approved, chosenAccount, designChanged, isHeld, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
-import { commandsOf, olderOf, Unread } from "./OlderChecks.tsx";
+import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, goesOn, GoesOnWith, wentOn } from "./Question.tsx";
 import { CheckSign, checksFor, ended, WaitsForCheck } from "./Shown.tsx";
@@ -197,7 +197,7 @@ function ChecksThen({ then, now }: { then: SeenCheck[]; now: Check[] }) {
 
 type States = SeenCheck[];
 
-function checksChanged(was: States, now: States): string {
+export function checksChanged(was: States, now: States): string {
   const names = [...new Set([...was, ...now].map((c) => c.name))];
   const find = (checks: States, name: string) => checks.find((c) => c.name === name);
   const word = (check: States[number] | undefined) => (check ? checkWord[check.state].toLowerCase() : "not needed");
@@ -208,7 +208,7 @@ function checksChanged(was: States, now: States): string {
 }
 
 /** Whether checks only went on or passed. One that still waits, now with its number, went on. Any other end is news, and so is a check that ran again. */
-function onlyPassed(was: States, now: States): boolean {
+export function onlyPassed(was: States, now: States): boolean {
   return was.length === now.length && was.every((a, n) => {
     const b = now[n]!;
     const goesOn = a.state === "waiting" ? b.attempt - a.attempt <= 1 : a.state === "running" && b.attempt === a.attempt;

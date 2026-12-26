@@ -86,6 +86,12 @@ async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (
   expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
 }
 
+/** Home says that so many things need the owner. */
+export async function needsYou(page: Page, many: number): Promise<void> {
+  await expect(page.locator("#needs")).toHaveText(many ? "Needs you" : "Nothing needs you");
+  if (many) await expect(page.locator("main [data-slot=many]")).toHaveText(String(many));
+}
+
 /** The sidebar. On a phone it is in a drawer, which this opens. */
 export async function sidebar(page: Page): Promise<Locator> {
   const nav = page.getByRole("navigation", { name: "Orchard" });
@@ -96,10 +102,12 @@ export async function sidebar(page: Page): Promise<Locator> {
   return nav;
 }
 
-/** The menu "New", which this opens. On a phone it stands above the page. Until the projects are here, it cannot name a task. */
+/** The menu "New", which this opens. On a phone it stands above the page, or in the drawer if the page needs that room. Until the projects are here, it cannot name a task. */
 export async function newThings(page: Page): Promise<Locator> {
   await expect(page.locator("[role=dialog][data-closed]")).toHaveCount(0);
-  await page.getByRole("button", { name: "New", exact: true }).click();
+  const button = page.getByRole("button", { name: "New", exact: true });
+  if (!await button.isVisible()) await sidebar(page);
+  await button.click();
   const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
   return menu;

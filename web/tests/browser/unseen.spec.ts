@@ -21,18 +21,14 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   // A gap that short asks nobody.
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("table", { name: "Needs you" })).toBeVisible();
-  const asks = page.getByRole("link", { name: "Orchard cannot see the worker of Review Show who pays" });
+  const asks = page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: /^Not seen: Show who pays/ });
   await expect(asks).toHaveCount(0);
 
   mock.losesSight(phase, 6);
   await expect(asks).toHaveCount(1);
-  await expect(page.getByRole("row", { name: "Show who pays" })).toContainText(ADVICE);
   expect(mock.inbox().filter(({ section }) => section === "needs_you")).toHaveLength(waiting + 1);
   await audit(page);
-  await page.getByRole("button", { name: "Kind: " }).click();
-  await page.getByRole("menuitemradio", { name: "Workers not seen (1)" }).click();
-  await expect(page.getByRole("status").filter({ hasText: " of " })).toHaveText(`1 of ${mock.inbox().filter(({ section }) => section === "needs_you").length}`);
-  await asks.click();
+  await page.goto(`${orchard.url}#/tasks/${phase.taskId}?phase=${phase.id}`);
 
   const worker = page.getByRole("region", { name: /^Claude Code at work since/ });
   await expect(worker).toContainText(/Not seen since \d/);

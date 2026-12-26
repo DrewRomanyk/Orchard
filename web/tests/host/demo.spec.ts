@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { needsYou } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -34,15 +35,16 @@ test("the first page is whole from the start and stays as it is", async ({ page,
     Object.assign(window, { shown });
     new MutationObserver(() => {
       const table = document.querySelector("main table");
-      const now = `${document.querySelector("main h1")?.textContent} ${table?.textContent}`;
+      const now = [document.querySelector("#needs"), ...table?.querySelectorAll("a") ?? []].map((one) => one?.textContent).join();
       if (location.hash.endsWith("/needs-you") && table && shown.at(-1) !== now) shown.push(now);
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
   const go = await open(page, start);
   await go("needs-you");
-  await expect(heading(page)).toHaveText("5 things need you", { timeout: 1000 });
+  await expect(page.locator("#needs")).toHaveText("Needs you", { timeout: 1000 });
+  await needsYou(page, 5);
   const main = page.getByRole("main");
-  const rows = main.getByRole("table", { name: "Needs you" }).getByRole("row");
+  const rows = main.getByRole("table", { name: "Needs you" }).getByRole("link");
   const first = await rows.allTextContents();
   await go("projects");
   await main.getByRole("link", { name: "Crumb" }).click();
@@ -50,7 +52,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   await expect(main.getByRole("listitem").filter({ hasText: "Bake more than one loaf" })).toContainText("Accepted");
   await expect(main.getByRole("listitem").filter({ hasText: "Round to what a scale shows" })).toContainText("Waiting");
   await go("needs-you");
-  await expect(heading(page)).toHaveText("5 things need you");
+  await needsYou(page, 5);
   await expect(rows).toHaveText(first);
   expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
 
@@ -68,8 +70,8 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   await tap(page, "Send and start the Lead");
   await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("Two things are missing in Tide")).toBeVisible();
   await go("needs-you");
-  await expect(heading(page)).toHaveText("6 things need you");
-  await main.getByRole("link", { name: /^Accept the Lead’s list of 2 new tasks/ }).click();
+  await needsYou(page, 6);
+  await main.getByRole("link", { name: "New tasks: New tasks from the Lead" }).click();
   await tap(page, "Accept all 2 tasks");
   await expect(main.getByRole("link", { name: "Add a minute to a timer that rings" })).toBeVisible();
 });
@@ -125,9 +127,10 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await expect(panel.getByText("Merged into main", { exact: true })).toBeVisible();
   await go("needs-you");
   await lookNow(page, "Round to what a scale shows");
-  const next = main.getByRole("link", { name: "Start Implement" });
+  const next = main.getByRole("link", { name: "Start: Round to what a scale shows" });
   await expect(next).toBeVisible();
   await next.click();
+  await page.getByRole("link", { name: "Open the whole task" }).click();
   await page.getByRole("region", { name: "Start Implement" }).getByRole("radio", { name: /^Stand-in/ }).check();
   await tap(page, "Start with Stand-in");
   await tap(page, "Try it");

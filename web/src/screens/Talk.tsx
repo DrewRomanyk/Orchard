@@ -188,10 +188,11 @@ export interface Written {
 /** A thread that goes along with a message to the Lead, as far as the page shows it. `says` is the ID of what tells the owner so. */
 export interface HandedOver { id: string; newest: number; says: string }
 
-/** The field for the owner's words. `apart` means that the page only links to what was written before. What stands in `children` says what becomes of them. What stands `beside` its name makes it a page of its own. `done` puts away what else belonged to a message that arrived. */
-export function Write({ to, talk, apart, written, change, id, label, beside, done, children }: {
-  to: Partner; talk: Line[]; apart?: string; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; beside?: ReactNode; done?: (() => void) | undefined; children: ReactNode;
+/** The field for the owner's words. `apart` means that the page only links to what was written before. What stands in `children` says what becomes of them. What stands `beside` its name makes it a page of its own. `done` puts away what else belonged to a message that arrived. A `box` holds all of it in one frame and calls itself by its placeholder. */
+export function Write({ to, talk, apart, written, change, id, label, look, beside, done, children }: {
+  to: Partner; talk: Line[]; apart?: string; written: ReturnType<typeof useWritten>; change: Change; id: string; label: string; look?: "page" | "box"; beside?: ReactNode; done?: (() => void) | undefined; children: ReactNode;
 }) {
+  const box = look === "box";
   const { text, set, told, tell } = written;
   const { troubles } = useContext(VoiceContext);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -210,12 +211,13 @@ export function Write({ to, talk, apart, written, change, id, label, beside, don
   }, [talk]);
   const waits = to.atWork ? 0 : waiting(talk).length;
   return (
-    <section aria-label={`Write to the ${to.is}`} className={cn("grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2", !beside && "border-t border-border pt-4")}>
-      {beside ? <div className="flex w-full flex-wrap items-center justify-between gap-2"><label htmlFor={id} className="font-semibold">{label}</label>{beside}</div> : <label htmlFor={id} className="font-semibold">{label}</label>}
-      <Textarea ref={field} id={id} rows={3} className={cn("scroll-mb-32", beside && "min-h-28")} disabled={change.busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)} />
+    <section aria-label={`Write to the ${to.is}`} className={cn("grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2", !beside && "border-t border-border pt-4", box && "gap-1 rounded-lg border border-input bg-popover px-2 pb-2 focus-within:border-primary has-[textarea:focus]:ring-1 has-[textarea:focus]:ring-primary")}>
+      {box ? <label htmlFor={id} className="sr-only">{label}</label> : beside ? <div className="flex w-full flex-wrap items-center justify-between gap-2"><label htmlFor={id} className="font-semibold">{label}</label>{beside}</div> : <label htmlFor={id} className="font-semibold">{label}</label>}
+      <Textarea ref={field} id={id} rows={box ? 1 : 3} {...(box && { placeholder: label })} className={cn("scroll-mb-32", box ? "min-h-11 resize-none border-0 bg-transparent px-2 pt-3 pb-1 text-lg outline-none" : beside && "min-h-28")} disabled={change.busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)} />
       {told !== undefined && !change.busy && <p>It is not known whether this arrived. If you send it again, it does not arrive twice.</p>}
-      {waits > 0 && !told && apart && <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className="text-primary" href={href(["projects", apart, "lead"])}>its page</a>.</p>}
+      {waits > 0 && !told && apart && (!box || text) && <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands on <a className="text-primary" href={href(["projects", apart, "lead"])}>its page</a>.</p>}
       {waits > 0 && !told && !apart && <p>{waits === 1 ? "Your message above has" : `${waits} of your messages above have`} no answer yet. {to.is === "Lead" ? "The Lead gets" : "An agent gets"} {waits === 1 ? "it" : "them"} as soon as you start {to.is === "Lead" ? "it" : "one"}, also without more words.</p>}
+      {box && beside}
       {children}
     </section>
   );

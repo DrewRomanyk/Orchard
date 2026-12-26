@@ -97,7 +97,7 @@ function Runs({ phase, accounts }: { phase: Phase; accounts: Account[] | undefin
   if (runs.length === 0) return null;
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-      <h3 className="font-semibold">{count(runs.length, "worker")} so far</h3>
+      <h2 className="font-semibold">{count(runs.length, "worker")} so far</h2>
       <ol className="grid list-none gap-2">
         {runs.map((run) => (
           <li key={run.generation}>

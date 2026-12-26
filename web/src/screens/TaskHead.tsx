@@ -27,7 +27,7 @@ const wordOf = (task: Task, state: State, about: Parameters<typeof inWords>[2]) 
 type Linked = WayStep & { to: string | undefined; here: boolean };
 
 /** What a task is at, who works on it, what it is about, and its way. */
-export function Head({ task, accounts, steps }: { task: Task; accounts: Account[] | undefined; steps: Linked[] }) {
+export function Head({ task, accounts, steps, beside = false }: { task: Task; accounts: Account[] | undefined; steps: Linked[]; beside?: boolean }) {
   const now = useStanding(task);
   const held = useHeldBy(task);
   // Nobody works on a phase before its first worker starts, also if it waits or starts by itself.
@@ -42,7 +42,8 @@ export function Head({ task, accounts, steps }: { task: Task; accounts: Account[
         {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
         {by && accounts && <span className="ml-auto text-muted-foreground"><Inert text={accountName(accounts, by.accountId)} /></span>}
       </p>
-      <Title name={task.title} className="font-sans text-2xl font-semibold tracking-normal text-balance"><Inert text={task.title} /></Title>
+      {beside ? <h3 id="title-beside" tabIndex={-1} className="text-xl font-semibold text-balance outline-none"><Inert text={task.title} /></h3>
+        : <Title name={task.title} className="font-sans text-2xl font-semibold tracking-normal text-balance"><Inert text={task.title} /></Title>}
       <Way steps={steps} state={now?.state} />
     </header>
   );
@@ -57,13 +58,13 @@ function Way({ steps, state }: { steps: Linked[]; state: State | undefined }) {
       {steps.map(({ at, key, word, is, to, here }, i) => {
         const now = is === "now";
         const inside = (
-          <>
+          <span className={cn("flex min-h-7 min-w-0 items-center gap-1.5", now ? `${PILL} ${stepColor(state)}` : here && `${PILL} inset-ring inset-ring-input`)}>
             {is === "later" ? <span aria-hidden="true" className="m-0.25 size-3.5 rounded-full border-[1.5px] border-border" /> : <Glyph state={now ? state ?? "waiting" : is === "left" ? "dropped" : "done"} />}
             <span className={cn("whitespace-nowrap", !now && !here && "@max-[43rem]:sr-only")}><Inert text={word} /></span>
             <span className="sr-only">{is === "past" ? ", done" : now ? ", now" : is === "left" ? ", left out" : ", later"}</span>
-          </>
+          </span>
         );
-        const looks = cn("relative flex min-h-7 min-w-0 items-center gap-1.5 text-inherit no-underline touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-2", now ? `${PILL} ${stepColor(state)}` : here ? `${PILL} inset-ring inset-ring-input` : "");
+        const looks = "flex min-w-0 items-center text-inherit no-underline touch:-my-2 touch:min-h-touch";
         return (
           <li key={key} className={cn("contents", is === "past" && "text-done")}>
             {i > 0 && <span aria-hidden="true" className={cn("mx-2 h-px min-w-1.5 flex-1 @max-[43rem]:mx-1", ["past", "left"].includes(steps[i - 1]!.is) ? "bg-done/45" : "bg-border")} />}

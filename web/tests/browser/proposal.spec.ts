@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, needsYou, sidebar, test, type Orchard } from "./orchard.ts";
 
 const AT = "projects/prj-orchard/proposal";
 const PATH = "/api/projects/prj-orchard/proposals";
@@ -15,17 +15,15 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     const { mock } = orchard;
     await orchard.open();
-    await expect(title(page)).toHaveText("8 things need you");
+    await needsYou(page, 8);
     mock.proposes();
-    await expect(title(page)).toHaveText("9 things need you");
-    await expect((await sidebar(page)).getByRole("link", { name: /^Needs you/ })).toContainText("9");
+    await needsYou(page, 9);
+    await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toContainText("9");
     if (test.info().project.name === "phone") await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Kind: " }).click();
-    await page.getByRole("menuitemradio", { name: "Lists of new tasks (1)" }).click();
     const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").last();
     await expect(row).toContainText("“Write a month as CSV”, “Name the kept edits in the export” and “Export button”");
     await audit(page);
-    await row.getByRole("link", { name: /^Accept the Lead’s list of 3 new tasks\?/ }).click();
+    await row.getByRole("link", { name: "New tasks: New tasks from the Lead" }).click();
     await expect(title(page)).toHaveText("3 new tasks from the Lead");
     await expect(title(page)).toBeFocused();
     await expect(page.getByRole("group", { name: "The Lead, with Codex" })).toContainText("take a month of work out of Orchard");

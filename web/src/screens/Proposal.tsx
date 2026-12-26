@@ -18,22 +18,10 @@ import { Unspent, whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, chosenAccount, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
-import { Line } from "./Needs.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
 export const listAt = ({ projectId, message }: ListWaits) => href(["projects", projectId, "proposal"], { message });
-
-/** One of the Lead's lists, as a row under "Needs you". The Host's inbox says which ones wait. */
-export function WaitingList({ of, project }: { of: ListWaits; project: Project | undefined }) {
-  const list = useRead(paths.read.proposals(of.projectId)).value?.find((one) => one.state === "open" && one.message?.n === of.message);
-  return (
-    <Line id={`p-${of.projectId}-${of.message ?? ""}`} to={listAt(of)} where={project?.name} name="New tasks" state="approve_design" {...(list && { at: list.at })}
-      title={list ? `Accept the Lead’s list of ${count(list.tasks.length, "new task")}?` : "Accept the Lead’s list of new tasks?"}>
-      {list && <p className="line-clamp-3 text-sm text-muted-foreground"><Titles of={list.tasks} /></p>}
-    </Line>
-  );
-}
 
 /** The way to each of a Lead's lists that wait, from where one reads what the Lead writes. */
 export function ListsWait({ project }: { project: Id }) {

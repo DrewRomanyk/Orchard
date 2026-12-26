@@ -75,7 +75,7 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
       {account && (
         <p className="text-muted-foreground">
           <AgentWords account={account} asks={choosing.of(account.id).asks} />.{" "}
-          <button type="button" className="link" aria-expanded={open} aria-controls={open ? choices : undefined} onClick={() => setOpen(!open)}>Change</button>
+          <button type="button" className="link touch:min-h-touch" aria-expanded={open} aria-controls={open ? choices : undefined} onClick={() => setOpen(!open)}>Change</button>
         </p>
       )}
       {account && <RunsAs account={account} />}

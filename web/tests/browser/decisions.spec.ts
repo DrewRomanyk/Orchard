@@ -786,36 +786,41 @@ test("words written for one wording wait as an old draft for the next", async ({
   expect(orchard.sent()[0]!.body).toMatchObject({ version: 3, note: "Yes." });
 });
 
-test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
-  const [phase, task] = orchard.mock.phase("t-aside-build");
-  let free = () => undefined as void;
-  const late = new Promise<void>((resolve) => { free = resolve; });
-  await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
-  await orchard.open("tasks/t-aside");
-  await page.getByRole("radio", { name: /For 30 days/ }).check();
-  const goOn = page.getByRole("button", { name: "Answer and continue" });
-  await expect(goOn).toHaveAttribute("aria-disabled", "true");
-  await expect(page.getByText("Off until its account has loaded.")).toBeAttached();
-  await goOn.click({ force: true });
-  expect(orchard.sent()).toEqual([]);
-  // The answer alone needs no account.
-  await expect(page.getByRole("button", { name: "Answer", exact: true })).toHaveAttribute("aria-disabled", "false");
-  free();
-  await expect(page.getByRole("button", { name: "Answer", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("article")).toContainText("Build goes on with");
-  await goOn.click();
-  await expect.poll(() => orchard.sent().length).toBe(1);
-  const { accountId, signedIn } = phase.run!;
-  expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn, asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number })));
-});
+test.describe("while the accounts load", () => {
+  // A request can go past `page.route` while the service worker takes the page over, and then they are here at once.
+  test.use({ serviceWorkers: "block" });
 
-test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
-  await page.route("**/api/accounts", () => undefined);
-  await orchard.open("tasks/t-aside");
-  await page.getByRole("radio", { name: /For 30 days/ }).check();
-  await page.getByRole("button", { name: "Answer", exact: true }).click();
-  await expect.poll(() => orchard.sent().length).toBe(1);
-  expect(orchard.sent()[0]!.body).not.toHaveProperty("continues");
+  test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
+    const [phase, task] = orchard.mock.phase("t-aside-build");
+    let free = () => undefined as void;
+    const late = new Promise<void>((resolve) => { free = resolve; });
+    await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
+    await orchard.open("tasks/t-aside");
+    await page.getByRole("radio", { name: /For 30 days/ }).check();
+    const goOn = page.getByRole("button", { name: "Answer and continue" });
+    await expect(goOn).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByText("Off until its account has loaded.")).toBeAttached();
+    await goOn.click({ force: true });
+    expect(orchard.sent()).toEqual([]);
+    // The answer alone needs no account.
+    await expect(page.getByRole("button", { name: "Answer", exact: true })).toHaveAttribute("aria-disabled", "false");
+    free();
+    await expect(page.getByRole("button", { name: "Answer", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("article")).toContainText("Build goes on with");
+    await goOn.click();
+    await expect.poll(() => orchard.sent().length).toBe(1);
+    const { accountId, signedIn } = phase.run!;
+    expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn, asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number })));
+  });
+
+  test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
+    await page.route("**/api/accounts", () => undefined);
+    await orchard.open("tasks/t-aside");
+    await page.getByRole("radio", { name: /For 30 days/ }).check();
+    await page.getByRole("button", { name: "Answer", exact: true }).click();
+    await expect.poll(() => orchard.sent().length).toBe(1);
+    expect(orchard.sent()[0]!.body).not.toHaveProperty("continues");
+  });
 });
 
 const ONLY_ANSWERS: Record<string, { change: (o: Orchard) => void; says: string }> = {
@@ -1363,7 +1368,7 @@ test("a worker's words stay in their frame and are never the card's title", asyn
   await orchard.open("tasks/t-aside");
   await expect(page.getByRole("group", { name: "The Lead asks" }).getByRole("heading")).toHaveText("How long should set-aside edits be kept?");
   await orchard.open("");
-  await expect(page.getByRole("main").getByRole("row").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
+  await expect(page.getByRole("main").getByRole("row").filter({ hasText: "Refuse late saves" })).toContainText("Your decision Accepted by Drew. All checks passed.");
   expect(await page.getByText("Accepted by Drew").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
   const [request] = orchard.mock.request("req-keep");
   request.ask = "How long?\nAccepted by you.";
@@ -1409,14 +1414,20 @@ test("a refusal at another step of the same task does not speak of a page one le
 
 test("Back returns to the same row and position", async ({ page, orchard }) => {
   await orchard.open();
-  const row = page.getByRole("link", { name: "Is a change to a public contract always worth a council?" });
-  await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
-  const before = await page.evaluate(() => scrollY);
-  await row.click();
-  await expect(page.getByRole("article", { name: /Is a change/ })).toBeVisible();
-  await page.goBack();
-  await expect(row).toBeFocused();
-  expect(Math.abs((await page.evaluate(() => scrollY)) - before)).toBeLessThan(3);
+  // On a wide screen the question opens beside the list, on a phone in its place. The design has a page of its own on both.
+  for (const [name, opens] of [["Question: Say when a council is worth it", page.getByRole("article", { name: /Is a change/ })], ["Design: Write the first-run guide", page.locator("h1", { hasText: "Write the first-run guide" })]] as const) {
+    const row = page.getByRole("link", { name });
+    await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const at = () => row.evaluate((el) => el.getBoundingClientRect().y);
+    const before = await at();
+    await row.click();
+    await expect(opens).toBeVisible();
+    await page.goBack();
+    await expect(row).toBeFocused();
+    // Beside the panel the list was narrower, and a shorter page cannot scroll as far. Where a page took its place, nothing moves.
+    if (wide() && name.startsWith("Question")) await expect(row).toBeInViewport({ ratio: 1 });
+    else expect(Math.abs((await at()) - before), name).toBeLessThan(3);
+  }
 });
 
 test("a new page starts at its top", async ({ page, orchard }) => {
@@ -1443,8 +1454,7 @@ test("a question and its record button fit on a laptop screen", async ({ page, o
   // With both wordings open there is more to read than fits.
   const [request] = orchard.mock.request("req-keep");
   delete request.original;
-  await orchard.open();
-  await page.getByRole("link", { name: "How long should set-aside edits be kept?" }).click();
+  await orchard.open("tasks/t-aside?phase=t-aside-build&question=req-keep");
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
   await expect(card.getByRole("heading")).toBeInViewport({ ratio: 1 });
   const record = dock(page).getByRole("button", { name: "Answer and continue" });
@@ -1464,21 +1474,6 @@ test("the keyboard never reaches the task while its checks hide it", async ({ pa
       expect(await hidden(), `${key} ${i}`).toBe(false);
     }
   }
-});
-
-test("questions and results come first, and one task stays together", async ({ page, orchard }) => {
-  await orchard.open();
-  const needs = page.getByRole("table", { name: "Needs you" });
-  await expect(needs.getByRole("link", { name: "Start Build" })).toBeVisible();
-  const links = await needs.getByRole("link").allTextContents();
-  const about = needs.getByRole("row").filter({ hasText: "Replay an approval after a restart" });
-  await expect(about.getByRole("link")).toHaveText(["Question: Should the journey also stop between the receipt and the message?", "Read and approve the design"]);
-  // Its second item stands right after its first one, and not among the others that can wait.
-  const design = links.findIndex((text) => text.startsWith("Question: Should the journey")) + 1;
-  expect(links[design]).toBe("Read and approve the design");
-  const holdsUp = links.filter((_, at) => at !== design).map((text) => /^(Question:|Review the result)/.test(text));
-  expect(holdsUp).toEqual([true, true, true, true, false, false, false]);
-  await expect(page.getByText("3 questions and 1 result hold up work, so they come first.")).toBeVisible();
 });
 
 test("a log from another day keeps its columns apart", async ({ page, orchard }) => {
