@@ -115,7 +115,8 @@ test("what the owner opened in a run stays open and in its place while the older
   // The first try fails, and the page says so and can try again.
   await expect(page.getByText("Could not load what is older.")).toBeAttached();
   await page.getByRole("button", { name: "Load what is older" }).evaluate((one: HTMLElement) => one.click());
-  await expect(log.getByText(/1,?400 commands/)).toBeAttached();
+  // Only one part: held in its place, the owner is far from the beginning again. The title above it is on screen too, and may go.
+  await expect(log.getByText(/1,?000 commands/)).toBeAttached();
   await expect(log.getByText("came 905")).toBeVisible();
   expect(Math.abs(await at() - before)).toBeLessThan(3);
 });
@@ -229,8 +230,9 @@ for (const width of [360, 480, 600]) {
     await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
     // However much there is to say about the account, the button stays at the right end.
     await orchard.open("projects/prj-orchard/lead");
+    await page.getByRole("textbox", { name: "Write to the Lead" }).fill("And the list?");
     await expect(page.getByText(/^Orchard cannot tell who is signed in/)).toBeVisible();
     const right = (one: Locator) => one.evaluate((it) => it.getBoundingClientRect().right);
-    expect(await right(page.getByRole("region", { name: "Write to the Lead" })) - await right(page.getByRole("button", { name: "Stop", exact: true }))).toBeLessThan(12);
+    expect(await right(page.getByRole("region", { name: "Write to the Lead" })) - await right(page.getByRole("button", { name: "Send", exact: true }))).toBeLessThan(12);
   });
 }

@@ -144,10 +144,13 @@ class Stays extends Component<{ begins: string; box: RefObject<HTMLElement | nul
   override getSnapshotBeforeUpdate(before: { begins: string }) {
     const { box, begins, opensAt } = this.props;
     if (before.begins === begins || opensAt === "beginning" && box.current!.getBoundingClientRect().top > 0) return null;
-    const seen = [...box.current!.querySelectorAll("[data-row]")].map((one) => ({ key: one.getAttribute("data-row")!, top: one.getBoundingClientRect().top, bottom: one.getBoundingClientRect().bottom }))
+    const seen = [...box.current!.querySelectorAll("[data-row]")].map((one) => ({ one, key: one.getAttribute("data-row")!, top: one.getBoundingClientRect().top, bottom: one.getBoundingClientRect().bottom }))
       .filter(({ top, bottom }) => bottom > 0 && top < innerHeight);
+    // What is older can come into an open row, between its title and what one reads there. So the innermost rows count first.
+    const holds = ({ one }: { one: Element }) => seen.some((other) => other.one !== one && one.contains(other.one));
     // One that began above the window can grow there, so it counts only if no other one stays.
-    return [...seen.filter(({ top }) => top >= 0), ...seen.filter(({ top }) => top < 0).reverse()];
+    const inOrder = (some: typeof seen) => [...some.filter(({ top }) => top >= 0), ...some.filter(({ top }) => top < 0).reverse()];
+    return [...inOrder(seen.filter((row) => !holds(row))), ...inOrder(seen.filter(holds))];
   }
   override componentDidUpdate(_: unknown, __: unknown, seen: { key: string; top: number }[] | null) {
     for (const { key, top } of seen ?? []) {

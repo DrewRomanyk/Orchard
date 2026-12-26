@@ -96,16 +96,16 @@ export const ranAs = (run: Run | undefined) =>
 /** Until then the Host refuses another run. */
 export const CLEANS_UP = "Orchard still cleans up after the last run. That takes a moment.";
 
-/** The field that `Note` stands in. */
-const In = createContext("");
+/** The field that `Note` and `Tool` stand in, and whether a tap would send something. */
+const In = createContext({ id: "", ready: false });
 /** What the owner should know before a tap, such as what it costs. The button names those that `notesOf` finds. */
-export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; children: ReactNode }) => <span id={`${useContext(In)}-${of}`}>{children}</span>;
+export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; children: ReactNode }) => <span id={`${useContext(In).id}-${of}`}>{children}</span>;
 export const notesOf = (id: string, account: Account | undefined, paused?: Paused) =>
   [account?.byUse !== undefined && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
 
-/** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. */
-export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, undo, children }: {
-  undo?: () => void; id: string; label: string; placeholder: string; written: Pick<Written, "text" | "told"> & { set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
+/** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. */
+export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, undo, waits = false, children }: {
+  undo?: () => void; waits?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text" | "told"> & { set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
@@ -118,7 +118,7 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
         }} />
       {told !== undefined && !busy && <p className="px-2 text-sm">It is not known whether this arrived. If you send it again, it does not arrive twice. <button type="button" className="link" onClick={undo}>Change it</button></p>}
       <div className="flex flex-wrap items-end gap-2 [&_.act]:ml-auto [&_.act]:justify-items-end">
-        <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 text-sm text-muted-foreground"><In value={id}>{tools}</In></div>
+        <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 text-sm text-muted-foreground"><In value={{ id, ready: waits || told !== undefined || text.trim() !== "" }}>{tools}</In></div>
         {children}
       </div>
     </div>
@@ -158,7 +158,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const below = send.without === undefined && send.thread === undefined;
   return (
     <section aria-label={`Write to the ${to.is}`}>
-      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={tools} undo={() => { host.forget(to.talk); focusOn(id); }}>
+      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={tools} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
         {below && to.atWork && !text.trim() && !told ? <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />
           : <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} {...(done && { done })} {...send} />}
@@ -244,6 +244,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
 
 /** Who answers, in one line below the field. A tap shows what there is to know of it, and in `children` what else one can choose. */
 export function Tool({ account, asks, who, disabled = false, children }: { account: Account | undefined; asks?: Asks | undefined; who: "Lead" | "thread"; disabled?: boolean; children: ReactNode }) {
+  const { ready } = useContext(In);
   const chosen = [asks?.model, asks?.effort].filter((one) => one !== undefined && one !== "").join(" · ");
   return (
     <>
@@ -264,7 +265,7 @@ export function Tool({ account, asks, who, disabled = false, children }: { accou
         </DialogContent>
       </Dialog>
       {account?.byUse !== undefined && <Note of="cost">Costs money: <Inert text={account.pays} /></Note>}
-      {account?.runsAs !== undefined && <span><Inert text={account.runsAs} /></span>}
+      {ready && account?.runsAs !== undefined && <span><Inert text={account.runsAs} /></span>}
       {account?.limit && <Note of="limit">Used up, probably until <When at={account.limit.until} />.</Note>}
     </>
   );
