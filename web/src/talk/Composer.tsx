@@ -172,6 +172,8 @@ interface Sending {
   /** The ID of what says which files go out with it, if the agent gets any. */
   reads?: string | undefined;
   thread?: HandedOver;
+  /** Why nothing goes out without words, also if older messages wait. */
+  without?: string;
   done?: () => void;
   /** Where the owner goes afterwards. */
   next?: () => void;
@@ -181,14 +183,14 @@ interface Sending {
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without a field it only starts
  * one, for the messages that wait. Of all that can change meanwhile only another payer or reader stops a tap.
  */
-export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, reads, thread, done, next }: { to: Answers; talk: Line[]; written?: Written } & Sending) {
+export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, reads, thread, without, done, next }: { to: Answers; talk: Line[]; written?: Written } & Sending) {
   const { account } = payer;
   const { run, needsReview, atWork } = to;
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
   const starts = !written || !atWork;
   const text = written?.text.trim() ?? "";
   // Until there is something to send, nobody decides about anything, so nothing can change under them.
-  const idle = !text && (thread !== undefined || !(starts && talk.some(isWaiting)));
+  const idle = !text && (without !== undefined || thread !== undefined || !(starts && talk.some(isWaiting)));
   const silent = () => undefined;
   const shown = useShown(account && (written || !atWork) ? {
     payer: payer.facts, needsReview, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written?.told?.thread?.newest ?? thread.newest },
@@ -202,7 +204,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     // one is a change like any other.
     thread: (was, now) => (idle || was?.newest === now?.newest ? undefined : "the thread, which has a new message"),
   });
-  const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? "Write your message first."
+  const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? without ?? "Write your message first."
     : !starts ? undefined
     : (account && notReady(account)) ?? payer.off ?? not);
   return (

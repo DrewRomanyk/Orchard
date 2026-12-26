@@ -4,8 +4,8 @@ import type { Project } from "../api/types.ts";
 import { Composer, Field, useWish } from "../talk/Composer.tsx";
 import { plain } from "../text/inert.ts";
 import { arrive } from "../ui/focus.ts";
-import { Missing, Title, WaitPage } from "../ui/parts.tsx";
-import { go, href, openPanel } from "../ui/route.ts";
+import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
+import { go, href, openPanel, opensElsewhere } from "../ui/route.ts";
 import { useChange, useHost, useRead } from "../ui/use.ts";
 import { Also, NoLead, WISH } from "./HandOver.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
@@ -40,7 +40,8 @@ export function Ask({ project, projects, pick, home = false }: { project: Projec
   const { id, lead, paused } = project;
   const host = useHost();
   const accounts = useAccounts().value;
-  const talk = useRead(paths.read.leadTalk(id)).value;
+  const said = useRead(paths.read.leadTalk(id));
+  const talk = said.value;
   const wish = useWish(ASK);
   const written = wish.to(id);
   const change = useChange(undefined, true);
@@ -60,19 +61,20 @@ export function Ask({ project, projects, pick, home = false }: { project: Projec
   const account = talk && accounts?.find((one) => one.id === lead?.accountId);
   return (
     <>
-      {lead ? (
+      {lead && (talk || !said.refusal) ? (
         <>
           {talk && (!home || written.text) && <Also project={id} talk={talk} />}
-          <Composer {...field} to={theLead(id, lead)} talk={talk ?? []} change={change} done={theirs} next={theirs} {...toLead(paused, lead, account)} tools={<>{where}<LeadTool project={project} lead={lead} /></>} />
+          <Composer {...field} to={theLead(id, lead)} talk={talk ?? []} change={change} without="Write what you want first." done={theirs} next={theirs} {...toLead(paused, lead, account)} tools={<>{where}<LeadTool project={project} lead={lead} /></>} />
         </>
       ) : (
-        <>
+        <section aria-label="Write to the Lead" className="grid grid-cols-[minmax(0,1fr)] gap-4">
           <Field {...field} busy={false} tap={nothing} tools={where}>{null}</Field>
-          {(!home || written.text) && <NoLead key={id} project={project} accounts={accounts} />}
-        </>
+          {lead ? <Wait of={said} what="what you and the Lead wrote">{() => null}</Wait>
+            : (!home || written.text) && <NoLead key={id} project={project} accounts={accounts} />}
+        </section>
       )}
-      {!home && <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={() => {
-        if (written.told === undefined && wish.text && beginForm(host, id, wish.text)) wish.set(undefined);
+      {!home && <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={(event) => {
+        if (!opensElsewhere(event) && written.told === undefined && wish.text && beginForm(host, id, wish.text)) wish.set(undefined);
       }}>Write it myself</a></p>}
     </>
   );

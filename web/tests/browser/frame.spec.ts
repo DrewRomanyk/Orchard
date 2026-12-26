@@ -183,6 +183,35 @@ test("the page stays where it is while the focus goes through the frame", async 
   expect(new Set(moved)).toEqual(new Set([400]));
 });
 
+test("the Lead takes the place of an artifact beside the task, and gives it back", async ({ page, orchard }) => {
+  test.skip(phone(), "There is no room beside a page.");
+  orchard.mock.artifacts.fill();
+  await orchard.open("tasks/t-pays?artifact=art-flag");
+  const beside = page.getByRole("complementary", { name: "Artifact" });
+  await expect(beside).toBeVisible();
+  await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
+  await expect(field(page)).toBeFocused();
+  await expect(title(page)).toHaveText("Show who pays before every start");
+  await expect(beside).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await expect(beside).toBeVisible();
+  // One that is opened meanwhile takes the place back.
+  await page.getByRole("button", { name: "Close what is beside the task" }).click();
+  await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
+  await expect(field(page)).toBeFocused();
+  await page.getByRole("region", { name: "Artifacts" }).getByRole("link", { name: "who-pays" }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect(beside).toBeVisible();
+});
+
+test("a page with little on it does not scroll", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 4000 });
+  await orchard.open("tasks/t-late");
+  await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(4000);
+});
+
 test("a project folds away with its tasks, says how many need the owner, and stays so", async ({ page, orchard }) => {
   await orchard.open("settings");
   const nav = await sidebar(page);
@@ -195,17 +224,22 @@ test("a project folds away with its tasks, says how many need the owner, and sta
   await expect(task).toHaveCount(0);
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(row).toHaveAccessibleName(/^Orchard ?, needs you: ?6$/);
+  // An initiative that asks whether it is complete counts too.
+  for (const id of ["t-aside", "t-late"]) orchard.mock.task(id).stage = "dropped";
+  orchard.mock.initiatives[0]!.state = "asks";
+  orchard.mock.changed(["t-aside", "t-late"], ["prj-orchard"]);
+  await expect(row).toHaveAccessibleName(/^Orchard ?, needs you: ?5$/);
   await page.reload();
   await sidebar(page);
-  await expect(row).toHaveAccessibleName(/needs you: ?6$/);
+  await expect(row).toHaveAccessibleName(/needs you: ?5$/);
   await expect(task).toHaveCount(0);
   await audit(page);
   // Whatever is open there is still marked, at its project.
-  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
   await sidebar(page);
   await expect(row).toHaveAttribute("aria-current", "true");
   await fold.click();
-  await expect(nav.locator("[aria-current]")).toHaveAttribute("href", "#/tasks/t-late");
+  await expect(nav.locator("[aria-current]")).toHaveAttribute("href", "#/tasks/t-logs");
 });
 
 test("the bar on top says where one is, with the way up", async ({ page, orchard }) => {

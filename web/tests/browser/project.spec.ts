@@ -934,3 +934,11 @@ test("somebody new signs in with a command that is there, and is led to a first 
   await expect(page.getByRole("group", { name: "Checks" })).toContainText("sh -c '…'");
   await audit(page);
 });
+
+test("each task of a project says what it needs with the one sign, also when no phase is concerned", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard");
+  const row = page.getByRole("region", { name: "Tasks" }).getByRole("listitem").filter({ hasText: "Write the first-run guide" });
+  await expect(row).toContainText("Design to approve");
+  await expect(row.locator("svg.text-needs")).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Tasks" }).locator("svg.text-needs")).toHaveCount(6);
+});

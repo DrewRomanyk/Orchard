@@ -139,6 +139,31 @@ test("what costs money for each use, and what is in the way, stands in front of 
   await expect(send(page)).toHaveAccessibleDescription(/Signed out\./);
 });
 
+test("without words the prompt starts nothing, also when older messages wait", async ({ page, orchard }) => {
+  orchard.mock.leftForLead("prj-pack", "Fold the list");
+  await orchard.open("projects/prj-pack/new");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(send(page)).toHaveAccessibleDescription(/Write what you want first/);
+  await wish(page).fill("Ring only by day");
+  await expect(send(page)).not.toHaveAttribute("aria-disabled", "true");
+});
+
+test("a conversation that cannot be read says so where the button would be", async ({ page, orchard }) => {
+  await page.route(`**${PACK}`, (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "Not for this session." } }));
+  await orchard.open("projects/prj-pack/new");
+  await expect(page.getByRole("region", { name: "Write to the Lead" })).toContainText("Not for this session.");
+  await expect(send(page)).toHaveCount(0);
+});
+
+test("the form in another tab takes no words away from this one", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  const other = page.context().waitForEvent("page");
+  await page.getByRole("link", { name: "Write it myself" }).click({ modifiers: ["ControlOrMeta"] });
+  await (await other).close();
+  await expect(wish(page)).toHaveValue("Ring only by day");
+});
+
 test("each list of the Lead says for which message it is, and all that wait can be found", async ({ page, orchard }) => {
   const { mock } = orchard;
   for (const [i, text] of ["Ring only by day", "Fold the list"].entries()) {
