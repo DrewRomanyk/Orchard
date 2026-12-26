@@ -19,6 +19,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 - `Act` takes no tap for half a second after the page moved it. In browser tests `click` taps again, as a person would, and `page.mouse` does not.
 - Text that the owner types belongs in `useDraft` or `useWords`, never in `useState`: each update of Orchard ends the sessions and loads the page again.
 - Put a `Place` beside anything that can be refused.
+- What takes the focus by itself, such as a page or an answer, goes through [`focus.ts`](src/ui/focus.ts). Else the owner types into nothing. Only a tap moves it directly.
 
 ## Text and looks
 

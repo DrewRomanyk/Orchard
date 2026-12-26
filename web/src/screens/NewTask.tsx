@@ -6,6 +6,7 @@ import type { Draft, NewTask, Pack, Project, Task, Workflow } from "../api/types
 import { Button } from "../components/button.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
+import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, Missing, More, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -98,7 +99,7 @@ function Lost({ at, projectId, project }: { at: string; projectId: string; proje
   useEffect(() => {
     const quiet = () => troubles.drop(at);
     quiet();
-    box.current?.focus({ preventScroll: true });
+    if (!writesElsewhere()) arrive(box.current);
     return troubles.subscribe(quiet);
   }, [troubles, at]);
   return (

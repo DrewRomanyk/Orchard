@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { CommandDialog, type Found } from "../components/command.tsx";
 import { Plus } from "../components/icons.tsx";
+import { came, instead } from "../ui/focus.ts";
 import { go } from "../ui/route.ts";
 import { find } from "./find.ts";
 import { Glyph } from "./Glyph.tsx";
@@ -33,6 +34,9 @@ export function Search({ open, setOpen, work, target }: {
 }) {
   const picked = useRef(false);
   useEffect(() => { if (open) picked.current = false; }, [open]);
+  // Opened from the drawer, which is gone by the end, it goes back to the button of the drawer.
+  const drawer = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { if (open) drawer.current = document.querySelector<HTMLElement>("header[data-frame] [aria-expanded=true]"); }, [open]);
   const groups = (query: string) => find(query, work, target).map(({ label, hits }) => ({
     label,
     items: hits.map(({ to, name, beside, state, starts }): Found => ({
@@ -45,8 +49,12 @@ export function Search({ open, setOpen, work, target }: {
     <CommandDialog
       open={open} onOpenChange={setOpen} title="Search" placeholder="Search tasks, projects and settings"
       description="Type, move with the arrow keys and open with Enter." empty="Nothing fits. Try fewer words." groups={groups}
-      // Opened from the drawer, which is gone by now, it goes to the button of the drawer.
-      finalFocus={(from) => (picked.current ? document.querySelector<HTMLElement>("#main h1") : from ?? document.querySelector<HTMLElement>("[data-frame] button"))}
+      finalFocus={(from) => {
+        if (picked.current) return document.querySelector<HTMLElement>("#main h1");
+        // Nothing had the focus, as while a page loads.
+        if (from === document.body) return instead();
+        return from ?? came() ?? drawer.current ?? instead();
+      }}
       onPick={({ to }) => {
         picked.current = true;
         go(to!);

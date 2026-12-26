@@ -4,6 +4,7 @@ import type { Check } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
+import { arrive } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock } from "./settings.ts";
 import type { Shown } from "./shown.ts";
@@ -126,7 +127,7 @@ export function Place({ id }: { id: string }) {
     // At the top of the page it stands only because what the owner tapped has gone. The focus may be somewhere better by then.
     if (!trouble?.focus || id === FRAME && document.activeElement !== document.body) return;
     const seen = box.current;
-    seen?.focus({ preventScroll: true });
+    arrive(seen);
     // What was refused is loaded again, and may be longer now. The reason stays in sight.
     const follow = new ResizeObserver(() => { if (document.activeElement === seen) seen?.scrollIntoView({ block: "nearest" }); });
     follow.observe(document.body);
@@ -186,7 +187,7 @@ export function When({ at }: { at: string }) {
 export function Title({ children, name, focus = true, className }: { children: ReactNode; name: string; focus?: boolean; className?: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (focus) heading.current?.focus({ preventScroll: true });
+    if (focus) arrive(heading.current);
   }, [focus]);
   useEffect(() => nameWindow(name), [name]);
   return <h1 ref={heading} id="title" tabIndex={-1} className={className}>{children}</h1>;

@@ -6,6 +6,7 @@ import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
+import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU, returnTo } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
@@ -29,7 +30,9 @@ export function Question({ request: r, phase, view, focus = false, correct = fal
   const [correcting, setCorrecting] = useState(correct);
   useEffect(() => {
     if (!focus) return;
-    heading.current?.focus({ preventScroll: true });
+    // It is drawn anew when somebody answers it in another window.
+    if (writesElsewhere()) return;
+    arrive(heading.current);
     heading.current?.closest("article")?.scrollIntoView({ block: "start" });
   }, [focus]);
 

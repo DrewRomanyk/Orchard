@@ -3,6 +3,7 @@ import { cn } from "cn";
 import type { Artifact, InputValue, Kind } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
+import { isField } from "../ui/focus.ts";
 import { answer, begin, hear, input, knowsLink, lookOf, looksNow, refuse, result } from "../ui/panel.ts";
 import { alive, forget, wasLeft } from "../ui/stuck.ts";
 
@@ -68,10 +69,6 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
     </section>
   );
 }
-
-/** Whether somebody types into this. */
-const isField = (one: Element | null): one is HTMLElement =>
-  one instanceof HTMLTextAreaElement || one instanceof HTMLSelectElement || (one instanceof HTMLInputElement && !["radio", "checkbox", "button"].includes(one.type)) || (one instanceof HTMLElement && one.isContentEditable);
 
 /** What the panel asked for while nobody could say whether the owner tapped in it. */
 interface Wish { what: string; look: () => void; no: () => void }

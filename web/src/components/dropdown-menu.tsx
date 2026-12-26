@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { cn } from "cn";
+import { LeavesFocus } from "../ui/focus.ts";
 import { Check, ChevronRight } from "./icons.tsx";
 import { heading, line, popup, row } from "./popup.ts";
 
@@ -13,7 +14,7 @@ export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup;
 export const DropdownMenuSub = MenuPrimitive.SubmenuRoot;
 
 export function DropdownMenuContent({
-  align = "start", alignOffset = 0, side = "bottom", sideOffset = 4, className, ...props
+  align = "start", alignOffset = 0, side = "bottom", sideOffset = 4, className, children, ...props
 }: Styled<MenuPrimitive.Popup.Props> & Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
   return (
     <MenuPrimitive.Portal>
@@ -22,7 +23,10 @@ export function DropdownMenuContent({
           data-slot="dropdown-menu-content"
           className={cn(popup, "max-h-(--available-height) min-w-44 max-w-80 overflow-y-auto p-1 outline-none", className)}
           {...props}
-        />
+        >
+          <LeavesFocus />
+          {children}
+        </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
   );

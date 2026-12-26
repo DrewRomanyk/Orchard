@@ -6,10 +6,11 @@ import { newTaskIn, Sidebar, useFolds, useWork, type Here } from "./frame/Sideba
 import { TopBar } from "./frame/TopBar.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
+import { useSameField } from "./ui/focus.ts";
 import { go, href, usePlace } from "./ui/route.ts";
 import { useClock } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
-import { HostContext, VoiceContext, useDemo, useStatus, useWide, type Voice } from "./ui/use.ts";
+import { HostContext, VoiceContext, useDemo, useHost, useStatus, useWide, type Voice } from "./ui/use.ts";
 import { countOnWindow } from "./ui/window.ts";
 
 /** `pages` is drawn anew for each session. */
@@ -54,6 +55,7 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => setSearching(false), [hash]);
   useSearchKey(search);
   useNewTaskKey(target);
+  useSameField(useHost());
   const sidebar = <Sidebar work={work} here={here} folds={folds} onSearch={search} />;
 
   return (

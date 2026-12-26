@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command } from "../api/types.ts";
+import { arrive, writesElsewhere } from "./focus.ts";
 import { parse } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
@@ -156,6 +157,7 @@ export function useChange(near = FRAME, keep = false): Change {
     setBusy(true);
     troubles.set(undefined);
     const from = location.hash;
+    const had = document.activeElement;
     const draft = then.sent === undefined ? undefined : host.draft(then.sent);
     const outcome = await host.change(path, body, then.shows, at, then.copies);
     const stayed = location.hash === from;
@@ -166,14 +168,14 @@ export function useChange(near = FRAME, keep = false): Change {
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);
       then.done?.(outcome.value);
       if (stayed) then.next?.(outcome.value);
-      if (stayed && then.focus) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
+      if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
     if (outcome.kind === "refused") then.refused?.();
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
         "Doing the same thing again here is safe and will not happen twice."
       : undefined;
-    if (text) troubles.set(stayed ? { text, places: [place, near], focus: true, at } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false, at });
+    if (text) troubles.set(stayed ? { text, places: [place, near], focus: !writesElsewhere(had), at } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false, at });
   };
   return { busy, place, send };
 }
@@ -198,15 +200,16 @@ export function useSending(at: string): boolean {
  */
 export function focusOn(id: string | readonly string[], host?: Host): void {
   const find = () => [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility());
+  const from = document.activeElement;
   let before: Element | null | undefined;
   const tap = () => { before = document.activeElement; };
   addEventListener("pointerdown", tap, { capture: true, once: true });
   setTimeout(() => {
     removeEventListener("pointerdown", tap, true);
     const now = document.activeElement;
-    if (before !== undefined && now !== before && now !== document.body) return;
+    if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
     const el = find();
-    if (el) el.focus({ preventScroll: false });
+    if (el) arrive(el, {});
     else if (host) void focusLater(find, host);
   }, 60);
 }
@@ -224,7 +227,7 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
       const now = document.activeElement;
       if (wentOn || location.hash !== at || (now !== from && now !== document.body)) return;
       const el = find();
-      if (el) return el.focus({ preventScroll: false });
+      if (el) return arrive(el, {});
     }
   } finally {
     for (const kind of kinds) removeEventListener(kind, acts, true);
