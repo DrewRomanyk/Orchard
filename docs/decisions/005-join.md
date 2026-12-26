@@ -39,6 +39,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/accepts/take-back` | `numbers` | |
 | `POST /api/projects/:id/rules` | `number` `shown` | `kindId` `action` `taskId` `artifactId` `who` `conditions` `when` `again` `input` `everyHours` |
 | `POST /api/projects/:id/rules/end` | | |
+| `POST /api/projects/:id/may-create` | `number` `says` `shown` | `who` `draft` `words` |
 | `POST /api/projects/:id/pause` | `newest` | `stops`, which has to name every worker that runs, or is absent |
 | `POST /api/projects/:id/go-on` | `pause` `starts` | |
 | `POST /api/tasks/:id/go-on` | `pause` `pace` | |
@@ -123,7 +124,10 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
 | `POST /api/tasks/:id/leave-out` | `rest` | |
 | `POST /api/tasks/:id/bring-back` | `leftOut` | |
-| `POST /api/tasks/:id/pull-request` | `sends` `instead` | `title` `text` `draft` |
+| `POST /api/tasks/:id/pull-request` | `sends` `instead` `wish` | `title` `text` `draft` |
+| `POST /api/tasks/:id/wish/decline` | `wish` | |
+| `POST /api/tasks/:id/wish/put-away` | `wish` | |
+| `POST /api/tasks/:id/wish/let-rule-count` | `no` `rule` | |
 | `POST /api/tasks/:id/pull-request/finish` | `shown` | `byItself`, which is compared only if rules of a kind count for it once it is there |
 | `POST /api/tasks/:id/pull-request/leave` | `shown` `problem` | |
 

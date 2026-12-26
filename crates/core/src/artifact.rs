@@ -519,7 +519,7 @@ pub enum Asker {
 /// Everything besides the reading that decides it, from Orchard's own records.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Standing {
-    /// The owner linked it, confirmed the link, or it came of an action in the task.
+    /// The owner linked it or confirmed the link.
     pub confirmed: bool,
     pub paused: bool,
     /// The files of its kind changed since the owner chose.

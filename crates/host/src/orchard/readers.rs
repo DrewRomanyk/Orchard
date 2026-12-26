@@ -257,6 +257,10 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "A pull request stopped halfway. The page says how far it came.",
             None,
         ),
+        InboxKind::Wish => (
+            "Decide whether a pull request is opened for accepted work. The page has what was proposed.",
+            None,
+        ),
         // These need nobody.
         InboxKind::Working | InboxKind::Waiting | InboxKind::LeadAnswered | InboxKind::Done => {
             return None;
@@ -516,7 +520,12 @@ impl Orchard {
     /// Everything that needs the owner, with the tasks that it is about.
     pub(super) async fn needs(&self) -> Reply<(store::InboxView, Inbox)> {
         let known = self.store.inbox(SPACE).await?;
-        let items = show::inbox(&known, &self.around(None).await?, &self.half_sent().await?);
+        let items = show::inbox(
+            &known,
+            &self.around(None).await?,
+            &self.half_sent().await?,
+            &self.wishes_for_owner().await?,
+        );
         let talks = self.store.threads(SPACE).await?;
         let more = show::More {
             leads: self.store.leads_to_start(SPACE).await?,
