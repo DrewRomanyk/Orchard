@@ -328,10 +328,14 @@ test("accepting a commit over a failed check takes a second, plain step", async 
   await expect(main).toContainText("These are the worker’s own claims. Orchard did not check them.");
   await page.goBack();
 
-  await dock(page).getByRole("button", { name: "Accept…" }).click();
+  // What failed is for the worker first. The filled button stands last.
+  await expect(dock(page).getByRole("button")).toHaveText(["Accept despite the checks…", "Ask for changes"]);
+  await expect(dock(page).getByRole("button", { name: "Ask for changes" })).toHaveClass(/bg-primary/);
+  await expect(dock(page).getByRole("button", { name: "Accept despite the checks…" })).not.toHaveClass(/bg-primary/);
+  await dock(page).getByRole("button", { name: "Accept despite the checks…" }).click();
   expect(orchard.sent()).toEqual([]);
   await expect(dock(page)).toContainText("The checks do not support this commit. Recovery journey failed.");
-  await dock(page).getByRole("button", { name: "Accept despite the checks" }).click();
+  await dock(page).getByRole("button", { name: "Accept despite the checks", exact: true }).click();
   await expect(standing(page)).toContainText("Ready to start");
   await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", commit: "a41f09c2be70", publication: 1, despiteChecks: true });
@@ -355,9 +359,9 @@ test("what the worker did not show leads to a test of one's own, and what that s
   await window.getByRole("button", { name: "Done" }).click();
   await expect(window).toHaveCount(0);
   await expect(result(page).getByRole("group", { name: "What you tested yourself" })).toContainText("139 pass");
-  await dock(page).getByRole("button", { name: "Accept…" }).click();
+  await dock(page).getByRole("button", { name: "Accept despite the checks…" }).click();
   await expect(result(page).getByRole("group", { name: "What you tested yourself" })).toContainText("139 pass");
-  await dock(page).getByRole("button", { name: "Accept despite the checks" }).click();
+  await dock(page).getByRole("button", { name: "Accept despite the checks", exact: true }).click();
   await step(page, "Build").click();
   await expect(result(page).getByRole("group", { name: "What you tested yourself" })).toContainText("The browser tests: 139 pass.");
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", note: "The browser tests: 139 pass." });
@@ -531,7 +535,9 @@ test("text from a worker stays text", async ({ page, orchard }) => {
     await expect(page.getByRole("heading", { level: 1 })).toContainText(heading!);
     await expect(page.getByText("[U+202E]evorppa").first()).toBeVisible();
     await audit(page);
-    expect(await page.locator("img, iframe, a[href*=evil], [style]").count()).toBe(0);
+    // Only the page around the bar has a style of its own, which is the height of the bar.
+    expect(await page.locator("img, iframe, a[href*=evil], [style]:not(:has(> #dock))").count()).toBe(0);
+    for (const style of await page.locator("[style]").evaluateAll((all) => all.map((one) => one.getAttribute("style")))) expect(style).toMatch(/^--dock: \d+px;$/);
     expect(await page.content()).not.toMatch(/[\u202E\u0000\u001b]/);
   }
   expect(page.url()).toContain(orchard.url);
@@ -582,7 +588,7 @@ test("choose a Lead, and read what that allows before it is on", async ({ page, 
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(page.getByText("On this account the Lead never starts by itself.")).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await takes(page, /Codex/);
+  await page.getByRole("radio", { name: /Codex/ }).check();
   await expect(page.getByText("a worker’s question may start the Lead on Codex without asking you, up to 10 times without an action from you.")).toBeVisible();
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
   await audit(page);

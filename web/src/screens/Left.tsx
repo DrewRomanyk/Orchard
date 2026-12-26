@@ -62,17 +62,25 @@ const Unknown = ({ value }: { value: WhatIsLeft }) => (
 
 const MORE = "Its tool says something else about its limits that Orchard does not know.";
 
-/** One line beside Start, which never waits for it, and only once little is left. Start says itself if an account is not ready. */
+/**
+ * One line beside Start, which never waits for it, and only once little is left or nobody knows. Start says itself if an
+ * account is not ready, and one that is paid by use has no such limits.
+ */
 export function LeftOn({ account }: { account: Account }) {
-  const { value, now } = useLeft(account);
-  if (value?.readAt === undefined) return null;
-  const few = lowest(stillLeft(value, now ?? Date.parse(value.readAt))).filter(({ left }) => left <= LITTLE);
+  const { value, refusal, now } = useLeft(account);
+  const readAt = value?.readAt;
+  const all = readAt === undefined ? [] : stillLeft(value!, now ?? Date.parse(readAt));
+  if (readAt === undefined || all.length === 0) {
+    const knows = value ? value.reading : !refusal;
+    return !knows && account.available && account.byUse === undefined && <p className="text-sm text-muted-foreground">Orchard does not know what is left on <b><Inert text={account.name} /></b>.</p>;
+  }
+  const few = lowest(all).filter(({ left }) => left <= LITTLE);
   return few.length > 0 && (
     <p className="text-sm text-muted-foreground">
       Little is left on <b><Inert text={account.name} /></b>: {few.map((one, i) => (
         <Fragment key={one.of ?? ""}>{i > 0 && "; "}{one.of !== undefined && <><Inert text={one.of} />, </>}<Share limit={one} /></Fragment>
       ))}.{" "}
-      <Age readAt={value.readAt} now={now} />
+      <Age readAt={readAt} now={now} />
     </p>
   );
 }
