@@ -1216,7 +1216,10 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
             .unwrap()
             .clone()
     };
-    let ask = |says: &str, thread: Option<Value>| {
+    // Each message that brings a list has its own, and the owner's yes to one leaves the others.
+    let mut lists = 0;
+    let mut ask = |says: &str, thread: Option<Value>| {
+        let handed = thread.is_some();
         let lead = orchard.get("/api/projects")[0]["lead"].clone();
         let before = talk();
         let mut body = json!({
@@ -1244,14 +1247,15 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
             "{order:?}, {says}: {run:#} {now:#?}"
         );
         let answer = text(&now.last().unwrap()["text"]);
-        let brings_a_list = answer.starts_with("Two things are missing in Tide");
-        assert_eq!(
-            brings_a_list,
-            before.is_empty(),
-            "{order:?}, {says}: {answer}"
-        );
-        let lists = orchard.get(&at("/proposals"));
-        assert_eq!(lists.as_array().unwrap().len(), 1, "{order:?}: {lists:#}");
+        let begins = match (handed, before.is_empty()) {
+            (true, _) => "I left you a list with one new task: “Do it”.",
+            (false, true) => "Two things are missing in Tide",
+            (false, false) => "I am a stand-in and follow a script",
+        };
+        assert!(answer.starts_with(begins), "{order:?}, {says}: {answer}");
+        lists += usize::from(handed || before.is_empty());
+        let now = orchard.get(&at("/proposals"));
+        assert_eq!(now.as_array().unwrap().len(), lists, "{order:?}: {now:#}");
     };
     for decision in order {
         match decision {
