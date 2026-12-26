@@ -28,6 +28,8 @@ const WORKFLOW: &str = "engineering/build-a-change";
 const WEB: &str = "ridgeline-web";
 /// Orchard starts nothing by itself on a Claude plan, so the Lead works on this one.
 const LEAD: &str = "codex";
+/// Little is left of its week, so an approval in [`WEB`] shows what the page says about that.
+const USUAL: &str = "codex";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -308,6 +310,9 @@ impl Visitor {
         for project in projects.values() {
             self.set_lead(project).await?;
         }
+        if let Some(web) = projects.get(WEB) {
+            self.set_agent(web).await?;
+        }
         // Checks run one after the other. So the longest way goes first, and nobody waits for the
         // checks of a task that only asks something.
         let before = |told: &ToDo| {
@@ -454,6 +459,20 @@ impl Visitor {
             working: None,
         };
         self.orchard.set_lead(&self.owner, project, lead).await?;
+        Ok(())
+    }
+
+    /// Otherwise a page proposes whoever worked last, and that changes while the owner looks around.
+    async fn set_agent(&self, project: &str) -> Reply<()> {
+        let set = SetAgent {
+            request_id: Self::tap(),
+            agent: Some(Agent {
+                account_id: self.account(USUAL).into(),
+                asks: None,
+            }),
+            was: None,
+        };
+        self.orchard.set_agent(&self.owner, project, set).await?;
         Ok(())
     }
 

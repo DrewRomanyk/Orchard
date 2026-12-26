@@ -99,7 +99,7 @@
         {
           "title": "Cancel a booking up to two hours before",
           "to": "asks",
-          "account": "codex",
+          "account": "claude",
           "outcome": "A member who cannot come gives the place back in time for somebody else.",
           "acceptance": [
             "Until two hours before the class, the member gets the money back.",
