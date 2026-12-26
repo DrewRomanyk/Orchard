@@ -100,7 +100,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
       <Needs count={work.needs} say={voice.say} />
       <Notices inbox={work.inbox} projects={work.projects} />
       {/* What lies above the page hides all of it from a screen reader, but not what says `aria-live` itself. So this stays, and only its words are new. */}
-      <p className="unseen" role="status" aria-live="polite"><span key={said.n % 2}>{said.text}</span></p>
+      <p className="unseen top-0" role="status" aria-live="polite"><span key={said.n % 2}>{said.text}</span></p>
     </VoiceContext>
   );
 }

@@ -9,12 +9,15 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   await orchard.open("work");
   const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show who pays" });
   const at = row.getByRole("img", { name: /Review: working/ });
-  await expect(at).toBeVisible();
+  // A phone has no room for the phases there.
+  const wide = test.info().project.name !== "phone";
+  await expect(row).toBeVisible();
+  await expect(at).toBeVisible({ visible: wide });
   await expect(row).not.toContainText("cannot see");
   const waiting = mock.inbox().filter(({ section }) => section === "needs_you").length;
 
   mock.losesSight(phase, 1);
-  await expect(at).toBeVisible();
+  await expect(at).toBeVisible({ visible: wide });
   await expect(row).toContainText(UNSEEN);
   await audit(page);
   await page.goto(`${orchard.url}#/projects/prj-orchard`);

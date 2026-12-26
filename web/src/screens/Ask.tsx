@@ -7,8 +7,8 @@ import { PanelLink } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { LeadFace } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
-import { Missing, Title, WaitPage } from "../ui/parts.tsx";
-import { go, href, openPanel, usePlace } from "../ui/route.ts";
+import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
+import { go, href, openPanel, opensElsewhere, usePlace } from "../ui/route.ts";
 import { useChange, useHost, useRead } from "../ui/use.ts";
 import { NoLead, WISH } from "./HandOver.tsx";
 import { theLead, ToLead } from "./LeadRun.tsx";
@@ -43,7 +43,7 @@ export function Ask({ project, projects, pick, home = false, first = false }: { 
   const { id, lead, paused } = project;
   const host = useHost();
   const accounts = useAccounts().value;
-  const talk = useRead(paths.read.leadTalk(id)).value;
+  const said = useRead(paths.read.leadTalk(id));
   const wish = useWish(ASK);
   const written = wish.to(id);
   const change = useChange(undefined, true);
@@ -56,16 +56,16 @@ export function Ask({ project, projects, pick, home = false, first = false }: { 
   const quiet = home && !written.text && !written.told && !change.busy;
   return (
     <>
-      <Write to={theLead(id, lead)} talk={talk ?? []} apart={id} written={written} change={change} id={WISH} label={first ? "Describe it" : "What should be done?"} look={home ? "box" : "page"} done={theirs} beside={!first &&
+      <Write to={theLead(id, lead)} talk={said.value ?? []} apart={id} written={written} change={change} id={WISH} label={first ? "Describe it" : "What should be done?"} look={home ? "box" : "page"} done={theirs} beside={!first &&
         <select aria-label="Project" className={cn("min-h-8.5 w-auto max-w-full py-1 touch:min-h-touch", home && "border-0 bg-transparent px-2 text-sm font-semibold text-muted-foreground hover:bg-hover")} disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
           {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
         </select>
       }>
-        {quiet ? null : lead ? talk && <ToLead key={id} project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />
+        {quiet ? null : lead ? <Wait of={said} what="what you and the Lead wrote">{(talk) => <ToLead key={id} project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />}</Wait>
           : <NoLead key={id} project={project} accounts={accounts} />}
       </Write>
-      {!home && <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={() => {
-        if (written.told === undefined && wish.text && beginForm(host, id, wish.text)) wish.set(undefined);
+      {!home && <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={(event) => {
+        if (!opensElsewhere(event) && written.told === undefined && wish.text && beginForm(host, id, wish.text)) wish.set(undefined);
       }}>Write it myself</a></p>}
     </>
   );
@@ -76,7 +76,7 @@ export function AskLead({ project }: { project: Project }) {
   const { id, lead, paused } = project;
   const { query } = usePlace();
   const accounts = useAccounts().value;
-  const talk = useRead(paths.read.leadTalk(id)).value;
+  const said = useRead(paths.read.leadTalk(id));
   const written = useWritten(`lead ${id}`);
   const change = useChange(undefined, true);
   const panel = `lead.${id}`;
@@ -84,9 +84,9 @@ export function AskLead({ project }: { project: Project }) {
   const theirs = () => openPanel(panel);
   return (
     <div className="sticky bottom-0 z-2 mt-auto bg-background pt-2 pb-4 [&_textarea]:scroll-mb-0">
-      <Write to={theLead(id, lead)} talk={talk ?? []} apart={id} written={written} change={change} id={WISH} label={`Ask the Lead of ${plain(project.name)}`} look="box" done={theirs}>
+      <Write to={theLead(id, lead)} talk={said.value ?? []} apart={id} written={written} change={change} id={WISH} label={`Ask the Lead of ${plain(project.name)}`} look="box" done={theirs}>
         {!written.text && !written.told && !change.busy ? null
-          : lead ? talk && <ToLead project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />
+          : lead ? <Wait of={said} what="what you and the Lead wrote">{(talk) => <ToLead project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />}</Wait>
           : <NoLead project={project} accounts={accounts} />}
       </Write>
     </div>

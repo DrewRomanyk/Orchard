@@ -126,7 +126,7 @@ function Part({ part: { columns, lines, width, height }, card }: { part: Placed<
 }
 
 const CARD = "relative flex h-20 w-58 list-none flex-col justify-between rounded-md border px-3 py-2.25 text-sm";
-const TITLE = "line-clamp-2 min-w-0 leading-[1.3]";
+const TITLE = "line-clamp-2 min-w-0 leading-[1.3] touch:min-h-touch";
 
 /** What it needs or holds up, where that is not only another task. */
 function short({ task, needs, group }: Shown): string {

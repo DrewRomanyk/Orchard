@@ -49,7 +49,6 @@ function Accepts({ project, accepts, packs, accounts, open }: Facts & { packs: P
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-2">
-        <p className="text-sm"><a className={LINK} href={href(["projects", project.id])}><Inert text={project.name} /></a></p>
         <Title name={TITLE} className="font-sans text-xl font-bold tracking-normal">{TITLE}</Title>
         {accepts.onlyByTap && lead && <NoneByItself why={accepts.onlyByTap} project={project.id} account={accountName(accounts, lead.accountId)} />}
         {!lead && <p className="note"><b>This project has no Lead, so you accept every result.</b> <a className={LINK} href={href(["projects", project.id, "settings"])}>Choose a Lead</a> first.</p>}
