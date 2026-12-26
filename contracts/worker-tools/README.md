@@ -27,7 +27,7 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 - No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for [one session](../runner/README.md#one-session-has-the-tools).
 - The schema that an agent sees is simpler than the contract, because model providers refuse references and conditions. The tool's description names the conditions, and the Host applies all of them. The [checker](../../crates/host/src/schema.rs) refuses a schema with a keyword that it does not know.
 - The listing omits `task` for a worker linking its own artifact and requires it for a Lead. Only workers see `onlyThisPhase`. Threads have no message IDs to mark in `finish`. The Host still reads the original fields.
-- `read_plan` leaves out accounts of a plugin, because nothing starts by itself there, and never says who is signed in.
+- `read_plan` never says who is signed in. It leaves plugin accounts for the owner to choose when [accepting the list](../proposal/README.md).
 
 [Measure what each role sees](field-notes.md), including the first two replies.
 

@@ -1,4 +1,5 @@
 mod action_rules;
+mod archives;
 mod artifact_actions;
 mod artifact_links;
 mod artifact_moments;
@@ -11,6 +12,7 @@ mod copy;
 mod drafts;
 mod drops;
 mod events;
+mod home;
 mod host;
 mod initiatives;
 mod kinds;
@@ -45,6 +47,7 @@ mod workers;
 pub use action_rules::{
     Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, RulesFor, ToActFor,
 };
+pub use archives::{ArchivedProject, Archiving, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,
@@ -58,13 +61,16 @@ pub use artifacts::{
     ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OfEvent, OfKind,
     OwnAction, Seen, ToLook, WholeArtifact,
 };
-pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
+pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
-pub use copy::{NotStopped, copy_data, data_number, not_stopped, now_on_the_clock, on_the_clock};
+pub use copy::{
+    NotStopped, copy_data, data_number, end_approvals, not_stopped, now_on_the_clock, on_the_clock,
+};
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
+pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
     Standing, Worked,
@@ -80,21 +86,21 @@ pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
     Yes,
 };
-pub use projects::{LeadSetting, NewProject, Settings};
+pub use projects::{Agent, LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
     Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
-pub use read::*;
+pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
-pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
+pub use requests::{Answered, Asked, Asking, Choice, GoesOn, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
     Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
     Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
-pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
+pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, SetAside};
 pub use sendings::{
     AllowedBy, Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
     SendingView, Stood, There, Unlinked,
@@ -175,7 +181,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 46;
+pub const VERSION: i64 = 54;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -449,6 +455,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
         ("beforehand", "asked_effort", "TEXT"),
+        ("beforehand", "answers", "TEXT"),
+        ("beforehand", "without", "TEXT"),
+        (
+            "beforehand",
+            "because",
+            "TEXT CHECK (because IN ('budget', 'starts_from'))",
+        ),
+        ("beforehand_phases", "follows", "INTEGER NOT NULL DEFAULT 0"),
+        ("runs", "signed_in", "TEXT"),
+        ("projects", "agent_account", "TEXT"),
+        ("projects", "agent_model", "TEXT"),
+        ("projects", "agent_effort", "TEXT"),
         ("projects", "lead_model", "TEXT"),
         ("projects", "lead_effort", "TEXT"),
         (
@@ -501,6 +519,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "from_room",
             "INTEGER NOT NULL DEFAULT 0 CHECK (from_room IN (0, 1))",
         ),
+        (
+            "log_lines",
+            "goes_on",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (goes_on IN (0, 1))",
+        ),
+        ("log_lines", "step", "TEXT CHECK (json_valid(step))"),
+        ("log_lines", "whole", "TEXT CHECK (json_valid(whole))"),
         ("artifact_news", "action", "TEXT"),
         (
             "artifact_news",
@@ -518,6 +543,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "artifact_actions",
             "settings",
             "TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings))",
+        ),
+        (
+            "artifact_actions",
+            "task_gone",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1))",
         ),
         ("artifacts", "place", "TEXT"),
         ("artifacts", "place_before", "TEXT"),
@@ -569,6 +599,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "message",
             "INTEGER REFERENCES lead_messages (seq)",
         ),
+        ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)

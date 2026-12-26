@@ -1,0 +1,28 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/page.js
+say The gym can stand in the address of the page or stay in this browser. That changes what a link does that somebody sends to a friend.
+call request_help {"kind": "clarification", "goal": "Remember the gym that somebody chose", "situation": "The page forgets the gym each time. It could keep it in its address, such as ?gym=North+Quay, or only in the browser.", "ask": "Should the address of the page carry the gym, or should only this browser remember it?", "blocking": true, "safeDefault": "The page opens with all gyms, as it does today. The phase waits."}
+finish
+
+== run 2
+say The browser remembers it, and the address stays as it is.
+call get_brief {}
+call take_messages {}
+apply last-gym
+run node --test
+call save_progress {"note": "The page opens on the gym from last time.", "handled": "$ids"}
+call attach_evidence {"claim": "The page opens on the gym that was chosen last", "method": "node --test", "observed": "After North Quay was chosen, a new page begins with North Quay"}
+call attach_evidence {"claim": "A gym that has closed is no choice", "method": "node --test", "observed": "“Old Tannery” is kept in the browser, and the page shows all gyms"}
+call finish_phase {"summary": "The page opens on the gym that somebody chose last on this device.", "gaps": []}
+finish
+
+== run 3
+say I read your note and look at what is there.
+call get_brief {}
+call take_messages {}
+run node --test
+call save_progress {"note": "Read the note. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "Nothing changed since the last result.", "gaps": ["I could not tell from the note what should be different. Say which gym the page should open on, and when."]}
+finish

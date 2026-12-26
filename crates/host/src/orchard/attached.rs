@@ -1057,7 +1057,7 @@ impl Orchard {
         }
     }
 
-    /// What the Host itself allows. Each run through a plugin needs its own tap.
+    /// What the Host itself allows. Through a plugin runs only what the owner started or approved.
     pub(super) fn policy(&self, account: &AccountView) -> RoutePolicy {
         let policy = self.tools.policy(account);
         match self.of_plugin(&account.id) {
@@ -1317,8 +1317,7 @@ fn plan(pays: Pays) -> Option<Plan> {
 fn pays(pays: Pays) -> String {
     let who = match pays {
         Pays::ClaudePlan => {
-            "your Claude plan, within its limits. It never starts by itself, and each run needs \
-             your own tap."
+            "your Claude plan, within its limits. It runs only what you start, approve or answer."
         }
         Pays::ChatgptPlan => "your ChatGPT plan, within its limits.",
         Pays::GooglePlan => "your Google plan, within its limits.",

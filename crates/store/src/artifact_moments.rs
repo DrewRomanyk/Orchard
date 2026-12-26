@@ -47,7 +47,8 @@ pub struct KindProposes {
 }
 
 impl Store {
-    /// The oldest first.
+    /// The oldest first. Those of an archived project wait until it is back. `counts` does not say
+    /// that, because what does not count is forgotten.
     pub async fn moments(&self, space: &str, now: i64) -> Result<Vec<MomentView>> {
         let rows = sqlx::query(
             "SELECT m.number, m.name, m.at, a.kind, a.id AS artifact, a.theirs, a.version,
@@ -57,6 +58,8 @@ impl Store {
             LEFT JOIN phases p ON p.space=m.space AND p.id=m.phase
             LEFT JOIN results r ON r.space=m.space AND r.id=m.result
             WHERE m.space=? AND m.told=0 AND m.counts=1 AND m.not_before<=? AND a.reading>0
+            AND NOT EXISTS (SELECT 1 FROM archived_projects j
+                WHERE j.space=t.space AND j.project=t.project)
             ORDER BY m.number",
         )
         .bind(space)
@@ -133,8 +136,10 @@ impl Store {
     ) -> Result<()> {
         let mut tx = self.write().await?;
         let still: Option<bool> = sqlx::query_scalar(
-            "SELECT m.counts=1 AND a.version=? AND a.gone=0 FROM moments_now m
-            JOIN artifacts a ON a.space=m.space AND a.id=m.artifact
+            "SELECT m.counts=1 AND a.version=? AND a.gone=0 AND NOT EXISTS
+                (SELECT 1 FROM archived_projects j WHERE j.space=t.space AND j.project=t.project)
+            FROM moments_now m JOIN artifacts a ON a.space=m.space AND a.id=m.artifact
+            JOIN tasks t ON t.space=m.space AND t.id=m.task
             WHERE m.space=? AND m.number=? AND m.told=0",
         )
         .bind(&moment.version)

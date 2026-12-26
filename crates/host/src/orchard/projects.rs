@@ -8,23 +8,25 @@ use std::{
 };
 
 use orchard_core::RunFor;
-use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
+use orchard_runner::{
+    Branch, Chosen, Commit, Error, Project, Repository, move_away, remove_what_moved,
+};
 use orchard_store::{
     self as store, Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker,
 };
 
 use tokio::{
-    sync::OwnedMutexGuard,
+    sync::{OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock},
     time::{Instant, timeout},
 };
 
 use super::{
     Orchard, Reply, SPACE, blocking, fault, lock,
     merges::{Attempt, Done},
-    owner::outdated,
+    owner::{outdated, refused},
     places, runner, sentence, show,
 };
-use crate::types::{CheckCommand, Problem, Refusal};
+use crate::types::{CheckCommand, CheckState, Preview, PreviewState, Problem, Refusal, Trial};
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
 /// is always read again.
@@ -32,6 +34,9 @@ const FRESH: Duration = Duration::from_secs(3);
 
 /// How long a page waits for it.
 const SOON: Duration = Duration::from_secs(5);
+
+/// How long the tap that deletes a project waits for the looks into its folders.
+const LOOKS_END: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct Head {
@@ -92,7 +97,7 @@ pub fn real_folder(repo: &str) -> Reply<PathBuf> {
 }
 
 /// Whether it looks like the top folder of one.
-fn is_repository(folder: &Path) -> bool {
+pub fn is_repository(folder: &Path) -> bool {
     folder.join(".git").exists() || folder.join("HEAD").is_file()
 }
 
@@ -204,6 +209,78 @@ fn connected<'a>(repo: &'a Path, git: &'a Path) -> orchard_runner::Result<Chosen
 }
 
 impl Orchard {
+    /// Whether something that Orchard started for it still reads or writes there. Its workers are in the
+    /// store.
+    pub(super) fn uses_its_folders(&self, project: &str) -> bool {
+        let tried = |trial: &Trial| trial.state == CheckState::Running;
+        let shown = |one: &Preview| one.project_id == project && one.state != PreviewState::Ended;
+        self.checks.is_busy(project)
+            || self.trials_of(project).iter().any(tried)
+            || self.all_previews().iter().any(shown)
+    }
+
+    fn looking_at(&self, project: &str) -> Arc<RwLock<()>> {
+        let mut looking = lock(&self.looking);
+        looking.entry(project.into()).or_default().clone()
+    }
+
+    /// As long as somebody has this, the project is not deleted. Nobody takes it twice at a time, or a
+    /// deletion that waits in between holds both up.
+    pub(super) async fn hold_folders(&self, project: &str) -> OwnedRwLockReadGuard<()> {
+        self.looking_at(project).read_owned().await
+    }
+
+    /// The same for a look that nobody needs once the owner archived the project. Whoever listed it
+    /// before that gets `None`.
+    pub(super) async fn may_look(&self, project: &str) -> Option<OwnedRwLockReadGuard<()>> {
+        let held = self.hold_folders(project).await;
+        self.is_in_use(project).await.then_some(held)
+    }
+
+    pub(super) async fn is_in_use(&self, project: &str) -> bool {
+        self.project_view(project).await.is_ok()
+    }
+
+    /// Waits for every look that is under way. A new one waits for this.
+    pub(super) async fn alone_with(&self, project: &str) -> Reply<OwnedRwLockWriteGuard<()>> {
+        let limit = fault::limit("looks end", LOOKS_END);
+        let alone = timeout(limit, self.looking_at(project).write_owned()).await;
+        alone.map_err(|_| refused(store::Refusal::StillRuns))
+    }
+
+    /// The folders of deleted projects. What is left over is tried again at the next start.
+    pub(super) async fn remove_deleted(&self) {
+        let deleted = self.store.deletions(SPACE).await.unwrap_or_default();
+        for (project, runs) in deleted {
+            let removed = async {
+                if fault::fails("deleted folders removed") {
+                    return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+                }
+                let folders = self.places.of_project(&project, &runs);
+                let mut open = self.copies.lock().await;
+                folders.iter().for_each(|folder| drop(open.remove(folder)));
+                drop(open);
+                // One that cannot go keeps none of the others here.
+                let gone = blocking(move || {
+                    let away: Vec<_> = folders.iter().map(|one| move_away(one)).collect();
+                    fault::point("deleted folders moved away");
+                    let gone: Vec<_> = folders.iter().map(|one| remove_what_moved(one)).collect();
+                    away.into_iter().try_for_each(|one| one.map(drop))?;
+                    gone.into_iter().collect::<orchard_runner::Result<()>>()
+                });
+                gone.await??;
+                self.store.deleted(SPACE, &project).await?;
+                Ok::<_, Refusal>(())
+            };
+            if let Err(why) = removed.await {
+                eprintln!(
+                    "Some folders of the deleted project {project} are still there: {}",
+                    why.message
+                );
+            }
+        }
+    }
+
     /// A demo touches nothing of the owner's.
     pub(super) fn not_in_a_demo(&self, folder: &Path) -> Reply<()> {
         if self
@@ -222,22 +299,24 @@ impl Orchard {
     /// Orchard's copy of a project. It is made again if it is missing, because it holds nothing
     /// that the owner's repository and the saves do not.
     pub(super) async fn copy_of(&self, project: &str) -> Reply<Project> {
-        self.open_copy(self.places.project(project)).await
+        self.open_copy(self.places.project(project), Some(project))
+            .await
     }
 
     pub(super) async fn notes_of(&self, project: &str) -> Reply<Project> {
-        self.open_copy(self.places.notes(project)).await
+        self.open_copy(self.places.notes(project), Some(project))
+            .await
     }
 
     /// Every thread begins with its empty commit. What an agent leaves in its folder is set aside
     /// here.
     pub(super) async fn empty_place(&self) -> Reply<Project> {
-        self.open_copy(self.places.threads()).await
+        self.open_copy(self.places.threads(), None).await
     }
 
     /// Orchard's copy of a repository that threads read. It is made again if it is missing.
     pub(super) async fn copy_to_read(&self, git: &str) -> Reply<Project> {
-        self.open_copy(self.places.read_by_threads(git)).await
+        self.open_copy(self.places.read_by_threads(git), None).await
     }
 
     /// The last commit in a folder that a thread reads, on the branch where it stands now. This can
@@ -291,10 +370,18 @@ impl Orchard {
         read.await
     }
 
-    async fn open_copy(&self, folder: PathBuf) -> Reply<Project> {
+    /// `of` is the project that the folder is a part of.
+    async fn open_copy(&self, folder: PathBuf, of: Option<&str>) -> Reply<Project> {
+        fault::point("copy wanted");
         let mut copies = self.copies.lock().await;
         if let Some(copy) = copies.get(&folder).filter(|_| folder.join("HEAD").exists()) {
             return Ok(copy.clone());
+        }
+        // Whoever began before the project was deleted would bring back a folder that nobody removes.
+        if let Some(project) = of
+            && !self.store.has_project(SPACE, project).await?
+        {
+            return Err(super::nothing_here("project"));
         }
         let place = folder.clone();
         let copy = runner(move || Project::open(&place)).await?;
@@ -549,6 +636,7 @@ impl Orchard {
             return;
         };
         let name = going_to(&owed, &own);
+        let _held = self.hold_folders(&owed.project).await;
         let given = self.add_to_repository(&owed, &own, name).await;
         fault::point("accept given");
         if given.is_ok() {

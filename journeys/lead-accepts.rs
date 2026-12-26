@@ -58,6 +58,7 @@ impl Trial {
             git: "/radio/.git",
             base: "main",
             checks: &[("tests".into(), vec!["sh".into(), "check.sh".into()]).into()],
+            how_to_try: None,
         };
         let project = done(store.create_project(tap(), project).await?);
         let other = store.save_account("home", "other", "Other", AccountKind::Codex);
@@ -193,7 +194,6 @@ impl Trial {
             base: ["start", task][at],
             save: view.save.as_ref().map_or(0, |save| save.number),
             set_aside: None,
-            reviewed: false,
             earlier: &[],
             waiting: &waiting,
             newer: None,

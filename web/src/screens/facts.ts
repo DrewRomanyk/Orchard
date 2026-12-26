@@ -1,9 +1,12 @@
-import type { Account, HelpRequest, Message, Phase, Project, Steered, Task, UsageLimit, Whose } from "../api/types.ts";
+import type { Account, HelpRequest, Message, OlderChecks, Phase, Project, Steered, Task, UsageLimit, Whose } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
 
 // Facts that several decisions rest on, and how to say that they changed.
+
+/** The checks of a task that keeps older ones than its project has now. */
+export const olderOf = (task: Task, project: Project | undefined): OlderChecks | undefined => project?.olderChecks?.find((o) => o.taskId === task.id);
 
 export interface Approved {
   number: number;
@@ -31,6 +34,10 @@ export interface InThePause {
 }
 export const pauseFor = (project: Project | undefined, task?: Task): InThePause | undefined =>
   project?.paused && { pause: project.paused.number, ...(task && { pace: task.pace }) };
+
+/** The branches that work starts from, as a tap that lets something start later sends them. */
+export const branchesOf = (project: Project | undefined) => (project?.startsFrom === undefined ? {} : { startsFrom: project.startsFrom });
+export const BRANCHES_CHANGED = "the branches that work in this project starts from";
 
 export function pauseChanged(was: InThePause | undefined, now: InThePause | undefined): string {
   if (!now) return "that the project is not paused any more";

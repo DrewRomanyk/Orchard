@@ -19,10 +19,14 @@
 //! | `call TOOL JSON` | Calls one of Orchard's tools. `"$ids"` becomes every `id` in the last answer, `"$id"` the first one, and so with any other name, such as `"$reading"`. `"$last:n"` becomes the last `n`, and `"$last:n@with_lead"` the last one that stands beside the text `with_lead`. |
 //! | `if WORD STEP`, `unless WORD STEP` | Does the step only if the last answer has this word as the name of something or as a text, or only if not |
 //! | `wish KIND STEP` | Does the step only if the oldest message of the owner that waits, as `take_messages` last had it, is of this kind: `handed` came with a thread, `question` ends with a question mark, `short` has fewer than four words, and `clear` is any other. |
-//! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever |
+//! | `about WORDS STEP` | Does the step only if that message has one of these words, such as `late\|cancel` |
+//! | `among LIST WORDS STEP` | Does the step for the first entry of this list in the last answer that has one of these words, as if that entry were the answer |
+//! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever. A call that Orchard refused has the word `refused`. |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
+//! | `apply PATCHES` | Changes the folder as these files beside the script say, such as `rule page` for `rule.patch` and `page.patch`. Each one builds on the one before, and those that are in already are left out. |
 //! | `run PROGRAM ARGS` | Runs a program |
 //! | `wait SECONDS` | Sleeps |
+//! | `repeat TOOL FILE` | Prints the recorded lines of a real tool, `claude`, `codex` or `antigravity`, which are then read as that tool's own |
 //! | `leave PROGRAM ARGS` | Starts a program that keeps the output open, and does not wait for it |
 //! | `flood LINES LETTERS` | Prints that many lines, each at least that long. The length can be left out. |
 //! | `garbage BYTES` | Prints bytes that are not text, without a line break |
@@ -33,7 +37,8 @@
 //!
 //! With a message of the owner that waits, `"$wish:n"` and `"$wish:thread"` are its number and the
 //! thread that came with it. Inside of any text of a call, `{wish}` is what it says and `{title}` its
-//! first line, both cut if they are long.
+//! first line, both cut if they are long. Once `reply_to_owner` answered it, no message waits until
+//! the next `take_messages`.
 //!
 //! A heading `== run 2` starts the steps for the second and later workers of a phase.
 //!
@@ -46,6 +51,7 @@ use std::{
     env, fs,
     io::{self, BufRead, BufReader, Write},
     mem::take,
+    path::Path,
     process::{ChildStdin, ChildStdout, Command, ExitCode, Stdio},
     sync::{Arc, atomic::AtomicBool},
     thread,
@@ -75,10 +81,12 @@ fn follow(args: &[String]) -> Fallible<u8> {
         let at = args.iter().position(|a| a == flag)?;
         args.get(at + 1)
     };
-    let script = fs::read_to_string(after("--script").ok_or("--script is missing")?)?;
+    let file = Path::new(after("--script").ok_or("--script is missing")?);
+    let script = fs::read_to_string(file)?;
     let run = after("--run").map_or(Ok(1), |n| n.parse())?;
     let mcp = args.iter().position(|a| a == "--mcp");
     let mut actor = Actor {
+        beside: file.parent().ok_or("the script is in no folder")?,
         mcp: mcp.map_or(&[], |at| &args[at + 1..]),
         session: after("--session"),
         connection: None,
@@ -125,6 +133,8 @@ fn steps(script: &str, run: u64) -> Vec<&str> {
 const MOST_AGAIN: u32 = 10;
 
 struct Actor<'a> {
+    /// The folder of the script.
+    beside: &'a Path,
     mcp: &'a [String],
     session: Option<&'a String>,
     connection: Option<Connection>,
@@ -150,6 +160,18 @@ impl Actor<'_> {
                     return self.act(text);
                 }
             }
+            "about" => {
+                if (self.wish.as_ref()).is_some_and(|wish| has_one(&wish.text, first)) {
+                    return self.act(text);
+                }
+            }
+            "among" => {
+                let (words, step) = text.split_once(' ').unwrap_or((text, ""));
+                if let Some(one) = among(&self.answer, first, words) {
+                    self.answer = one;
+                    return self.act(step);
+                }
+            }
             "from-here" => {}
             "say" => tell("said", rest)?,
             "call" => self.call(first, text)?,
@@ -169,10 +191,18 @@ impl Actor<'_> {
                 fs::remove_file(first)?;
                 tell("edited", first)?;
             }
+            "apply" => self.apply_in(Path::new("."), &rest.split(' ').collect::<Vec<_>>())?,
             "run" => {
                 let done = program(rest).output()?;
                 let code = done.status.code().unwrap_or(-1);
                 tell("ran", &format!("{rest}\nEnded with code {code}"))?;
+            }
+            "repeat" => {
+                for line in fs::read_to_string(text)?.lines() {
+                    let mut event = event("repeats", line);
+                    event["tool"] = first.into();
+                    println!("{event}");
+                }
             }
             "leave" => {
                 program(rest).spawn()?;
@@ -214,6 +244,40 @@ impl Actor<'_> {
         Ok(None)
     }
 
+    /// Whoever stops a worker and lets the next one go on does not know how far it came. So this looks
+    /// which of the patches are in.
+    fn apply_in(&self, folder: &Path, names: &[&str]) -> Fallible<()> {
+        let patches: Vec<_> = (names.iter())
+            .map(|name| self.beside.join(format!("{name}.patch")))
+            .collect();
+        let git = |args: &[&str], patch: &Path| {
+            let mut git = Command::new("git");
+            git.current_dir(folder).stdin(Stdio::null());
+            git.arg("apply").args(args).arg(patch);
+            git.output()
+        };
+        let mut left = patches.len();
+        while left > 0 {
+            let back = git(&["--check", "--reverse"], &patches[left - 1])?;
+            if back.status.success() {
+                break;
+            }
+            left -= 1;
+        }
+        for patch in &patches[left..] {
+            let done = git(&[], patch)?;
+            if !done.status.success() {
+                return Err(String::from_utf8_lossy(&done.stderr).into());
+            }
+            for line in fs::read_to_string(patch)?.lines() {
+                if let Some(file) = line.strip_prefix("+++ b/") {
+                    tell("edited", file)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn call(&mut self, tool: &str, input: &str) -> Fallible<()> {
         let mut input: Value = serde_json::from_str(if input.is_empty() { "{}" } else { input })?;
         if let Some(wish) = &self.wish {
@@ -230,6 +294,7 @@ impl Actor<'_> {
         let result = self.ask(tool, &input)?;
         let text = result["content"][0]["text"].as_str().unwrap_or("");
         self.answer = match &result["structuredContent"] {
+            _ if result["isError"] == true => json!({ "refused": text }),
             // Orchard adds a sentence for the model after the answer.
             Value::Null => {
                 let mut values = serde_json::Deserializer::from_str(text).into_iter();
@@ -239,6 +304,9 @@ impl Actor<'_> {
         };
         if tool == "take_messages" {
             self.wish = Wish::first(&self.answer);
+        }
+        if tool == "reply_to_owner" && result["isError"] != true {
+            self.wish = None;
         }
         let kind = match result["isError"] == true {
             true => "problem",
@@ -358,6 +426,28 @@ fn collect_beside(name: &str, text: &str, value: &Value, found: &mut Vec<Value>)
         Value::Array(list) => (list.iter()).for_each(|v| collect_beside(name, text, v, found)),
         _ => {}
     }
+}
+
+/// Whole words, whatever their capitals.
+fn has_one(text: &str, words: &str) -> bool {
+    let letter = |c: char| c.is_alphanumeric() || c == '-';
+    (text.split(|c| !letter(c))).any(|word| words.split('|').any(|one| one == word.to_lowercase()))
+}
+
+/// The first entry of the list with this name that says one of these words anywhere.
+fn among(answer: &Value, list: &str, words: &str) -> Option<Value> {
+    fn says(value: &Value, words: &str) -> bool {
+        match value {
+            Value::Object(map) => map.values().any(|value| says(value, words)),
+            Value::Array(list) => list.iter().any(|value| says(value, words)),
+            Value::String(text) => has_one(text, words),
+            _ => false,
+        }
+    }
+    let mut lists = Vec::new();
+    collect(list, answer, &mut lists);
+    let mut entries = lists.iter().filter_map(Value::as_array).flatten();
+    entries.find(|one| says(one, words)).cloned()
 }
 
 /// An empty list is nothing.
@@ -519,6 +609,91 @@ mod tests {
         });
         assert_eq!(given, expected);
         assert_eq!(cut("äöü", 2), "äö…");
+    }
+
+    #[test]
+    fn a_step_is_only_for_what_has_its_words() {
+        let answer = json!({
+            "conversation": [{ "n": 7, "text": "Which card?" }],
+            "questions": [{ "id": "a", "ask": "Which hour?" }, { "id": "b", "ask": "Which Card?" }],
+        });
+        assert_eq!(
+            among(&answer, "questions", "refund|card").unwrap()["id"],
+            "b"
+        );
+        assert_eq!(among(&answer, "questions", "car"), None);
+        assert!(has_one("What about no-shows?", "late|no-shows"));
+        assert!(!has_one("What comes later?", "late"));
+    }
+
+    /// As a worker that was stopped anywhere leaves it to the next one.
+    #[test]
+    fn a_chain_of_patches_goes_on_where_it_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("file");
+        let patch = |name: &str, from: &str, to: &str| {
+            let text = format!("--- a/file\n+++ b/file\n@@ -1 +1 @@\n-{from}\n+{to}\n");
+            fs::write(folder.path().join(name), text).unwrap();
+        };
+        patch("one.patch", "old", "new");
+        patch("two.patch", "new", "newer");
+        let actor = Actor {
+            beside: folder.path(),
+            mcp: &[],
+            session: None,
+            connection: None,
+            answer: Value::Null,
+            wish: None,
+            skips_brief: false,
+        };
+        for before in ["old", "new", "newer"] {
+            fs::write(&file, format!("{before}\n")).unwrap();
+            actor.apply_in(folder.path(), &["one", "two"]).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), "newer\n", "{before}");
+        }
+        fs::write(&file, "theirs\n").unwrap();
+        assert!(actor.apply_in(folder.path(), &["one", "two"]).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs\n");
+    }
+
+    /// The owner can write between the last look for messages and the end, and then Orchard says no.
+    #[test]
+    fn a_lead_or_a_thread_of_the_demo_goes_on_when_it_may_not_finish_yet() {
+        let refuses_once = r#"
+            while read -r line; do
+              case $line in
+                *'"id":'*) n=$((n + 1)) ;;
+                *) continue ;;
+              esac
+              is_error=false
+              case $line in
+                *'"name":"finish"'*)
+                  test -e "$0" || is_error=true
+                  echo finish >> "$0" ;;
+              esac
+              echo '{"id":'$n',"result":{"isError":'$is_error',"content":[{"text":"{}"}]}}'
+            done"#;
+        for script in ["lead", "thread"] {
+            let folder = tempfile::tempdir().unwrap();
+            let log = folder.path().join("log");
+            let script = format!(
+                "{}/../host/demo/agents/{script}.txt",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let log_path = log.to_str().unwrap();
+            let args = [
+                "--script",
+                &script,
+                "--mcp",
+                "sh",
+                "-c",
+                refuses_once,
+                log_path,
+            ];
+            assert_eq!(follow(&args.map(String::from)).unwrap(), 0, "{script}");
+            let calls = fs::read_to_string(&log).unwrap();
+            assert_eq!(calls, "finish\nfinish\n", "{script}");
+        }
     }
 
     #[test]

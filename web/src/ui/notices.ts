@@ -1,5 +1,6 @@
-import type { Inbox, InboxItem, InitiativeSummary, Project } from "../api/types.ts";
+import type { Inbox, InboxItem, InitiativeSummary, Project, Thread } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
+import { updateWords } from "./kinds.ts";
 import { href, NEEDS_YOU } from "./route.ts";
 import { stateWord } from "./words.ts";
 
@@ -19,6 +20,8 @@ export interface Notice {
 export interface Need extends Notice {
   /** The same for as long as the same thing waits. */
   thing: string;
+  /** What to say of it where nobody else shall read what it is. */
+  bare?: string;
 }
 
 /** Where one can decide about an item. */
@@ -57,7 +60,7 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
       thing: thingOf(item),
       title: `${stateWord[item.kind]} · ${line(item.project)}`,
       // The words of a question are a worker's, or the Lead's. They stand in quotes and never in the title.
-      body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.title),
+      body: item.kind === "question" ? `${line(item.detail)}\nAsked: “${line(item.title)}”` : line(item.kind === "news" ? updateWords(item.title) : item.title),
       to: placeOf(item),
     })),
     ...proposals.map(({ projectId, message }) => ({
@@ -71,7 +74,7 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
       title: "Draft of a task",
       // Its words are those of a tool that reads what workers write, so they wait for the page.
       body: "A connected tool wrote down a new task for you",
-      to: href(["needs-you"], { kind: "draft" }),
+      to: NEEDS_YOU,
     })),
     ...leads.map((id) => ({
       thing: JSON.stringify(["lead", id]),
@@ -87,9 +90,9 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
     })),
     ...kinds.map((id) => ({
       thing: JSON.stringify(["kind", id]),
-      title: "Kind of artifacts",
+      title: "Artifact type",
       body: "Its files changed, so its program waits for your yes",
-      to: href(["kinds"]),
+      to: href(["kinds", id]),
     })),
     ...initiatives.filter(({ id }) => asks.includes(id)).map(({ id, name, projectId }) => ({
       thing: JSON.stringify(["initiative", id]),
@@ -100,11 +103,21 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
   ];
 }
 
+/** An answer that the owner did not have on screen yet. It needs nothing from them, but they wait for it. */
+export const answersIn = (threads: Thread[]): Need[] => threads.filter(({ unread, away }) => unread && away === undefined).map(({ id, begins, newest }) => ({
+  thing: JSON.stringify(["answer", id, newest]),
+  title: "New answer",
+  bare: "There is a new answer",
+  // These are the owner's own words.
+  body: line(begins),
+  to: href(["threads", id]),
+}));
+
 /** For what waits: one thing by its name, several as a number. Nothing for nothing. */
 export function noticeOf(needs: Need[], notify: Notify): Notice | undefined {
   const [need] = needs;
   if (!need) return undefined;
   if (needs.length > 1) return { title: "Orchard", body: `${needs.length} new things need you`, to: NEEDS_YOU };
-  const { title, body, to } = need;
-  return notify === "bare" ? { title: "Orchard", body: "Something needs you", to } : { title, body, to };
+  const { title, body, to, bare = "Something needs you" } = need;
+  return notify === "bare" ? { title: "Orchard", body: bare, to } : { title, body, to };
 }

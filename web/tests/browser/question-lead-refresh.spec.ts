@@ -19,7 +19,8 @@ for (const state of ["pending", "working", "missing", "restart", "settled"]) {
     if (state === "settled") delete account.asking;
     await orchard.open("tasks/t-council");
     const card = page.getByRole("article", { name: question });
-    await expect(card.getByRole("button", { name: "Ask the Lead" })).toBeVisible();
+    await card.getByText("Ask the Lead instead").click();
+    await expect(card.getByRole("button", { name: "Ask the Lead", exact: true })).toBeVisible();
     const again = card.getByRole("button", { name: /^Ask .* again$/ });
     if (state === "pending") await expect(again).toHaveAccessibleName(retry.name);
     else await expect(again).toHaveCount(0);
@@ -31,10 +32,11 @@ test("an unanswered retry leaves the question and draft alone", async ({ page, o
   orchard.mock.toolsHang = true;
   await orchard.open("tasks/t-council");
   const card = page.getByRole("article", { name: question });
-  await card.getByRole("radio", { name: /None of these/ }).check();
+  await card.getByRole("radio", { name: /Something else/ }).check();
   const draft = card.getByRole("textbox", { name: "Your answer in your own words" });
   await draft.fill("Keep this draft");
   orchard.mock.slow = 400;
+  await card.getByText("Ask the Lead instead").click();
   await card.getByRole("button", retry).click();
   await expect(card.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();
   await expect(card.getByText(/^Asked at .*: Claude Code has not answered yet\./)).toBeVisible();
@@ -43,64 +45,71 @@ test("an unanswered retry leaves the question and draft alone", async ({ page, o
   expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
 });
 
-test("readiness keeps the receipt and still requires review and a separate Lead request", async ({ page, orchard }) => {
+test("readiness keeps the receipt and still requires a separate Lead request", async ({ page, orchard }) => {
   const lead = pending(orchard);
   const at = "2026-12-21T09:00:00Z";
   Object.assign(lead, {
-    status: "stopped", needsReview: true,
-    run: { generation: 3, accountId: lead.accountId, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 1, revision: 1 },
+    status: "stopped",
+    run: { generation: 3, accountId: lead.accountId, ownLogins: true, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 1, revision: 1 },
   });
-  orchard.mock.world.logs.set("lead prj-pack", [{ n: 1, at, kind: "ran", text: "gh pr list" }]);
   orchard.mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
   await orchard.open("tasks/t-council");
   const card = page.getByRole("article", { name: question });
+  await card.getByText("Ask the Lead instead").click();
   const again = card.getByRole("button", retry);
   await again.click();
   await expect(again).toHaveCount(0);
   await expect(card.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeVisible();
-  const ask = card.getByRole("button", { name: "Ask the Lead" });
-  await expect(ask).toHaveAttribute("aria-disabled", "true");
-  await card.getByText("The log of its last run").click();
-  await expect(card.getByText("gh pr list")).toBeVisible();
-  await card.getByRole("button", { name: "Go to the end" }).click();
-  await card.getByRole("checkbox", { name: "I looked at what the Lead did" }).check();
+  const ask = card.getByRole("button", { name: "Ask the Lead", exact: true });
   expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
   await ask.click();
   await expect(card).toContainText("The Lead is looking at it.");
   expect(orchard.sent()[1]).toMatchObject({
     path: "/api/requests/req-cost/ask-lead",
-    body: { accountId: "acc-claude", signedIn: "somebody-1", reviewed: true, generation: 3 },
+    body: { accountId: "acc-claude", signedIn: "somebody-1", generation: 3 },
   });
+});
+
+test("a Lead is not asked while Orchard still cleans up after its last run", async ({ page, orchard }) => {
+  const lead = orchard.mock.project("prj-pack").lead!;
+  const at = "2026-12-21T09:00:00Z";
+  Object.assign(lead, {
+    status: "stopped", isEnding: true,
+    run: { generation: 3, accountId: lead.accountId, ownLogins: true, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 1, revision: 1 },
+  });
+  await orchard.open("tasks/t-council");
+  await page.getByText("Ask the Lead instead").click();
+  const ask = page.getByRole("article", { name: question }).getByRole("button", { name: "Ask the Lead", exact: true });
+  await expect(ask).toHaveAttribute("aria-disabled", "true");
+  await expect(ask).toHaveAccessibleDescription(/^Orchard still cleans up after the last run\./);
+  lead.isEnding = false;
+  orchard.mock.changed([], ["prj-pack"]);
+  await expect(ask).toHaveAttribute("aria-disabled", "false");
 });
 
 test("the owner can ask the tool again where they write to the Lead, and goes on with what they wrote", async ({ page, orchard }) => {
   const { mock } = orchard;
   pending(orchard);
   await orchard.open("projects/prj-pack/lead");
-  const place = page.getByRole("region", { name: "Write to the Lead" });
-  const field = place.getByRole("textbox");
-  const send = place.getByRole("button", { name: "Send and start the Lead" });
+  const field = page.getByRole("textbox", { name: "Write to the Lead" });
+  const send = page.getByRole("button", { name: "Send", exact: true });
   await field.fill("Look at the guide too.");
   await expect(send).toHaveAccessibleDescription("Still checking.");
   await audit(page);
   mock.slow = 400;
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
-  await place.getByRole("button", retry).click();
-  await expect(place.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();
-  await expect(place.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeFocused();
-  await expect(place.getByRole("button", retry)).toHaveCount(0);
+  await page.getByRole("button", { name: /^Claude Code/ }).click();
+  const who = page.getByRole("dialog");
+  await who.getByRole("button", retry).click();
+  await expect(who.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();
+  await expect(who.getByText(/^Asked at .*: Claude Code is ready\.$/)).toBeFocused();
+  await expect(who.getByRole("button", retry)).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect(field).toHaveValue("Look at the guide too.");
   // The owner waited for this answer, so it is no change to read first.
-  await expect(place.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
   expect(orchard.sent().map((post) => post.path)).toEqual(["/api/accounts/acc-claude/ask"]);
   await send.click();
   await expect(field).toHaveValue("");
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { text: "Look at the guide too.", accountId: "acc-claude" } });
-});
-
-test("asking the tool again is not offered beside a Lead at work, which starts nothing", async ({ page, orchard }) => {
-  pending(orchard).status = "working";
-  await orchard.open("projects/prj-pack/lead");
-  await expect(page.getByText("The Lead is at work and reads this before it ends.")).toBeVisible();
-  await expect(page.getByRole("button", retry)).toHaveCount(0);
 });

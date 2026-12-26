@@ -4,7 +4,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 ## Decision
 
-**Publishing is a tap of the owner, one for each pull request.** Accepting never does it. A worker and a Lead can only ask for it. [The owner can give this right away](#a-right-that-the-owner-can-give) for one project, in a sentence that says all of it. The tap stays the start.
+**Publishing is a tap of the owner, one for each pull request.** Accepting alone never does it, but since 2026-12-25 [one tap can say both](#one-tap-for-both). A worker and a Lead can only ask for it. [The owner can give this right away](#a-right-that-the-owner-can-give) for one project, in a sentence that says all of it. The tap stays the start.
 
 **A project first gets a place:** GitHub, `owner/name`, branch. From then on Orchard also reads that branch, and nothing else changes.
 
@@ -33,13 +33,25 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 
 **Why never on top of the base branch of now.** The accepted files are a whole state of the project, without what others merged since. On the newest base, the commit would take all of that out again.
 
+## One tap for both
+
+**Decided by Drew on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). Where the last phase is done and the project has a place, the filled button is “Accept and open the pull request”. They stay two rights, and this button names both. “Only accept” and “as a draft” stand beside it.
+
+- **Beside it stands one line** with the title, the repository, the author and who can read it. It opens to everything that the tap of a pull request shows. What is in the way of it, such as a changed workflow, stands in front.
+- **First everything is compared, then it is accepted, then it is sent.** If something would refuse the pull request, nothing is accepted either.
+- **What an agent asked for counts here too.** Its words stand there before the tap, and the tap names the wish. A wish that only waits for this acceptance is one of them.
+- **A right to open comes after the owner.** It looks again only once the owner's own sending is on record, so it never sends its words in place of theirs.
+- **After the owner said no to a pull request, the filled button only accepts.** They can choose the other way again in the menu.
+- **What is accepted stays accepted,** also if sending fails or the Host dies in between. Then the page says how far it came, as after any other tap.
+
 ## Nothing twice
 
 The tap is written down before anything is sent, with everything that goes into the commit, so a second try makes the same commit with the same ID. A new branch is pushed only if none of this name exists.
 
 - **A lost answer is looked up, never repeated.** If the branch is at our commit, it goes on. If nobody can tell whether the pull request was opened, a look that finds nothing proves nothing for ten minutes. `gh` can be asked again before that, because GitHub refuses a second one for the same branch. A kind cannot, because nobody knows what its program does.
-- **After a stop in between** the page shows how far it came. "Finish" does the rest, with the same refusals as the first tap. "Leave it" changes nothing at GitHub.
+- **After a stop in between** the page shows how far it came. "Finish" does the rest, with the same refusals as the first tap. "Dismiss" changes nothing at GitHub.
 - **A branch or pull request of somebody else is never touched.** Orchard says what is there and offers another name. The same goes for a copy of the repository with the same branch.
+- **A pause or a right that was taken back does not take back the owner's own tap,** but their tap stops if they dropped the task, took back the result, or changed where it goes or how it is opened. Orchard asks that right before the push and again right before it opens the pull request, also after "Finish".
 - **A later result** goes on top of the commit that was sent, never as a forced push, and needs its own tap. If the pull request is merged or closed by then, there is a new one that names the old one. A task has only one open.
 - **If somebody took a part of a merged one back since,** Orchard refuses and names the files. Otherwise only what came later would arrive, and the task would count as merged.
 - **If more people can read the repository than at the tap,** "Finish" is refused.
@@ -118,7 +130,7 @@ Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.
 
 - **The right is for one project and a setting of its own,** not a rule for actions. A rule there has conditions that the owner chooses, and here none of them is a choice. It is only for a kind that the owner agreed to. `gh` alone needs the tap, because no yes to a kind stands behind it.
 - **A new right opens nothing old,** only what was accepted after it, or what somebody asked for since. What came first is the order of the database and no time, because two times can be the same. Each task gets one pull request this way. Pausing the project lets the right rest.
-- **One question decides every step of a right:** does this right, by its number, still count, did the owner say no to nothing here, was the work accepted after the right, is the project not paused, is the wish the same one. The step that writes down what is sent asks it, and so does the last one before the pull request is opened, because the push between them can take minutes. Then the branch is there and nothing is opened, and the page says so. From that last answer on a no comes too late, and is refused.
+- **One question decides every step of a right:** does this right, by its number, still count, did the owner say no to nothing here, was the work accepted after the right, is the project not paused, is the wish the same one. The step that writes down what is sent asks it. So does the last one before the push (since 2026-12-26), because the looks at GitHub before it can take minutes: then nothing has left. Both last ones also compare again all that the sentence of the right names. A try that a pause stopped is not the one that a right has, so it goes on after the pause. And so does the last one before the pull request is opened, because the push can take minutes too: then the branch is there and nothing is opened. The page says which. From that last answer on a no comes too late, and is refused. A push that already runs cannot be called back either.
 - **The right belongs to an account and not to its name.** It is kept as `github.com/583231`, because a name can go to somebody else.
 - **One token for all that a right sends.** Orchard takes it from `gh` once, asks with it who it is before the push and before the opening, and gives exactly this one to git, to `gh` and to the program of the kind. So whoever signs in as somebody else meanwhile changes nothing. It is only in memory and in the environment of these programs. If it stops working, nobody gets another one, and the owner decides. A kind that has its token from another program than `gh` needs the tap, because nobody can tell whose token that is. The owner's own tap goes as before: nothing in it names an account, an old `gh` cannot print a token, and a kind may have a token of its own then.
 - **An accept despite a check that did not pass is no yes to sending it.** Neither is one of the Lead, for any phase of the task.

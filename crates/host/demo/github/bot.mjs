@@ -1,28 +1,28 @@
-// The repository of "Acme" in the demo, where nobody merges but a bot. A comment `/merge` starts its job, and what became
+// The repository of the door readers, where nobody merges but a bot. A comment `/merge` starts its job, and what became
 // of that stands only in a check of that name. How it goes is written down here, so that each case can be shown.
 import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 
 const file = new URL("../../bot.json", import.meta.url);
 /** Written once the demo chose the rule of 44, because the bot must not be asked before that. */
 const chosen = new URL("../../reviewers-count", import.meta.url);
-const PLACE = "acme/site";
-const JOB = "acme/merge";
-const E2E = "acme/e2e";
+const PLACE = "ridgeline/doors";
+const JOB = "doors/merge";
+const E2E = "doors/e2e";
 /** What a comment starts. */
 const ORDERS = [[/^\/merge\b/m, JOB], [/^\/ci run\b/m, E2E]];
 /** The usual look a minute after the choice finds the second approval. */
 const JO_NEEDS = 45_000;
 const PULLS = {
-  41: { title: "Show the timer on the first page", head: "5a0c3e81b7d24f96a1c8e0b35d7f42961e8c0a41", ends: ["TIMED_OUT", "SUCCESS"] },
-  42: { title: "Let visitors choose a sound", head: "9e41d7a2c05b8f3d6e17a4c9b28f50d3718ac642", ends: ["FAILURE"] },
+  41: { title: "Open the door ten minutes before a class", head: "5a0c3e81b7d24f96a1c8e0b35d7f42961e8c0a41", ends: ["TIMED_OUT", "SUCCESS"] },
+  42: { title: "Let the desk pause a pass", head: "9e41d7a2c05b8f3d6e17a4c9b28f50d3718ac642", ends: ["FAILURE"] },
   // GitHub demands a job here that nobody started.
-  43: { title: "Ring in every open window", head: "3c7f90d15e2ab8846f01d9c37a5be2084d61f7c9", ends: ["SUCCESS"], demands: E2E },
+  43: { title: "Read a pass without a network", head: "3c7f90d15e2ab8846f01d9c37a5be2084d61f7c9", ends: ["SUCCESS"], demands: E2E },
   // Mira approved it. Jo only commented, which is enough for GitHub.
-  44: { title: "Write the time in the name of the window", head: "c81e5d0f7a3946b2d8f41c60e97ab35d204e8f16", ends: ["SUCCESS"], isReviewed: true },
+  44: { title: "Write the name of the gym on the reader", head: "c81e5d0f7a3946b2d8f41c60e97ab35d204e8f16", ends: ["SUCCESS"], isReviewed: true },
 };
 
 const link = (number) => `https://github.com/${PLACE}/pull/${number}`;
-const idOf = (number) => `PR_acme_${number}`;
+const idOf = (number) => `PR_doors_${number}`;
 
 function read() {
   try {
@@ -65,8 +65,8 @@ function reviewed(url, head, like) {
   const [mira, jo] = [["mira", 4101], ["jo", 4102]];
   const all = [
     review(7441, mira, "APPROVED", "", since - 20 * 60_000),
-    review(7442, jo, "COMMENTED", "Looks good. I still want to try it with two timers.", since - 10 * 60_000),
-    ...(Date.now() - since >= JO_NEEDS ? [review(7443, jo, "APPROVED", "Two timers work too.", since + JO_NEEDS)] : []),
+    review(7442, jo, "COMMENTED", "Looks good. I still want to try it with gloves on.", since - 10 * 60_000),
+    ...(Date.now() - since >= JO_NEEDS ? [review(7443, jo, "APPROVED", "Gloves work too.", since + JO_NEEDS)] : []),
   ];
   return {
     reviewDecision: "APPROVED", reviews: list(all), opinions: list(all.filter(({ state }) => state === "APPROVED")),
@@ -92,9 +92,9 @@ function shown(number, { comments, jobs }, like) {
   });
   const began = like.createdAt;
   return {
-    ...like, id: idOf(number), number, title, url, body: "At Acme only the bot merges, once somebody writes `/merge`.", headRefOid: head, headRefName: `site/${number}`, isDraft: false,
+    ...like, id: idOf(number), number, title, url, body: "In this repository only the bot merges, once somebody writes `/merge`.", headRefOid: head, headRefName: `doors/${number}`, isDraft: false,
     state: merged ? "MERGED" : "OPEN", mergeStateStatus: merges, reviewDecision: null,
-    headRepositoryOwner: { login: "acme" }, repository: { ...like.repository, nameWithOwner: PLACE },
+    headRepositoryOwner: { login: "ridgeline" }, repository: { ...like.repository, nameWithOwner: PLACE },
     baseRef: { ...like.baseRef, branchProtectionRule: demands ? { requiredStatusChecks: [{ context: demands, app: null }] } : null }, labels: { nodes: [] },
     reviewRequests: list([]), asked: list([]), reviews: list([]), opinions: list([]), threads: list([]), ...(isReviewed && reviewed(url, head, like)),
     comments: list(comments.map((one) => ({ ...one, isMinimized: false, url: `${url}#issuecomment-${one.fullDatabaseId}`, author: { __typename: "User", login: "you", databaseId: 4100 }, viewerDidAuthor: true }))),
@@ -105,7 +105,7 @@ function shown(number, { comments, jobs }, like) {
   };
 }
 
-export const knows = ({ id, owner, name }) => (id ? id.startsWith("PR_acme_") : `${owner}/${name}` === PLACE);
+export const knows = ({ id, owner, name }) => (id ? id.startsWith("PR_doors_") : `${owner}/${name}` === PLACE);
 
 export function graphql(query, { id, number = Number(id?.split("_").at(-1)) }, like) {
   if (!PULLS[number]) return { repository: { pullRequest: null } };

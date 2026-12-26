@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, InitiativeSummary } from "../../src/api/types.ts";
-import { needsOf, noticeOf, type Need } from "../../src/ui/notices.ts";
+import { answersIn, needsOf, noticeOf, type Need } from "../../src/ui/notices.ts";
 import { tellEnd, Teller, type Board } from "../../src/ui/teller.ts";
 
 const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem => ({
@@ -10,7 +10,7 @@ const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem =>
 });
 const item = (requestId: string, more?: Partial<InboxItem>): Need => needsOf({ items: [inInbox(requestId, more)], leads: [], proposals: [], drafts: [], asks: [], threads: [], kinds: [] }, [], [])[0]!;
 const initiative = (state: InitiativeSummary["state"], id = "i-1"): InitiativeSummary =>
-  ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [] });
+  ({ id, version: 1, projectId: "pr-1", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state, tasks: [], running: [], priority: { level: "normal", from: "nobody" } });
 const result = (at: string) => item("", { kind: "result", title: "Build: Ring at night", detail: "Done", requestId: undefined as never, at });
 
 /** Shows notifications as a browser does: a second one with the same tag takes the place of the first. */
@@ -33,6 +33,7 @@ class Browser {
 test("a notification says the project, the task and the question, and whose words are not Orchard's", () => {
   assert.deepEqual(noticeOf([item("q")], "all"), { title: "Question · Bells", body: "Ring at night\nAsked: “Which q?”", to: "#/tasks/t-1?phase=p-1&question=q" });
   assert.deepEqual(noticeOf([result("1")], "all"), { title: "Result ready · Bells", body: "Build: Ring at night", to: "#/tasks/t-1?phase=p-1" });
+  assert.deepEqual(noticeOf([item("", { kind: "news", title: "News from outside", detail: "One piece of news waits for you.", artifactId: "art-1" })], "all"), { title: "Updates · Bells", body: "Update from outside", to: "#/tasks/t-1?artifact=art-1" });
   assert.equal(noticeOf([], "all"), undefined);
 });
 
@@ -41,8 +42,8 @@ test("only what is the owner's to decide needs them, and an initiative that asks
   assert.deepEqual(needs.map(({ title, body, to }) => [title, body, to]), [
     ["Question · Bells", "Ring at night\nAsked: “Which q?”", "#/tasks/t-1?phase=p-1&question=q"],
     ["New tasks · Bells", "The Lead proposes a list of new tasks", "#/projects/pr-1/proposal?message=3"],
-    ["Draft of a task", "A connected tool wrote down a new task for you", "#/needs-you?kind=draft"],
-    ["Lead · Bells", "Your message waits until you start the Lead", "#/needs-you"],
+    ["Draft of a task", "A connected tool wrote down a new task for you", "#/home"],
+    ["Lead · Bells", "Your message waits until you start the Lead", "#/home"],
     ["Thread", "Your message waits until you start an agent", "#/threads/h-1"],
     ["Initiative · Bells", "Is it complete? Quiet nights", "#/initiatives/i-1"],
   ]);
@@ -219,4 +220,12 @@ test("after signing out, or while the owner looks, nothing is left on show and n
     await tellEnd(browser.board, async () => seen, byItself);
     assert.equal(browser.shown.size, 0);
   }
+});
+
+test("a new answer makes itself heard with the owner's own words, and one that was read or put away does not", () => {
+  const thread = (more: object) => ({ id: "h1", begins: "Why is it slow?", newest: 4, unread: true, ...more }) as never;
+  const needs = answersIn([thread({}), thread({ unread: false }), thread({ away: "2026-12-25T10:00:00Z" })]);
+  assert.equal(needs.length, 1);
+  assert.deepEqual(noticeOf(needs, "all"), { title: "New answer", body: "Why is it slow?", to: "#/threads/h1" });
+  assert.equal(noticeOf(needs, "bare")!.body, "There is a new answer");
 });

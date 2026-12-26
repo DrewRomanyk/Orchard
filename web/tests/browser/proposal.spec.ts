@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, needsYou, sidebar, test, type Orchard } from "./orchard.ts";
 
 const AT = "projects/prj-orchard/proposal";
 const PATH = "/api/projects/prj-orchard/proposals";
@@ -15,17 +15,17 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     const { mock } = orchard;
     await orchard.open();
-    await expect(title(page)).toHaveText("8 things need you");
-    mock.proposes();
-    await expect(title(page)).toHaveText("9 things need you");
-    await expect((await sidebar(page)).getByRole("link", { name: /^Needs you/ })).toContainText("9");
+    await needsYou(page, 8);
+    mock.proposes().tasks[2]!.priority = "high";
+    await needsYou(page, 9);
+    await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toContainText("9");
     if (test.info().project.name === "phone") await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Kind: " }).click();
-    await page.getByRole("menuitemradio", { name: "Lists of new tasks (1)" }).click();
+    // While the sidebar still closes, the page does not scroll to its end.
+    await expect(page.locator("[role=dialog]")).toHaveCount(0);
     const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").last();
-    await expect(row).toContainText("“Write a month as CSV”, “Name the kept edits in the export” and “Export button”");
+    await expect(row).toContainText("“Write a month as CSV”“Name the kept edits in the export”“Export button”High priority");
     await audit(page);
-    await row.getByRole("link", { name: /^Accept the Lead’s list of 3 new tasks\?/ }).click();
+    await row.getByRole("link", { name: "New tasks: New tasks from the Lead" }).click();
     await expect(title(page)).toHaveText("3 new tasks from the Lead");
     await expect(title(page)).toBeFocused();
     await expect(page.getByRole("group", { name: "The Lead, with Codex" })).toContainText("take a month of work out of Orchard");
@@ -43,6 +43,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(kept.getByRole("link", { name: "Nothing is lost when a worker stops" })).toHaveAttribute("href", "#/initiatives/i-handoff");
     await expect(button).toContainText("Build waits until “Write a month as CSV” is merged. Why: “It calls the code that writes the file.” It is in this list too.");
     await expect(button.getByRole("link", { name: "Open that task" })).toHaveAttribute("href", "#/tasks/t-late");
+    await expect(button).toContainText("High priority");
+    await expect(format).not.toContainText("priority");
     await expect(button).toContainText("Nothing of it starts before you approve its design.");
     await expect(button).not.toContainText("where the button goes on a phone");
     await button.getByText("The draft of its design").click();
@@ -84,9 +86,9 @@ test("the owner chooses who starts each task, and nothing starts where they want
   orchard.mock.proposes();
   await orchard.open(AT);
   const format = line(page, "Write a month as CSV");
-  // It says why an account cannot be chosen.
-  await expect(format.getByRole("radio", { name: /By themselves with Claude Code/ })).toBeDisabled();
-  await expect(format).toContainText("First decide what Claude Code may spend.");
+  // One without a budget can be chosen, and the page says what it waits for.
+  await format.getByRole("radio", { name: /By themselves with Claude Code/ }).check();
+  await expect(decide(page)).toContainText("Nothing starts before you decide what Claude Code may spend.");
   await format.getByRole("radio", { name: /By themselves with Stand-in/ }).check();
   await expect(decide(page).getByRole("group", { name: /^Starts with/ })).toHaveAccessibleName("Starts with Stand-in");
   await format.getByRole("radio", { name: /Ask me first/ }).check();
@@ -96,7 +98,7 @@ test("the owner chooses who starts each task, and nothing starts where they want
   expect(lists(orchard)[0]!.body).toMatchObject({ proposal: 4, starts: [] });
 });
 
-test("a budget that goes away is read first, and then only this task has to ask", async ({ page, orchard }) => {
+test("a budget that goes away is read first, and the list can still be accepted", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.proposes();
   await orchard.open(AT);
@@ -106,13 +108,14 @@ test("a budget that goes away is read first, and then only this task has to ask"
   await expect(changed(page)).toContainText("what Codex costs or may do");
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
-  await expect(accept(page)).toHaveAccessibleDescription("“Write a month as CSV” cannot start by itself. First decide what Codex may spend. Or choose “Ask me first” for it.");
+  await expect(accept(page)).toHaveAccessibleDescription("");
+  await expect(decide(page)).toContainText("Nothing starts before you decide what Codex may spend.");
   await line(page, "Write a month as CSV").getByRole("radio", { name: /Ask me first/ }).check();
   await expect(accept(page)).toHaveAccessibleDescription("");
   // What an account costs that nothing uses here is no news.
   mock.world.accounts.find(({ id }) => id === "acc-codex")!.pays = "Your own card.";
   mock.changed();
-  await expect(line(page, "Write a month as CSV")).toContainText("First decide what Codex may spend.");
+  await expect(line(page, "Write a month as CSV")).toContainText("Your own card.");
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
 });
@@ -264,7 +267,7 @@ test("declining creates nothing and leads to the Lead, and a lost answer changes
   const { mock } = orchard;
   mock.proposes();
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("link", { name: "Read its list of new tasks and decide" }).click();
+  await page.getByRole("main").getByRole("link", { name: "New tasks from the Lead" }).click();
   const before = mock.world.tasks.length;
   mock.loseAnswers = true;
   await decide(page).getByRole("button", { name: "Decline the list" }).click();

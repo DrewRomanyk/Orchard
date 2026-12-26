@@ -18,10 +18,11 @@ use orchard_core::RunFor;
 use orchard_runner::{
     Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
     LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded, Reset,
-    Run, RunFolder, Seen, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded, stop_hidden,
+    Run, RunFolder, Seen, Step, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded,
+    stop_hidden,
 };
 use orchard_store::{
-    Ending, LogKind, NO_RESET, Named, PluginRun, Process, SetAside, Standing, Worker,
+    Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, SetAside, Standing, Worker,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -105,6 +106,7 @@ pub enum Why {
     LeadChanged,
     Dropped,
     Paused,
+    Archived,
     /// To the plugin or to its account.
     YesTakenBack,
     TooLate,
@@ -124,6 +126,7 @@ impl Why {
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
+            Self::Archived => "Stopped because you archived its project.",
             // The plugin may not answer, so this must not say that the agent has stopped.
             Self::YesTakenBack => {
                 "Orchard ends this run, because you took back your yes to its account."
@@ -463,6 +466,11 @@ impl Live {
         lock(&self.0).contains_key(&key(worker))
     }
 
+    /// The phases with a run that is not over, also one whose folders are still put in order.
+    pub fn phases(&self) -> Vec<String> {
+        self.all().into_iter().map(|worker| worker.phase).collect()
+    }
+
     fn all(&self) -> Vec<Worker> {
         let live = lock(&self.0);
         let workers = live.keys().map(|(phase, generation)| Worker {
@@ -528,7 +536,15 @@ impl Orchard {
         who: Option<String>,
         mut told: watch::Receiver<Option<Why>>,
     ) {
-        let (end, remains) = match self.of_plugin(&account) {
+        let known = self.of_plugin(&account);
+        let marks = known.as_ref().and_then(|_| self.mark_of(&account));
+        if let Some(who) = marks.as_ref().or(who.as_ref())
+            && let Err(error) = self.store.runs_for(&worker, who).await
+        {
+            // An answer to it then asks for a tap more.
+            eprintln!("Whom a run works for could not be recorded: {error}");
+        }
+        let (end, remains) = match known {
             Some(known) => self.run_through_plugin(&worker, &known, &mut told).await,
             None => self.run_itself(&worker, &account, who, &mut told).await,
         };
@@ -861,17 +877,16 @@ impl Orchard {
         let mut gave_sign = false;
         for event in batch.drain(..) {
             match event {
-                Event::Line(line) => lines.push((log_kind(line.kind), line.text)),
+                Event::Line(line) => lines.push(new_line(line)),
                 Event::Sign => gave_sign = true,
                 Event::Answered(answered) => self.name_model(worker, answered).await,
                 Event::Ended(end) => ended = Some(end),
             }
         }
-        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
         if gave_sign && self.live.gave_sign(worker, now(), !lines.is_empty()) {
             self.tell_of(worker).await;
         }
-        self.write_down(worker, &lines).await;
+        self.write_steps(worker, lines).await;
         ended
     }
 
@@ -908,14 +923,22 @@ impl Orchard {
 
     /// Adds lines to the phase's log. Losing one must not change anything else.
     pub(super) async fn write_down(&self, worker: &Worker, lines: &[(LogKind, &str)]) {
+        let lines = lines.iter().map(|line| (*line).into()).collect();
+        self.write_steps(worker, lines).await;
+    }
+
+    /// The same for lines that can say what the agent's tool did.
+    pub(super) async fn write_steps(&self, worker: &Worker, mut lines: Vec<NewLine>) {
         if lines.is_empty() {
             return;
         }
-        let lines: Vec<_> = (lines.iter())
-            .map(|(kind, text)| (*kind, self.tokens.hide(text)))
-            .collect();
-        let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
-        if let Err(error) = self.store.log(worker, &lines).await {
+        for line in &mut lines {
+            line.text = self.tokens.hide(&line.text);
+            for step in [&mut line.step, &mut line.whole].into_iter().flatten() {
+                *step = self.tokens.hide(step);
+            }
+        }
+        if let Err(error) = self.store.log_steps(worker, &lines).await {
             eprintln!("A log line of {} was lost: {error}", worker.phase);
         }
         self.changed();
@@ -1135,6 +1158,9 @@ impl Orchard {
 
     /// Keeps what the worker changed after its last save, and says where.
     async fn keep_edits(&self, worker: &Worker) -> Reply<()> {
+        if fault::fails("edits kept") {
+            return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+        }
         let standing = self.standing(worker).await?;
         let copy = self.copy_for(&standing).await?;
         let (folder, keep) = (self.places.work(worker), self.places.kept(worker));
@@ -1184,6 +1210,31 @@ impl Orchard {
             self.say_what_was_kept(worker, &edits).await;
         }
         fault::point("aside recorded");
+        Ok(())
+    }
+
+    /// Before a project is deleted: the edits that could not be kept when a run of it ended, such as on a
+    /// full disk. Without them nobody could say what a deletion loses.
+    pub(super) async fn keep_what_is_left(&self, project: &str) -> Reply<()> {
+        for worker in self.store.not_kept(SPACE, project).await? {
+            // It is still doing that itself.
+            if self.live.has(&worker) {
+                continue;
+            }
+            if let Err(refusal) = self.keep_edits(&worker).await {
+                return Err(Refusal::new(
+                    Problem::Blocked,
+                    format!(
+                        "Orchard could not keep what a worker of this project left unsaved, so \
+                         nothing was deleted. {} Its folder is {}. Set that right and try again.",
+                        sentence(&refusal.message),
+                        self.places.work(&worker).display()
+                    ),
+                ));
+            }
+            self.changed();
+            self.tidy(&worker).await?;
+        }
         Ok(())
     }
 
@@ -1438,6 +1489,24 @@ fn files(count: i64) -> String {
     match count {
         1 => "1 file".into(),
         count => format!("{count} files"),
+    }
+}
+
+pub(super) fn new_line(line: orchard_runner::LogLine) -> NewLine {
+    let json = |step: &Step| serde_json::to_string(step).ok();
+    let (step, whole) = match line.step.as_deref() {
+        Some(step) => match step.in_short() {
+            Some(short) => (json(&short), json(step)),
+            None => (json(step), None),
+        },
+        None => (None, None),
+    };
+    NewLine {
+        kind: log_kind(line.kind),
+        text: line.text,
+        goes_on: line.goes_on,
+        step,
+        whole,
     }
 }
 

@@ -49,12 +49,12 @@
       "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
       "readOnly": false,
       "baseMoved": true,
-      "needsReview": true,
       "history": [
         {
           "generation": 1,
           "accountId": "acc-codex",
           "startedAt": "2026-12-21T19:45:00.000Z",
+          "ownLogins": false,
           "publication": 1,
           "revision": 1,
           "endedAt": "2026-12-21T20:44:00.000Z",
@@ -102,6 +102,7 @@
         "generation": 2,
         "accountId": "acc-codex",
         "startedAt": "2026-12-21T21:10:00.000Z",
+        "ownLogins": false,
         "publication": 1,
         "revision": 1,
         "endedAt": "2026-12-21T22:31:00.000Z",
@@ -137,7 +138,6 @@
       "proof": "Every finding names a file and a way to see the problem.",
       "readOnly": true,
       "baseMoved": false,
-      "needsReview": false,
       "history": [],
       "checks": [],
       "evidence": [],
@@ -152,6 +152,7 @@
   "stage": "open",
   "pace": 0,
   "waits": [],
+  "followed": [],
   "waitedForBy": [],
   "onlyReads": false,
   "plan": {
@@ -160,5 +161,9 @@
     "waits": [],
     "words": [],
     "merged": []
+  },
+  "priority": {
+    "level": "normal",
+    "from": "nobody"
   }
 }

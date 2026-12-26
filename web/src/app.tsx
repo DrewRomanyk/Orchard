@@ -1,17 +1,21 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
+import { read } from "./api/paths.ts";
 import { Ended, Notices } from "./frame/Notices.tsx";
 import { Search, useCommandKey } from "./frame/Search.tsx";
+import { useWalk } from "./frame/lines.ts";
 import { newTaskIn, Rail, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
 import { SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { TopBar, Where } from "./frame/TopBar.tsx";
-import { whereIs } from "./frame/where.ts";
+import { Walk } from "./frame/Walk.tsx";
+import { wayComes, whereIs } from "./frame/where.ts";
+import { JustArchived } from "./screens/Archived.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
 import { go, href, usePlace } from "./ui/route.ts";
 import { choose, useClock, useSettings } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
-import { focusOn, HostContext, VoiceContext, useDemo, useStatus, useWide, type Voice } from "./ui/use.ts";
+import { focusOn, HostContext, VoiceContext, useDemo, useRead, useStatus, useWide, type Voice } from "./ui/use.ts";
 import { countOnWindow } from "./ui/window.ts";
 
 /** `pages` is drawn anew for each session. */
@@ -43,20 +47,22 @@ function Gate({ pages }: { pages: ReactNode }) {
 export function Shell({ panel, children }: { panel: Panel | undefined; children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
-  const { hash, path } = usePlace();
+  const { hash, path, query } = usePlace();
   const place = path.join("/");
   const here = useMemo(() => placeOf(path), [place]);
   const folds = useFolds();
   const work = useWork();
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
-  const steps = whereIs(path, work);
+  const kinds = useRead(path[0] === "kinds" && path[1] !== undefined ? read.kinds : undefined).value;
+  const show = query.get("show") ?? query.get("beside");
+  const steps = whereIs(path, work, show, kinds?.attached);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);
   useEffect(() => setSearching(false), [hash]);
   useCommandKey("k", search);
-  useNewTaskKey(target);
+  useNewTaskKey(target, place);
   const folded = useSettings().sidebar === "folded";
   const fold = useCallback(() => {
     // What had the focus in there goes with it.
@@ -68,6 +74,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const room = useRoomForPanel();
   usePanelFocus(panel?.at, place, room);
   const frame = { work, here, onSearch: search };
+  const walk = useWalk() && <Walk />;
 
   return (
     <VoiceContext value={voice}>
@@ -79,29 +86,31 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
         {wide
           // Not sticky: the browser would scroll the page for what has the focus in there.
           ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
-          : <TopBar place={place} here={steps.at(-1)} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
+          : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         <div className="stage col-start-2">
-          {(wide || !panel) && <Where steps={steps} up={!wide} />}
+          {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work, show)} />}
           <Offline />
           <Old />
           <Demo />
+          {!panel && walk && <div className="sticky top-(--bar) z-2 flex justify-end border-b border-border bg-background px-4 py-1.5 font-sans">{walk}</div>}
           <main id="main" tabIndex={-1}>{children}</main>
         </div>
-        {panel && room && <SidePanel panel={panel} />}
+        {panel && room && <SidePanel panel={panel} walk={walk} />}
       </div>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
+      <JustArchived />
       <div className="warning"><Place id={FRAME} /></div>
       <Needs count={work.needs} say={voice.say} />
       <Notices inbox={work.inbox} projects={work.projects} />
       {/* What lies above the page hides all of it from a screen reader, but not what says `aria-live` itself. So this stays, and only its words are new. */}
-      <p className="unseen" role="status" aria-live="polite"><span key={said.n % 2}>{said.text}</span></p>
+      <p className="unseen top-0" role="status" aria-live="polite"><span key={said.n % 2}>{said.text}</span></p>
     </VoiceContext>
   );
 }
 
 /** Which row of the sidebar an address belongs to. */
 function placeOf([first = "", id, more]: string[]): Here {
-  if (["", "inbox", "needs-you"].includes(first)) return { page: "needs-you" };
+  if (["", "home", "inbox", "needs-you", "answers"].includes(first)) return { page: "home" };
   if (first === "tasks") return { page: "tasks", task: id };
   if (first === "initiatives") return { page: "initiatives", initiative: id };
   if (first === "threads") return id === undefined ? { page: "threads" } : id === "new" ? { page: "new-thread" } : { page: "thread", thread: id };
@@ -111,16 +120,25 @@ function placeOf([first = "", id, more]: string[]): Here {
 }
 
 /** Option and N, or Alt and N, wherever the owner is not typing. On a Mac the letter that arrives is another one. */
-function useNewTaskKey(project: string | undefined): void {
+function useNewTaskKey(project: string | undefined, place: string): void {
+  // Pressed while the projects still load. Whatever the owner does next takes that back.
+  const early = useRef(false);
   useEffect(() => {
-    if (project === undefined) return undefined;
+    const forget = () => { early.current = false; };
+    addEventListener("pointerdown", forget);
+    return () => { forget(); removeEventListener("pointerdown", forget); };
+  }, [place]);
+  useEffect(() => {
+    if (project !== undefined && early.current) go(href(["projects", project, "new"]));
     const press = (event: KeyboardEvent) => {
+      early.current = false;
       if (event.code !== "KeyN" || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return;
       if ((event.target as Element).closest("input:not([type=radio], [type=checkbox]), textarea, select")) return;
       // Asks what covers the page, not where the focus is: that comes into a dialog a moment after the dialog.
       if (document.querySelector("[role=dialog][data-open]")) return;
       event.preventDefault();
-      go(href(["projects", project, "new"]));
+      if (project === undefined) early.current = true;
+      else go(href(["projects", project, "new"]));
     };
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);
@@ -171,7 +189,7 @@ function Old() {
 function Demo() {
   return useDemo() ? (
     <p className="demo">
-      <b>This is a demo.</b> Stand-ins follow scripts and no model is asked. Everything here is gone when Orchard stops.
+      <b>This is a demo.</b> No model is asked. Everything here is gone when Orchard stops.
     </p>
   ) : null;
 }

@@ -19,8 +19,13 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
-    "onlyReads": false
+    "onlyReads": false,
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
+    }
   },
   {
     "id": "t-late",
@@ -42,8 +47,13 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
-    "onlyReads": false
+    "onlyReads": false,
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
+    }
   },
   {
     "id": "t-drafts",
@@ -65,8 +75,13 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
-    "onlyReads": false
+    "onlyReads": false,
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
+    }
   },
   {
     "id": "t-replay",
@@ -88,8 +103,13 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
-    "onlyReads": false
+    "onlyReads": false,
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
+    }
   },
   {
     "id": "t-logs",
@@ -111,8 +131,13 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
-    "onlyReads": false
+    "onlyReads": false,
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
+    }
   },
   {
     "id": "t-names",
@@ -134,8 +159,13 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
-    "onlyReads": false
+    "onlyReads": false,
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
+    }
   },
   {
     "id": "t-pays",
@@ -157,8 +187,13 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
-    "onlyReads": false
+    "onlyReads": false,
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
+    }
   },
   {
     "id": "t-guide",
@@ -180,8 +215,13 @@
     ],
     "stage": "open",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
-    "onlyReads": false
+    "onlyReads": false,
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
+    }
   },
   {
     "id": "t-index",
@@ -203,7 +243,12 @@
     ],
     "stage": "on_its_way",
     "waits": [],
+    "followed": [],
     "waitedForBy": [],
-    "onlyReads": false
+    "onlyReads": false,
+    "priority": {
+      "level": "normal",
+      "from": "nobody"
+    }
   }
 ]

@@ -15,6 +15,7 @@ pub mod may_create;
 pub mod own_work;
 pub mod phase;
 pub mod point;
+pub mod priority;
 pub mod question;
 #[cfg(test)]
 mod random;
@@ -50,8 +51,8 @@ pub enum ExecutionRoute {
     Managed {
         allow_automatic: bool,
     },
-    /// It may not be able to prove that nothing is left. So each run needs its own tap, also where
-    /// the owner approved others beforehand.
+    /// It may not be able to prove that nothing is left. So only what the owner asked for runs there,
+    /// also beforehand.
     Plugin,
 }
 
@@ -110,6 +111,19 @@ pub enum Trigger {
     Awaited,
     /// See [`beforehand`].
     ApprovedStart,
+    /// The owner answered the question that the last run ended with, and let the phase go on with
+    /// the same tap.
+    Answered,
+}
+
+impl Trigger {
+    /// A tap of the owner was for exactly this start, now or before.
+    fn is_the_owners(self) -> bool {
+        matches!(
+            self,
+            Self::OwnerRequest | Self::ApprovedStart | Self::Answered
+        )
+    }
 }
 
 /// See decision 003.
@@ -179,10 +193,11 @@ impl RoutePolicy {
                 ExecutionRoute::PersonalSubscription(_) | ExecutionRoute::Plugin,
                 Trigger::SharedJob,
             ) => Disposition::Block,
-            (ExecutionRoute::Plugin, trigger) if trigger != Trigger::OwnerRequest => {
-                Disposition::Inbox
-            }
-            (_, trigger) if self.budget == Budget::NotSet && trigger != Trigger::OwnerRequest => {
+            (ExecutionRoute::Plugin, trigger) if !trigger.is_the_owners() => Disposition::Inbox,
+            (_, trigger)
+                if self.budget == Budget::NotSet
+                    && !matches!(trigger, Trigger::OwnerRequest | Trigger::Answered) =>
+            {
                 Disposition::Inbox
             }
             // Money for each word, and the page of such an account does not say yet that this can
@@ -201,12 +216,13 @@ impl RoutePolicy {
                 | Trigger::LeadQuestion
                 | Trigger::Awaited,
             ) if !(self.balanced && may_start_itself) => Disposition::Inbox,
-            // The last one is the owner's own request too, only earlier. So Ask me does not count
-            // for it, and a Claude plan takes it as well.
+            // The first three are the owner's own request, only the last two are from before. So Ask
+            // me does not count for them, and a Claude plan takes them as well.
             (
                 _,
                 Trigger::OwnerRequest
                 | Trigger::ApprovedStart
+                | Trigger::Answered
                 | Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
@@ -278,19 +294,27 @@ mod tests {
     }
 
     #[test]
-    fn what_the_owner_approved_starts_on_every_plan_but_not_without_a_budget() {
-        let on = |plan, budget| {
+    fn what_the_owner_approved_starts_everywhere_but_not_without_a_budget() {
+        let on = |route, budget, trigger| {
             let policy = RoutePolicy {
                 balanced: false,
                 budget,
-                ..allowed(ExecutionRoute::PersonalSubscription(plan))
+                ..allowed(route)
             };
-            policy.evaluate(Trigger::ApprovedStart, Pace::Runs)
+            policy.evaluate(trigger, Pace::Runs)
         };
-        for plan in PLANS {
-            assert_eq!(on(plan, Budget::Left), Disposition::EligibleForDispatch);
-            assert_eq!(on(plan, Budget::NotSet), Disposition::Inbox);
-            assert_eq!(on(plan, Budget::Spent), Disposition::Block);
+        let plans = PLANS.map(ExecutionRoute::PersonalSubscription);
+        for route in plans.into_iter().chain([ExecutionRoute::Plugin]) {
+            for trigger in [Trigger::ApprovedStart, Trigger::Answered] {
+                let yes = Disposition::EligibleForDispatch;
+                assert_eq!(on(route, Budget::Left, trigger), yes, "{route:?}");
+                assert_eq!(on(route, Budget::Spent, trigger), Disposition::Block);
+            }
+            let without = |trigger| on(route, Budget::NotSet, trigger);
+            assert_eq!(without(Trigger::ApprovedStart), Disposition::Inbox);
+            // One run that they asked for a moment ago, as with a tap on Continue.
+            let answered = without(Trigger::Answered);
+            assert_eq!(answered, Disposition::EligibleForDispatch);
         }
     }
 
@@ -306,6 +330,7 @@ mod tests {
             Trigger::LeadQuestion,
             Trigger::Awaited,
             Trigger::ApprovedStart,
+            Trigger::Answered,
         ];
         let routes = [
             ExecutionRoute::PersonalSubscription(Subscription::Claude),
@@ -336,14 +361,14 @@ mod tests {
     }
 
     #[test]
-    fn each_run_through_a_plugin_needs_its_own_tap() {
+    fn a_plugin_runs_only_what_the_owner_asked_for() {
         let on = |trigger| allowed(ExecutionRoute::Plugin).evaluate(trigger, Pace::Runs);
         assert_eq!(on(Trigger::OwnerRequest), Disposition::EligibleForDispatch);
         // A Lead that wakes, a restart after a failure, and all the rest. A Lead starts no worker.
         for by in [
             Trigger::LeadQuestion,
             Trigger::Replacement,
-            Trigger::ApprovedStart,
+            Trigger::Awaited,
             Trigger::ChosenComment,
             Trigger::ExternalMessage,
             Trigger::FollowUp,
@@ -376,7 +401,7 @@ mod tests {
                 let answer = on(Budget::NoLimit, true, trigger);
                 assert_eq!(answer, Disposition::Inbox, "{trigger:?}");
             }
-            for trigger in [OwnerRequest, ApprovedStart] {
+            for trigger in [OwnerRequest, ApprovedStart, Answered] {
                 let answer = on(Budget::NoLimit, false, trigger);
                 assert_eq!(answer, Disposition::EligibleForDispatch, "{trigger:?}");
             }

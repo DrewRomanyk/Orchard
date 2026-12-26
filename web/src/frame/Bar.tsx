@@ -1,0 +1,95 @@
+import { createContext, useContext, useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Button, buttonVariants } from "../components/button.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { ChevronDown } from "../components/icons.tsx";
+import { goes } from "../ui/moved.ts";
+import { cn } from "cn";
+
+// Two places of the frame that a page fills: the end of the bar on top, and the bar at the bottom that holds what the owner decides.
+// A panel beside the page has a bar at the bottom of its own.
+
+const END = "bar-end";
+const Dock = createContext("dock");
+
+/** Whatever is decided in here, beside a page, is decided at the bottom of this. */
+export const DockBeside = ({ children }: { children: ReactNode }) => <Dock value="dock-beside">{children}</Dock>;
+
+/** Something stands in the place of what the owner decides on: what of the task that is, and the way back. `commit` is whose files or checks they are. */
+export interface Covers { commit: string | undefined; back: string; leave: () => void }
+export const Covered = createContext<Covers | undefined>(undefined);
+
+/** Leads back to what the owner decides on. */
+export const Uncover = ({ of: { back, leave } }: { of: Covers }) => <Button onClick={leave}>{back}</Button>;
+
+/** Where the page puts what belongs to it into the bar on top. */
+export const BarEndPlace = () => <div id={END} className="ml-auto flex shrink-0 items-center gap-1 pl-2 empty:hidden" />;
+
+/** Stays at the bottom of the window while there is something to decide. It is the last thing of a page, also for a keyboard. */
+export const DockPlace = ({ className }: { className?: string }) => (
+  <div id={useContext(Dock)} className={cn("sticky bottom-0 z-5 mt-auto border-t border-border bg-background px-(--gutter) py-2.75 font-sans text-base empty:hidden", className)} />
+);
+
+const never = () => () => {};
+/** The place is there once the frame is drawn, which can be right after the page. */
+function usePlaceOf(id: string): Element | null {
+  const [now, watch] = [() => document.getElementById(id), (told: () => void) => {
+    if (document.getElementById(id)) return never();
+    const look = new MutationObserver(() => { if (document.getElementById(id)) { look.disconnect(); told(); } });
+    look.observe(document.body, { childList: true, subtree: true });
+    return () => look.disconnect();
+  }];
+  return useSyncExternalStore(watch, now, () => null);
+}
+
+function Into({ id, children }: { id: string; children: ReactNode }) {
+  const place = usePlaceOf(id);
+  return place && createPortal(children, place);
+}
+
+export const BarEnd = ({ children }: { children: ReactNode }) => <Into id={END}>{children}</Into>;
+
+/**
+ * Why a button is off stands beside it, so that the bar keeps its height. News of what changed takes a line of its own above.
+ * On a phone each notice does, over the whole width. No button may move for it, or the next tap meets another one.
+ */
+const ACTS = "**:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[.act]:items-center **:[.act]:gap-x-3 [&_.act>:is(.changed,.trouble)]:basis-full @max-xl:*:[.act]:contents @max-xl:[&_[data-ways]>.act]:flex-auto @max-xl:[&_[data-ways]>.act]:flex-wrap-reverse @max-xl:[&_.act>button]:min-h-11 @max-xl:[&_.act>button]:flex-auto @max-xl:[&_.act>:is(.hint,.changed,.trouble)]:order-1 @max-xl:[&_.act>.hint]:w-0 @max-xl:[&_.act>.hint]:min-w-full @max-xl:[&_.act>.hint]:text-center";
+
+/**
+ * What the owner decides here, with what comes next at its left. The filled button stands last, and on a phone on top.
+ * `above` has what belongs to the decision, such as a field. While something covers what the decision rests on, there is
+ * only the way back, unless everything it rests on stands `here` in the bar.
+ */
+export function Decide({ next, above, here = false, children }: { next?: ReactNode; above?: ReactNode; here?: boolean; children?: ReactNode }) {
+  const covered = useContext(Covered);
+  // The next decision takes its place, with other buttons.
+  useLayoutEffect(() => goes, []);
+  return (
+    <Into id={useContext(Dock)}>
+      <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
+        {(!covered || here) && above}
+        <div className={`flex items-center justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:items-start @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>
+          {next && <p className="flex-1 self-center text-sm text-muted-foreground @max-3xl:hidden">{next}</p>}
+          {covered && !here ? <Uncover of={covered} /> : children}
+        </div>
+      </div>
+    </Into>
+  );
+}
+
+/** Other ways to do what the filled button does. They change what that button says, and only it does something. */
+export function Ways<T extends string>({ of, value, onValue, children }: { of: Record<T, string>; value: T; onValue: (value: T) => void; children: ReactNode }) {
+  return (
+    <div data-ways="" className="flex min-w-0 items-end gap-px @max-xl:flex-auto [&>.act]:min-w-0 [&>.act]:flex-auto [&>.act>button]:rounded-r-none">
+      {children}
+      <DropdownMenu>
+        <DropdownMenuTrigger aria-label="Other ways" className={cn(buttonVariants({ variant: "default", size: "icon" }), "h-auto w-8 self-stretch rounded-l-none [.act:has(>button[aria-disabled=true])+&]:border [.act:has(>button[aria-disabled=true])+&]:border-dashed [.act:has(>button[aria-disabled=true])+&]:border-input [.act:has(>button[aria-disabled=true])+&]:bg-transparent [.act:has(>button[aria-disabled=true])+&]:text-muted-foreground @max-xl:h-11 @max-xl:self-auto")}><ChevronDown /></DropdownMenuTrigger>
+        <DropdownMenuContent align="end" side="top">
+          <DropdownMenuRadioGroup value={value} onValueChange={(next) => onValue(next as T)}>
+            {(Object.entries(of) as [T, string][]).map(([name, says]) => <DropdownMenuRadioItem key={name} value={name}>{says}</DropdownMenuRadioItem>)}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}

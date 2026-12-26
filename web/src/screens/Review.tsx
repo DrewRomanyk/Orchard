@@ -1,22 +1,25 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
 import type { Account, Incoming, Project, Review, StartReview, Task, TheirFile, Whose } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
+import { Again, Outside, PullRequest as PullRequestIcon } from "../components/icons.tsx";
+import { Input } from "../components/input.tsx";
 import { Doc, Inert, OneName, Said } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
 import { Act, Facts, Field, Missing, More, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useLook, useRead, useStatus, useUnsure, type Change } from "../ui/use.ts";
+import { focusOn, useChange, useDraft, useHost, useLook, useRead, useSettled, useStatus, useUnsure, type Change } from "../ui/use.ts";
 import { count, list, short } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, tooOpen, type InThePause, type Terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
+import { projectPullLink, prState } from "./pullRequestView.ts";
 
 const FOUND = "found";
 const Name = ({ of }: { of: string }) => <code><OneName text={of} /></code>;
@@ -36,17 +39,11 @@ export function ReviewPage({ projectId, link }: { projectId: string; link: strin
 function Page({ project, link }: { project: Project; link: string | undefined }) {
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
-      <div className="grid gap-1">
-        <p className="text-sm"><a className="text-primary" href={href(["projects", project.id])}><Inert text={project.name} /></a></p>
-        <Title name="Review a pull request" className="font-sans text-xl font-bold tracking-normal">Review a pull request</Title>
-      </div>
+      <Title name="Review a pull request" className="font-sans text-xl font-bold tracking-normal">Review a pull request</Title>
       {project.upstream ? (
-        <>
-          <p className="text-muted-foreground">An agent reads what somebody opened at <Name of={project.upstream.repository} /> and tells you what is wrong with it. Nothing goes to GitHub, and nothing is merged.</p>
-          <Asked key={link} project={project} link={link} />
-        </>
+        <Asked project={project} link={link} />
       ) : (
-        <p>First name the repository on GitHub in <a className="text-primary" href={href(["projects", project.id, "settings"])}>the settings of the project</a>. Orchard reviews only pull requests that were opened there.</p>
+        <p className="text-muted-foreground">Set a GitHub repository in <a className="text-primary" href={href(["projects", project.id, "settings"])}>project settings</a> first.</p>
       )}
     </div>
   );
@@ -64,37 +61,68 @@ function Asked({ project, link }: { project: Project; link: string | undefined }
   const again = () => { if (path) void host.again(path); };
   return (
     <>
-      <Which project={project} link={link} again={again} busy={look === "asking"} />
-      {link !== undefined && <Look project={project} link={link} looked={looked} look={look} again={again} />}
+      <Which project={project} link={link} />
+      {link !== undefined && <Look key={link} project={project} link={link} looked={looked} look={look} again={again} />}
     </>
   );
 }
 
-/** `busy` is about the pull request that is on screen. Another one can be asked for meanwhile. */
-function Which({ project, link, again, busy }: { project: Project; link: string | undefined; again: () => void; busy: boolean }) {
-  const { online } = useStatus();
+/** Paste a link for automatic lookup, or pick an already tracked pull request for this repository. */
+function Which({ project, link }: { project: Project; link: string | undefined }) {
+  const upstream = project.upstream!;
   const [written, write] = useDraft<string>(fieldOf(project));
   const text = written ?? link ?? "";
-  const wanted = text.trim();
-  const off = !wanted || wanted === link && (busy || !online);
-  const look = () => {
-    if (off) return;
+  const settled = useSettled(text);
+  const artifacts = useRead(paths.read.artifacts).value;
+  const pickable = (artifacts ?? []).filter((one) =>
+    one.kindId === "orchard/pull-request" && one.link !== undefined
+    && projectPullLink(one.link, upstream.host, upstream.repository) !== undefined
+    && one.link !== link && !["merged", "closed"].includes(prState(one) ?? ""));
+
+  const at = (wanted: string) => href(["projects", project.id, "review"], { link: wanted });
+  const open = (wanted: string) => {
     write(undefined);
-    if (wanted === link) again();
-    else go(href(["projects", project.id, "review"], { link: wanted }));
+    go(at(wanted));
     focusOn(FOUND);
   };
+
+  // Nobody tapped, so the focus stays in the field, where the owner may still be typing.
+  const matched = written === undefined || settled !== written ? undefined : projectPullLink(settled, upstream.host, upstream.repository);
+  useEffect(() => {
+    if (matched === undefined) return;
+    write(undefined);
+    if (matched !== link) go(at(matched), { replace: link !== undefined });
+  }, [matched]);
+
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
-      <Field label="Link to the pull request">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
+      <Field label="Pull request link">
         {(ids) => (
-          <input {...ids} type="url" value={text} autoComplete="off" placeholder={`https://${project.upstream!.host}/${project.upstream!.repository}/pull/1`}
+          <Input {...ids} type="url" value={text} autoComplete="off" placeholder={`https://${upstream.host}/${upstream.repository}/pull/1`}
             onChange={(e) => write(e.target.value === (link ?? "") ? undefined : e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.repeat) look(); }} />
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.repeat) return;
+              const wanted = text.trim();
+              if (wanted && wanted !== link) open(wanted);
+            }} />
         )}
       </Field>
-      <Button variant="outline" aria-disabled={off} onClick={look}>{wanted && wanted === link ? "Look again" : "Look at it"}</Button>
-      <p className="text-sm text-muted-foreground">Looking runs none of its code and starts nothing.</p>
+      {pickable.length > 0 && (
+        <div className="grid gap-1.5">
+          <p className="text-sm text-muted-foreground">Or pick one</p>
+          <ul className="grid list-none divide-y divide-border rounded-lg border border-border">
+            {pickable.slice(0, 5).map((one) => (
+              <li key={one.id}>
+                <button type="button" className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left hover:bg-hover touch:min-h-touch" onClick={() => open(one.link!)}>
+                  <PullRequestIcon className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate font-medium"><Inert text={one.title} /></span>
+                  <span className="shrink-0 text-sm text-muted-foreground">#{one.link!.split("/").at(-1)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -121,6 +149,7 @@ interface Tapped { look: string; read: Read; pause: InThePause | undefined; acco
 interface Sent { start: Omit<StartReview, "requestId">; name: string; draft: string }
 
 function Look({ project, link, looked: { value, refusal }, look, again }: { project: Project; link: string; looked: Loaded<Incoming>; look: ReturnType<typeof useLook>; again: () => void }) {
+  const { online } = useStatus();
   const accounts = useAccounts().value;
   const [chosen, choose] = useState<string>();
   const path = paths.project(project.id) + "/reviews";
@@ -139,18 +168,45 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
   };
   // Nobody knows whether it arrived, whatever GitHub says since. Only the very same can be sent again: another one would be a second review.
   const lost = sent && (unsure || repeats && change.busy) ? sent : undefined;
+  const eligible = value && accounts?.find((a) => tooOpen(a, value.whose) === undefined && notReady(a) === undefined && a.budget !== "spent");
+  // The first one that fits stands there. It never becomes another one by itself, because the button names it.
+  const [first, setFirst] = useState<string>();
+  if (first === undefined && eligible) setFirst(eligible.id);
+  const selected = chosen ?? first;
   // Up here, so that what the owner read is still known after a refusal in between.
   const shown = useShown<Tapped>(value && accounts && { look: value.look, read: readOf(value), pause: pauseFor(project), accounts: accounts.map(terms) }, {
-    look: () => undefined, read: readChanged, pause: pauseChanged, accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
+    look: () => undefined, read: readChanged, pause: pauseChanged, accounts: (was, now) => accountsChanged(was, now, selected ?? ""),
   });
   return (
     <section aria-labelledby={FOUND} className={cardVariants()}>
-      <h2 id={FOUND} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{value ? <>Pull request #<Inert text={value.id.name} /></> : "Pull request"}</h2>
-      {(value || refusal) && look === "asking" && <p className="text-muted-foreground" role="status" aria-busy="true">Asking GitHub again. This can take a minute.</p>}
-      {(value || refusal) && look === "unanswered" && <p className="note" role="status">No new answer came from GitHub.{value ? <> This is from <When at={value.readAt} />.</> : " This is from before."}</p>}
-      {value ? <Found project={project} link={link} of={value} accounts={accounts} shown={shown} chosen={chosen} choose={choose} asking={look === "asking"} change={change} lost={lost !== undefined} send={(one) => send(one, false)} />
+      <div className="flex items-start justify-between gap-2">
+        <div className="grid min-w-0 gap-0.5">
+          <h2 id={FOUND} tabIndex={-1} className="scroll-mt-16 text-lg font-semibold">{value ? <>Pull request #<Inert text={value.id.name} /></> : "Pull request"}</h2>
+          {value && (
+            <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+              <span><Author author={value.author} /></span>
+              <span>· <From whose={value.whose} copy={value.copy} /></span>
+              <span>→ <Name of={value.onto} /></span>
+              <span>· read <When at={value.readAt} /></span>
+            </p>
+          )}
+        </div>
+        <span className="flex shrink-0 items-center gap-1">
+          <Button variant="ghost" size="icon" aria-label="Refresh" disabled={look === "asking" || !online} focusableWhenDisabled onClick={again}>
+            <Again className={look === "asking" ? "animate-spin motion-reduce:animate-none" : ""} />
+          </Button>
+          {value && value.link.startsWith(`https://${value.host}/`) && (
+            <a href={value.link} target="_blank" rel="noreferrer" aria-label={`Open #${value.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
+              <Outside className="size-4" />
+            </a>
+          )}
+        </span>
+      </div>
+      {(value || refusal) && look === "asking" && <p className="text-sm text-muted-foreground" role="status" aria-busy="true">Refreshing from GitHub…</p>}
+      {(value || refusal) && look === "unanswered" && <p className="note" role="status">Could not reach GitHub.{value ? <> Showing data from <When at={value.readAt} />.</> : ""}</p>}
+      {value ? <Found project={project} link={link} of={value} accounts={accounts} shown={shown} chosen={selected} choose={choose} asking={look === "asking"} change={change} lost={lost !== undefined} send={(one) => send(one, false)} />
         : refusal ? <p className="note" role="alert"><Inert text={refusal.message} /></p>
-        : <p className="text-muted-foreground" role="status" aria-busy="true">Asking GitHub for it. This can take a minute.</p>}
+        : <p className="text-muted-foreground" role="status" aria-busy="true">Reading pull request from GitHub…</p>}
       {lost && <Lost path={path} sent={lost} change={change} send={() => send(lost, true)} />}
     </section>
   );
@@ -161,13 +217,11 @@ function Lost({ path, sent: { start, name }, change, send }: { path: string; sen
   return (
     <>
       <Unsure at={path} what="review" where="the project" />
-      <Act look="go" change={change} shown={shown} onAct={send}><span>Start the review of #<OneName text={start.id.name} /> with <Inert text={name} /></span></Act>
-      <OneCommit version={start.version} />
+      <Act look="go" change={change} shown={shown} onAct={send}><span>Review #<OneName text={start.id.name} /> with <Inert text={name} /></span></Act>
+      <p className="text-sm text-muted-foreground">Commit <code>{short(start.version)}</code>.</p>
     </>
   );
 }
-
-const OneCommit = ({ version }: { version: string }) => <p className="text-muted-foreground">It is about commit <code>{short(version)}</code> only. Whatever is pushed later needs another review.</p>;
 
 function Found({ project, link, of, accounts, shown, chosen, choose, asking: again, change, lost, send }: {
   project: Project; link: string; of: Incoming; accounts: Account[] | undefined; shown: Shown<Tapped>; chosen: string | undefined; choose: (account: string) => void;
@@ -184,9 +238,9 @@ function Found({ project, link, of, accounts, shown, chosen, choose, asking: aga
   const asking = choosing.of(chosen);
   const whyNot = (a: Account) => tooOpen(a, of.whose) ?? notReady(a);
   const off =
-    written && written !== link ? "The field above holds another link. Look at that one, or clear the field."
-    : again ? "Off until GitHub has answered."
-    : !account ? "Choose an agent first."
+    written && written !== link ? "Press Enter above to load the new link, or clear the field."
+    : again ? "Waiting for GitHub…"
+    : !account ? "Choose a reviewer first."
     : whyNot(account) ? whyNot(account)
     : account.budget === "spent" ? "This account’s budget is used up."
     : notNamed(asking);
@@ -194,17 +248,20 @@ function Found({ project, link, of, accounts, shown, chosen, choose, asking: aga
     <>
       <About of={of} />
       <Fields change={change} unsure={lost}>
-        <TheirChecks of={of} runs={runs} set={(yes) => (others ? allow(yes) : setWithout(!yes))} off={shown.changed.length > 0} />
-        <fieldset>
-          <legend className="font-semibold">Which agent reviews it?</legend>
+        {of.checks.length > 0 && <TheirChecks of={of} runs={runs} set={(yes) => (others ? allow(yes) : setWithout(!yes))} off={shown.changed.length > 0} />}
+        <fieldset className="grid gap-1.5">
+          <legend className="text-sm font-semibold">Reviewer</legend>
           <Wait of={accounts ? { value: accounts } : {}} what="accounts">
-            {(all) => (all.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Accounts</a>.</p> : (
+            {(all) => (all.length === 0 ? <p className="text-muted-foreground">No agent configured. Open <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</p> : (
               <Choices>
-                {all.map((a) => (
-                  <Choice key={a.id} group="reviewer" checked={a.id === chosen} disabled={whyNot(a) !== undefined} onChoose={() => choose(a.id)} title={<Inert text={a.name} />}>
-                    {tooOpen(a, of.whose) ?? <>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></>}
-                  </Choice>
-                ))}
+                {all.map((a) => {
+                  const blocked = whyNot(a);
+                  return (
+                    <Choice key={a.id} group="reviewer" checked={a.id === chosen} disabled={blocked !== undefined} onChoose={() => choose(a.id)} title={<Inert text={a.name} />}>
+                      {blocked ?? (a.budget === "spent" ? "Budget used up" : undefined)}
+                    </Choice>
+                  );
+                })}
               </Choices>
             ))}
           </Wait>
@@ -213,46 +270,54 @@ function Found({ project, link, of, accounts, shown, chosen, choose, asking: aga
       {accounts?.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
       {account && (
         <>
-          <Facts rows={[["Who pays", <Inert text={account.pays} />], ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />] as [string, ReactNode]] : [])]} />
-          <RunsAs account={account} />
           <Limit account={account} />
           <Kept account={account} />
-          <Through account={account} who="worker" />
-          <ChooseAsks group="reviewer" account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />
         </>
       )}
-      {project.paused && <p className="note"><b><Inert text={project.name} /> is paused.</b> With this tap the review starts, and everything else stays paused.</p>}
-      <More title="What the reviewer is told">{() => (
-        <>
-          <p className="text-muted-foreground">With the tap below you approve this. The words of the author stand at its end, marked as theirs.</p>
-          <Doc text={of.design} top={3} />
-        </>
+      {project.paused && <p className="note"><b><Inert text={project.name} /> is paused.</b> This review will start; other work stays paused.</p>}
+      {!lost && (
+        <Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
+          const on = was.accounts.find((a) => a.id === chosen);
+          if (!on) return;
+          const { read } = was;
+          const start = {
+            look: was.look, id: read.id, version: read.version, design: read.design, checks: runs ? read.checks : [],
+            ...chosenAccount(on), ...sentAsks(asking), ...was.pause,
+          };
+          send({ start, name: on.name, draft: choosing.draft });
+        }}>
+          <span>{account?.limit ? "Try review of" : "Review"} #<OneName text={of.id.name} />{account && <> with <Inert text={account.name} /></>}</span>
+        </Act>
+      )}
+      <More title="Details">{() => (
+        <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
+          <Facts rows={[
+            ["Commit", <><code>{short(of.version)}</code> against <code>{short(of.base)}</code></>],
+            ["Link", <Link host={of.host} link={of.link} />],
+            ...(of.keptOut.length > 0 ? [["Excluded checks", <><Inert text={list(of.keptOut)} /> (require network)</>] as [string, ReactNode]] : []),
+            ...(account ? [
+              ["Who pays", <Inert text={account.pays} />] as [string, ReactNode],
+              ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />] as [string, ReactNode]] : []),
+            ] : []),
+          ]} />
+          {account && <RunsAs account={account} />}
+          {account && <Through account={account} who="worker" />}
+          {account && <ChooseAsks group="reviewer" account={account} asking={asking} onAsk={(next) => choosing.ask(account.id, next)} />}
+          <More title="Review brief">{() => <Doc text={of.design} top={4} />}</More>
+        </div>
       )}</More>
-      {!lost && <><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
-        const on = was.accounts.find((a) => a.id === chosen);
-        if (!on) return;
-        const { read } = was;
-        const start = {
-          look: was.look, id: read.id, version: read.version, design: read.design, checks: runs ? read.checks : [],
-          ...chosenAccount(on), ...sentAsks(asking), ...was.pause,
-        };
-        send({ start, name: on.name, draft: choosing.draft });
-      }}>
-        <span>{account?.limit ? "Try the review anyway, of" : "Start the review of"} #<OneName text={of.id.name} />{account && <> with <Inert text={account.name} /></>}</span>
-      </Act>
-      <OneCommit version={of.version} /></>}
     </>
   );
 }
 
 /** Where its branch is, in words that say whose it is. */
 function From({ whose, copy }: { whose: Whose; copy: string | undefined }) {
-  if (whose === "place") return <>A branch in the repository itself</>;
-  if (whose === "own_copy") return <>{copy === undefined ? "A copy" : <Name of={copy} />}, a copy of the same owner</>;
-  return <><b>Somebody else’s copy</b>{copy === undefined ? ", which was removed since" : <>, <Name of={copy} /></>}</>;
+  if (whose === "place") return <>branch in this repository</>;
+  if (whose === "own_copy") return <>{copy === undefined ? "same owner’s fork" : <Name of={copy} />}</>;
+  return <><b className="font-semibold text-foreground">fork</b>{copy !== undefined ? <> (<Name of={copy} />)</> : " (deleted)"}</>;
 }
 
-const Author = ({ author }: { author?: string | undefined }) => (author === undefined ? <>Somebody whose account was removed</> : <Inert text={author} />);
+const Author = ({ author }: { author?: string | undefined }) => (author === undefined ? <>deleted account</> : <Inert text={author} />);
 
 /** The Host made it from the number. Anything else would be somebody's words. */
 export const Link = ({ host, link }: { host: string; link: string }) => (link.startsWith(`https://${host}/`)
@@ -262,86 +327,91 @@ function About({ of }: { of: Incoming }) {
   const { earlier } = of;
   return (
     <>
-      <Facts rows={[
-        ["Link", <><Link host={of.host} link={of.link} />, read at <When at={of.readAt} /></>],
-        ["Written by", <Author author={of.author} />],
-        ["Comes from", <From whose={of.whose} copy={of.copy} />],
-        ["For", <Name of={of.onto} />],
-        ["Commit", <><code>{short(of.version)}</code>, compared with <code>{short(of.base)}</code></>],
-      ]} />
       {earlier && (
         <p className="note">
-          {earlier.version === of.version ? "This very commit has a review already: " : <>An earlier commit of it, <code>{short(earlier.version)}</code>, has a review: </>}
-          <a className="text-primary" href={href(["tasks", earlier.taskId])}><Inert text={earlier.title} /></a>. This makes a new task.
+          {earlier.version === of.version ? "This commit already has a review: " : <>Earlier commit <code>{short(earlier.version)}</code> was reviewed: </>}
+          <a className="text-primary" href={href(["tasks", earlier.taskId])}><Inert text={earlier.title} /></a>.
         </p>
       )}
-      <Said by="Its title, in the author’s words"><p><Inert text={of.title} /></p></Said>
-      {of.text.trim() ? (
-        <More title="Its text">{() => <Said by="In the author’s words"><Doc text={of.text} top={3} />{of.textCut && <p className="text-muted-foreground">It goes on at GitHub.</p>}</Said>}</More>
-      ) : <p className="text-muted-foreground">It has no text.</p>}
+      <Said by="Title"><p className="font-medium"><Inert text={of.title} /></p></Said>
+      {of.text.trim() && (
+        <More title="Description">{() => <Said by="Author’s description"><Doc text={of.text} top={3} />{of.textCut && <p className="text-sm text-muted-foreground">Continues on GitHub.</p>}</Said>}</More>
+      )}
       <TheirFiles of={of} />
     </>
   );
 }
 
 const WAS: Record<TheirFile["was"], string> = { added: "new", changed: "changed", removed: "removed" };
-const HOLDS: Record<TheirFile["holds"], string | undefined> = { ordinary: undefined, program: "can be run", link: "a link", submodule: "another repository" };
+const HOLDS: Record<TheirFile["holds"], string | undefined> = { ordinary: undefined, program: "executable", link: "symlink", submodule: "submodule" };
 const MOST = 8;
 
 function TheirFiles({ of: { files, more, steering } }: { of: Incoming }) {
   const all = files.length + more;
   const rest = files.slice(MOST);
   const lines = (some: TheirFile[]) => some.map((file) => (
-    <li key={file.path}>
-      <Name of={file.path} /> <span className="text-sm text-muted-foreground">{[WAS[file.was], HOLDS[file.holds]].filter(Boolean).join(", ")}</span>
-      {file.steers && <b className="text-sm"> tells agents what to do</b>}
+    <li key={file.path} className="flex flex-wrap items-baseline gap-x-2">
+      <Name of={file.path} />
+      <span className="text-sm text-muted-foreground">{[WAS[file.was], HOLDS[file.holds]].filter(Boolean).join(", ")}</span>
+      {file.steers && <b className="text-sm">instructs agents</b>}
     </li>
   ));
   return (
     <section aria-labelledby="their-files" className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-      <h3 id="their-files" className="font-semibold">{all === 0 ? "It changes no file" : `${count(all, "file")} changed`}</h3>
+      <h3 id="their-files" className="text-sm font-semibold">{all === 0 ? "No files changed" : `${count(all, "file")} changed`}</h3>
       {steering > 0 && (
-        <p>
-          <b>{steering === 1 ? "One of them tells" : `${steering} of them tell`} agents what to do.</b> The reviewer’s own folder keeps {steering === 1 ? "it" : "them"} as
-          before this pull request. It sees the new {steering === 1 ? "one" : "ones"} only as a difference.
+        <p className="note">
+          <b>{steering === 1 ? "1 file instructs" : `${steering} files instruct`} agents.</b> The reviewer keeps the base copy and sees this only as a diff.
         </p>
       )}
-      <ul className="grid list-none gap-0.5">{lines(files.slice(0, MOST))}</ul>
+      {files.length > 0 && <ul className="grid list-none gap-0.5">{lines(files.slice(0, MOST))}</ul>}
       {rest.length > 0 && <More title={count(rest.length, "more file")}>{() => <ul className="grid list-none gap-0.5">{lines(rest)}</ul>}</More>}
-      {more > 0 && <p className="text-muted-foreground">And {count(more, "more file")}, which you can see at GitHub.</p>}
+      {more > 0 && <p className="text-sm text-muted-foreground">{count(more, "more file")} on GitHub.</p>}
     </section>
   );
 }
 
-function TheirChecks({ of: { checks, keptOut, whose }, runs, set, off }: { of: Incoming; runs: boolean; set: (yes: boolean) => void; off: boolean }) {
+function TheirChecks({ of: { checks, whose, author }, runs, set, off }: { of: Incoming; runs: boolean; set: (yes: boolean) => void; off: boolean }) {
+  const label = whose === "others_copy"
+    ? <>Run checks on {author ? <><Inert text={author} />’s</> : "this"} code</>
+    : "Run project checks on this pull request";
   return (
-    <section aria-labelledby="their-checks" className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-      <h3 id="their-checks" className="font-semibold">Checks</h3>
-      {checks.length > 0 ? (
-        <>
-          <Tick checked={runs} disabled={off} onTick={set}>Run the project’s checks on it</Tick>
-          <p><Inert text={list(checks)} />. <b>{checks.length === 1 ? "It runs" : "They run"} the code of this pull request on this computer,</b> in the closed room that every check has.{whose === "others_copy" && " This one comes from somebody else, so nothing of it runs before you say so."} The review works without {checks.length === 1 ? "it" : "them"} too.</p>
-        </>
-      ) : <p>{keptOut.length > 0 ? "None runs here." : "This project has none."} The reviewer only reads.</p>}
-      {keptOut.length > 0 && <p className="text-muted-foreground"><Inert text={list(keptOut)} /> never {keptOut.length === 1 ? "runs" : "run"} on a pull request, because {keptOut.length === 1 ? "it opens" : "they open"} this computer’s own network.</p>}
-    </section>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
+      <Tick checked={runs} disabled={off} onTick={set}>{label}</Tick>
+      <p className="pl-6.5 text-sm text-muted-foreground"><Inert text={list(checks)} />{whose === "others_copy" && " · runs in sandbox"}</p>
+    </div>
   );
 }
 
 /** On the task of a review: what it is about. All of it was fixed by the tap. */
-export function Reviews({ of }: { of: Review }) {
+export function Reviews({ of, projectId }: { of: Review; projectId: string }) {
   return (
     <section className={cardVariants()} aria-labelledby="reviews">
-      <h3 id="reviews" className="text-lg font-semibold">What is reviewed</h3>
-      <Facts rows={[
-        ["Pull request", <Link host={of.host} link={of.link} />],
-        ["Written by", <Author author={of.author} />],
-        ["Comes from", <From whose={of.whose} copy={of.copy} />],
-        ["Commit", <><code>{short(of.version)}</code>, read at <When at={of.readAt} /></>],
-        ["Checks", of.checks.length ? <><Inert text={list(of.checks)} />, on the author’s code</> : "None runs the author’s code"],
-        ...(of.follows === undefined ? [] : [["Before", <a className="text-primary" href={href(["tasks", of.follows])}>The review of an earlier look</a>] as [string, ReactNode]]),
-      ]} />
-      <p className="text-muted-foreground">What the reviewer says is an opinion. Accepting it ends this task, and merges and sends nothing.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="grid gap-0.5">
+          <h3 id="reviews" className="text-lg font-semibold">Pull request #<Inert text={of.id.name} /></h3>
+          <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+            <span><Author author={of.author} /></span>
+            <span>· <From whose={of.whose} copy={of.copy} /></span>
+            {of.follows && <span>· <a className="text-primary" href={href(["tasks", of.follows])}>Earlier review</a></span>}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <a className="inline-flex min-h-6 items-center text-sm font-medium text-primary touch:min-h-touch" href={href(["projects", projectId, "review"], { link: of.link })}>Review latest</a>
+          {of.link.startsWith(`https://${of.host}/`) && (
+            <a href={of.link} target="_blank" rel="noreferrer" aria-label={`Open #${of.id.name} on GitHub`} className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground touch:size-touch">
+              <Outside className="size-4" />
+            </a>
+          )}
+        </div>
+      </div>
+      <More title="Details">{() => (
+        <Facts rows={[
+          ["Pull request", <Link host={of.host} link={of.link} />],
+          ["Commit", <><code>{short(of.version)}</code>, read <When at={of.readAt} /></>],
+          ["Checks", of.checks.length ? <Inert text={list(of.checks)} /> : "None"],
+        ]} />
+      )}</More>
     </section>
   );
 }

@@ -8,12 +8,12 @@ use orchard_runner::{
     AgentRoom, Assignment, Ending, Event, GuardCommand, LineKind, Needs, Run, RunFolder, Tools,
     end_room,
 };
-use orchard_store::{LogKind, PluginAccount, Worker};
+use orchard_store::{LogKind, NewLine, PluginAccount, Worker};
 use tokio::sync::{mpsc, watch};
 
 use super::{
     Orchard, Reply, blocking, places, rooms, runner,
-    runs::{GRACE, log_kind},
+    runs::{GRACE, new_line},
     sentence,
 };
 use crate::{
@@ -177,15 +177,17 @@ impl Orchard {
                         // The rest is Orchard's own, about the way out. That includes the one
                         // problem that everybody has to see: it sent out more than the log holds.
                         Event::Line(line) if line.kind == LineKind::Problem && !line.always => {
-                            lines.push((LogKind::Room, line.text));
+                            lines.push(NewLine {
+                                kind: LogKind::Room,
+                                ..new_line(line)
+                            });
                         }
-                        Event::Line(line) => lines.push((log_kind(line.kind), line.text)),
+                        Event::Line(line) => lines.push(new_line(line)),
                         Event::Ended(ended) => how = Some(in_words(ended.ending)),
                         Event::Sign | Event::Answered(_) => {}
                     }
                 }
-                let lines: Vec<_> = lines.iter().map(|(kind, text)| (*kind, &**text)).collect();
-                orchard.write_down(&worker, &lines).await;
+                orchard.write_steps(&worker, lines).await;
             }
             let how = how.unwrap_or_else(|| "Orchard lost sight of it.".into());
             tell.send_replace(Some(how));

@@ -1,134 +1,232 @@
 import { many } from "../../mock/many.ts";
-import type { Page } from "@playwright/test";
-import { asBefore, audit, expect, sidebar, test } from "./orchard.ts";
+import { newTasks } from "../../mock/story.ts";
+import { related } from "../../mock/related.ts";
+import type { Locator, Page } from "@playwright/test";
+import { audit, expect, more, needsYou, pick, sidebar, test } from "./orchard.ts";
 
-/** Chooses one row of a list that narrows another one. */
-async function narrow(page: Page, list: "Project" | "Kind" | "Initiative", to: string | RegExp): Promise<void> {
-  await page.getByRole("button", { name: `${list}: ` }).click();
-  await page.getByRole("menu", { name: `${list}: ` }).getByRole("menuitemradio", { name: to, exact: true }).click();
+/** Chooses one row of the list of initiatives. */
+async function narrow(page: Page, to: string | RegExp): Promise<void> {
+  await page.getByRole("button", { name: "Initiative: " }).click();
+  await page.getByRole("menu", { name: "Initiative: " }).getByRole("menuitemradio", { name: to, exact: true }).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
 const phone = () => test.info().project.name === "phone";
+const main = (page: Page) => page.getByRole("main");
+const rows = (page: Page) => main(page).getByRole("listitem");
+const row = (page: Page, title: string) => rows(page).filter({ has: page.locator("a[data-task]").filter({ hasText: title }) });
+const group = (page: Page, name: string) => main(page).getByRole("region", { name: new RegExp(`^${name}`) });
+const names = (of: Locator) => of.locator("a[data-task]");
+/** How many rows need the owner. */
+const needing = (page: Page) => group(page, "Needs you").getByRole("listitem").count();
 
-test("all work lists every task under its project, with what it is at", async ({ page, orchard }) => {
+test("all work lists every task by what it is at, and says what each one needs or does", async ({ page, orchard }) => {
   await orchard.open();
   await (await sidebar(page)).getByRole("link", { name: "All work" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("All work");
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  const own = page.getByRole("region", { name: "Orchard", exact: true });
-  await expect(own.getByRole("listitem")).toHaveCount(9);
-  await expect(own).toContainText("1 of 9 done");
-  const row = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title });
-  await expect(row("Refuse late saves")).toContainText("Build: result ready");
-  await expect(row("Show who pays")).toContainText("Review: working");
-  await expect(row("Name branches the same way")).toContainText("The Lead is looking at a question");
-  await expect(row("Write the first-run guide")).toContainText("Design to approve");
-  await expect(row("Show who pays").getByRole("img", { name: "Build: done, Review: working" })).toBeVisible();
-});
-
-test("what changed last stands first", async ({ page, orchard }) => {
-  const own = orchard.mock.world.tasks.filter((task) => task.projectId === "prj-orchard");
-  own.forEach((task, i) => (task.updatedAt = `2026-07-0${1 + (i % 3)}T09:00:00.000Z`));
-  // Of those that changed at the same time, the Host gives the last ID first.
-  const order = [2, 1, 0].flatMap((day) => own.filter((_, i) => i % 3 === day).sort((a, b) => (a.id < b.id ? 1 : -1)).map((task) => task.title));
-  await orchard.open("work");
-  // Also within an initiative, and within what belongs to none.
-  const goal = orchard.mock.initiatives[0]!;
-  const inGoal = (title: string) => own.find((task) => task.title === title)!.initiativeId === goal.id;
-  await expect(page.getByRole("region", { name: goal.name }).getByRole("listitem").getByRole("link")).toHaveText(order.filter(inGoal));
-  await expect(page.getByRole("region", { name: "No initiative" }).getByRole("listitem").getByRole("link")).toHaveText(order.filter((title) => !inGoal(title)));
-  await page.goto(`${orchard.url}#/projects/prj-orchard`);
-  await expect(page.getByRole("region", { name: "Tasks" }).locator("a.cover")).toHaveText(order);
-});
-
-test("inside a project the tasks stand by initiative, and those that are complete stand last", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  const [one] = mock.initiatives;
-  const more = (id: string, name: string, rest: object) => mock.initiatives.push({ ...one!, id, name, tasks: [], ...rest });
-  more("i-new", "Nothing planned yet", { state: "empty" });
-  more("i-old", "Long complete", { state: "completed", confirmedAt: "2026-07-01T09:00:00.000Z", tasks: ["t-names"] });
-  mock.task("t-names").initiativeId = "i-old";
-  await orchard.open("work");
-  const own = page.getByRole("region", { name: "Orchard", exact: true });
-  const heads = own.getByRole("heading", { level: 3 });
-  await expect(heads).toHaveText([one!.name, "Nothing planned yet", "No initiative", "Long complete"]);
-  await expect(own.getByRole("region", { name: one!.name })).toContainText("Under way");
-  await expect(own.getByRole("region", { name: one!.name }).getByRole("listitem")).toHaveCount(3);
-  await expect(own.getByRole("region", { name: "Nothing planned yet" })).toContainText("No tasks yet");
-  await expect(own.getByRole("region", { name: "Long complete" }).getByRole("listitem")).toHaveCount(1);
-  // A project without an initiative says nothing about any.
-  await expect(page.getByRole("region", { name: "Engineering pack" }).getByRole("heading", { level: 3 })).toHaveCount(0);
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveText("All work");
+  await expect(title).toBeFocused();
+  await expect(main(page).getByRole("heading", { level: 2 })).toHaveText(["Needs you 7", "Being worked on 2", "Done 1"]);
+  await expect(rows(page)).toHaveCount(10);
+  await expect(row(page, "Keep unfinished edits")).toContainText("Question: How long should set-aside edits be kept?");
+  await expect(row(page, "Refuse late saves")).toContainText("Result: Late saves are refused");
+  await expect(row(page, "Write the first-run guide")).toContainText("Design: Read it and approve it");
+  await expect(row(page, "Say when a council is worth it")).toContainText("Engineering pack");
+  // The Lead looks at that one, so it needs nothing from the owner.
+  await expect(group(page, "Being worked on")).toContainText("The Lead looks at its question");
+  await expect(row(page, "Show who pays").getByRole("img", { name: "Build: done, Review: working, Merged: not yet" })).toBeVisible({ visible: !phone() });
   await audit(page);
-  // What has nothing to show of the chosen state is not named.
-  await page.getByRole("radio", { name: "Done" }).check();
-  await expect(heads).toHaveText([one!.name]);
-  await own.getByRole("link", { name: one!.name }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(one!.name);
 });
 
-test("all work can be narrowed to one initiative or to none, and Back finds it again", async ({ page, orchard }) => {
+test("what needs the owner stands in the order of Home, and the rest by priority", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.home.own.set("t-names", "urgent");
+  mock.home.own.set("t-council", "urgent");
+  await orchard.open();
+  await needsYou(page, 8);
+  const home = await page.getByRole("table", { name: "Needs you" }).getByRole("link").allTextContents();
+  const order = [...new Set(home.map((name) => name.replace(/^[^:]+: /, "")))];
+  await page.goto(`${orchard.url}#/work`);
+  await expect(names(group(page, "Needs you"))).toHaveText(order);
+  await expect(names(group(page, "Being worked on"))).toHaveText(["Name branches the same way everywhere", "Show who pays before every start"]);
+  await expect(row(page, "Name branches")).toContainText("Urgent");
+});
+
+test("what waits says for what, and with a merge or a flag also until when", async ({ page, orchard }) => {
+  related(orchard.mock);
+  await orchard.open("projects/prj-orchard");
+  await expect(row(page, "Book for a group")).toContainText("After “Hold a place while someone pays”");
+  await expect(row(page, "Book a whole course")).toContainText(/After “.+” and 2 more/);
+  await expect(row(page, "Remind people")).toContainText("After “Renew monthly passes automatically” is merged");
+});
+
+test("a list of new tasks stands with what needs the owner, on the page of its project too", async ({ page, orchard }) => {
+  const { world } = orchard.mock;
+  world.proposals.push({ ...newTasks(world.projects[0]!, world.packs[0]!), projectId: "prj-pack" });
+  await orchard.open("projects/prj-pack");
+  await expect(group(page, "Needs you").getByRole("listitem")).toHaveCount(2);
+  await group(page, "Needs you").getByRole("link", { name: "New tasks from the Lead" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/new tasks/i);
+});
+
+test("what needs the owner and is no task stands above every view, and a filter that hides some says how many", async ({ page, orchard }) => {
+  const { world } = orchard.mock;
+  world.proposals.push({ ...newTasks(world.projects[0]!, world.packs[0]!), projectId: "prj-orchard" });
+  await orchard.open("projects/prj-orchard");
+  await expect(group(page, "Needs you").getByRole("link", { name: "New tasks from the Lead" })).toBeVisible();
+  const hidden = page.getByRole("link", { name: /more needs? you$/ });
+  for (const view of ["Board", "Dependencies"]) {
+    await page.getByRole("radio", { name: view }).check();
+    await expect(group(page, "Also needs you").getByRole("listitem")).toHaveCount(1);
+    await expect(hidden).toHaveCount(0);
+  }
+  await audit(page);
+  await page.getByRole("radio", { name: "List" }).check();
+  await expect(group(page, "Being worked on")).toBeVisible();
+  const all = await needing(page);
+  await page.getByRole("radio", { name: "Board" }).check();
+  await narrow(page, /^Nothing is lost when a worker stops/);
+  await expect(group(page, "Also needs you")).toHaveCount(0);
+  await page.getByRole("radio", { name: "List" }).check();
+  await expect(group(page, "Needs you").getByRole("link", { name: /the Lead/ })).toHaveCount(0);
+  await expect(hidden).toHaveText(`${all - (await needing(page))} more need you`);
+  await hidden.click();
+  await expect(group(page, "Needs you").getByRole("listitem")).toHaveCount(all);
+  // They belong to no initiative.
+  await narrow(page, "Without an initiative");
+  await expect(group(page, "Needs you").getByRole("link", { name: "New tasks from the Lead" })).toBeVisible();
+});
+
+test("each place keeps the view that the owner chose there", async ({ page, orchard }) => {
+  related(orchard.mock);
   await orchard.open("work");
-  const rows = page.getByRole("main").getByRole("listitem");
+  const view = (name: string) => page.getByRole("radiogroup", { name: "View" }).getByRole("radio", { name });
+  await expect(view("List")).toBeChecked();
+  await view("Board").check();
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(view("List")).toBeChecked();
+  await view("Dependencies").check();
+  await page.goto(`${orchard.url}#/initiatives/i-renew`);
+  await expect(view("List")).toBeChecked();
+  await page.reload();
+  await page.goto(`${orchard.url}#/work`);
+  await expect(view("Board")).toBeChecked();
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(view("Dependencies")).toBeChecked();
+});
+
+test("the dependencies stand in an area for each initiative, from left to right", async ({ page, orchard }) => {
+  related(orchard.mock);
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("radio", { name: "Dependencies" }).check();
+  await expect(main(page).getByRole("heading", { level: 2 })).toHaveText(["Book in under a minute", "Passes renew by themselves", "Nobody waits at the front desk", "Without an initiative"]);
+  const book = main(page).getByRole("region", { name: "Book in under a minute" });
+  const left = async (name: string) => (await book.getByRole("listitem").filter({ has: page.getByRole("link", { name, exact: true }) }).boundingBox())!.x;
+  const [home, hold, all, course] = [await left("Remember the home gym"), await left("Hold a place while someone pays"), await left("Book for a group of friends"), await left("Book a whole course at once")];
+  expect(home).toBeLessThan(hold);
+  expect(hold).toBeLessThan(all);
+  expect(all).toBeLessThan(course);
+  // What is missing in another area stands here too, and what waits for more than its end looks different.
+  await expect(book.getByRole("listitem").filter({ has: page.getByRole("link", { name: /^Right time zone/ }) })).toContainText("Without an initiative");
+  await expect(book.locator("path[data-tie=flag]")).toHaveCount(1);
+  await expect(main(page).getByRole("region", { name: "Passes renew" }).locator("path[data-tie=merge]")).toHaveCount(1);
+  await expect(book.locator("path[data-tie=over]")).toHaveCount(1);
+  // “Hold a place” to the course says nothing that its way over the group does not say.
+  await expect(book.locator("path[data-tie]")).toHaveCount(6);
+  await audit(page);
+  // To a screen reader it is a list, which says in words what the lines say.
+  await expect(book.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Book for a group of friends", exact: true }) })).toContainText("Waits. Waits for “Hold a place while someone pays”.");
+  const link = book.getByRole("link", { name: "Book for a group of friends", exact: true });
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Book for a group of friends");
+});
+
+test("what is done and holds up nothing is only a number among the dependencies", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  related(mock);
+  for (const id of ["k-group", "k-course", "k-search", "k-zone", "k-qr"]) {
+    Object.assign(mock.task(id), { stage: "done", waits: [], initiativeId: undefined });
+    for (const phase of mock.task(id).phaseDetails) phase.status = "done";
+  }
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("radio", { name: "Dependencies" }).check();
+  const none = main(page).getByRole("region", { name: "Without an initiative" });
+  await expect(none.getByRole("link").first()).toBeHidden();
+  await none.getByText("5 done").click();
+  await none.getByRole("link", { name: "Check in with a QR code" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Check in with a QR code");
+});
+
+test("the board has a column for each group, and nothing on it can be dragged", async ({ page, orchard }) => {
+  await orchard.open("work");
+  await page.getByRole("radio", { name: "Board" }).check();
+  await expect(main(page).getByRole("heading", { level: 2 })).toHaveText(["Needs you 7", "Being worked on 2", "On its way 0", "Waits 0", "Done 1"]);
+  await expect(rows(page)).toHaveCount(10);
+  await expect(main(page).locator("[draggable]")).toHaveCount(0);
+  await audit(page);
+  await rows(page).getByRole("link", { name: "Write the first-run guide" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Write the first-run guide");
+});
+
+test("the work can be narrowed to one initiative or to none, and Back finds it again", async ({ page, orchard }) => {
+  await orchard.open("work");
   const choice = page.getByRole("button", { name: "Initiative: " });
-  await narrow(page, "Initiative", /^Nothing is lost when a worker stops ?Orchard$/);
-  await expect(rows).toHaveCount(3);
-  await expect(page.getByRole("main").getByRole("status")).toHaveText("3 tasks");
+  await narrow(page, /^Nothing is lost when a worker stops ?Orchard$/);
+  await expect(rows(page)).toHaveCount(3);
+  await expect(main(page).getByRole("status").first()).toHaveText("3 tasks");
   await expect(choice).toBeFocused();
-  // The same tasks, by state.
-  await page.getByRole("radio", { name: "By state" }).check();
-  await expect(rows).toHaveCount(3);
-  await rows.first().getByRole("link").click();
+  // Every view shows the same tasks.
+  await page.getByRole("radio", { name: "Board" }).check();
+  await expect(rows(page)).toHaveCount(3);
+  await names(main(page)).first().click();
   await page.goBack();
   await expect(choice).toHaveText("Nothing is lost when a worker stops");
-  await expect(rows).toHaveCount(3);
-  await narrow(page, "Initiative", "No initiative");
-  await expect(rows).toHaveCount(7);
-  // Another project has other initiatives. This one has none, so there is nothing to choose.
-  await narrow(page, "Project", "Engineering pack");
-  await expect(rows).toHaveCount(1);
-  await expect(choice).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(3);
+  await narrow(page, "Without an initiative");
+  await expect(rows(page)).toHaveCount(7);
   await page.goto(`${orchard.url}#/work?initiative=gone`);
-  await expect(rows).toHaveCount(10);
+  await expect(rows(page)).toHaveCount(10);
+  // It could once be narrowed to a project, which has its own page.
+  await page.goto(`${orchard.url}#/work?project=prj-orchard&initiative=i-handoff&state=needs`);
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\?initiative=i-handoff$/);
+  await expect(rows(page)).toHaveCount(3);
+  await page.getByRole("link", { name: "Its page" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing is lost when a worker stops");
 });
 
-test("two initiatives of the same name can be told apart, and a project without the chosen one says nothing", async ({ page, orchard }) => {
+test("two initiatives of the same name can be told apart", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [one] = mock.initiatives;
   const name = one!.name;
   mock.initiatives.push({ ...one!, id: "i-pack", projectId: "prj-pack", tasks: ["t-council"] }, { ...one!, id: "i-old", tasks: [], state: "completed", confirmedAt: "2026-07-01T09:00:00.000Z" });
   mock.task("t-council").initiativeId = "i-pack";
   await orchard.open("work");
-  const main = page.getByRole("main");
-  await expect(main.getByRole("region", { name: "No initiative Orchard" })).toBeVisible();
   await page.getByRole("button", { name: "Initiative: " }).click();
   const all = page.getByRole("menuitemradio");
-  await expect(all).toHaveText(["Every initiative", `${name} Orchard`, `${name} Orchard, complete`, `${name} Engineering pack`, "No initiative"]);
-  await all.nth(1).click();
-  await expect(main.getByRole("heading", { level: 2 })).toHaveText(["Orchard"]);
-  await expect(main, "nothing stands there for the project after it").not.toContainText(/\d$/);
-  await page.getByRole("button", { name: "Initiative: " }).click();
+  await expect(all).toHaveText(["Every initiative", `${name} Orchard`, `${name} Orchard, complete`, `${name} Engineering pack`, "Without an initiative"]);
   await all.nth(3).click();
   await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(main.getByRole("listitem")).toHaveText(/Say when a council is worth it/);
-  await expect(main.getByRole("heading", { level: 2 })).toHaveText(["Engineering pack"]);
+  await expect(rows(page)).toHaveText(/Say when a council is worth it/);
   await expect(page.getByRole("button", { name: "Initiative: " })).toHaveAccessibleName(`Initiative: ${name}, Engineering pack`);
   await audit(page);
   // Inside one project its name says nothing.
-  await narrow(page, "Project", "Orchard");
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
   await page.getByRole("button", { name: "Initiative: " }).click();
-  await expect(all).toHaveText(["Every initiative", name, `${name} Complete`, "No initiative"]);
+  await expect(all).toHaveText(["Every initiative", name, `${name} Complete`, "Without an initiative"]);
+  await all.nth(2).click();
+  await main(page).getByRole("link", { name: "Show every initiative" }).click();
+  await expect(rows(page)).toHaveCount(9);
 });
 
 test("without a task there is nothing to narrow to an initiative", async ({ page, orchard }) => {
   orchard.mock.world.tasks.length = 0;
   await orchard.open("work");
-  await expect(page.getByRole("main").getByText("No tasks yet.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Project: " })).toBeVisible();
+  await expect(main(page).getByText("No tasks yet.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Initiative: " })).toHaveCount(0);
 });
 
-test("no task is listed before it is known where, and without the initiatives the projects still say enough", async ({ page, orchard }) => {
+test("no task is listed before it is known where, and without the initiatives the rest is still there", async ({ page, orchard }) => {
   let go = () => {};
   const free = new Promise<void>((done) => (go = done));
   const others = Promise.all(["tasks", "inbox", "projects"].map((what) => page.waitForResponse(`**/api/${what}`)));
@@ -139,151 +237,47 @@ test("no task is listed before it is known where, and without the initiatives th
   await orchard.open("work");
   // Everything else is here, as the sidebar shows, and only the initiatives are missing.
   await others;
-  if (!phone()) await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: /^Needs you/ })).toContainText("8");
-  await expect(page.getByText("Loading all work…")).toBeVisible();
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(0);
+  if (!phone()) await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: /^Home/ })).toContainText("8");
+  await expect(page.getByText("Loading the work…")).toBeVisible();
+  await expect(rows(page)).toHaveCount(0);
   go();
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(10);
-  await expect(page.getByRole("main").getByRole("heading", { level: 3 })).toHaveCount(0);
+  await expect(rows(page)).toHaveCount(10);
 });
 
 test("only what needs the owner is amber", async ({ page, orchard }) => {
   await orchard.open("work");
-  const pieces = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title }).getByRole("img").locator("span")
-    .evaluateAll((all) => all.map((one) => /bg-(\w+)/.exec(one.className)![1]));
-  await expect(page.getByText("Show who pays").last()).toBeVisible();
-  expect(await pieces("Refuse late saves")).toEqual(["needs", "border"]);
-  expect(await pieces("Show who pays")).toEqual(["done", "working"]);
+  await page.getByRole("radio", { name: "Board" }).check();
+  const dots = (title: string) => row(page, title).getByRole("img").locator("span").evaluateAll((all) => all.map((one) => /border-(\w+)/.exec(one.className)![1]));
+  await expect(row(page, "Show who pays")).toBeVisible();
+  expect(await dots("Refuse late saves")).toEqual(["needs", "input", "input"]);
+  expect(await dots("Show who pays")).toEqual(["done", "working", "input"]);
   // Its phase asks something, but the Lead looks at that.
-  expect(await pieces("Name branches the same way")).toEqual(["border", "border"]);
-});
-
-test("what one chose to see stands in the address and is there again after Back", async ({ page, orchard }) => {
-  await orchard.open("work");
-  const rows = page.getByRole("main").getByRole("listitem");
-  await expect(rows).toHaveCount(10);
-  await page.getByRole("radio", { name: "Needs you" }).check();
-  await expect(rows).toHaveCount(7);
-  await expect(page.getByRole("main").getByRole("status")).toHaveText("7 tasks");
-  await page.getByRole("button", { name: "Project: " }).focus();
-  await narrow(page, "Project", "Engineering pack");
-  await expect(rows).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Project: " })).toBeFocused();
-  expect(page.url()).toMatch(/#\/work\?state=needs&project=/);
-  await rows.getByRole("link").click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Say when a council is worth it");
-  await page.goBack();
-  await expect(rows).toHaveCount(1);
-  await expect(page.getByRole("radio", { name: "Needs you" })).toBeChecked();
-
-  await page.getByRole("radio", { name: "Waiting" }).check();
-  await expect(rows).toHaveCount(0);
-  await page.getByRole("link", { name: "Show all work" }).click();
-  await expect(rows).toHaveCount(10);
-  // Nobody has to understand an address that is wrong.
-  await page.goto(`${orchard.url}#/work?state=toString&project=gone`);
-  await expect(rows).toHaveCount(10);
-  await expect(page.getByRole("radio", { name: "All" })).toBeChecked();
-});
-
-test("by state, every row names its project", async ({ page, orchard }) => {
-  await orchard.open("work");
-  await page.getByRole("radio", { name: "By state" }).check();
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Needs you", "Under way", "Waiting", "Done"]);
-  await expect(page.getByRole("region", { name: "Needs you" })).toContainText("7 tasks");
-  const rows = page.getByRole("main").getByRole("listitem");
-  await expect(rows).toHaveCount(10);
-  for (const row of await rows.all()) await expect(row.getByRole("paragraph").first()).toHaveText(/^(Orchard|Engineering pack)$/);
-  await expect(rows.filter({ hasText: "Say when a council is worth it" }).getByRole("paragraph").first()).toHaveText("Engineering pack");
-  await audit(page);
-  await rows.filter({ hasText: "Show who pays" }).getByRole("link").click();
-  await page.goBack();
-  await expect(page.getByRole("radio", { name: "By state" })).toBeChecked();
-  await page.getByRole("radio", { name: "By project" }).check();
-  await expect(rows.filter({ hasText: "Keep unfinished edits" }).getByRole("paragraph")).toHaveText(["Build: has a question"]);
-});
-
-test("what needs you is a table that says where first", async ({ page, orchard }) => {
-  await orchard.open();
-  const table = page.getByRole("table", { name: "Needs you" });
-  await expect(table.getByRole("columnheader")).toHaveText(["Where", "Task", "What you decide", "Waiting since"]);
-  const row = table.getByRole("row").filter({ hasText: "Say when a council" });
-  await expect(row.getByRole("cell").first()).toHaveText("Engineering pack");
-  await expect(row.getByRole("rowheader")).toHaveText("Say when a council is worth it");
-  await expect(row.getByRole("cell").last()).toHaveText(/\d\d:\d\d$/);
-  const [where, task, decide] = await Promise.all([row.getByRole("cell").first(), row.getByRole("rowheader"), row.getByRole("link")].map((one) => one.boundingBox()));
-  // Beside each other, or below each other on a phone.
-  const [a, b, c] = [where!, task!, decide!].map((box) => (phone() ? box.y : box.x));
-  expect(a!).toBeLessThan(b!);
-  expect(b!).toBeLessThan(c!);
-});
-
-test("what needs you can be narrowed to a project and a kind, and Back finds it again", async ({ page, orchard }) => {
-  await orchard.open("needs-you");
-  const table = page.getByRole("table", { name: "Needs you" });
-  const rows = table.getByRole("rowheader");
-  const kind = page.getByRole("button", { name: "Kind: " });
-  const said = page.getByRole("main").getByRole("status");
-  await expect(rows).toHaveCount(8);
-  await expect(said).toHaveText("8 in all");
-  for (const [name, n] of [["Questions", 3], ["Results", 1], ["Designs", 2], ["Work to start", 2]] as const) {
-    await narrow(page, "Kind", `${name} (${n})`);
-    await expect(rows).toHaveCount(n);
-    await expect(said).toHaveText(`${n} of 8`);
-    await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(name === "Questions" ? 1 : 0);
-  }
-  await narrow(page, "Kind", "Questions (3)");
-  await narrow(page, "Project", "Engineering pack");
-  await expect(rows).toHaveText(["Say when a council is worth it"]);
-  await expect(page.getByRole("region", { name: "What the Lead takes care of" })).toHaveCount(0);
-  expect(page.url()).toMatch(/#\/needs-you\?kind=question&project=/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  await audit(page);
-  await table.getByRole("link").click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Say when a council is worth it");
-  await page.goBack();
-  await expect(rows).toHaveCount(1);
-  await expect(kind).toHaveText("Questions (3)");
-  await narrow(page, "Kind", "Results (1)");
-  await expect(table).toHaveCount(0);
-  await page.getByRole("link", { name: "Show everything that needs you" }).click();
-  await expect(rows).toHaveCount(8);
-  await page.goto(`${orchard.url}#/needs-you?kind=constructor&project=gone`);
-  await expect(rows).toHaveCount(8);
-});
-
-test("a kind is chosen by keyboard alone", async ({ page, orchard }) => {
-  await orchard.open("needs-you");
-  const kind = page.getByRole("button", { name: "Kind: " });
-  await kind.focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("menu", { name: "Kind: " }).getByRole("menuitemradio")).toHaveText(["Every kind", "Questions (3)", "Results (1)", "Designs (2)", "Work to start (2)"]);
-  await audit(page);
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await expect(kind).toHaveText("Results (1)");
-  await expect(kind).toBeFocused();
+  expect(await dots("Name branches the same way")).toEqual(["input", "input", "input"]);
 });
 
 test("a task moves when its state changes, and nothing says that the owner has to act", async ({ page, orchard }) => {
-  await orchard.open("work?state=working");
-  const rows = page.getByRole("main").getByRole("listitem");
-  await expect(rows).toHaveCount(1);
-  await expect(rows).toContainText("Show who pays");
+  await orchard.open("work");
+  await expect(group(page, "Being worked on")).toContainText("Show who pays");
+  const link = row(page, "Show who pays").getByRole("link");
+  await link.focus();
   const [phase] = orchard.mock.phase("t-pays-review");
   phase.status = "blocked";
   orchard.mock.changed();
-  await expect(rows).toHaveCount(0);
-  await expect(page.getByRole("main").getByRole("status")).toHaveText("0 tasks");
+  await expect(group(page, "Waits")).toContainText("Show who pays");
+  await expect(link).toBeFocused();
+  await expect(group(page, "Being worked on")).not.toContainText("Show who pays");
 });
 
 test("1200 tasks can be read and used", async ({ page, orchard }) => {
-  many(orchard.mock);
+  many(orchard.mock, 30, 40, 2);
   await orchard.open("work");
-  await expect(page.getByRole("main").getByRole("status")).toHaveText("1200 tasks");
+  await expect(main(page).getByRole("status").first()).toHaveText("1200 tasks");
+  // What is long over is one tap away, and stays there after Back.
+  const done = group(page, "Done");
+  await expect(done.getByRole("listitem")).toHaveCount(10);
   await audit(page);
-  const last = page.getByRole("main").getByRole("listitem").last();
+  await done.getByRole("button", { name: /^\d+ more$/ }).click();
+  const last = rows(page).last();
   await last.scrollIntoViewIfNeeded();
   const there = await page.evaluate(() => scrollY);
   await last.getByRole("link").click();
@@ -291,84 +285,52 @@ test("1200 tasks can be read and used", async ({ page, orchard }) => {
   await page.goBack();
   await expect(last).toBeInViewport();
   expect(Math.abs(await page.evaluate(() => scrollY) - there)).toBeLessThan(200);
+  for (const view of ["Board", "Dependencies"]) {
+    await page.getByRole("radio", { name: view }).check();
+    await expect(names(main(page)).first()).toBeVisible();
+  }
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("60 things need you");
+  await needsYou(page, 60);
   await audit(page);
-  // A long name is cut with its dots, inside the list.
-  await page.getByRole("button", { name: "Project: " }).click();
-  const long = page.getByRole("menuitemradio", { name: /^A project with a name/ });
-  await expect(long).toBeVisible();
-  const cut = await long.locator(".inert").evaluate((el) => [el.scrollWidth > el.clientWidth, el.getBoundingClientRect().right < el.closest("[role=menu]")!.getBoundingClientRect().right]);
-  expect(cut).toEqual([true, true]);
 });
 
-test("a phase whose question the Lead looks at is not said to ask the owner", async ({ page, orchard }) => {
-  const task = orchard.mock.task("t-aside");
-  const [build, review] = task.phaseDetails;
-  const request = task.requests.find((one) => one.phaseId === build!.id && one.state === "open")!;
-  review!.status = "asks";
-  task.requests.push({ ...structuredClone(request), id: "req-lead", phaseId: review!.id, with: "lead" });
-  await orchard.open("work");
-  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Keep unfinished edits" });
-  await expect(row.getByRole("paragraph")).toHaveText("Build: has a question");
-});
-
-test("the names of projects in a filter keep the marks of hidden characters and their direction", async ({ page, orchard }) => {
-  const [one, two] = orchard.mock.world.projects;
+test("the names in a filter keep the marks of hidden characters and their direction", async ({ page, orchard }) => {
+  const [one] = orchard.mock.initiatives;
+  orchard.mock.initiatives.push({ ...one!, id: "i-ar", name: "تطبيق المواعيد", tasks: [] });
   one!.name = "Orch\u202Eard";
-  two!.name = "تطبيق المواعيد";
   await orchard.open("work");
-  await page.getByRole("button", { name: "Project: " }).click();
-  const rows = page.getByRole("menuitemradio");
-  await expect(rows.nth(1).locator(".mark")).toHaveCount(1);
-  await expect(rows.nth(2).locator(".inert")).toHaveCSS("direction", "rtl");
-  await rows.nth(1).click();
-  const filter = page.getByRole("button", { name: "Project: " });
+  await page.getByRole("button", { name: "Initiative: " }).click();
+  const all = page.getByRole("menuitemradio");
+  await expect(all.nth(1).locator(".mark")).toHaveCount(1);
+  await expect(all.nth(2).locator(".inert").first()).toHaveCSS("direction", "rtl");
+  await all.nth(1).click();
+  const filter = page.getByRole("button", { name: "Initiative: " });
   await expect(filter.locator(".mark")).toHaveCount(1);
   expect(await filter.getAttribute("aria-label")).not.toContain("\u202E");
-});
-
-test("answers of the Lead come a few at a time", async ({ page, orchard }) => {
-  many(orchard.mock, 2, 40);
-  await orchard.open();
-  const lead = page.getByRole("region", { name: "What the Lead takes care of" });
-  const answers = lead.getByRole("row").filter({ hasText: "The Lead answered" });
-  // Those it still looks at come first, because there the owner can step in.
-  const looks = lead.getByRole("row").filter({ hasText: "The Lead is looking at it" });
-  await expect(looks).toHaveCount(4);
-  await expect(answers).toHaveCount(1);
-  await lead.getByRole("button", { name: "Show 20 more of 70" }).click();
-  await expect(looks).toHaveCount(4);
-  await expect(answers).toHaveCount(21);
-  await expect(answers.nth(1).getByRole("link").first()).toBeFocused();
 });
 
 test("with nothing to do the page says where the rest is", async ({ page, orchard }) => {
   orchard.mock.world.tasks = orchard.mock.world.tasks.filter((task) => task.id === "t-pays");
   await orchard.open();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing needs you");
-  // There is nothing to narrow down.
-  await expect(page.getByRole("main").getByRole("button")).toHaveCount(0);
-  await expect(page.getByText("0 in all")).toHaveCount(0);
-  await page.getByRole("main").getByRole("link", { name: "All work" }).click();
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(1);
+  await needsYou(page, 0);
+  await expect(page.getByRole("table", { name: "Needs you" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "What should be done?" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("link")).toHaveText("Show who pays before every start");
 });
 
 test("an initiative shows its goal and its tasks, and is found from its project, its tasks and the search", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard");
-  const listed = page.getByRole("region", { name: "Initiatives" });
-  await expect(listed.getByRole("listitem")).toHaveText(["Nothing is lost when a worker stopsUnder way3 tasks"]);
-  await listed.getByRole("link", { name: "Nothing is lost when a worker stops" }).click();
+  await page.getByRole("radio", { name: "Dependencies" }).check();
+  await main(page).getByRole("link", { name: "Nothing is lost when a worker stops" }).click();
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveText("Nothing is lost when a worker stops");
   await expect(title).toBeFocused();
-  const main = page.getByRole("main");
-  await expect(main).toContainText("Whatever stops a worker, the next one goes on from what it saved.");
-  await expect(main).toContainText("Every recovery journey passes, and no edit was lost for two weeks.");
-  await expect(main).toContainText(/Wanted by.*2027/);
+  await expect(main(page)).toContainText("Whatever stops a worker, the next one goes on from what it saved.");
+  await expect(main(page)).toContainText("Every recovery journey passes, and no edit was lost for two weeks.");
+  await expect(main(page)).toContainText(/Under way, 1 of 3 done.*Wanted by.*2027/);
   await expect(page.getByText("Is this initiative complete?")).toHaveCount(0);
   await audit(page);
-  await page.getByRole("region", { name: "Tasks" }).getByRole("link", { name: /Refuse late saves/ }).click();
+  await main(page).getByRole("link", { name: /Refuse late saves/ }).click();
   await expect(title).toHaveText("Refuse late saves from a stopped worker");
   await page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Nothing is lost when a worker stops" }).click();
   await expect(title).toHaveText("Nothing is lost when a worker stops");
@@ -382,32 +344,14 @@ test("an initiative that asks whether it is complete needs the owner, who comple
   const [initiative] = mock.initiatives;
   for (const id of ["t-aside", "t-late"]) mock.task(id).stage = "dropped";
   await orchard.open();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("6 things need you");
+  await needsYou(page, 6);
   initiative!.state = "asks";
-  // Neither a number nor "None" before the list of initiatives says which one it is.
-  let go = () => {};
-  const free = new Promise<void>((done) => (go = done));
-  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
-  await orchard.open("needs-you?kind=initiative");
-  await page.reload();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("7 things need you");
-  await expect(page.getByText("Loading initiatives…")).toBeVisible();
-  await expect(page.getByRole("main")).not.toContainText("None");
-  await expect(page.getByText("0 of 7")).toHaveCount(0);
-  go();
-  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("columnheader").nth(1)).toHaveText("Initiative");
-  await page.unroute("**/api/initiatives");
-  await page.getByRole("button", { name: "Kind: " }).click();
-  await page.getByRole("menuitemradio", { name: "Every kind" }).click();
-  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("columnheader").nth(1)).toHaveText("Task or initiative");
-  await expect((await sidebar(page)).getByRole("link", { name: /^Needs you/ })).toContainText("7");
+  mock.changed();
+  await needsYou(page, 7);
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toContainText("7");
   if (phone()) await page.keyboard.press("Escape");
   // It holds up nothing, so it comes last.
-  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("row").last()).toContainText("Is this initiative complete?");
-  await narrow(page, "Kind", "Initiatives (1)");
-  await expect(page.getByRole("status").filter({ hasText: "1 of 7" })).toBeVisible();
-  await audit(page);
-  await page.getByRole("link", { name: /^Is this initiative complete\?/ }).click();
+  await page.getByRole("table", { name: "Needs you" }).getByRole("row").last().getByRole("link", { name: /^Initiative: / }).click();
   const card = page.getByRole("region", { name: "Is this initiative complete?" });
   await expect(card).toContainText("DoneList every journey in one index");
   await expect(card).toContainText(/Dropped.*Refuse late saves/);
@@ -420,145 +364,33 @@ test("an initiative that asks whether it is complete needs the owner, who comple
   const result = mock.task("t-index").phaseDetails.at(-1)!.result!.id;
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/initiatives/i-handoff/complete", body: { version: 1, results: [result], open: [], unchecked: [], waitedForBy: [] } });
   await over.getByRole("button", { name: "Open it again" }).click();
-  await expect(page.getByRole("region", { name: "You opened this again" })).toBeVisible();
+  await expect(over).toHaveCount(0);
+  await expect(card).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/initiatives/i-handoff/reopen", body: { version: 2 } });
+  // Orchard asks again only after something changed. The owner can say it before.
+  await pick(page, "Complete it");
+  const again = page.getByRole("region", { name: "Complete this initiative?" });
+  await expect(again.getByRole("heading")).toBeFocused();
+  await expect(again).toContainText("DoneList every journey in one index");
+  await again.getByRole("button", { name: "Not now" }).click();
+  await expect(again).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "More", exact: true })).toBeFocused();
 });
 
-test("a message that waits for the Lead needs the owner, whose tap starts it for exactly what they saw", async ({ page, orchard }) => {
+test("a message that waits for the Lead needs the owner, who starts it beside the list", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
+  await needsYou(page, 8);
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("9 things need you");
-  await expect((await sidebar(page)).getByRole("link", { name: /^Needs you/ })).toContainText("9");
+  await needsYou(page, 9);
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toContainText("9");
   if (phone()) await page.keyboard.press("Escape");
-  const table = page.getByRole("table", { name: "Needs you" });
-  await expect(table.getByRole("columnheader").nth(1)).toHaveText("Task or Lead");
-  await narrow(page, "Kind", "Messages to a Lead (1)");
-  await expect(page.getByRole("status").filter({ hasText: "1 of 9" })).toBeVisible();
-  const row = table.getByRole("row").last();
-  await expect(row).toContainText("Your message to the Lead of “Engineering pack” waits.");
-  await expect(row).toContainText("Start the Lead with Claude Code to get an answer.");
-  await expect(row).toContainText("You wrote: “Is the review skill still too long?”");
-  await expect(row).toContainText("This starts an agent, the Lead, on the account Claude Code. Who pays: Your Claude plan.");
-  await audit(page);
-  // A second one arrives, so the tap would send more than the owner read.
-  mock.leftForLead("prj-pack", "And who uses it?");
-  const button = row.getByRole("button", { name: "Start the Lead" });
-  await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
-  await expect(row).toContainText("The last of 2 that wait: “And who uses it?”");
-  await row.getByRole("button", { name: "I read what changed" }).click();
-  await button.click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { accountId: "acc-claude", generation: 0, working: false, newest: 2, reviewed: false } });
-  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("text");
-  // It ended without an answer, so the same messages wait again. Its log comes first now.
-  const lead = mock.project("prj-pack").lead!;
-  Object.assign(lead, { status: "stopped", needsReview: true });
-  Object.assign(lead.run!, { endedAt: new Date().toISOString(), ending: "stopped", detail: "You stopped it." });
-  for (const one of mock.world.leadTalk.get("prj-pack")!) one.state = "waits";
-  mock.changed([], ["prj-pack"]);
-  await expect(button).toHaveAccessibleDescription("First confirm that you looked at the Lead’s log.");
-  await row.getByText("The log of its last run").click();
-  await expect(row).toContainText("Started for your message.");
-  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).scrollIntoViewIfNeeded();
-  await row.getByRole("checkbox", { name: "I looked at what the Lead did" }).check();
-  await button.click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ generation: 1, reviewed: true });
-});
-
-test("the row of a Lead waits for the project, says how the last run ended and why nothing can start", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  const lead = mock.project("prj-pack").lead!;
-  const at = new Date().toISOString();
-  const run = { generation: 3, accountId: "acc-claude", startedAt: at, publication: 0, revision: 0 };
-  Object.assign(lead, { status: "working", run });
-  mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  const { asked, hear } = await asBefore(page, "**/api/projects");
-  await orchard.open("needs-you");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  await asked;
-  // The run ends without an answer. The inbox says so first, and the project is late.
-  Object.assign(lead, { status: "idle", run: { ...run, endedAt: at, ending: "failed", detail: "It broke." } });
-  mock.changed([], ["prj-pack"]);
-  const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
-  const button = row.getByRole("button", { name: "Start the Lead" });
-  await expect(button).toHaveAccessibleDescription("Off until everything has loaded.");
-  await expect(row).not.toContainText("The Lead is at work");
-  await hear();
-  mock.changed([], ["prj-pack"]);
-  await expect(button).toHaveAccessibleDescription("");
-  await expect(row.getByRole("group", { name: "What changed" })).toHaveCount(0);
-  // It is not the first start.
-  await expect(row).toContainText(/The Lead’s last run failed at \d\d:\d\d\. It broke\./);
-  await audit(page);
-  // Nothing can start while nobody is signed in there, and the Host says why.
-  const claude = mock.world.accounts.find((one) => one.id === "acc-claude")!;
-  Object.assign(claude, { available: false, why: "Claude Code is not signed in. Run claude in a terminal." });
-  mock.changed();
-  await row.getByRole("button", { name: "I read what changed" }).click();
-  await expect(button).toHaveAccessibleDescription("Claude Code is not signed in. Run claude in a terminal.");
-  // At its limit the owner may still try.
-  Object.assign(claude, { limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
-  mock.changed();
-  await row.getByRole("button", { name: "I read what changed" }).click();
-  await expect(row).toContainText("is at its usage limit");
-  await row.getByRole("button", { name: "Try anyway with Claude Code" }).click();
-  await expect(row).toHaveCount(0);
-  expect(mock.project("prj-pack").lead!.run!.generation).toBe(4);
-});
-
-test("starting the Lead is refused if another window was first, and a lost answer never starts it twice", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  const lead = mock.project("prj-pack").lead!;
-  mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  const { asked, hear } = await asBefore(page, "**/api/projects");
-  // Nothing but the refusal lets the page hear of it.
-  await page.route("**/lead/messages", async (route) => { if (route.request().method() === "POST") await hear(); await route.fallback(); });
-  await orchard.open("needs-you");
-  await asked;
-  const row = page.getByRole("row").filter({ hasText: "Your message to the Lead" });
-  const button = row.getByRole("button", { name: "Start the Lead" });
-  await expect(button).toHaveAccessibleDescription("");
-  // Another window started it, it ended without an answer, and this page has not heard of it yet.
-  const at = new Date().toISOString();
-  lead.run = { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "finished", publication: 0, revision: 0 };
-  await button.click();
-  await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
-  await row.getByRole("button", { name: "I read what changed" }).click();
-  await expect(row).toContainText("The Lead’s last run finished at");
-  // The tap does not arrive, and then only its answer does not.
-  mock.up = false;
-  await button.click();
-  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
-  mock.up = true;
-  await expect(button).toHaveAccessibleDescription("");
-  mock.loseAnswers = true;
-  await button.click();
-  await expect(row).toHaveCount(0);
-  mock.loseAnswers = false;
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("8 things need you");
-  // The row went by itself, and the focus is not lost with it.
-  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
-  expect(lead.run.generation).toBe(2);
-});
-
-test("an answer that is lost only after the row has gone leaves the focus on the heading", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  const heading = page.getByRole("heading", { level: 1 });
-  await page.route("**/lead/messages", async (route) => {
-    if (route.request().method() !== "POST") return route.fallback();
-    await route.fetch();
-    await expect(heading).toBeFocused();
-    await route.abort();
-  });
-  await orchard.open("needs-you");
-  await page.getByRole("row").filter({ hasText: "Your message to the Lead" }).getByRole("button", { name: "Start the Lead" }).click();
-  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
-  await expect(heading).toBeFocused();
+  await page.getByRole("table", { name: "Needs you" }).getByRole("link", { name: "Lead: Your message to the Lead waits" }).click();
+  await expect(page.getByText("Is the review skill still too long?")).toBeVisible();
+  await page.getByRole("button", { name: "Send it now" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { accountId: "acc-claude", newest: 1 } });
+  if (phone()) await page.goBack();
+  await needsYou(page, 8);
 });
 
 test("completing an initiative with open work names each task, stops their workers and needs a yes for exactly that", async ({ page, orchard }) => {
@@ -568,7 +400,7 @@ test("completing an initiative with open work names each task, stops their worke
   working.initiativeId = "i-handoff";
   mock.task("t-late").waitedForBy = ["t-logs"];
   await orchard.open("initiatives/i-handoff");
-  await page.getByText("Complete it now").click();
+  await pick(page, "Complete it");
   const main = page.getByRole("main");
   await expect(main).toContainText("3 tasks are still open:");
   await expect(main).toContainText("“Refuse late saves from a stopped worker” is dropped. Its work so far is kept.");
@@ -616,9 +448,7 @@ test("one that is still being completed says so, and an unknown one says that it
 test("the owner creates an initiative and changes its goal, and what they write is never lost", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-pack");
-  const none = page.getByRole("region", { name: "Initiatives" });
-  await expect(none).toContainText("None yet.");
-  await none.getByRole("link", { name: "New initiative" }).click();
+  await pick(page, "New initiative");
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveText("New initiative");
   await expect(title).toBeFocused();
@@ -637,14 +467,14 @@ test("the owner creates an initiative and changes its goal, and what they write 
   await page.getByLabel("Wanted by").fill("2027-03-01");
   await create.click();
   await expect(title).toHaveText("Packs anyone can write");
-  await expect(page.getByRole("main")).toContainText("None yet.");
+  await expect(page.getByRole("main")).toContainText("No tasks yet.");
   const { path, body } = orchard.sent().at(-1)!;
   expect({ path, ...body, requestId: "" }).toEqual({
     path: "/api/projects/prj-pack/initiatives", requestId: "", name: "Packs anyone can write",
     goal: "A new author gets a pack accepted.", reachedWhen: "Two people from outside did it.", wantedBy: "2027-03-01",
   });
 
-  await page.getByRole("link", { name: "Change it" }).click();
+  await pick(page, "Change it");
   await expect(title).toHaveText("Change Packs anyone can write");
   const save = page.getByRole("button", { name: "Save", exact: true });
   await expect(save).toHaveAccessibleDescription("Nothing is changed.");
@@ -670,7 +500,10 @@ test("the owner creates an initiative and changes its goal, and what they write 
 
   Object.assign(one, { state: "completed", confirmedAt: new Date().toISOString(), confirmedBy: "Drew", version: 4 });
   mock.changed([], ["prj-pack"]);
-  await expect(page.getByRole("link", { name: "Change it" })).toHaveCount(0);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitemradio", { name: "Urgent" })).toBeVisible();
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await page.goto(`${orchard.url}#/initiatives/${one.id}/change`);
   await expect(page.getByText("This initiative is complete. To change it,")).toBeVisible();
   await expect(page.getByLabel("Goal")).toHaveCount(0);
@@ -684,13 +517,12 @@ test("the owner moves a task between initiatives, but never out of a completed o
   const id = first.tasks[0]!;
   const task = mock.task(id);
   await orchard.open(`tasks/${id}`);
-  const main = page.getByRole("main");
-  await main.getByText("Move it to another initiative").click();
-  const place = main.getByRole("group", { name: "Where does this task belong?" });
+  let main = await more(page, "Move it to another initiative…");
+  const place = page.getByRole("dialog").getByRole("group", { name: "Where does this task belong?" });
   // One that is complete takes nothing, so it is no choice.
   await expect(place.getByRole("radio")).toHaveCount(3);
   await expect(place.getByRole("radio", { name: first.name })).toBeChecked();
-  const move = main.getByRole("button", { name: "Move it there" });
+  const move = page.getByRole("dialog").getByRole("button", { name: "Move it there" });
   await expect(move).toHaveAccessibleDescription("It is there already.");
   await place.getByRole("radio", { name: "Packs anyone can write" }).check();
   await audit(page);
@@ -710,9 +542,11 @@ test("the owner moves a task between initiatives, but never out of a completed o
   await move.click();
   // Another choice meanwhile would be about a button that is still sending.
   await expect(place.getByRole("radio", { name: "No initiative" })).toBeDisabled();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Packs for our team" })).toBeVisible();
   mock.slow = 0;
-  await expect(place.getByRole("radio", { name: "No initiative" })).toBeEnabled();
+  main = await more(page, "Move it to another initiative…");
+  await expect(place.getByRole("radio", { name: "Packs for our team" })).toBeChecked();
   await expect(main.getByText(/^Changed while you were here/)).toHaveCount(0);
   await expect(move).toHaveAccessibleDescription("It is there already.");
   expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/tasks/${id}/initiative`, body: { was: "i-handoff", initiativeId: "i-packs" } });
@@ -720,8 +554,9 @@ test("the owner moves a task between initiatives, but never out of a completed o
 
   await place.getByRole("radio", { name: "No initiative" }).check();
   await main.getByRole("button", { name: "Take it out" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  main = await more(page, "Put it into an initiative…");
   await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Packs for our team" })).toHaveCount(0);
-  await expect(main.getByText("Put it into an initiative")).toBeVisible();
   await expect(move).toHaveAccessibleDescription("It is in no initiative.");
   // One that is completed while it is chosen is no choice any more.
   await place.getByRole("radio", { name: "Packs for our team" }).check();
@@ -740,19 +575,19 @@ test("the owner moves a task between initiatives, but never out of a completed o
   await expect(place).toHaveCount(0);
 
   // The Host moves no dropped task, so the page does not offer it.
-  await page.goto(`${orchard.url}#/tasks/t-late`);
-  await expect(main.getByText("Move it to another initiative")).toBeVisible();
   mock.task("t-late").stage = "dropped";
   mock.task("t-late").plan.dropped = { at: new Date().toISOString(), by: "Drew" };
   mock.changed(["t-late"], ["prj-orchard"]);
-  await expect(main.getByRole("heading", { name: "This task is dropped" })).toBeVisible();
-  await expect(main.getByText("Move it to another initiative")).toHaveCount(0);
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await expect(page.getByRole("main").getByRole("heading", { name: "This task is dropped" })).toBeVisible();
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await expect(page.getByRole("menuitem", { name: /initiative/ })).toHaveCount(0);
 });
 
 test("what is accepted but not merged is on its way, and never called done or open", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-late");
-  await expect(page.locator("#main header p").first()).toContainText("Build: result ready");
+  await expect(page.locator("#main header p").first()).toContainText("Result ready");
   Object.assign(mock.task("t-late"), { stage: "on_its_way" });
   const { phaseDetails } = mock.task("t-late");
   for (const phase of phaseDetails) phase.status = "done";
@@ -762,17 +597,18 @@ test("what is accepted but not merged is on its way, and never called done or op
   await page.goto(`${orchard.url}#/initiatives/i-handoff`);
   const main = page.getByRole("main");
   const row = main.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Refuse late saves from a stopped worker" }) });
-  await expect(row).toContainText("Accepted, on its way");
-  await main.getByText("Complete it now").click();
+  await expect(row).toContainText("Accepted");
+  await expect(main.getByRole("region", { name: /^On its way/ })).toContainText("Refuse late saves");
+  await expect(main).toContainText("Under way, 1 of 3 done");
+  await pick(page, "Complete it");
   await expect(main).toContainText("One task is still open, and one task is accepted and still on the way:");
   await expect(main).toContainText("“Refuse late saves from a stopped worker” is accepted and not merged. Its result is kept.");
   await audit(page);
   await page.goto(`${orchard.url}#/work?state=working`);
-  await expect(main.getByRole("listitem").filter({ hasText: "Refuse late saves" })).toContainText("Accepted, on its way");
-  await expect(main).toContainText("1 of 9 done");
+  await expect(main.getByRole("region", { name: "On its way 1" })).toContainText("Refuse late saves");
+  await expect(main.getByRole("region", { name: "Done 1" })).toBeVisible();
   mock.merged("t-late");
-  await expect(main.getByRole("listitem").filter({ hasText: "Refuse late saves" })).toHaveCount(0);
-  await expect(main).toContainText("2 of 9 done");
+  await expect(main.getByRole("region", { name: "Done 2" })).toContainText("Refuse late saves");
 });
 
 test("without the inbox an initiative says why it cannot be shown, and one with only dropped tasks says that", async ({ page, orchard }) => {
@@ -794,8 +630,7 @@ test("reopening a phase in a completed initiative says that this opens the initi
   const one = mock.initiatives[0]!;
   Object.assign(one, { state: "completed", version: 3, confirmedAt: new Date().toISOString(), confirmedBy: "Drew" });
   await orchard.open("tasks/t-index?phase=t-index-review");
-  const main = page.getByRole("main");
-  await main.getByText("Reopen this phase").click();
+  const main = await more(page, "Reopen Review…");
   await expect(main.getByText(`Its initiative ${one.name} is complete. Reopening this phase opens it again.`)).toBeVisible();
   await main.getByLabel("What should change?").fill("Look at the last row again.");
   // Somebody opened it and completed it again.
@@ -804,7 +639,7 @@ test("reopening a phase in a completed initiative says that this opens the initi
   await expect(main.getByText("Changed while you were here: the initiative that this opens again")).toBeVisible();
   await main.getByRole("button", { name: "I read what changed" }).click();
   await main.getByRole("button", { name: "Reopen Review" }).click();
-  await expect(main.getByText("Reopen this phase")).toHaveCount(0);
+  await expect(main).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-index-review/reopen", body: { opens: { id: "i-handoff", version: 5 } } });
   expect([one.state, one.version, mock.task("t-index").stage]).toEqual(["under_way", 6, "open"]);
 });
@@ -852,7 +687,7 @@ test("while an initiative is sent its words are locked, and a lost answer to a c
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Only one of me");
   mock.slow = 0;
 
-  await page.getByRole("link", { name: "Change it" }).click();
+  await pick(page, "Change it");
   await goal.evaluate((el: HTMLTextAreaElement) => { el.focus(); el.setSelectionRange(el.value.length, el.value.length); });
   // Also a space at the end stays while one types.
   await page.keyboard.type(" for all");
@@ -883,162 +718,103 @@ test("while an initiative is sent its words are locked, and a lost answer to a c
   await expect(page.getByRole("main")).toContainText("A goal for most");
 });
 
-test("the tasks of a project wait for the place of its initiatives, so nothing jumps", async ({ page, orchard }) => {
-  let go = () => {};
-  const free = new Promise<void>((done) => (go = done));
-  await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
-  await orchard.open("projects/prj-pack");
-  await expect(page.getByText("Loading tasks…")).toBeVisible();
-  const tasks = page.getByRole("heading", { name: "Tasks", exact: true });
-  const before = await tasks.boundingBox();
-  go();
-  await expect(page.getByRole("region", { name: "Initiatives" })).toContainText("None yet.");
-  expect(await tasks.boundingBox()).toEqual(before);
-});
+/** Counts from now on how often anything takes the focus. */
+async function focuses(page: Page): Promise<() => Promise<number>> {
+  await page.evaluate(() => {
+    const seen = window as unknown as { __focuses?: number };
+    if (seen.__focuses === undefined) document.addEventListener("focusin", () => { seen.__focuses!++; }, true);
+    seen.__focuses = 0;
+  });
+  return () => page.evaluate(() => (window as unknown as { __focuses: number }).__focuses);
+}
 
-test("a focused task row in all work keeps the focus when it moves to another initiative or group", async ({ page, orchard }) => {
+test("a focused row keeps the focus when its task moves to another group or area", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [first] = mock.initiatives;
-  mock.initiatives.push({ ...structuredClone(first!), id: "i-packs", name: "Packs anyone can write", tasks: [], state: "empty" });
+  mock.initiatives.push({ ...structuredClone(first!), id: "i-packs", name: "Packs anyone can write", tasks: [], state: "under_way" });
   await orchard.open("work");
-  const from = page.getByRole("region", { name: first!.name });
-  const to = page.getByRole("region", { name: "Packs anyone can write" });
-  await from.getByRole("link", { name: "Refuse late saves from a stopped worker" }).focus();
-  await page.evaluate(() => {
-    (window as unknown as { __focuses: number }).__focuses = 0;
-    document.addEventListener("focusin", () => { (window as unknown as { __focuses: number }).__focuses++; }, true);
-  });
-  first!.tasks = first!.tasks.filter((id) => id !== "t-late");
-  mock.initiatives[1]!.tasks.push("t-late");
-  mock.initiatives[1]!.state = "under_way";
-  mock.task("t-late").initiativeId = "i-packs";
-  mock.changed(["t-late"], ["prj-orchard"]);
-  await expect(to.getByRole("link", { name: "Refuse late saves from a stopped worker" })).toBeFocused();
-  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
-  await expect(page.locator("p.unseen[role=status]")).toHaveText("");
-
-  await page.getByRole("radio", { name: "By state" }).check();
-  await page.getByRole("region", { name: "Under way" }).getByRole("link", { name: "Show who pays before every start" }).focus();
-  await page.evaluate(() => { (window as unknown as { __focuses: number }).__focuses = 0; });
+  await row(page, "Show who pays").getByRole("link").focus();
+  let many = await focuses(page);
   mock.phase("t-pays-review")[0].status = "blocked";
   mock.changed(["t-pays"], ["prj-orchard"]);
-  await expect(page.getByRole("region", { name: "Waiting" }).getByRole("link", { name: "Show who pays before every start" })).toBeFocused();
-  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
+  await expect(group(page, "Waits").getByRole("link", { name: "Show who pays before every start" })).toBeFocused();
+  expect(await many()).toBe(1);
   await expect(page.locator("p.unseen[role=status]")).toHaveText("");
+
+  await page.getByRole("radio", { name: "Dependencies" }).check();
+  const late = (area: string) => main(page).getByRole("region", { name: area }).getByRole("link", { name: "Refuse late saves from a stopped worker" });
+  await late(first!.name).focus();
+  many = await focuses(page);
+  mock.task("t-late").initiativeId = "i-packs";
+  mock.changed(["t-late"], ["prj-orchard"]);
+  await expect(late("Packs anyone can write")).toBeFocused();
+  expect(await many()).toBe(1);
 });
 
-test("a focused task row in all work hands focus to the heading when the filter no longer fits it", async ({ page, orchard }) => {
-  await orchard.open("work?state=working");
-  await page.getByRole("main").getByRole("link", { name: "Show who pays before every start" }).focus();
-  orchard.mock.phase("t-pays-review")[0].status = "blocked";
-  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(0);
-  await expect(page.getByRole("heading", { level: 1, name: "All work" })).toBeFocused();
-});
-
-test("keeping the focus in all work does not scroll the page and says nothing twice", async ({ page, orchard }) => {
-  many(orchard.mock);
-  await orchard.open("work?state=working");
-  const middle = page.getByRole("main").locator("a[href='#/tasks/p15-2']");
-  await middle.scrollIntoViewIfNeeded();
-  await middle.focus();
-  const before = await page.evaluate(() => window.scrollY);
-  expect(before).toBeGreaterThan(0);
-  await page.evaluate(() => {
-    (window as unknown as { __focuses: number }).__focuses = 0;
-    document.addEventListener("focusin", () => { (window as unknown as { __focuses: number }).__focuses++; }, true);
-  });
-  orchard.mock.phase("p15-2-review")[0].status = "blocked";
-  orchard.mock.changed(["p15-2"], ["p15"]);
-  await expect(page.getByRole("main").locator("a[href='#/tasks/p16-4']")).toBeFocused();
-  expect(await page.evaluate(() => window.scrollY)).toBe(before);
-  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);
-  await expect(page.locator("p.unseen[role=status]")).toHaveText("");
-});
-
-test("moving a task in all work does not take the focus from elsewhere or after the owner moves it", async ({ page, orchard }) => {
-  await orchard.open("work?state=working");
-  const radio = page.getByRole("radio", { name: "Under way" });
-  await radio.focus();
-  orchard.mock.phase("t-pays-review")[0].status = "blocked";
-  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(0);
-  await page.waitForTimeout(150);
-  await expect(radio).toBeFocused();
-
-  orchard.mock.phase("t-pays-review")[0].status = "working";
-  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
-  const row = page.getByRole("main").locator("a[href='#/tasks/t-pays']");
-  await expect(row).toBeVisible();
-  await row.focus();
-  await page.evaluate(() => {
-    const main = document.getElementById("main")!;
-    const target = main.querySelector<HTMLElement>("input[type=radio][value=working]")!;
-    const observer = new MutationObserver(() => {
-      if (!main.querySelector("a[href='#/tasks/t-pays']")) {
-        observer.disconnect();
-        target.focus();
-      }
-    });
-    observer.observe(main, { childList: true, subtree: true });
-  });
-  orchard.mock.phase("t-pays-review")[0].status = "blocked";
-  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(0);
-  await page.waitForTimeout(150);
-  await expect(radio).toBeFocused();
-});
-
-test("an all work row that only changes its text or sign keeps focus without refocusing", async ({ page, orchard }) => {
-  await orchard.open("work");
-  const row = page.getByRole("main").locator("a[href='#/tasks/t-pays']");
-  await row.focus();
-  await page.evaluate(() => {
-    (window as unknown as { __focuses: number }).__focuses = 0;
-    document.addEventListener("focusin", () => { (window as unknown as { __focuses: number }).__focuses++; }, true);
-  });
-  orchard.mock.task("t-pays").title = "Show who pays first";
-  orchard.mock.phase("t-pays-review")[0].status = "blocked";
-  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
-  await expect(row).toHaveText("Show who pays first");
-  await expect(row).toBeFocused();
-  await page.waitForTimeout(150);
-  expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(0);
-});
-
-test("mouse and touch interactions in all work are unchanged when tasks move", async ({ page, orchard }) => {
-  await orchard.open("work");
-  const row = page.getByRole("main").locator("a[href='#/tasks/t-pays']");
-  await row.focus();
-  const done = page.getByRole("radio", { name: "Done" });
-  await done.click();
-  await expect(row).toHaveCount(0);
-  await page.waitForTimeout(150);
-  await expect(done).toBeFocused();
-  await page.getByRole("radio", { name: "All" }).click();
-  await row.click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Show who pays before every start");
+test("a focused row whose task leaves the initiative hands the focus to the next one, and the last one to the heading", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("work?initiative=i-handoff");
+  const links = names(main(page));
+  await expect(links).toHaveCount(3);
+  const ids = await links.evaluateAll((all) => all.map((one) => one.getAttribute("data-task")!));
+  const leave = (id: string) => {
+    delete mock.task(id).initiativeId;
+    mock.changed([id], ["prj-orchard"]);
+  };
+  await links.nth(1).focus();
+  leave(ids[1]!);
+  await expect(links).toHaveCount(2);
+  await expect(links.nth(1)).toHaveAttribute("data-task", ids[2]!);
+  await expect(links.nth(1)).toBeFocused();
+  leave(ids[2]!);
+  await expect(links.nth(0)).toBeFocused();
+  leave(ids[0]!);
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
 
-test("All work prefers the next neighbor on ties and Tab continues from there", async ({ page, orchard }) => {
-  many(orchard.mock, 2, 8);
-  await orchard.open("work?state=working");
-  const rows = page.getByRole("main").locator("a[data-task]");
-  await expect(rows).toHaveCount(6);
-  const ids = await rows.evaluateAll((links) => links.map((link) => link.getAttribute("data-task")!));
-  await rows.nth(1).focus();
-  const block = (id: string) => {
-    orchard.mock.phase(`${id}-review`)[0].status = "blocked";
-    orchard.mock.changed([id], [id.split("-")[0]!]);
-  };
-  block(ids[1]!);
-  await expect(rows.nth(1)).toHaveAttribute("data-task", ids[2]!);
-  await expect(rows.nth(1)).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(rows.nth(2)).toBeFocused();
-  await rows.last().focus();
-  block(ids[5]!);
-  await expect(rows.last()).toHaveAttribute("data-task", ids[4]!);
-  await expect(rows.last()).toBeFocused();
+test("keeping the focus does not scroll the page and says nothing twice", async ({ page, orchard }) => {
+  many(orchard.mock);
+  await orchard.open("work");
+  const links = names(group(page, "Being worked on"));
+  await links.nth(20).scrollIntoViewIfNeeded();
+  await links.nth(20).focus();
+  const next = await links.nth(21).getAttribute("data-task");
+  const before = await page.evaluate(() => scrollY);
+  expect(before).toBeGreaterThan(0);
+  const taken = await focuses(page);
+  // It is gone, not only elsewhere.
+  const { world } = orchard.mock;
+  const id = await links.nth(20).getAttribute("data-task");
+  world.tasks = world.tasks.filter((task) => task.id !== id);
+  orchard.mock.changed([id!], ["p15"]);
+  await expect(main(page).locator(`a[data-task="${next}"]`)).toBeFocused();
+  expect(await page.evaluate(() => scrollY)).toBe(before);
+  expect(await taken()).toBe(1);
+  await expect(page.locator("p.unseen[role=status]")).toHaveText("");
+});
+
+test("a task that moves does not take the focus from elsewhere", async ({ page, orchard }) => {
+  await orchard.open("work");
+  const radio = page.getByRole("radio", { name: "List" });
+  const pays = row(page, "Show who pays").getByRole("link");
+  await pays.focus();
+  await radio.focus();
+  orchard.mock.phase("t-pays-review")[0].status = "blocked";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(group(page, "Waits")).toContainText("Show who pays");
+  await page.waitForTimeout(150);
+  await expect(radio).toBeFocused();
+});
+
+test("a row that only changes its text keeps the focus without taking it again", async ({ page, orchard }) => {
+  await orchard.open("work");
+  const link = main(page).locator("a[href='#/tasks/t-pays']");
+  await link.focus();
+  const taken = await focuses(page);
+  orchard.mock.task("t-pays").title = "Show who pays first";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"]);
+  await expect(link).toHaveText("Show who pays first");
+  await expect(link).toBeFocused();
+  await page.waitForTimeout(150);
+  expect(await taken()).toBe(0);
 });

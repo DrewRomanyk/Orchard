@@ -25,11 +25,13 @@ use crate::{
     desk::*,
     hash, own_name, secret,
     types::{
-        AllowReader, Inbox, InboxItem, InboxKind, ListWaits, Problem, Reader, Refusal, Section,
+        AllowReader, Inbox, InboxItem, InboxKind, LineOf, Problem, Reader, Refusal, Section,
         TakeBackReader, TaskStage,
     },
 };
 
+/// The page with everything that needs the owner.
+const HOME: &str = "needs-you";
 /// The most things that one answer names.
 const MOST: usize = 50;
 /// The longest text of anybody in an answer. The whole of it is on the page.
@@ -266,26 +268,22 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
     })
 }
 
-fn holds_up_work(kind: InboxKind) -> bool {
-    matches!(kind, InboxKind::Question | InboxKind::Result)
-}
-
-/// What needs the owner, as on the page: what belongs to one task stays together, and a task with a
-/// question or a result comes first.
-fn in_order(items: Vec<InboxItem>) -> Vec<InboxItem> {
-    let mut tasks: Vec<(String, Vec<InboxItem>)> = Vec::new();
-    let needs = |item: &InboxItem| item.section == Section::NeedsYou;
-    for item in items.into_iter().filter(needs) {
-        match tasks.iter_mut().find(|(task, _)| *task == item.task_id) {
-            Some((_, group)) => group.push(item),
-            None => tasks.push((item.task_id.clone(), vec![item])),
-        }
+/// Where the owner decides about it.
+fn place_of(item: &InboxItem) -> String {
+    let mut place = vec![];
+    if let Some(phase) = &item.phase_id {
+        place.push(format!("phase={phase}"));
     }
-    for (_, group) in &mut tasks {
-        group.sort_by_key(|item| !holds_up_work(item.kind));
+    if let Some(question) = &item.request_id {
+        place.push(format!("question={question}"));
     }
-    tasks.sort_by_key(|(_, group)| !holds_up_work(group[0].kind));
-    tasks.into_iter().flat_map(|(_, group)| group).collect()
+    if item.kind == InboxKind::ApproveDesign {
+        place.push("show=design".into());
+    }
+    match place.join("&") {
+        all if all.is_empty() => format!("tasks/{}", item.task_id),
+        all => format!("tasks/{}?{all}", item.task_id),
+    }
 }
 
 impl ReaderDesk for Orchard {
@@ -339,105 +337,79 @@ impl ReaderDesk for Orchard {
                 Section::NeedsYou | Section::Settled | Section::Paused => {}
             }
         }
+        let items = inbox.items.iter().map(|item| (&*item.id, item));
+        let items: BTreeMap<_, _> = items.collect();
+        let initiatives = self.store.initiatives(SPACE).await?;
         let mut needs_you = Vec::new();
-        for item in in_order(inbox.items) {
-            let Some(task) = tasks.get(&*item.task_id) else {
-                continue;
+        // The order of the page.
+        for line in &inbox.lines {
+            let mut of_project = |project: &str, what: &str, said: Option<Words>, place: &str| {
+                let project = standing.get_mut(project)?;
+                project.needs_you += 1;
+                Some(Need {
+                    what: what.into(),
+                    project: Some(project.name.clone()),
+                    task: None,
+                    phase: None,
+                    since: line.since.clone(),
+                    said,
+                    page: self.page(place),
+                })
             };
-            let project = standing.get_mut(&*task.project);
-            let Some(project) = project else { continue };
-            let mut questions = task.requests.iter();
-            let by_lead = questions
-                .any(|one| Some(&one.id) == item.request_id.as_ref() && one.worded.by_lead);
-            let Some((what, said)) = asked(&item, by_lead) else {
-                continue;
+            let need = match line.of {
+                LineOf::Item => (items.get(&*line.id)).and_then(|item| {
+                    let task = tasks.get(&*item.task_id)?;
+                    let by_lead = task
+                        .requests
+                        .iter()
+                        .any(|one| Some(&one.id) == item.request_id.as_ref() && one.worded.by_lead);
+                    let (what, said) = asked(item, by_lead)?;
+                    // A connected tool can reach all that the owner can, so like a Lead it hears nothing of it.
+                    let said = said.filter(|_| !strange.contains(&task.id));
+                    let phase = item.phase_id.as_ref();
+                    let phase = phase.and_then(|id| task.phases.iter().find(|one| one.id == *id));
+                    let need = of_project(&task.project, what, said, &place_of(item))?;
+                    Some(Need {
+                        task: Some(titles.of(&task.id, &task.title)),
+                        phase: phase.map(|phase| words(WrittenBy::Workflow, &phase.name)),
+                        ..need
+                    })
+                }),
+                LineOf::List => {
+                    let what = "The Lead proposes a list of new tasks. Accept or decline it.";
+                    let project = &line.id;
+                    let place = match line.message {
+                        Some(message) => format!("projects/{project}/proposal?message={message}"),
+                        None => format!("projects/{project}/proposal"),
+                    };
+                    of_project(project, what, None, &place)
+                }
+                LineOf::Lead => {
+                    let what = "Your message to the Lead waits until you start the Lead.";
+                    of_project(&line.id, what, None, HOME)
+                }
+                LineOf::Initiative => {
+                    let one = initiatives.iter().find(|one| one.id == line.id);
+                    one.and_then(|one| {
+                        let what = "Say whether this initiative is complete.";
+                        let said = Some(words(WrittenBy::Owner, &one.name));
+                        of_project(&one.project, what, said, &format!("initiatives/{}", one.id))
+                    })
+                }
+                // The page has the message. A thread begins with another one, which can be answered.
+                LineOf::Thread => Some(Need {
+                    what: "Your message in a thread waits until you start its agent.".into(),
+                    project: None,
+                    task: None,
+                    phase: None,
+                    since: line.since.clone(),
+                    said: None,
+                    page: self.page(&format!("threads/{}", line.id)),
+                }),
+                // Only counted, see `NeedsMe::drafts`.
+                LineOf::Draft => None,
             };
-            // A connected tool can reach all that the owner can, so like a Lead it hears nothing of it.
-            let said = said.filter(|_| !strange.contains(&task.id));
-            project.needs_you += 1;
-            let phase = item.phase_id.as_ref();
-            let phase = phase.and_then(|id| task.phases.iter().find(|phase| phase.id == *id));
-            let mut place = vec![];
-            if let Some(phase) = &item.phase_id {
-                place.push(format!("phase={phase}"));
-            }
-            if let Some(question) = &item.request_id {
-                place.push(format!("question={question}"));
-            }
-            if item.kind == InboxKind::ApproveDesign {
-                place.push("show=design".into());
-            }
-            let place = match place.join("&") {
-                all if all.is_empty() => format!("tasks/{}", task.id),
-                all => format!("tasks/{}?{all}", task.id),
-            };
-            needs_you.push(Need {
-                what: what.into(),
-                project: Some(project.name.clone()),
-                task: Some(titles.of(&task.id, &task.title)),
-                phase: phase.map(|phase| words(WrittenBy::Workflow, &phase.name)),
-                since: Some(item.at.clone()),
-                said,
-                page: self.page(&place),
-            });
-        }
-
-        let of_project = |standing: &mut BTreeMap<&str, StandingProject>,
-                          project: &str,
-                          what: &str,
-                          said: Option<Words>,
-                          place: &str| {
-            let project = standing.get_mut(project)?;
-            project.needs_you += 1;
-            Some(Need {
-                what: what.into(),
-                project: Some(project.name.clone()),
-                task: None,
-                phase: None,
-                since: None,
-                said,
-                page: self.page(place),
-            })
-        };
-        for one in inbox.proposals {
-            let what = "The Lead proposes a list of new tasks. Accept or decline it.";
-            let project = one.project_id;
-            let place = match one.message {
-                Some(message) => format!("projects/{project}/proposal?message={message}"),
-                None => format!("projects/{project}/proposal"),
-            };
-            needs_you.extend(of_project(&mut standing, &project, what, None, &place));
-        }
-        for project in inbox.leads {
-            let what = "Your message to the Lead waits until you start the Lead.";
-            needs_you.extend(of_project(&mut standing, &project, what, None, "needs-you"));
-        }
-        for one in self.store.initiatives(SPACE).await? {
-            if !inbox.asks.contains(&one.id) {
-                continue;
-            }
-            let what = "Say whether this initiative is complete.";
-            let (said, place) = (
-                words(WrittenBy::Owner, &one.name),
-                format!("initiatives/{}", one.id),
-            );
-            let need = of_project(&mut standing, &one.project, what, Some(said), &place);
             needs_you.extend(need);
-        }
-        for one in self.store.threads(SPACE).await? {
-            if !inbox.threads.contains(&one.id) {
-                continue;
-            }
-            needs_you.push(Need {
-                what: "Your message in a thread waits until you start its agent.".into(),
-                project: None,
-                task: None,
-                phase: None,
-                since: one.waits,
-                // The page has the message. `begins` is the first one, which can be answered.
-                said: None,
-                page: self.page(&format!("threads/{}", one.id)),
-            });
         }
         if inbox.plugins > 0 {
             let what = match inbox.plugins {
@@ -453,7 +425,7 @@ impl ReaderDesk for Orchard {
                     phase: None,
                     since: None,
                     said: None,
-                    page: self.page("needs-you"),
+                    page: self.page(HOME),
                 },
             );
         }
@@ -549,28 +521,19 @@ impl Orchard {
     pub(super) async fn needs(&self) -> Reply<(store::InboxView, Inbox)> {
         let known = self.store.inbox(SPACE).await?;
         let items = show::inbox(
-            &known.tasks,
+            &known,
             &self.around(None).await?,
             &self.half_sent().await?,
             &self.wishes_for_owner().await?,
         );
-        let lists = self.store.open_proposals(SPACE).await?.into_iter();
         let talks = self.store.threads(SPACE).await?;
         let more = show::More {
             leads: self.store.leads_to_start(SPACE).await?,
-            proposals: lists
-                .map(|one| ListWaits {
-                    project_id: one.project,
-                    message: one.message,
-                })
-                .collect(),
+            proposals: self.store.open_proposals(SPACE).await?,
             drafts: self.store.drafts(SPACE).await?,
             plugins: self.holding_plugins(),
             kinds: self.standing_kinds().await?,
-            threads: (talks.into_iter())
-                .filter(threads::needs_a_tap)
-                .map(|one| one.id)
-                .collect(),
+            threads: (talks.into_iter()).filter(threads::needs_a_tap).collect(),
         };
         let inbox = show::needs(&known, items, more);
         Ok((known, inbox))
@@ -606,30 +569,8 @@ mod tests {
             artifact_id: None,
             action_id: None,
             why: None,
+            step: None,
         }
-    }
-
-    /// A question that its Lead has is none for the owner, and moves nothing up.
-    #[test]
-    fn only_what_needs_the_owner_is_in_the_order() {
-        use InboxKind::*;
-        let items = vec![
-            item("t1", Question, Section::Waiting),
-            item("t1", ApproveDesign, Section::NeedsYou),
-            item("t2", Result, Section::Paused),
-            item("t2", PullRequest, Section::NeedsYou),
-            item("t3", Start, Section::NeedsYou),
-            item("t4", Working, Section::Working),
-            item("t3", Result, Section::NeedsYou),
-        ];
-        let order: Vec<_> = in_order(items).into_iter().map(|item| item.id).collect();
-        let expected = [
-            "t3:Result",
-            "t3:Start",
-            "t1:ApproveDesign",
-            "t2:PullRequest",
-        ];
-        assert_eq!(order, expected);
     }
 
     /// Orchard's notes can name folders of the owner's.

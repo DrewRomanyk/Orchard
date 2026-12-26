@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command } from "../api/types.ts";
-import { arrive, writesElsewhere } from "./focus.ts";
+import { arrive, placing, title, writesElsewhere } from "./focus.ts";
 import { parse } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
@@ -13,6 +13,9 @@ export interface Voice {
 }
 
 export const VoiceContext = createContext<Voice>({ say: () => {}, troubles: new Troubles() });
+
+/** Told of each change from inside that has happened, as a window is that closes then. */
+export const DoneContext = createContext<(() => void) | undefined>(undefined);
 
 export function useHost(): Host {
   const host = useContext(HostContext);
@@ -59,13 +62,6 @@ export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
 export function useLook(path: Read<unknown> | undefined) {
   const host = useHost();
   const snapshot = () => host.look(path);
-  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
-}
-
-/** Whether the end of this run's log was on screen. */
-export function useSeenEnd(run: string | undefined): boolean {
-  const host = useHost();
-  const snapshot = () => run !== undefined && host.hasSeenEnd(run);
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
@@ -138,6 +134,7 @@ export interface Then<T> {
 export function useChange(near = FRAME, keep = false): Change {
   const host = useHost();
   const { say, troubles } = useContext(VoiceContext);
+  const told = useContext(DoneContext);
   const [busy, setBusy] = useState(false);
   const place = useId();
   const used = useRef(new Set<string>());
@@ -167,6 +164,7 @@ export function useChange(near = FRAME, keep = false): Change {
       say(typeof then.say === "string" ? then.say : then.say(outcome.value));
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);
       then.done?.(outcome.value);
+      told?.();
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
@@ -225,7 +223,8 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
   try {
     while (await host.nextArrived()) {
       const now = document.activeElement;
-      if (wentOn || location.hash !== at || (now !== from && now !== document.body)) return;
+      // The title of a page takes the focus as it comes, which is no step of the owner.
+      if (wentOn || location.hash !== at || (now !== from && now !== document.body && now !== title())) return;
       const el = find();
       if (el) return arrive(el, {});
     }
@@ -300,7 +299,9 @@ export function useKeepPlace<T>(
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let over = false;
+    placing.add(was);
     const move = () => {
+      placing.delete(was);
       if (held.current !== was) return;
       held.current = undefined;
       const now = document.activeElement;
@@ -311,6 +312,7 @@ export function useKeepPlace<T>(
     void host.arrived(rests).then(() => { if (!over) timer = setTimeout(move, 100); });
     return () => {
       over = true;
+      placing.delete(was);
       clearTimeout(timer);
     };
   });
@@ -326,4 +328,14 @@ export function useWide(query = "(min-width: 1000px)"): boolean {
     () => matchMedia(query).matches,
     () => true,
   );
+}
+
+/** The time, once a minute. */
+export function useMinute(): number {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
 }

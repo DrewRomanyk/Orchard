@@ -56,22 +56,26 @@ function Known({ words, about, point }: { words: Word[]; about: About; point: Ou
 }
 
 /** What is known about an accepted result outside Orchard, and the way to say it by hand. Orchard merges nothing itself. */
-export function Merged({ task }: { task: Task }) {
+export function Merged({ task, folded }: { task: Task; folded: boolean }) {
+  // It stays open where the owner just said it, or the answer would go with the form.
+  const [closed] = useState(folded);
   const resultId = delivered(task);
-  return resultId !== undefined && <Accepted task={task} resultId={resultId} />;
+  // Nobody merges a review, and the Host takes no word about it.
+  if (resultId === undefined || task.onlyReads) return null;
+  return closed ? <More title="Who says that it is merged">{() => <Accepted task={task} resultId={resultId} />}</More> : <Accepted task={task} resultId={resultId} />;
 }
 
 function Accepted({ task, resultId }: { task: Task; resultId: string }) {
   const id = useId();
   // It goes if the result is taken back, also in another window.
   const box = useRef<HTMLElement>(null);
-  useHandsOver(box, "overview");
+  useHandsOver(box, "title");
   // What the owner just said is no news to them, so the form begins again after it.
   const [taps, setTaps] = useState(0);
   const { words, flag } = task.plan;
   return (
-    <section ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby={id}>
-      <h3 id={id} tabIndex={-1} className="font-semibold">{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h3>
+    <section ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby={id}>
+      <h2 id={id} tabIndex={-1} className="text-title font-semibold">{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h2>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <dl className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {outside(flag).map((point) => (

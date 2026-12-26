@@ -1,24 +1,28 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
+import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
+import { AnswersPage } from "./screens/Answers.tsx";
 import { NewTaskPage } from "./screens/Ask.tsx";
 import { HandOverPage } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
-import { KindsPage } from "./screens/Kinds.tsx";
+import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
 import { LeadPanel, LeadTalkPage } from "./screens/LeadTalk.tsx";
-import { NeedsPage } from "./screens/Needs.tsx";
+import { HomePage } from "./screens/Home.tsx";
 import { WriteTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
+import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
-import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
-import { ConnectedToolsPage } from "./screens/ConnectedTools.tsx";
+import { NewProjectPage } from "./screens/NewProject.tsx";
+import { ProjectPage } from "./screens/Project.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { TaskPage } from "./screens/Task.tsx";
+import { TaskPanel } from "./screens/TaskFacts.tsx";
 import { NewThreadPage, ThreadPage, ThreadsPage } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
@@ -33,12 +37,14 @@ const route = <Path extends string>(path: Path, draw: Draw<Names<Path>>) => ({ p
 // Every address of the page, and the first that fits counts. An address is a promise: people keep it in
 // notes and in bookmarks. Do not take one away.
 const ROUTES = [
-  route("needs-you", (_, query) => <NeedsPage params={query} />),
-  // Where it was before it had a name of its own.
-  route("", (_, query) => <NeedsPage params={query} />),
-  route("inbox", (_, query) => <NeedsPage params={query} />),
+  route("home", () => <HomePage />),
+  // The names that it had before.
+  route("", () => <HomePage />),
+  route("inbox", () => <HomePage />),
+  route("needs-you", () => <HomePage />),
+  route("answers", () => <AnswersPage />),
   route("work", (_, query) => <WorkPage params={query} />),
-  route("projects", () => <ProjectsPage />),
+  route("projects", () => <SettingsPage section="projects" />),
   route("projects/new", (_, query) => <NewProjectPage thread={query.get("thread") || undefined} />),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
   route("projects/:project/new", ({ project }, query) => (query.get("draft") === null && !query.get("thread") ? <NewTaskPage projectId={project} />
@@ -58,15 +64,24 @@ const ROUTES = [
   route("threads/:thread/task", ({ thread }, query) => <HandOverPage key={thread} id={thread} chosen={query.get("project") ?? undefined} />),
   route("threads/:thread", ({ thread }) => <ThreadPage key={thread} id={thread} />),
   route("accounts", () => <AccountsPage />),
-  route("connected-tools", () => <ConnectedToolsPage />),
+  route("connected-tools", () => <SettingsPage section="connected-tools" />),
   route("packs", (_, query) => <PacksPage params={query} />),
-  route("kinds", () => <KindsPage />),
+  route("kinds", () => <SettingsPage section="kinds" />),
+  route("kinds/:kind", ({ kind }) => <KindPage key={kind} id={kind} />),
   route("settings", () => <SettingsPage />),
+  route("settings/appearance", () => <SettingsPage section="appearance" />),
+  route("settings/notifications", () => <SettingsPage section="notifications" />),
+  route("settings/connected-tools", () => <SettingsPage section="connected-tools" />),
+  route("settings/kinds", () => <SettingsPage section="kinds" />),
+  route("settings/projects", () => <SettingsPage section="projects" />),
 ];
 
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. */
 const PANELS: Record<string, { name: string; draw: (of: string) => ReactNode }> = {
   lead: { name: "The Lead", draw: (project) => <LeadPanel key={project} id={project} /> },
+  task: { name: "This task", draw: (task) => <TaskPanel key={task} id={task} /> },
+  action: { name: "Action", draw: (of) => <KindActionPanel key={of} of={of} /> },
+  phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
 };
 
 function panelIn({ hash, query }: Place): Panel | undefined {
@@ -99,5 +114,5 @@ export function Pages() {
     last.current = page;
     return returnToSpot(stayed);
   }, [place]);
-  return <Shell panel={panel}>{panel && !room ? <PanelPage key={panel.at} panel={panel} /> : draw(place)}</Shell>;
+  return <Shell panel={panel}>{panel && !room ? <PanelPage key={panel.at} panel={panel} walk={<Walk />} /> : draw(place)}</Shell>;
 }

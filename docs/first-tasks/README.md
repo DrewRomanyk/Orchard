@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 39 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
+| Rust tests, 41 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test archive-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -41,6 +41,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `paid-by-use` | The same |
 | `start-a-thread` | The same |
 | `connected-tool` | The same, and to start a sandbox |
+| `first-things-first` | A local port |
 | `closed-room` | The same. On macOS it is empty. |
 | `run-in-a-room` | The same. On macOS it is empty. |
 | `let-a-bot-merge` | A local port |
@@ -56,6 +57,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `right-repository` | The same |
 | `review-a-pull-request` | The same |
 | `build-on-others` | The same |
+| `one-tap` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `ask-to-open` | The same, and Node |
 | `private-tools` | The same |
@@ -98,6 +100,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` sees only the system it runs on.
 - The Rust tests run in one queue, each in a process of its own, so no test can count on another one of its file. `mise exec -- node scripts/rust-tests.mjs -- -p orchard-host --test sign-in` runs a part of them the same way.
 - On a Mac a check also runs the tests of a panel's closed frame if the change needs them, without `--browser`. Elsewhere Safari's engine may not start, and then the check names it as left out.
+- A changed journey runs alone, and a changed part of several journeys runs all of those.
 - `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
 - No check runs the contract cases against T3 Code itself. Run them by hand before each new build for the owner, and after a change of `scripts/runner_cases.py` or `runners/t3-code`: `ORCHARD_RUNNER_BENCH=runners/t3-code/trial/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases`. That starts a second T3 Code beside the owner's and asks no model.
 - `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.

@@ -1,10 +1,10 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, sidebar, standing, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
 const panel = (page: Page) => page.getByRole("complementary", { name: "The Lead" });
-const field = (page: Page) => page.getByLabel("Give the Lead work, or ask it something");
+const field = (page: Page) => page.getByRole("textbox", { name: "Write to the Lead" });
 const BESIDE = "projects/prj-orchard?panel=lead.prj-orchard";
 const wide = (page: Page) => panel(page).evaluate((it) => Math.round(it.getBoundingClientRect().width));
 
@@ -19,7 +19,7 @@ test("the sidebar folds with its button and its key, and stays folded on this co
   // Whoever folded it with the keyboard goes on with the same button.
   await expect(nav.getByRole("button", { name: "Show the sidebar" })).toBeFocused();
   await expect(nav.getByRole("link")).toHaveCount(4);
-  await expect(nav.getByRole("link", { name: "Needs you" })).toHaveText("8");
+  await expect(nav.getByRole("link", { name: /^Home/ })).toHaveText("8");
   await audit(page);
   await page.reload();
   await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
@@ -50,14 +50,14 @@ test("everything new begins in one menu, and a task goes to the project one is i
   await newThings(page);
   await audit(page);
   await menu.getByRole("menuitem", { name: "Project" }).click();
-  await expect(title(page)).toHaveText("Add a project");
+  await expect(title(page)).toHaveText("Which repository?");
   await expect(title(page)).toBeFocused();
 });
 
 test("the Lead opens beside its project, and Back, Escape and its button close it", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   await orchard.open("projects/prj-orchard");
-  const link = page.getByRole("main").getByRole("link", { name: "Write to the Lead" });
+  const link = page.getByRole("link", { name: "Lead", exact: true });
   await link.scrollIntoViewIfNeeded();
   const shut = async () => {
     await expect(panel(page)).toHaveCount(0);
@@ -155,8 +155,9 @@ test("the panel is as wide as one drags it, within the window, and stays so", as
 test("news in the panel and its end never move the page", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   for (let i = 0; i < 12; i++) orchard.mock.leadReplies("prj-orchard", `Line ${i}\n\n${"More of it. ".repeat(20)}`);
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
   await orchard.open("projects/prj-orchard");
-  await expect(page.getByRole("main").getByRole("link", { name: "Write to the Lead" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Lead", exact: true })).toBeVisible();
   await page.mouse.wheel(0, 250);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(250);
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
@@ -172,15 +173,60 @@ test("news in the panel and its end never move the page", async ({ page, orchard
 });
 
 test("the page stays where it is while the focus goes through the frame", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
   await orchard.open("projects/prj-orchard");
-  if (!phone()) await page.getByRole("main").getByRole("link", { name: "Write to the Lead" }).click();
+  if (!phone()) await page.getByRole("link", { name: "Lead", exact: true }).click();
   if (!phone()) await expect(field(page)).toBeFocused();
   await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
-  await page.evaluate(() => scrollTo(0, 400));
+  await page.evaluate(() => scrollTo(0, 300));
   const moved = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-frame], [data-panel], nav[aria-label='Where you are']")].filter((part) => getComputedStyle(part).position !== "static")
     .flatMap((part) => [...part.querySelectorAll<HTMLElement>("a[href], button, textarea, [tabindex='0']")]).map((one) => { one.focus(); return scrollY; }));
   expect(moved.length).toBeGreaterThan(2);
-  expect(new Set(moved)).toEqual(new Set([400]));
+  expect(new Set(moved)).toEqual(new Set([300]));
+});
+
+test("the Lead takes the place of an artifact beside the task, and gives it back", async ({ page, orchard }) => {
+  test.skip(phone(), "There is no room beside a page.");
+  orchard.mock.artifacts.fill();
+  await orchard.open("tasks/t-pays?artifact=art-flag");
+  const beside = page.getByRole("complementary", { name: "Artifact" });
+  await expect(beside).toBeVisible();
+  await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
+  await expect(field(page)).toBeFocused();
+  await expect(title(page)).toHaveText("Show who pays before every start");
+  await expect(beside).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+  await expect(beside).toBeVisible();
+  // One that is opened meanwhile takes the place back.
+  await page.getByRole("button", { name: "Close what is beside the task" }).click();
+  await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
+  await expect(field(page)).toBeFocused();
+  await page.getByRole("region", { name: "Beside this task" }).getByRole("link", { name: "who-pays" }).click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect(beside).toBeVisible();
+});
+
+for (const list of ["projects", "tasks"]) {
+  test(`the page does not jump when its way has loaded, with late ${list}`, async ({ page, orchard }) => {
+    let come = () => {};
+    const late = new Promise<void>((done) => (come = done));
+    await page.route(`**/api/${list}`, async (route) => { await late; await route.fallback(); });
+    await orchard.open("tasks/t-late");
+    await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+    const y = async () => (await title(page).boundingBox())!.y;
+    const before = await y();
+    come();
+    await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Orchard" })).toBeVisible();
+    expect(await y()).toBe(before);
+  });
+}
+
+test("a page with little on it does not scroll", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 4000 });
+  await orchard.open("tasks/t-late");
+  await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(4000);
 });
 
 test("a project folds away with its tasks, says how many need the owner, and stays so", async ({ page, orchard }) => {
@@ -195,35 +241,43 @@ test("a project folds away with its tasks, says how many need the owner, and sta
   await expect(task).toHaveCount(0);
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(row).toHaveAccessibleName(/^Orchard ?, needs you: ?6$/);
+  // An initiative that asks whether it is complete counts too.
+  for (const id of ["t-aside", "t-late"]) orchard.mock.task(id).stage = "dropped";
+  orchard.mock.initiatives[0]!.state = "asks";
+  orchard.mock.changed(["t-aside", "t-late"], ["prj-orchard"]);
+  await expect(row).toHaveAccessibleName(/^Orchard ?, needs you: ?5$/);
   await page.reload();
   await sidebar(page);
-  await expect(row).toHaveAccessibleName(/needs you: ?6$/);
+  await expect(row).toHaveAccessibleName(/needs you: ?5$/);
   await expect(task).toHaveCount(0);
   await audit(page);
   // Whatever is open there is still marked, at its project.
-  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  // The drawer closes with its page, a moment after the address changed.
+  if (phone()) await expect(page.locator("[role=dialog]")).toHaveCount(0);
   await sidebar(page);
   await expect(row).toHaveAttribute("aria-current", "true");
   await fold.click();
-  await expect(nav.locator("[aria-current]")).toHaveAttribute("href", "#/tasks/t-late");
+  await expect(nav.locator("[aria-current]")).toHaveAttribute("href", "#/tasks/t-logs");
 });
 
 test("the bar on top says where one is, with the way up", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   const way = page.getByRole("navigation", { name: "Where you are" });
   if (phone()) {
-    await expect(page.getByRole("banner")).toContainText("Refuse late saves from a stopped worker");
+    // The task itself stands right below, with its name.
+    await expect(page.getByRole("banner")).not.toContainText("Refuse late saves from a stopped worker");
     await expect(way.getByRole("link")).toHaveText(["Orchard", "Nothing is lost when a worker stops"]);
     await audit(page);
     await way.getByRole("link", { name: "Nothing is lost" }).click();
     return expect(title(page)).toHaveText("Nothing is lost when a worker stops");
   }
-  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops", "Refuse late saves from a stopped worker"]);
-  await expect(way.locator("[aria-current=page]")).toHaveText("Refuse late saves from a stopped worker");
+  // The task itself stands right below, with its name.
+  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops"]);
   await way.getByRole("link", { name: "Orchard", exact: true }).click();
   await expect(title(page)).toHaveText("Orchard");
-  await expect(way.getByRole("listitem")).toContainText(["Projects", "Orchard"]);
-  for (const [address, last] of [["accounts", "Accounts"], ["threads/h2/task", "Turn into a task"], ["projects/prj-orchard/accepts", "Who accepts results"], ["initiatives/i-handoff/change", "Change"], ["needs-you", "Needs you"]] as const) {
+  await expect(way.getByRole("listitem")).toHaveText(["Orchard"]);
+  for (const [address, last] of [["accounts", "Accounts"], ["threads/h2/task", "Turn into a task"], ["projects/prj-orchard/accepts", "Who accepts results"], ["initiatives/i-handoff/change", "Change"], ["needs-you", "Home"]] as const) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(way.locator("[aria-current=page]")).toHaveText(last);
   }
@@ -236,11 +290,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await orchard.open("tasks/t-late");
     const main = page.getByRole("main");
-    const state = main.getByText("Build: result ready").first();
+    const state = standing(page).getByText("Result ready");
     await expect(state).toBeVisible();
     // The sign is a disc whose edge has the color of the words beside it, and the number is the same disc.
     const amber = await state.evaluate((it) => getComputedStyle(it).color);
-    const sign = main.locator("header svg.text-needs");
+    const sign = standing(page).locator("svg.text-needs");
     await expect(sign).toHaveCSS("color", amber);
     const fill = await sign.locator("circle").evaluate((it) => getComputedStyle(it).fill);
     const drawn = await sign.innerHTML();
@@ -249,10 +303,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(row).toHaveCSS("color", amber);
     // The same icon for a question, a stop or a design.
     for (const one of await nav.locator("svg.text-needs").all()) expect(await one.innerHTML()).toBe(drawn);
-    await expect(nav.getByRole("link", { name: "Needs you" }).getByText("8")).toHaveCSS("background-color", fill);
+    await expect(nav.getByRole("link", { name: /^Home/ }).getByText("8")).toHaveCSS("background-color", fill);
     if (phone()) await page.keyboard.press("Escape");
     await page.goto(`${orchard.url}#/needs-you`);
-    await expect(title(page)).toHaveText("8 things need you");
+    await needsYou(page, 8);
     for (const one of await main.locator("svg.text-needs").all()) expect(await one.innerHTML()).toBe(drawn);
     await expect(main.locator("svg.text-needs")).toHaveCount(8);
   });

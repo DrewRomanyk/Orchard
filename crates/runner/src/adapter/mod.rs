@@ -31,6 +31,7 @@ use crate::{
     private::RunFolder,
     run::Launch,
     sandbox::{real, still_there},
+    step::{Step, short},
     text::{folded, one_line},
 };
 
@@ -257,6 +258,10 @@ pub struct LogLine {
     pub path: Option<String>,
     /// Kept even when the log is full, because it says what left this computer.
     pub always: bool,
+    /// These words go on where the line before of the same kind stopped, without anything between.
+    pub goes_on: bool,
+    /// What a tool did here, if this is about one.
+    pub step: Option<Box<Step>>,
 }
 
 impl LogLine {
@@ -266,17 +271,19 @@ impl LogLine {
             text: text.into(),
             path: None,
             always: false,
+            goes_on: false,
+            step: None,
         }
     }
 
     /// As people read it. Paths in `folder`, the worker's own, are short. Nothing else changes, so
     /// a command or a search is shown as it was.
     pub(crate) fn shown(&self, folder: &Path) -> String {
-        let short = |path: &str| match Path::new(path).strip_prefix(folder) {
-            Ok(own) if own.as_os_str().is_empty() => ".".into(),
-            Ok(own) => own.to_string_lossy().into_owned(),
-            Err(_) => path.to_owned(),
-        };
+        let short = |path: &str| short(path, folder);
+        if let Some(step) = self.step.as_ref().filter(|step| step.edits.len() > 1) {
+            let files: Vec<_> = step.edits.iter().map(|edit| short(&edit.path)).collect();
+            return files.join(", ");
+        }
         match &self.path {
             Some(path) => format!("{} {}", self.text, short(path)),
             None if self.kind == LineKind::Edited => short(&self.text),
@@ -798,15 +805,36 @@ fn at<'a>(value: &'a serde_json::Value, pointer: &str) -> &'a str {
         .unwrap_or("")
 }
 
-/// A command for the log, with the end of its output if it failed.
-fn ran(command: &str, code: Option<i64>, output: &str) -> LogLine {
-    let text = match code {
-        None | Some(0) => command.to_owned(),
-        Some(code) => {
-            let skip = output.trim_end().chars().count().saturating_sub(800);
-            let tail: String = output.trim_end().chars().skip(skip).collect();
-            format!("{command}\nEnded with code {code}\n{tail}")
-        }
+/// What a tool was given or gave back, as it came. Nothing at all is not worth keeping.
+fn whole(value: &serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => (!text.is_empty()).then(|| text.clone()),
+        serde_json::Value::Object(map) if map.is_empty() => None,
+        value => Some(value.to_string()),
+    }
+}
+
+/// The answer of a tool over MCP, whose texts stand in a list. What is no text is named.
+fn answer_in(content: &serde_json::Value) -> Option<String> {
+    let Some(parts) = content.as_array() else {
+        return whole(content);
     };
-    LogLine::new(LineKind::Ran, text)
+    let texts: Vec<_> = (parts.iter())
+        .map(|part| match at(part, "/type") {
+            "text" => at(part, "/text").to_owned(),
+            "" => part.to_string(),
+            kind => format!("({kind})"),
+        })
+        .collect();
+    (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
+/// An MCP tool, as `server tool`. Orchard's own ones have a kind of their own.
+fn called(step: Step, server: &str, tool: &str) -> LogLine {
+    let kind = match server {
+        "orchard" => LineKind::Orchard,
+        _ => LineKind::Ran,
+    };
+    step.line_of(kind, format!("{server} {tool}"))
 }

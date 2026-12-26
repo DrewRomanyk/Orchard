@@ -8,7 +8,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 
 | # | Question | Picked | Instead of |
 |---|---|---|---|
-| 14 | May a run through a plugin start by itself, or count as surely ended? | No, both need a tap. Such an agent has full access, and T3 Code cannot prove that nothing is left. | Yes |
+| 14 | May a run through a plugin start by itself, or count as surely ended? | Changed by the owner on 2026-12-25: it starts what they approved. It still never counts as surely ended, because T3 Code cannot prove that nothing is left. | No, both need a tap |
 | 32 | May something start by itself on Claude if the tool does not say who is signed in? | No. An approval is for one person's plan. | Yes |
 | 34 | A message to the Lead could not start it at first. May it later? | No, a new tap, on every account. Two reviews found ways in which a kept right started Claude unasked. | Keep the right with the message |
 | 31 | "Ask me first" is tapped when a worker has begun | The worker goes on, and the owner can stop it | End the worker |
@@ -72,7 +72,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | # | Question | Picked | Instead of |
 |---|---|---|---|
 | 1 | Color of buttons in the theme Lake | Blue-green. Blue already means "being worked on". | Blue |
-| 2 | What comes first in "Needs you"? | What holds up other work | What waited longest |
+| 2 | What comes first in "Needs you"? | The owner answered on 2026-12-25: what blocks others, then priority, then the oldest. They can choose another order, and the Host keeps it. | Questions and results first, one task together |
 | 19 | Where does an initiative that is ready to complete show up? | On its page and in "Needs you" | Only on its page |
 | 33 | When does Orchard notify? | Only if no window of it has the focus | Always |
 | 47 | "Try it" before the gap in the sign-in is closed, with the local network, on Linux at once? | No to all three. Only its own port, and Linux later. | Yes |
@@ -229,7 +229,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 78 | Several changes raise the number of the data | The next free one at the merge | Reserved numbers, of which a late one is skipped |
 | 152 | How does the owner go back to an older Orchard? | `orchard go-back` | Commands to paste. A wrong number empties the data. |
 | 163 | Runs may still work when it goes back | Refuse and name them, and go on with one more word | Go on, with two agents side by side |
-| 173 | How is a project removed ([421](https://github.com/DrewRomanyk/Orchard/issues/421))? | Hidden. Workers stop, nothing is deleted, and it comes back paused. | Deleted |
+| 173 | How is a project removed ([421](https://github.com/DrewRomanyk/Orchard/issues/421))? Changed 2026-12-25. | Archived: hidden, its workers stop, and it comes back paused. An archived one can be deleted for good, by writing its name. | Only one of the two |
 
 ## How Orchard is built
 

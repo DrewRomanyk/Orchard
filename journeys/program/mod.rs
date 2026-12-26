@@ -802,6 +802,16 @@ impl Orchard {
         );
     }
 
+    /// `Project.startsFrom` of the project of this task, as a page has it now.
+    pub fn starts_from(&self, task: &Value) -> Value {
+        let projects = self.get("/api/projects");
+        let mut projects = projects.as_array().unwrap().iter();
+        let project = projects.find(|one| one["id"] == task["projectId"]);
+        let mark = project.unwrap()["startsFrom"].clone();
+        assert!(mark.is_string(), "{project:#?}");
+        mark
+    }
+
     /// A Lead on the stand-in that may start by itself.
     pub fn add_lead(&self, project: &str) {
         self.allow_spending();
@@ -873,9 +883,7 @@ impl Orchard {
     pub fn until_status(&self, task: &str, name: &str, status: &str) -> Value {
         self.until(task, name, |phase| {
             // A run that is over still has to be cleaned up before the next one can start.
-            let settled = phase
-                .get("handoffBlocked")
-                .is_none_or(|why| why.as_str().unwrap().contains("own logins"));
+            let settled = phase.get("handoffBlocked").is_none();
             phase["status"] == status && (status == "working" || settled)
         })
     }
@@ -976,6 +984,31 @@ pub fn checks_ended(phase: &Value) -> bool {
     checks.all(|check| check["state"] != "waiting" && check["state"] != "running")
 }
 
+pub fn before(task: &Value) -> Value {
+    let known = task.get("startsBefore").cloned();
+    known.unwrap_or_else(|| json!({ "number": 0, "holds": false }))
+}
+
+/// What a tap sends that lets phases start by themselves on `account`.
+pub fn by_itself(
+    orchard: &Orchard,
+    task: &Value,
+    account: &str,
+    names: &[&str],
+) -> (String, Value) {
+    let approval = approval(task);
+    let mut body = json!({
+        "accountId": account, "phases": seen_phases(task, names), "requestId": new_id(),
+        "before": before(task),
+        "signedIn": orchard.signed_in(account), "startsFrom": orchard.starts_from(task),
+    });
+    for part in ["publication", "newest", "plan"] {
+        body[part] = approval[part].clone();
+    }
+    let path = format!("/api/tasks/{}/start-by-itself", text(&task["id"]));
+    (path, body)
+}
+
 /// The question a phase waits with.
 pub fn open_question(task: &Value) -> &Value {
     let requests = task["requests"].as_array().unwrap();
@@ -983,6 +1016,43 @@ pub fn open_question(task: &Value) -> &Value {
     let question = open.next().expect("a question is open");
     assert!(open.next().is_none(), "one question at a time");
     question
+}
+
+/// Asks something that only the owner decides.
+pub const ASKS: &str = r#"
+call request_help {"kind": "decision", "goal": "g", "situation": "s", "ask": "Which one?", "subjectRevision": "publication-1", "designRef": {"artifactRef": "scope", "revision": "publication-1"}, "recommendation": "The first", "options": [{"label": "The first", "consequence": "It is quick."}, {"label": "The second", "consequence": "It lasts."}], "blocking": true, "safeDefault": "Wait."}
+finish
+"#;
+
+/// “Answer and continue”, with the first option.
+pub fn answer_and_go_on(task: &Value) -> (String, Value) {
+    let (path, mut body) = answer(task, open_question(task));
+    body["requestId"] = new_id().into();
+    body["continues"] = goes_on(task, "Implement");
+    (path, body)
+}
+
+/// The same phase goes on with the tap that this is a part of.
+pub fn goes_on(task: &Value, name: &str) -> Value {
+    let phase = phase(task, name);
+    let mut on = json!({
+        "accountId": phase["run"]["accountId"], "signedIn": STAND_IN,
+        "plan": task["plan"]["version"], "newest": task["design"]["latest"]["number"],
+    });
+    if let Some(without) = phase.get("startsWithout") {
+        on["without"] = without["says"].clone();
+    }
+    on
+}
+
+/// These phases with their newest generation, as a yes to more than one start sends them.
+pub fn seen_phases(task: &Value, names: &[&str]) -> Vec<Value> {
+    let seen = |name: &&str| {
+        let phase = phase(task, name);
+        let generation = phase["run"]["generation"].as_i64().unwrap_or(0);
+        json!({ "phaseId": phase["id"], "generation": generation })
+    };
+    names.iter().map(seen).collect()
 }
 
 /// Who gets the owner's words now, for a note or an answer.
@@ -1092,7 +1162,6 @@ pub fn approval(task: &Value) -> Value {
 pub fn resume(task: &Value, name: &str) -> (String, Value) {
     let phase = phase(task, name);
     let (_, mut body) = start(task, name);
-    body["reviewed"] = false.into();
     body["save"] = phase["save"]["number"].as_i64().unwrap_or(0).into();
     if let Some(aside) = phase["run"]["setAside"]["ref"].as_str() {
         body["setAside"] = aside.into();

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use orchard_core::{
     AccountKind, RoutePolicy,
     point::{Point, Reading},
+    priority::Priority,
     wait::{Other, Step, Wait, check},
 };
 use serde::{Deserialize, Serialize};
@@ -13,12 +14,14 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, StartsShown, add},
+    beforehand::{ByItself, Had, StartsShown, add},
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
+    home::rank,
     initiatives::Found,
     leads::may_act,
+    pauses::PauseShown,
     projects::{kind_name, kind_named},
     tasks::{NewPhase, NewTask, insert, publish},
     threads::{became, begins, was_given},
@@ -47,6 +50,9 @@ pub struct Line {
     /// The thread that it comes from. A list from before there were threads names none.
     #[serde(default)]
     pub thread: Option<String>,
+    /// By its name. A list from before there were priorities says none.
+    #[serde(default)]
+    pub priority: Option<String>,
     pub waits: Vec<LineWait>,
     pub design: String,
     /// The tap approves the design too. Otherwise it stays a draft.
@@ -151,8 +157,6 @@ pub enum Unfit {
     /// The workflow has no phase with this name.
     NoSuchPhase(String),
     NoSuchAccount,
-    /// Each run on an account of a plugin needs its own tap.
-    AccountOfPlugin,
     /// There is none with this ID in the project.
     NoSuchInitiative,
     InitiativeComplete(String),
@@ -233,6 +237,7 @@ pub struct OpenList {
     /// See [`ProposalView::message`], by its number.
     pub message: Option<i64>,
     pub number: i64,
+    pub at: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -479,7 +484,7 @@ impl Store {
             let names = shown.workflows[&line.workflow].phases.iter();
             let of = names.zip(&phases[&line.key]);
             let of = of.filter(|(phase, _)| what.phases.contains(&phase.name));
-            let of: Vec<_> = of.map(|(_, id)| id.clone()).collect();
+            let of: Vec<_> = of.map(|(_, id)| (id.clone(), 0)).collect();
             let by_itself = ByItself {
                 account,
                 phases: &of,
@@ -487,8 +492,11 @@ impl Store {
                 signed_in: on.signed_in,
                 before: StartsShown::default(),
                 asks: asks.get(&*line.key).unwrap_or(&Asks::NOTHING),
+                pause: PauseShown::default(),
+                keep: false,
+                starts_from: None,
             };
-            if let Err(why) = add(&mut tx, tap, task, by_itself).await? {
+            if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));
             }
         }
@@ -554,20 +562,25 @@ impl Store {
 
     /// Each one that is open, oldest first.
     pub async fn open_proposals(&self, space: &str) -> Result<Vec<OpenList>> {
-        let open: Vec<(String, Option<i64>, i64)> = sqlx::query_as(
-            "SELECT project, message, max(number) AS newest FROM proposals WHERE space=?1
+        // SQLite takes the other columns from the row with the highest number.
+        let open: Vec<(String, Option<i64>, i64, String)> = sqlx::query_as(
+            "SELECT project, message, max(number) AS newest, at FROM proposals WHERE space=?1
             GROUP BY project, message
             HAVING newest NOT IN (SELECT number FROM proposal_decisions WHERE space=?1)
+            AND project NOT IN (SELECT project FROM archived_projects WHERE space=?1)
             ORDER BY newest",
         )
         .bind(space)
         .fetch_all(&self.0)
         .await?;
-        let open = open.into_iter().map(|(project, message, number)| OpenList {
-            project,
-            message,
-            number,
-        });
+        let open = open
+            .into_iter()
+            .map(|(project, message, number, at)| OpenList {
+                project,
+                message,
+                number,
+                at,
+            });
         Ok(open.collect())
     }
 }
@@ -581,6 +594,9 @@ async fn open(
     let Some(shown) = read(tx, space, number).await? else {
         return Ok(Err(Refusal::Missing));
     };
+    if let Some(why) = Touches::Project(&shown.project).refused(tx, space).await? {
+        return Ok(Err(why));
+    }
     let newest: i64 = sqlx::query_scalar(
         "SELECT max(number) FROM proposals WHERE space=? AND project=? AND message IS ?",
     )
@@ -815,8 +831,12 @@ async fn create(
             .bind(&made.0)
             .bind(&shown.project)
             .bind(initiative)
-            .execute(tx)
+            .execute(&mut *tx)
             .await?;
+    }
+    let priority = line.priority.as_deref().and_then(Priority::named);
+    if priority.is_some() {
+        rank(tx, space, &made.0, &shown.project, priority).await?;
     }
     Ok(made)
 }
@@ -953,18 +973,14 @@ async fn fits(
         if let Some(name) = starts.phases.iter().find(|name| !has(name)) {
             return Ok(line.unfit(Unfit::NoSuchPhase(name.clone())));
         }
-        let of_plugin: Option<bool> = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
-            FROM accounts a WHERE a.space=? AND a.id=?",
-        )
-        .bind(space)
-        .bind(&starts.account)
-        .fetch_optional(&mut *tx)
-        .await?;
-        match of_plugin {
-            None => return Ok(line.unfit(Unfit::NoSuchAccount)),
-            Some(true) => return Ok(line.unfit(Unfit::AccountOfPlugin)),
-            Some(false) => {}
+        let is_there: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts WHERE space=? AND id=?)")
+                .bind(space)
+                .bind(&starts.account)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !is_there {
+            return Ok(line.unfit(Unfit::NoSuchAccount));
         }
     }
     Ok(Ok(()))

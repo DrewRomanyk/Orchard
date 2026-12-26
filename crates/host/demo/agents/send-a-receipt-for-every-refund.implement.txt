@@ -1,0 +1,9 @@
+say I read the brief first. Refunds go to the card and have a number, so the mail can say both.
+call get_brief {}
+call take_messages {}
+apply receipts
+run node --test
+call save_progress {"note": "The mail is written. Sending it is the mail service's part.", "handled": "$ids"}
+call attach_evidence {"claim": "The mail says how much, for what and when it arrives", "method": "node --test", "observed": "“you get €24.00 back for Lead climbing. It is on your card within 5 working days.”"}
+call finish_phase {"summary": "Every refund has a mail with its number, the amount and when the money arrives.", "gaps": []}
+finish

@@ -425,12 +425,15 @@ mod tests {
             wait(json!({"on": "t1", "why": "w"})),
             wait(json!({"onNew": "button", "step": "merging", "why": "w"})),
             wait(named),
+            one("priority", "urgent".into()),
         ] {
             assert_eq!(fits, Ok(()));
         }
         for refused in [
             one("flag", Value::Null),
             one("flag", "new export".into()),
+            one("priority", "asap".into()),
+            one("priority", 1.into()),
             wait(json!({"why": "For nothing"})),
             wait(json!({"on": "t1", "onNew": "button", "why": "For two"})),
             wait(json!({"on": "t1", "step": "phase", "why": "w"})),

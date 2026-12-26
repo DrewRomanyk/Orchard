@@ -1,12 +1,24 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, startLater, test, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
+const FIELD = "Write to the Lead";
+
 const project = (orchard: Orchard) => orchard.mock.project("prj-orchard");
+/** The settings, with everything open that one can change. */
+async function settings(orchard: Orchard, page: Page): Promise<void> {
+  await orchard.open("projects/prj-orchard/settings");
+  await unfold(page);
+}
+async function unfold(page: Page): Promise<void> {
+  const closed = page.getByRole("main").locator("button[aria-expanded=false]").filter({ hasText: "Change" });
+  await expect(page.getByRole("button", { name: /^(Change|Close) how a result is tried$/ }).or(page.getByLabel("Command that serves the page"))).not.toHaveCount(0);
+  while (await closed.count()) await closed.first().click();
+}
 const saving = (page: Page) => page.getByRole("button", { name: "Save the settings" });
 
 test("the settings have the command for each lock file, and say so if there is none", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   await page.getByText("If a check wants to download something").click();
   const part = page.getByRole("group").filter({ hasText: "If a check wants to download something" });
   await expect(part.getByRole("listitem")).toHaveCount(2);
@@ -28,21 +40,35 @@ test("the settings have the command for each lock file, and say so if there is n
 });
 
 test("a project says which checks nobody has seen run, until they were tried", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard");
-  const line = page.getByText("Orchard has not seen yet whether");
-  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
+  await settings(orchard, page);
+  const line = page.getByText("Nobody has seen yet whether");
   await expect(line).toHaveCount(0);
   project(orchard).checks.push({ name: "Lint <all>", command: ["cargo", "clippy"] });
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(line).toContainText("whether Lint <all> can pass here.");
   await audit(page);
-  await page.getByRole("link", { name: "try it in the settings" }).click();
+  await unfold(page);
   await page.getByRole("button", { name: "Try Lint <all>" }).click();
   orchard.mock.endTrial("prj-orchard", { state: "fail", output: "No." });
   await expect(page.getByText("it failed")).toBeVisible();
-  await page.goBack();
-  await expect(page.getByRole("heading", { name: "Tasks" })).toBeVisible();
   await expect(line).toHaveCount(0);
+});
+
+test("the settings name the agent for new work, and the owner chooses another or none", async ({ page, orchard }) => {
+  project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
+  await orchard.open("projects/prj-orchard/settings");
+  const area = page.getByRole("region", { name: "Agent for new work" });
+  await expect(area).toContainText("Codex, the model that Codex takes by itself, with low effort. It is chosen already wherever you start something here.");
+  await area.getByRole("button", { name: "Change the agent for new work" }).click();
+  await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
+  await audit(page);
+  await area.getByRole("radio", { name: "Ask me each time" }).check();
+  // It stays in sight until it is saved.
+  await expect(area.getByRole("button", { name: "Close the agent for new work" })).toHaveCount(0);
+  await area.getByRole("button", { name: "Save this agent" }).click();
+  await expect(area).toContainText("You choose at each start");
+  expect(project(orchard).agent).toBeUndefined();
+  await expect(area.getByRole("heading")).toBeFocused();
 });
 
 test("the owner changes the settings of a project", async ({ page, orchard }) => {
@@ -50,11 +76,13 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   project(orchard).checks[1]!.command = ["sh", "-c", "cargo build && cargo test"];
   const was = structuredClone(project(orchard).checks);
   await orchard.open("projects/prj-orchard");
-  await expect(page.getByText("sh -c 'cargo build && cargo test'")).toBeVisible();
-  await page.getByRole("link", { name: "Change the settings" }).click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard");
+  await expect(page.getByText("sh -c 'cargo build && cargo test'")).toBeVisible();
+  await unfold(page);
   await expect(page.getByLabel("Command of check 2")).toHaveValue("sh -c 'cargo build && cargo test'");
-  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(saving(page)).toHaveCount(0);
   await audit(page);
 
   await page.getByLabel("Name", { exact: true }).fill("Orchard two");
@@ -80,7 +108,7 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   await expect(page.getByLabel("Command of check 2")).toHaveValue("dotnet test 'My App'");
   await saving(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard two");
-  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(saving(page)).toHaveCount(0);
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]).toMatchObject({
     path: "/api/projects/prj-orchard/settings",
@@ -90,14 +118,14 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
 
 test("several checks are pasted at once, read in their fields and only then saved", async ({ page, orchard }) => {
   const had = structuredClone(project(orchard).checks);
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   await page.getByText("Paste several checks").click();
   const table = page.getByLabel("Table with a name and a command in each row");
   const fill = page.getByRole("button", { name: "Fill them in" });
   await table.fill("Ports\tjust ports\nand more");
   await fill.click();
   await expect(page.getByText("Line 2 is not a name and a command. Nothing was added.")).toBeVisible();
-  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(saving(page)).toHaveCount(0);
   await expect(table).toHaveValue("Ports\tjust ports\nand more");
 
   await table.fill("| Name | Command |\n|---|---|\n| Ports | `just ports` |\n| Both | `sh -c 'a && b'` |");
@@ -110,14 +138,14 @@ test("several checks are pasted at once, read in their fields and only then save
   await expect(page.getByLabel(`Command of check ${n + 1}`)).toHaveValue("sh -c 'a && b'");
   expect(orchard.sent()).toHaveLength(0);
   await saving(page).click();
-  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(saving(page)).toHaveCount(0);
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ checks: [...had, { name: "Ports", command: ["just", "ports"] }, { name: "Both", command: ["sh", "-c", "a && b"] }] });
 });
 
 test("a command is tried as it is typed, and its end is never shown under another one", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   const [first, second] = [page.getByRole("listitem").filter({ has: page.getByLabel("Name of check 1") }), page.getByRole("listitem").filter({ has: page.getByLabel("Name of check 2") })];
   await page.getByLabel("Name of check 1").fill("Tests");
   await page.getByLabel("Command of check 1").fill("cargo test --locked");
@@ -162,7 +190,7 @@ test("a command is tried as it is typed, and its end is never shown under anothe
 });
 
 test("a command that cannot work says why, before the tap or after it", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   const first = page.getByRole("listitem").filter({ has: page.getByLabel("Name of check 1") });
   const command = page.getByLabel("Command of check 1");
   const trying = first.getByRole("button", { name: "Try Repository checks" });
@@ -192,7 +220,7 @@ test("a command that cannot work says why, before the tap or after it", async ({
 });
 
 test("a long output opens at its end", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   const first = page.getByRole("listitem").filter({ has: page.getByLabel("Name of check 1") });
   await first.getByRole("button", { name: /^Try / }).click();
   await expect(first).toContainText("Being tried on");
@@ -205,7 +233,7 @@ test("a long output opens at its end", async ({ page, orchard }) => {
 
 test("the owner's own save is never news, also if they went on writing or the answer was lost", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   const name = page.getByLabel("Name", { exact: true });
   const newer = page.getByRole("group", { name: "Changed since you began" });
   await name.fill("One");
@@ -227,11 +255,11 @@ test("the owner's own save is never news, also if they went on writing or the an
   mock.loseAnswers = false;
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Three", { timeout: 15_000 });
   await expect(newer).toHaveCount(0);
-  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(saving(page)).toHaveCount(0);
 });
 
 test("settings that were not saved survive a lost sign-in, and still know what they were written for", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   await page.getByLabel("Command of check 1").fill("just check");
   orchard.mock.endSessions();
   await expect(page.getByText("What you were writing is still here")).toBeVisible();
@@ -242,13 +270,13 @@ test("settings that were not saved survive a lost sign-in, and still know what t
   await page.getByRole("button", { name: "Go on with what I wrote" }).click();
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Theirs");
   await saving(page).click();
-  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(saving(page)).toHaveCount(0);
   expect(project(orchard)).toMatchObject({ name: "Theirs", checks: [{ command: ["just", "check"] }, {}] });
 });
 
 test("an old draft never gives a check the network back that was taken away elsewhere", async ({ page, orchard }) => {
   project(orchard).checks[0]!.loopback = true;
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   await page.getByLabel("Name of check 2").fill("Mine");
   delete project(orchard).checks[0]!.loopback;
   orchard.mock.changed([], ["prj-orchard"]);
@@ -256,13 +284,13 @@ test("an old draft never gives a check the network back that was taken away else
   await page.getByRole("button", { name: "Go on with what I wrote" }).click();
   await expect(page.getByRole("checkbox").first()).not.toBeChecked();
   await saving(page).click();
-  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(saving(page)).toHaveCount(0);
   expect(orchard.sent()[0]!.body.checks).toMatchObject([{ name: "Repository checks" }, { name: "Mine" }]);
   expect(project(orchard).checks[0]).not.toHaveProperty("loopback");
 });
 
 test("settings that changed elsewhere are not written over unseen", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   await page.getByLabel("Name", { exact: true }).fill("Mine");
   Object.assign(project(orchard), { name: "Theirs", checks: [{ name: "One", command: ["just", "one thing"] }] });
   orchard.mock.changed([], ["prj-orchard"]);
@@ -290,7 +318,7 @@ test("settings that changed elsewhere are not written over unseen", async ({ pag
 test("a task keeps its older checks until the owner takes the new ones, also beside the approval", async ({ page, orchard }) => {
   const { mock } = orchard;
   const older = structuredClone(project(orchard).checks);
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   await page.getByLabel("Command of check 2").fill("cargo test --workspace");
   await saving(page).click();
   const list = page.getByRole("main").getByText(/keeps? older checks/);
@@ -303,7 +331,7 @@ test("a task keeps its older checks until the owner takes the new ones, also bes
   await audit(page);
   await group.getByRole("button", { name: "Use the new checks for this task" }).click();
   await expect(group).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Build: checks" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Must pass" })).toBeFocused();
   // What the older command found says nothing about the new one.
   const checks = () => mock.phase("t-late-build")[0].checks.map(({ name, state }) => `${name}: ${state}`);
   expect(checks()).toEqual(["Repository checks: pass", "Recovery journey: running"]);
@@ -328,12 +356,12 @@ More.`, "Lead");
   // What another window takes is news, also beside the approval.
   project(orchard).olderChecks = [{ taskId: "t-logs", title: logs.title, checks: older }];
   mock.changed([], ["prj-orchard"]);
-  await expect(approve.getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
-  await expect(approve.getByRole("button", { name: /^Approve r/ })).toHaveAttribute("aria-disabled", "true");
-  await approve.getByRole("button", { name: "I read what changed" }).click();
+  await expect(dock(page).getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveAttribute("aria-disabled", "true");
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
   delete project(orchard).olderChecks;
   mock.changed([], ["prj-orchard"]);
-  await expect(approve.getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
+  await expect(dock(page).getByText("Changed while you were here: the checks that count for this task")).toBeVisible();
 
   // If the list changes under the tap, the owner reads it first.
   project(orchard).olderChecks = [{ taskId: "t-logs", title: logs.title, checks: older }];
@@ -352,20 +380,20 @@ test("a result says that its checks are older ones, and other ones withdraw acce
   const { mock } = orchard;
   const older = structuredClone(project(orchard).checks);
   await orchard.open("tasks/t-late");
-  const result = page.getByRole("article", { name: "Result of Build" });
-  const accept = result.getByRole("button", { name: /^Accept commit/ });
+  const result = page.getByRole("region", { name: "Result of Build" });
+  const accept = dock(page).getByRole("button", { name: /^Accept/ });
   await expect(accept).toHaveAttribute("aria-disabled", "false");
-  await expect(result.getByText("The project has other checks now.")).toHaveCount(0);
+  await expect(result.getByText(/^The project has other checks now\./)).toHaveCount(0);
 
   // The same names and other commands: nothing else on the card would tell.
   project(orchard).checks = older.map((check) => ({ ...check, command: ["true"] }));
   project(orchard).olderChecks = [{ taskId: "t-late", title: mock.task("t-late").title, checks: older }];
   mock.changed([], ["prj-orchard"]);
-  await expect(result.getByText("The project has other checks now.")).toBeVisible();
-  await expect(result.getByText("Changed while you were here: the checks of the project")).toBeVisible();
+  await expect(result.getByText(/^The project has other checks now\./)).toBeVisible();
+  await expect(dock(page).getByText("Changed while you were here: the checks of the project")).toBeVisible();
   await expect(accept).toHaveAttribute("aria-disabled", "true");
   await audit(page);
-  await result.getByRole("button", { name: "Compare them" }).click();
+  await result.getByRole("button", { name: /^Checks/ }).click();
   await expect(page.getByRole("group", { name: "Older checks" })).toBeVisible();
 });
 
@@ -377,7 +405,7 @@ test("an approval waits for the project, and neither its late arrival nor the ow
   const held = new Promise<void>((go) => { answer = go; });
   await page.route("**/api/projects", async (route) => { await held; await route.continue(); });
   await orchard.open("tasks/t-logs?show=design");
-  const button = page.getByRole("region", { name: /^Approve r/ }).getByRole("button", { name: /^Approve r/ });
+  const button = await startLater(page);
   await expect(button).toHaveAttribute("aria-disabled", "true");
   answer();
   await expect(button).toHaveAttribute("aria-disabled", "false");
@@ -393,7 +421,7 @@ test("an approval waits for the project, and neither its late arrival nor the ow
 });
 
 test("a refused branch stays as it was typed", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   await page.getByLabel("Branch new work starts from").fill("nowhere");
   await saving(page).click();
   await expect(page.getByRole("alert")).toContainText("There is no branch nowhere.");
@@ -402,7 +430,7 @@ test("a refused branch stays as it was typed", async ({ page, orchard }) => {
 });
 
 test("the owner says where the project is on GitHub, and reads why it cannot be read", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   const connect = page.getByRole("button", { name: "Read this branch" });
   await expect(connect).toHaveAccessibleDescription("Enter the repository.");
   await page.getByLabel("Repository on GitHub").fill("timer");
@@ -449,95 +477,72 @@ test("the owner says where the project is on GitHub, and reads why it cannot be 
   await expect(page.getByLabel("Repository on GitHub")).toHaveValue("");
 });
 
-test("write to the Lead, which reads it at work, and start it with a message once it is not", async ({ page, orchard }) => {
+test("write to the Lead at work and at rest, always with the same button", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard/lead");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("The Lead of Orchard");
   const talk = page.getByRole("log", { name: "What you and the Lead wrote" });
-  const field = page.getByRole("textbox", { name: "Give the Lead work, or ask it something" });
-  const button = page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: /Lead|Send/ });
-  await expect(talk.getByRole("group", { name: "The Lead, with Codex" })).toContainText("The question about kept edits.");
-  await expect(button).toHaveAccessibleDescription("Write your message first.");
+  const field = page.getByRole("textbox", { name: FIELD });
+  const [send, stop] = ["Send", "Stop"].map((name) => page.getByRole("button", { name, exact: true }));
+  const mine = talk.getByRole("group", { name: "You" });
+  await expect(talk).toContainText("The question about kept edits.");
+  await expect(talk.getByText("The Lead").first()).toBeVisible();
+  // At work and with nothing written there is only Stop.
+  await expect(stop!).toBeVisible();
+  await expect(send!).toHaveCount(0);
   await audit(page);
-  // At work it gets the message, and nothing starts.
-  await expect(page.getByText("The Lead is at work and reads this before it ends. Nothing else starts.")).toBeVisible();
   await field.fill("  Look at the guide too.  ");
-  await button.click();
-  await expect(talk.getByRole("group", { name: "You" }).last()).toContainText(/^Look at the guide too\..*The Lead has not read it yet\.$/);
+  await expect(stop!).toHaveCount(0);
+  await page.keyboard.press("Shift+Enter");
+  await expect(field).toHaveValue("  Look at the guide too.  \n");
+  if (test.info().project.name === "phone") await send!.click();
+  else await page.keyboard.press("Enter");
+  await expect(mine.last()).toHaveText("Look at the guide too.Waits in line");
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/lead/messages", body: { text: "Look at the guide too.", accountId: "acc-codex", generation: 4, working: true, newest: 2 } });
-  // It answers while the owner writes the next one, so they read that first. What they wrote stays.
+  // It answers and ends while the owner writes the next one. Their words stay, and the same button sends them.
   await field.fill("And the logs?");
   mock.leadReplies("prj-orchard", "I did. **Nothing** is missing there.");
-  await expect(talk).toContainText("I did. **Nothing** is missing there.");
-  await expect(button).toHaveText("Send and start the Lead");
-  await expect(button).toHaveAccessibleDescription("Off until you have read what changed.");
-  await page.getByRole("button", { name: "I read what changed" }).click();
-  await expect(field).toHaveValue("And the logs?");
-  await expect(page.getByText("Who pays: ")).toBeVisible();
-  await audit(page);
-  await button.click();
-  await expect(talk.getByRole("group", { name: "You" }).last()).toContainText("The Lead has not read it yet.");
-  await expect(button).toHaveText("Send");
-  mock.leadReads("prj-orchard");
-  await expect(talk.getByRole("group", { name: "You" }).last()).toContainText("The Lead has read it.");
+  await expect(talk.getByText("I did. Nothing is missing there.")).toBeVisible();
   await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ text: "And the logs?", generation: 4, working: false, newest: 4, reviewed: false });
-  // An answer changes nothing while nothing is written.
+  await send!.click();
+  await expect(mine.last()).toContainText("Waits in line");
+  mock.leadReads("prj-orchard");
+  await expect(mine.last()).not.toContainText("Waits in line");
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ text: "And the logs?", generation: 4, working: false, newest: 4 });
   mock.leadReplies("prj-orchard", "They are fine.");
-  await expect(talk).toContainText("They are fine.");
-  await expect(button).toHaveAccessibleDescription("Write your message first.");
+  await expect(talk.getByText("They are fine.")).toBeVisible();
+  await expect(send!).toHaveAccessibleDescription("Write your message first.");
   await field.fill("x".repeat(4001));
-  await expect(button).toHaveAccessibleDescription("The message has 4001 characters. At most 4000 are possible.");
+  await expect(page.getByText("The message has 4001 characters. At most 4000 are possible.")).toBeVisible();
 });
 
-test("a message to the Lead that waits can start it without more words, and never on a confirmation for another run", async ({ page, orchard }) => {
+test("a message to the Lead that waits goes out without more words, and the page says how the last run ended", async ({ page, orchard }) => {
   const { mock } = orchard;
   const lead = mock.project("prj-pack").lead!;
-  const ended = (generation: number) => {
-    const at = new Date().toISOString();
-    Object.assign(lead, { status: "stopped", needsReview: true, run: { generation, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 0, revision: 0 } });
-    mock.changed([], ["prj-pack"]);
-  };
-  mock.world.logs.set("lead prj-pack", [{ n: 1, at: new Date().toISOString(), kind: "ran", text: "gh pr list" }]);
-  ended(3);
-  await orchard.open("projects/prj-pack/lead");
-  const box = page.getByRole("checkbox", { name: "I looked at what the Lead did" });
-  const look = async () => {
-    await expect(page.getByText("gh pr list")).toBeVisible();
-    await box.scrollIntoViewIfNeeded();
-    await box.check();
-  };
-  await page.getByText("The log of its last run").click();
-  await look();
-  // Nothing is written yet, but that yes was for the third run.
-  ended(4);
-  await expect(page.getByRole("group", { name: "What changed" })).toBeVisible();
-  await expect(box).not.toBeChecked();
-  await page.getByRole("button", { name: "I read what changed" }).click();
+  const at = new Date().toISOString();
+  Object.assign(lead, { status: "stopped", run: { generation: 4, accountId: "acc-claude", ownLogins: true, startedAt: at, endedAt: at, ending: "stopped", detail: "You stopped it.", publication: 0, revision: 0 } });
+  mock.world.logs.set("lead prj-pack", [{ n: 1, run: 4, at, kind: "ran", text: "gh pr list" }]);
   mock.leftForLead("prj-pack", "Is the review skill still too long?");
-  await expect(page.getByText("Your message above has no answer yet.")).toBeVisible();
-  const button = page.getByRole("button", { name: "Start the Lead" });
-  await expect(button).toHaveAccessibleDescription("First confirm that you looked at the Lead’s log.");
-  await look();
-  await button.click();
-  await expect(page.getByRole("log")).toContainText("The Lead has not read it yet.");
-  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAccessibleDescription("Write your message first.");
-  // The owner's own tap is no change that they have to read.
-  await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
+  await orchard.open("projects/prj-pack/lead");
+  const talk = page.getByRole("log");
+  await expect(talk).toContainText(/It was stopped at .*\. You stopped it\./);
+  await expect(talk.getByRole("group", { name: "You" })).toContainText("Not read yet");
+  await page.getByRole("button", { name: "Send it now" }).click();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);
-  expect(orchard.sent()[0]!.body).toMatchObject({ generation: 4, working: false, newest: 1, reviewed: true });
+  expect(orchard.sent()[0]!.body).toMatchObject({ generation: 4, working: false, newest: 1 });
   expect(orchard.sent()[0]!.body).not.toHaveProperty("text");
   // Without a Lead what was written stays, and nobody can write.
   delete mock.project("prj-pack").lead;
   mock.changed([], ["prj-pack"]);
   await expect(page.getByText("This project has no Lead.")).toBeVisible();
-  await expect(page.getByRole("log")).toContainText("Is the review skill still too long?");
+  await expect(talk).toContainText("Is the review skill still too long?");
   await expect(page.getByRole("textbox")).toHaveCount(0);
 });
 
-const FIELD = "Give the Lead work, or ask it something";
+
 const said = (orchard: Orchard, id = "prj-orchard") => orchard.mock.world.leadTalk.get(id)!.filter((one) => one.from === "owner").map((one) => one.text);
 
 test("a message to the Lead whose answer was lost arrives once, whatever happens meanwhile", async ({ page, orchard }) => {
@@ -553,11 +558,10 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   mock.loseAnswers = false;
   await expect(field).toHaveValue("");
   await expect(field).toBeEnabled();
-  await expect(send).toHaveAccessibleDescription("Write your message first.");
   await expect(page.getByText("not known whether this")).toHaveCount(0);
   // It did not arrive. Meanwhile the Lead says something, and the same tap is still safe.
   await field.fill("Do this too");
-  mock.up = false;
+  mock.leavesAtTap = true;
   await send.click();
   await expect(page.getByRole("alert")).toContainText("not known whether this happened");
   await expect(field).toBeDisabled();
@@ -595,7 +599,7 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   await orchard.open("projects/prj-orchard/lead");
   const field = page.getByRole("textbox", { name: FIELD });
   await field.fill("Look again");
-  mock.up = false;
+  mock.leavesAtTap = true;
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(field).toBeDisabled();
   // Brought back sooner, the browser would send the tap once more by itself.
@@ -603,14 +607,9 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   mock.leadReplies("prj-orchard", "I am done.");
   free = new Promise((done) => (go = done));
   mock.up = true;
-  // The news comes in parts. Only all of it can be read, so one tap is enough.
-  const read = page.getByRole("button", { name: "I read what changed" });
-  await expect(read).toHaveAttribute("aria-disabled", "true");
-  await expect(page.getByRole("group", { name: "What changed" })).not.toContainText("what you and the Lead wrote");
   go();
-  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what you and the Lead wrote");
-  await read.click();
-  const button = page.getByRole("button", { name: "Send and start the Lead" });
+  await expect(page.getByRole("log")).toContainText("I am done.");
+  const button = page.getByRole("button", { name: "Send", exact: true });
   await button.click();
   await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
   await expect(field).toHaveValue("Look again");
@@ -628,7 +627,7 @@ test("the field for the Lead is locked while a message is sent, and stays in vie
   const field = page.getByRole("textbox", { name: FIELD });
   const send = page.getByRole("button", { name: "Send", exact: true });
   // A long conversation opens at its end.
-  await expect(send).toBeInViewport({ ratio: 1 });
+  await expect(field).toBeInViewport({ ratio: 1 });
   await field.fill("First");
   mock.slow = 600;
   await send.click();
@@ -644,7 +643,7 @@ test("the field for the Lead is locked while a message is sent, and stays in vie
   await expect(field).toBeFocused();
 });
 
-test("a message goes to a Lead at work whatever a start would cost, and its button says what it starts", async ({ page, orchard }) => {
+test("a message goes to a Lead at work whatever a start would cost, and the line below the field says who pays", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard/lead");
   const field = page.getByRole("textbox", { name: FIELD });
@@ -657,14 +656,15 @@ test("a message goes to a Lead at work whatever a start would cost, and its butt
   await send.click();
   await expect(field).toHaveValue("");
   mock.leadReplies("prj-orchard", "Done.");
-  await expect(page.getByText("This starts an agent, the Lead, on the account Codex. Who pays: Your ChatGPT plan, which has changed.")).toBeVisible();
-  await expect(page.getByRole("log").getByRole("group", { name: "You" }).last()).toContainText("Answered.");
+  await expect(page.getByRole("log").getByText("Done.")).toBeVisible();
+  await page.getByRole("button", { name: /^Codex/ }).click();
+  await expect(page.getByRole("dialog").getByText("This starts an agent, the Lead, on the account Codex. Who pays: Your ChatGPT plan, which has changed.")).toBeVisible();
 });
 
 test("the owner says how a result is tried, changes it and takes it away", async ({ page, orchard }) => {
   const had = structuredClone(project(orchard).howToTry!);
   delete project(orchard).howToTry;
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   const part = page.getByRole("region", { name: "Trying a result" });
   const save = part.getByRole("button", { name: "Save how to try it" });
   const command = part.getByLabel("Command that serves the page");
@@ -691,7 +691,7 @@ test("the owner says how a result is tried, changes it and takes it away", async
   await line.fill("");
   await audit(page);
   // It is no part of the other settings, and those do not wait for it.
-  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(saving(page)).toHaveCount(0);
   await save.click();
   await expect(save).toHaveAccessibleDescription("Nothing is changed.");
   await expect(part.getByRole("heading")).toBeFocused();
@@ -733,7 +733,7 @@ test("the owner says how a result is tried, changes it and takes it away", async
 test("a command to try a result that changed elsewhere is not written over unseen, and a refusal keeps the words", async ({ page, orchard }) => {
   const { mock } = orchard;
   const had = structuredClone(project(orchard).howToTry!);
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   const part = page.getByRole("region", { name: "Trying a result" });
   const save = part.getByRole("button", { name: "Save how to try it" });
   const line = part.getByLabel("A line beside the link");
@@ -771,7 +771,7 @@ test("a command to try a result that changed elsewhere is not written over unsee
 
 test("a command to try a result that was saved without an answer is not sent twice", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-orchard/settings");
+  await settings(orchard, page);
   const part = page.getByRole("region", { name: "Trying a result" });
   await part.getByLabel("A line beside the link").fill("Three");
   mock.loseAnswers = true;
@@ -782,81 +782,90 @@ test("a command to try a result that was saved without an answer is not sent twi
   await expect(part.getByRole("group", { name: "Changed since you began" })).toHaveCount(0);
 });
 
-test("read older Lead messages in place and retry a failed page", async ({ page, orchard }) => {
-  orchard.mock.world.leadTalk.set("prj-orchard", Array.from({ length: 201 }, (_, i) => ({
-    n: i + 1, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z",
-    text: `Letter ${i + 1}`, state: i < 101 ? "answered" : "waits",
-  })));
+const letters = (from: number, to: number, state: "waits" | "answered") => Array.from({ length: to - from + 1 }, (_, i) => ({
+  n: from + i, from: "owner" as const, by: "Owner", at: "2026-01-01T00:00:00Z", text: `Letter ${from + i}`, state,
+}));
+const letter = (page: Page, n: number) => page.getByRole("log").getByText(`Letter ${n}`, { exact: true });
+const toTop = (page: Page) => page.evaluate(() => scrollTo(0, 0));
+
+test("older messages with the Lead come in by themselves, in place, and a page that failed is asked for again", async ({ page, orchard }) => {
+  orchard.mock.world.leadTalk.set("prj-orchard", letters(1, 201, "answered"));
+  orchard.mock.world.logs.delete("lead prj-orchard");
   await page.route("**/lead/messages?before=102", route => route.abort(), { times: 1 });
   await orchard.open("projects/prj-orchard/lead");
-  const more = page.getByRole("button", { name: "Load older messages" });
-  const rows = page.getByRole("group", { name: "You", exact: true });
-  await expect(rows).toHaveCount(100);
-  await more.click();
-  await expect(page.getByText("Could not load older messages.")).toBeVisible();
-  await expect(more).toBeFocused();
-  const anchor = page.getByText("Letter 102", { exact: true });
-  const top = () => anchor.evaluate(el => el.getBoundingClientRect().top);
+  await expect(letter(page, 201)).toBeInViewport();
+  await expect(letter(page, 101)).toHaveCount(0);
+  await toTop(page);
+  await expect(page.getByText("Could not load what is older.")).toBeVisible();
+  await expect(letter(page, 102)).toBeInViewport();
+  const top = () => letter(page, 102).evaluate((one) => one.getBoundingClientRect().top);
   const before = await top();
-  await more.press("Enter");
-  await expect(rows).toHaveCount(200);
-  await expect(page.getByRole("log").getByRole("group", { name: "You" })).toHaveCount(100);
-  await expect.poll(top).toBeCloseTo(before, 0);
-  await expect(rows.first()).toContainText("Answered.");
-  await expect(rows.last()).toContainText("The Lead has not read it yet.");
-  await more.click();
-  await expect(rows).toHaveCount(201);
-  await expect(more).toHaveCount(0);
-  await expect(page.getByText("This is the beginning of the conversation.")).toBeFocused();
+  await page.getByRole("button", { name: "Load what is older" }).click();
+  await expect(letter(page, 101)).toBeAttached();
+  // The line that said so is gone, and the first letter has taken no more than its place.
+  expect(Math.abs(await top() - before)).toBeLessThan(80);
+  await expect(async () => {
+    await toTop(page);
+    await expect(letter(page, 1)).toBeInViewport({ timeout: 500 });
+  }).toPass();
+  await expect(page.getByText(/older/)).toHaveCount(0);
 });
 
-function letters(from: number, to: number) {
-  return Array.from({ length: to - from + 1 }, (_, i) => ({
-    n: from + i, from: "owner" as const, by: "Owner", at: "2026-01-01T00:00:00Z", text: `Letter ${from + i}`, state: "waits" as const,
-  }));
-}
+test("a task of this project that the Lead names is a card below its words, and its words make no other link", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const elsewhere = mock.world.tasks.find((one) => one.projectId !== "prj-orchard" && one.projectId !== undefined)!;
+  mock.world.leadTalk.set("prj-orchard", [
+    { n: 1, from: "owner", by: "Owner", at: "2026-01-01T00:00:00Z", text: "How does t-late stand?", state: "answered" },
+    { n: 2, from: "lead", by: "acc-claude", at: "2026-01-01T00:01:00Z", text: `First ${mock.task("t-logs").title}, then t-index. Not t-names-build and not ${elsewhere.title}. [Here](https://evil.example)` },
+  ]);
+  mock.world.logs.delete("lead prj-orchard");
+  await orchard.open("projects/prj-orchard/lead");
+  const cards = page.getByRole("log").getByRole("link");
+  await expect(cards).toHaveCount(2);
+  for (const id of ["t-logs", "t-index"]) await expect(cards.filter({ hasText: mock.task(id).title })).toHaveAttribute("href", `#/tasks/${id}`);
+});
 
 test("an older message to the Lead never shows a state that may be over", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const talk = letters(1, 150);
-  mock.world.leadTalk.set("prj-orchard", talk);
+  mock.world.leadTalk.set("prj-orchard", letters(1, 150, "waits"));
+  mock.world.logs.delete("lead prj-orchard");
   await orchard.open("projects/prj-orchard/lead");
-  await page.getByRole("button", { name: "Load older messages" }).click();
-  const older = page.getByRole("group", { name: "Older messages" });
-  await expect(older.getByRole("group", { name: "You" })).toHaveCount(50);
-  await expect(older).not.toContainText("has not read it yet");
-  await expect(page.getByRole("log")).toContainText("The Lead has not read it yet.");
-  // Letter 51 leaves the live ones while it waits, and then the Lead answers everything.
-  mock.world.leadTalk.set("prj-orchard", [...talk, ...letters(151, 151)]);
+  const waits = page.getByRole("group", { name: "You" }).filter({ hasText: /Waits in line|Not read yet/ });
+  await expect(waits).toHaveCount(100);
+  // Letter 51 leaves the newest ones while it waits, and then the Lead answers everything.
+  mock.world.leadTalk.set("prj-orchard", letters(1, 151, "waits"));
   mock.changed();
-  await expect(older.getByRole("group", { name: "You" })).toHaveCount(51);
-  await expect(older).not.toContainText("has not read it yet");
-  mock.world.leadTalk.set("prj-orchard", [...talk, ...letters(151, 151)].map((one) => ({ ...one, state: "answered" as const })));
+  await expect(waits.last()).toContainText("Letter 151");
+  await expect(waits).toHaveCount(100);
+  await expect(letter(page, 51)).toBeAttached();
+  mock.world.leadTalk.set("prj-orchard", letters(1, 151, "answered"));
   mock.changed();
-  await expect(page.getByRole("log")).toContainText("Answered.");
-  await expect(page.getByText(/has not read it yet|It waits until/)).toHaveCount(0);
+  await expect(waits).toHaveCount(0);
 });
 
 test("older messages that arrive after the conversation moved far on are not shown", async ({ page, orchard }) => {
   const { mock } = orchard;
-  mock.world.leadTalk.set("prj-orchard", letters(1, 201));
+  mock.world.leadTalk.set("prj-orchard", letters(1, 201, "answered"));
+  mock.world.logs.delete("lead prj-orchard");
   let release = () => {};
   const held = new Promise<void>((done) => { release = done; });
   await page.route("**/lead/messages?before=102", async (route) => { await held; await route.continue(); }, { times: 1 });
   await orchard.open("projects/prj-orchard/lead");
-  const more = page.getByRole("button", { name: "Load older messages" });
-  await more.click();
-  await expect(page.getByRole("button", { name: "Loading older messages…" })).toBeVisible();
-  mock.world.leadTalk.set("prj-orchard", letters(1, 401));
+  await expect(letter(page, 201)).toBeInViewport();
+  const asks = page.waitForRequest("**/lead/messages?before=102");
+  await toTop(page);
+  await asks;
+  mock.world.leadTalk.set("prj-orchard", letters(1, 401, "answered"));
   mock.changed();
-  await expect(page.getByText("Letter 401", { exact: true })).toBeVisible();
+  await expect(letter(page, 401)).toBeAttached();
   const late = page.waitForResponse("**/lead/messages?before=102");
   release();
   await (await late).finished();
-  await more.click();
-  await expect(page.getByText("Letter 202", { exact: true })).toBeAttached();
-  await expect(page.getByText("Letter 101", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("group", { name: "You", exact: true })).toHaveCount(200);
+  await expect(async () => {
+    await toTop(page);
+    await expect(letter(page, 202)).toBeAttached({ timeout: 500 });
+  }).toPass();
+  await expect(letter(page, 101)).toHaveCount(0);
 });
 
 const base = (page: Page) => page.getByLabel("Branch new work starts from");
@@ -867,15 +876,12 @@ test("new work starts from the branch that the folder stands on, unless the owne
   mock.standsOn.set("/Users/drew/guide", "next");
   mock.standsOn.set("/Users/drew/loose", undefined);
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
-  await expect(base(page)).toHaveValue("");
-  await expect(base(page)).toHaveAccessibleDescription("Once the folder is found, this is the branch it stands on.");
   // That folder stands on no branch, and nothing is guessed.
   await page.getByLabel("Repository folder").fill("/Users/drew/loose");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(base(page)).toHaveAccessibleDescription("Orchard cannot tell which branch this folder stands on, so enter one.");
   await expect(base(page)).toHaveValue("");
-  await add(page).click();
-  await expect(page.getByRole("alert")).toHaveText("Enter the branch new work starts from.");
+  await expect(add(page)).toHaveAccessibleDescription("Enter the branch new work starts from.");
 
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
   await expect(base(page)).toHaveValue("next");
@@ -903,8 +909,8 @@ test("new work starts from the branch that the folder stands on, unless the owne
 test("a lost answer is asked again for the same branch, also if the folder stands on another one by then", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await page.getByLabel("Repository folder").fill("/Users/drew/guide");
+  await page.getByLabel("Name", { exact: true }).fill("Guide");
   await expect(base(page)).toHaveValue("main");
   mock.loseAnswers = true;
   await add(page).click();
@@ -920,12 +926,71 @@ test("a lost answer is asked again for the same branch, also if the folder stand
   expect(again!.body).toEqual(first!.body);
 });
 
+test("a repository is chosen from the folders here, and comes with the checks that fit to it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const folder = "/Users/drew/code/door-scanner";
+  const checks = [{ name: "Tests", command: ["sh", "-c", "npm ci && npm run test"] }, { name: "Lint", command: ["npm", "run", "lint"] }];
+  const howToTry = { command: ["sh", "-c", "npm ci && exec node_modules/.bin/vite --port $PORT"], opens: "/" };
+  mock.fits.set(folder, { checks, howToTry });
+  await orchard.open("projects/new");
+  const folders = page.getByRole("region", { name: "Folders" });
+  await expect(folders.getByRole("listitem")).toHaveText([/^door-scanner/, /^guide/, /^website/, /^experiments$/]);
+  await audit(page);
+  // Any other folder opens, and the way back up is there.
+  await folders.getByRole("button", { name: "experiments" }).click();
+  await expect(page.getByLabel("Repository folder")).toHaveValue("/Users/drew/code/experiments/");
+  await expect(folders.getByRole("listitem")).toHaveText([/^clock/]);
+  await expect(folders).toBeFocused();
+  await folders.getByRole("button", { name: "One folder up" }).click();
+  await expect(folders.getByRole("listitem")).toHaveCount(4);
+  await page.getByLabel("Repository folder").fill("scan");
+  await expect(folders.getByRole("listitem")).toHaveText([/^door-scanner/]);
+  await folders.getByRole("button", { name: "door-scanner" }).click();
+
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Door scanner");
+  await expect(folders).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Tests" })).toContainText("npm ci && npm run test");
+  await expect(page.getByRole("region", { name: "Trying a result" })).toContainText("vite --port $PORT");
+  await audit(page);
+  // Something else fits by now. Nobody has read that, so nothing is added with it.
+  mock.fits.set(folder, { checks: [...checks, { name: "Build", command: ["npm", "run", "build"] }], howToTry });
+  mock.changed([], []);
+  await expect(page.getByText("Changed while you were here: the checks that were found")).toBeVisible();
+  await expect(add(page)).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await page.getByRole("button", { name: "Remove Lint" }).click();
+  await page.getByRole("button", { name: "Remove Build" }).click();
+  await page.getByRole("button", { name: "Add a check" }).click();
+  await expect(add(page)).toHaveAttribute("aria-disabled", "false");
+  await page.getByLabel("Name of check 2").fill("Links");
+  await expect(add(page)).toHaveAccessibleDescription("Every check needs a name and a command. To take one away, remove it.");
+  await page.getByLabel("Command of check 2").fill("npm run links");
+  await add(page).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Door scanner");
+  expect(orchard.sent()).toMatchObject([{ body: { name: "Door scanner", repo: folder, base: "main", howToTry, checks: [checks[0], { name: "Links", command: ["npm", "run", "links"] }] } }]);
+});
+
+test("a folder that is a project already is opened instead, and never added twice for one branch", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [own] = mock.world.projects;
+  Object.assign(own!, { repo: "/Users/drew/code/guide", git: "/Users/drew/code/guide/.git", base: "main" });
+  await orchard.open("projects/new");
+  await expect(page.getByRole("link", { name: /^guide/ })).toContainText(`Added already as ${own!.name}`);
+  await page.getByLabel("Repository folder").fill(own!.repo);
+  await expect(add(page)).toHaveAccessibleDescription("There is a project for this branch already. Use that, or enter another branch.");
+  await base(page).fill("next");
+  await expect(add(page)).toHaveAttribute("aria-disabled", "false");
+  await page.getByRole("link", { name: `open ${own!.name}` }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(own!.name);
+  expect(orchard.sent()).toEqual([]);
+});
+
 for (const allowed of [true, false]) {
   test(`the folder for downloads stands there whole, to copy ${allowed ? "with a tap" : "by hand if the browser wants that"}`, async ({ page, orchard, context }) => {
     const path = "/Users/drew/Library/Application Support/Orchard/prepared/prj-orchard";
     if (allowed) await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     else await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
-    await orchard.open("projects/prj-orchard/settings");
+    await settings(orchard, page);
     await page.getByText("If a check wants to download something").click();
     await expect(page.getByText(path, { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Copy the path" }).click();
@@ -942,7 +1007,13 @@ test("somebody new signs in with a command that is there, and is led to a first 
   await expect(page.getByText("target/release/orchard link", { exact: true })).toBeVisible();
   await orchard.open();
   await page.getByRole("main").getByRole("link", { name: "Add a project", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Add a project");
-  await expect(page.getByRole("group", { name: "Checks" })).toContainText("sh -c '…'");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Which repository?");
+  await expect(page.getByRole("button", { name: "door-scanner" })).toBeVisible();
   await audit(page);
+});
+
+test("each task of a project says what it needs, also when no phase is concerned", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard");
+  const row = page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Write the first-run guide" });
+  await expect(row).toContainText("Design: Read it and approve it");
 });

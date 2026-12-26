@@ -1,0 +1,43 @@
+diff --git a/src/refunds.js b/src/refunds.js
+index 1876471..f44164a 100644
+--- a/src/refunds.js
++++ b/src/refunds.js
+@@ -1,5 +1,13 @@
+ import { write } from "./ledger.js";
+ 
++/** Cards end. Then the money becomes credit, and the member can still ask for it at the desk. */
++export function refundOrCredit(ledger, charge, member, cents, isOpen) {
++  if (isOpen(charge.card)) return refund(ledger, charge, cents);
++  if (cents > charge.cents - charge.refunded) throw new Error("That is more than what is left of this payment.");
++  charge.refunded += cents;
++  return write(ledger, { from: "gyms", to: `credit:${member}`, cents, why: `Refund of ${charge.why}, because the card has ended` });
++}
++
+ /** The money goes back to the card that paid. */
+ export function refund(ledger, charge, cents) {
+   if (cents > charge.cents - charge.refunded) throw new Error("That is more than what is left of this payment.");
+diff --git a/tests/refunds.test.js b/tests/refunds.test.js
+index 6fdc25b..04fcb77 100644
+--- a/tests/refunds.test.js
++++ b/tests/refunds.test.js
+@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
+ import { test } from "node:test";
+ import { charge } from "../src/charges.js";
+ import { balance } from "../src/ledger.js";
+-import { refund } from "../src/refunds.js";
++import { refund, refundOrCredit } from "../src/refunds.js";
+ 
+ test("a refund goes back to the card that paid", () => {
+   const [ledger, charges] = [[], []];
+@@ -17,3 +17,11 @@ test("nobody gets back more than they paid", () => {
+   refund(ledger, paid, 2000);
+   assert.throws(() => refund(ledger, paid, 500), /more than what is left/);
+ });
++
++test("if the card has ended, the money becomes credit", () => {
++  const [ledger, charges] = [[], []];
++  const paid = charge(ledger, charges, { id: "p-1", card: "c-1", cents: 2400, why: "Lead climbing" });
++  refundOrCredit(ledger, paid, "m-204", 2400, () => false);
++  assert.equal(balance(ledger, "credit:m-204"), 2400);
++  assert.equal(balance(ledger, "gyms"), 0);
++});

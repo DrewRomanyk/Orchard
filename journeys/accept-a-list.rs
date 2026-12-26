@@ -15,10 +15,11 @@ use std::{
 use cuts::cut_short;
 use desk::*;
 use orchard_core::{
-    AccountKind, Budget,
+    AccountKind, Budget, RoutePolicy,
     handoff::Blocked,
     phase::{Blocker, Status},
     point::Point,
+    priority::{Priority, SaidBy},
     wait::{Refused, Step},
 };
 use orchard_store::{
@@ -67,6 +68,7 @@ fn line(key: &str, title: &str) -> Line {
         initiative: None,
         flag: None,
         thread: None,
+        priority: None,
         waits: vec![],
         design: format!("How {title} works"),
         accept: false,
@@ -99,6 +101,7 @@ fn example() -> List {
     };
     let button = Line {
         waits: vec![wait(new("format"), Point::Merged)],
+        priority: Some("high".into()),
         ..line("button", "Export button")
     };
     List {
@@ -120,6 +123,7 @@ struct Screen {
     starts: Starts,
     asks: BTreeMap<&'static str, Asks>,
     kind: AccountKind,
+    policy: RoutePolicy,
     base: String,
     flags: BTreeMap<String, Option<String>>,
 }
@@ -133,6 +137,7 @@ impl Screen {
             starts: starts(),
             asks: BTreeMap::new(),
             kind: AccountKind::Codex,
+            policy: order().policy,
             base,
             flags,
         })
@@ -141,7 +146,7 @@ impl Screen {
     async fn accept(&self, store: &Store, tap: Tap<'_>, number: i64) -> Result<Accepted> {
         let on = StartsOn {
             kind: self.kind,
-            policy: order().policy,
+            policy: self.policy,
             signed_in: Some("drew"),
         };
         let accounts = self.starts.values().map(|account| (*account, on));
@@ -236,6 +241,7 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
         project,
         message,
         number,
+        at: open[0].at.clone(),
     };
     assert_eq!(open, [there]);
     let shown = store.proposal("home", number).await?.unwrap();
@@ -272,9 +278,19 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     assert_eq!(first.summary.workflow, "Build a change");
     assert_eq!(first.text, "How Write a month as CSV works");
     assert_eq!(first.revisions[0].author, "codex", "the Lead wrote it");
-    assert_eq!(first.summary.publication.unwrap().by, "drew");
+    assert_eq!(first.summary.publication.as_ref().unwrap().by, "drew");
     let second = store.task("home", button).await?.unwrap();
     assert!(second.summary.publication.is_none(), "it is a draft");
+    let ranked =
+        [&first.summary, &second.summary].map(|task| (task.ranked.priority, task.ranked.by));
+    let expected = [
+        (Priority::Normal, SaidBy::Nobody),
+        (Priority::High, SaidBy::Own),
+    ];
+    assert_eq!(
+        ranked, expected,
+        "what the Lead proposed and the owner accepted"
+    );
     let waits = &second.summary.plan.waits;
     assert_eq!((&waits[0].wait.on, waits[0].by_owner), (format, true));
 
@@ -296,19 +312,21 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     Ok(())
 }
 
-/// The case that fails in the contract: the budget is gone in another window.
+/// The case that fails in the contract: the account cannot be used any more.
 #[tokio::test]
 async fn one_line_that_cannot_start_creates_nothing_until_it_asks_first() -> Result<()> {
     let desk = Desk::open().await?;
     let number = desk.sends(&desk.lead().await?, "c1", &example()).await?;
-    let budget = async |now, was| -> Result<()> {
-        done((desk.store.set_budget(tap(), "codex", now, was)).await?);
-        Ok(())
+    let screen = Screen {
+        policy: RoutePolicy {
+            grant_active: false,
+            ..order().policy
+        },
+        ..Screen::of(&desk.store, number).await?
     };
-    budget(Budget::NotSet, Budget::NoLimit).await?;
-    let refused = desk.accepts(tap(), number).await?;
-    let ask = Refusal::Handoff(Blocked::AskOwner);
-    assert_eq!(refused, unfit("format", Unfit::Start(ask)));
+    let refused = screen.accept(&desk.store, tap(), number).await?;
+    let denied = Refusal::Handoff(Blocked::Denied);
+    assert_eq!(refused, unfit("format", Unfit::Start(denied)));
     assert_eq!(
         desk.count().await?,
         0,
@@ -324,7 +342,6 @@ async fn one_line_that_cannot_start_creates_nothing_until_it_asks_first() -> Res
     let none = BTreeMap::new();
     let accept = desk.accepts_with(tap(), number, &none);
     let tasks = done(accept.await?.unwrap());
-    budget(Budget::NoLimit, Budget::NotSet).await?;
     assert!(desk.store.to_start("home").await?.is_empty());
     assert_eq!(desk.phases(&tasks["format"]).await?[0].1, Status::Ready);
     Ok(())
@@ -524,7 +541,6 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
             Unfit::DesignWaits(task(&there)),
         ),
         (starts("nobody", "Implement"), Unfit::NoSuchAccount),
-        (starts("plugged", "Implement"), Unfit::AccountOfPlugin),
         (starts("codex", "Paint"), Unfit::NoSuchPhase("Paint".into())),
         (waits(new("format"), merged), Unfit::Wait(Refused::Itself)),
         (
@@ -563,6 +579,12 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
         Unfit::Wait(Refused::Circle(circle)) if circle.len() == 2
     ));
     assert!(store.open_proposals("home").await?.is_empty());
+
+    // Its agent may also run through a plugin. The owner's yes to the list counts there too.
+    let mut plugged = example();
+    starts("plugged", "Implement")(&mut plugged);
+    let through = (store.propose(&lead, "plugged", None, &plugged, &workflows())).await?;
+    assert!(matches!(through, Proposed::Open(_)));
 
     // A list of nothing does not take the place of a good one.
     let good = desk.sends(&lead, "good", &example()).await?;
@@ -816,7 +838,6 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
             generation: 1,
             working: true,
             newest: newest.last().map_or(0, |line| line.seq),
-            reviewed: false,
         };
         let says = Some(says.into());
         let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
@@ -867,7 +888,6 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
         generation: 1,
         working: false,
         newest: own,
-        reviewed: true,
     };
     let says = Some("Make the export smaller.".into());
     let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
@@ -1028,7 +1048,6 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
     let shown = TalkShown {
         generation: lead.generation,
         working: false,
-        reviewed: true,
         newest: said[0].seq,
     };
     let says = Some("And now?".into());
@@ -1074,7 +1093,6 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
         generation: lead.generation,
         working: true,
         newest: first,
-        ..nothing
     };
     assert!(hand(&short, shown).await?.is_none(), "it is at work");
 

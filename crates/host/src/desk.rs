@@ -14,6 +14,7 @@ impl Refusal {
         Self {
             error,
             message: message.into(),
+            archived_project: None,
         }
     }
 }
@@ -53,6 +54,8 @@ desk! {
     /// with the current state. The Host does not remember them.
     trait OwnerDesk {
         inbox() -> Inbox;
+        sort_inbox(owner: &str, sort: SortInbox) -> Inbox;
+        look_at_answers(owner: &str, looked: LookedAt) -> Inbox;
         /// The file of the panel at this address, as `PanelAt` has it. It is not closed yet.
         panel(address: &str) -> String;
         /// Sorts of artifacts, each from one folder. This runs nothing.
@@ -99,6 +102,8 @@ desk! {
         projects() -> Vec<Project>;
         /// The repository a folder belongs to, for the owner to see before they connect it.
         repository(folder: &str) -> Repository;
+        /// The folders in one of this computer. Without one, where the owner's projects are.
+        folders(at: Option<String>) -> Folders;
         project_tasks(project: &str) -> Vec<TaskSummary>;
         /// Those of every project.
         tasks() -> Vec<TaskSummary>;
@@ -108,6 +113,8 @@ desk! {
         news(part: LogPart) -> Vec<NewsLine>;
         design_revision(task: &str, revision: i64) -> DesignRevision;
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
+        /// The step of the line with this number, with all its texts.
+        phase_step(phase: &str, n: i64) -> AgentStep;
         /// `of` is one exact commit or one ref of unfinished edits.
         changes(phase: &str, of: &str) -> Changes;
         /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
@@ -115,9 +122,11 @@ desk! {
         newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
         /// For the owner to copy. This asks nobody.
         review_text(task: &str) -> ReviewText;
-        /// What would be sent. This asks the project's place, and changes nothing there.
-        pull_request(task: &str) -> PullRequest;
+        /// What would be sent. This asks the project's place, and changes nothing there. `accepting`
+        /// is a result that the owner did not accept yet, and then it is as if they had.
+        pull_request(task: &str, accepting: Option<&str>) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
+        lead_step(project: &str, n: i64) -> AgentStep;
         lead_notes(project: &str) -> Changes;
         lead_talk(project: &str, part: LogPart) -> Vec<LeadMessage>;
         /// The newest list of new tasks, or nothing.
@@ -125,6 +134,10 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         /// What pausing the project or going on would be about now.
         pausing(project: &str) -> Pausing;
+        /// What archiving the project would be about now.
+        archiving(project: &str) -> Archiving;
+        /// Those that the owner can bring back, the newest first.
+        archived_projects() -> Vec<ArchivedProject>;
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
@@ -148,6 +161,7 @@ desk! {
         thread_talk(thread: &str, part: LogPart) -> Vec<ThreadMessage>;
         /// Of all its runs.
         thread_log(thread: &str, part: LogPart) -> Vec<LogLine>;
+        thread_step(thread: &str, n: i64) -> AgentStep;
         /// What connected tools wrote down for the owner, the oldest first.
         drafts() -> Vec<Draft>;
         /// Commands the owner tried since Orchard started, newest first.
@@ -180,6 +194,12 @@ desk! {
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
+        /// Nothing of it is deleted. Its workers stop, and it takes no tap until it is back.
+        archive_project(owner: &str, project: &str, archive: ArchiveProject) -> Vec<ArchivedProject>;
+        /// It comes back paused.
+        bring_project_back(owner: &str, project: &str, back: BringProjectBack) -> Project;
+        /// Only an archived one of which nothing runs any more. It cannot be undone.
+        delete_project(owner: &str, project: &str, delete: DeleteProject) -> Vec<ArchivedProject>;
         /// This task goes on, and the others of its paused project do not.
         choose_task(owner: &str, task: &str, choose: InPause) -> Task;
         hold_task(owner: &str, task: &str, hold: InPause) -> Task;
@@ -191,6 +211,7 @@ desk! {
         /// Starts the project's program from a result, and answers before its page is there.
         start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
         stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
+        set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
@@ -249,6 +270,9 @@ desk! {
         complete(owner: &str, initiative: &str, complete: Complete) -> Initiative;
         open_initiative(owner: &str, initiative: &str, open: OpenInitiative) -> Initiative;
         move_task(owner: &str, task: &str, to: MoveTask) -> Task;
+        set_project_priority(owner: &str, project: &str, set: SetPriority) -> Project;
+        set_initiative_priority(owner: &str, initiative: &str, set: SetPriority) -> Initiative;
+        set_task_priority(owner: &str, task: &str, set: SetPriority) -> Task;
         set_plan(owner: &str, task: &str, plan: SetPlan) -> Task;
         say_point(owner: &str, task: &str, say: SayPoint) -> Task;
         drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
@@ -878,7 +902,7 @@ told! {
 
     /// What needs the owner in every project, and how each one stands.
     struct NeedsMe {
-        /// In the order of the page: a question or a result first, because it holds up work.
+        /// In the order of the page, which the owner chose. At first that is what holds up more tasks.
         needs_you: Vec<Need>,
         #[serde(skip_serializing_if = "is_zero")]
         left_out: i64,
@@ -1225,6 +1249,7 @@ taken! {
         initiative: Option<Id>,
         flag: Option<String>,
         thread: Option<Id>,
+        priority: Option<Priority>,
         waits: Vec<ProposedWait>,
         design: ProposedDesign,
         starts: Option<ProposedStarts>,

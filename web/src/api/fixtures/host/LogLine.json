@@ -1,38 +1,53 @@
 [
   {
     "at": "2026-12-21T22:20:00Z",
+    "goesOn": true,
     "kind": "said",
     "n": 1,
+    "run": 1,
     "text": "cargo test"
   },
   {
     "at": "2026-12-21T22:20:00Z",
     "kind": "ran",
     "n": 1,
+    "run": 1,
+    "step": {
+      "code": 0,
+      "does": "command",
+      "given": "cargo test",
+      "got": "test result: ok",
+      "id": "tool-1",
+      "state": "done"
+    },
     "text": "cargo test"
   },
   {
     "at": "2026-12-21T22:20:00Z",
     "kind": "edited",
     "n": 1,
+    "run": 1,
     "text": "cargo test"
   },
   {
     "at": "2026-12-21T22:20:00Z",
     "kind": "orchard",
     "n": 1,
+    "run": 1,
     "text": "cargo test"
   },
   {
     "at": "2026-12-21T22:20:00Z",
     "kind": "room",
     "n": 1,
+    "run": 1,
     "text": "cargo test"
   },
   {
     "at": "2026-12-21T22:20:00Z",
     "kind": "problem",
     "n": 1,
+    "run": 1,
     "text": "cargo test"
   }
 ]

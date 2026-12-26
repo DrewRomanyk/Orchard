@@ -14,8 +14,8 @@ async function hasOneProject(page: Page): Promise<void> {
 /** Everything about a new project, up to the tap. */
 async function fillIn(page: Page, orchard: Orchard): Promise<void> {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
 }
 
@@ -44,7 +44,7 @@ test("a slow change is under way on the page until the Host has it", async ({ pa
   const from = Date.now();
   await add(page).click();
   await expect.poll(() => orchard.sent().length).toBe(1);
-  await expect(title(page)).toHaveText("Add a project");
+  await expect(title(page)).toHaveText("Which repository?");
   await expect(title(page)).toHaveText("Bells");
   expect(Date.now() - from).toBeGreaterThanOrEqual(1000);
   expect(orchard.sent()).toHaveLength(1);
@@ -76,15 +76,19 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   await expect(other.locator("#main")).toBeVisible();
   await other.goto(`${orchard.url}#/threads/new`);
   await other.getByLabel("What do you want to think over?").fill("Why is it slow?");
+  await other.getByRole("button", { name: "Choose who answers" }).click();
   await other.getByRole("radio", { name: /Stand-in/ }).check();
-  await other.getByRole("button", { name: "Send and start" }).click();
+  await other.keyboard.press("Escape");
+  await other.getByRole("button", { name: "Send", exact: true }).click();
   const row = page.getByRole("main").getByRole("link", { name: "Why is it slow?" });
   await expect(row).toBeVisible({ timeout: 5_000 });
-  await expect(other.getByText("Not at work. Last on Stand-in.")).toBeVisible();
+  await expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible();
+  await expect(other.getByRole("log").getByText(/^Working/)).toHaveCount(0);
 
   const again = page.waitForRequest((request) => request.url().endsWith("/api/events"));
   orchard.dropStreams();
   await again;
-  await other.getByRole("button", { name: "Put away" }).click();
+  await other.getByRole("button", { name: "More about this thread" }).click();
+  await other.getByRole("menuitem", { name: "Put away" }).click();
   await expect(row).toHaveCount(0, { timeout: 5_000 });
 });

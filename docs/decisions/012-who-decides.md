@@ -16,7 +16,9 @@ A checkpoint is a place where work waits for a yes or a no. Each has one of thes
 
 **Accepting comes before the review,** because the review looks at the accepted commit. So "the Lead accepts Implement" means "good enough to be reviewed". A task counts as `accepted` for others only when every phase is accepted or left out by the owner.
 
-**A yes starts nothing.** The next phase needs a tap, or a start that was [approved beforehand](003-dispatch.md#what-the-owner-approved-beforehand).
+**Accepting a result starts and sends nothing by itself.** Where the owner taps “Accept and open the pull request”, [that tap says both](014-publishing.md#one-tap-for-both). The next phase needs a tap, or a start that was [approved beforehand](003-dispatch.md#what-the-owner-approved-beforehand). Since 2026-12-25 “Approve and start” does that for the whole task.
+
+**A question needs an answer in words.** “Something else” without any is refused, on the page and in the Host. An answer of the owner also [lets the phase go on](003-dispatch.md#an-answer-lets-its-phase-go-on).
 
 ## Going on without a phase
 
@@ -128,7 +130,7 @@ The owner chooses the command of a check, but what it runs lies in the repositor
 
 ### The "no" of the Lead
 
-**The Lead writes the words, and the owner sends them.** When it leaves a result to the owner, it can add what is wrong, where, and how one sees that it is repaired. "Send back" has these words in its field, marked as the Lead's. No worker starts again by itself, so each repair has a tap of the owner anyway.
+**The Lead writes the words, and the owner sends them.** When it leaves a result to the owner, it can add what is wrong, where, and how one sees that it is repaired. "Send back" has these words in its field, marked as the Lead's. The same tap lets the phase go on, so each repair has a tap of the owner.
 
 If a repair may ever start without a tap, the Lead needs a "no" of its own. Then it covers only what the Lead could also accept, the same commit goes to the owner, and so does the third "no" in a row.
 

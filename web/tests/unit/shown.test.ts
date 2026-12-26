@@ -47,3 +47,16 @@ test("a change that takes nothing from what the owner read is then what they rea
   const [first, then] = await reads(names, { ...result, checks: "running" }, result);
   assert.deepEqual([then!.facts, then!.changed, then!.round], [result, [], first!.round]);
 });
+
+test("one tap on two things is off while either changed, and reading counts only for what stood there of both", async () => {
+  const { both } = (await vite.ssrLoadModule("/src/ui/shown.ts")) as typeof import("../../src/ui/shown.ts");
+  const read: string[] = [];
+  const of = <T extends object>(name: string, facts: T | undefined, changed: string[], round: number): Shown<T> => ({ facts, changed, round, read: (at) => void read.push(`${name} ${at}`) });
+  const [a, b] = [of("result", { commit: "a1" }, [], 2), of("sending", { title: "T" }, ["the title"], 5)];
+  assert.deepEqual([both(a, b).facts, both(a, b).changed], [{ commit: "a1", title: "T" }, ["the title"]]);
+  both(a, b).read(6);
+  assert.deepEqual(read, [], "more changed since");
+  both(a, b).read(both(a, b).round);
+  assert.deepEqual(read, ["result 2", "sending 5"]);
+  assert.equal(both(a, of("sending", undefined, [], -1)).facts, undefined, "the one has not loaded");
+});

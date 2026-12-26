@@ -1591,6 +1591,16 @@ async fn orchard_goes_on_looking_until_what_was_asked_for_has_an_end() -> Result
     let long_after = 1000 * 24 * 60 * MINUTE;
     let looks = async || Ok::<_, sqlx::Error>(store.to_look("home", long_after).await?.len());
     assert_eq!(looks().await?, 1);
+    // Also not when its project is archived before that.
+    for archive in [
+        "INSERT INTO pauses(space,project,at,by) SELECT space,id,1,'drew' FROM projects",
+        "INSERT INTO archives(pause) SELECT max(number) FROM pauses",
+    ] {
+        sqlx::query(archive).execute(&world.desk.raw).await?;
+    }
+    assert_eq!(looks().await?, 1);
+    let back = "UPDATE archives SET back_at=2, back_by='drew'";
+    sqlx::query(back).execute(&world.desk.raw).await?;
     let until = world.request(&id).await?.until.unwrap();
     let next = store.next_of_requests("home").await?;
     assert_eq!(next, [(world.ids.artifact.clone(), until)]);

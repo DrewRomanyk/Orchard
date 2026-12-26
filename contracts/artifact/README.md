@@ -515,7 +515,7 @@ An action has a name of its own, such as `run_ci`. Then it is one more. Or it ha
 
 ### Where it is kept, and the owner's yes
 
-Orchard keeps the text in its own data, never in a project and never beside the kind. Settings, Kinds of artifacts, "What is different for you" takes a file or a pasted text and gives the present text back as a file. **Orchard does not watch the file that it came from.**
+Orchard keeps the text in its own data, never in a project and never beside the kind. Settings, Artifact types, the type, "Show the file" takes a file or a pasted text and gives the present text back as a file. **Orchard does not watch the file that it came from.**
 
 Before the yes, the page shows the whole text and in words what it changes: each action that is new, stands in, is hidden or can happen without a tap, and for which tasks something would happen at once. The yes is for exactly this text and names the override that it takes the place of, so two open pages cannot undo each other.
 

@@ -60,7 +60,7 @@ impl ReaderTool {
             Self::WhatNeedsMe => {
                 "Read what needs the owner now, in all their projects in Orchard, and how each \
                  project stands. Call it when the owner asks what needs them, what is next or how \
-                 things are. `needsYou` begins with what holds up work, and `page` is where the \
+                 things are. `needsYou` is in the order that the owner chose, and `page` is where the \
                  owner reads all of it and decides: give them that address. A long text is cut. \
                  `leftOut` says how many more there are. In a `paused` project only a \
                  task that the owner let go on and a pull request that stopped halfway still ask. \

@@ -91,7 +91,10 @@ impl Store {
         };
         let what = json(&("pause", project, newest, &shown));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let known: bool =
@@ -157,7 +160,10 @@ impl Store {
         let shown: BTreeSet<_> = starts.iter().map(|(id, n)| (&**id, *n)).collect();
         let what = json(&("go on", project, pause, &shown));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap
+            .earlier(&mut tx, &what, Touches::Project(project))
+            .await?
+        {
             return Ok(earlier.into());
         }
         let now = ready(&mut tx, space, Some(project)).await?;
@@ -220,7 +226,7 @@ impl Store {
         let space = tap.space;
         let what = json(&("hold", task, shown));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Around(task)).await? {
             return Ok(earlier.into());
         }
         let Some(project) = project_of(&mut tx, space, task).await? else {
@@ -352,16 +358,23 @@ pub(crate) async fn goes_on(
     task: &str,
     shown: PauseShown,
 ) -> Result<bool> {
-    let open = read(tx, space, project).await?.open();
-    if open == 0 || open != shown.number {
-        return Ok(open == shown.number);
-    }
-    let (pace, held) = stands(tx, space, task).await?;
-    if pace != shown.pace {
+    if !is_paced(tx, space, project, task, shown).await? {
         return Ok(false);
     }
-    if held {
-        say(tx, space, task, open, true).await?;
+    if shown.number != 0 && stands(tx, space, task).await?.1 {
+        say(tx, space, task, shown.number, true).await?;
     }
     Ok(true)
+}
+
+/// Whether this is what counts for the task now.
+pub(crate) async fn is_paced(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    task: &str,
+    shown: PauseShown,
+) -> Result<bool> {
+    let same = is_same(tx, space, project, shown.number).await?;
+    Ok(same && (shown.number == 0 || stands(tx, space, task).await?.0 == shown.pace))
 }

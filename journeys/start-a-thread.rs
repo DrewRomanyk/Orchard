@@ -43,7 +43,7 @@ fn at(thread: &Value, what: &str) -> String {
 fn write(thread: &Value, says: Option<&str>) -> Value {
     let mut body = json!({
         "accountId": STAND_IN, "signedIn": STAND_IN, "generation": thread["run"]["generation"],
-        "working": thread["status"] == "working", "newest": thread["newest"], "reviewed": false,
+        "working": thread["status"] == "working", "newest": thread["newest"],
     });
     if let Some(says) = says {
         body["text"] = says.into();
@@ -840,7 +840,7 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
     let hand = |says: Option<&str>, thread: &str, newest: i64| {
         let mut body = json!({
             "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false,
-            "newest": 0, "reviewed": false, "thread": { "threadId": thread, "newest": newest },
+            "newest": 0, "thread": { "threadId": thread, "newest": newest },
         });
         if let Some(says) = says {
             body["text"] = says.into();
@@ -936,4 +936,68 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
         assert_eq!(now[field], done[field], "{field} of the thread");
     }
     assert!(orchard.stop().success());
+}
+
+/// What the tool of an agent prints becomes a few kinds of steps. A list has them without their long
+/// texts, and each line's own address has all of it.
+#[test]
+fn what_an_agent_did_is_kept_as_steps() {
+    let place = Place::new();
+    let samples = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../runner/tests/samples/claude-steps.documentation.jsonl"
+    );
+    let long = place.path("long.jsonl");
+    let out = "a line\n".repeat(1_000);
+    let ran = json!({ "type": "item.completed", "item": { "id": "x", "type": "command_execution",
+        "command": "cat long", "aggregated_output": out, "exit_code": 0, "status": "completed" } });
+    fs::write(&long, format!("{ran}\n")).unwrap();
+    let script = format!(
+        "call get_brief {{}}\nrepeat claude {samples}\nrepeat codex {}\ncall take_messages {{}}\n\
+         call reply_to_owner {{\"answers\": 1, \"text\": \"Here.\"}}\n\
+         call finish {{\"note\": \"Said why\"}}\nfinish\n",
+        long.display()
+    );
+    place.script("thread", &script);
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let thread = started(&orchard, "Why is the export slow?");
+    until(&orchard, &thread, "idle");
+    let lines = orchard.get(&at(&thread, "/log"));
+    let lines = lines.as_array().unwrap();
+    let of = |id: &str| -> Vec<&Value> {
+        let its = lines.iter().filter(|line| line["step"]["id"] == id);
+        its.collect()
+    };
+    let states = |id| -> Vec<&str> { of(id).iter().map(|l| text(&l["step"]["state"])).collect() };
+    assert_eq!(states("t2"), ["running", "done"], "the helper");
+    assert_eq!(states("t3"), ["running", "running", "done"], "behind it");
+    assert_eq!(states("t7"), ["running", "failed"]);
+    assert_eq!(of("t4")[0]["step"]["within"], "t2");
+    assert_eq!(
+        of("t6")[0]["step"]["edits"][0]["was"],
+        "export const rows = () => read();"
+    );
+    assert!(lines.iter().all(|line| line["run"] == 1));
+    let goes_on = |line: &&Value| line["goesOn"] == true;
+    assert!(lines.iter().any(|line| goes_on(&line)), "words in parts");
+
+    // The long one says that there is more, and only there it is.
+    let [line] = of("x")[..] else {
+        panic!("{lines:#?}")
+    };
+    assert_eq!(
+        (&line["step"]["more"], &line["step"]["got"]),
+        (&json!(true), &Value::Null)
+    );
+    let whole = |thread: &Value, n: &Value| orchard.try_get(&at(thread, &format!("/log/{n}")));
+    let (status, step) = whole(&thread, &line["n"]).unwrap();
+    assert_eq!((status, text(&step["got"])), (200, &*out));
+    // Of another thread nobody gets it, and a line without a step has none.
+    let other = started(&orchard, "Something else");
+    assert_eq!(whole(&other, &line["n"]).unwrap().0, 404);
+    let words = lines
+        .iter()
+        .find(|line| line["kind"] == "said" && line.get("step").is_none());
+    assert_eq!(whole(&thread, &words.unwrap()["n"]).unwrap().0, 404);
 }

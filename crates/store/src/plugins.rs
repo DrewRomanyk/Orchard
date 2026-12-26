@@ -735,7 +735,8 @@ impl Store {
         let named: Vec<_> = named.collect();
         let gap = gap.map(|gap| (LogKind::Problem, gap)).into_iter();
         let named = named.iter().map(|(kind, text)| (*kind, &**text));
-        let lines: Vec<_> = gap.chain(named).chain(full.iter().copied()).collect();
+        let lines = gap.chain(named).chain(full.iter().copied());
+        let lines: Vec<_> = lines.map(Into::into).collect();
         add_lines(&mut tx, worker, &lines).await?;
         tx.commit().await?;
         Ok(true)

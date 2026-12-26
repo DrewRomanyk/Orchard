@@ -95,8 +95,8 @@ export function Dropped({ task }: { task: Task }) {
   });
   return (
     <section className={cardVariants()} aria-labelledby="dropped">
-      <h3 id="dropped" tabIndex={-1} className="text-lg font-semibold">This task is dropped</h3>
-      {dropped && <p>Dropped by <Inert text={dropped.by} />, <When at={dropped.at} />.</p>}
+      <h2 id="dropped" tabIndex={-1} className="text-lg font-semibold">This task is dropped</h2>
+      {dropped && <p>You dropped it, <When at={dropped.at} />.</p>}
       {dropped?.note && <Said by="The note"><Doc text={dropped.note} top={4} /></Said>}
       <p>Nothing of it can start. Its design and its work are kept.</p>
       {task.phaseDetails.some(isRunning) && <p role="status">Its worker is still being stopped.</p>}
@@ -105,7 +105,7 @@ export function Dropped({ task }: { task: Task }) {
       <Act change={change} shown={shown} onAct={(was) =>
         void change.send<Task, TakeUpTask>(paths.task(task.id) + "/take-up", {
           publication: was.design?.number ?? 0, ...(was.resultId !== undefined && { resultId: was.resultId }), ...opening(was.opens),
-        }, { say: "Taken up again. Nothing has started.", shows: paths.read.task(task.id), focus: "overview" })}>Take it up again</Act>
+        }, { say: "Taken up again. Nothing has started.", shows: paths.read.task(task.id), focus: "title" })}>Take it up again</Act>
     </section>
   );
 }

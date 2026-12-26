@@ -1,9 +1,8 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, startLater, step, test, type Orchard } from "./orchard.ts";
 
 // A new design starts with the hints of its workflow. Whoever approves it reads which of them still stand there.
 
-const approve = (page: Page) => page.getByRole("button", { name: /^Approve r/ });
 /** Straight from the template, with nothing in it but the outcome. */
 const begin = async (page: Page, orchard: Orchard, outcome: string) => {
   await orchard.open("projects/prj-orchard/write");
@@ -19,8 +18,9 @@ test("a design says beside its approval what still has the words of the template
   await begin(page, orchard, "Everybody hears the bell at noon.");
   const says = page.getByText(/words of the template/);
   await expect(says).toHaveText("Scope, Acceptance and Details still have the words of the template. The agent gets them as they are.");
-  await expect(approve(page)).toHaveAccessibleDescription(/^Scope, Acceptance and Details still have/);
-  await expect(approve(page)).toBeEnabled();
+  const approve = await startLater(page);
+  await expect(approve).toHaveAccessibleDescription(/^Scope, Acceptance and Details still have/);
+  await expect(approve).toBeEnabled();
   await audit(page);
 
   await page.getByRole("button", { name: "Edit the design" }).click();
@@ -28,7 +28,8 @@ test("a design says beside its approval what still has the words of the template
   await text.fill((await text.inputValue()).replace("1. Given … when … then …", "1. It rings at noon.").replace("- In:\n- Out:", "The bell only."));
   await page.getByRole("button", { name: /^Save/ }).click();
   await expect(says).toHaveText("Details still has the words of the template. The agent gets it as it is.");
-  await approve(page).click();
+  await (await startLater(page)).click();
+  await step(page, "Design").click();
   await expect(page.getByText("Approved r2", { exact: true })).toBeVisible();
   await expect(says).toHaveCount(0);
 });

@@ -108,6 +108,7 @@
         "initiativeId": "i-1",
         "key": "button",
         "outcome": "Somebody can export a month.",
+        "priority": "urgent",
         "starts": {
           "accountId": "claude",
           "phases": [

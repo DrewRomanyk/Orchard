@@ -262,13 +262,10 @@ impl Story {
                     }
                     let last = implement["run"]["generation"].as_i64().unwrap_or(0);
                     self.write_script(&task, last + 1);
-                    let (path, mut body) = match &*status {
+                    let (path, body) = match &*status {
                         "ready" => start(&task, "Implement"),
                         _ => resume(&task, "Implement"),
                     };
-                    if status != "ready" {
-                        body["reviewed"] = implement["needsReview"].clone();
-                    }
                     self.starts += 1;
                     self.tap(&path, body);
                 }
@@ -651,7 +648,7 @@ fn a_slow_check_never_outlives_what_it_is_for() {
         lines.map(pid).collect::<Vec<_>>()
     };
     let gone = |before: &[String], why: &str| {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(20);
         while naps().iter().any(|id| before.contains(id)) {
             assert!(Instant::now() < deadline, "a check outlived {why}");
             sleep(SOON);
@@ -662,7 +659,9 @@ fn a_slow_check_never_outlives_what_it_is_for() {
                  finish\n";
     place.script("implement", build);
     let host = Orchard::start(&place);
-    let checks = json!([{ "name": "Slow", "command": ["sleep", nap] }]);
+    // It takes no notice when it is asked to stop, so that takes a while each time.
+    let sleeps = format!("trap '' TERM; sleep {nap}");
+    let checks = json!([{ "name": "Slow", "command": ["sh", "-c", sleeps] }]);
     let project = host.add_project_with(&place, &checks);
     let task = &host.add_task(&project, "Quiet hours");
     host.start_phase(task, "Implement");
@@ -693,9 +692,41 @@ fn a_slow_check_never_outlives_what_it_is_for() {
     let commit = |task: &Value| phase(task, "Implement")["checks"][0]["commit"].clone();
     assert_ne!(commit(&before), commit(&after));
 
+    // Archiving stops it.
+    let path = |tap: &str| format!("/api/projects/{project}/{tap}");
+    let archive = || {
+        let card = host.get(&path("archive"));
+        let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+            "pullRequests": [], "waitedForBy": [] });
+        host.tap(&path("archive"), &seen)[0].clone()
+    };
+    let bring_back = |archived: &Value| {
+        let pause = &archived["pause"];
+        host.tap(&path("bring-back"), &json!({ "pause": pause }));
+        host.tap(&path("go-on"), &json!({ "pause": pause, "starts": [] }));
+    };
     let third = naps();
+    let archived = archive();
+    gone(&third, "the project's time");
+
+    // It is no result, so it starts over once the project is back.
+    bring_back(&archived);
+    runs(&host, 2);
+
+    // Nothing is deleted before it has ended. By now nothing else of the project goes on.
+    let fourth = naps();
+    let archived = archive();
+    let delete = json!({ "pause": archived["pause"], "name": archived["name"],
+        "onlyHere": archived["onlyHere"] });
+    let (_, why) = host.refused(&path("delete"), &delete);
+    assert!(why.contains("is still stopping"), "{why}");
+    gone(&fourth, "the project's time");
+    bring_back(&archived);
+    runs(&host, 3);
+
+    let last = naps();
     assert!(host.stop().success());
-    gone(&third, "the end of Orchard");
+    gone(&last, "the end of Orchard");
     assert_eq!(place.processes(&[]), Vec::<String>::new());
 }
 
@@ -868,6 +899,299 @@ fn workers_that_a_pause_stopped_are_ended_by_the_next_host() {
     assert_eq!(host.get("/api/inbox")["paused"], there);
 }
 
+/// The project is gone from the store when the Host dies, and its folders are not. The next start
+/// removes them, and the answer that got lost does no harm.
+#[test]
+fn a_deleted_project_leaves_no_folder_if_the_host_dies() {
+    dies_while_deleting("project deleted");
+}
+
+#[test]
+fn what_was_only_moved_away_of_a_deleted_project_goes_too() {
+    dies_while_deleting("deleted folders moved away");
+}
+
+/// What there is of a project, also what was moved away with a dot before its name.
+fn folders_of(place: &Place, project: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![place.data()];
+    while let Some(folder) = folders.pop() {
+        // It can go while a worker writes there.
+        for one in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = one.file_name().to_string_lossy().into_owned();
+            if name.trim_start_matches('.').starts_with(project) || name.ends_with(".old") {
+                found.push(one.path());
+            } else if one.file_type().is_ok_and(|one| one.is_dir()) {
+                folders.push(one.path());
+            }
+        }
+    }
+    found
+}
+
+/// The owner archives it, whatever still runs there. This is what the page has of it then.
+fn archive(host: &Orchard, project: &str) -> Value {
+    let path = format!("/api/projects/{project}/archive");
+    let card = host.get(&path);
+    let running = card["running"].as_array().unwrap().iter();
+    let stops =
+        running.map(|one| json!({ "phaseId": one["phaseId"], "generation": one["generation"] }));
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+        "stops": stops.collect::<Vec<_>>(), "pullRequests": [], "waitedForBy": [] });
+    let archived = host.tap(&path, &seen);
+    let mut all = archived.as_array().unwrap().iter();
+    all.find(|one| one["id"] == project).unwrap().clone()
+}
+
+fn deleting(archived: &Value) -> Value {
+    json!({ "pause": archived["pause"], "name": archived["name"],
+        "onlyHere": archived["onlyHere"], "requestId": new_id() })
+}
+
+/// The owner deletes it as soon as that can be. This is why not, if it stays.
+fn delete(host: &Orchard, archived: &Value) -> Option<(u16, String)> {
+    let path = format!("/api/projects/{}/delete", text(&archived["id"]));
+    let deadline = Instant::now() + LONG;
+    loop {
+        let (status, said) = host.try_tap(&path, &deleting(archived)).unwrap();
+        if status == 200 {
+            return None;
+        }
+        if !said.to_string().contains("is still stopping") {
+            return Some((status, said.to_string()));
+        }
+        assert!(Instant::now() < deadline, "{said}");
+        sleep(SOON);
+    }
+}
+
+/// A full disk kept Orchard from keeping what the stopped worker left. That is tried again before the
+/// owner's tap counts, and then they see what they lose.
+#[test]
+fn a_project_with_edits_that_could_not_be_kept_is_not_deleted() {
+    let place = Place::new();
+    place.script("implement", "write quiet.txt Hush.\nhang\n");
+    let (host, fail) = Orchard::start_and_fail_at(&place, "edits kept");
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    host.until(&task, "Implement", |_| {
+        let mut work = folders_of(&place, "quiet.txt");
+        work.pop().is_some()
+    });
+    fs::write(&fail, "").unwrap();
+    let archived = archive(&host, &project);
+    assert_eq!(archived["onlyHere"], 0, "nobody knows yet");
+    let deadline = Instant::now() + LONG;
+    while fail.exists() {
+        assert!(Instant::now() < deadline, "its edits were not kept");
+        sleep(SOON);
+    }
+    // It fails once more, and the owner reads why.
+    fs::write(&fail, "").unwrap();
+    let (status, why) = delete(&host, &archived).unwrap();
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("A test wants this to fail."), "{why}");
+    assert!(!fail.exists());
+
+    let (status, why) = delete(&host, &archived).unwrap();
+    assert_eq!(status, 409, "{why}");
+    assert!(why.contains("something changed since"), "{why}");
+    let shown = host.get("/api/archived-projects")[0].clone();
+    assert_eq!(shown["onlyHere"], 1);
+    assert_eq!(delete(&host, &shown), None);
+    assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
+}
+
+/// Whoever looked before the project was deleted would bring its folders back, and nobody would remove
+/// them again.
+#[test]
+fn a_deletion_waits_for_the_looks_under_way() {
+    let place = Place::new();
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    fs::create_dir_all(there.parent().unwrap()).unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
+    let (at, held) = Hold::at(&place, "upstream asked");
+    let start = || {
+        let program = PathBuf::from(env!("CARGO_BIN_EXE_orchard"));
+        let limits = ("ORCHARD_LIMITS", "looks end=300");
+        Orchard::start_with(&program, &place, &[("ORCHARD_HOLD_AT", &at), limits])
+    };
+
+    let host = start();
+    let project = host.add_project_with(&place, &json!([]));
+    let upstream = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    let path = |tap: &str| format!("/api/projects/{project}/{tap}");
+    host.tap(&path("upstream"), &json!({ "upstream": upstream }));
+    assert!(!folders_of(&place, &project).is_empty());
+    assert!(host.stop().success());
+
+    // The look after a start is in the middle of it.
+    held.on();
+    let host = start();
+    held.until_there();
+    let archived = archive(&host, &project);
+    let (status, why) = host.refused(&path("delete"), &deleting(&archived));
+    assert_eq!(status, 503, "{why}");
+    assert!(why.contains("is still stopping"), "{why}");
+    assert!(!folders_of(&place, &project).is_empty());
+    held.go_on();
+    assert_eq!(delete(&host, &archived), None);
+    assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
+    assert!(host.stop().success());
+}
+
+/// It was in the list when the look began. By its turn it is archived or gone.
+#[test]
+fn a_look_leaves_a_project_alone_that_went_meanwhile() {
+    let place = Place::new();
+    let there = place.scripts().join("upstreams/github.com/tide/timer.git");
+    fs::create_dir_all(there.parent().unwrap()).unwrap();
+    place.git(&["clone", "--quiet", "--bare", ".", there.to_str().unwrap()]);
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let path = |tap: &str| format!("/api/projects/{project}/{tap}");
+    let upstream = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    host.tap(&path("upstream"), &json!({ "upstream": upstream }));
+    assert!(host.stop().success());
+
+    let (_, held) = Hold::at(&place, "");
+    held.on();
+    let (host, _) = Orchard::start_and_hold_at(&place, "project looked at|upstream asked");
+    held.until_there();
+    let archived = archive(&host, &project);
+    held.on();
+    held.go_on();
+    // It would be there at once.
+    sleep(Duration::from_secs(1));
+    assert!(
+        held.is_wanted(),
+        "GitHub is asked about an archived project"
+    );
+    assert_eq!(delete(&host, &archived), None);
+    assert!(host.stop().success());
+}
+
+/// The page asked while the project was still there, and its answer comes after all is over.
+#[test]
+fn a_page_does_not_bring_the_folders_of_a_deleted_project_back() {
+    let place = Place::new();
+    let (host, held) = Orchard::start_and_hold_at(&place, "copy wanted");
+    let project = host.add_project_with(&place, &json!([]));
+    let path = format!("/api/projects/{project}/downloads");
+    host.get(&path);
+    held.on();
+    std::thread::scope(|scope| {
+        let page = scope.spawn(|| host.try_get(&path));
+        held.until_there();
+        let archived = archive(&host, &project);
+        let stays = delete(&host, &archived);
+        held.go_on();
+        let (status, said) = page.join().unwrap().unwrap();
+        assert_eq!(stays, None);
+        assert_ne!(status, 200, "{said}");
+    });
+    assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
+}
+
+/// A folder that does not go stays for the next start, and holds up no other project.
+#[test]
+fn a_folder_that_cannot_be_removed_holds_up_no_other_project() {
+    let place = Place::new();
+    let (host, fail) = Orchard::start_and_fail_at(&place, "deleted folders removed");
+    let mut all = vec![host.add_project_with(&place, &json!([]))];
+    place.git(&["branch", "next"]);
+    let other = json!({ "name": "Next", "repo": place.repo(), "git": place.repo().join(".git"),
+        "base": "next", "checks": [] });
+    all.push(text(&host.tap("/api/projects", &other)["id"]).to_owned());
+    for project in &all {
+        // Orchard makes its copy once somebody reads there.
+        host.get(&format!("/api/projects/{project}/downloads"));
+        assert!(!folders_of(&place, project).is_empty());
+    }
+    // Whichever is deleted first is the one that stays, so the next deletion meets it.
+    let archived = archive(&host, &all[0]);
+    fs::write(&fail, "").unwrap();
+    assert_eq!(delete(&host, &archived), None);
+    assert!(!fail.exists(), "nobody tried to remove them");
+    assert!(!folders_of(&place, &all[0]).is_empty(), "it did not fail");
+    let archived = archive(&host, &all[1]);
+    fs::write(&fail, "").unwrap();
+    assert_eq!(delete(&host, &archived), None);
+    assert!(!folders_of(&place, &all[0]).is_empty(), "it failed again");
+    assert_eq!(folders_of(&place, &all[1]), Vec::<PathBuf>::new());
+    assert!(host.stop().success());
+
+    let host = Orchard::start(&place);
+    until_gone(&place, &all[0]);
+    assert!(host.stop().success());
+}
+
+fn until_gone(place: &Place, project: &str) {
+    let deadline = Instant::now() + LONG;
+    while !folders_of(place, project).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            folders_of(place, project)
+        );
+        sleep(SOON);
+    }
+}
+
+fn dies_while_deleting(at: &str) {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "write quiet.txt Hush.\ncall finish_phase {\"summary\": \"Quiet\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start_and_die_at(&place, Some(at));
+    let project = host.add_project_with(&place, &json!([]));
+    place.git(&["branch", "next"]);
+    let other = json!({ "name": "Next", "repo": place.repo(), "git": place.repo().join(".git"),
+        "base": "next", "checks": [] });
+    let other = text(&host.tap("/api/projects", &other)["id"]).to_owned();
+    for project in [&project, &other] {
+        let task = host.add_task(project, "Quiet hours");
+        host.start_phase(&task, "Implement");
+        host.until_status(&task, "Implement", "result");
+    }
+    let kept = |project: &str| folders_of(&place, project);
+    assert!(!kept(&project).is_empty() && !kept(&other).is_empty());
+    let path = |tap: &str| format!("/api/projects/{project}/{tap}");
+    let archived = archive(&host, &project);
+    assert_eq!(archived["onlyHere"], 1, "its result was not accepted");
+    let body = deleting(&archived);
+    // What was cut off with the archive takes a moment to end.
+    let deadline = Instant::now() + LONG;
+    while let Some((status, said)) = host.try_tap(&path("delete"), &body) {
+        assert_eq!(status, 503, "{said}");
+        assert!(Instant::now() < deadline, "{said}");
+        sleep(SOON);
+    }
+    host.died();
+    let left = kept(&project);
+    assert!(!left.is_empty(), "nothing was removed yet");
+    let moved = left
+        .iter()
+        .any(|one| one.to_string_lossy().ends_with(".old"));
+    assert_eq!(moved, at != "project deleted", "{left:?}");
+
+    let host = Orchard::start(&place);
+    until_gone(&place, &project);
+    assert_eq!(host.tap(&path("delete"), &body), json!([]));
+    let there = host.get("/api/projects");
+    let there: Vec<_> = there
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["id"])
+        .collect();
+    assert_eq!(there, [&json!(other)]);
+    assert!(!kept(&other).is_empty(), "the other one keeps its copy");
+    place.git(&["rev-parse", "main"]);
+}
+
 /// The Host lives on, but something goes wrong right after the store's change. The runs are cut off
 /// already, so no new tap can end them. The same one again does, and says the same reason.
 #[test]
@@ -965,8 +1289,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let set = format!("/api/projects/{project}/lead");
     host.tap(&set, &lead);
     let hello = json!({ "text": "Hello.", "accountId": "stand-in", "signedIn": "stand-in",
-        "generation": 0, "working": false, "newest": 0,
-        "reviewed": false });
+        "generation": 0, "working": false, "newest": 0 });
     host.tap(&format!("{set}/messages"), &hello);
     until("the Lead works", &|| agents() == 1);
     let was = host.get("/api/projects")[0]["lead"].clone();

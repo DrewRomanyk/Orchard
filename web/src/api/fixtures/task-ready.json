@@ -49,7 +49,6 @@
       "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
       "readOnly": false,
       "baseMoved": false,
-      "needsReview": false,
       "history": [],
       "checks": [],
       "evidence": [],
@@ -68,7 +67,6 @@
       "proof": "Every finding names a file and a way to see the problem.",
       "readOnly": true,
       "baseMoved": false,
-      "needsReview": false,
       "history": [],
       "checks": [],
       "evidence": [],
@@ -83,6 +81,7 @@
   "stage": "open",
   "pace": 0,
   "waits": [],
+  "followed": [],
   "waitedForBy": [],
   "onlyReads": false,
   "plan": {
@@ -91,5 +90,9 @@
     "waits": [],
     "words": [],
     "merged": []
+  },
+  "priority": {
+    "level": "normal",
+    "from": "nobody"
   }
 }
