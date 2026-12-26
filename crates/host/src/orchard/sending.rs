@@ -1668,7 +1668,7 @@ impl Orchard {
 
     /// The kind that opens a new one and what its program needs to know, or `None` for `gh`. Refused if
     /// anything of that is not as the owner agreed to it any more.
-    async fn opener(
+    pub(super) async fn opener(
         &self,
         project: &str,
         what: &NewSending,
@@ -1713,12 +1713,8 @@ impl Orchard {
         let (host_there, token) = (what.host.clone(), held.clone());
         let with = token.as_ref().map(|held| (&*host_there, held));
         let ran = self.ask_kind_with(known, with, move |kind, ask| {
-            // The push and the token before this can have taken minutes.
-            let now = host.block_on(orchard.opener(&project, &what));
-            let settings = now.map_err(|refusal| refusal.message)?;
-            let settings = settings.map(|(_, settings)| settings).unwrap_or_default();
             let may = orchard.may_ask_for(&project, &one, held.as_ref());
-            host.block_on(may).map_err(|no| no.message)?;
+            let settings = host.block_on(may).map_err(|no| no.message)?;
             let input = input_of(&what);
             let new = Create {
                 place: &place_of_kinds(&what.host, &what.repository),
@@ -1887,7 +1883,15 @@ impl Orchard {
         }
         let opener = self.opener(project, &one.what).await?;
         let (asked, there, got) = (request.clone(), copy.clone(), before(one.there));
-        match runner(move || Ok(there.bring(&asked, got))).await? {
+        let may_push = {
+            let (orchard, one, host) = (self.clone(), one.clone(), Handle::current());
+            let (project, held) = (project.to_owned(), held.clone());
+            move || {
+                let may = host.block_on(orchard.may_push(&project, &one, held.as_ref()));
+                may.map_err(|refusal| refusal.message)
+            }
+        };
+        match runner(move || Ok(there.bring(&asked, got, may_push))).await? {
             Ok(Some(found)) => return Ok((opened(found), ALL)),
             Err(left) => return Ok((half(left.why), stored(left.got))),
             Ok(None) => {}
@@ -1911,9 +1915,9 @@ impl Orchard {
         let opening = match opener {
             None => {
                 let may_open = move || {
-                    // No right opens one with gh, so nothing else is asked here.
-                    let still = host.block_on(orchard.opener(&project, &one.what));
-                    still.map(drop).map_err(|refusal| refusal.message)
+                    // No right opens one with gh.
+                    let may = host.block_on(orchard.may_ask_for(&project, &one, None));
+                    may.map(drop).map_err(|refusal| refusal.message)
                 };
                 runner(move || Ok(copy.ask_for(&request, got, may_open))).await
             }

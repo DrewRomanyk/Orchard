@@ -142,10 +142,12 @@ test("the time for a long text grows with its length, whatever is in it", () => 
     quotes: (n) => "> ".repeat(n) + "x", digits: (n) => "1".repeat(n) + "x", lines: (n) => "- x\n".repeat(n), headings: (n) => "# x\n".repeat(n),
   };
   for (const [name, shape] of Object.entries(shapes)) {
-    const started = performance.now();
+    // The processor's time, not the clock's: a busy computer is no slow text.
+    const started = process.cpuUsage();
     blocks(shape(150_000));
     inline(shape(150_000));
-    assert.ok(performance.now() - started < 700, `${name}: ${Math.round(performance.now() - started)} ms`);
+    const { user, system } = process.cpuUsage(started);
+    assert.ok(user + system < 700_000, `${name}: ${Math.round((user + system) / 1000)} ms`);
   }
 });
 

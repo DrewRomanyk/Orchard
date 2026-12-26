@@ -873,7 +873,23 @@ fn go_on(orchard: &Orchard, project: &str) {
 enum Decides {
     No,
     AnotherRight,
+    /// They take it back, and give it again once this one has ended.
+    NoRight,
     Pause,
+}
+
+fn take_back(orchard: &Orchard, project: &str) {
+    let number = orchard.get(&may_create(project))["number"].clone();
+    orchard.tap(&may_create(project), &json!({ "number": number }));
+}
+
+/// The owner gives the right again, and the next work goes by it.
+fn counts_again(orchard: &Orchard, desk: &Desk, project: &str) {
+    allow(orchard, project, ("worker", true, false));
+    let next = orchard.add_task(project, "Bells");
+    accept_all(orchard, &next);
+    let sent = desk.is_there_once(orchard, &next);
+    assert!(sent["allowedBy"].is_string(), "{sent}");
 }
 
 /// The owner decides something while the right is at work, held at this point or in the middle of the push.
@@ -917,6 +933,7 @@ fn held_at(point: &str, decides: Decides) {
         }
         // With the same words, so only its number says that it is another one.
         Decides::AnotherRight => drop(allow(&orchard, &project, ("worker", true, false))),
+        Decides::NoRight => take_back(&orchard, &project),
         Decides::Pause => pause(&orchard, &project),
     }
     match is_push {
@@ -927,9 +944,13 @@ fn held_at(point: &str, decides: Decides) {
         stays_so(&orchard, &desk, &task);
         nothing_left(&desk);
         assert_eq!(orchard.task(&task)["pullRequest"], Value::Null);
-        if decides == Decides::Pause {
-            go_on(&orchard, &project);
-            desk.is_there_once(&orchard, &task);
+        match decides {
+            Decides::Pause => {
+                go_on(&orchard, &project);
+                desk.is_there_once(&orchard, &task);
+            }
+            Decides::NoRight => counts_again(&orchard, &desk, &project),
+            _ => {}
         }
         return;
     }
@@ -937,19 +958,32 @@ fn held_at(point: &str, decides: Decides) {
     assert_eq!(half["state"], "half", "{half}");
     let why = text(&half["problem"]);
     let says = match decides {
-        Decides::No => "You said no to it",
-        Decides::AnotherRight => "or gave another one",
-        Decides::Pause => "This project is paused",
+        Decides::No => "You stopped it",
+        Decides::AnotherRight | Decides::NoRight => "You took back the right that sent it",
+        Decides::Pause => "This project was paused",
     };
     assert!(why.contains(says), "{point}, {decides:?}: {why}");
-    let there = "The branch was sent to tide/timer, and no pull request for main has this commit";
+    let (branches, there) = match point {
+        "push" | "create opens" => (
+            1,
+            "The branch was sent to tide/timer, and no pull request for main has this commit",
+        ),
+        _ => (0, "Nothing of it is at tide/timer"),
+    };
     assert!(why.contains(there), "{point}, {decides:?}: {why}");
-    assert_eq!((desk.branches(), desk.by_gh()), (1, 0));
+    let at_github = (desk.branches(), desk.by_gh());
+    assert_eq!(at_github, (branches, 0), "{point}, {decides:?}");
     stays_so(&orchard, &desk, &task);
     if decides == Decides::Pause {
         // It rested, and goes on by itself.
         go_on(&orchard, &project);
         desk.is_there_once(&orchard, &task);
+        return;
+    }
+    if decides == Decides::NoRight && branches == 0 {
+        counts_again(&orchard, &desk, &project);
+        let old = orchard.task(&task)["pullRequest"].clone();
+        assert_eq!(old["state"], "half", "a new right goes on with nothing old");
         return;
     }
     // Not after a restart either. The owner still can.
@@ -965,7 +999,13 @@ fn held_at(point: &str, decides: Decides) {
 
 fn held_everywhere(decides: Decides) {
     std::thread::scope(|all| {
-        for point in ["create chosen", "push", "create opens"] {
+        for point in [
+            "create chosen",
+            "create held",
+            "create pushes",
+            "push",
+            "create opens",
+        ] {
             all.spawn(move || held_at(point, decides));
         }
     });
@@ -982,8 +1022,267 @@ fn another_right_does_not_go_on_with_what_the_one_before_began() {
 }
 
 #[test]
+fn a_right_that_is_taken_back_on_the_way_sends_nothing_more_until_it_is_given_again() {
+    held_everywhere(Decides::NoRight);
+}
+
+#[test]
 fn a_pause_on_the_way_holds_what_a_right_sends_until_it_is_over() {
     held_everywhere(Decides::Pause);
+}
+
+/// The looks at GitHub begin with everything as the owner allowed it, and end with something else.
+#[test]
+fn what_the_right_does_not_name_stops_it_before_the_push_too() {
+    std::thread::scope(|all| {
+        for point in ["create held", "create pushes"] {
+            for is_author in [true, false] {
+                all.spawn(move || {
+                    let (desk, orchard, project, hold) = held_by_right(point);
+                    let task = orchard.add_task(&project, "Alarms");
+                    hold.on();
+                    accept_all(&orchard, &task);
+                    hold.until_there();
+                    match is_author {
+                        true => drop(desk.place.git(&["config", "user.name", "Lee"])),
+                        false => merges_by_itself(&orchard, &project),
+                    }
+                    hold.go_on();
+                    let half = ended(&orchard, &task, 1);
+                    let why = text(&half["problem"]);
+                    let says = match is_author {
+                        true => "Its author would be Lee",
+                        false => "“Merge” can happen by itself there too",
+                    };
+                    assert!(why.contains(says), "{point}: {why}");
+                    assert!(why.contains(NOTHING_THERE), "{point}: {why}");
+                    stays_so(&orchard, &desk, &task);
+                    nothing_left(&desk);
+                });
+            }
+        }
+    });
+}
+
+/// A right by itself, in a Host that can be held at this point.
+fn held_by_right(point: &str) -> (Desk, Orchard, String, Hold) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, point);
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    allow(&orchard, &project, ("by_itself", true, false));
+    (desk, orchard, project, hold)
+}
+
+const NOTHING_THERE: &str = "Nothing of it is at tide/timer";
+const BRANCH_THERE: &str =
+    "The branch was sent to tide/timer, and no pull request for main has this commit";
+
+/// Orchard goes on once by itself after a failure. A pause is none, so it does not use that up.
+#[test]
+fn a_pause_in_the_second_try_holds_it_only_until_it_is_over() {
+    std::thread::scope(|all| {
+        for (point, there) in [
+            ("create pushes", NOTHING_THERE),
+            ("create opens", BRANCH_THERE),
+        ] {
+            all.spawn(move || {
+                let (desk, orchard, project, hold) = held_by_right(point);
+                hook(&desk.there, "pre-receive", "exit 1");
+                let task = orchard.add_task(&project, "Alarms");
+                accept_all(&orchard, &task);
+                let half = ended(&orchard, &task, 1);
+                assert!(
+                    text(&half["problem"]).contains("could not be sent"),
+                    "{half}"
+                );
+                hook(&desk.there, "pre-receive", "exit 0");
+                hold.on();
+                pause(&orchard, &project);
+                go_on(&orchard, &project);
+                hold.until_there();
+                pause(&orchard, &project);
+                hold.go_on();
+                let half = ended(&orchard, &task, 2);
+                let why = text(&half["problem"]);
+                assert!(why.contains("This project was paused"), "{point}: {why}");
+                assert!(why.contains(there), "{point}: {why}");
+                stays_so(&orchard, &desk, &task);
+                go_on(&orchard, &project);
+                let sent = desk.is_there_once(&orchard, &task);
+                assert_eq!(sent["shown"]["tries"], 3, "{sent}");
+            });
+        }
+    });
+}
+
+/// A pause or a right that ended is not about the owner's own tap. That they do not want this work any
+/// more, or want it elsewhere, is, until Orchard asks for the pull request.
+#[test]
+fn the_owners_own_tap_goes_on_unless_they_take_back_what_it_was_about() {
+    std::thread::scope(|all| {
+        for what in ["pause and right", "drop", "result", "place", "kind"] {
+            all.spawn(move || own_tap_held(what, "create pushes", KIND));
+            all.spawn(move || own_tap_held(what, "create opens", KIND));
+        }
+    });
+}
+
+#[test]
+fn the_owners_own_tap_is_asked_about_again_before_gh_opens_it_too() {
+    std::thread::scope(|all| {
+        for what in ["pause and right", "drop", "result", "place"] {
+            all.spawn(move || own_tap_held(what, "create opens", "gh"));
+        }
+    });
+}
+
+/// The owner does this while their own tap is held there. Before the opening it is a "Finish", with the
+/// branch at GitHub since the first try.
+fn own_tap_held(what: &str, point: &str, opener: &str) {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, point);
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    let is_gh = opener == "gh";
+    if is_gh {
+        let at = goes_to(&orchard);
+        opens(&orchard, &project, &at, "gh");
+    } else {
+        allow(&orchard, &project, ("worker", true, false));
+    }
+    let task = orchard.add_task(&project, "Alarms");
+    accept_all(&orchard, &task);
+    let path = pull_request(&task);
+    let send = send_all(&orchard.get(&path));
+    let refuses = if is_gh { "refuses" } else { "kind-refuses" };
+    let before = usize::from(point == "create opens");
+    if before == 1 {
+        desk.set(refuses, true);
+        orchard.tap(&path, &send);
+        let half = ended(&orchard, &task, 1);
+        desk.set(refuses, false);
+        hold.on();
+        orchard.tap(
+            &format!("{path}/finish"),
+            &json!({ "shown": half["shown"] }),
+        );
+    } else {
+        hold.on();
+        orchard.tap(&path, &send);
+    }
+    hold.until_there();
+    let says = match what {
+        "drop" => {
+            let drop = dropping(&orchard.task(&task));
+            orchard.tap(&format!("/api/tasks/{task}/drop"), &drop);
+            "You dropped this task."
+        }
+        "result" => {
+            reopen(&orchard, &task, "Quieter.");
+            "The result that it was for does not count any more."
+        }
+        "place" => {
+            goes_to_next(&orchard, &desk, &project);
+            "This project's work goes somewhere else now."
+        }
+        "kind" => {
+            differs(&orchard, json!({ "create": { "hide": true } }), json!({}));
+            "You hid"
+        }
+        _ => {
+            if !is_gh {
+                take_back(&orchard, &project);
+            }
+            pause(&orchard, &project);
+            ""
+        }
+    };
+    hold.go_on();
+    if says.is_empty() {
+        desk.is_there_once(&orchard, &task);
+        return;
+    }
+    let half = ended(&orchard, &task, if before == 0 { 1 } else { 2 });
+    let why = text(&half["problem"]);
+    let about = format!("{what}, {point}, {opener}: {why}");
+    assert_eq!(half["state"], "half", "{about}");
+    assert!(why.contains(says), "{about}");
+    let there = if before == 0 {
+        NOTHING_THERE
+    } else {
+        BRANCH_THERE
+    };
+    assert!(why.contains(there), "{about}");
+    assert_eq!(desk.branches(), before, "{about}");
+    let asked = desk.asked("create").len() + desk.by_gh();
+    assert_eq!(asked, before, "only the first try asked: {about}");
+}
+
+/// As the owner's tap sends it, so without when Orchard read it.
+fn goes_to(orchard: &Orchard) -> Value {
+    let mut at = orchard.get("/api/projects")[0]["upstream"].clone();
+    at.as_object_mut().unwrap().remove("readAt");
+    at
+}
+
+fn goes_to_next(orchard: &Orchard, desk: &Desk, project: &str) {
+    git(&desk.there, &["branch", "next", "main"]);
+    let was = goes_to(orchard);
+    let mut next = was.clone();
+    next["branch"] = "next".into();
+    let path = format!("/api/projects/{project}/upstream");
+    orchard.tap(&path, &json!({ "upstream": next, "was": was }));
+}
+
+/// Its pull request is open, so that one stays, with what was sent before.
+#[test]
+fn a_later_commit_is_held_back_too_if_it_is_about_something_else_now() {
+    std::thread::scope(|all| {
+        for what in ["result", "place"] {
+            all.spawn(move || {
+                let desk = Desk::new();
+                follows_its_branch(&desk.there, &desk.github);
+                works(&desk, "", None);
+                let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "create pushes");
+                agree(&orchard);
+                let project = project(&orchard, &desk, PASSES);
+                let task = orchard.add_task(&project, "Alarms");
+                accept_all(&orchard, &task);
+                let path = pull_request(&task);
+                orchard.tap(&path, &send_all(&orchard.get(&path)));
+                let first = desk.is_there_once(&orchard, &task);
+                better(&orchard, &task, "Quieter.");
+                let would = orchard.get(&path);
+                assert_eq!(would["sends"]["onto"], 7, "{would}");
+                hold.on();
+                orchard.tap(&path, &send_all(&would));
+                hold.until_there();
+                let says = match what {
+                    "result" => {
+                        reopen(&orchard, &task, "Louder.");
+                        "The result that it was for does not count any more."
+                    }
+                    _ => {
+                        goes_to_next(&orchard, &desk, &project);
+                        "This project's work goes somewhere else now."
+                    }
+                };
+                hold.go_on();
+                let half = ended(&orchard, &task, 1);
+                assert_eq!(half["state"], "half", "{what}: {half}");
+                let why = text(&half["problem"]);
+                assert!(why.contains(says), "{what}: {why}");
+                let there = "The pull request has only what you sent before.";
+                assert!(why.contains(there), "{what}: {why}");
+                assert_eq!(desk.head(text(&first["branch"])), first["commit"], "{what}");
+            });
+        }
+    });
 }
 
 /// From there on nobody can take it back, so the page does not say that anybody did.
@@ -1453,6 +1752,29 @@ fn the_same_title_is_not_the_same_action_for_a_right_to_open() {
     accept_all(&orchard, &task);
     waits(&orchard, &task, "Say thanks");
     nothing_left(&desk);
+}
+
+/// Data 53 did not count the tries that the owner stopped. What a right had begun there has its one retry still.
+#[test]
+fn what_a_right_began_with_data_53_goes_on_once() {
+    let (desk, orchard, project) = begun(None);
+    desk.set("kind-refuses", true);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let task = orchard.add_task(&project, "Alarms");
+    accept_all(&orchard, &task);
+    ended(&orchard, &task, 1);
+    orchard.stop();
+    desk.place.rows("ALTER TABLE sendings DROP COLUMN stopped");
+    desk.place.rows("PRAGMA user_version = 53");
+    let orchard = Orchard::start(&desk.place);
+    ended(&orchard, &task, 2);
+    assert_eq!(
+        desk.place.number("PRAGMA user_version"),
+        Some(orchard_store::VERSION)
+    );
+    let stopped = desk.place.number("SELECT stopped FROM sendings");
+    assert_eq!(stopped, Some(0));
+    assert!(desk.place.data().join("private/before/data-53").exists());
 }
 
 #[test]

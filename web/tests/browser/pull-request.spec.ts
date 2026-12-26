@@ -484,7 +484,7 @@ test("the card says what is true of a pull request once the task went on", async
   await says("Newer result accepted.", () => { one.stands = "open"; later(task); });
   await says("This attempt will not continue.", () => { one.state = "half"; });
   await expect(dock(page).getByRole("button")).toHaveText(["Dismiss", "Try anew"]);
-  await says("Task dropped. Nothing further will be sent.", () => { task.stage = "dropped"; });
+  await says("Nothing further will be sent.", () => { task.stage = "dropped"; });
   await expect(dock(page).getByRole("button")).toHaveCount(0);
   await says("Close it on GitHub if it should not be merged.", () => { one.state = "opened"; });
 });
