@@ -255,6 +255,25 @@ test("every event loads again, and many at once do not pile up", async () => {
   assert.deepEqual(host.peek(THING).value, { n: 9 });
 });
 
+test("a change that arrives in the instant in which a load ends is not lost", async () => {
+  for (let turns = 0; turns < 8; turns++) {
+    const { wire, host } = await open();
+    let armed = true;
+    host.subscribe(() => {
+      if (!armed || host.peek(THING).value === undefined) return;
+      armed = false;
+      void (async () => {
+        for (let turn = 0; turn < turns; turn++) await undefined;
+        wire.thing = 2;
+        void host.again(THING);
+      })();
+    });
+    host.watch(THING);
+    await settle();
+    assert.deepEqual(host.peek(THING).value, { n: 2 }, `${turns} turns after the answer`);
+  }
+});
+
 test("what one line of a log holds is loaded once, also if something changes while it is on its way", async () => {
   const { wire, host } = await open();
   const line = "/api/threads/h2/log/1" as Read<{ got: string }>;

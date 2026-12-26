@@ -293,11 +293,13 @@ test("older messages beside the form come in by themselves, and what the owner r
   if (test.info().project.name === "desktop") expect(await top(title)).toBeCloseTo(form, 0);
 });
 
-test("a line of a list says from which thread it comes, before the owner accepts it", async ({ page, orchard }) => {
+test("the details of a line of a list say from which thread it comes, before the owner accepts it", async ({ page, orchard }) => {
   const [first, ...others] = orchard.mock.proposes().tasks;
   orchard.mock.proposes({ tasks: [{ ...first!, cameFrom: { threadId: "h2", begins: "Why do people leave the first run?" } }, ...others] });
   await orchard.open("projects/prj-orchard/proposal");
-  const from = page.getByText(/^From the thread/);
+  const line = page.getByRole("region", { name: first!.title });
+  await line.getByText("Details", { exact: true }).click();
+  const from = line.locator("dl > *").filter({ hasText: "From the thread" });
   await expect(from).toHaveCount(1);
   await expect(from.getByRole("link", { name: "Why do people leave the first run?" })).toHaveAttribute("href", "#/threads/h2");
 });
