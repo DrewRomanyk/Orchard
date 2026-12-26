@@ -732,7 +732,7 @@ export class Mock {
     return one;
   }
 
-  #bringBack(projectId: string, { pause }: T.BringProjectBack): void {
+  #bringProjectBack(projectId: string, { pause }: T.BringProjectBack): void {
     const { project, tasks, initiatives } = this.#ofArchive(projectId, pause);
     this.archived.delete(projectId);
     this.world.projects.push(project);
@@ -1002,7 +1002,7 @@ export class Mock {
       return this.#archivedProjects();
     }
     if (kind === "projects" && part === "bring-back") {
-      if (!repeat) this.#bringBack(id, body);
+      if (!repeat) this.#bringProjectBack(id, body);
       return this.#withUnseen(this.project(id));
     }
     if (kind === "projects" && part === "how-to-try") {

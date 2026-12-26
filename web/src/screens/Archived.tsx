@@ -10,7 +10,7 @@ import { Inert, OneLine } from "../text/Text.tsx";
 import { Act, Field, Missing, Place, Title, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
+import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
 import { oneWorker, Worker } from "./Pause.tsx";
 

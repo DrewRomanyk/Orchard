@@ -63,8 +63,7 @@ test("whoever is at work is named before they are stopped", async ({ page, orcha
   await page.getByRole("region", { name: "Archive", exact: true }).getByRole("button", { name: "Archive" }).click();
   await card.getByRole("button", { name: "Archive" }).click();
   await expect(undo(page)).toBeVisible();
-  const [{ body }] = orchard.sent() as [{ body: { stops: unknown[] } }];
-  expect(body.stops.length).toBeGreaterThan(0);
+  expect(orchard.sent()).toMatchObject([{ body: { stops: expect.arrayContaining([expect.anything()]) } }]);
 });
 
 test("an archived project is deleted only after its name is written", async ({ page, orchard }) => {

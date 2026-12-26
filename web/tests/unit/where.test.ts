@@ -16,5 +16,5 @@ test("the bar on top names the way to each page, and only somebody's own words a
     ["tasks", ""], ["tasks/gone", ""], ["projects/gone/lead", ""], ["projects/p/constructor", "Tide"], ["constructor", ""], ["nowhere", ""],
   ] as const) assert.equal(names(path), way, path);
   assert.equal(names("tasks/t", { initiatives: {} } as never), "");
-  assert.deepEqual(whereIs(["projects", "p", "new"], work).map(({ own }) => own ?? false), [true, false, true]);
+  assert.deepEqual(whereIs(["projects", "p", "new"], work).map(({ own }) => own ?? false), [false, true]);
 });
