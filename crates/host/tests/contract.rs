@@ -420,6 +420,8 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         yes_at: None,
         why: None,
         copied_from: None,
+        over: None,
+        place: None,
         ..kind()
     };
     let updated = kinds().attached.remove(0);
@@ -438,6 +440,8 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         summary: new_one.clone(),
         panel: None,
         began_again_at: None,
+        place: None,
+        place_before: None,
         ..artifact()
     };
     let field = ArtifactField {
@@ -486,6 +490,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         says: None,
         made: None,
         again_of: None,
+        same_as: None,
         ..artifact_action(ActionState::Asks)
     };
     let actions = all(ActionState::ALL, |state| json(&artifact_action(state)));
@@ -504,6 +509,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     vec![
         ("Kinds", vec![json(&kinds())]),
         ("Kind", vec![json(&updated), json(&new_kind)]),
+        ("OverrideLook", vec![json(&override_look())]),
         ("Found", vec![json(&found())]),
         (
             "FoundArtifact",
@@ -583,6 +589,7 @@ const PARTS: &[&str] = &[
     "ChosenPerson",
     "Condition",
     "ConditionHere",
+    "FixedInput",
     "InputLimit",
     "InputValue",
     "KindAction",
@@ -591,9 +598,15 @@ const PARTS: &[&str] = &[
     "KindField",
     "KindFinds",
     "KindInput",
+    "KindOverride",
+    "KindPlace",
+    "KindSetting",
     "KindUse",
+    "OverrideProblem",
     "PanelAt",
+    "RuleEverywhere",
     "RuleHere",
+    "TaskAtOnce",
     "WaitsOn",
     "Wanted",
     "Became",
@@ -781,6 +794,10 @@ fn the_host_reads_what_the_client_sends() {
             "BringKind" => reads::<BringKind>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
+            "LookAtOverride" => reads::<LookAtOverride>(name, &body, required),
+            "SetOverride" => reads::<SetOverride>(name, &body, required),
+            "RemoveOverride" => reads::<RemoveOverride>(name, &body, required),
+            "ConfirmPlace" => reads::<ConfirmPlace>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),

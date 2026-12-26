@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "kind": "orchard/pull-request",
+  "defaults": {
+    "actions": {
+      "run_ci": {
+        "title": "Run CI",
+        "says": "Asks the bot of Acme to run all checks once more.",
+        "does": "comment",
+        "with": { "text": "/ci run" }
+      },
+      "merge": { "starts": { "method": "squash" } }
+    }
+  },
+  "places": {
+    "github.com/tide/timer": {
+      "actions": {
+        "merge": { "starts": { "method": "merge" } }
+      }
+    }
+  }
+}

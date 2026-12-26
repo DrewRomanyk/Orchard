@@ -140,7 +140,7 @@ export type ActOnArtifact = {
   version: string,
   /** `ArtifactSummary.reading` on screen. If the same action was done since, this one is refused. */
   reading: number,
-  /** `Kind.shown` on screen, so it is a yes to exactly these files. */
+  /** `KindAction.shown` on screen, so it is a yes to exactly these words and files. */
   shown: string,
   /** The proposal that it answers, with the state `asks`. The input can be another one. */
   proposal?: string,
@@ -204,6 +204,8 @@ export type AgreeToKind = {
   requestId: string,
   /** `Kind.shown` on screen, so it is a yes to exactly those files. It can be the one of `newer`. */
   shown: string,
+  /** `KindOverride.number` beside them. The yes is for both. */
+  override?: number,
 };
 
 export type AgreeToPlugin = {
@@ -289,6 +291,8 @@ export type Artifact = {
   actions: Array<ArtifactAction>,
   /** What counts for it now, for each action where the owner did not keep the choice. */
   rules: Array<RuleHere>,
+  /** The fields of its kind with the owner's words for this place. */
+  kindFields: Array<KindField>,
   /** What the kind's own panel gets besides the rest, as JSON. */
   data: string,
   /** Absent if the kind has none, or if its files changed. */
@@ -298,6 +302,13 @@ export type Artifact = {
    * before is not in the news.
    */
   beganAgainAt?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
+  /**
+   * It was here before. What is different for the owner at `place` lets nobody act until they
+   * confirm it with `ConfirmPlace`.
+   */
+  placeBefore?: string,
   id: string,
   kindId: string,
   /** The title of its kind. */
@@ -361,6 +372,8 @@ export type ArtifactAction = {
   made?: string,
   /** It is another try of this one, of which nobody knows whether it happened. */
   againOf?: string,
+  /** A draft with words that do the same as this other action, which the owner gave the same ones. */
+  sameAs?: string,
 };
 
 /** What somebody wrote or did there. Never show it as words of Orchard. */
@@ -754,6 +767,12 @@ export type ConfirmAccount = {
   shown: string,
 };
 
+export type ConfirmPlace = {
+  requestId: string,
+  /** `Artifact.place` on screen. */
+  place: string,
+};
+
 export type Continue = {
   requestId: string,
   accountId: string,
@@ -996,6 +1015,15 @@ export type FinishPullRequest = {
   shown: SendingShown,
 };
 
+export type FixedInput = {
+  name: string,
+  title: string,
+  /** `{version}` in it stands for the version on screen. */
+  value: string | number | boolean,
+  /** What the kind calls this value. */
+  valueTitle?: string,
+};
+
 export type FolderKind = "bundle" | "pack" | "runner" | "kind";
 
 /** A folder of the owner's, and the commit of it that the newest run got a copy of. */
@@ -1032,6 +1060,12 @@ export type FoundAt = {
   /** Of the whole file, from 1. */
   line?: number,
 };
+
+/**
+ * Where something that the owner changed about a kind stands: for everywhere, or for this place.
+ * What is in neither is the kind's.
+ */
+export type FromYou = "everywhere" | "place";
 
 /** The project goes on, and with it what starts by itself. */
 export type GoOn = {
@@ -1372,6 +1406,12 @@ export type Kind = {
    * `copiedFrom`.
    */
   uses: Array<KindUse>,
+  /** What only the owner knows, with the value that counts everywhere. */
+  settings: Array<KindSetting>,
+  /** What is different for the owner. It is already in `fields`, `actions` and `settings`. */
+  override?: KindOverride,
+  /** The kind says of each artifact where it is, and something can be different there. */
+  place?: KindPlace,
   /** The folder that the owner named. Orchard runs a copy of its own, in `folder`. */
   copiedFrom?: string,
   /**
@@ -1411,6 +1451,31 @@ export type KindAction = {
   /** Other people see what it does. */
   seenByOthers: boolean,
   canBeUndone: boolean,
+  /**
+   * Stands for this action as it is here: the files of its kind, and what the owner changed about
+   * it. `ActOnArtifact` and `SetRule` send it back, so a yes is one to these words.
+   */
+  shown: string,
+  /** Inputs with a value that nobody can change. The question shows them. */
+  fixed: Array<FixedInput>,
+  /** What a form begins with, before `startsWith`. */
+  starts: Array<InputValue>,
+  /** What of it is the owner's, by `title`, `says`, `does`, `who`, `with.<input>`, `starts.<input>`. */
+  from: {
+  [key in string]: FromYou },
+  /** Somebody else can do something because of it, such as a bot that reads a comment. */
+  canAsk: boolean,
+  /** The title of the action whose place it took. Nobody can reach that one here. */
+  standsInFor?: string,
+  /** What nobody can compare once this one was sent. Show it with each question and each rule. */
+  unprotected?: string,
+  /**
+   * Nobody knows for sure where the artifact is, and somewhere the owner changed this action. Show it
+   * with each question and each rule. Until that is known, only the owner's own tap does it.
+   */
+  unsure?: string,
+  /** Why nobody can do it, such as that the kind lost what it needs. */
+  rests?: string,
   /** What it cannot protect. Show it with each question and each rule. */
   risk?: string,
 };
@@ -1462,6 +1527,36 @@ export type KindInput = {
   valuesFrom?: string,
   atLeast?: string | number | boolean,
   atMost?: string | number | boolean,
+};
+
+export type KindOverride = {
+  /** Another one after each change. `SetOverride` sends it back. */
+  number: number,
+  /** As the owner wrote it. */
+  text: string,
+  /** What it changes, a sentence for each. */
+  changes: Array<string>,
+  /**
+   * What does not fit the kind any more. Only that counts for nothing, and nothing else takes its
+   * place.
+   */
+  rests: Array<OverrideProblem>,
+  /** No artifact is from there, so the name can be wrong. */
+  unusedPlaces: Array<string>,
+  by: string,
+  at: string,
+};
+
+export type KindPlace = {
+  title: string,
+  example: string,
+};
+
+export type KindSetting = {
+  name: string,
+  title: string,
+  value: string | number | boolean,
+  from?: FromYou,
 };
 
 /** An artifact that is linked, or a rule of the owner. */
@@ -1636,6 +1731,12 @@ export type LogLine = {
 
 export type LookAgain = {
   requestId: string,
+};
+
+/** Without `text` it is what taking all of it away would change. */
+export type LookAtOverride = {
+  requestId: string,
+  text?: string,
 };
 
 /**
@@ -1839,6 +1940,21 @@ export type Original = {
   attempts: Array<string>,
   options: Array<HelpOption>,
   recommendation?: string,
+};
+
+/** What a text would do. Nothing of it is kept. */
+export type OverrideLook = {
+  /** Without problems the owner can say yes to it. */
+  problems: Array<OverrideProblem>,
+  changes: Array<string>,
+  /** Tasks for which something would happen at once, without a tap. */
+  atOnce: Array<TaskAtOnce>,
+};
+
+export type OverrideProblem = {
+  /** Such as “Line 6, defaults, actions, merge”. */
+  at: string,
+  why: string,
 };
 
 export type Pack = {
@@ -2453,6 +2569,15 @@ export type Refused = {
   why: string,
 };
 
+/** The kind is as its maker made it again. */
+export type RemoveOverride = {
+  requestId: string,
+  /** `KindOverride.number` on screen. */
+  after: number,
+  /** `Kind.shown` on screen. */
+  files: string,
+};
+
 /** Lets the project's present checks count for a task that keeps older ones. */
 export type RenewChecks = {
   requestId: string,
@@ -2617,14 +2742,25 @@ export type RoomServer = {
   place: string,
 };
 
+export type RuleEverywhere = {
+  kindId: string,
+  action: string,
+  title: string,
+  who: WhoMay,
+  says: string,
+  place?: string,
+};
+
 export type RuleHere = {
   projectId: string,
-  /** `ActionRule.number` */
+  /** `ActionRule.number`, and 0 for one that stands in what is different for the owner. */
   number: number,
   action: string,
   who: WhoMay,
   says: string,
   conditions: Array<ConditionHere>,
+  /** Absent for a rule of the project. */
+  from?: FromYou,
   /** Why it does nothing here now, although its conditions may hold. */
   rests?: string,
 };
@@ -2636,6 +2772,11 @@ export type RuleHere = {
  */
 export type Rules = {
   rules: Array<ActionRule>,
+  /**
+   * What the owner lets somebody do everywhere or at a place, where the project has no choice of
+   * its own. It stands in `Kind.override`.
+   */
+  everywhere: Array<RuleEverywhere>,
 };
 
 export type Run = {
@@ -2972,6 +3113,16 @@ export type SetLead = {
   asks?: Asks,
 };
 
+/** The owner's yes to exactly this text. */
+export type SetOverride = {
+  requestId: string,
+  text: string,
+  /** `KindOverride.number` on screen, and 0 if there was none. */
+  after: number,
+  /** `Kind.shown` on screen. */
+  files: string,
+};
+
 /** The whole plan beside the design. It replaces what was there. */
 export type SetPlan = {
   requestId: string,
@@ -2994,7 +3145,7 @@ export type SetRule = {
   conditions: Array<Condition>,
   input: Array<InputLimit>,
   everyHours?: number,
-  /** `Kind.shown` on screen. */
+  /** `KindAction.shown` on screen. */
   shown: string,
   /** `ActionRule.number` on screen, and 0 if there was none. */
   number: number,
@@ -3383,6 +3534,11 @@ export type TaskArtifact = {
   waiting: Array<ArtifactNews>,
   /** After ten batches in a row that went by themselves, the owner is asked again. */
   asksAgain: boolean,
+};
+
+export type TaskAtOnce = {
+  taskId: string,
+  title: string,
 };
 
 /** What the plan says beside the design, and what is known about the task's own points. */
@@ -3891,7 +4047,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", panel: "PanelAt", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy" },
@@ -3934,6 +4090,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FolderKind: ["bundle", "pack", "runner", "kind"],
   FolderRead: { at: "ReadAt" },
   Found: { found: "FoundArtifact" },
+  FromYou: ["everywhere", "place"],
   GoOn: { starts: "SeenStart" },
   HelpKind: ["clarification", "decision", "permission", "dependency", "environment", "failure"],
   HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
@@ -3946,11 +4103,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Initiative: { warning: "CompletionWarning", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { state: "InitiativeState", running: "RunningWorker" },
-  Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", newer: "Kind" },
-  KindAction: { input: "KindInput", suggests: "Condition", always: "Condition", possibleIf: "Condition" },
+  Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", override: "KindOverride", place: "KindPlace", newer: "Kind" },
+  KindAction: { input: "KindInput", suggests: "Condition", always: "Condition", possibleIf: "Condition", fixed: "FixedInput", starts: "InputValue" },
   KindEvent: { suggests: "How" },
   KindField: { type: "FieldType" },
   KindInput: { type: "FieldType" },
+  KindOverride: { rests: "OverrideProblem" },
+  KindSetting: { from: "FromYou" },
   Kinds: { refused: "Refused", attached: "Kind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
   LeadMessage: { from: "With", state: "TalkState", thread: "WithThread" },
@@ -3973,6 +4132,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   OlderChecks: { checks: "CheckCommand" },
   OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
   Original: { options: "HelpOption" },
+  OverrideLook: { problems: "OverrideProblem", atOnce: "TaskAtOnce" },
   Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector", "runner"],
@@ -4008,8 +4168,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
   Reviewed: { word: "ReviewWord" },
-  RuleHere: { who: "WhoMay", conditions: "ConditionHere" },
-  Rules: { rules: "ActionRule" },
+  RuleEverywhere: { who: "WhoMay" },
+  RuleHere: { who: "WhoMay", conditions: "ConditionHere", from: "FromYou" },
+  Rules: { rules: "ActionRule", everywhere: "RuleEverywhere" },
   Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", models: "Model" },
   RunChecks: { checks: "SeenCheck" },
   SaidBy: ["repository", "connector", "owner"],

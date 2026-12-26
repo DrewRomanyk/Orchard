@@ -1,6 +1,6 @@
 // Changes something at GitHub. Each action looks first, and has GitHub compare what GitHub can compare.
 import { graphql, Refused, send } from "./github.mjs";
-import { look, mark, methods } from "./look.mjs";
+import { isMarked, look, marked, methods } from "./look.mjs";
 
 const NOW = `id number state isDraft headRefOid baseRefName isInMergeQueue isMergeQueueEnabled mergeStateStatus
   repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }`;
@@ -31,7 +31,7 @@ function no(why) {
 
 const actions = {
   async comment({ host, pr, path, text, operation }) {
-    const { id } = await write(host, "POST", `${path}/issues/${pr.number}/comments`, { body: mark(operation) + text });
+    const { id } = await write(host, "POST", `${path}/issues/${pr.number}/comments`, { body: marked(text, operation) });
     return { says: "The comment is there.", entry: `comment-${id}` };
   },
 
@@ -40,7 +40,7 @@ const actions = {
     const first = await send(host, "GET", `${path}/pulls/comments/${number}`);
     if (!first.pull_request_url.endsWith(`/pulls/${pr.number}`)) no("This comment belongs to another pull request.");
     // GitHub takes no answer to an answer, only one to the first comment.
-    const { id } = await write(host, "POST", `${path}/pulls/${pr.number}/comments/${first.in_reply_to_id ?? first.id}/replies`, { body: mark(operation) + text });
+    const { id } = await write(host, "POST", `${path}/pulls/${pr.number}/comments/${first.in_reply_to_id ?? first.id}/replies`, { body: marked(text, operation) });
     return { says: "The answer is there.", entry: `line-${id}` };
   },
 
@@ -117,11 +117,11 @@ const TRACES = `${NOW}
 /** What shows that an action happened, or nothing. */
 const traces = {
   comment(pr, { operation }) {
-    const mine = pr.comments.nodes.find(({ viewerDidAuthor, body }) => viewerDidAuthor && body.startsWith(mark(operation)));
+    const mine = pr.comments.nodes.find(({ viewerDidAuthor, body }) => viewerDidAuthor && isMarked(body, operation));
     return mine && { says: "The comment is there.", entry: `comment-${mine.fullDatabaseId}` };
   },
   answer(pr, { operation }) {
-    const mine = pr.reviewThreads.nodes.flatMap(({ comments }) => comments.nodes).find(({ viewerDidAuthor, body }) => viewerDidAuthor && body.startsWith(mark(operation)));
+    const mine = pr.reviewThreads.nodes.flatMap(({ comments }) => comments.nodes).find(({ viewerDidAuthor, body }) => viewerDidAuthor && isMarked(body, operation));
     return mine && { says: "The answer is there.", entry: `line-${mine.fullDatabaseId}` };
   },
   ask_review(pr, { input: { who } }) {

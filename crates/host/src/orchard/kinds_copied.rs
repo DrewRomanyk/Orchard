@@ -311,6 +311,13 @@ impl Orchard {
             .collect();
         // The one that changed last comes first there, and that is no change of what uses it.
         uses.sort_by(|a, b| a.id.cmp(&b.id));
+        if let Some(different) = &known.different {
+            uses.push(KindUse {
+                id: format!("override {}", different.view.number),
+                says: "What is different for you".into(),
+                artifact_id: None,
+            });
+        }
         for project in self.store.projects(SPACE).await? {
             let rules = self.store.rules(SPACE, &project.id).await?.into_iter();
             let rules = rules.filter(|rule| rule.kind == *name && rule.choice.who != Who::Owner);

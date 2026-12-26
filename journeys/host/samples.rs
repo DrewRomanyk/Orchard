@@ -1284,6 +1284,8 @@ fn new_wait() -> Value {
     json!({"on": "t2", "step": "phase", "phase": "Build", "until": "merged", "why": "w"})
 }
 
+const OVERRIDE: &str = "{\"format\": 1, \"kind\": \"example/switch-file\"}";
+
 pub fn bodies() -> BTreeMap<&'static str, Value> {
     BTreeMap::from([
         (
@@ -1294,7 +1296,26 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "TakeOutKind",
             json!({"requestId": "1", "shown": "f1", "uses": ["a-1"]}),
         ),
-        ("AgreeToKind", json!({"requestId": "1", "shown": "f1"})),
+        (
+            "AgreeToKind",
+            json!({"requestId": "1", "shown": "f1", "override": 2}),
+        ),
+        (
+            "LookAtOverride",
+            json!({"requestId": "1", "text": OVERRIDE}),
+        ),
+        (
+            "SetOverride",
+            json!({"requestId": "1", "text": OVERRIDE, "after": 1, "files": "f1"}),
+        ),
+        (
+            "RemoveOverride",
+            json!({"requestId": "1", "after": 2, "files": "f1"}),
+        ),
+        (
+            "ConfirmPlace",
+            json!({"requestId": "1", "place": "shop/new"}),
+        ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
             "ChoosePerson",
@@ -1985,6 +2006,43 @@ pub fn kind() -> Kind {
         }],
         copied_from: Some(s("/Users/drew/code/switch-file")),
         newer: None,
+        settings: vec![KindSetting {
+            name: s("column"),
+            title: s("Column for a review"),
+            value: Scalar::Text(s("Review")),
+            from: Some(FromYou::Everywhere),
+        }],
+        over: Some(KindOverride {
+            number: 2,
+            text: s(OVERRIDE),
+            changes: vec![s("“Change how many people get it” is called “Turn it up”.")],
+            rests: vec![override_problem()],
+            unused_places: vec![s("shop/old")],
+            by: s("Drew"),
+            at: s(AT),
+        }),
+        place: Some(KindPlace {
+            title: s("Folder"),
+            example: s("shop/menu"),
+        }),
+    }
+}
+
+pub fn override_problem() -> OverrideProblem {
+    OverrideProblem {
+        at: s("Line 4, defaults, actions, set_percent"),
+        why: s("The kind has no action `set_percent`"),
+    }
+}
+
+pub fn override_look() -> OverrideLook {
+    OverrideLook {
+        problems: vec![override_problem()],
+        changes: vec![s("“Change how many people get it” is called “Turn it up”.")],
+        at_once: vec![TaskAtOnce {
+            task_id: s("t-1"),
+            title: s("New menu"),
+        }],
     }
 }
 
@@ -2001,6 +2059,29 @@ pub fn kind_action() -> KindAction {
         possible_if: vec![passed()],
         seen_by_others: true,
         can_be_undone: true,
+        shown: s("f1"),
+        fixed: vec![FixedInput {
+            name: s("why"),
+            title: s("Why"),
+            value: Scalar::Text(s("For {version}")),
+            value_title: Some(s("for {version}")),
+        }],
+        starts: vec![InputValue {
+            name: s("percent"),
+            value: Scalar::Number(20.into()),
+        }],
+        from: [
+            (s("title"), FromYou::Everywhere),
+            (s("who"), FromYou::Place),
+        ]
+        .into(),
+        can_ask: true,
+        stands_in_for: Some(s("Turn it off")),
+        unsure: Some(s("Nobody knows for sure where this is.")),
+        unprotected: Some(s(
+            "“Turn it up” then happens with whatever is there when it runs.",
+        )),
+        rests: Some(s("The kind has no action `set_percent`.")),
         risk: Some(s("If another program writes the file, one change is lost.")),
     }
 }
@@ -2138,14 +2219,18 @@ pub fn artifact() -> Artifact {
                 says: s("“Test” is “passed”"),
                 holds: Some(true),
             }],
-            rests: Some(s("The files of its kind have changed.")),
+            from: Some(FromYou::Place),
+            rests: Some(s("The project is paused.")),
         }],
+        kind_fields: kind().fields,
         data: s("{\"history\":[5,10]}"),
         panel: Some(PanelAt {
             address: s("p1"),
             version: s("f1"),
         }),
         began_again_at: Some(s(AT)),
+        place: Some(s("shop/new")),
+        place_before: Some(s("shop/old")),
     }
 }
 
@@ -2181,6 +2266,7 @@ pub fn artifact_action(state: ActionState) -> ArtifactAction {
         says: Some(s("25 % of the people get it now.")),
         made: Some(s("artifact-2")),
         again_of: Some(s("action-0")),
+        same_as: Some(s("Give it to everybody")),
     }
 }
 
@@ -2215,6 +2301,16 @@ pub fn action_rule() -> ActionRule {
 pub fn rules() -> Rules {
     Rules {
         rules: vec![action_rule()],
+        everywhere: vec![RuleEverywhere {
+            kind_id: s("example/switch-file"),
+            action: s("set_percent"),
+            title: s("Turn it up"),
+            who: WhoMay::Worker,
+            says: s(
+                "The worker of a linked task may do “Turn it up” everywhere without asking you.",
+            ),
+            place: Some(s("shop/menu")),
+        }],
     }
 }
 

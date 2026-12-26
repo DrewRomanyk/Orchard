@@ -10,7 +10,10 @@ use std::{
     },
 };
 
-use orchard_core::artifact::{Type, Value, shown};
+use orchard_core::{
+    artifact::{Type, Value, Values, shown},
+    effective::Place,
+};
 use orchard_packs::{Ask, Find, Kind as OfPacks, MOST_ASKED, Seen, Tone as ToneOfKind};
 use orchard_store::{
     self as store, About, ArtifactNewsView, ArtifactView, EntryView, LinkView, LinkedBy, NewLink,
@@ -20,7 +23,7 @@ use tokio::{runtime::Handle, sync::OwnedMutexGuard};
 
 use super::{
     Orchard, Reply, SPACE, blocking, fault,
-    kinds::{AllKinds, Known, actions, field_type, how, how_of, scalar},
+    kinds::{AllKinds, Known, actions, field_type, how, how_of, scalar, shown_fields},
     lock, nothing_here,
     owner::{Did, did, fits, needs_words, tap},
     runs::now,
@@ -138,42 +141,37 @@ impl Orchard {
             return Ok(vec![]);
         }
         let looks: Vec<_> = begun.iter().map(|(_, look)| *look).collect();
-        let theirs: Vec<_> = begun.iter().map(|(one, _)| one.theirs.clone()).collect();
-        let asked = self.ask_kind(known, move |kind, ask| {
-            let together = kind.look(ask, &theirs);
-            let Err(problem) = together else {
-                return (together.unwrap_or_default(), None);
+        // Each with what its program needs to know where it is.
+        let (mut views, mut theirs) = (Vec::new(), Vec::new());
+        for (one, _) in &begun {
+            let there = self.store.artifact(SPACE, &one.id).await?;
+            let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+            let settings = known.settings_in(known.place(&there));
+            theirs.push((one.theirs.clone(), settings));
+            views.push(there);
+        }
+        let (mut seen, mut why) = self.see(known, theirs.clone()).await;
+        // One of them is somewhere else than Orchard thought, and needs other values there.
+        theirs.retain_mut(|(id, settings)| {
+            let Some(Seen::Reading(look)) = seen.get(id) else {
+                return false;
             };
-            let why = problem.why.to_string();
-            let failed = |why: &str| Seen::Unknown(why.into(), None);
-            if let [one] = &*theirs {
-                return ([(one.clone(), failed(&why))].into(), Some(why));
-            }
-            // One of them can be the reason, and the others are fine.
-            let mut each = BTreeMap::new();
-            let mut last = None;
-            for one in &theirs {
-                let alone = if ask.stop.load(Ordering::Relaxed) {
-                    Err(why.clone())
-                } else {
-                    let alone = kind.look(ask, std::slice::from_ref(one));
-                    alone.map_err(|problem| problem.why.to_string())
-                };
-                match alone {
-                    Ok(seen) => each.extend(seen),
-                    Err(why) => {
-                        each.insert(one.clone(), failed(&why));
-                        last = Some(why);
-                    }
-                }
-            }
-            let all_failed = each.values().all(|seen| matches!(seen, Seen::Unknown(..)));
-            (each, last.filter(|_| all_failed))
+            let there = views.iter().find(|there| there.theirs == *id);
+            let now = there.map(|there| there.place.after(look.place.as_deref()));
+            let place = match (&known.kind.place, &now) {
+                (Some(_), Some(now)) => now.counts(),
+                _ => Place::Everywhere,
+            };
+            let needs = known.settings_in(place);
+            let differs = needs != *settings;
+            *settings = needs;
+            differs
         });
-        let (mut seen, why) = match asked.await {
-            Ok(asked) => asked,
-            Err(why) => (BTreeMap::new(), Some(why)),
-        };
+        if !theirs.is_empty() {
+            let (again, why_again) = self.see(known, theirs).await;
+            seen.extend(again);
+            why = why.or(why_again);
+        }
         match &why {
             Some(why) => lock(&self.artifacts.why).insert(known.kind.name.clone(), why.clone()),
             None => lock(&self.artifacts.why).remove(&known.kind.name),
@@ -183,8 +181,7 @@ impl Orchard {
             let why = "Orchard is stopping, so nobody looked.";
             return Err(Refusal::new(Problem::Blocked, why));
         }
-        let of_kind = known.of_kind();
-        for (one, look) in begun {
+        for ((one, look), there) in begun.into_iter().zip(views) {
             let missing = || {
                 let why = why.clone();
                 Seen::Unknown(why.unwrap_or_else(|| "Nobody looked at it.".into()), None)
@@ -198,11 +195,56 @@ impl Orchard {
                 }
                 Seen::Gone(why) => store::Seen::Gone(why),
             };
+            let of_kind = known.of_kind(&there);
             let kept = (self.store).keep_look(SPACE, &one.id, look, &of_kind, said, now());
             kept.await?;
         }
         self.changed();
         Ok(looks)
+    }
+
+    /// Asks the program about these, and answers with why it could read none.
+    async fn see(
+        &self,
+        known: &Arc<Known>,
+        theirs: Vec<(String, Values)>,
+    ) -> (BTreeMap<String, Seen>, Option<String>) {
+        let asked = self.ask_kind(known, move |kind, ask| {
+            let together = kind.look(ask, &theirs);
+            let Err(problem) = together else {
+                return (together.unwrap_or_default(), None);
+            };
+            let why = problem.why.to_string();
+            let failed = |why: &str| Seen::Unknown(why.into(), None);
+            if let [(one, _)] = &*theirs {
+                return ([(one.clone(), failed(&why))].into(), Some(why));
+            }
+            // One of them can be the reason, and the others are fine.
+            let mut each = BTreeMap::new();
+            let mut last = None;
+            for asked in &theirs {
+                let one = &asked.0;
+                let alone = if ask.stop.load(Ordering::Relaxed) {
+                    Err(why.clone())
+                } else {
+                    let alone = kind.look(ask, std::slice::from_ref(asked));
+                    alone.map_err(|problem| problem.why.to_string())
+                };
+                match alone {
+                    Ok(seen) => each.extend(seen),
+                    Err(why) => {
+                        each.insert(one.clone(), failed(&why));
+                        last = Some(why);
+                    }
+                }
+            }
+            let all_failed = each.values().all(|seen| matches!(seen, Seen::Unknown(..)));
+            (each, last.filter(|_| all_failed))
+        });
+        match asked.await {
+            Ok(asked) => asked,
+            Err(why) => (BTreeMap::new(), Some(why)),
+        }
     }
 
     /// Looks at one now, and answers once that is kept.
@@ -464,6 +506,7 @@ impl Orchard {
         let whole = whole.ok_or_else(|| nothing_here("artifact"))?;
         let known = all.named(&whole.artifact.kind);
         let version = &whole.artifact.version;
+        let there = &whole.artifact;
         Ok(Artifact {
             summary: summary(all, &whole.artifact),
             entries: (whole.entries.iter())
@@ -471,13 +514,16 @@ impl Orchard {
                 .collect(),
             more: whole.artifact.more,
             news: (whole.news.iter())
-                .map(|one| news(known, version, one))
+                .map(|one| news(known, there, one))
                 .collect(),
             can: known.map_or_else(Vec::new, |known| {
                 actions(known, known.actions_at(&whole.artifact))
             }),
-            actions: self.actions_here(id).await?,
-            rules: self.rules_at(known, id).await?,
+            actions: self.actions_here(known, there).await?,
+            rules: self.rules_at(known, there).await?,
+            kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
+            place: there.place.place.clone(),
+            place_before: there.place.before.clone(),
             data: whole.artifact.data.clone(),
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
@@ -502,7 +548,7 @@ impl Orchard {
             let known = all.named(&artifact.kind);
             let all_of = |all: &[ArtifactNewsView]| -> Vec<ArtifactNews> {
                 let all = all.iter();
-                all.map(|one| news(known, &artifact.version, one)).collect()
+                all.map(|one| news(known, artifact, one)).collect()
             };
             // Without a phase that could get it, all of it is for the owner.
             let nobody = (task.phase_details.iter())
@@ -643,7 +689,7 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
         title: view.title.clone(),
         state,
         reading: view.reading,
-        fields: fields(known.map(|known| &*known.kind), view),
+        fields: fields(known, view),
         links: view.links.iter().map(link).collect(),
         asks: view.asks,
         unseen: view.unseen,
@@ -658,14 +704,15 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
 }
 
 /// In the order of the kind. Without it, by the names that were read last.
-fn fields(kind: Option<&OfPacks>, view: &ArtifactView) -> Vec<ArtifactField> {
-    if let Some(kind) = kind {
-        let all = kind.fields.iter().map(|one| {
+fn fields(known: Option<&Arc<Known>>, view: &ArtifactView) -> Vec<ArtifactField> {
+    if let Some(known) = known {
+        let titled = known.fields_at(view);
+        let all = titled.iter().map(|one| {
             let value = view.fields.get(&one.field.name);
             let (tone, value_title) = match value {
                 Some(Value::Text(text)) => {
                     let at = (one.field.name.clone(), text.clone());
-                    let tone = kind.tones.get(&at).copied().map(tone);
+                    let tone = known.kind.tones.get(&at).copied().map(tone);
                     (tone, one.value_titles.get(text).cloned())
                 }
                 _ => (None, None),
@@ -750,12 +797,15 @@ pub(super) fn entry(known: Option<&Arc<Known>>, version: &str, view: &EntryView)
 
 pub(super) fn news(
     known: Option<&Arc<Known>>,
-    version: &str,
+    there: &ArtifactView,
     view: &ArtifactNewsView,
 ) -> ArtifactNews {
-    let field = known.and_then(|known| known.kind.field_of_event(&view.event));
-    let titles = field.map(|field| &field.value_titles);
-    let said = |value: &Value| match (value, titles) {
+    let titles = known.and_then(|known| {
+        let name = &known.kind.field_of_event(&view.event)?.field.name;
+        let mut all = known.fields_at(there).into_iter();
+        Some(all.find(|one| one.field.name == *name)?.value_titles)
+    });
+    let said = |value: &Value| match (value, &titles) {
         (Value::Text(_), Some(titles)) => Scalar::Text(shown(value, titles)),
         _ => scalar(value),
     };
@@ -768,7 +818,10 @@ pub(super) fn news(
         version: (!view.version.is_empty()).then(|| view.version.clone()),
         was: view.was.as_ref().map(said),
         is: view.is.as_ref().map(said),
-        entry: view.entry.as_ref().map(|one| entry(known, version, one)),
+        entry: view
+            .entry
+            .as_ref()
+            .map(|one| entry(known, &there.version, one)),
         action_id: view.action.as_ref().map(|action| action.id.clone()),
     }
 }
