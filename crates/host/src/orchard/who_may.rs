@@ -3,9 +3,12 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use orchard_core::artifact::{
-    Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Reach, Standing, Test, Value, Values, Who,
-    check_choice, check_input, condition_says, says,
+use orchard_core::{
+    artifact::{
+        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Of, Reach, Standing, Test, Value,
+        Values, Who, check_choice, check_input, condition_says, says,
+    },
+    effective::Effective,
 };
 use orchard_store::{
     self as store, Allowed, ByRule, Draft, NewRule, RulePlace, RuleView, ToActFor,
@@ -59,7 +62,7 @@ impl Orchard {
         if loosens && known.is_some_and(|known| known.digest != new.shown) {
             return Err(outdated("The files of its kind have changed since."));
         }
-        let action = known.and_then(|known| Some((known, known.kind.action(&new.action)?)));
+        let action = known.and_then(|known| Some((known, known.action_everywhere(&new.action)?)));
         let choice = match new.who {
             None => None,
             Some(who) => Some(Choice {
@@ -75,12 +78,14 @@ impl Orchard {
                 },
                 input: BTreeMap::new(),
                 every_hours: new.every_hours.filter(|_| loosens),
+                ready: None,
+                again: None,
             }),
         };
         let words = match (choice, action) {
             (Some(mut choice), Some((known, action))) => {
                 if loosens {
-                    choice.input = limits(&choice, action, &new.input)?;
+                    choice.input = limits(&choice, &action, &new.input)?;
                     // They come from the same files that the owner says yes to with this.
                     for one in &action.always {
                         if !choice.conditions.contains(one) {
@@ -315,17 +320,17 @@ impl Orchard {
         look: i64,
         turn: OwnedMutexGuard<()>,
     ) -> Reply<()> {
-        let Some(action) = known.kind.action(what.action) else {
-            return Ok(());
-        };
         let there = self.store.artifact(SPACE, what.artifact).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let Some(action) = known.action_at(&there, what.action) else {
+            return Ok(());
+        };
         let nameable = self.nameable(what.artifact).await?;
         let operation = operation();
         let said = |input: &Values| {
             check_input(&action.inputs, input)?;
-            nameable.check(action, input)?;
-            Ok(words(action, input, there.acts_as.clone()))
+            nameable.check(&action, input)?;
+            Ok(words(&action, input, there.acts_as.clone()))
         };
         let of_kind = known.of_kind();
         let wanted = ByRule {
@@ -344,7 +349,8 @@ impl Orchard {
             id,
             theirs: there.theirs,
             version,
-            action: what.action.into(),
+            runs: action.runs.clone(),
+            did_it: action.did_it,
             input,
             operation,
         };
@@ -396,7 +402,7 @@ fn rests(choice: &Choice, standing: Standing) -> Option<String> {
 
 fn shown(all: &AllKinds, rule: RuleView, paused: bool) -> ActionRule {
     let known = all.named(&rule.kind);
-    let action = known.and_then(|known| known.kind.action(&rule.action));
+    let action = known.and_then(|known| known.action_everywhere(&rule.action));
     let choice = &rule.choice;
     let is_owner = choice.who == Who::Owner;
     let rests = match known {
@@ -433,7 +439,7 @@ fn shown(all: &AllKinds, rule: RuleView, paused: bool) -> ActionRule {
         })
     };
     ActionRule {
-        title: action.map_or_else(|| rule.action.clone(), |action| action.title.clone()),
+        title: action.map_or_else(|| rule.action.clone(), |action| action.title),
         who: who(choice.who),
         conditions: (choice.conditions.iter())
             .map(super::kinds::condition)
@@ -474,7 +480,7 @@ fn condition(given: &Condition) -> Reply<OfCore> {
         }
     };
     Ok(OfCore {
-        field: given.field.clone(),
+        of: Of::at(&given.field),
         test,
     })
 }
@@ -483,7 +489,7 @@ fn condition(given: &Condition) -> Reply<OfCore> {
 /// nobody writes anything, and the core refuses that.
 fn limits(
     choice: &Choice,
-    action: &orchard_packs::KindAction,
+    action: &Effective,
     given: &[InputLimit],
 ) -> Reply<BTreeMap<String, Limit>> {
     let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));

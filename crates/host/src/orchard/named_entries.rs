@@ -4,8 +4,10 @@
 
 use std::collections::BTreeMap;
 
-use orchard_core::artifact::{Values, check_entries};
-use orchard_packs::KindAction;
+use orchard_core::{
+    artifact::{Values, check_entries},
+    effective::Effective,
+};
 
 use super::{Orchard, Reply, SPACE, owner::outdated};
 
@@ -13,7 +15,7 @@ use super::{Orchard, Reply, SPACE, owner::outdated};
 pub(super) struct Nameable(BTreeMap<String, String>);
 
 impl Nameable {
-    pub fn check(&self, action: &KindAction, input: &Values) -> Result<(), String> {
+    pub fn check(&self, action: &Effective, input: &Values) -> Result<(), String> {
         let sort_of = |id: &str| self.0.get(id).map(String::as_str);
         check_entries(&action.inputs, input, sort_of)
     }
@@ -29,7 +31,7 @@ impl Orchard {
     pub(super) async fn still_named(
         &self,
         artifact: &str,
-        action: &KindAction,
+        action: &Effective,
         input: &Values,
     ) -> Reply<()> {
         let there = self.nameable(artifact).await?;

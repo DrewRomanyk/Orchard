@@ -2124,6 +2124,7 @@ pub fn artifact() -> Artifact {
         entries: vec![artifact_entry()],
         more: true,
         news: vec![artifact_news()],
+        can: kind().actions,
         actions: vec![artifact_action(ActionState::Did)],
         rules: vec![RuleHere {
             project_id: s("pr-1"),

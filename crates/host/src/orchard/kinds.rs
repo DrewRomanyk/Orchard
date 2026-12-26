@@ -8,9 +8,12 @@ use std::{
     sync::Arc,
 };
 
-use orchard_core::artifact::{Condition as OfCore, How as HowOfCore, Test, Type, Value};
+use orchard_core::{
+    artifact::{Condition as OfCore, How as HowOfCore, Test, Type, Value},
+    effective::{Effective, effective},
+};
 use orchard_packs::{self as packs, Invalid, json_of};
-use orchard_store::{KindYes, OfEvent, OfKind};
+use orchard_store::{ArtifactView, KindYes, OfEvent, OfKind};
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -85,6 +88,24 @@ impl Known {
         })
     }
 
+    /// What anybody can do at this artifact.
+    pub fn actions_at(&self, _there: &ArtifactView) -> Vec<Effective> {
+        self.actions_everywhere()
+    }
+
+    pub fn action_at(&self, there: &ArtifactView, name: &str) -> Option<Effective> {
+        named(self.actions_at(there), name)
+    }
+
+    /// The same where no artifact is meant, such as for a rule of a project.
+    pub fn actions_everywhere(&self) -> Vec<Effective> {
+        effective(&self.kind.actions)
+    }
+
+    pub fn action_everywhere(&self, name: &str) -> Option<Effective> {
+        named(self.actions_everywhere(), name)
+    }
+
     pub fn of_kind(&self) -> OfKind {
         let events = self.kind.events.iter().map(|one| OfEvent {
             event: one.event.clone(),
@@ -116,6 +137,10 @@ impl Known {
             .cloned()
             .collect()
     }
+}
+
+fn named(all: Vec<Effective>, name: &str) -> Option<Effective> {
+    all.into_iter().find(|one| one.name == name)
 }
 
 pub(super) struct AllKinds {
@@ -406,7 +431,7 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
             })
             .collect(),
         events: events.collect(),
-        actions: (kind.actions.iter()).map(|one| action(kind, one)).collect(),
+        actions: actions(known, known.actions_everywhere()),
         moments: kind.moments.iter().map(|one| one.name().into()).collect(),
         has_panel: known.panel.is_some(),
         changed: known.changed(),
@@ -430,7 +455,13 @@ fn show(known: &Known, chosen: &[orchard_store::ChosenPerson], why: Option<Strin
     }
 }
 
-pub(super) fn action(kind: &packs::Kind, action: &packs::KindAction) -> KindAction {
+pub(super) fn actions(known: &Known, all: Vec<Effective>) -> Vec<KindAction> {
+    all.into_iter()
+        .map(|one| action(&known.kind, one))
+        .collect()
+}
+
+fn action(kind: &packs::Kind, action: Effective) -> KindAction {
     // An entry says the title of its sort, so its input does too.
     let sorts = |names: &[String]| {
         let sorts = kind.entries.iter().filter(|(name, _)| names.contains(name));
@@ -450,18 +481,18 @@ pub(super) fn action(kind: &packs::Kind, action: &packs::KindAction) -> KindActi
         at_most: input.at_most.map(|n| scalar(&Value::Number(n))),
     });
     KindAction {
-        name: action.name.clone(),
-        title: action.title.clone(),
-        says: action.says.clone(),
         input: input.collect(),
-        changes: action.changes.clone(),
-        protects: action.protects.clone(),
+        name: action.name,
+        title: action.title,
+        says: action.says,
+        changes: action.changes,
+        protects: action.protects,
         suggests: action.suggests.iter().map(condition).collect(),
         always: action.always.iter().map(condition).collect(),
         possible_if: action.possible_if.iter().map(condition).collect(),
         seen_by_others: action.seen_by_others,
         can_be_undone: action.can_be_undone,
-        risk: action.risk.clone(),
+        risk: action.risk,
     }
 }
 
@@ -473,7 +504,7 @@ pub(super) fn condition(condition: &OfCore) -> Condition {
         Test::AtMost(n) => (None, None, number(*n)),
     };
     Condition {
-        field: condition.field.clone(),
+        field: condition.of.key().into_owned(),
         is,
         at_least,
         at_most,

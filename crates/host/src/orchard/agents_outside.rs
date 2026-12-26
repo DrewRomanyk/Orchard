@@ -12,7 +12,7 @@ use super::{
     acting::{read_input, shown, words},
     artifacts::{entry, news, summary, wants},
     fault,
-    kinds::{AllKinds, how},
+    kinds::{AllKinds, actions, how},
     nothing_here,
     runs::now,
     worker::{Extra, holder, lost, not_saved, over, project_of},
@@ -144,11 +144,8 @@ impl Orchard {
                 own.collect()
             }),
             actions: known.map_or_else(Vec::new, |known| {
-                let all = known
-                    .kind
-                    .actions
-                    .iter()
-                    .map(|one| super::kinds::action(&known.kind, one));
+                let all = actions(known, known.actions_at(&whole.artifact));
+                let all = all.into_iter();
                 all.map(|one| ActionThere {
                     action: one.name,
                     title: one.title,
@@ -348,7 +345,7 @@ impl Orchard {
         let whole = self.store.artifact(SPACE, &wanted.artifact).await?;
         let whole = whole.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&whole.kind)?;
-        let Some(action) = known.kind.action(&wanted.action) else {
+        let Some(action) = known.action_at(&whole, &wanted.action) else {
             let names: Vec<_> = there.actions.iter().map(|one| &*one.action).collect();
             let why = match names.is_empty() {
                 true => "Nothing can be done there through Orchard.".into(),
@@ -363,15 +360,15 @@ impl Orchard {
                 name: one.name,
             })
         });
-        let input = read_input(action, given.collect::<Reply<_>>()?)?;
+        let input = read_input(&action, given.collect::<Reply<_>>()?)?;
         let nameable = self.nameable(&wanted.artifact).await?;
-        if let Err(why) = nameable.check(action, &input) {
+        if let Err(why) = nameable.check(&action, &input) {
             let why = format!(
                 "{why} Use the `id` of one of the `entries` in the answer of read_artifact."
             );
             return refuse(Problem::Invalid, why);
         }
-        let words = words(action, &input, whole.acts_as.clone());
+        let words = words(&action, &input, whole.acts_as.clone());
         let new = WantedAction {
             artifact: &wanted.artifact,
             action: &wanted.action,

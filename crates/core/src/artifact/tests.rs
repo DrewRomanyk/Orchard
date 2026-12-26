@@ -148,7 +148,7 @@ fn steps(who: Who, every_hours: Option<i64>) -> Choice {
     Choice {
         who,
         conditions: vec![Condition {
-            field: "test".into(),
+            of: Of::Field("test".into()),
             test: Test::Is(word("passed")),
         }],
         input: [(
@@ -162,6 +162,8 @@ fn steps(who: Who, every_hours: Option<i64>) -> Choice {
         )]
         .into(),
         every_hours,
+        ready: None,
+        again: None,
     }
 }
 
@@ -366,7 +368,7 @@ fn a_new_version_alone_is_no_new_reason() {
     let rule = Choice {
         conditions: ["state", "test"]
             .map(|name| Condition {
-                field: name.into(),
+                of: Of::Field(name.into()),
                 test: Test::Is(word("good")),
             })
             .to_vec(),
@@ -507,7 +509,7 @@ fn a_choice_that_makes_no_sense_is_not_saved() {
         choice
     };
     let test = |field: &str, test: Test| Condition {
-        field: field.into(),
+        of: Of::Field(field.into()),
         test,
     };
     let input = |limit| [("percent".to_owned(), limit)].into();
@@ -551,7 +553,7 @@ fn a_choice_and_an_action_read_as_sentences() {
     fields[0].value_titles = [("passed".to_owned(), "All passed".to_owned())].into();
     let says = |choice: &Choice, reach| says(choice, reach, "Set the share", &[percent()], &fields);
     let test = |field: &str, test| Condition {
-        field: field.into(),
+        of: Of::Field(field.into()),
         test,
     };
     let by_itself = steps(Who::ByItself, Some(24));
@@ -648,4 +650,39 @@ fn a_value_reads_as_a_part_of_its_sentence() {
     assert_eq!(says("It goes in {how}.", "ff"), "It goes in FF only.");
     // What somebody wrote stays as it is.
     assert_eq!(says("It goes into {how}.", "Main"), "It goes into Main.");
+}
+
+#[test]
+fn a_part_is_compared_like_a_field_and_is_about_its_version() {
+    let part = Of::Part("acme/e2e".into());
+    assert_eq!(part.key(), "part acme/e2e");
+    for of in [part.clone(), Of::Field("part".into())] {
+        assert_eq!(Of::at(&of.key()), of);
+    }
+    let condition = Condition {
+        of: part,
+        test: Test::Is(word("missing")),
+    };
+    assert_eq!(condition_says(&condition, &[]), "“acme/e2e” is “missing”");
+    let reading = |version: &str, state: &str| Reading {
+        version: version.into(),
+        fields: of([("part acme/e2e", word(state)), ("other", word("on"))]),
+        ..Reading::default()
+    };
+    let now = reading("v1", "missing");
+    assert_eq!(condition.holds(&now.fields), Some(true));
+    assert_eq!(condition.holds(&of([("acme/e2e", word("missing"))])), None);
+
+    let rule = Choice {
+        conditions: vec![condition],
+        input: BTreeMap::new(),
+        ..steps(Who::ByItself, None)
+    };
+    let before = rule.grounds(&[], &now);
+    assert_eq!(before, Grounds::of_all(&[], &now));
+    assert!(!rule.grounds(&[], &now).differ_from(&before));
+    assert!(
+        rule.grounds(&[], &reading("v2", "missing"))
+            .differ_from(&before)
+    );
 }

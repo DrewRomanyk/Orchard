@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::cut_short;
 use desk::*;
 use orchard_core::artifact::{
-    Asker, Choice, Condition, IN_A_ROW, Limit, No, Test, Value, Values, Who,
+    Asker, Choice, Condition, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who,
 };
 use orchard_store::{
     ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, Completing, Draft, Ending,
@@ -50,11 +50,13 @@ fn if_signed(who: Who) -> Choice {
     Choice {
         who,
         conditions: vec![Condition {
-            field: "signed".into(),
+            of: Of::Field("signed".into()),
             test: Test::Is(Value::YesNo(true)),
         }],
         input: BTreeMap::from([("pages".into(), input)]),
         every_hours: None,
+        ready: None,
+        again: None,
     }
 }
 
