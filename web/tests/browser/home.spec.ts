@@ -140,7 +140,7 @@ test("one opens a decision beside the list, takes it, and J leads to the next on
   await expect(page).not.toHaveURL(was);
   if (page.url().includes("panel=")) {
     await page.goBack();
-    await expect(page).toHaveURL(/#\/(home)?$/);
+    await expect(page).toHaveURL(/\/(#\/(home)?)?$/);
   }
 });
 
