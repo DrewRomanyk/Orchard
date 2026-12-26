@@ -46,7 +46,7 @@ function lock() {
 
 function processes() {
   const rows = run(here, "ps", "-axww", "-o", "pid=,uid=,command=").trim().split("\n");
-  const commands = rows.map(line => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/));
+  const commands = rows.map(line => line.trim().match(/^(\d+)\s+(-?\d+)\s+(.+)$/));
   if (commands.some(row => !row)) throw Error("unreadable process list");
   const files = [];
   const visible = new Set();

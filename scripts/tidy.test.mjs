@@ -149,7 +149,7 @@ printf 'p1\\000fcwd\\000n/\\000'
 
 test("foreign process with no visible files prevents cleanup", t => {
   const { tree, dir, tidy, output } = setup(t);
-  put(join(dir, "ps"), "#!/bin/sh\necho '444 12345 other'\n");
+  put(join(dir, "ps"), "#!/bin/sh\necho '444 -2 other'\n");
   assert.match(tidy(), /another user/);
   assert(existsSync(output));
 });
