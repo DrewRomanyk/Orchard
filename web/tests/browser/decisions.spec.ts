@@ -12,6 +12,8 @@ const wide = () => test.info().project.name === "desktop";
 const press = {
   mouse: async (page: Page, button: Locator, meanwhile: () => Promise<void>) => {
     await button.scrollIntoViewIfNeeded();
+    // The bar comes with the page and rests a moment, which would refuse the tap for another reason than the one tried here.
+    await expect(button).not.toHaveAttribute("data-moved");
     const box = (await button.boundingBox())!;
     await page.mouse.move(box.x + 20, box.y + box.height / 2);
     await page.mouse.down();
@@ -1695,6 +1697,7 @@ test("a tap right after scrolling accepts, also while news comes in", async ({ p
   passing(orchard);
   await orchard.open("tasks/t-late?phase=t-late-build");
   await expect(accept(page)).toBeVisible();
+  await expect(accept(page)).not.toHaveAttribute("data-moved");
   // Something that changes nothing here arrives in the same moment.
   orchard.mock.changed(["t-late"], ["prj-orchard"]);
   await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
