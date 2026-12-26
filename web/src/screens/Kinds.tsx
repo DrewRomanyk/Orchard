@@ -586,7 +586,7 @@ function ActionEditor({ kind, actionName, action }: { kind: Kind; actionName: st
         )}
       </div>
 
-      <div className="sticky bottom-0 grid max-h-[60dvh] gap-3 overflow-y-auto border-t border-border bg-background px-4 py-3">
+      <div className="bottom-0 grid gap-3 border-t lg:sticky lg:max-h-[60dvh] lg:overflow-y-auto border-border bg-background px-4 py-3">
         {old ? (
           <div className="note grid justify-items-start gap-2" role="status">
             <p>What is different for you, or the files of this type, changed after you began here.</p>

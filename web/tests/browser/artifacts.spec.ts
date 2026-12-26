@@ -349,8 +349,9 @@ test("the page stays where the owner answered, and the question that follows is 
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
   const unsure = page.getByRole("region", { name: "Did it happen: Write a comment?" });
-  await page.getByRole("button", { name: "Show the question" }).click();
-  await expect(unsure).toBeInViewport();
+  // It comes right below the button that was tapped, so nobody has to be led there.
+  await expect(unsure.getByRole("heading")).toBeInViewport();
+  await expect(edge(page).filter({ hasText: "Show the question" })).toHaveCount(0);
   const there = await top();
   await unsure.getByRole("button", { name: "It did not" }).click();
   await expect(unsure).toBeHidden();
