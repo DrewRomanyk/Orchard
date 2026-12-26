@@ -1,6 +1,6 @@
 import type {
   Account, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
-  Project, Proposal, Reader, Run, Task, Untouched,
+  Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import type { KeptThread } from "./threads.ts";
 
@@ -44,9 +44,12 @@ export const NEWEST = "a4576e12c3d4";
 /** Where the Host keeps the downloads for the checks of a project. */
 export const preparedAt = (project: string) => `/Users/drew/Library/Application Support/Orchard/prepared/${project}`;
 
+/** What nobody gave another priority. home.ts says what counts once somebody does. */
+export const usual = { level: "normal", from: "nobody" } satisfies Ranked;
+
 /** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
-  stage: "open", pace: 0, waits: [], waitedForBy: [], onlyReads: false, artifacts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
+  stage: "open", priority: usual, pace: 0, waits: [], waitedForBy: [], onlyReads: false, artifacts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
@@ -257,7 +260,7 @@ export function story(now = Date.now()): World {
 
   const projects: Project[] = [
     {
-      id: "prj-orchard", prepared: preparedAt("prj-orchard"), name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
+      id: "prj-orchard", priority: usual, prepared: preparedAt("prj-orchard"), name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
       checks: [
         { name: "Repository checks", command: ["mise", "exec", "--", "node", "scripts/check.mjs"] },
         { name: "Recovery journey", command: ["cargo", "test", "--locked", "--test", "recovery"] },
@@ -272,7 +275,7 @@ export function story(now = Date.now()): World {
       },
     },
     {
-      id: "prj-pack", prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
+      id: "prj-pack", priority: usual, prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
       lead: { accountId: "acc-claude", startsItself: false, status: "idle", isEnding: false, had: 0, needsReview: false, waiting: [] },
     },
@@ -724,7 +727,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
 
   // Three tasks with one goal. One is done, and the others are not.
   const initiatives: InitiativeSummary[] = [{
-    id: "i-handoff", projectId: "prj-orchard", name: "Nothing is lost when a worker stops", version: 1, state: "under_way", running: [],
+    id: "i-handoff", projectId: "prj-orchard", priority: usual, name: "Nothing is lost when a worker stops", version: 1, state: "under_way", running: [],
     goal: "Whatever stops a worker, the next one goes on from what it saved.",
     reachedWhen: "Every recovery journey passes, and no edit was lost for two weeks.",
     wantedBy: "2027-01-30", tasks: ["t-index", "t-aside", "t-late"],

@@ -64,7 +64,7 @@ function ask(orchard: Orchard): string {
 
 /** All tasks of an initiative are done, and only the owner can say that it is complete. */
 function asksWhetherComplete({ mock }: Orchard): void {
-  mock.initiatives.push({ id: "i-1", version: 1, projectId: "prj-orchard", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state: "asks", tasks: [], running: [] });
+  mock.initiatives.push({ id: "i-1", version: 1, projectId: "prj-orchard", name: "Quiet nights", goal: "Nobody is woken.", reachedWhen: "A quiet week.", state: "asks", tasks: [], running: [], priority: { level: "normal", from: "nobody" } });
   mock.changed([], ["prj-orchard"]);
 }
 

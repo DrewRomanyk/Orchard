@@ -16,7 +16,8 @@ import { nameWindow } from "./window.ts";
 import { list } from "./words.ts";
 import { cn } from "cn";
 
-const LOOKS = { go: "default", plain: "outline", stop: "destructive" } as const;
+/** `first` is the answer that somebody suggests. */
+const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destructive" } as const;
 
 /**
  * A button that asks the Host for something, with everything that belongs to it: what changed since
@@ -26,14 +27,18 @@ const LOOKS = { go: "default", plain: "outline", stop: "destructive" } as const;
  * that says what it is about, where several buttons have the same name. `sending` is what it says meanwhile, and `late` what it says instead after a
  * few seconds, for something that can take long.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", sending = "Sending…", late }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
   change: Change;
   off?: string | false | undefined;
   about?: string | undefined;
-  look?: "go" | "plain" | "stop";
+  look?: keyof typeof LOOKS;
+  size?: "sm" | undefined;
+  title?: string | undefined;
+  /** More answers to the same question, each with a button of its own beside the first. */
+  also?: { name: ReactNode; onAct: (was: T) => void; look?: keyof typeof LOOKS; title?: string }[];
   sending?: string | undefined;
   late?: string | undefined;
 }) {
@@ -51,30 +56,37 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
     : !facts ? "Off until everything has loaded."
     : off;
   const disabled = Boolean(reason) || change.busy;
+  const all = [{ name: children, onAct, look, title }, ...also];
+  // The page moves all of them together, so the first one says it for all.
+  const draw = ({ name, onAct, look = "plain", title }: (typeof all)[number], i: number) => (
+    <button
+      key={i}
+      ref={i === 0 ? button : undefined}
+      id={i === 0 ? own : undefined}
+      type="button"
+      title={title}
+      className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look], size }), look === "first" && "border-primary bg-accent text-primary", "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
+      aria-disabled={disabled}
+      aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
+      // A key that is still held down was meant for whatever had the focus before.
+      onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
+      onPointerDown={() => { early.current = moved(); }}
+      // The second tap of a double tap was aimed at whatever was here before, and so was one right after the page moved this. A key was not.
+      onClick={(event) => {
+        if (disabled || !facts || event.detail > 1) return;
+        const late = event.detail === 0 || !early.current;
+        miss(!late);
+        if (late) onAct(facts);
+      }}
+    >
+      {name}
+    </button>
+  );
   return (
     <div className="act">
       <Place id={change.place} />
       {changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
-      <button
-        ref={button}
-        id={own}
-        type="button"
-        className={cn(buttonVariants({ variant: disabled ? "outline" : LOOKS[look] }), "font-sans transition-none aria-disabled:cursor-not-allowed aria-disabled:border-dashed aria-disabled:bg-transparent aria-disabled:text-muted-foreground")}
-        aria-disabled={disabled}
-        aria-describedby={[about, reason && id].filter(Boolean).join(" ") || undefined}
-        // A key that is still held down was meant for whatever had the focus before.
-        onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
-        onPointerDown={() => { early.current = moved(); }}
-        // The second tap of a double tap was aimed at whatever was here before, and so was one right after the page moved this. A key was not.
-        onClick={(event) => {
-          if (disabled || !facts || event.detail > 1) return;
-          const late = event.detail === 0 || !early.current;
-          miss(!late);
-          if (late) onAct(facts);
-        }}
-      >
-        {children}
-      </button>
+      {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
       {reason ? <span className="hint" id={id}>{reason}</span>
         : missed && <span className="hint" role="status">The page had just moved this button, so nothing was sent.</span>}
       {change.busy && <Sending text={sending} late={late} />}
@@ -165,7 +177,7 @@ export function Place({ id }: { id: string }) {
       <div className="note bad trouble" role="alert" tabIndex={-1} ref={box}>
         <p><Inert text={trouble.text} /></p>
         <button type="button" className="link" onClick={() => {
-          const next = box.current?.parentElement?.querySelector<HTMLElement>(".act > button, .btn, [data-slot=button]");
+          const next = box.current?.parentElement?.querySelector<HTMLElement>(".act button[id], .btn, [data-slot=button]");
           troubles.set(undefined);
           (next ?? document.getElementById("main"))?.focus({ preventScroll: true });
         }}>Dismiss</button>
@@ -243,7 +255,7 @@ export function Missing({ title, why, children }: { title: string; why?: string 
       <Title name="Not found">{title}</Title>
       {why && <p><Inert text={why} /></p>}
       {children}
-      <p><a href={NEEDS_YOU}>Go to what needs you</a></p>
+      <p><a href={NEEDS_YOU}>Go to Home</a></p>
     </div>
   );
 }

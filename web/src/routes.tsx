@@ -1,17 +1,20 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
+import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AccountsPage } from "./screens/Accounts.tsx";
+import { AnswersPage } from "./screens/Answers.tsx";
 import { NewTaskPage } from "./screens/Ask.tsx";
 import { HandOverPage } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
 import { KindsPage } from "./screens/Kinds.tsx";
 import { LeadPanel, LeadTalkPage } from "./screens/LeadTalk.tsx";
-import { NeedsPage } from "./screens/Needs.tsx";
+import { HomePage } from "./screens/Home.tsx";
 import { WriteTaskPage } from "./screens/NewTask.tsx";
 import { PacksPage } from "./screens/Packs.tsx";
+import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage, ProjectPage, ProjectsPage } from "./screens/Projects.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
@@ -32,10 +35,12 @@ const route = <Path extends string>(path: Path, draw: Draw<Names<Path>>) => ({ p
 // Every address of the page, and the first that fits counts. An address is a promise: people keep it in
 // notes and in bookmarks. Do not take one away.
 const ROUTES = [
-  route("needs-you", (_, query) => <NeedsPage params={query} />),
-  // Where it was before it had a name of its own.
-  route("", (_, query) => <NeedsPage params={query} />),
-  route("inbox", (_, query) => <NeedsPage params={query} />),
+  route("home", () => <HomePage />),
+  // The names that it had before.
+  route("", () => <HomePage />),
+  route("inbox", () => <HomePage />),
+  route("needs-you", () => <HomePage />),
+  route("answers", () => <AnswersPage />),
   route("work", (_, query) => <WorkPage params={query} />),
   route("projects", () => <ProjectsPage />),
   route("projects/new", (_, query) => <NewProjectPage thread={query.get("thread") || undefined} />),
@@ -70,6 +75,7 @@ const ROUTES = [
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. */
 const PANELS: Record<string, { name: string; draw: (of: string) => ReactNode }> = {
   lead: { name: "The Lead", draw: (project) => <LeadPanel key={project} id={project} /> },
+  phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
 };
 
 function panelIn({ hash, query }: Place): Panel | undefined {
@@ -102,5 +108,5 @@ export function Pages() {
     last.current = page;
     return returnToSpot(stayed);
   }, [place]);
-  return <Shell panel={panel}>{panel && !room ? <PanelPage key={panel.at} panel={panel} /> : draw(place)}</Shell>;
+  return <Shell panel={panel}>{panel && !room ? <PanelPage key={panel.at} panel={panel} walk={<Walk />} /> : draw(place)}</Shell>;
 }

@@ -1,6 +1,6 @@
 //! What the Host shows. Each read is one moment and a fixed number of queries.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use orchard_core::{
     AccountKind, Budget, Disposition, RoutePolicy, RunFor,
@@ -9,6 +9,7 @@ use orchard_core::{
     lead::{LastRun, Skip},
     phase::{Status, status},
     point::{Point, Stage},
+    priority::{Ranked, Sorted},
     question::{Kind, State},
     review::Word,
 };
@@ -18,6 +19,7 @@ use crate::{
     Named, PluginRun, Steered, Store,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
+    home::{self, Priorities, Step},
     initiatives::{asking, members},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
@@ -113,6 +115,7 @@ pub struct ProjectView {
     pub open_tasks: i64,
     pub lead: Option<LeadView>,
     pub pause: PauseView,
+    pub ranked: Ranked,
 }
 
 /// How the owner tries a result of a project themselves. Never a check, and no evidence.
@@ -294,6 +297,7 @@ pub struct TaskLine {
     /// Behind which its change ships.
     pub flag: Option<String>,
     pub initiative: Option<String>,
+    pub ranked: Ranked,
     /// It reviews a commit of somebody else, so accepted is its end.
     pub only_reads: bool,
 }
@@ -323,16 +327,34 @@ pub struct TaskSummary {
     pub requests: Vec<RequestView>,
     pub plan: PlanView,
     pub initiative: Option<String>,
+    pub ranked: Ranked,
 }
 
 /// See [`Store::inbox`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxView {
     pub tasks: Vec<TaskSummary>,
-    /// The initiatives that ask whether they are complete, each with its project.
-    pub asking: Vec<(String, String)>,
+    /// The initiatives that ask whether they are complete.
+    pub asking: Vec<AskingInitiative>,
     /// The projects that are paused now.
     pub paused: Vec<String>,
+    /// Every project with its priority.
+    pub projects: BTreeMap<String, Ranked>,
+    /// What the worker of each phase said or did last.
+    pub steps: BTreeMap<String, Step>,
+    /// The questions that a Lead answered and the owner looked at.
+    pub looked_at: BTreeSet<String>,
+    /// What the owner chose to see first.
+    pub sorted: Sorted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AskingInitiative {
+    pub id: String,
+    pub project: String,
+    pub ranked: Ranked,
+    /// When its last task got done or was dropped, in Unix milliseconds.
+    pub since: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -758,6 +780,7 @@ impl Store {
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
+        let priorities = Priorities::read(&mut tx, space).await?;
         let mut projects = Vec::new();
         for row in rows {
             let id: String = row.try_get("id")?;
@@ -778,6 +801,7 @@ impl Store {
                 base: row.try_get("base")?,
                 checks: from_json(row.try_get("checks")?)?,
                 open_tasks: row.try_get("open_tasks")?,
+                ranked: priorities.of_project(&id),
                 lead,
                 id,
             });
@@ -805,10 +829,23 @@ impl Store {
         let tasks = summaries(&mut tx, space, None).await?;
         let asking = asking(&mut tx, space, &tasks).await?;
         let paused = pauses::paused(&mut tx, space).await?;
+        let priorities = Priorities::read(&mut tx, space).await?;
+        let projects: Vec<String> = sqlx::query_scalar("SELECT id FROM projects WHERE space=?")
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
+        let ranked = projects.into_iter().map(|id| {
+            let ranked = priorities.of_project(&id);
+            (id, ranked)
+        });
         Ok(InboxView {
             tasks,
             asking,
             paused,
+            projects: ranked.collect(),
+            steps: home::steps(&mut tx, space).await?,
+            looked_at: home::looked_at(&mut tx, space).await?,
+            sorted: home::sorted(&mut tx, space).await?,
         })
     }
 
@@ -1180,6 +1217,7 @@ pub(crate) async fn lines(
     let words = board.words();
     let look = board.look(&words);
     let mut members = members(tx, space).await?;
+    let priorities = Priorities::read(tx, space).await?;
     let mut phases: BTreeMap<String, Vec<PhaseLine>> = BTreeMap::new();
     for row in &rows {
         let its: &str = row.try_get("project")?;
@@ -1206,8 +1244,11 @@ pub(crate) async fn lines(
     let lines = rows.iter().map(|row| {
         let id: String = row.try_get("id")?;
         let known = board.find(&id).ok_or(sqlx::Error::RowNotFound)?;
+        let initiative = members.remove(&id);
+        let project: String = row.try_get("project")?;
         Ok(TaskLine {
-            project: row.try_get("project")?,
+            ranked: priorities.of_task(&id, initiative.as_deref(), &project),
+            project,
             title: row.try_get("title")?,
             workflow: row.try_get("workflow")?,
             updated_at: row.try_get("updated_at")?,
@@ -1217,7 +1258,7 @@ pub(crate) async fn lines(
             waited_for_by: look.waiters(&id).map(|other| other.id.clone()).collect(),
             flag: known.flag.clone(),
             only_reads: known.only_reads,
-            initiative: members.remove(&id),
+            initiative,
             id,
         })
     });
@@ -1312,6 +1353,7 @@ impl TaskSummary {
             flag: self.plan.flag.clone(),
             initiative: self.initiative.clone(),
             only_reads: self.plan.only_reads,
+            ranked: self.ranked,
         }
     }
 }
@@ -1445,6 +1487,7 @@ async fn summaries(
     let words = board.words();
     let look = board.look(&words);
     let mut members = members(tx, space).await?;
+    let priorities = Priorities::read(tx, space).await?;
     let mut phases = phase_summaries(tx, space, task, &look).await?;
     let mut asked: BTreeMap<String, Vec<RequestView>> = BTreeMap::new();
     for request in requests(tx, space, task, None).await? {
@@ -1461,8 +1504,11 @@ async fn summaries(
             }),
             None => None,
         };
+        let initiative = members.remove(&id);
+        let project: String = row.try_get("project")?;
         Ok(TaskSummary {
-            project: row.try_get("project")?,
+            ranked: priorities.of_task(&id, initiative.as_deref(), &project),
+            project,
             project_name: row.try_get("project_name")?,
             title: row.try_get("title")?,
             workflow: row.try_get("workflow")?,
@@ -1473,7 +1519,7 @@ async fn summaries(
             phases: phases.remove(&id).unwrap_or_default(),
             requests: asked.remove(&id).unwrap_or_default(),
             plan: look.view(board.find(&id).ok_or(sqlx::Error::RowNotFound)?),
-            initiative: members.remove(&id),
+            initiative,
             id,
         })
     });

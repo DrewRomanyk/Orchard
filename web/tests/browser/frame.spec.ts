@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, sidebar, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -19,7 +19,7 @@ test("the sidebar folds with its button and its key, and stays folded on this co
   // Whoever folded it with the keyboard goes on with the same button.
   await expect(nav.getByRole("button", { name: "Show the sidebar" })).toBeFocused();
   await expect(nav.getByRole("link")).toHaveCount(4);
-  await expect(nav.getByRole("link", { name: "Needs you" })).toHaveText("8");
+  await expect(nav.getByRole("link", { name: /^Home/ })).toHaveText("8");
   await audit(page);
   await page.reload();
   await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
@@ -223,7 +223,7 @@ test("the bar on top says where one is, with the way up", async ({ page, orchard
   await way.getByRole("link", { name: "Orchard", exact: true }).click();
   await expect(title(page)).toHaveText("Orchard");
   await expect(way.getByRole("listitem")).toContainText(["Projects", "Orchard"]);
-  for (const [address, last] of [["accounts", "Accounts"], ["threads/h2/task", "Turn into a task"], ["projects/prj-orchard/accepts", "Who accepts results"], ["initiatives/i-handoff/change", "Change"], ["needs-you", "Needs you"]] as const) {
+  for (const [address, last] of [["accounts", "Accounts"], ["threads/h2/task", "Turn into a task"], ["projects/prj-orchard/accepts", "Who accepts results"], ["initiatives/i-handoff/change", "Change"], ["needs-you", "Home"]] as const) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(way.locator("[aria-current=page]")).toHaveText(last);
   }
@@ -249,10 +249,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(row).toHaveCSS("color", amber);
     // The same icon for a question, a stop or a design.
     for (const one of await nav.locator("svg.text-needs").all()) expect(await one.innerHTML()).toBe(drawn);
-    await expect(nav.getByRole("link", { name: "Needs you" }).getByText("8")).toHaveCSS("background-color", fill);
+    await expect(nav.getByRole("link", { name: /^Home/ }).getByText("8")).toHaveCSS("background-color", fill);
     if (phone()) await page.keyboard.press("Escape");
     await page.goto(`${orchard.url}#/needs-you`);
-    await expect(title(page)).toHaveText("8 things need you");
+    await needsYou(page, 8);
     for (const one of await main.locator("svg.text-needs").all()) expect(await one.innerHTML()).toBe(drawn);
     await expect(main.locator("svg.text-needs")).toHaveCount(8);
   });

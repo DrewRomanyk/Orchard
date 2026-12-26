@@ -358,3 +358,51 @@ FROM drafts
 WHERE ended IS NULL
     AND strftime('%Y-%m-%dT%H:%M:%fZ', coalesce(opened_at, at), '+30 days')
         > strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
+
+-- How important the owner finds a project, an initiative or a task. `about` is its ID. Without a row
+-- it has what stands above it. `project` is the one that it belongs to, or itself.
+CREATE TABLE IF NOT EXISTS priorities (
+    space TEXT NOT NULL,
+    about TEXT NOT NULL,
+    project TEXT NOT NULL,
+    level TEXT NOT NULL CHECK (level IN ('low', 'normal', 'high', 'urgent')),
+    PRIMARY KEY (space, about),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS priorities_insert AFTER INSERT ON priorities BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS priorities_delete AFTER DELETE ON priorities BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.project);
+END;
+
+-- What the owner chose to see first. Without a row it is what holds up others.
+CREATE TABLE IF NOT EXISTS homes (
+    space TEXT NOT NULL PRIMARY KEY,
+    sorted TEXT NOT NULL CHECK (sorted IN ('blocking', 'priority', 'oldest'))
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS homes_insert AFTER INSERT ON homes BEGIN
+    INSERT INTO changes (space) VALUES (new.space);
+END;
+
+CREATE TRIGGER IF NOT EXISTS homes_update AFTER UPDATE ON homes BEGIN
+    INSERT INTO changes (space) VALUES (new.space);
+END;
+
+-- The owner looked at what a Lead answered to this question. It is no decision.
+CREATE TABLE IF NOT EXISTS looked_at (
+    space TEXT NOT NULL,
+    request TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (space, request),
+    FOREIGN KEY (space, request) REFERENCES requests (space, id)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS looked_at_insert AFTER INSERT ON looked_at BEGIN
+    INSERT INTO changes (space, project) SELECT t.space, t.project FROM requests r
+        JOIN tasks t ON t.space = r.space AND t.id = r.task
+        WHERE r.space = new.space AND r.id = new.request;
+END;

@@ -48,6 +48,8 @@ export interface TaskView {
   show: (what: Show, more?: Params) => void;
   /** Opens what comes next in this phase, in the overview. */
   open: (phase: Phase) => void;
+  /** It stands beside another page, which stays there after a decision. */
+  beside?: true;
 }
 
 export function TaskPage({ id, params }: { id: string; params: URLSearchParams }) {
@@ -253,7 +255,8 @@ function TaskTabs({ chosen }: { chosen: Show | undefined }) {
 /** Other tasks hold this phase back. Then the list of them stands above it instead of one sentence. */
 const heldByOthers = (phase: Phase, task: Task) => phase.status === "blocked" && task.plan.waits.length > 0 && phase.blockedBy !== undefined && phase.blockedBy === task.plan.says;
 
-function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView; question: string | null; correct: boolean }) {
+/** All that the owner reads and decides in one phase. */
+export function Body({ phase, view, question, correct }: { phase: Phase; view: TaskView; question: string | null; correct: boolean }) {
   const { task, accounts } = view;
   const mine = task.requests.filter((r) => r.phaseId === phase.id);
   // Nobody can decide anything about a dropped task. The card above says so.

@@ -14,9 +14,9 @@ use orchard_core::{
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Began, Choice, Completing, Decide, Dropping, LeadSetting,
-    LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Receiver, Refusal as No, Running,
-    Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView,
-    Undoes, Word,
+    LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Ranks, Receiver, Refusal as No,
+    Running, Says, Settings, Shown, StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped,
+    TaskView, Undoes, Word,
 };
 
 use super::{
@@ -459,6 +459,15 @@ impl Orchard {
         show::project(view, needs_review, &asked, &prepared, unseen, running)
     }
 
+    async fn rank(&self, owner: &str, of: Ranks<'_>, set: SetPriority) -> Reply<()> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &set.request_id);
+        let [new, was] = [set.priority, set.was].map(|one| one.map(show::by_priority));
+        did(self.store.set_priority(tap, of, new, was).await?)?;
+        self.changed();
+        Ok(())
+    }
+
     async fn full_project(&self, project: &str) -> Reply<Project> {
         let view = self.project_view(project).await?;
         let needs_review = self.store.lead_needs_review(SPACE, project).await?;
@@ -782,6 +791,25 @@ impl OwnerDesk for Orchard {
 
     async fn inbox(&self) -> Reply<Inbox> {
         Ok(self.needs().await?.1)
+    }
+
+    async fn sort_inbox(&self, owner: &str, sort: SortInbox) -> Reply<Inbox> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &sort.request_id);
+        did(self
+            .store
+            .sort_home(tap, show::by_sorted(sort.sorted))
+            .await?)?;
+        self.changed();
+        self.inbox().await
+    }
+
+    async fn look_at_answers(&self, owner: &str, looked: LookedAt) -> Reply<Inbox> {
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &looked.request_id);
+        did(self.store.look_at_answers(tap, &looked.questions).await?)?;
+        self.changed();
+        self.inbox().await
     }
 
     async fn projects(&self) -> Reply<Vec<Project>> {
@@ -2298,6 +2326,31 @@ impl OwnerDesk for Orchard {
         let (was, to) = (to.was.as_deref(), to.initiative_id.as_deref());
         did(self.store.move_task(tap, task, was, to).await?)?;
         self.changed();
+        self.full_task(task).await
+    }
+
+    async fn set_project_priority(
+        &self,
+        owner: &str,
+        project: &str,
+        set: SetPriority,
+    ) -> Reply<Project> {
+        self.rank(owner, Ranks::Project(project), set).await?;
+        self.full_project(project).await
+    }
+
+    async fn set_initiative_priority(
+        &self,
+        owner: &str,
+        initiative: &str,
+        set: SetPriority,
+    ) -> Reply<Initiative> {
+        self.rank(owner, Ranks::Initiative(initiative), set).await?;
+        self.initiative(initiative).await
+    }
+
+    async fn set_task_priority(&self, owner: &str, task: &str, set: SetPriority) -> Reply<Task> {
+        self.rank(owner, Ranks::Task(task), set).await?;
         self.full_task(task).await
     }
 
