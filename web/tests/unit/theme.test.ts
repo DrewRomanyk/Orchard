@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
 const css = readFileSync(new URL("../../src/theme.css", import.meta.url), "utf8");
@@ -55,4 +55,10 @@ test("every theme can be read as well as Orchard's own", () => {
       check("border", "background", 1.3);
     }
   }
+});
+
+test("only the frame says what is amber, so no screen picks a color of its own for what needs the owner", () => {
+  const src = new URL("../../src/", import.meta.url);
+  const using = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => /\.(tsx?|css)$/.test(file) && /(?:-needs\b|#(?:a55400|ffbd6b)\b|ochre|amber-)/i.test(readFileSync(new URL(file, src), "utf8"))).sort();
+  assert.deepEqual(using, ["components/card.tsx", "frame/Glyph.tsx", "frame/state.ts", "text/Text.tsx", "theme.css"]);
 });

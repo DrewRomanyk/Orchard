@@ -39,11 +39,19 @@ const tasksOf = (projectId: string) => `${paths.project(projectId)}/tasks`;
 /** What an unknown answer to "Create task" is known by. Each form that sends to a project has its own. */
 const sentFrom = (projectId: string, draft?: number, thread?: string) => `${tasksOf(projectId)} ${formOf(projectId, draft, thread)}`;
 
+/** Takes along what the owner wrote elsewhere for a task, unless something is already written in the form. */
+export function beginForm(host: ReturnType<typeof useHost>, projectId: string, outcome: string): boolean {
+  const key = formOf(projectId);
+  if (host.draft(key) !== undefined) return false;
+  host.setDraft(key, { title: "", outcome });
+  return true;
+}
+
 /**
- * `draft` is the number of what a connected tool wrote down. The form then begins with its words. A `thread` stands beside
+ * The form for whoever writes the task and its design themselves. `draft` is the number of what a connected tool wrote down. The form then begins with its words. A `thread` stands beside
  * the form, and nothing of it goes into the task by itself.
  */
-export function NewTaskPage({ projectId, draft, thread }: { projectId: string; draft: string | null; thread?: string | undefined }) {
+export function WriteTaskPage({ projectId, draft, thread }: { projectId: string; draft: string | null; thread?: string | undefined }) {
   return draft === null ? <Empty projectId={projectId} thread={thread} /> : <Drafted projectId={projectId} number={Number(draft)} />;
 }
 
@@ -227,7 +235,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
       keep(undefined);
     }
     onPick(to);
-    go(href(["projects", to, "new"], thread === undefined ? {} : { thread }), { replace: true });
+    go(thread === undefined ? href(["projects", to, "write"]) : href(["projects", to, "new"], { thread }), { replace: true });
   };
   if (!workflows.length) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
   // Whatever a tool wrote is all in sight, so nothing of it waits below the edge of a field.

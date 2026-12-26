@@ -1,0 +1,138 @@
+import type { Page } from "@playwright/test";
+import { audit, expect, test, type Orchard } from "./orchard.ts";
+
+// A new task is one prompt to the Lead of its project.
+
+const PACK = "/api/projects/prj-pack/lead/messages";
+const phone = () => test.info().project.name === "phone";
+const wish = (page: Page) => page.getByLabel("What should be done?");
+const project = (page: Page) => page.getByLabel("Project", { exact: true });
+const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const sentTo = (orchard: Orchard, path: string) => orchard.sent().filter((one) => one.path === path).map(({ body }) => body);
+/** The Lead's conversation, beside the project or in its place. */
+const talk = (page: Page) => (phone() ? page.locator("#main") : page.getByRole("complementary", { name: "The Lead" })).getByRole("log");
+
+test("a new task is one prompt, and after it one sees the Lead at work on it", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-council");
+  await expect(page.locator("h1")).toHaveText("Say when a council is worth it");
+  await page.keyboard.press("Alt+KeyN");
+  await expect(wish(page)).toBeFocused();
+  await expect(project(page)).toHaveValue("prj-pack");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.type("Say in one line when a council is worth it");
+  // What it costs is known, so it does not stand in the way.
+  await expect(page.getByText(/^This starts an agent/)).toHaveCount(0);
+  await page.getByText("Details", { exact: true }).click();
+  await expect(page.getByText(/^This starts an agent, the Lead, on the account Claude Code\. Who pays: Your Claude plan/)).toBeVisible();
+  await audit(page);
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=lead\.prj-pack$/);
+  await expect(talk(page).getByText("Say in one line when a council is worth it")).toBeVisible();
+  expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ text: "Say in one line when a council is worth it", working: false })]);
+  expect(orchard.mock.project("prj-pack").lead!.status).toBe("working");
+  await page.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await expect(wish(page)).toHaveValue("");
+});
+
+test("what is written stays for whichever project one picks", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  await project(page).focus();
+  await project(page).selectOption({ label: "Orchard" });
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\/new$/);
+  await expect(project(page)).toBeFocused();
+  await expect(wish(page)).toHaveValue("Ring only by day");
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
+  expect(sentTo(orchard, PACK)).toEqual([]);
+  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.objectContaining({ text: "Ring only by day", working: true })]);
+});
+
+test("whoever writes the task themselves takes their words along, and loses none that are in the form", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  await page.getByRole("link", { name: "Write it myself" }).click();
+  await expect(page.locator("h1")).toHaveText("Write a task");
+  await expect(page.getByLabel("Outcome")).toHaveValue("Ring only by day");
+  await page.goBack();
+  await expect(wish(page)).toHaveValue("");
+  await wish(page).fill("Ring twice");
+  await page.getByRole("link", { name: "Write it myself" }).click();
+  await expect(page.getByLabel("Outcome")).toHaveValue("Ring only by day");
+  await page.goBack();
+  await expect(wish(page)).toHaveValue("Ring twice");
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("a project without a Lead gets one right there, and what was written is still there", async ({ page, orchard }) => {
+  delete orchard.mock.project("prj-pack").lead;
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();
+  await expect(send(page)).toHaveCount(0);
+  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await audit(page);
+  await page.getByRole("button", { name: "Make it the Lead" }).click();
+  await expect(wish(page)).toBeFocused();
+  await expect(wish(page)).toHaveValue("Ring only by day");
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  expect(sentTo(orchard, PACK)).toHaveLength(1);
+});
+
+test("until the end of a tap is known, the prompt stays with its project and does not arrive twice", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  await expect(project(page)).toBeDisabled();
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\/new$/);
+  await expect(wish(page)).toHaveValue("Ring only by day");
+  await expect(wish(page)).toBeDisabled();
+  orchard.mock.loseAnswers = orchard.mock.loseNews = false;
+  orchard.mock.changed([], ["prj-pack"]);
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);
+});
+
+test("what costs money for each use, and what is in the way, stands in front of the button", async ({ page, orchard }) => {
+  const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
+  account.pays = "Your own key. About $3 for an hour.";
+  account.byUse = { mark: "m", number: 1 };
+  const { lead } = orchard.mock.project("prj-pack");
+  lead!.needsReview = true;
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  await expect(page.getByText("Each use costs money. Your own key. About $3 for an hour.")).toBeVisible();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(send(page)).toHaveAccessibleDescription(/First confirm that you looked at the Lead’s log/);
+  lead!.needsReview = false;
+  account.available = false;
+  account.why = "Signed out.";
+  orchard.mock.changed([], ["prj-pack"]);
+  await expect(send(page)).toHaveAccessibleDescription(/Signed out\./);
+});
+
+test("each list of the Lead says for which message it is, and all that wait can be found", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  for (const [i, text] of ["Ring only by day", "Fold the list"].entries()) {
+    mock.leftForLead("prj-pack", text);
+    mock.proposes({ projectId: "prj-pack", message: { n: i + 1, text } });
+  }
+  await orchard.open("projects/prj-pack?panel=lead.prj-pack");
+  const lists = page.getByRole("link", { name: "Read its list of new tasks and decide" });
+  const where = phone() ? lists : page.getByRole("complementary").getByRole("link", { name: "Read its list of new tasks and decide" });
+  await expect(where).toHaveCount(2);
+  await where.last().click();
+  await expect(page).toHaveURL(/proposal\?message=2$/);
+  await expect(page.getByText("For your message “Fold the list”")).toBeVisible();
+  const others = page.getByRole("region", { name: "Other lists that wait" });
+  await expect(others.getByRole("link")).toHaveCount(1);
+  await others.getByRole("link", { name: /Ring only by day/ }).click();
+  await expect(page.getByText("For your message “Ring only by day”")).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-pack/proposal?message=99`);
+  await expect(page.getByText("The list for this message is not here any more.")).toBeVisible();
+  await expect(others.getByRole("link")).toHaveCount(2);
+});

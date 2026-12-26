@@ -12,7 +12,7 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
   orchard.mock.proposes();
   orchard.mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
   await orchard.open();
-  for (const address of ["needs-you", "work", "tasks/t-late", "settings", "projects/prj-orchard/new", "projects/prj-orchard/proposal", "projects/prj-orchard/review?link=https%3A%2F%2Fgithub.com%2Ftide%2Ftimer%2Fpull%2F12"]) {
+  for (const address of ["needs-you", "work", "tasks/t-late", "settings", "projects/prj-orchard/new", "projects/prj-orchard/write", "projects/prj-orchard?panel=lead.prj-orchard", "projects/prj-orchard/proposal", "projects/prj-orchard/review?link=https%3A%2F%2Fgithub.com%2Ftide%2Ftimer%2Fpull%2F12"]) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(page.locator("#main h1")).toBeVisible();
     await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);

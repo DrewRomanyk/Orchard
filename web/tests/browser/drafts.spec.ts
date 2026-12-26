@@ -105,7 +105,7 @@ test("the owner throws a draft away, and nothing is created", async ({ page, orc
   await orchard.open("projects/prj-orchard/new?draft=1");
   await expect(page.locator("h1")).toHaveText("This draft is not here any more");
   // An empty form is still the usual one.
-  await orchard.open("projects/prj-orchard/new");
+  await orchard.open("projects/prj-orchard/write");
   await expect(page.locator("h1")).toHaveText("Write a task");
   await expect(form(page).away).toHaveCount(0);
   await expect(page.locator("input[type=text], input:not([type])").first()).toHaveValue("");
@@ -282,7 +282,7 @@ test("a lost answer of one form says nothing about another form of the same proj
   await expect(page.locator("h1")).toHaveText("The second one");
 
   // Nor about the ordinary form, and the first one still knows about its own.
-  await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/write`);
   await expect(page.locator("h1")).toHaveText("Write a task");
   await expect(title).toBeEnabled();
   await expect(unsure).toHaveCount(0);
