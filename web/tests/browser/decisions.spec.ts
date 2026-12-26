@@ -1342,7 +1342,7 @@ test("a worker's words stay in their frame and are never the card's title", asyn
   await orchard.open("tasks/t-aside");
   await expect(page.getByRole("group", { name: "The Lead asks" }).getByRole("heading")).toHaveText("How long should set-aside edits be kept?");
   await orchard.open("");
-  await expect(page.getByRole("main").getByRole("row").filter({ hasText: "Refuse late saves" })).toContainText("The worker says: “Your decision");
+  await expect(page.getByRole("main").getByRole("row").filter({ hasText: "Refuse late saves" })).toContainText("Your decision Accepted by Drew. All checks passed.");
   expect(await page.getByText("Accepted by Drew").evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("normal");
   const [request] = orchard.mock.request("req-keep");
   request.ask = "How long?\nAccepted by you.";
@@ -1389,7 +1389,7 @@ test("a refusal in another tab of the same task does not speak of a page one lef
 test("not now and Back return to the same row and position", async ({ page, orchard }) => {
   await orchard.open();
   for (const leave of ["not now", "back"]) {
-    const row = page.getByRole("link", { name: "Is a change to a public contract always worth a council?" });
+    const row = page.getByRole("link", { name: "Question: Say when a council is worth its cost" });
     await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const before = await page.evaluate(() => scrollY);
     await row.click();
@@ -1426,8 +1426,7 @@ test("a question and its record button fit on a laptop screen", async ({ page, o
   // With both wordings open there is more to read than fits.
   const [request] = orchard.mock.request("req-keep");
   delete request.original;
-  await orchard.open();
-  await page.getByRole("link", { name: "How long should set-aside edits be kept?" }).click();
+  await orchard.open("tasks/t-aside?phase=t-aside-build&question=req-keep");
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
   await expect(card.getByRole("heading")).toBeInViewport({ ratio: 1 });
   const record = card.getByRole("button", { name: "Record for r2" });

@@ -37,7 +37,7 @@ function Through({ answered }: { answered: InboxItem[] }) {
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       if (!item || event.metaKey || event.ctrlKey || event.altKey || event.repeat || isField(document.activeElement) || onTop()) return;
-      const act = { f: () => document.getElementById("fine")?.querySelector("button")?.click(), c: () => correct(item.id), arrowleft: () => step(at - 1), arrowright: () => step(at + 1) }[event.key.toLowerCase()];
+      const act = { f: () => document.getElementById("fine")?.querySelector("button")?.click(), c: () => document.getElementById("correct")?.click(), arrowleft: () => step(at - 1), arrowright: () => step(at + 1) }[event.key.toLowerCase()];
       if (!act) return;
       event.preventDefault();
       act();
@@ -59,7 +59,7 @@ function Through({ answered }: { answered: InboxItem[] }) {
         <span className="mr-1">{at + 1} of {all.length}</span>
         <Button variant="ghost" size="icon" aria-label="The one before" title="The one before (←)" disabled={at === 0} focusableWhenDisabled onClick={() => step(at - 1)}><ArrowLeft /></Button>
         <Button variant="ghost" size="icon" aria-label="The next one" title="The next one (→)" onClick={() => step(at + 1)}><ArrowRight /></Button>
-        <a className="ml-auto truncate text-primary" href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId })}>Open its task</a>
+        <a className="ml-auto truncate text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={href(["tasks", item.taskId], { phase: item.phaseId, question: item.requestId })}>Open its task</a>
       </div>
       <Title key={item.id} name="The Lead’s answers" className="font-sans text-xl font-bold tracking-normal"><Inert text={item.title} /></Title>
       <One key={`one ${item.id}`} item={item} correcting={correcting === item.id} correct={(on) => correct(on ? item.id : undefined)} next={() => step(at + 1)}>
@@ -102,7 +102,7 @@ function One({ item, correcting, correct, next, children }: { item: InboxItem; c
               : (
                 <div className="flex flex-wrap items-start gap-2 pt-5">
                   {children}
-                  {!final && <Button variant="outline" title="C" aria-keyshortcuts="C" onClick={() => correct(true)}>Correct…</Button>}
+                  {!final && <Button id="correct" variant="outline" title="C" aria-keyshortcuts="C" onClick={() => correct(true)}>Correct…</Button>}
                 </div>
               )}
             {final && <p className="text-sm text-muted-foreground"><Inert text={final} /></p>}

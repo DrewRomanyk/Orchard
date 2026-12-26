@@ -68,7 +68,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"asks":[],"plugins":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
+            r#"{"items":[],"sorted":"blocking","lines":[],"asks":[],"plugins":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -1114,6 +1114,9 @@ fn every_tap_says_what_it_is_compared_with() {
             // It is about one draft, which nobody can change.
             "POST /api/drafts/:id/opened",
             "POST /api/drafts/:id/throw-away",
+            // Neither decides anything about the work, and an answer that was looked at stays so.
+            "POST /api/inbox/sorted",
+            "POST /api/inbox/looked-at",
         ];
         assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();

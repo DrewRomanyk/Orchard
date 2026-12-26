@@ -227,9 +227,9 @@ function Row({ one, said, tasks, open, decides }: { one: Waiting; said: string |
   );
   const plainly = <p className="line-clamp-2">{about}</p>;
   if (item?.kind === "question" || item?.kind === "result") {
-    return <OfTask item={item} project={project} decides={decides}>{(quick) => (quick ? draw(quick.about, quick.buttons) : draw(plainly, OPENS))}</OfTask>;
+    return <OfTask item={item} project={project} decides={decides} plainly={plainly} draw={draw} />;
   }
-  if (waits) return <OfList message={waits.message} projectId={waits.projectId} decides={decides}>{(quick) => (quick ? draw(quick.about, quick.buttons) : draw(plainly, OPENS))}</OfList>;
+  if (waits) return <OfList message={waits.message} projectId={waits.projectId} decides={decides} plainly={plainly} draw={draw} />;
   return draw(plainly, OPENS);
 }
 
@@ -240,11 +240,11 @@ function Long({ since }: { since: string }) {
   return <time dateTime={since} title={clock(since)}>{howLong(since, now)}</time>;
 }
 
-/** What a row says and offers if its decision is short enough to be made there. */
-interface Quick { about: ReactNode; buttons: ReactNode }
+/** The row draws what it says and offers. `plainly` is what it says while its decision is not short enough to be made there. */
+interface Draws { decides: Decides; plainly: ReactNode; draw: (about: ReactNode, buttons: ReactNode) => ReactNode }
 
 /** A question or a result. Until all that it rests on is here, or if it needs more words, the row only opens it. */
-function OfTask({ item, project, decides, children }: { item: InboxItem; project: Project | undefined; decides: Decides; children: (quick: Quick | undefined) => ReactNode }) {
+function OfTask({ item, project, decides, plainly, draw }: Draws & { item: InboxItem; project: Project | undefined }) {
   const task = useRead(paths.read.task(item.taskId)).value;
   const phase = task?.phaseDetails.find(({ id }) => id === item.phaseId);
   const request = task?.requests.find(({ id }) => id === item.requestId);
@@ -271,50 +271,51 @@ function OfTask({ item, project, decides, children }: { item: InboxItem; project
       }).then(decides.over);
     };
     const [first, ...others] = options.map((option) => ({ name: <><Inert text={option.label} />{option === best && <span className="sr-only">, suggested</span>}</>, title: plain(option.consequence), ...(option === best && { look: "first" as const }), onAct: (was: NonNullable<typeof question.facts>) => send(was, option) }));
-    return children({
-      about: <><p><Inert text={asks.ask} /></p>{best?.consequence && <p className="line-clamp-1"><Inert text={best.consequence} /></p>}</>,
-      buttons: <Above><Act size="sm" change={answer} shown={question} {...first!} also={others}>{first!.name}</Act></Above>,
-    });
+    return draw(
+      <><p><Inert text={asks.ask} /></p>{best?.consequence && <p className="line-clamp-1"><Inert text={best.consequence} /></p>}</>,
+      <Above><Act size="sm" change={answer} shown={question} {...first!} also={others}>{first!.name}</Act></Above>,
+    );
   }
   if (ready && task && phase) {
-    return children({
-      about: <><p className="line-clamp-2"><Inert text={ready.summary} /></p><p className="font-semibold text-done">{phase.checks.length === 1 ? "The check passed" : `All ${phase.checks.length} checks passed`}</p></>,
-      buttons: <Above><Act size="sm" change={accept} shown={decision} title={`Commit ${short(ready.commit)}`} onAct={(was) => {
+    return draw(
+      <><p className="line-clamp-2"><Inert text={ready.summary} /></p><p className="font-semibold text-done">{phase.checks.length === 1 ? "The check passed" : `All ${phase.checks.length} checks passed`}</p></>,
+      <Above><Act size="sm" change={accept} shown={decision} title={`Commit ${short(ready.commit)}`} onAct={(was) => {
         decides.hold();
         void accept.send<Task, ResultDecision>(`${paths.phase(phase.id)}/result`, { resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, decision: "accept" }, {
           say: "Accepted", shows: paths.read.task(task.id), focus: decides.focus, done: () => decides.says("Accepted"),
         }).then(decides.over);
       }}>Accept</Act></Above>,
-    });
+    );
   }
-  return children(undefined);
+  // What was refused may have changed so much that it is only opened now. The reason stays in the row.
+  return draw(<>{plainly}<Place id={answer.place} /><Place id={accept.place} /></>, OPENS);
 }
 
-function OfList({ projectId, message, decides, children }: { projectId: string; message: number | undefined; decides: Decides; children: (quick: Quick | undefined) => ReactNode }) {
+function OfList({ projectId, message, decides, plainly, draw }: Draws & { projectId: string; message: number | undefined }) {
   const found = useRead(paths.read.proposals(projectId)).value?.find((one) => one.state === "open" && one.message?.n === message);
   const change = useChange();
   const shown = useShown(found && { list: { number: found.number, tasks: found.tasks }, base: found.base, flags: found.flags }, {
     list: "the list", base: "the base branch of the project", flags: "the flag of a task that this list waits for",
   });
-  if (!found) return children(undefined);
+  if (!found) return draw(plainly, OPENS);
   const titles = <p className="line-clamp-3"><Inert text={list(found.tasks.map(({ title }) => `“${title}”`))} /></p>;
-  if (!plainList(found)) return children({ about: titles, buttons: OPENS });
+  if (!plainList(found)) return draw(<>{titles}<Place id={change.place} /></>, OPENS);
   const many = found.tasks.length;
-  return children({
-    about: titles,
-    buttons: <Above><Act size="sm" change={change} shown={shown} title="Their designs stay drafts, and nothing starts" onAct={(was) => {
+  return draw(
+    titles,
+    <Above><Act size="sm" change={change} shown={shown} title="Their designs stay drafts, and nothing starts" onAct={(was) => {
       decides.hold();
       void change.send<Proposal[], AcceptProposal>(`${paths.project(projectId)}/proposals/accept`, { proposal: was.list.number, base: was.base, flags: was.flags, starts: [] }, {
         say: `${count(many, "task")} created`, shows: paths.read.proposals(projectId), focus: decides.focus, done: () => decides.says(`${count(many, "task")} created`),
       }).then(decides.over);
     }}>{many === 1 ? "Accept it" : `Accept all ${many}`}</Act></Above>,
-  });
+  );
 }
 
 /** Stands above the link that covers the row, so that its own buttons can be used. */
 const Above = ({ children }: { children: ReactNode }) => <div className="relative z-1 inline-grid max-w-full text-left @xl:justify-items-end @xl:[&_.act>div]:justify-end">{children}</div>;
 
-const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] px-1.5 py-2.25 @xl:min-h-10.5 @xl:grid-cols-[1rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @4xl:grid-cols-[1rem_minmax(0,34fr)_minmax(0,42fr)_9rem_4rem]";
+const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] px-1.5 py-2.75 @xl:min-h-10.5 @xl:py-2.25 @xl:grid-cols-[1rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @4xl:grid-cols-[1rem_minmax(0,34fr)_minmax(0,42fr)_9rem_4rem]";
 
 /** Everything that somebody does right now, also a question or a result that the Lead looks at. */
 function AtWork({ work: { inbox, tasks } }: { work: Work }) {

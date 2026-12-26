@@ -61,7 +61,7 @@ export class Home {
     ];
     const [blocks, ranks] = [(a: T.InboxLine, b: T.InboxLine) => b.holdsUp - a.holdsUp, (a: T.InboxLine, b: T.InboxLine) => LEVELS.indexOf(b.priority) - LEVELS.indexOf(a.priority)];
     const first = { blocking: [blocks, ranks], priority: [ranks, blocks], oldest: [] }[this.sorted];
-    return lines.sort((a, b) => first.reduce((sum, by) => sum || by(a, b), 0) || (a.since ?? "~").localeCompare(b.since ?? "~"));
+    return lines.sort((a, b) => first.reduce((sum, by) => sum || by(a, b), 0) || ((a.since ?? "~") < (b.since ?? "~") ? -1 : 1));
   }
 }
 

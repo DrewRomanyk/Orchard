@@ -102,6 +102,7 @@ test("a question the Lead answers can be read and corrected", async ({ page, orc
 
   const card = page.getByRole("article", { name: /May a long title/ });
   await expect(card).toContainText("You did not decide it.");
+  await card.getByRole("button", { name: "Correct this" }).click();
   await card.getByRole("radio", { name: /last whole word/ }).check();
   await card.getByRole("button", { name: "Record my answer for r1" }).click();
   await expect(card).toContainText("Your decision for r1");
@@ -581,7 +582,7 @@ test("a question can be answered with the keyboard alone", async ({ page, orchar
     const el = document.activeElement as HTMLElement;
     return new RegExp(source!).test([el.textContent, ...((el as HTMLInputElement).labels ?? [])].map((x) => (typeof x === "string" ? x : x?.textContent)).join(" "));
   }, [name.source]);
-  await press("Tab", at(/^Question: How long should set-aside/));
+  await press("Tab", at(/^Question: Keep unfinished edits/));
   const outline = await page.evaluate(() => getComputedStyle(document.activeElement!, "::after").outlineStyle);
   expect(outline).toBe("solid");
   await page.keyboard.press("Enter");

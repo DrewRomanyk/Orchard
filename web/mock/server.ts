@@ -453,7 +453,7 @@ export class Mock {
         items.push({ id: `${task.id}:${item.phaseId ?? ""}:${item.requestId ?? item.kind}`, title: task.title, taskId: task.id, project, ...item });
       if (!publication || edit) {
         add({
-          section: "needs_you", kind: "approve_design", at: task.updatedAt,
+          section: "needs_you", kind: "approve_design", at: task.design.revisions.at(-1)!.at,
           detail: !publication ? `r${latest.number} is ready to read. No work can start before you approve it.`
             : `r${latest.number} ${edit!.protectedSections.length ? `changes ${edit!.protectedSections.join(" and ")}` : "changes details"}. Work continues on r${publication.revision}.`,
         });

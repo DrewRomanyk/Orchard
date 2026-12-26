@@ -27,7 +27,7 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   const lines = Array.from({ length: 60 }, (_, n) => `- Point ${n} of a long design that nobody should have to look for inside of a small field.`);
   leave(mock, { design: ["## Outcome", "", "The log says why.", "", ...lines, "", "## Money", "", "Buy a server."].join("\n") });
   await orchard.open("needs-you?kind=draft");
-  const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Draft" });
+  const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Draft:" });
   await expect(row).toContainText("Say in the log why a check was skipped");
   await expect(row).toContainText("Written by Claude Code");
   await expect(row.getByRole("button")).toHaveCount(0);
@@ -120,7 +120,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   mock.changed();
   // A paused project asks for nothing. The page of the tools still has it.
   await orchard.open("needs-you?kind=draft");
-  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Draft" })).toHaveCount(1);
+  await expect(page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Draft:" })).toHaveCount(1);
   await orchard.open("connected-tools");
   const drafts = page.getByRole("region", { name: "2 drafts for you" });
   await expect(drafts).toContainText("A draft that you don’t open for 30 days is thrown away.");
