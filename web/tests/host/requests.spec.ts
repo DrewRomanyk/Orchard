@@ -59,7 +59,6 @@ test("a job that is missing is asked for first, and then the bot merges at the f
   await expect(happened.filter({ hasText: /Run CI was asked for/ })).toHaveCount(1);
   await expect(happened.filter({ hasText: /Merge with the bot was asked for/ })).toHaveCount(0);
   await lookUntil(/Merge with the bot was asked for, and it happened/);
-  await main.getByRole("button", { name: /^Show \d+ earlier$/ }).click();
   await expect(happened.filter({ hasText: /Run CI was asked for, and it happened/ })).toHaveCount(1);
   await expect(happened.filter({ hasText: /^Merge with the bot was asked for/ })).toHaveCount(1);
   await expect(page.frameLocator("iframe[data-shown]").getByText("Merged into main")).toBeVisible();
