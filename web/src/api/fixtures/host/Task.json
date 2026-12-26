@@ -305,7 +305,6 @@
         "history": [],
         "id": "p-1",
         "name": "Build",
-        "needsReview": false,
         "proof": "The cases",
         "purpose": "Make it work",
         "readOnly": false,
@@ -397,6 +396,13 @@
             "observed": "12 passed"
           }
         ],
+        "goesOn": {
+          "accountId": "codex",
+          "holds": true,
+          "number": 4,
+          "says": "Build goes on with your answer on Codex.",
+          "stuck": "This account’s budget is used up."
+        },
         "handoffBlocked": "The last worker may still run.",
         "history": [
           {
@@ -413,6 +419,7 @@
                 "name": "gpt-6.3-astra"
               }
             ],
+            "ownLogins": true,
             "publication": 3,
             "revision": 1,
             "setAside": {
@@ -428,7 +435,6 @@
           "independent_review"
         ],
         "name": "Build",
-        "needsReview": false,
         "newerBase": "c9",
         "proof": "The cases",
         "purpose": "Make it work",
@@ -471,6 +477,7 @@
           },
           "generation": 2,
           "lastSign": "2026-12-21T22:20:00Z",
+          "ownLogins": true,
           "publication": 3,
           "revision": 1,
           "startedAt": "2026-12-21T22:20:00Z"

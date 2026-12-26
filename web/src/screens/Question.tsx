@@ -18,7 +18,7 @@ import { accountsChanged, chosenAccount, instructions, isHeld, notReady, pauseCh
 import { leadChanged } from "./LeadRun.tsx";
 import { Limit } from "./Limit.tsx";
 import { Through } from "./Plugins.tsx";
-import { ranAs } from "./Talk.tsx";
+import { CLEANS_UP, ranAs } from "./Talk.tsx";
 import type { TaskView } from "./Task.tsx";
 
 const NONE = -1;
@@ -324,7 +324,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     // One at work gets it, whatever is paused.
     pause: (was, now) => (starts ? pauseChanged(was, now) : undefined),
   });
-  const off = account && notReady(account);
+  const off = starts && lead.isEnding ? CLEANS_UP : account && notReady(account);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-3">
       <p className="text-muted-foreground">

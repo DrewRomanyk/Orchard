@@ -2,7 +2,6 @@ import { audit, expect, opened, test } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.
 
-const wide = () => test.info().project.name === "desktop";
 const LOCKED = "fatal: cannot lock ref 'refs/heads/orchard/refuse-late-saves-build'";
 
 test("a branch that Git refused is never said to be there, and can be tried again", async ({ page, orchard }) => {

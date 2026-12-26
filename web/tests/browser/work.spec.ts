@@ -533,7 +533,7 @@ test("starting the Lead is refused if another window was first, and a lost answe
   await expect(button).toHaveAccessibleDescription("");
   // Another window started it, it ended without an answer, and this page has not heard of it yet.
   const at = new Date().toISOString();
-  lead.run = { generation: 1, accountId: "acc-claude", startedAt: at, endedAt: at, ending: "finished", publication: 0, revision: 0 };
+  lead.run = { generation: 1, accountId: "acc-claude", ownLogins: false, startedAt: at, endedAt: at, ending: "finished", publication: 0, revision: 0 };
   await button.click();
   await expect(page.getByRole("alert")).toContainText("This has changed since the page showed it.");
   await row.getByRole("button", { name: "I read what changed" }).click();

@@ -268,7 +268,7 @@ export function story(now = Date.now()): World {
       },
       lead: {
         accountId: "acc-codex", startsItself: true, status: "working", isEnding: false, had: 3, waiting: [],
-        run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1, revision: 2 },
+        run: { generation: 4, accountId: "acc-codex", ownLogins: false, startedAt: ago(2), publication: 1, revision: 2 },
       },
     },
     {
