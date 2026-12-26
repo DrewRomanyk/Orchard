@@ -417,6 +417,18 @@ export class Host {
     await Promise.all(paths.map((path) => this.#entries.get(path)?.loading));
   }
 
+  /**
+   * Waits for the next answer to something on screen, and until it is drawn, because that can ask for more. False if
+   * nothing is on its way.
+   */
+  async nextArrived(): Promise<boolean> {
+    const loads = [...this.#entries.values()].flatMap(({ users, loading }) => (users > 0 && loading ? [loading] : []));
+    if (!loads.length) return false;
+    await Promise.race(loads);
+    await new Promise((drawn) => setTimeout(drawn));
+    return true;
+  }
+
   /** Loads something on screen once more. For what ends by the clock, because no event says so. */
   async again(path: Read<unknown>): Promise<void> {
     const entry = this.#entries.get(path);

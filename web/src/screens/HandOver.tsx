@@ -8,7 +8,7 @@ import { Inert, Said } from "../text/Text.tsx";
 import { Act, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDemo, useDraft, useRead } from "../ui/use.ts";
+import { useChange, useDemo, useDraft, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
@@ -167,7 +167,7 @@ function NoLead({ project, accounts }: { project: Project; accounts: Account[] |
       {account && <p className="text-muted-foreground">It also sees the questions of workers in this project before you do. It starts only when you tap. You can change that on <a className={LINK} href={href(["projects", project.id])}>the project’s page</a>.</p>}
       <Act look="go" change={change} shown={shown} off={account ? notReady(account) : "Choose an account first."} {...askingFirst(account)} onAct={(was) => {
         const by = was.accounts.find(({ id }) => id === chosen);
-        if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, startsItself: false }, { say: "The project has a Lead now. Nothing has started.", next: () => focusOn(WISH) });
+        if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, startsItself: false }, { say: "The project has a Lead now. Nothing has started.", focus: WISH });
       }}>Make it the Lead</Act>
     </section>
   );
