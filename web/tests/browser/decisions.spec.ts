@@ -822,14 +822,29 @@ test.describe("while the accounts load", () => {
     await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
   };
 
+  /**
+   * Opens the question, and from then on the accounts wait for `late`. Home asks for them too, and a page is connected only once
+   * all that it asked for is here. So this lets them through until then, and makes the page forget them somewhere else.
+   */
+  const withoutAccounts = async (page: Page, orchard: Orchard, late: Promise<void>) => {
+    await orchard.open("tasks/t-aside");
+    await expect(page.getByRole("button", { name: "Answer and continue" })).toBeVisible();
+    await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
+    await page.goto(`${orchard.url}#/settings/appearance`);
+    await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
+    await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
+    await reads(page, "/api/tasks", () => orchard.mock.changed());
+    const asked = page.waitForRequest("**/api/accounts");
+    await page.goto(`${orchard.url}#/tasks/t-aside`);
+    await asked;
+  };
+
   test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
     const [phase, task] = orchard.mock.phase("t-aside-build");
     phase.run!.signedIn = orchard.mock.world.accounts.find(({ id }) => id === phase.run!.accountId)!.signedIn = "somebody-7";
     let free = () => undefined as void;
     const late = new Promise<void>((resolve) => { free = resolve; });
-    await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
-    await connected(page, orchard);
-    await page.goto(`${orchard.url}#/tasks/t-aside`);
+    await withoutAccounts(page, orchard, late);
     await page.getByRole("radio", { name: /For 30 days/ }).check();
     const goOn = page.getByRole("button", { name: "Answer and continue" });
     await expect(goOn).toHaveAttribute("aria-disabled", "true");
@@ -864,9 +879,7 @@ test.describe("while the accounts load", () => {
   });
 
   test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
-    await page.route("**/api/accounts", () => undefined);
-    await connected(page, orchard);
-    await page.goto(`${orchard.url}#/tasks/t-aside`);
+    await withoutAccounts(page, orchard, new Promise(() => {}));
     await page.getByRole("radio", { name: /For 30 days/ }).check();
     await page.getByRole("button", { name: "Answer", exact: true }).click();
     await expect.poll(() => orchard.sent().length).toBe(1);
