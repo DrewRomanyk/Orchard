@@ -16,7 +16,7 @@ function leave(mock: Mock, more: Partial<Draft> = {}): Draft {
 
 const form = (page: Page) => ({
   title: page.getByLabel("Title"), outcome: page.getByLabel("Outcome"), design: page.getByLabel("Design", { exact: true }),
-  create: page.getByRole("button", { name: "Create task" }), away: page.getByRole("button", { name: "Discard draft" }),
+  create: page.getByRole("button", { name: "Create task" }), away: page.getByRole("button", { name: "Throw away" }),
 });
 
 /** Nothing of the field is outside of what one sees of it. */

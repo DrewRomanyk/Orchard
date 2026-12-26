@@ -50,8 +50,11 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
   return { kind: "Draft", state: "approve_design", title: <Inert text={draft?.title ?? "A draft of a task"} />, about: draft && <>Written by <Inert text={draft.tool} /></> };
 }
 
-/** The list that a line is about, once it is read. */
-export const useList = (projectId: string, message: number | undefined) => useRead(read.proposals(projectId)).value?.find((one) => one.state === "open" && one.message?.n === message);
+/** The list that a line is about, once it is read. A row that the owner just decided still says which one it was. */
+export function useList(projectId: string, message: number | undefined) {
+  const all = useRead(read.proposals(projectId)).value?.filter((one) => one.message?.n === message);
+  return all?.find(({ state }) => state === "open") ?? all?.toSorted((a, b) => b.number - a.number)[0];
+}
 
 function HowMany({ of }: { of: ListWaits }) {
   const list = useList(of.projectId, of.message);

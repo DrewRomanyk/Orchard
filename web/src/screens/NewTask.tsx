@@ -315,7 +315,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
       )}
       {begun?.gone && kept && !change.busy && <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); go(NEEDS_YOU); }}>Discard changes</Button>}
       {begun && !begun.gone && (
-        <AsksFirst asks={changed.length > 0} what="Discard draft" says="Then your changes are gone too, and nothing is created.">
+        <AsksFirst asks={changed.length > 0} what="Throw away" says="Then your changes are gone too, and nothing is created.">
           <ThrowAway draft={begun.draft} words={key} />
         </AsksFirst>
       )}

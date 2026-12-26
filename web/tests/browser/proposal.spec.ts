@@ -196,7 +196,7 @@ test("only one of the two taps is possible at a time, and the focus stays when a
   const { mock } = orchard;
   const list = mock.proposes();
   await orchard.open(AT);
-  const decline = decide(page).getByRole("button", { name: "Decline" });
+  const decline = decide(page).getByRole("button", { name: "Decline the list" });
   mock.slow = 1000;
   await accept(page).click();
   await expect(decline).toHaveAccessibleDescription("Off while the list is being accepted.");
@@ -226,13 +226,13 @@ test("a newer list is never accepted by a tap that was meant for the older one",
   await orchard.open(AT);
   await takes(line(page, "Write a month as CSV"), /Ask me first/);
   mock.proposes({ tasks: list.tasks.map((one) => (one.key === "format" ? { ...one, outcome: "A month and a week." } : one)) });
-  await expect(changed(page).first()).toContainText("the list, because the Lead sent a new one");
+  await expect(changed(page).last()).toContainText("the list, because the Lead sent a new one");
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
-  await expect(decide(page).getByRole("button", { name: "Decline" })).toHaveAccessibleDescription("Off until you have read what changed.");
+  await expect(decide(page).getByRole("button", { name: "Decline the list" })).toHaveAccessibleDescription("Off until you have read what changed.");
   // What they chose for the old list says nothing about this one.
   await expect(line(page, "Write a month as CSV")).toContainText("start by themselves with Codex, on your ChatGPT plan");
   await expect(line(page, "Write a month as CSV")).toContainText("A month and a week.");
-  await changed(page).first().getByRole("button", { name: "I read what changed" }).click();
+  await changed(page).last().getByRole("button", { name: "I read what changed" }).click();
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(lists(orchard).map(({ body }) => body["proposal"])).toEqual([5]);
@@ -287,9 +287,10 @@ test("declining creates nothing and leads to the Lead, and a lost answer changes
   mock.proposes();
   await orchard.open("projects/prj-orchard");
   await page.getByRole("main").getByRole("link", { name: "3 new tasks" }).click();
+  await expect(decide(page)).toContainText("You take all of it or nothing: for changes, write to the Lead.");
   const before = mock.world.tasks.length;
   mock.loseAnswers = true;
-  await decide(page).getByRole("button", { name: "Decline" }).click();
+  await decide(page).getByRole("button", { name: "Decline the list" }).click();
   await expect(page.getByText(/it is not known whether this happened/).first()).toBeVisible();
   mock.loseAnswers = false;
   await expect(page.getByText("Declined", { exact: true })).toBeVisible();

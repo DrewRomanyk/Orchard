@@ -188,7 +188,7 @@ function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting
         <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-foreground"><Inert text={said} /></p>}</div>
       </td>
       <td role="cell" className="hidden truncate p-0 text-sm text-muted-foreground @4xl:block">{project && <Inert text={project.name} />}</td>
-      <td role="cell" className="col-start-2 row-start-1 flex items-center justify-self-end gap-x-1.75 p-0 text-sm whitespace-nowrap text-muted-foreground @4xl:col-start-auto @4xl:row-start-auto @4xl:justify-self-start">
+      <td role="cell" className="col-start-2 row-start-1 flex items-center justify-self-end gap-x-1.75 p-0 text-sm text-muted-foreground @4xl:whitespace-nowrap @4xl:col-start-auto @4xl:row-start-auto @4xl:justify-self-start">
         <Bars level={line.priority} /><span className="sr-only">{priorityWord[line.priority]}</span>
         {line.holdsUp > 0 && <span>Blocks {count(line.holdsUp, "task")}</span>}
       </td>
@@ -265,7 +265,8 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
 }
 
 function OfList({ projectId, project, message, decides, plainly, draw }: Draws & { projectId: string; project: Project | undefined; message: number | undefined }) {
-  const found = useList(projectId, message);
+  const list = useList(projectId, message);
+  const found = list?.state === "open" ? list : undefined;
   const change = useChange();
   const shown = useShown(found && project && { list: { number: found.number, tasks: found.tasks }, from: { base: found.base, startsFrom: project.startsFrom }, flags: found.flags }, {
     list: "the list", from: BRANCHES_CHANGED, flags: "the flag of a task that this list waits for",

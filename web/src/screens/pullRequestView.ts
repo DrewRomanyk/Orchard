@@ -257,14 +257,23 @@ export function flagSummary(artifact: Pick<Artifact, "fields" | "news" | "rules"
 export const saidOfFlag = (artifact: Pick<Artifact, "fields">, name: string): boolean =>
   name === "state" || (name === "percent" && fieldOf(artifact, "targeting") === "fractional");
 
-/** One-line live status for an accepted task that is on its way, using `prNextStep` and `flagSummary` as the single source of wording. */
+/**
+ * One-line live status for an accepted task that is on its way, using `prNextStep` and `flagSummary` as the single source of wording.
+ * Nothing where one line could say something false: with several of a kind, one that cannot be read, or one that nobody confirmed.
+ */
 export function onItsWay(taskId: string, artifacts: ArtifactSummary[] | undefined): string | undefined {
-  const linked = artifacts?.filter((one) => one.state === "known" && one.links.some((link) => link.taskId === taskId)) ?? [];
-  const pr = linked.find((one) => one.kindId === "orchard/pull-request" && prState(one) !== "merged" && prState(one) !== "closed");
-  if (pr) {
-    const step = prNextStep({ fields: pr.fields, actions: [], rules: [] }, undefined);
-    return step !== undefined ? step.replace(/\.$/, "") : prState(pr) === "open" ? "Open pull request" : undefined;
+  const linked = artifacts?.filter((one) => one.links.some((link) => link.taskId === taskId && link.confirmed)) ?? [];
+  const [pr, ...others] = linked.filter((one) => one.kindId === "orchard/pull-request");
+  if (others.length > 0) return undefined;
+  const state = pr?.state === "known" ? prState(pr) : undefined;
+  if (state === "closed") return "Closed without merging";
+  if (pr && state !== "merged") {
+    if (state === undefined) return undefined;
+    // A summary has no actions, so a merge can be under way already.
+    const ready = pr.fields.some(({ name, value }) => name === "merge" && value === "ready");
+    const step = prNextStep({ fields: ready ? pr.fields.filter(({ name }) => name !== "merge") : pr.fields, actions: [], rules: [] }, undefined);
+    return step?.replace(/\.$/, "") ?? (ready ? "Checks passed, not merged" : "Open pull request");
   }
-  const flag = linked.find((one) => one.kindId === "orchard/flag-file");
-  return flag ? flagSummary({ fields: flag.fields, news: [], rules: [] }) : undefined;
+  const [flag, ...more] = linked.filter((one) => one.kindId === "orchard/flag-file");
+  return flag?.state === "known" && more.length === 0 ? flagSummary({ fields: flag.fields, news: [], rules: [] }) : undefined;
 }

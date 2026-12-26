@@ -200,7 +200,7 @@ function Row({ one, tasks, artifacts, project }: { one: Shown; tasks: TaskSummar
   const { level } = task.priority;
   const since = needs?.line.since ?? about.find(({ section }) => section === "working" || section === "waiting")?.at ?? task.updatedAt;
   return (
-    <li className={ROW}>
+    <li title={stepsOf(one).label} className={ROW}>
       <span className="flex h-5 items-center text-muted-foreground"><Bars level={level} /><span className="sr-only">{priorityWord[level]}</span></span>
       <div className="min-w-0">
         <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, group === "done" && "font-medium")}><Inert text={task.title} /></a>
@@ -271,8 +271,8 @@ export function What({ one: { task, state, group, about, needs }, tasks, artifac
 
 const DOT = "size-1.75 shrink-0 rounded-full border";
 
-/** One for each phase and one for the merge. Amber only if the Host says that it needs the owner. */
-export function Dots({ one: { task, state, about }, className }: { one: Shown; className?: string }) {
+/** What the dots of a task mean, one for each phase and one for the merge. Amber only if the Host says that it needs the owner. */
+function stepsOf({ task, state, about }: Shown) {
   const needs = needing(about);
   // A design to approve is about no phase, but nothing begins before it.
   if (needs.has(undefined)) needs.add(task.phases.find(({ status }) => status !== "done")?.id);
@@ -282,10 +282,15 @@ export function Dots({ one: { task, state, about }, className }: { one: Shown; c
     dot: phaseDot(phase, needs),
   }));
   const all = task.onlyReads ? steps : [...steps, { key: "merged", label: `Merged: ${state === "done" ? "done" : "not yet"}`, dot: mergedColor(state === "done") }];
-  const label = all.map((one) => one.label).join(", ");
+  return { all, label: all.map((one) => one.label).join(", ") };
+}
+
+/** Its row has the same words as a tooltip, because the link that covers the row covers these too. */
+export function Dots({ one, className }: { one: Shown; className?: string }) {
+  const { all, label } = stepsOf(one);
   return (
-    <span role="img" aria-label={label} title={label} className={cn("relative z-1 flex h-5 items-center gap-0.75 forced-color-adjust-none", className)}>
-      {all.map((one) => <span key={one.key} title={one.label} className={`${DOT} ${one.dot}`} />)}
+    <span role="img" aria-label={label} className={cn("flex h-5 items-center gap-0.75 forced-color-adjust-none", className)}>
+      {all.map(({ key, dot }) => <span key={key} className={`${DOT} ${dot}`} />)}
     </span>
   );
 }
@@ -307,7 +312,7 @@ function Board({ groups, names, tasks, artifacts }: { groups: Map<Group, Shown[]
               {all.slice(0, MOST[group]).map((one) => {
                 const { level } = one.task.priority;
                 return (
-                  <li key={one.task.id} className="relative grid gap-1 rounded-md border border-border bg-background px-2.75 py-2.5 text-sm hover:border-input">
+                  <li key={one.task.id} title={stepsOf(one).label} className="relative grid gap-1 rounded-md border border-border bg-background px-2.75 py-2.5 text-sm hover:border-input">
                     <a href={href(["tasks", one.task.id])} data-task={one.task.id} className={COVERS}><Inert text={one.task.title} /></a>
                     <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground empty:hidden">{names ? <Inert text={names.get(one.task.projectId) ?? ""} /> : <What one={one} tasks={tasks} artifacts={artifacts} />}</p>
                     <span className="flex items-center justify-between text-muted-foreground"><Dots one={one} /><Bars level={level} /><span className="sr-only">{priorityWord[level]}</span></span>

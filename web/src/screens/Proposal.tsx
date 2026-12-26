@@ -341,9 +341,12 @@ function Decide({ list, project, accounts, starter, unread, change }: {
 function Decline({ list, draft, change, off }: { list: Proposal; draft: string; change: ReturnType<typeof useChange>; off: string | false }) {
   const shown = useShown({ number: list.number }, { number: "the list, because the Lead sent a new one" });
   return (
-    <Act change={change} shown={shown} off={off} onAct={(was) =>
-      void change.send<Proposal[], DeclineProposal>(`${paths.project(list.projectId)}/proposals/decline`, { proposal: was.number }, {
-        say: "Declined. Nothing was created", shows: paths.read.proposals(list.projectId), sent: draft, focus: "title",
-      })}>Decline</Act>
+    <>
+      <p className="mr-auto basis-64 grow self-center text-sm text-muted-foreground">You take all of it or nothing: for changes, <ToTheLead project={list.projectId}>write to the Lead</ToTheLead>.</p>
+      <Act change={change} shown={shown} off={off} onAct={(was) =>
+        void change.send<Proposal[], DeclineProposal>(`${paths.project(list.projectId)}/proposals/decline`, { proposal: was.number }, {
+          say: "Declined. Nothing was created", shows: paths.read.proposals(list.projectId), sent: draft, focus: "title",
+        })}>Decline the list</Act>
+    </>
   );
 }

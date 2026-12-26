@@ -29,7 +29,7 @@ export function AccountsPage() {
       <More title="Details">{() => (
         <>
           <p className="quiet">
-            For work paid by use or through a company gateway, add an account in a terminal with <code>target/release/orchard account add</code>, then restart Orchard.
+            For work paid by use or through a company gateway, add an account in a terminal with <code>target/release/orchard account add</code> in Orchard’s own folder, then restart Orchard.
           </p>
           <p className="quiet">
             When a run ends, Orchard ends what its agent left running. On a Mac, a program can hide from that.
@@ -52,7 +52,7 @@ function Budget({ account, budget, children }: { account: Account; budget: SetBu
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", { budget, was: was.budget }, {
-      say: budget === "no_limit" ? "No limit chosen" : "Budget choice removed", focus: `account-${was.id}`,
+      say: budget === "no_limit" ? "No limit chosen" : "Automatic starts turned off", focus: `account-${was.id}`,
     })}>{children}</Act>
   );
 }
@@ -112,7 +112,7 @@ function Row({ account }: { account: Account }) {
       {account.pays !== "" && account.budget === "not_set" && (
         <>
           <p className="quiet">
-            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work. What you approved before you removed “no limit” does not come back.
+            You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work. What you approved before you turned off automatic starts does not come back.
           </p>
           <Budget account={account} budget="no_limit">Allow without a limit</Budget>
         </>

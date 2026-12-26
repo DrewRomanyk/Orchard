@@ -9,7 +9,9 @@ test("the page says how to pay by use, and an account that is gone only says tha
     id: "by-use-0123456789ab", name: "Old work", kind: "codex", available: false, why, budget: "not_set", starts: "ask", pays: "", reach: "",
   });
   await orchard.open("accounts");
+  await page.getByText("Details", { exact: true }).click();
   await expect(page.getByText("target/release/orchard account add")).toBeVisible();
+  await expect(page.getByText(/in Orchard’s own folder, then restart Orchard/)).toBeVisible();
   const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Old work" }) });
   await expect(gone).toContainText(why);
   await expect(gone).not.toContainText("Who pays");

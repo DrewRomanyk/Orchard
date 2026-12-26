@@ -29,8 +29,8 @@ test("what needs you is listed, and what is quiet is folded into one row that co
     // A row that says "1 more" would take the place of the task itself.
     "List every journey in one index, done",
   ]);
-  const fold = project.getByRole("button", { name: /more|fewer/ });
-  await expect(fold).toHaveText("2 more");
+  const fold = project.locator("button[data-fold]");
+  await expect(fold).toHaveText("2 more · 1 working of Orchard");
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(fold).toHaveAttribute("title", "1 working, 1 waiting");
 });
@@ -38,15 +38,15 @@ test("what needs you is listed, and what is quiet is folded into one row that co
 test("a fold opens by keyboard and stays as it is while things change", async ({ page, orchard }) => {
   await orchard.open();
   const nav = await sidebar(page);
-  const fold = nav.locator("[data-fold=prj-orchard]");
+  const fold = nav.locator("button[data-fold=prj-orchard]");
   const task = nav.getByRole("link", { name: /, working$/ });
-  await expect(fold).toHaveText("2 more");
+  await expect(fold).toHaveText(/^2 more · 1 working/);
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(task).toHaveCount(0);
   await fold.focus();
   await page.keyboard.press("Enter");
   await expect(nav.getByRole("list", { name: "More tasks" }).getByRole("link", { name: /, (working|waiting)$/ })).toHaveCount(2);
-  await expect(fold).toHaveText("Show fewer");
+  await expect(fold).toHaveText(/^Show fewer/);
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   orchard.mock.world.projects.find((p) => p.id === "prj-orchard")!.name = "Orchard two";
   orchard.mock.changed();
@@ -86,9 +86,10 @@ test("a task that is open moves with its state, and can be folded away", async (
   const nav = await sidebar(page);
   const row = nav.locator("a[aria-current]");
   await expect(row).toHaveAccessibleName(/, working$/);
-  await nav.getByRole("button", { name: "Show fewer" }).click();
+  const fold = nav.locator("button[data-fold=prj-orchard]");
+  await fold.click();
   await expect(row).toHaveCount(0);
-  await expect(nav.getByRole("button", { name: "2 more" })).toHaveAttribute("aria-current", "true");
+  await expect(fold).toHaveAttribute("aria-current", "true");
   orchard.mock.changed();
   await expect(row).toHaveCount(0);
   const { phaseDetails } = orchard.mock.task("t-pays");
@@ -112,8 +113,8 @@ test("thirty projects with forty tasks each stay usable, with long names and in 
   many(orchard.mock);
   await orchard.open("tasks/p2-20");
   const nav = await sidebar(page);
-  await expect(nav.getByRole("button", { name: "38 more" })).toHaveCount(29);
-  await expect(nav.getByRole("button", { name: "38 more" }).first()).toHaveAttribute("title", "3 working, 2 waiting, 33 done");
+  await expect(nav.locator("button[data-fold]").filter({ hasText: "38 more · 3 working" })).toHaveCount(29);
+  await expect(nav.locator("button[data-fold]").first()).toHaveAttribute("title", "3 working, 2 waiting, 33 done");
   await expect(nav.getByRole("list", { name: "More tasks" }).getByRole("link")).toHaveCount(38);
   // Every row is one line inside the sidebar.
   const wrong = await nav.evaluate((el) => {
@@ -255,14 +256,14 @@ test("each initiative stands under its project with its tasks, and leaves the si
   // What needs the owner is listed already, under its project. A quiet one waits until it is known where, or it would jump.
   await expect(nav.getByRole("link", { name: /^Refuse late saves from a stopped worker ?, result ready$/ })).toBeVisible();
   await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
-  await expect(nav.getByRole("button", { name: /^(\d+ more|Show fewer)$/ })).toHaveCount(0);
+  await expect(nav.locator("button[data-fold]")).toHaveCount(0);
   go();
   const row = nav.getByRole("link", { name: /^Nothing is lost when a worker stops/ });
   await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 1 of 3 accepted");
   const its = nav.locator("li:has(> a[href='#/initiatives/i-handoff'])");
   // It stands there, and nothing opens at the project.
   await expect(its.getByRole("link", { name: /, done$/ })).toHaveAttribute("aria-current", "page");
-  await expect(nav.getByRole("button", { name: "2 more" })).toHaveAttribute("aria-expanded", "false");
+  await expect(nav.locator("button[data-fold]")).toHaveAttribute("aria-expanded", "false");
   await expect(nav.getByRole("list", { name: "More tasks" })).toHaveCount(0);
   await audit(page);
   await row.click();
@@ -324,7 +325,7 @@ test("what needs the owner is listed without the initiatives, and what is open s
     const nav = await sidebar(page);
     await expect(nav.locator("a[href='#/tasks/p9-0']")).toHaveCount(1);
     await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
-    await expect(nav.getByRole("button", { name: /^(\d+ more|Show fewer)$/ })).toHaveCount(0);
+    await expect(nav.locator("button[data-fold]")).toHaveCount(0);
     go();
     await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(36);
     const row = nav.locator("[aria-current]");
@@ -339,7 +340,8 @@ test("no fold opens for a task whose initiative is not known yet", async ({ page
   for (const id of made.tasks) mock.task(id).initiativeId = made.id;
   await orchard.open("tasks/t-index");
   const nav = await sidebar(page);
-  const fold = nav.getByRole("button", { name: "3 more" });
+  const fold = nav.locator("button[data-fold=prj-orchard]");
+  await expect(fold).toHaveText(/^3 more/);
   await expect(fold).toHaveAttribute("aria-current", "true");
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   mock.world.initiatives.push(made);
@@ -426,7 +428,7 @@ test("a focused task row in the sidebar hands focus to a closed fold without ope
   });
   orchard.mock.phase("t-late-build")[0].status = "working";
   orchard.mock.changed(["t-late"], ["prj-orchard"]);
-  const fold = its.getByRole("button", { name: "2 more" });
+  const fold = its.locator("button[data-fold]");
   await expect(fold).toBeFocused();
   await expect(fold).toHaveAttribute("title", "1 working, 1 done");
   await expect(fold).toHaveAttribute("aria-expanded", "false");
@@ -455,7 +457,7 @@ test("a focused task row hands the focus on only once all the news is there", as
   orchard.mock.phase("t-late-build")[0].status = "working";
   orchard.mock.changed(["t-late"], ["prj-orchard"]);
   // The inbox does not name it any more, and nobody knows yet that a worker has it.
-  const fold = its.getByRole("button", { name: "2 more" });
+  const fold = its.locator("button[data-fold]");
   await expect(fold).toHaveAttribute("title", "1 waiting, 1 done");
   await page.waitForTimeout(300);
   await expect(nav).toHaveAttribute("data-focuses", "0");
@@ -477,7 +479,7 @@ test("the open task gets focus once after its new sidebar fold opens", async ({ 
   });
   orchard.mock.phase("t-late-build")[0].status = "working";
   orchard.mock.changed(["t-late"], ["prj-orchard"]);
-  await expect(its.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+  await expect(its.locator("button[data-fold]")).toHaveAttribute("aria-expanded", "true");
   await expect(row).toBeFocused();
   await expect(nav).toHaveAttribute("data-focuses", "1");
 });
@@ -502,7 +504,7 @@ test("keeping the focus in the sidebar does not scroll it or the page, and says 
   const nav = await sidebar(page);
   const list = nav.locator("[data-slot=projects]");
   const group = nav.locator("li:has(> a[href='#/initiatives/p20-i2'])");
-  await group.getByRole("button", { name: "10 more" }).click();
+  await group.locator("button[data-fold]").click();
   const stayed = nav.locator("a[href='#/initiatives/p20-i2']");
   const row = nav.locator("a[href='#/tasks/p20-2']");
   await stayed.evaluate((el) => el.scrollIntoView({ block: "start" }));
@@ -594,7 +596,7 @@ test("a sidebar row that only changes its text or sign keeps focus without refoc
 test("mouse and touch interactions in the sidebar are unchanged when tasks move", async ({ page, orchard }) => {
   await orchard.open();
   const nav = await sidebar(page);
-  const fold = nav.locator("[data-fold=prj-orchard]");
+  const fold = nav.locator("button[data-fold=prj-orchard]");
   await fold.click();
   const row = nav.locator("a[href='#/tasks/t-pays']");
   await row.focus();

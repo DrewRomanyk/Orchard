@@ -60,6 +60,16 @@ test("what waits says for what, and with a merge or a flag also until when", asy
   await expect(row(page, "Remind people")).toContainText("After “Renew monthly passes automatically” is merged");
 });
 
+test("a tap on the dots of a task opens it like the rest of its row, which also says what they mean", async ({ page, orchard }) => {
+  await orchard.open("work");
+  const one = row(page, "Refuse late saves");
+  await expect(one).toHaveAttribute("title", /^Build: .+, Merged: not yet$/);
+  test.skip(test.info().project.name === "phone", "A phone has no room for the dots.");
+  const { x, y, width, height } = (await one.getByRole("img", { name: /^Build: / }).boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(page).toHaveURL(/#\/tasks\/t-late/);
+});
+
 test("a list of new tasks stands with what needs the owner, on the page of its project too", async ({ page, orchard }) => {
   const { world } = orchard.mock;
   world.proposals.push({ ...newTasks(world.projects[0]!, world.packs[0]!), projectId: "prj-pack" });
