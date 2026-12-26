@@ -52,6 +52,7 @@ const approveAgain = (o: Orchard, id: string) => {
   Object.assign(task.design.publication!, { number: 2, revision: task.design.latest.number });
 };
 const pick = (name: RegExp) => async (page: Page) => page.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name }).check();
+const answers = (name: RegExp) => async (page: Page) => page.getByRole("article").getByRole("radio", { name }).check();
 const passing = (o: Orchard) => o.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
 const later = async (page: Page) => void await startLater(page);
 const noteFor = async (page: Page) => (await more(page, "Leave a note for the worker…")).getByLabel("Note", { exact: true }).fill("Look at Continue too.");
@@ -156,10 +157,10 @@ const CASES: Record<string, Case> = {
     says: /questions/, sends: { revision: 4, publication: 1, closes: [{ id: "req-other", version: 1 }] },
   },
   answer: {
-    at: "tasks/t-aside", ready: pick(/For 30 days/), button: "Answer and continue",
+    at: "tasks/t-aside", ready: answers(/For 30 days/), button: "Answer and continue",
     // The same option IDs, so only the version tells the wordings apart.
     change: (o) => Object.assign(o.mock.request("req-keep")[0], { version: 3, ask: "Delete the kept edits now?" }),
-    says: /question/, then: { ready: pick(/For 30 days/) }, sends: { version: 3, responseId: "keep-2b" },
+    says: /question/, then: { ready: answers(/For 30 days/) }, sends: { version: 3, responseId: "keep-2b" },
   },
   "ask the Lead": {
     at: "tasks/t-council", ready: askLead, button: "Ask the Lead",
@@ -805,7 +806,7 @@ test("an answer lets work go on only once the page shows who pays", async ({ pag
   await goOn.click();
   await expect.poll(() => orchard.sent().length).toBe(1);
   const { accountId, signedIn } = phase.run!;
-  expect(orchard.sent()[0]!.body.continues).toMatchObject({ accountId, signedIn, plan: task.plan.version, newest: task.design.latest.number });
+  expect(orchard.sent()[0]!.body.continues).toEqual(JSON.parse(JSON.stringify({ accountId, signedIn, asks: phase.run!.asks, plan: task.plan.version, newest: task.design.latest.number })));
 });
 
 test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
@@ -1511,10 +1512,10 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await expect(tap).toHaveAttribute("aria-disabled", "false");
   await audit(page);
   await approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ }).check();
-  // That nobody can tell who is signed in to it stands with the account. It changes nothing about who pays.
+  // That nobody can tell who is signed in to it stands there too, before the tap.
   const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
   await expect(approve).toContainText("Codex, on your ChatGPT plan.");
-  await expect(approve).not.toContainText(whoever);
+  await expect(approve.getByText(whoever)).toHaveCount(1);
 
   // Another window took something back meanwhile.
   task.startsBefore = { number: 4, holds: false };
@@ -1609,7 +1610,8 @@ test("what starts by itself says when, can be taken back, and asks for the owner
 
   await more(page, "Let phases start by themselves…");
   // The agent of last time stands there already.
-  await expect(offer).toContainText("Build and Review start, one after the other, with Codex");
+  await expect(offer).toContainText("Codex, on your ChatGPT plan.");
+  await expect(offer.getByRole("checkbox", { checked: true })).toHaveCount(2);
   await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
   await expect(itself).toBeVisible();
   mock.startApproved(task);
@@ -1693,7 +1695,7 @@ test("a tap right after scrolling accepts, also while news comes in", async ({ p
 
 test("one bar decides one thing: a question and a result of the same phase never stand in it together", async ({ page, orchard }) => {
   const [open] = orchard.mock.request("req-keep");
-  orchard.mock.task("t-late").requests.push({ ...structuredClone(open), id: "q-late", taskId: "t-late", phaseId: "t-late-build", publication: 1 });
+  orchard.mock.task("t-late").requests.push({ ...structuredClone(open), id: "q-late", taskId: "t-late", phaseId: "t-late-build", publication: 1, generation: orchard.mock.phase("t-late-build")[0].run!.generation });
   await orchard.open("tasks/t-late");
   const filled = dock(page).getByRole("button", { name: /^(Accept|Answer)/ });
   const others = page.getByRole("region", { name: "What else there is" });

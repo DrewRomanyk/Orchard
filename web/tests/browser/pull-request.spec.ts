@@ -42,7 +42,7 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   await expect(part).toContainText("goes to tide/timer as Drew <drew@example.com>. Everybody can read it.");
   await expect(part).toContainText("Drew <drew@example.com> as your git says, for everybody to read");
   await expect(part).toContainText("list-journeys.mjs2 added, 0 removed, can be run now");
-  const names = part.getByRole("group").filter({ hasText: "2 more files changed" });
+  const names = part.getByRole("group").filter({ hasText: "2 more files changed" }).last();
   await expect(names.getByRole("listitem")).toHaveCount(0);
   await names.getByText("2 more files changed").click();
   await expect(names).toContainText("1 of them can be run from now on, or not any more, or became a link");
@@ -71,7 +71,7 @@ test("the owner sees all that would leave the computer, sends it, and hears of t
   expect(words).toMatchObject({ title: "One index for all journeys", text: "My own words" });
 
   mock.sent(task);
-  await expect(standing(page)).toContainText(/On its way|Needs/);
+  await expect(standing(page)).toContainText("Accepted, on its way");
   await expect(step(page, "Checks and reviewers")).toHaveAttribute("aria-current", "page");
   const link = part.getByRole("link", { name: "GitHub" });
   await expect(link).toHaveAttribute("href", "https://github.com/tide/timer/pull/7");
@@ -355,6 +355,7 @@ test("a later result goes onto the open pull request, and opens another one afte
   await expect(part).toContainText("so Orchard sends nothing there. Close pull request #7 at GitHub.");
   task.pullRequest!.stands = "closed";
   mock.changed([task.id], [task.projectId]);
+  await unfold(page);
   await expect(part.getByLabel("Text", { exact: true })).toHaveValue(/^It comes after #7, which was closed\./);
   await expect(part).toContainText("New branch");
   await expect(part).toContainText("This may stay at GitHub from what you sent before.");

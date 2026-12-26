@@ -2464,6 +2464,7 @@ export class Mock {
       phase.status = "done";
       if (task.phaseDetails.every((p) => p.status === "done")) {
         task.stage = "on_its_way";
+        if (task.wish?.state === "waits") task.wish.state = "asks";
         if (!then) this.#later(20, () => this.merged(task.id));
       }
       this.#unblock(task);

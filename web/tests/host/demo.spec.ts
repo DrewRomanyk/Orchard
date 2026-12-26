@@ -113,7 +113,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await expect(main.getByText(/ goes to tide\/crumb as /)).toBeVisible();
   await tap(page, "Open the pull request");
   await expect(main.getByRole("heading", { name: /#8$/ })).toBeVisible();
-  await main.getByRole("region", { name: "Beside this task" }).getByRole("link", { name: "Bake more than one loaf" }).click();
+  await main.getByRole("region", { name: "Bake more than one loaf #8" }).getByRole("button", { name: "All about this pull request" }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
   // So soon after another tap Orchard cannot tell that this one was the owner's, and asks. Somebody slower gets the question at once.
@@ -135,11 +135,27 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await expect(tried.getByText("water: 233 g")).toBeVisible();
   await tried.close();
 
-  // The stand-in asked for a pull request on its way. One tap accepts the work and opens it, with the words that are shown.
+  // The stand-in asked for a pull request on its way. That leaves nothing before all of it is accepted.
+  await expect(main.getByRole("region", { name: "Asked for" })).toContainText("asks for a pull request");
+  const decide = async (name: string) => {
+    // A check can end while the result is on screen, and then the page asks to read that first.
+    const [yes, read] = [page.getByRole("button", { name, exact: true }), page.getByRole("button", { name: "I read what changed" })];
+    await expect(async () => {
+      if (await read.isVisible()) await read.click();
+      await expect(yes).toBeEnabled({ timeout: 500 });
+    }).toPass({ timeout: 30_000 });
+    await yes.click();
+  };
+  await decide("Accept");
+  await tap(page, "Start with Stand-in");
+  await expect(page.getByRole("region", { name: "Result of Verify" })).toBeVisible();
+  await decide("Accept");
+  await tap(page, "Start with Stand-in");
+  // One tap accepts the last of it and opens the pull request, with the words of the stand-in that are shown.
   await expect(main.getByText("What stands here as the title and the text is its own.")).toBeVisible();
   await main.getByText(/ goes to tide\/crumb as /).click();
   await expect(page.getByLabel("Title")).toHaveValue("Show weights that a scale can show");
-  await tap(page, "Accept and open the pull request");
+  await decide("Accept and open the pull request");
   await expect(main.getByText("#9 at tide/crumb").or(main.getByRole("heading", { name: /#9$/ })).first()).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));

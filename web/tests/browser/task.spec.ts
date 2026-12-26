@@ -746,6 +746,6 @@ test("what the Lead accepted says so, with its reason and its account", async ({
 test("a start says that the Lead may accept what comes of it", async ({ page, orchard }) => {
   orchard.mock.phase("t-logs-build")[0].leadAcceptsIf = ["checks_passed", "independent_review"];
   await orchard.open("tasks/t-logs");
-  await page.getByRole("region", { name: "Start Build" }).getByText("Details", { exact: true }).click();
+  await page.getByRole("region", { name: "Start Build" }).getByText("What it gets", { exact: true }).click();
   await expect(page.getByRole("region", { name: "Start Build" })).toContainText("You let the Lead accept the result if every check passed and an independent review says that it is clear.");
 });

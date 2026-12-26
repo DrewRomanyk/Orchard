@@ -216,12 +216,12 @@ test("an accepted phase promises no next worker for what still waits there", asy
   await expect(page.getByText("Waiting for the next worker")).toHaveCount(0);
 });
 
-test("what an earlier worker marked as handled is under the details of Continue, whole, until a result is accepted", async ({ page, orchard }) => {
+test("what an earlier worker marked as handled is under what the next one gets, whole, until a result is accepted", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-drafts-build");
   phase.waiting = [{ id: "m-2", kind: "decision", text: "Which counts?\n\nThe note", at: new Date().toISOString() }];
   phase.takenUp = [{ id: "m-1", kind: "note", text: "1. Ring the bell.\n2. Only once.", at: new Date().toISOString() }];
   await orchard.open("tasks/t-drafts");
-  await page.getByRole("region", { name: "Continue Build" }).getByText("Details", { exact: true }).click();
+  await page.getByRole("region", { name: "Continue Build" }).getByText("What it gets", { exact: true }).click();
   const taken = page.locator("section", { has: page.getByRole("heading", { name: "The next worker can also read this" }) }).last();
   await expect(taken.getByRole("listitem").filter({ hasText: "Only once." }).last()).toBeVisible();
   await expect(taken).not.toContainText("Which counts?");
@@ -277,7 +277,7 @@ test("every place that lets an agent start says if nobody can tell who is signed
   mock.changed(["t-aside"]);
   await page.goto(`${orchard.url}#/tasks/t-aside`);
   const card = main.getByRole("article");
-  await expect(card.getByRole("button", { name: "Answer and continue" })).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: "Answer and continue" })).toBeVisible();
   await expect(card.getByText(whoever)).toHaveCount(1);
   await audit(page);
 

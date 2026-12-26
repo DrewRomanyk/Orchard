@@ -747,7 +747,7 @@ fn a_lead_asks_for_accepted_work_and_a_new_right_opens_nothing_old() {
     allow(&orchard, &project, ("lead", true, false));
     let write = json!({ "text": "Ask for Alarms.", "accountId": "stand-in",
         "signedIn": orchard.signed_in("stand-in"), "generation": 0, "working": false,
-        "newest": 0, "reviewed": false });
+        "newest": 0 });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
     let of_lead = "SELECT phase FROM runs JOIN phases ON id=phase WHERE task IS NULL";
     until("the Lead runs", || !desk.place.rows(of_lead).is_empty());

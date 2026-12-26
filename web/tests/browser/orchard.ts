@@ -144,7 +144,8 @@ export async function more(page: Page, name: string | RegExp): Promise<Locator> 
 /** Opens what one looks up now and then about a task, and gives it. */
 export async function about(page: Page): Promise<Locator> {
   await page.getByRole("link", { name: "About this task" }).click();
-  const panel = page.getByRole("complementary", { name: "This task" });
+  // On a phone it takes the place of the page.
+  const panel = page.getByRole("complementary", { name: "This task" }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: "This task" }) }));
   await expect(panel).toBeVisible();
   return panel;
 }

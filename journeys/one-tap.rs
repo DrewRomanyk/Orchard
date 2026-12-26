@@ -272,7 +272,12 @@ fn an_answer_waits_for_what_is_in_its_way() {
     let pause = format!("/api/projects/{project}/pause");
     let number = orchard.tap(&pause, &json!({ "newest": 0 }))["paused"]["number"].clone();
     for asks in [&first, &third] {
-        let (path, body) = answer_and_go_on(asks);
+        let (path, mut body) = answer_and_go_on(asks);
+        let (code, _) = orchard.refused(&path, &body);
+        assert_eq!(code, 409, "it does not name the pause");
+        body["requestId"] = new_id().into();
+        body["continues"]["pause"] = number.clone();
+        body["continues"]["pace"] = asks["pace"].clone();
         orchard.tap(&path, &body);
     }
     assert_eq!(
@@ -577,7 +582,9 @@ fn accepting_the_last_result_opens_its_pull_request() {
     // The same tap says one thing only.
     let mut other = mine.clone();
     other["sends"]["title"] = "Another".into();
-    assert_eq!(orchard.try_tap(&path, &other).unwrap().0, 422);
+    let (code, why) = orchard.refused(&path, &other);
+    assert_eq!(code, 400, "{why}");
+    assert!(why.contains("already sent with something else"), "{why}");
     let done = orchard.task(&task);
     assert_eq!(phase(&done, LAST)["result"]["decision"]["accepted"], true);
     assert_eq!(

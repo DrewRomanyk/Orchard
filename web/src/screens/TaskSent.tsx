@@ -62,7 +62,8 @@ function There({ sent, phase, view, artifacts: { open } }: { sent: SentPullReque
       </div>
       <ul className={`${ROWS} border-b-0 [&_button]:px-4`}>
         {fields.map((field) => <li key={field.name} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2"><span className="min-w-0"><Inert text={field.title} /></span><span className="min-w-0 text-sm"><FieldValue field={field} /></span></li>)}
-        {phase && <li><ChangesRow phase={phase} commit={sent.commit} view={view} /></li>}
+        {/* What was sent can be a commit that only GitHub has. */}
+        {phase?.result && <li><ChangesRow phase={phase} commit={phase.result.commit} view={view} /></li>}
       </ul>
     </section>
   );
