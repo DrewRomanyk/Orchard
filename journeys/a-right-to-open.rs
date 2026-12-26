@@ -314,6 +314,12 @@ async fn what_waits_for_the_owner_still_does_whatever_an_agent_says_next() -> Re
     office.desk.take_back(&task).await?;
     office.desk.accept_all(&task).await?;
     assert_eq!(office.due(&task).await?, None);
+
+    // Other files are other work, and nothing spoke against that yet.
+    let result = office.desk.result(&task).await?.unwrap();
+    let other = sqlx::query("UPDATE results SET files='other' WHERE id=?");
+    other.bind(&result).execute(&office.desk.raw).await?;
+    assert!(office.due(&task).await?.is_some());
     Ok(())
 }
 
