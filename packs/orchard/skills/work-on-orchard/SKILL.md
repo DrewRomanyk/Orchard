@@ -13,7 +13,7 @@ Read all of `get_brief`. If its exact text is gone after a summary of the conver
 
 ## Save and prove the work
 
-1. Call `save_progress` when something works and before slow or risky work. Include handled message IDs and what works, what failed and what's next. Orchard commits the files. A replacement worker gets only the last save and what you sent through tools.
+1. Call `save_progress` when something works and before slow or risky work. Include handled message IDs and what works, what failed and what's next. Orchard commits the files. Only what you saved or sent through Orchard survives for the next worker.
 2. In read-only phases, report instead of repairing. Test destructive changes only in a temporary copy. Save once here too. The save contains the original files.
 3. Check the brief's commands before testing. If one cannot run, report the limitation or ask. In Orchard's own repository follow docs/first-tasks/worker.md for sandbox checks.
 4. Call `attach_evidence` for each claim on the final save. Include the method and observed result. A later save makes earlier evidence stale. Recheck affected cases.
