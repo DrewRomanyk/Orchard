@@ -32,7 +32,7 @@
   --color-destructive-soft: light-dark(#fcebe9, #40211f);
 
   /* One amber for all that needs the owner: its sign, its words, its frame and their number. frame/Glyph.tsx and frame/state.ts put it there. */
-  --color-needs: light-dark(#9a5200, #ffbd6b);
+  --color-needs: light-dark(#a55400, #ffbd6b);
   --color-needs-foreground: light-dark(#ffffff, #3a2200);
   --color-needs-soft: light-dark(#fff2da, #392c1e);
   --color-working: light-dark(#245fa3, #90bff5);

@@ -152,6 +152,7 @@ input:disabled { opacity: .5; }
 .trail { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: 14px; color: var(--sub); }
 .trail li { display: flex; align-items: center; gap: 7px; }
 .trail li::before { content: ""; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--edge); }
+.trail .is-act::before { display: none; }
 .trail .is-live::before { border-color: var(--good); }
 .trail .is-done::before { background: var(--good); border-color: var(--good); }
 .steps { padding-left: 20px; display: grid; gap: 8px; }

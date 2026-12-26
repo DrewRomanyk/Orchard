@@ -124,7 +124,7 @@ function Edge({ of }: { of: RefObject<HTMLElement | null> }) {
     else style.setProperty("--panel-chosen", `${px}px`);
   };
   useLayoutEffect(() => wide(chosen), [chosen]);
-  useLayoutEffect(() => {
+  useEffect(() => {
     const look = new ResizeObserver(() => measure(Math.round(of.current!.getBoundingClientRect().width)));
     look.observe(of.current!);
     return () => look.disconnect();
