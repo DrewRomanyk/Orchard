@@ -2896,6 +2896,16 @@ export type ResultDecision = {
   decision: Verdict,
   /** What should change, if it goes back. If it is accepted, what the owner tested themselves. */
   note?: string,
+  /**
+   * With the same tap that sends it back: the phase goes on once, as soon as it can. Absent
+   * only records the note.
+   */
+  continues?: Continues,
+  /**
+   * With the same tap that accepts it: a pull request. Refused, and nothing is accepted, if
+   * it would not be exactly what `GET /api/tasks/:id/pull-request?result=` said before.
+   */
+  sends?: SendsThen,
 };
 
 export type ResultVerdict = "accepted" | "sent_back";
@@ -3262,6 +3272,18 @@ export type Sends = {
    * this opens nothing new.
    */
   becomes?: Becomes,
+};
+
+/**
+ * As `SendPullRequest`. Once it is accepted it stays so, whatever becomes of this. How far that
+ * came stands in `Task.pullRequest`.
+ */
+export type SendsThen = {
+  sends: Sends,
+  instead?: SendingShown,
+  title: string,
+  text: string,
+  draft?: boolean,
 };
 
 /** What the owner sent of the task. */
@@ -4469,7 +4491,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
   Reopen: { closes: "SeenRequest", saves: "SeenSave", opens: "SeenInitiative" },
-  ResultDecision: { checks: "SeenCheck", decision: "Verdict" },
+  ResultDecision: { checks: "SeenCheck", decision: "Verdict", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
   ReviewText: { parts: "ReviewPart" },
@@ -4488,6 +4510,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SendPullRequest: { sends: "Sends", instead: "SendingShown" },
   SendingState: ["sending", "half", "opened"],
   Sends: { notPassed: "NotPassed", becomes: "Becomes" },
+  SendsThen: { sends: "Sends", instead: "SendingShown" },
   SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", becomes: "Becomes", stands: "Stands" },
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
   SetAgent: { agent: "Agent", was: "Agent" },

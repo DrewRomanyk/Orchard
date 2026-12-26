@@ -183,7 +183,7 @@ function PhaseBody({ phase, view, log, question, correct }: { phase: Phase; view
       <Place id={`phase ${phase.id}`} />
       {first && <Question key={first.id} request={first} phase={phase} view={view} focus={named !== undefined} correct={correct} />}
       {!dropped && <PhaseWaits phase={phase} />}
-      {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} />}
+      {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}
       {result && <Result result={result} phase={phase} view={view} />}
       {!dropped && begins(phase) && <Begin phase={phase} view={view} />}
       {working && <Works phase={phase} view={view} />}

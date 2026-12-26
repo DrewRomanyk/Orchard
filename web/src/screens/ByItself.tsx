@@ -1,7 +1,6 @@
 import { type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByItself, Task, Whose, WithoutMerge } from "../api/types.ts";
-import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
@@ -134,28 +133,24 @@ export function Starting({ id, task, accounts, held, of: { phases, chosen, pick,
   );
 }
 
-/** What starts by itself in an approved task, with the way back, or the offer to let its phases do so. */
-export function StartsItself({ task, project, accounts }: { task: Task; project: Project | undefined; accounts: Account[] | undefined }) {
-  const { startsItself: now } = task;
-  const { publication, edit } = task.design;
-  const offered = publication && !edit && canStart(task) && !now?.holds;
-  if (!now && !offered) return null;
-  const offer = offered && <More title={now ? "Let them start by themselves again" : "Let phases start by themselves"}>{() => <Arrange task={task} project={project} accounts={accounts} />}</More>;
-  if (!now) return offer;
+/** What the owner let start by itself, for a phase that did not yet, with the way back. */
+export function StartsItself({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
+  const now = task.startsItself;
+  if (!now?.holds) return null;
   return (
-    <section className={cardVariants({ tone: now.stuck && !isHeld(task, project) ? "needs" : "calm" })} aria-labelledby="itself">
-      <h3 id="itself" tabIndex={-1} className="text-lg font-semibold">{now.holds ? "Starts by itself" : "Asks you before each start"}</h3>
+    <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now.stuck && <p className="note"><b>It could not start yet:</b> <Inert text={now.stuck} /> Orchard tries again.</p>}
       <p><Inert text={now.says} /></p>
-      <Facts rows={[
-        ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
-        // Only the stand-in has no model.
-        ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
-          ? [["Asks for", <InWords asks={now.asks ?? {}} account={accountName(accounts, now.accountId)} />] as [string, ReactNode]] : []),
-        ["Approved", <>by <Inert text={now.by} />, <When at={now.at} /></>],
-      ]} />
-      {now.holds && <AskMeFirst task={task} number={now.number} focus="itself" />}
-      {offer}
+      <AskMeFirst task={task} number={now.number} focus="title" />
+      <More title="Who and what">{() => (
+        <Facts rows={[
+          ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
+          // Only the stand-in has no model.
+          ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
+            ? [["Asks for", <InWords asks={now.asks ?? {}} account={accountName(accounts, now.accountId)} />] as [string, ReactNode]] : []),
+          ["Approved", <>by <Inert text={now.by} />, <When at={now.at} /></>],
+        ]} />
+      )}</More>
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import * as paths from "../api/paths.ts";
-import type { Account, Phase, Run, Task } from "../api/types.ts";
+import type { Account, InboxItem, Phase, Run, Task } from "../api/types.ts";
 import { cn } from "cn";
 import { Glyph, Sign } from "../frame/Glyph.tsx";
 import { inWords, isQuiet, statesOf, unseenIn, type State } from "../frame/state.ts";
@@ -18,7 +18,7 @@ export function useStanding(task: Task): { about: NonNullable<ReturnType<typeof 
   const about = aboutOf(task, useRead(paths.read.inbox).value?.items);
   return about && { about, state: statesOf([task], about).get(task.id)! };
 }
-const aboutOf = <T extends { taskId: string }>(task: Task, items: T[] | undefined) => items?.filter((item) => item.taskId === task.id);
+const aboutOf = (task: Task, items: InboxItem[] | undefined) => items?.filter((item) => item.taskId === task.id);
 
 /** The step below says which phase that is about, unless there is more than one. */
 const wordOf = (task: Task, state: State, about: Parameters<typeof inWords>[2]) =>

@@ -11,7 +11,7 @@ import { Act, Field, OldWords, When } from "../ui/parts.tsx";
 import { both, same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
-import { accountName, checkWord, count, isFinished, list, modelWord, short, steeredSays, toolWord, weightWord } from "../ui/words.ts";
+import { accountName, checkWord, isFinished, list, modelWord, short, steeredSays, toolWord, weightWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, designChanged, isHeld, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";

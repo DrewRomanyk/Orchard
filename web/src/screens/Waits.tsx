@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Phase, Point, Task, Wait } from "../api/types.ts";
+import type { Account, Phase, Point, Task, Wait } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { More, Quote } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, withoutOf } from "../ui/words.ts";
+import { StartsItself } from "./ByItself.tsx";
 
 /** All tasks, once they are here, if anything has to be known about others. */
 export const useOthers = (needed: boolean) => useRead(needed ? paths.read.allTasks : undefined).value;
@@ -75,7 +76,7 @@ export function useHeldBy(task: Task): number {
 }
 
 /** A phase that cannot start yet: what it waits for, and what waits for this task in turn. */
-export function TaskWaits({ task, phase }: { task: Task; phase: Phase }) {
+export function TaskWaits({ task, phase, accounts }: { task: Task; phase: Phase; accounts: Account[] | undefined }) {
   const { waits, says } = task.plan;
   const others = waits.length > 0 && phase.blockedBy === says;
   const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id);
@@ -85,6 +86,7 @@ export function TaskWaits({ task, phase }: { task: Task; phase: Phase }) {
         <h2 id="waits" tabIndex={-1} className="text-title font-semibold">{others ? itself ? "Starts by itself after this" : "Waits for this" : "Waits"}</h2>
         {others ? <WaitList task={task} /> : <p>{phase.blockedBy ? <Inert text={phase.blockedBy} /> : task.design.publication ? "Something before it is not finished." : "It starts once you approved the design."}</p>}
       </section>
+      {itself && <StartsItself task={task} accounts={accounts} />}
       {task.waitedForBy.length > 0 && (
         <section aria-labelledby="waited-for" className="grid grid-cols-[minmax(0,1fr)] gap-2">
           <h2 id="waited-for" className="text-title font-semibold">Waiting for this one</h2>

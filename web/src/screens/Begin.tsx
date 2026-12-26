@@ -9,15 +9,14 @@ import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, More, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useHost, useRead, useStatus } from "../ui/use.ts";
-import { accountName, count, howItEnded, leadAccepts, list, messageWord, modelWord, short, silence, sureSilence } from "../ui/words.ts";
-import { ChooseAsks, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
+import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
+import { count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
+import { ChooseAsks, notNamed, sentAsks, useAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { AskMeFirst, KeepAgent, usualAgent } from "./ByItself.tsx";
+import { AskMeFirst, KeepAgent, StartsItself, usualAgent } from "./ByItself.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import { LeftOn } from "./Left.tsx";
 import { Limit } from "./Limit.tsx";
-import { Unseen, useAsksAboutUnseen } from "./OutOfSight.tsx";
 import { Through } from "./Plugins.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
@@ -225,7 +224,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{last ? <>The last worker {howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
       {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
-      {itself && <p><b>You approved that this starts by itself</b> on <Inert text={accountName(accounts, itself.accountId)} />. {itself.stuck ? "It could not yet, see below." : held ? "Not before the project or this task goes on." : "You need not tap."}</p>}
+      {itself && <StartsItself task={task} accounts={accounts} />}
       {goesOn && <p className="note">{goesOn.stuck && <b>It could not go on yet: </b>}<Inert text={goesOn.stuck ?? goesOn.says} />{goesOn.stuck && " Orchard tries again."}</p>}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
       {last && (
