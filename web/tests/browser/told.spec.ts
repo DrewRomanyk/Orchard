@@ -325,8 +325,8 @@ test("what a start costs holds back no question to a Lead that is at work", asyn
   const ask = card.getByRole("button", { name: "Ask the Lead", exact: true });
   await expect(ask).toHaveAttribute("aria-disabled", "false");
   mock.world.accounts.find((one) => one.id === lead!.accountId)!.pays = "Your Claude plan, which has changed.";
-  mock.changed();
-  await expect(card).toContainText("Your Claude plan, which has changed.");
+  await expect(card).toContainText("It is at work now and gets this question too. Nothing else starts.");
+  await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/accounts")), Promise.resolve().then(() => mock.changed())]);
   await expect(ask).toHaveAttribute("aria-disabled", "false");
   await expect(card).not.toContainText("Changed while you were here");
 });

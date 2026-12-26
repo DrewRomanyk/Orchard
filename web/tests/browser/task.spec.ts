@@ -156,13 +156,21 @@ function plain({ mock }: Orchard) {
 const accepts = (page: Page) => dock(page).getByRole("button", { name: /^Accept/ });
 const sees = (page: Page) => dock(page).getByRole("button", { name: "See the result" });
 
+test("the name of a branch stands only under the details of a result", async ({ page, orchard }) => {
+  const { phase } = plain(orchard);
+  await orchard.open("tasks/t-late");
+  await expect(accepts(page)).toHaveText("Accept");
+  await expect(page.locator("#main, #dock").getByText(phase.branch!)).toHaveCount(0);
+  await page.getByText("Details", { exact: true }).click();
+  await expect(page.getByRole("main")).toContainText(`${phase.branch}. It comes into your repository once you accept the result`);
+});
+
 test("beside its changes or checks a result is accepted only if it has no warning, and else the main button leads to it", async ({ page, orchard }) => {
   const { mock } = orchard;
   const { task, phase, result } = plain(orchard);
   for (const show of ["checks", "changes"]) {
     await orchard.open(`tasks/t-late?show=${show}`);
     await expect(accepts(page)).toHaveText("Accept");
-    await expect(dock(page)).toContainText("Accepting adds the branch");
     await expect(sees(page)).toHaveCount(0);
   }
   const project = mock.project("prj-orchard");
