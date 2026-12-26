@@ -92,6 +92,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/checks/stop StopCheck → Task   Stops one that runs. It ends a moment later.
  * POST   /api/phases/:id/branch  AddBranch → Task     Tries again now to add that accepted result, and no other
  * GET    /api/phases/:id/log               LogLine[]   The newest 500, oldest first. See below.
+ * GET    /api/phases/:id/log/:n            AgentStep   The step of line n with all its texts
  * GET    /api/phases/:id/changes?of=x      Changes     x is one exact commit or set-aside ref. Never "the latest".
  * GET    /api/phases/:id/newer-base?of=x&save=n WouldBring   What Continue would bring into save n with this `newerBase`
  * POST   /api/requests/:id/answer Answer → Task        Also corrects the Lead's interpretation
@@ -100,6 +101,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/lead  SetLead → Project
  * POST   /api/projects/:id/lead/stop {generation} → Project
  * GET    /api/projects/:id/lead/log        LogLine[]   The same for the Lead
+ * GET    /api/projects/:id/lead/log/:n     AgentStep
  * GET    /api/projects/:id/lead/notes      Changes
  * GET    /api/projects/:id/lead/messages?before=n LeadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
@@ -161,6 +163,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/threads/:id/seen   SeeThread → Thread  The page showed the thread up to this message
  * POST   /api/threads/:id/away   PutAway → Thread    Out of the lists and the inbox, or back. A new message brings it back too
  * GET    /api/threads/:id/log              LogLine[]   The same for all runs in a thread
+ * GET    /api/threads/:id/log/:n           AgentStep
  * GET    /api/readers                      Reader[]    Connected tools, which only read. Oldest first
  * POST   /api/readers            AllowReader → Reader[]   Makes a credential that can only read
  * POST   /api/readers/:id/take-back TakeBackReader → Reader[]   Its next question is refused, and its drafts are gone

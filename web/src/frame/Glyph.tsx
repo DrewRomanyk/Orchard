@@ -39,9 +39,10 @@ export const Sign = ({ state, children }: { state: State | "complete"; children:
   </span>
 );
 
-/** Only what waits or is at work has a sign of a state. */
-export function ThreadGlyph({ thread: { waits, status } }: { thread: Pick<Thread, "status" | "waits"> }) {
-  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" /> : <Talk className="size-4 shrink-0 text-muted-foreground" />;
+/** What waits, what is at work, and a dot for a new answer. The names of the others stay in line. */
+export function ThreadGlyph({ thread: { waits, status, unread } }: { thread: Pick<Thread, "status" | "waits" | "unread"> }) {
+  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" />
+    : unread ? <span data-unread="" className="m-1 size-2 shrink-0 rounded-full bg-primary" /> : <Talk className="size-4 shrink-0 text-muted-foreground" />;
 }
 
 /** How many things need the owner. */

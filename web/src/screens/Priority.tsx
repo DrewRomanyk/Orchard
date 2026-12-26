@@ -22,6 +22,9 @@ export function Bars({ level }: { level: Priority }) {
   );
 }
 
+/** A priority beside a title. */
+export const Level = ({ level }: { level: Priority }) => <span className="inline-flex items-center gap-1.5 text-sm font-normal whitespace-nowrap text-muted-foreground"><Bars level={level} />{priorityWord[level]}<span className="sr-only"> priority</span></span>;
+
 const PATHS = { project: paths.project, initiative: paths.initiative, task: paths.task };
 
 /**

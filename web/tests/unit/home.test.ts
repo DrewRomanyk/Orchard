@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Mock } from "../../mock/server.ts";
 import type { Inbox } from "../../src/api/types.ts";
 import { keepPlaces, linesOf, nextOf } from "../../src/frame/lines.ts";
-import { inRow, plainList, suggested } from "../../src/screens/quick.ts";
+import { inRow, ownPriority, plainList, plainResult, reasoned, suggested } from "../../src/screens/quick.ts";
 import { howLong } from "../../src/ui/words.ts";
 
 test("what was decided keeps its place, so nothing else comes under the finger", () => {
@@ -33,9 +33,13 @@ test("each line leads to where its decision is, in the order of the Host", () =>
     "#/home?panel=lead.r1", "#/home?panel=phase.t1.p1.q1", "#/tasks/t1?phase=p1&show=design", "#/projects/r1/proposal?message=3", "#/threads/h1", "#/projects/r1/new?draft=4", "#/initiatives/g1",
   ]);
   assert.equal(linesOf(known)[1]!.project?.name, "P");
+  const keys = linesOf(known).map(({ key }) => key);
+  assert.equal(new Set(keys).size, keys.length);
+  const next = { ...inbox, items: [{ ...item, id: "i9", requestId: "q2" }, inbox.items[1]!], lines: lines.map((line) => ({ ...line, ...(line.id === "i1" && { id: "i9" }), since: "later" })) } as unknown as Inbox;
+  assert.deepEqual(linesOf({ ...known, inbox: next }).map(({ key }) => key), keys, "what takes the place of one is the same line");
 });
 
-test("only a question with a few short answers and nothing else to read is answered in the row", () => {
+test("only a question that is short with all that belongs to it is answered in the row", () => {
   const mock = new Mock();
   const [request, task] = mock.request("req-point");
   const short = { ...request, options: ["10 minutes", "5 minutes"].map((label) => ({ responseId: label, label, consequence: "" })) };
@@ -46,28 +50,50 @@ test("only a question with a few short answers and nothing else to read is answe
   assert.equal(inRow({ ...short, requestedScope: "Write to the calendar" }, task), false, "it asks to be allowed something");
   assert.equal(inRow({ ...short, original: request }, task), false, "the Lead has put it into other words");
   assert.equal(inRow({ ...short, leadNote: "Look at the costs" }, task), true, "the row says it");
-  assert.equal(inRow({ ...short, leadNote: "x".repeat(121) }, task), false);
+  for (const more of ["situation", "safeDefault", "leadNote", "ownerBecause", "recommendation"]) assert.equal(inRow({ ...short, [more]: "x".repeat(300) }, task), false, more);
+  assert.equal(inRow({ ...short, options: [{ ...short.options[0]!, consequence: "x".repeat(300) }] }, task), false);
   assert.equal(inRow({ ...short, with: "lead" }, task), false);
   assert.equal(inRow({ ...short, publication: request.publication - 1 }, task), false, "the design was approved again");
   assert.equal(inRow(short, { ...task, stage: "dropped" }), false);
 });
 
-test("an answer is suggested only if the suggestion begins with it and with no other one", () => {
-  const options = ["10 minutes", "10 minutes and a call", "5 minutes", "Zurück"].map((label) => ({ responseId: label, label, consequence: "" }));
-  const of = (recommendation?: string) => suggested({ options, ...(recommendation !== undefined && { recommendation }) })?.label;
-  assert.equal(of("5 minutes, because places are few."), "5 minutes");
-  assert.equal(of("“Zurück”."), "Zurück");
-  assert.equal(of("Not 5 minutes"), undefined);
-  assert.equal(of("10 minutes and a call"), undefined, "it begins with two of them");
-  assert.equal(of("50 minutes"), undefined);
-  assert.equal(of(undefined), undefined);
+test("an answer is suggested only if the suggestion is exactly that, and else its own words are shown", () => {
+  const options = ["10 minutes", "10 minutes and a call", "No", "Delete"].map((label) => ({ responseId: label, label, consequence: "" }));
+  const of = (recommendation?: string) => {
+    const request = { options, ...(recommendation !== undefined && { recommendation }) };
+    return [suggested(request)?.label, reasoned(request)];
+  };
+  assert.deepEqual(of(" 10 Minutes and a call. "), ["10 minutes and a call", undefined]);
+  for (const other of ["10 minutes, because places are few.", "No strong opinion", "Delete nothing", "Not 10 minutes", "."]) assert.deepEqual(of(other), [undefined, other]);
+  assert.deepEqual(of(undefined), [undefined, undefined]);
 });
 
 test("a list is accepted in the row only if that approves no design and starts nothing", () => {
   const line = { approves: false } as never;
   assert.equal(plainList({ tasks: [line, line] }), true);
   assert.equal(plainList({ tasks: [line, { approves: true } as never] }), false);
+  assert.equal(plainList({ tasks: Array(6).fill(line) }), false, "not all of the titles stand there");
   assert.equal(plainList({ tasks: [{ approves: false, starts: {} } as never] }), false);
+});
+
+test("a new task shows its priority unless it is the normal one that it would have anyway", () => {
+  const [normal, high] = (["normal", "high"] as const).map((level) => ({ priority: { level, from: "own" } }) as const);
+  assert.equal(ownPriority({}, high), undefined);
+  assert.equal(ownPriority({ priority: "low" }, normal), "low");
+  assert.equal(ownPriority({ priority: "normal" }, normal), undefined);
+  assert.equal(ownPriority({ priority: "normal" }, high), "normal", "it lowers it");
+  assert.equal(ownPriority({ priority: "normal", initiativeId: "i1" }, normal), "normal", "the initiative can have another one");
+});
+
+test("a result whose summary is long is only opened", () => {
+  const mock = new Mock();
+  const [phase, task] = mock.phase("t-late-build");
+  const project = mock.world.projects.find(({ id }) => id === task.projectId);
+  Object.assign(phase.result!, { gaps: [], summary: "Short." });
+  for (const check of phase.checks) Object.assign(check, { state: "pass", commit: phase.result!.commit });
+  assert.equal(plainResult(phase, task, project), true);
+  phase.result!.summary = "x".repeat(321);
+  assert.equal(plainResult(phase, task, project), false);
 });
 
 test("how long something waits is said in one unit", () => {
