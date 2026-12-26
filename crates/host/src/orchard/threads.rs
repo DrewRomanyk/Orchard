@@ -441,7 +441,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             detail: String::new(),
             limited_until: None,
             set_aside: None,
-            stopped: !is_ending,
+            settled: !is_ending,
             automatic: false,
             asks: store::Asks::default(),
             models: None,

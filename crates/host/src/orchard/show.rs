@@ -840,7 +840,7 @@ pub fn run(run: &store::RunView) -> Run {
             files: aside.files,
         }),
         kept: None,
-        closing: (run.ended_at.is_some() && !run.stopped).then_some(true),
+        closing: (run.ended_at.is_some() && !run.settled).then_some(true),
         models: run.models.as_ref().map(|models| {
             let models = models.iter().map(|one| Model {
                 name: one.model.clone(),

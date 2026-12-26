@@ -263,6 +263,9 @@ export interface Payer {
   more?: Pick<WriteInThread, "asks">;
 }
 
+/** Until then the Host refuses another run. */
+export const CLEANS_UP = "Orchard still cleans up after the last run. That takes a moment.";
+
 /**
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without a text it only starts one,
  * for the messages that have no answer. What stands in `children` says who pays, and is only there if something starts.
