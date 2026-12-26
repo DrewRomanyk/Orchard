@@ -66,7 +66,7 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   await main.getByRole("link", { name: "Write to the Lead" }).click();
   await page.getByLabel("Give the Lead work, or ask it something").fill("What is missing in Tide?");
   await tap(page, "Send and start the Lead");
-  await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("Two things are missing in Tide")).toBeVisible();
   await go("needs-you");
   await expect(heading(page)).toHaveText("6 things need you");
   await main.getByRole("link", { name: /^Accept the Lead’s list of 2 new tasks/ }).click();
@@ -85,7 +85,7 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await page.getByRole("radio", { name: /^Tide/ }).check();
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
   await tap(page, "Hand it over and start the Lead");
-  await expect(main.getByText("Two things are missing in Tide")).toBeVisible();
+  await expect(main.getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 
 /** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. Orchard takes an answer from the last five seconds, so it can take a second one. */
@@ -106,7 +106,7 @@ async function lookNow(page: Page, waiting: string) {
 }
 
 test("a pull request goes out and is merged, and what waited for it has a page to try", async ({ page, start, wrong }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const go = await open(page, start, "projects");
   const main = page.getByRole("main");
   await task(page, "Crumb", "Bake more than one loaf");
@@ -139,6 +139,32 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await tap(page, "Start it");
   const [tried] = await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: "Open the page in a new tab" }).click()]);
   await expect(tried.getByText("water: 233 g")).toBeVisible();
+  await tried.close();
+  // The stand-in asked for a pull request on its way. That is no row before all of it is accepted.
+  await expect(main.getByRole("group", { name: "Asked for" })).toContainText("You decide once everything of the task is accepted.");
+  const accept = async () => {
+    // A check can end while the result is on screen, and then the page asks to read that first.
+    const [yes, read] = [page.getByRole("button", { name: /^Accept commit [0-9a-f]{7}$/ }), page.getByRole("button", { name: "I read what changed" })];
+    await expect(async () => {
+      if (await read.isVisible()) await read.click();
+      await expect(yes).toBeEnabled({ timeout: 500 });
+    }).toPass({ timeout: 30_000 });
+    await yes.click();
+  };
+  await accept();
+  for (const phase of ["Verify", "Review"]) {
+    await main.getByRole("button", { name: `${phase} Ready to start` }).click();
+    const begin = page.getByRole("region", { name: `Start ${phase}` });
+    await begin.getByRole("radio", { name: /^Stand-in/ }).check();
+    await begin.getByRole("button", { name: "Start with Stand-in" }).click();
+    await accept();
+  }
+  await go("needs-you");
+  await main.getByRole("link", { name: "Decide about a pull request for this work" }).click();
+  await tap(page, "Open a pull request…");
+  await expect(page.getByLabel("Title")).toHaveValue("Show weights that a scale can show");
+  await tap(page, "Send it to tide/crumb");
+  await expect(main.getByText("#9 at tide/crumb")).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^422 .*\/pull-request$/.test(what)));
 });

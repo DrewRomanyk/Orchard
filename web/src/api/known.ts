@@ -49,6 +49,7 @@ const ANSWERS: Record<string, string> = {
   "/api/artifacts/would": "WouldAct",
   "/api/artifacts/*": "Artifact",
   "/api/projects/*/rules": "Rules",
+  "/api/projects/*/may-create": "MayCreate",
 };
 
 /** An address that stands there as it is comes before one with a star, so no ID can be taken for a word. */

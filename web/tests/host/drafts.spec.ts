@@ -1,6 +1,5 @@
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import type { Page } from "@playwright/test";
 import { expect, test } from "./orchard.ts";
 
 test("a tool leaves a draft over its own line, and the owner makes a task of it", async ({ page, orchard }) => {
@@ -10,17 +9,19 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("link", { name: "Change the settings" })).toBeVisible();
+  const project = page.url().split("/projects/")[1]!;
 
   await page.goto(`${orchard.url}#/connected-tools`);
+  await page.getByRole("radiogroup", { name: "Tool" }).getByRole("radio", { name: "Other" }).check();
   await page.getByLabel("Name").fill("My laptop");
-  await page.getByRole("button", { name: "Let it read" }).click();
+  await page.getByRole("button", { name: "Allow reading" }).click();
   const tool = page.getByRole("article", { name: "My laptop" });
-  const line = await tool.locator("code:not(p code)").last().innerText();
-  const given = { project: await projectOf(page), title: "Quiet \u202e hours", outcome: "At night nothing rings.", design: "## Outcome\n\nQuiet.\n\n## Money\n\nBuy a bell." };
+  const line = await tool.locator("code:not(p code)").innerText();
+  const given = { project, title: "Quiet \u202e hours", outcome: "At night nothing rings.", design: "## Outcome\n\nQuiet.\n\n## Money\n\nBuy a bell." };
   expect(await asked(line, given)).toContain("it may not leave drafts");
-  await tool.getByText("Let it leave drafts", { exact: true }).click();
-  await tool.getByRole("button", { name: "Let My laptop leave drafts" }).click();
-  await expect(tool).toContainText("It may leave drafts of new tasks.");
+  await tool.getByText("Allow task drafts", { exact: true }).click();
+  await tool.getByRole("button", { name: "Allow My laptop to leave drafts" }).click();
+  await expect(tool).toContainText("Can leave task drafts");
   expect(await asked(line, given)).toContain("/new?draft=1");
 
   await page.goto(`${orchard.url}#/needs-you`);
@@ -36,12 +37,6 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByText("Read a draft by")).toHaveCount(0);
 });
-
-/** The page's address of the only project has its ID. */
-async function projectOf(page: Page): Promise<string> {
-  const to = await page.locator('a[href^="#/projects/"]:not([href="#/projects/new"])').first().getAttribute("href");
-  return to!.split("/")[2]!;
-}
 
 /** What the tool hears, started with exactly the line that the page shows. */
 async function asked(line: string, given: object): Promise<string> {

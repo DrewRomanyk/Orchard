@@ -31,12 +31,10 @@
   --color-destructive: light-dark(#a4312a, #ffaca4);
   --color-destructive-soft: light-dark(#fcebe9, #40211f);
 
-  --color-needs: light-dark(#885218, #ffcb88);
-  --color-needs-soft: light-dark(#fff2da, #392c1e);
-  --color-needs-mark: light-dark(#be7018, #f5b462);
-  /* The number of things that need the owner is the loudest thing on the page, light and dark. */
-  --color-count: #ffcb88;
-  --color-count-foreground: #3f2500;
+  /* One amber for all that needs the owner. The sign and the number are the same disc, and its edge has the color of the words. */
+  --color-needs: light-dark(#a55400, #ffbd6b);
+  --color-needs-fill: light-dark(#ffcb88, #ffbd6b);
+  --color-needs-foreground: #3a2200;
   --color-working: light-dark(#245fa3, #90bff5);
   --color-working-soft: light-dark(#e3eefa, #1d3048);
   --color-done: light-dark(#26704b, #83d3a8);
@@ -65,7 +63,7 @@
   --text-xl: 1.3125rem;
   --text-xl--line-height: 1.25;
   /* Below this size, a phone zooms in as soon as one starts to type. */
-  --text-field: 1rem;
+  --text-field: max(1rem, 16px);
 
   /* What a finger needs does not grow with the text. */
   --spacing-touch: 44px;
@@ -89,11 +87,15 @@
   :root { color-scheme: light dark; }
   :root[data-scheme="light"] { color-scheme: light; }
   :root[data-scheme="dark"] { color-scheme: dark; }
+  :root[data-text="small"] { font-size: 93.75%; }
+  :root[data-text="large"] { font-size: 112.5%; }
 
-  /* The frame: a sidebar beside the page, or a bar above it with the sidebar in a drawer. */
-  :root { --side: 0px; --bar: 3rem; }
-  @media (min-width: 40rem) { :root { --side: 14.125rem; --bar: 0px; } }
+  /* The frame: a bar that says where one is, and a sidebar beside it, which folds to a row of signs, or opens as a drawer.
+     The panel at the right leaves the page at least the room that it has on the smallest screen with a sidebar. */
+  :root { --side: 0px; --bar: 3.25rem; --over: var(--bar); --panel: clamp(22rem, var(--panel-chosen, 28rem), min(60vw, 100vw - var(--side) - 25rem)); }
+  @media (min-width: 40rem) { :root { --side: 14.125rem; } }
   @media (min-width: 67.5rem) { :root { --side: 16.75rem; } }
+  @media (min-width: 40rem) { :root[data-sidebar="folded"] { --side: 3.25rem; } }
 
   /* A theme tints every surface and keeps the contrasts of Orchard's own, which a test compares. The list
      counts for whatever carries its name, so a sample can show a theme that is not chosen. */
@@ -143,5 +145,10 @@
 
   @media (prefers-reduced-motion: reduce) {
     *, ::before, ::after { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }
+  }
+  :root[data-motion="reduce"] *, :root[data-motion="reduce"] ::before, :root[data-motion="reduce"] ::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
   }
 }

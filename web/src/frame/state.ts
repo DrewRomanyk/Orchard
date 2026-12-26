@@ -1,11 +1,11 @@
 import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
 import { list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
 
-/** What the owner sees of a task at a glance. The first eleven need them. */
+/** What the owner sees of a task at a glance. The first twelve need them. */
 export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
 
 /** What holds up work comes first, so a task that needs several things shows the most urgent one. */
-const NEEDS: State[] = ["question", "result", "stopped", "unseen", "branch", "pull_request", "action", "news", "approve_design", "continue", "start"];
+const NEEDS: State[] = ["question", "result", "stopped", "unseen", "branch", "pull_request", "action", "wish", "news", "approve_design", "continue", "start"];
 
 /** The most urgent first. */
 export const byUrgency = (a: State, b: State) => NEEDS.indexOf(a) - NEEDS.indexOf(b);
@@ -74,6 +74,8 @@ export function inWords(task: TaskSummary, state: State, about: InboxItem[]): st
 /** The phases that the inbox says need the owner. */
 export const needing = (about: InboxItem[]): Set<string | undefined> => new Set(about.filter((item) => item.section === "needs_you").map((item) => item.phaseId));
 
+export const phaseWordColor = ({ id }: { id: string }, needs: Set<string | undefined>): string => (needs.has(id) ? "text-needs" : "text-muted-foreground");
+
 /** The color of a phase's piece in a row of phases. Whoever uses it also writes the word. */
 export const phaseColor = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
-  (needs.has(id) ? "bg-needs-mark" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");
+  (needs.has(id) ? "bg-needs" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");

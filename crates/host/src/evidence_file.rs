@@ -381,8 +381,9 @@ mod tests {
             assert_eq!(looked.format.sort(), EvidenceSort::Picture);
             // Cut off anywhere, it is refused or still says the same.
             for end in 0..bytes.len() {
-                let part = taken(name, &bytes[..end]);
-                assert!(part.is_ok_and(|part| part.size == looked.size) || end < 24);
+                if let Ok(part) = taken(name, &bytes[..end]) {
+                    assert_eq!(part.size, looked.size, "{name}, {end}");
+                }
             }
         }
     }

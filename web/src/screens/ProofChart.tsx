@@ -3,7 +3,8 @@ import { cn } from "cn";
 import type { Chart } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { plain } from "../text/inert.ts";
-import { drawing, sayNumber, sayTicks, type Drawing } from "../ui/table.ts";
+import { drawing, type Drawing } from "../ui/table.ts";
+import { sayNumber, sayTicks } from "../ui/words.ts";
 
 /** By their order, so a color stays with its column. What was before is always the pale one. */
 const FILL = ["fill-chart-1", "fill-chart-2", "fill-chart-3"];

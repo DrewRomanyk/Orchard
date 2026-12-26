@@ -1183,6 +1183,15 @@ impl WorkerDesk for Orchard {
         self.propose_outside(worker, call, wanted).await
     }
 
+    async fn create_artifact(
+        &self,
+        worker: &Worker,
+        call: &str,
+        wanted: CreateArtifact,
+    ) -> Reply<CreateAnswer> {
+        self.wish_for(worker, call, wanted).await
+    }
+
     async fn read_result(&self, worker: &Worker, read: ReadResult) -> Reply<ResultPart> {
         let worker = holder(worker);
         let _call = self.live.arrives(&worker).ok_or_else(over)?;
@@ -1265,6 +1274,9 @@ impl WorkerDesk for Orchard {
             LeadAnswer::Fenced => return Err(over()),
         };
         self.changed();
+        if accepted {
+            self.create_soon();
+        }
         Ok(ResultAnswered {
             result_id: answer.result_id,
             accepted,

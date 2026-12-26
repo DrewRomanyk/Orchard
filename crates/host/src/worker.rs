@@ -168,6 +168,7 @@ async fn perform<D: WorkerDesk>(
         Tool::LinkArtifact => tell(desk.link_outside(worker, read(given)?).await),
         Tool::WaitFor => tell(desk.wait_for(worker, call, read(given)?).await),
         Tool::ProposeAction => tell(desk.propose_action(worker, call, read(given)?).await),
+        Tool::CreateArtifact => tell(desk.create_artifact(worker, call, read(given)?).await),
         Tool::Finish => tell(desk.finish(worker, call, read(given)?).await),
     }
 }
@@ -227,6 +228,10 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
              yet: the owner sends it, changes it or declines it. Then go on with what does not depend \
              on it, and read `earlier` of the artifact to see how it stands. With `unsure`, nobody \
              knows whether it happened, so never try it again."
+        }
+        (Tool::CreateArtifact, _) => {
+            "Only `opened` means that it is there. With `waits` or `asks` nothing has left yet, and \
+             nothing for you depends on it. Go on with your work."
         }
         (Tool::WaitFor, _) => {
             "Your work is saved, and Orchard waits now. This run has ended. End your turn now."
@@ -425,6 +430,13 @@ mod tests {
                 "input": [{"name": "percent", "value": "25"}],
             }),
         );
+        fits::<CreateArtifact>(
+            Tool::CreateArtifact,
+            json!({
+                "task": "t-1", "why": "The team reads it there.",
+                "input": [{"name": "title", "value": "Ring at eight"}, {"name": "draft", "value": "true"}],
+            }),
+        );
         fits::<WaitFor>(
             Tool::WaitFor,
             json!({
@@ -445,6 +457,7 @@ mod tests {
             json!({"answers": 1, "text": "Two tasks are left."}),
         );
         let mut list = example("proposal/example.json");
+        list["message"] = 1.into();
         fits::<ProposeTasks>(Tool::ProposeTasks, list.clone());
         let line = &mut list["tasks"][0];
         line["initiative"] = "i-1".into();

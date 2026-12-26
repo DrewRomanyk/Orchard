@@ -66,6 +66,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/bring-back BringBack → Task
  * POST   /api/tasks/:id/pull-request SendPullRequest → Task  Sends it to GitHub, after the answer
  * POST   /api/tasks/:id/pull-request/finish FinishPullRequest → Task  Goes on with one that is half there
+ * POST   /api/tasks/:id/wish/decline DeclineWish → Task  Opens nothing that somebody asked for, and no right opens anything for the task any more
+ * POST   /api/tasks/:id/wish/put-away PutWishAway → Task  Takes one off the page that is out of date
+ * POST   /api/tasks/:id/wish/let-rule-count LetRuleCount → Task  The right counts for the task again, after a no
  * POST   /api/tasks/:id/pull-request/leave LeavePullRequest → Task  Leaves that one as it is
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision
@@ -96,7 +99,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/lead/notes      Changes
  * GET    /api/projects/:id/lead/messages?before=n LeadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
- * GET    /api/projects/:id/proposals      Proposal[]   The Lead's newest list of new tasks, or none
+ * GET    /api/projects/:id/proposals      Proposal[]   The Lead's open lists of new tasks, one for each message, and the last decided ones
  * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks, or none
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
  * GET    /api/projects/:id/feedback        Feedback[], newest first
@@ -142,6 +145,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/actions/:id/settle SettleAction → ArtifactAction   Whether an unsure one happened
  * GET    /api/projects/:id/rules           Rules       Who may trigger which action. Without a rule only the owner
  * POST   /api/projects/:id/rules SetRule → Rules   For the project, or an exception for one task or one artifact
+ * GET    /api/projects/:id/may-create      MayCreate   Who may open a pull request besides the owner, and a sentence for each choice. Asks GitHub
+ * POST   /api/projects/:id/may-create SetMayCreate → MayCreate  Gives that right, or takes it back
  * POST   /api/projects/:id/rules/end EndRules → Rules   Only the owner may again, for all actions
  * GET    /api/threads                      Thread[]    Talks that belong to no project. The one with the newest message comes first
  * POST   /api/threads            StartThread → Thread  Also starts its agent

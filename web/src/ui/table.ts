@@ -73,9 +73,3 @@ export function drawing([head, ...rows]: string[][], { kind, x, y, before }: Cha
   const places = names.map((_, i) => (far ? (far[i]! - far[0]!) / (far.at(-1)! - far[0]!) : kind === "bar" ? (i + 0.5) / names.length : names.length === 1 ? 0.5 : i / (names.length - 1)));
   return { names, series, places, ticks: ticksFor(least, most, kind === "bar") };
 }
-
-const short = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-const full = new Intl.NumberFormat("en", { maximumSignificantDigits: 6 });
-export const sayNumber = (value: number): string => full.format(value);
-/** All numbers of one axis in one style. */
-export const sayTicks = (ticks: number[]): string[] => ticks.map((tick) => (ticks.some((one) => Math.abs(one) >= 10_000) ? short : full).format(tick));

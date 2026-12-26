@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { drawing, rowsOf, sayTicks, ticksFor } from "../../src/ui/table.ts";
+import { drawing, rowsOf, ticksFor } from "../../src/ui/table.ts";
+import { sayTicks } from "../../src/ui/words.ts";
 
 const CASES = JSON.parse(readFileSync(new URL("../../../contracts/worker-tools/tables.json", import.meta.url), "utf8")) as { text: string; rows?: string[][] }[];
 

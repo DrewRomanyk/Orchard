@@ -23,6 +23,7 @@ append .orchard-proof/off.csv Water,0.1,0
 append .orchard-proof/off.csv Salt,0.16,0
 append .orchard-proof/off.csv Yeast,0.169,0
 call attach_evidence {"claim": "How many grams each weight is off from the next half gram", "method": "recipe(333), and the difference to the nearest 0.5 g", "observed": "Nothing is off any more. Before, the yeast was off by 7 %.", "file": ".orchard-proof/off.csv", "chart": {"kind": "bar", "x": "part", "y": ["before", "now"], "before": "before"}}
+call create_artifact {"input": [{"name": "title", "value": "Show weights that a scale can show"}, {"name": "text", "value": "The page showed 233.1 g of water. Now every weight is in steps of half a gram."}], "why": "Two people of Crumb bake from this page and wait for it."}
 call finish_phase {"summary": "Every weight is one that a kitchen scale can show, in steps of half a gram.", "gaps": ["Only tried with 333 grams."]}
 finish
 

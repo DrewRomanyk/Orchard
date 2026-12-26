@@ -200,9 +200,9 @@ const EXACT: u64 = (1 << 53) - 1;
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
 const COUNTED: &str = "added after approval asks attempt choice commits draft drafts everyHours \
-    files generation had id more n newest news number numbers onto openTasks others override pace \
-    pause plan plugins proposal publication questions reading removed revision save setting steering tries \
-    unseen version wording wordings working";
+    files generation had id message more n newest news number numbers onto openTasks others override pace \
+    pause plan plugins proposal publication questions reading removed revision rule save setting steering \
+    tries unseen version wording wordings working";
 
 /// An agent can write any number here, so its contract has the bound.
 const WRITTEN: &str = "line";
@@ -213,6 +213,9 @@ const OUTSIDE: &str = "atLeast atMost is step value was";
 
 /// The runner holds the first as one byte, and the store the other as four.
 const SMALL: &str = "left minutes";
+
+/// Of a file that a worker attached. `evidence_file.rs` refuses a larger one before it is kept.
+const SHOWN: &str = "height size width";
 
 /// A new number that belongs in neither, such as one of bytes that a tool reports, needs a bound
 /// where it comes in, or goes to the page as text.
@@ -236,6 +239,7 @@ fn no_number_loses_digits_in_the_page() {
     let outside = OUTSIDE.split_whitespace();
     let known = (COUNTED.split_whitespace())
         .chain(SMALL.split_whitespace())
+        .chain(SHOWN.split_whitespace())
         .chain([WRITTEN])
         .chain(outside)
         .collect();
