@@ -264,7 +264,7 @@ export interface Payer {
 }
 
 /** Until then the Host refuses another run. */
-export const CLEANS_UP = "Orchard still cleans up after the last run. That takes a moment.";
+export const CLEANS_UP = "Orchard still cleans up after the last run. That takes a moment. If it takes longer than a minute, the end of its log says what may still run.";
 
 /**
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without a text it only starts one,

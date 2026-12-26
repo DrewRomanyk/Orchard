@@ -172,7 +172,10 @@ const endedWord: Record<NonNullable<Run["ending"]>, string> = {
   lost: "lost contact",
 };
 
-/** The owner or Orchard stopped it, and nobody knows yet that nothing of it works on. A plugin may never say so. */
+/**
+ * The owner or Orchard stopped it, and Orchard still cleans up. Something of it may work on, and a plugin may never say that
+ * nothing does. Or it is gone and only its edits are not kept yet. So the words for it say neither.
+ */
 export const isStopping = ({ ending, closing }: Run) => ending === "stopped" && closing === true;
 
 /** Completes "The last worker …". */
@@ -180,7 +183,7 @@ export const howItEnded = (run: Run) => (isStopping(run) ? "was told to stop" : 
 
 export function runWord(run: Run): string {
   if (!run.endedAt) return "Working now";
-  if (isStopping(run)) return "Being stopped";
+  if (isStopping(run)) return "Told to stop";
   return run.ending ? endingWord[run.ending] : "Ended";
 }
 

@@ -3195,6 +3195,82 @@ hang
     assert!(silent.contains("reply_to_owner"), "{silent}");
 }
 
+/// The page offers to write to a stopped Lead only once Orchard takes that. Each moment is held, so
+/// none depends on how long the cleaning up takes.
+#[test]
+fn a_stopped_lead_is_shown_as_ending_until_its_edits_are_kept() {
+    let place = Place::new();
+    place.script("lead", "call take_messages {}\nhang\n");
+    let points = "stop recorded|run stopped|aside recorded";
+    let (orchard, hold) = Orchard::start_and_hold_at(&place, points);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let path = format!("/api/projects/{project}/lead/messages");
+    let write = |text: &str, generation: i64, newest: i64| {
+        json!({
+            "text": text, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": generation, "working": false,
+            "newest": newest, "reviewed": false,
+        })
+    };
+    orchard.tap(&path, &write("What is left?", 0, 0));
+    let began = Instant::now();
+    while orchard.get(&path)[0]["state"] != "with_lead" {
+        assert!(began.elapsed().as_secs() < 30, "it never read the message");
+        sleep(Duration::from_millis(40));
+    }
+    let lead = || orchard.get("/api/projects")[0]["lead"].clone();
+    assert_eq!(lead()["isEnding"], false);
+
+    hold.on();
+    let stop = format!("/api/projects/{project}/lead/stop");
+    std::thread::scope(|scope| {
+        let stops = scope.spawn(|| orchard.tap(&stop, &json!({ "generation": 1 })));
+        // It is cut off, and nobody told its agent yet.
+        hold.until_there();
+        let now = lead();
+        assert_eq!(
+            (&now["status"], &now["isEnding"]),
+            (&json!("stopped"), &json!(true))
+        );
+        let run = &now["run"];
+        assert_eq!(
+            (&run["endedAt"], &run["closing"]),
+            (&Value::Null, &Value::Null)
+        );
+        hold.on();
+        hold.go_on();
+        stops.join().unwrap();
+    });
+    // Nothing of it runs, and its edits are not kept.
+    hold.until_there();
+    let now = lead();
+    assert_eq!(
+        (&now["isEnding"], &now["run"]["closing"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(now["run"]["ending"], "stopped");
+    let (status, said) = orchard.refused(&path, &write("Go on.", 1, 1));
+    assert!(
+        status == 422 && said.contains("the end of its log says"),
+        "{said}"
+    );
+    hold.on();
+    hold.go_on();
+    hold.until_there();
+    let now = lead();
+    assert_eq!(
+        (&now["isEnding"], &now["run"]["closing"]),
+        (&json!(false), &Value::Null)
+    );
+    hold.go_on();
+    orchard.tap(&path, &write("Go on.", 1, 1));
+    let now = lead();
+    assert_eq!(
+        (&now["run"]["generation"], &now["isEnding"]),
+        (&json!(2), &json!(false))
+    );
+}
+
 /// Whatever left the message, a Host that starts tells the owner, and one tap gets the answer.
 #[test]
 fn the_owner_learns_that_a_message_waits_for_their_tap() {

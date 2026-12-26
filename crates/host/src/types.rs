@@ -500,6 +500,9 @@ sent! {
         /// A worker's question may start it. Always false on a Claude plan.
         starts_itself: bool,
         status: LeadStatus,
+        /// Orchard still cleans up after the last run, so no other one can start yet. True from the
+        /// moment it is stopped, before `run` has an end. If it takes long, the log says why.
+        is_ending: bool,
         /// Questions and results that it got since the owner last did something in the project.
         had: i64,
         /// Asking it needs the owner to say they looked at what its last run did.

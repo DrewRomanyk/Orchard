@@ -244,7 +244,7 @@ test("the owner takes back an account of a plugin, and reads which agents end wi
   // The plugin has not said yet that nothing of it is left.
   await page.goto(`${orchard.url}#/tasks/${task.id}`);
   const phase = page.locator("#phase-t-pays-review");
-  await expect(phase).toContainText("Being stopped");
+  await expect(phase).toContainText("Told to stop");
   const card = page.getByRole("region", { name: "Continue Review" });
   await expect(card).toContainText("The last worker was told to stop at");
   await expect(card).toContainText("Orchard ends this run, because you took back your yes to its account.");

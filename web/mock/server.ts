@@ -320,6 +320,8 @@ export class Mock {
       throw outdated("This has changed since the page showed it.");
     const waits = talk.filter((one) => one.from === "owner" && one.state !== "answered");
     if (text === undefined && (working || !waits.length)) throw new Refused("invalid", "Write a note, so the next worker knows why.");
+    if (!working && lead.isEnding)
+      throw new Refused("blocked", "Orchard has not confirmed yet that the last worker stopped. If this takes longer than a minute, the end of its log says what may still run. End that, or restart your computer.");
     if (!working && lead.needsReview && !body.reviewed)
       throw new Refused("blocked", "The Lead's last run did not end normally, and it had its own logins. Look at what it did and say so first.");
     if (text !== undefined) {
@@ -587,7 +589,7 @@ export class Mock {
       }
       if (taskId === undefined) {
         this.#leadRests(projectId!, detail);
-        Object.assign(this.project(projectId!).lead!, { status: "stopped", needsReview: true, waiting: [] });
+        Object.assign(this.project(projectId!).lead!, { status: "stopped", isEnding: true, needsReview: true, waiting: [] });
         continue;
       }
       const [phase] = this.phase(phaseId);
@@ -2149,7 +2151,7 @@ export class Mock {
       if (body.startsItself && account.starts === "ask" && account.byUse === undefined) throw new Refused("forbidden", `${account.name} never starts by itself.`);
       if (body.startsItself) this.#canAskAlone(account, body.asks);
       else this.#canAsk(account, body.asks);
-      const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, had: 0, needsReview: false, waiting: [] };
+      const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, isEnding: false, had: 0, needsReview: false, waiting: [] };
       project.lead = { ...before, accountId: account.id, startsItself: body.startsItself, ...(body.asks && { asks: body.asks }) };
     }
     this.changed([], [project.id]);

@@ -29,7 +29,7 @@ export function ToLead({ project, paused, lead, talk, written, focus, change, th
 }) {
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   return (
-    <Send to={theLead(project, lead)} talk={talk} paused={paused} {...(written && { written })} focus={focus} change={change} {...(thread && { thread })} {...(next && { next })} off={lead.run?.closing ? CLEANS_UP : undefined} payer={{
+    <Send to={theLead(project, lead)} talk={talk} paused={paused} {...(written && { written })} focus={focus} change={change} {...(thread && { thread })} {...(next && { next })} off={lead.isEnding ? CLEANS_UP : undefined} payer={{
       account,
       facts: { accounts: account ? [terms(account)] : [] },
       // What a start costs is nothing to a message that starts none. Another account is another reader.
