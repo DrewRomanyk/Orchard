@@ -83,7 +83,7 @@ for (const { tool, sample, title, shows, says } of [
   { tool: "codex", sample: "codex-steps.documentation", title: /^Worked.* · 1 command$/, shows: [[/^Ran npm test/, "12 passed"], ["Look for every place", "Only src/list.ts uses it."], ["Plan, 2 of 2 done", "Change it"]] },
   { tool: "codex", sample: "codex-finished.capture", title: /^Worked.* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "Operation not permitted"], [/^Changed .*b\.txt/, "b.txt"]] },
   { tool: "antigravity", sample: "antigravity-finished.capture", title: /^Worked.* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "sh checks.sh"], [/^Changed .*b\.txt/, "b.txt"]] },
-  { tool: "antigravity", sample: "antigravity-refused-tools.capture", title: /^Worked.* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "Operation not permitted"]], says: /^It tried search_web and was refused: .* pomelo season$/ },
+  { tool: "antigravity", sample: "antigravity-refused-tools.capture", title: /^Worked.* · 1 command · 1 file/, shows: [[/^Ran sh checks\.sh/, "Operation not permitted"]], says: /^It tried search_web and was refused: .*\spomelo season$/s },
 ] as { tool: string; sample: string; title: RegExp; shows: [string | RegExp, string][]; says?: RegExp }[]) {
   test(`the lines of ${sample} become steps that one can open`, async ({ page, orchard }) => {
     const file = join(orchard.dir, "lines.jsonl");
