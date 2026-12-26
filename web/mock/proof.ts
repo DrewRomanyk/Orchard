@@ -16,7 +16,7 @@ const FILES = {
   before: file(".orchard-proof/saves-before.webp", "picture", "image/webp", picture("saves-before.webp"), SIZE),
   table: file(".orchard-proof/waits.csv", "table", TEXT, "Late by,Before,Now\n1 s,410,32\n10 s,380,30\n1 min,350,31\n1 h,120,29\n"),
   line: file(".orchard-proof/time.csv", "table", TEXT, "Saves,Before,Now\n10,2.1,1.9\n100,2.6,2.0\n1000,7.9,2.2\n5000,,2.6\n10000,61.5,3.1\n"),
-  text: file("docs/report.md", "text", TEXT, "# What was tried\n\n- 100 late saves of a stopped worker\n- The same after a restart\n\nSee [the log](https://example.com/log).\n\n| Case | Refused |\n|---|---|\n| Late | 100 |\n| Repeated | 0 |\n"),
+  text: file("docs/report.md", "text", TEXT, "# What was tried\n\n- 100 late saves of a stopped worker\n- The same after a restart\n\nSee [the log](https://example.com/log).\n"),
   data: file(".orchard-proof/cases.json", "data", TEXT, JSON.stringify([{ case: "Late save", refused: 100, word: "stopped" }, { case: "After a restart", refused: 100, word: "outdated" }])),
   page: file(".orchard-proof/report.html", "page", "", "<title>Report</title><style>body{font:16px system-ui;padding:2rem}</style><h1>100 of 100 late saves refused</h1><p id=by></p><script>document.getElementById('by').textContent = 'Drawn by the page'</script>"),
   video: file(".orchard-proof/late.webm", "video", "video/webm", picture("late.webm")),

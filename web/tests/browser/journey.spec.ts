@@ -320,7 +320,7 @@ test("accepting a commit over a failed check takes a second, plain step", async 
   const result = page.getByRole("article", { name: "Result of Build" });
   await expect(result).toContainText("Recovery journey Failed");
   await expect(result).toContainText("Not tried with two Orchards on one computer.");
-  await result.getByRole("button", { name: "Check output and 2 claims, 1 outdated" }).click();
+  await result.getByRole("button", { name: "Check output and 4 claims, 1 outdated" }).click();
   const inspector = opened(page);
   await expect(inspector).toContainText("late_save_after_restart ... FAILED");
   await expect(inspector).toContainText("Outdated claim");
@@ -406,7 +406,7 @@ test("send a result back with a note", async ({ page, orchard }) => {
   orchard.mock.changed([task.id], []);
   await expect(result.getByRole("group", { name: "With the note" }).getByRole("listitem")).toHaveCount(2);
   // The next result may have the same commit, but these claims were for the one that went back.
-  await result.getByRole("button", { name: "Check output and 2 claims, 2 outdated" }).click();
+  await result.getByRole("button", { name: "Check output and 4 claims, 4 outdated" }).click();
   await expect(opened(page)).toContainText("Outdated claimFor an earlier result of a41f09c");
 });
 
@@ -544,7 +544,8 @@ test("text from a worker stays text", async ({ page, orchard }) => {
     await expect(page.getByRole("heading", { level: 1 })).toContainText(heading!);
     await expect(page.getByText("[U+202E]evorppa").first()).toBeVisible();
     await audit(page);
-    expect(await page.locator("img, iframe, a[href*=evil], [style]").count()).toBe(0);
+    // Only the worker's own pictures, and the line in one that shows before and after.
+    expect(await page.locator('img:not([src^="blob:"]), iframe, a[href*=evil], [style]:not([style^="--at:"])').count()).toBe(0);
     expect(await page.content()).not.toMatch(/[\u202E\u0000\u001b]/);
   }
   expect(page.url()).toContain(orchard.url);

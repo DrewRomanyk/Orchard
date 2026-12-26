@@ -94,8 +94,8 @@ test("a picture opens large, the arrow keys go on to the next one, and a slider 
 test("what the pointer is on is said in numbers", async ({ page, orchard }) => {
   await all(orchard, page);
   const chart = one(page, "How long a save takes, in milliseconds");
-  const drawn = (await chart.getByRole("img").boundingBox())!;
-  await page.mouse.move(drawn.x + drawn.width - 6, drawn.y + 40);
+  const drawn = chart.getByRole("img");
+  await drawn.hover({ position: { x: (await drawn.boundingBox())!.width - 6, y: 40 } });
   await expect(chart).toContainText("Before61.5");
   await expect(chart).toContainText("Now3.1");
   await expect(chart).toContainText("Saves 10000");
@@ -104,7 +104,7 @@ test("what the pointer is on is said in numbers", async ({ page, orchard }) => {
 test("text, tables and data stand there as such, and nothing in them is a link", async ({ page, orchard }) => {
   await all(orchard, page);
   await expect(one(page, "Everything that was tried").getByRole("heading", { name: "What was tried" })).toBeVisible();
-  await expect(one(page, "Each case and the word of its refusal")).toContainText("After a restart");
+  await expect(one(page, "Each case and the word of its refusal").getByText("After a restart", { exact: true })).toBeVisible();
   await expect(part(page).getByRole("link")).toHaveCount(0);
   await expect.poll(() => one(page, "A late save on its way").locator("video").evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(320);
   await audit(page);
@@ -161,17 +161,18 @@ test("only what was shown of this very commit counts, and something new has to b
   const [phase] = mock.phase("t-late-build");
   phase.checks = phase.checks.map((check) => ({ ...check, state: "pass" }));
   const [pair, table] = everyWay(phase.result!.commit);
-  phase.evidence = [pair!, { ...table!, commit: "77d0e1b4c9aa", current: false }];
+  const other = { ...table!, commit: "77d0e1b4c9aa", current: false };
+  phase.evidence = [pair!, other];
   await orchard.open("tasks/t-late?phase=t-late-build");
   await expect(part(page).getByRole("listitem")).toHaveCount(1);
   const accept = card(page).getByRole("button", { name: /^Accept commit/ });
   await expect(accept).toHaveAttribute("aria-disabled", "false");
-  phase.evidence = [{ ...pair!, file: { ...pair!.file!, id: 2 } }];
+  phase.evidence = [{ ...pair!, file: { ...pair!.file!, id: 2 } }, other];
   mock.changed(["t-late"], []);
   await expect(card(page)).toContainText("Changed while you were here: the worker’s claims");
   await expect(accept).toHaveAttribute("aria-disabled", "true");
   // What it was accepted by stays, also once a newer commit is there.
-  phase.evidence = [{ ...pair!, current: false }];
+  phase.evidence = [{ ...pair!, current: false }, other];
   phase.result!.decision = { kind: "accepted", by: "Drew", at: "2026-12-21T09:00:00Z" };
   phase.status = "done";
   mock.changed(["t-late"], []);

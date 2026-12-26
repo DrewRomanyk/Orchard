@@ -193,7 +193,8 @@ async fn a_panel_comes_closed_and_only_into_a_frame_of_the_page() {
 #[tokio::test]
 async fn what_evidence_shows_comes_only_to_the_page_of_the_owner() {
     let host = host();
-    let answer = host.ask("GET", "/api/evidence/1", &host.page(), "").await;
+    let signed = host.signed(&host.sign_in().await);
+    let answer = host.ask("GET", "/api/evidence/1", &signed, "").await;
     assert_eq!((answer.status, &*answer.body), (200, PICTURE));
     let is = |name, value| assert_eq!(answer.header(name), Some(value), "{}", answer.head);
     is("content-type", "image/png");
@@ -203,13 +204,15 @@ async fn what_evidence_shows_comes_only_to_the_page_of_the_owner() {
     is("cache-control", "no-store");
     is("cross-origin-resource-policy", "same-origin");
     // As a picture on another page would ask, and as one on this page would.
-    let mut without_key = host.page();
+    let mut without_key = signed.clone();
     without_key.retain(|(name, _)| *name != PAGE_KEY);
-    let answer = (host.ask("GET", "/api/evidence/1", &without_key, "")).await;
-    assert_eq!(answer.status, 401, "{}", answer.body);
+    for nobody in [without_key, host.page()] {
+        let answer = host.ask("GET", "/api/evidence/1", &nobody, "").await;
+        assert_eq!(answer.status, 401, "{}", answer.body);
+    }
     for nowhere in ["2", "x", "-1", "1/", "../1", "%2e%2e%2f1"] {
         let path = format!("/api/evidence/{nowhere}");
-        let answer = host.ask("GET", &path, &host.page(), "").await;
+        let answer = host.ask("GET", &path, &signed, "").await;
         assert!([400, 404].contains(&answer.status), "{nowhere}");
         assert!(!answer.body.contains(PICTURE));
     }
@@ -1075,7 +1078,10 @@ async fn every_route_does_its_own_work_for_the_owner() {
     for (route, path, about) in contract() {
         let method = route.split(' ').next().unwrap();
         // These have cases of their own.
-        if about.ends_with("Session") || path == "/api/events" || path.ends_with("/budget") {
+        if about.ends_with("Session")
+            || ["/api/events", "/api/evidence/:id"].contains(&path)
+            || path.ends_with("/budget")
+        {
             continue;
         }
         let (path, about) = (

@@ -128,7 +128,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         Route::new(Access::Owner, Method::DELETE, "/api/session", sign_out),
         read("/api/events", events),
         Route::new(Access::Panel, Method::GET, "/panels/{address}", a_panel),
-        read("/api/evidence/{file}", an_evidence_file),
+        read("/api/evidence/{id}", an_evidence_file),
         show!("/api/inbox", inbox),
         change(
             "/api/inbox/sorted",

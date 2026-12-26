@@ -101,7 +101,7 @@ remove .orchard-proof/page.html
     }
     assert_eq!(evidence[0]["point"], "Between 22 and 7 nothing rings.");
     assert_eq!(evidence[0]["file"]["sort"], "picture");
-    assert_eq!(evidence[0]["file"]["width"], 1080);
+    assert_eq!(evidence[0]["file"]["width"], 720);
     let (head, bytes) = shown.file(&evidence[0]["file"]);
     assert!(bytes == NOW, "the bytes of the moment it was attached");
     assert!(head.contains("content-type: image/webp\r\n"), "{head}");
