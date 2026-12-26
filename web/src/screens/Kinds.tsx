@@ -1,24 +1,25 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
-import type { AgreeToKind, Kind, KindAction, Kinds, LookAtOverride, OverrideLook, RemoveOverride, SetOverride, TakeBackKind, WhoMay } from "../api/types.ts";
+import type { AgreeToKind, FieldType, Kind, KindAction, Kinds, TakeBackKind, WhoMay } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Tick } from "../components/choice.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
+import { Textarea } from "../components/textarea.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
-import { actionOverride, actionPlaces, extraOverrideActions, fieldOverride, fieldTypeWord, hiddenDefaultActions, overridePlaces, valueSaid, whoIn, whoLabel, withActionOverride, withFieldReset, withoutActionOverrides, type OverrideAction } from "../ui/kinds.ts";
+import { actionOverride, actionPlaces, alsoOrders, canEdit, editedAction, extraOverrideActions, fieldOverride, fieldTypeWord, hiddenDefaultActions, overridePlaces, valueSaid, ruleSaid, whoIn, whoLabel, widerAction, withActionOverride, withFieldReset, withoutActionOverrides, type ActionEdit } from "../ui/kinds.ts";
 import { Act, Facts, Field, Missing, More, Title, Wait, When } from "../ui/parts.tsx";
 import { closePanel, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useHost, useRead } from "../ui/use.ts";
+import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
 import { KindIcon, Trust } from "./Artifact.tsx";
-import { Different, DifferentNow, LookThenYes } from "./Different.tsx";
+import { Different, DifferentNow, LooksThenYes, LookThenYes } from "./Different.tsx";
 import { BringIn, CopyAgain, LeaveNewer, TakeOut } from "./KindFolder.tsx";
 
 // Sorts of artifacts, each from one folder with a program. Its program runs with the owner's rights, so the owner reads
@@ -129,10 +130,16 @@ export function KindPage({ id }: { id: string }) {
   );
 }
 
+/** The text is made of what counts when it is shown, so it takes back nothing that was changed meanwhile. */
+type Reset = (label: string, text: (kind: Kind) => string | undefined) => void;
+
 function KindDetail({ kind }: { kind: Kind }) {
   const { id, title, version, icon, description, agreedAt, yesAt, changed, why, own, people, everyone, copiedFrom, newer, override, settings } = kind;
   const again = agreedAt === undefined && changed.length > 0;
-  const [reverting, setReverting] = useState<{ label: string; text: string | undefined }>();
+  const [reverting, setReverting] = useState<{ label: string; text: (kind: Kind) => string | undefined }>();
+  // The tap was further down on the page.
+  const reset = useRef<HTMLElement>(null);
+  useEffect(() => { reset.current?.focus(); }, [reverting]);
   const hidden = hiddenDefaultActions(kind);
   const extras = extraOverrideActions(kind);
   const hasActions = kind.actions.length > 0 || hidden.length > 0 || extras.length > 0;
@@ -189,12 +196,12 @@ function KindDetail({ kind }: { kind: Kind }) {
 
       {/* One-tap reset preview card when the owner clicks "Back to original" on an action, field, or the whole type. */}
       {reverting && (
-        <section aria-label="Reset to Orchard’s version" className="grid gap-3 rounded-lg border border-border bg-muted p-4">
+        <section key={reverting.label} ref={reset} tabIndex={-1} aria-label="Reset to Orchard’s version" className="grid gap-3 rounded-lg border border-border bg-muted p-4">
           <div className="flex items-start justify-between gap-3">
             <p className="font-semibold"><Inert text={reverting.label} /></p>
             <Button variant="ghost" size="sm" onClick={() => setReverting(undefined)}>Cancel</Button>
           </div>
-          <LookThenYes kind={kind} text={reverting.text} sent={`reset ${id}`} say={`“${title}” updated`} done={() => setReverting(undefined)}>
+          <LookThenYes kind={kind} text={reverting.text(kind)} sent={`reset ${id}`} say={`“${title}” updated`} done={() => setReverting(undefined)}>
             Confirm reset
           </LookThenYes>
         </section>
@@ -218,7 +225,7 @@ function KindDetail({ kind }: { kind: Kind }) {
                 <ActionRow key={action.name} kind={kind} action={action} onReset={(label, text) => setReverting({ label, text })} />
               ))}
               {hidden.map((name) => (
-                <HiddenActionRow key={name} kind={kind} name={name} onReset={(label, text) => setReverting({ label, text })} />
+                <HiddenActionRow key={name} name={name} onReset={(label, text) => setReverting({ label, text })} />
               ))}
               {extras.map((name) => (
                 <ExtraActionRow key={name} kind={kind} name={name} onReset={(label, text) => setReverting({ label, text })} />
@@ -236,7 +243,7 @@ function KindDetail({ kind }: { kind: Kind }) {
               <h2 id="different-from-orchard" className="text-base font-semibold">Different from Orchard’s version</h2>
               <ChangedMark label={count(override.changes.length, "change")} />
             </div>
-            <Button variant="outline" size="sm" onClick={() => setReverting({ label: `Reset all changes on “${title}” back to Orchard’s version?`, text: undefined })}>
+            <Button variant="outline" size="sm" onClick={() => setReverting({ label: `Reset all changes on “${title}” back to Orchard’s version?`, text: () => undefined })}>
               Back to original
             </Button>
           </div>
@@ -313,59 +320,48 @@ function KindDetail({ kind }: { kind: Kind }) {
   );
 }
 
-function ActionRow({ kind, action, onReset }: { kind: Kind; action: KindAction; onReset: (label: string, text: string | undefined) => void }) {
+function ActionRow({ kind, action, onReset }: { kind: Kind; action: KindAction; onReset: Reset }) {
   const def = actionOverride(kind, action.name);
   const places = actionPlaces(kind, action.name);
   const changed = Object.keys(action.from).length > 0 || def !== undefined || places.length > 0;
-  const effectiveTitle = def?.title ?? action.title;
-  const originalTitle = action.standsInFor ?? (def?.title && def.title !== action.title ? action.title : undefined);
   const defaultWho = whoIn(kind, action.name)?.who;
   const whoText = whoLabel[defaultWho ?? "owner"];
-  const fixedEntries: { key: string; label: string; value: string }[] = action.fixed.length > 0
-    ? action.fixed.map(({ name, title: label, value, valueTitle }) => ({ key: name, label, value: valueTitle ?? valueSaid(undefined, value) }))
-    : Object.entries(def?.with ?? {}).map(([key, value]) => ({
-      key,
-      label: action.input.find((one) => one.name === key)?.title ?? key,
-      value: valueSaid(undefined, value),
-    }));
-  const runsBase = def?.does && def.does !== action.name ? kind.actions.find((one) => one.name === def.does)?.title ?? def.does : undefined;
+  const titleOf = (name: string) => kind.actions.find((one) => one.name === name)?.title ?? name;
+  const runsBase = def?.does && def.does !== action.name ? titleOf(def.does) : undefined;
   const placeSummaries = places.map((place) => {
     const over = actionOverride(kind, action.name, place);
     if (!over) return null;
     const parts: string[] = [];
     if (over.hide) parts.push("hidden");
+    if (over.does) parts.push(`does “${titleOf(over.does)}”`);
     if (over.title) parts.push(`called “${over.title}”`);
     if (over.with) for (const [k, v] of Object.entries(over.with)) parts.push(`${action.input.find((one) => one.name === k)?.title ?? k}: ${valueSaid(undefined, v)}`);
     if (over.who) parts.push(whoLabel[over.who.may]);
     return { place, summary: parts.join(", ") || "changed" };
   }).filter((one): one is { place: string; summary: string } => one !== null);
 
-  const resetAllForAction = () => {
-    onReset(`Reset “${effectiveTitle}” back to Orchard’s version?`, withoutActionOverrides(kind, action.name));
-  };
-
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] items-start gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1.5fr)_11.5rem]">
       <div className="grid min-w-0 gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <PanelLink panel={actionPanelId(kind.id, action.name)} className="font-semibold text-foreground no-underline hover:underline">
-            <Inert text={effectiveTitle} />
+            <Inert text={action.title} />
           </PanelLink>
           {changed && <ChangedMark />}
         </div>
-        {originalTitle && (
+        {action.standsInFor && (
           <p className="text-xs text-muted-foreground">
-            <s className="text-muted-foreground"><Inert text={originalTitle} /></s> → <span className="font-medium text-foreground"><Inert text={effectiveTitle} /></span>
+            <s className="text-muted-foreground"><Inert text={action.standsInFor} /></s> → <span className="font-medium text-foreground"><Inert text={action.title} /></span>
           </p>
         )}
       </div>
       <div className="grid min-w-0 gap-1 text-sm text-muted-foreground">
-        <p><Inert text={def?.says ?? action.says} /></p>
+        <p><Inert text={action.says} /></p>
         {runsBase && <p className="text-xs text-muted-foreground">Uses <span className="font-medium text-foreground"><Inert text={runsBase} /></span></p>}
-        {fixedEntries.length > 0 && (
+        {action.fixed.length > 0 && (
           <p className="text-xs text-foreground">
-            {fixedEntries.map(({ key, label, value }, i) => (
-              <span key={key}>{i > 0 && " · "}<span className="text-muted-foreground"><Inert text={label} />: </span><code className="rounded-sm bg-muted px-1 py-0.5 font-mono"><Inert text={value} /></code></span>
+            {action.fixed.map(({ name, title, value, valueTitle }, i) => (
+              <span key={name}>{i > 0 && " · "}<span className="text-muted-foreground"><Inert text={title} />: </span><code className="rounded-sm bg-muted px-1 py-0.5 font-mono"><Inert text={valueTitle ?? valueSaid(undefined, value)} /></code></span>
             ))}
           </p>
         )}
@@ -382,7 +378,7 @@ function ActionRow({ kind, action, onReset }: { kind: Kind; action: KindAction; 
           <ChevronRight className="size-3.5 text-muted-foreground" />
         </PanelLink>
         {changed && (
-          <button type="button" className="link text-xs" onClick={resetAllForAction}>
+          <button type="button" className="link text-xs" onClick={() => onReset(`Reset “${action.title}” back to Orchard’s version?`, (now) => withoutActionOverrides(now, action.name))}>
             Back to original
           </button>
         )}
@@ -391,7 +387,7 @@ function ActionRow({ kind, action, onReset }: { kind: Kind; action: KindAction; 
   );
 }
 
-function HiddenActionRow({ kind, name, onReset }: { kind: Kind; name: string; onReset: (label: string, text: string | undefined) => void }) {
+function HiddenActionRow({ name, onReset }: { name: string; onReset: Reset }) {
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-4 gap-y-2 px-4 py-3 text-muted-foreground sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1.5fr)_11.5rem]">
       <div className="flex flex-wrap items-center gap-2">
@@ -400,7 +396,7 @@ function HiddenActionRow({ kind, name, onReset }: { kind: Kind; name: string; on
       </div>
       <p className="text-sm">Hidden everywhere — nobody can see or run it.</p>
       <div className="flex items-center gap-2 sm:justify-end">
-        <Button variant="outline" size="sm" onClick={() => onReset(`Show “${name}” again as Orchard brings it?`, withActionOverride(kind, name, undefined))}>
+        <Button variant="outline" size="sm" onClick={() => onReset(`Show “${name}” again as Orchard brings it?`, (now) => withoutActionOverrides(now, name))}>
           Back to original
         </Button>
       </div>
@@ -408,10 +404,10 @@ function HiddenActionRow({ kind, name, onReset }: { kind: Kind; name: string; on
   );
 }
 
-function ExtraActionRow({ kind, name, onReset }: { kind: Kind; name: string; onReset: (label: string, text: string | undefined) => void }) {
+function ExtraActionRow({ kind, name, onReset }: { kind: Kind; name: string; onReset: Reset }) {
   const places = actionPlaces(kind, name);
   const reset = () => {
-    onReset(`Remove custom action “${name}”?`, withoutActionOverrides(kind, name));
+    onReset(`Remove custom action “${name}”?`, (now) => withoutActionOverrides(now, name));
   };
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[minmax(0,1.05fr)_minmax(0,1.5fr)_11.5rem]">
@@ -429,7 +425,7 @@ function ExtraActionRow({ kind, name, onReset }: { kind: Kind; name: string; onR
 
 const FACTS_SHOWN = 8;
 
-function KindFacts({ kind, onReset }: { kind: Kind; onReset: (label: string, text: string | undefined) => void }) {
+function KindFacts({ kind, onReset }: { kind: Kind; onReset: Reset }) {
   const [all, setAll] = useState(kind.fields.length <= FACTS_SHOWN + 2);
   const shown = all ? kind.fields : kind.fields.slice(0, FACTS_SHOWN);
   return (
@@ -448,7 +444,7 @@ function KindFacts({ kind, onReset }: { kind: Kind; onReset: (label: string, tex
                 <dd className="min-w-0 text-muted-foreground"><Inert text={fieldTypeWord(field)} /></dd>
                 {over && (
                   <dd className="sm:justify-self-end">
-                    <button type="button" className="link text-xs" onClick={() => onReset(`Reset “${field.title}” back to Orchard’s version?`, withFieldReset(kind, field.name))}>
+                    <button type="button" className="link text-xs" onClick={() => onReset(`Reset “${field.title}” back to Orchard’s version?`, (now) => withFieldReset(now, field.name))}>
                       Back to original
                     </button>
                   </dd>
@@ -466,8 +462,6 @@ function KindFacts({ kind, onReset }: { kind: Kind; onReset: (label: string, tex
     </section>
   );
 }
-
-const SIMPLE_WHO: WhoMay[] = ["owner", "lead", "worker"];
 
 /** Right-side panel for editing one action of an artifact type without JSON. */
 export function KindActionPanel({ of }: { of: string }) {
@@ -494,255 +488,156 @@ export function KindActionPanel({ of }: { of: string }) {
           );
         }
         const action = kind.actions.find((one) => one.name === parsed.actionName);
-        return <ActionEditor key={`${kind.id} ${parsed.actionName} ${kind.override?.number ?? 0}`} kind={kind} actionName={parsed.actionName} action={action} />;
+        return <ActionEditor kind={kind} actionName={parsed.actionName} action={action} />;
       }}
     </Wait>
   );
 }
 
+/** What the owner is changing, kept until it is saved. `about` is what it began from. */
+interface Editing extends ActionEdit { about?: string; place?: string }
+
 function ActionEditor({ kind, actionName, action }: { kind: Kind; actionName: string; action: KindAction | undefined }) {
-  const host = useHost();
-  const existingPlaces = useMemo(() => overridePlaces(kind), [kind]);
-  const [scope, setScope] = useState<string>("everywhere");
-  const [customPlace, setCustomPlace] = useState("");
-  const activePlace = scope === "everywhere" ? undefined : scope === "__new__" ? (customPlace.trim() || undefined) : scope;
-  const saved = useMemo(() => actionOverride(kind, actionName, activePlace), [kind, actionName, activePlace]);
-
-  const [hide, setHide] = useState<boolean>(saved?.hide === true);
-  const [title, setTitle] = useState<string>(saved?.title ?? "");
-  const [who, setWho] = useState<WhoMay>(saved?.who?.may ?? "owner");
-  const [fixed, setFixed] = useState<Record<string, string>>(() =>
-    Object.fromEntries(Object.entries(saved?.with ?? {}).map(([k, v]) => [k, String(v)])),
-  );
-
-  // When switching scope, reset editor fields to what is saved for that scope.
-  const scopeKey = activePlace ?? "";
-  const lastScope = useRef(scopeKey);
-  useEffect(() => {
-    if (lastScope.current === scopeKey) return;
-    lastScope.current = scopeKey;
-    const now = actionOverride(kind, actionName, activePlace);
-    setHide(now?.hide === true);
-    setTitle(now?.title ?? "");
-    setWho(now?.who?.may ?? "owner");
-    setFixed(Object.fromEntries(Object.entries(now?.with ?? {}).map(([k, v]) => [k, String(v)])));
-  }, [scopeKey, kind, actionName, activePlace]);
-
-  // All inputs editable as fixed values (both open inputs and already-fixed ones).
-  const editableInputs = useMemo(() => {
-    const seen = new Set<string>();
-    const listOut: { name: string; title: string; type: string }[] = [];
-    for (const one of action?.fixed ?? []) {
-      seen.add(one.name);
-      listOut.push({ name: one.name, title: one.title, type: "text" });
-    }
-    for (const one of action?.input ?? []) {
-      if (seen.has(one.name) || one.entries.length > 0) continue;
-      seen.add(one.name);
-      listOut.push({ name: one.name, title: one.title, type: one.type });
-    }
-    return listOut;
-  }, [action]);
-
-  // Build the candidate override JSON for the owner's current edits.
-  const draftOverride: OverrideAction | undefined = useMemo(() => {
-    if (scope === "__new__" && !customPlace.trim()) return saved;
-    if (hide) return { hide: true };
-    const next: OverrideAction = { ...saved };
-    delete next.hide;
-    if (title.trim()) next.title = title.trim();
-    else delete next.title;
-    if (who !== "by_itself") {
-      if (who === "owner" && !saved?.who) delete next.who;
-      else if (who === "owner" && activePlace === undefined) delete next.who;
-      else next.who = { ...(saved?.who?.may === who ? saved.who : {}), may: who };
-    }
-    const withMap: Record<string, string | number | boolean> = {};
-    for (const [k, raw] of Object.entries(fixed)) {
-      const trimmed = raw.trim();
-      if (!trimmed) continue;
-      const spec = editableInputs.find((one) => one.name === k);
-      if (spec?.type === "number" && Number.isFinite(Number(trimmed))) withMap[k] = Number(trimmed);
-      else if (spec?.type === "yes_no") withMap[k] = trimmed === "true" || trimmed === "yes";
-      else withMap[k] = trimmed;
-    }
-    if (Object.keys(withMap).length > 0) next.with = withMap;
-    else delete next.with;
-    return Object.keys(next).length > 0 ? next : undefined;
-  }, [scope, customPlace, hide, title, who, fixed, saved, activePlace, editableInputs]);
-
-  const currentText = kind.override?.text;
-  const candidateText = useMemo(() => {
-    if (scope === "__new__" && !customPlace.trim()) return currentText;
-    return withActionOverride(kind, actionName, draftOverride, activePlace);
-  }, [kind, actionName, draftOverride, activePlace, scope, customPlace, currentText]);
-
-  const dirty = useMemo(() => {
-    const norm = (t: string | undefined) => {
-      if (t === undefined) return "";
-      try { return JSON.stringify(JSON.parse(t)); } catch { return t; }
-    };
-    return norm(candidateText) !== norm(currentText);
-  }, [candidateText, currentText]);
-
-  // Automatic Host preview whenever the owner edits something (never on initial view).
-  const [preview, setPreview] = useState<{ about: string; look?: OverrideLook; error?: string; busy: boolean }>({ about: "", busy: false });
-  const about = JSON.stringify([candidateText ?? null, kind.shown, kind.override?.number ?? 0]);
-
-  useEffect(() => {
-    if (!dirty) {
-      setPreview({ about: "", busy: false });
-      return undefined;
-    }
-    let cancelled = false;
-    setPreview({ about, busy: true });
-    const timer = setTimeout(() => {
-      void host.change<OverrideLook, LookAtOverride>(`${paths.kind(kind.id)}/override/look`, candidateText === undefined ? {} : { text: candidateText }).then((res) => {
-        if (cancelled) return;
-        if (res.kind === "done") setPreview({ about, look: res.value, busy: false });
-        else if (res.kind === "refused") setPreview({ about, error: res.refusal.message, busy: false });
-        else setPreview({ about, error: "Could not check this with Orchard.", busy: false });
-      });
-    }, 250);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [dirty, about, candidateText, host, kind.id]);
-
-  const ready = dirty && !preview.busy && preview.about === about && preview.look !== undefined && preview.look.problems.length === 0;
-  const change = useChange();
-  const shown = useShown(
-    ready ? { text: candidateText, look: preview.look!, files: kind.shown, after: kind.override?.number ?? 0 } : undefined,
-    { text: "your changes", look: "what would change", files: "the files of this type", after: "what is different for you" },
-  );
-
-  const hasSavedOverride = saved !== undefined;
-  const whoId = useId();
+  const places = overridePlaces(kind);
+  // One that is only there for a place has nothing to change everywhere.
+  const [scope, setScope] = useState(() => (action || actionOverride(kind, actionName) ? "" : actionPlaces(kind, actionName)[0] ?? ""));
   const scopeId = useId();
-  const displayName = action?.title ?? actionName;
-  const fixedPreview = Object.entries(fixed).filter(([, v]) => v.trim().length > 0);
+  const key = `action ${kind.id} ${actionName} ${scope}`;
+  const [draft, keep] = useDraft<Editing>(key);
+  const edit = draft ?? {};
+  const place = scope === ANOTHER ? edit.place?.trim() || undefined : scope || undefined;
+  const nowhere = scope === ANOTHER && place === undefined;
+  const about = `${kind.shown} ${kind.override?.number ?? 0}`;
+  const old = draft !== undefined && draft.about !== about;
+  const set = (next: Partial<Editing>) => keep({ ...edit, about: edit.about ?? about, ...next });
+
+  const saved = nowhere ? undefined : actionOverride(kind, actionName, place);
+  const wider = widerAction(kind, actionName, place);
+  const base = edit.original ? undefined : saved;
+  const next = editedAction(saved, wider, edit);
+  const text = withActionOverride(kind, actionName, next, place);
+  const dirty = !nowhere && text !== withActionOverride(kind, actionName, saved, place);
+
+  // At a place it can do something else than everywhere, with other values.
+  const does = next?.does ?? wider?.does;
+  const runs = place !== undefined && does !== undefined && does !== (actionOverride(kind, actionName)?.does ?? actionName) ? kind.actions.find(({ name }) => name === does) : action;
+  const inputs = valuesOf(runs, { ...wider?.with, ...base?.with, ...edit.with });
+  const name = action?.title ?? base?.title ?? actionName;
+  const hidden = edit.hide ?? base?.hide ?? wider?.hide ?? false;
+  const mayNow = base?.who?.may;
+  const may = edit.who ?? mayNow ?? "";
+  const itself = mayNow === "by_itself";
+  const who = may || (place === undefined ? "owner" : "");
+  const counts = (who || wider?.who?.may) ?? "owner";
+  const limited = edit.who === undefined && base?.who !== undefined && Object.keys(base.who).length > 1 ? whoIn(kind, actionName, place) : undefined;
+  const orders = runs && alsoOrders({ ...runs, title: name }, counts);
 
   return (
     <div className="flex min-h-full flex-col">
-      <PanelTitle name={displayName}><Inert text={displayName} /></PanelTitle>
+      <PanelTitle name={name}><Inert text={name} /></PanelTitle>
       <div className="grid flex-1 content-start gap-4 p-4">
-        {action?.says && <p className="text-sm text-muted-foreground"><Inert text={action.says} /></p>}
-
-        {kind.place && (
-          <div className="grid gap-2">
-            <label htmlFor={scopeId} className="text-sm font-semibold">For</label>
-            <select id={scopeId} value={scope} onChange={(e) => setScope(e.target.value)}>
-              <option value="everywhere">Everywhere</option>
-              {existingPlaces.map((p) => <option key={p} value={p}>{p}</option>)}
-              <option value="__new__">Another {kind.place.title.toLowerCase()}…</option>
-            </select>
-            {scope === "__new__" && (
-              <Input aria-label={kind.place.title} placeholder={kind.place.example} value={customPlace} autoComplete="off" spellCheck={false} onChange={(e) => setCustomPlace(e.target.value)} />
-            )}
-          </div>
-        )}
-
-        <Tick checked={hide} onTick={setHide}>Hide this action{activePlace ? ` for ${activePlace}` : ""}</Tick>
-
-        {!hide && (
+        {(base?.says ?? runs?.says) !== undefined && <p className="text-sm text-muted-foreground"><Inert text={(base?.says ?? runs?.says)!} /></p>}
+        {!canEdit(kind) ? (
+          <p className="note">Orchard cannot read what you changed here before, and a change in this form would drop it. Repair it under “Show the file”.</p>
+        ) : (
           <>
-            <Field label="Name" hint={action ? `Leave empty to keep “${action.title}”.` : undefined}>
-              {(ids) => <Input {...ids} value={title} placeholder={action?.title ?? actionName} autoComplete="off" onChange={(e) => setTitle(e.target.value)} />}
-            </Field>
-
-            <div className="grid gap-1.5">
-              <label htmlFor={whoId} className="text-sm font-semibold">Who may</label>
-              {who === "by_itself" ? (
-                <div className="grid gap-2 rounded-md border border-border bg-muted p-3 text-sm">
-                  <p className="font-medium">By itself (automatic rule)</p>
-                  <p className="text-xs text-muted-foreground">To change its conditions, edit it on an artifact or under “Show the file”.</p>
-                  <Button variant="outline" size="sm" className="justify-self-start" onClick={() => setWho("owner")}>Switch back to only you</Button>
-                </div>
-              ) : (
-                <select id={whoId} value={who} onChange={(e) => setWho(e.target.value as WhoMay)}>
-                  {SIMPLE_WHO.map((one) => <option key={one} value={one}>{whoLabel[one]}</option>)}
+            {kind.place && (
+              <div className="grid gap-2">
+                <label htmlFor={scopeId} className="text-sm font-semibold">For</label>
+                <select id={scopeId} value={scope} onChange={(e) => setScope(e.target.value)}>
+                  <option value="">Everywhere</option>
+                  {places.map((one) => <option key={one} value={one}>{plain(one)}</option>)}
+                  <option value={ANOTHER}>Another {plain(kind.place.title.toLowerCase())}…</option>
                 </select>
-              )}
-              <p className="text-xs text-muted-foreground">
-                {who === "owner" ? "Agents can prepare a draft, and you approve it." : who === "lead" ? "The project’s Lead can run this without asking." : who === "worker" ? "A task’s worker can run this without asking." : ""}
-              </p>
-            </div>
-
-            {editableInputs.length > 0 && (
-              <div className="grid gap-3 border-t border-border pt-3">
-                <p className="text-sm font-semibold">Fixed values</p>
-                {editableInputs.map((one) => (
-                  <Field key={one.name} label={one.title} hint="Leave empty to fill in each time.">
-                    {(ids) => <Input {...ids} className="font-mono text-sm" value={fixed[one.name] ?? ""} autoComplete="off" spellCheck={false} onChange={(e) => setFixed((was) => ({ ...was, [one.name]: e.target.value }))} />}
-                  </Field>
-                ))}
+                {scope === ANOTHER && <Input aria-label={plain(kind.place.title)} placeholder={plain(kind.place.example)} value={edit.place ?? ""} autoComplete="off" spellCheck={false} onChange={(e) => set({ place: e.target.value })} />}
               </div>
             )}
 
-            {fixedPreview.length > 0 && (
-              <div className="grid gap-1.5 rounded-lg border border-dashed border-input bg-hover p-3 text-sm">
-                <p className="text-xs text-muted-foreground">So it will send</p>
-                <div className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs">
-                  {fixedPreview.map(([k, v]) => <p key={k}><span className="text-muted-foreground">{k}:</span> <Inert text={v} /></p>)}
-                </div>
-              </div>
+            <Tick checked={hidden} onTick={(hide) => set({ hide })}>Hide this action{place !== undefined && <> for <Inert text={place} /></>}</Tick>
+
+            {!hidden && (
+              <>
+                <Field label="Name" hint={place === undefined ? "Leave it empty for the original name." : "Leave it empty for the name that counts everywhere."}>
+                  {(ids) => <Input {...ids} value={edit.title ?? base?.title ?? ""} placeholder={place === undefined && action?.from.title !== undefined ? undefined : plain(name)} autoComplete="off" onChange={(e) => set({ title: e.target.value })} />}
+                </Field>
+
+                <Field label="Who may" hint={counts === "owner" ? "What an agent wants is a draft for you." : counts === "lead" ? "The project’s Lead does this without asking." : counts === "worker" ? "The worker of a linked task does this without asking." : "Orchard does this as soon as its conditions hold. Change those at an artifact or under “Show the file”."}>
+                  {(ids) => (
+                    <select {...ids} value={who} onChange={(e) => set({ who: e.target.value as WhoMay | "" })}>
+                      {place !== undefined && <option value="">As everywhere ({whoLabel[wider?.who?.may ?? "owner"]})</option>}
+                      {/* The conditions of a rule by itself would not go along to an agent, so that is a step of its own. */}
+                      {(itself ? ["owner", "by_itself"] as const : ["owner", "lead", "worker"] as const).map((one) => <option key={one} value={one}>{whoLabel[one]}</option>)}
+                    </select>
+                  )}
+                </Field>
+                {limited && <p className="text-sm text-muted-foreground"><Inert text={ruleSaid(kind, { title: name, input: runs?.input ?? [] }, { ...limited, scope: place === undefined ? "everywhere" : "place" }, place)} /></p>}
+                {orders !== undefined && <p className="note"><Inert text={orders} /></p>}
+
+                {inputs.length > 0 && (
+                  <div className="grid gap-3 border-t border-border pt-3">
+                    <p className="text-sm font-semibold">Fixed values</p>
+                    {inputs.map((one) => <FixedValue key={one.name} of={one} value={edit.with?.[one.name] ?? (edit.with?.[one.name] === null ? undefined : base?.with?.[one.name])} wide={place === undefined ? undefined : wider?.with?.[one.name]} set={(value) => set({ with: { ...edit.with, [one.name]: value } })} />)}
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
-
-        {/* Host preview of what will change — nothing is saved until Save is tapped. */}
-        {dirty && (
-          <div className="grid gap-2" role="status">
-            {preview.busy && <p className="text-xs text-muted-foreground">Checking what would change…</p>}
-            {preview.error && <p className="note bad text-sm" role="alert"><Inert text={preview.error} /></p>}
-            {preview.look && preview.look.problems.length > 0 && (
-              <div className="note bad grid gap-1 text-sm" role="alert">
-                <p className="font-semibold">Orchard cannot take this:</p>
-                <ul className="grid list-disc gap-1 pl-5">{preview.look.problems.map(({ at, why }) => <li key={`${at} ${why}`}><Inert text={`${at}: ${why}.`} /></li>)}</ul>
-              </div>
-            )}
-            {preview.look && preview.look.problems.length === 0 && (
-              <section aria-label="What would change" className="grid gap-1.5 rounded-md bg-muted px-3 py-2.5 text-sm">
-                <p className="font-semibold">What will change</p>
-                {preview.look.changes.length > 0
-                  ? <ul className="grid list-disc gap-1 pl-5">{preview.look.changes.map((line) => <li key={line}><Inert text={line} /></li>)}</ul>
-                  : <p className="text-muted-foreground">Back to Orchard’s original version.</p>}
-                {preview.look.atOnce.length > 0 && (
-                  <div className="mt-1 grid gap-1 border-t border-border pt-2">
-                    <p className="font-semibold">Runs right after you save at:</p>
-                    <ul className="grid list-disc gap-1 pl-5">{preview.look.atOnce.map(({ taskId, title: t }) => <li key={taskId}><a className="link" href={href(["tasks", taskId])}><Inert text={t} /></a></li>)}</ul>
-                  </div>
-                )}
-              </section>
-            )}
-          </div>
-        )}
-
-        <p className="text-xs text-muted-foreground">Nothing is sent outside when you save.</p>
       </div>
 
-      <div className="sticky bottom-0 flex flex-wrap items-start justify-end gap-2 border-t border-border bg-background px-4 py-3">
-        {hasSavedOverride && (
-          <Button variant="outline" onClick={() => { setHide(false); setTitle(""); setWho("owner"); setFixed({}); }}>
-            Back to original
-          </Button>
-        )}
-        {!dirty ? <Button disabled>Save</Button> : (
-          <Act
-            look="go"
-            change={change}
-            shown={shown}
-            off={preview.busy ? "Checking with Orchard…" : preview.look?.problems.length ? "Fix the problem above first." : preview.error ? "Could not check changes." : undefined}
-            onAct={({ text, after, files }) => {
-              const then = { say: text === undefined ? `“${kind.title}” is back to Orchard’s version` : `Saved changes to “${displayName}”`, shows: paths.read.kinds, done: closePanel };
-              void (text === undefined
-                ? change.send<Kinds, RemoveOverride>(`${paths.kind(kind.id)}/override/remove`, { after, files }, then)
-                : change.send<Kinds, SetOverride>(`${paths.kind(kind.id)}/override`, { text, after, files }, then));
-            }}
-          >
-            Save
-          </Act>
-        )}
+      <div className="sticky bottom-0 grid max-h-[60dvh] gap-3 overflow-y-auto border-t border-border bg-background px-4 py-3">
+        {old ? (
+          <div className="note grid justify-items-start gap-2" role="status">
+            <p>What is different for you, or the files of this type, changed after you began here.</p>
+            <Button variant="outline" size="sm" onClick={() => keep({ ...edit, about })}>Go on with what I changed</Button>
+          </div>
+        ) : dirty && <LooksThenYes kind={kind} text={text} sent={key} say={`“${name}” is saved`} done={closePanel}>Save</LooksThenYes>}
+        {nowhere && draft !== undefined && <p className="text-sm text-muted-foreground">Say first for which <Inert text={kind.place?.title.toLowerCase() ?? "place"} />.</p>}
+        {!dirty && !old && <Button className="justify-self-end" disabled>Save</Button>}
+        <div className="flex flex-wrap justify-end gap-2 empty:hidden">
+          {draft !== undefined && <Button variant="ghost" onClick={() => keep(undefined)}>Drop my changes</Button>}
+          {saved && !edit.original && canEdit(kind) && <Button variant="outline" onClick={() => keep({ about, original: true, ...(edit.place !== undefined && { place: edit.place }) })}>{place === undefined ? "Back to original" : "As everywhere"}</Button>}
+        </div>
       </div>
     </div>
+  );
+}
+
+const ANOTHER = "another place";
+
+type Fixable = { name: string; title: string; type: FieldType; values: string[]; valueTitles: Record<string, string> };
+
+/** What can be fixed of an action. The Host tells no type of one that is fixed already, so its value does. */
+function valuesOf(action: KindAction | undefined, said: Record<string, string | number | boolean | null>): Fixable[] {
+  const type = (value: unknown): FieldType => (typeof value === "boolean" ? "yes_no" : typeof value === "number" ? "number" : "text");
+  const all = new Map<string, Fixable>();
+  for (const { name, title, value } of action?.fixed ?? []) all.set(name, { name, title, type: type(value), values: [], valueTitles: {} });
+  for (const one of action?.input ?? []) if (!one.entries.length) all.set(one.name, one);
+  for (const [name, value] of Object.entries(said)) if (!all.has(name)) all.set(name, { name, title: name, type: type(value), values: [], valueTitles: {} });
+  return [...all.values()];
+}
+
+function FixedValue({ of, value, wide, set }: { of: Fixable; value: string | number | boolean | undefined; wide: string | number | boolean | undefined; set: (value: string | number | boolean | null) => void }) {
+  const { title, type, values } = of;
+  const hint = wide === undefined ? "Leave it empty to fill it in each time." : <>Leave it empty for what counts everywhere: <Inert text={valueSaid(of, wide)} /></>;
+  const choices = type === "yes_no" ? ["yes", "no"] : type === "choice" ? values : [];
+  return (
+    <Field label={plain(title)} hint={hint}>
+      {(ids) => {
+        if (choices.length) {
+          return (
+            <select {...ids} value={typeof value === "boolean" ? (value ? "yes" : "no") : String(value ?? "")} onChange={(e) => set(e.target.value === "" ? null : type === "yes_no" ? e.target.value === "yes" : e.target.value)}>
+              <option value="" />
+              {choices.map((one) => <option key={one} value={one}>{type === "yes_no" ? valueSaid(undefined, one === "yes") : plain(valueSaid(of, one))}</option>)}
+            </select>
+          );
+        }
+        if (type === "number") return <Input {...ids} type="number" step="any" value={typeof value === "number" ? value : ""} onChange={(e) => set(Number.isNaN(e.target.valueAsNumber) ? null : e.target.valueAsNumber)} />;
+        // A field of one line would take the line breaks out.
+        const Text = type === "long_text" || String(value ?? "").includes("\n") ? Textarea : Input;
+        return <Text {...ids} className="font-mono text-sm" value={String(value ?? "")} autoComplete="off" spellCheck={false} onChange={(e: { target: { value: string } }) => set(e.target.value || null)} />;
+      }}
+    </Field>
   );
 }
 

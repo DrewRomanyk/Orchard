@@ -648,5 +648,8 @@ export class Artifacts {
     ...[...this.#rules.values()].flat().filter((rule) => rule.kindId === kind.id && rule.who !== "owner").map(({ number, says }) => ({ id: `rule ${number}`, says })),
   ]);
 
-  allKinds = (): T.Kinds => ({ refused: this.refused, missing: [], attached: this.kinds.map((kind) => ({ ...kind, uses: this.#uses(kind) })), folder: "/Users/you/.orchard/kinds" });
+  allKinds = (): T.Kinds => ({ refused: this.refused, missing: [], attached: this.kinds.map((kind) => {
+    const { actions, fields } = differentAt(kind, kind.override?.text);
+    return { ...kind, actions, fields, uses: this.#uses(kind) };
+  }), folder: "/Users/you/.orchard/kinds" });
 }

@@ -7,7 +7,7 @@ import { ChevronRight, Close } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
-import { orderedFields } from "../ui/kinds.ts";
+import { firstFields } from "../ui/kinds.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -51,7 +51,7 @@ export function Rows({ of, chosen, open, to }: Opens & { of: TaskArtifact[] }) {
 function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: boolean; open: (id: string) => void; to: string }) {
   const { id, icon, title, state, asks, unseen, fields, kind } = artifact;
   const waits = asks + held.length > 0;
-  const shown = orderedFields(fields).filter(({ value }) => value !== undefined && value !== false).slice(0, 3);
+  const shown = firstFields(fields);
   const tap = (e: MouseEvent<HTMLElement>) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();

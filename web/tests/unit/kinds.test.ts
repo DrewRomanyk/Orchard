@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActionRule, ArtifactEntry, ArtifactField, Kind, KindAction, KindField, KindInput } from "../../src/api/types.ts";
-import { actionOverride, actionPlaces, artifactStateLine, changesSaid, clean, counting, entriesFor, extraOverrideActions, fieldOverride, fieldTypeWord, hiddenDefaultActions, holds, impossible, orderedFields, overridePlaces, possible, ruleSaid, starts, updateWords, valueSaid, whoIn, withActionOverride, withFieldReset, withoutActionOverrides, withWho, wrong } from "../../src/ui/kinds.ts";
+import { actionOverride, actionPlaces, canEdit, changesSaid, clean, counting, editedAction, entriesFor, extraOverrideActions, fieldOverride, fieldTypeWord, firstFields, hiddenDefaultActions, holds, impossible, orderedFields, overridePlaces, possible, ruleSaid, starts, updateWords, valueSaid, whoIn, widerAction, withActionOverride, withFieldReset, withoutActionOverrides, withWho, wrong } from "../../src/ui/kinds.ts";
 
 const field = (name: string, value?: string | number | boolean): ArtifactField => ({ name, title: name, type: typeof value === "number" ? "number" : "choice", ...(value !== undefined && { value }) }) as ArtifactField;
 const fields = [field("checks", "passed"), field("percent", 15), field("approved")];
@@ -133,7 +133,7 @@ test("a rule for everywhere or a place says so, in the words of the Host", () =>
   assert.equal(ruleSaid(kind, { title: "Merge", input: [] }, { ...rule, who: "owner", scope: "place" }, "acme/shop"), "“Merge” waits for you each time for acme/shop.");
 });
 
-test("facts put what needs attention first, and summarize artifact state in one line", () => {
+test("facts put what needs attention first, and the first three say where it stands", () => {
   const list: ArtifactField[] = [
     { name: "author", title: "Author", type: "text", value: "drew" },
     { name: "missing", title: "Notes", type: "text" },
@@ -142,10 +142,8 @@ test("facts put what needs attention first, and summarize artifact state in one 
     { name: "merge", title: "Merge", type: "choice", value: "not_allowed_yet", valueTitle: "not yet", tone: "warn" },
   ];
   assert.deepEqual(orderedFields(list).map((f) => f.name), ["checks", "merge", "review", "author", "missing"]);
-  assert.equal(artifactStateLine({ state: "known", fields: list }), "Checks: One failed · Merge: Not yet · Review: Yes");
-  assert.equal(artifactStateLine({ state: "gone", fields: list }), "It is gone");
-  assert.equal(artifactStateLine({ state: "new", fields: [] }), "Not read yet");
-  assert.equal(artifactStateLine({ state: "unknown", fields: list }, 1), "Cannot be read now · Checks: One failed");
+  assert.deepEqual(firstFields(list).map((f) => f.name), ["checks", "merge", "review"]);
+  assert.deepEqual(firstFields([{ name: "missing", title: "Notes", type: "text" }]), []);
 });
 
 test("fact types and legacy news words read in plain English without jargon or news", () => {
@@ -197,4 +195,29 @@ test("action and field overrides are edited and reset cleanly without leaving em
   const withoutField = withFieldReset(complex, "state");
   assert.equal(fieldOverride({ override: { text: withoutField! } as Kind["override"] & object }, "state"), undefined);
   assert.deepEqual(hiddenDefaultActions({ actions: complex.actions, override: { text: withoutField! } as Kind["override"] & object }), ["close"]);
+});
+
+test("a form changes only what the owner touched, and gives nobody more than it says", () => {
+  const saved = { does: "comment", says: "Asks the bot", with: { text: "/merge\n", loud: true }, starts: { a: 1 }, later: { part: "acme/merge", also: ["x"] }, who: { may: "lead" as const, conditions: [{ field: "checks", is: "passed" }], everyHours: 2 } };
+  assert.deepEqual(editedAction(saved, undefined, {}), saved);
+  assert.deepEqual(editedAction(saved, undefined, { title: " Merge it " }), { ...saved, title: "Merge it" });
+  assert.deepEqual(editedAction(saved, undefined, { hide: true }), { ...saved, hide: true });
+  assert.deepEqual(editedAction(saved, undefined, { with: { loud: false } })?.with, { text: "/merge\n", loud: false });
+  assert.deepEqual(editedAction(saved, undefined, { with: { text: null, loud: null } })?.with, undefined);
+  // Another agent keeps the limits, and the owner needs none.
+  assert.deepEqual(editedAction(saved, undefined, { who: "worker" })?.who, { ...saved.who, may: "worker" });
+  assert.deepEqual(editedAction(saved, undefined, { who: "owner" })?.who, { may: "owner" });
+  assert.equal(editedAction(saved, undefined, { original: true }), undefined);
+  // What is said for a place is an exception from everywhere, and stays one.
+  assert.deepEqual(editedAction({ hide: false }, { hide: true }, { title: "Here" }), { hide: false, title: "Here" });
+  assert.deepEqual(editedAction(undefined, { hide: true }, { hide: false }), { hide: false });
+  assert.equal(editedAction({ who: { may: "owner" } }, { who: { may: "lead" } }, { who: "" }), undefined);
+  assert.deepEqual(editedAction(undefined, { who: { may: "lead" } }, { who: "owner" }), { who: { may: "owner" } });
+
+  const written = (text: string) => ({ override: { text } as Kind["override"] & object });
+  const both = written(JSON.stringify({ defaults: { actions: { merge: { hide: true, title: "All" } } }, places: { here: { actions: { merge: { does: "comment" } } } } }));
+  assert.deepEqual(widerAction(both, "merge", "here"), { hide: true });
+  assert.deepEqual(widerAction(both, "merge", "there"), { hide: true, title: "All" });
+  assert.equal(widerAction(both, "merge", undefined), undefined);
+  assert.deepEqual([canEdit({}), canEdit(both), canEdit(written("{"))], [true, true, false]);
 });

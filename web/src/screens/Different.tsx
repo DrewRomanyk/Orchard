@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Kind, KindOverride, Kinds, LookAtOverride, OverrideLook, OverrideProblem, RemoveOverride, SetOverride } from "../api/types.ts";
@@ -10,7 +10,7 @@ import { fromWord, valueSaid } from "../ui/kinds.ts";
 import { Act, Facts, Field, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
-import { useChange, useDraft } from "../ui/use.ts";
+import { useChange, useDraft, useHost } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 import { useEarly } from "./ActOn.tsx";
 
@@ -58,6 +58,38 @@ export function LookThenYes({ kind, text, off, sent, say, done, inDialog, childr
       {inDialog ? <DialogFooter className="justify-start">{next}</DialogFooter> : next}
     </>
   );
+}
+
+/**
+ * The same for a form, where the look comes by itself as soon as the owner stops typing. The yes stands there only beside
+ * the look at exactly this text, and it begins anew with every other one.
+ */
+export function LooksThenYes({ kind, text, sent, say, done, children }: { kind: Kind; text: string | undefined; sent: string; say: string; done: () => void; children: ReactNode }) {
+  const host = useHost();
+  const about = JSON.stringify([text ?? null, kind.shown, kind.override?.number]);
+  const [seen, see] = useState<{ about: string; look?: OverrideLook; why?: string }>();
+  const [tries, again] = useState(0);
+  useEffect(() => {
+    let over = false;
+    const timer = setTimeout(() => {
+      void host.change<OverrideLook, LookAtOverride>(`${paths.kind(kind.id)}/override/look`, text === undefined ? {} : { text }, undefined, `look ${about}`).then((answer) => {
+        if (over) return;
+        see(answer.kind === "done" ? { about, look: answer.value } : { about, why: answer.kind === "refused" ? answer.refusal.message : "Orchard did not answer. Nothing was saved." });
+      });
+    }, 300);
+    return () => { over = true; clearTimeout(timer); };
+  }, [host, kind.id, text, about, tries]);
+  const now = seen?.about === about ? seen : undefined;
+  if (now?.look) {
+    return (
+      <>
+        <Would id={`would ${kind.id}`} of={now.look} none={text === undefined ? `Then “${kind.title}” is as it came.` : "Nothing would be different."} />
+        {now.look.problems.length === 0 && <Yes key={about} kind={kind} text={text} look={now.look} sent={sent} say={say} done={done}>{children}</Yes>}
+      </>
+    );
+  }
+  if (now) return <div role="alert" className="note bad grid justify-items-start gap-2"><p><Inert text={now.why ?? ""} /></p><Button variant="outline" size="sm" onClick={() => { see(undefined); again(tries + 1); }}>Look again</Button></div>;
+  return <p role="status" className="text-sm text-muted-foreground">Looking at what would change…</p>;
 }
 
 function Would({ id, of: { problems, changes, atOnce }, none }: { id: string; of: OverrideLook; none: string }) {

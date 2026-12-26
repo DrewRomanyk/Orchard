@@ -11,7 +11,7 @@ import { Again, ArrowLeft, Build, Chart, MoreHorizontal, Outside, Page, PullRequ
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { outcomeSaid, requestSaid } from "../ui/asked.ts";
-import { allowedBy, artifactStateLine, differs, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid } from "../ui/kinds.ts";
+import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
@@ -110,6 +110,8 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
       return undefined;
     },
   };
+  const first = artifact.state === "known" ? firstFields(fields) : [];
+  const rest = fields.filter((one) => !first.includes(one));
   const drafts = actions.filter(({ state }) => state === "asks");
   const unsure = actions.filter(isOpen);
   const movedOrConfirm = artifact.placeBefore !== undefined || Boolean(here && !here.confirmed);
@@ -202,10 +204,16 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           </div>
         )}
 
-        {/* State in one line. */}
+        {/* Where it stands, in one line. The table below has only the others. */}
         <div className="border-b border-border bg-hover px-4 py-2.5">
           {artifact.state !== "known" ? <Trouble of={artifact} /> : (
-            <p className="text-sm font-medium text-foreground"><Inert text={artifactStateLine(artifact, 3)} /></p>
+            <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              {first.length === 0 ? "Read" : first.map((field) => (
+                <span key={field.name} className="inline-flex min-w-0 gap-1">
+                  <span className="text-muted-foreground"><Inert text={field.title} />:</span> <span className="min-w-0 font-medium"><FieldValue field={field} /></span>
+                </span>
+              ))}
+            </p>
           )}
         </div>
 
@@ -224,7 +232,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           <div className="divide-y divide-border border-b border-border px-4">
             {activeRules.map(({ action, rule }) => (
               <div key={action.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
-                <p className="min-w-0 flex-1 text-muted-foreground"><Inert text={rule.says} /></p>
+                <p className="min-w-0 flex-1 text-muted-foreground"><Inert text={[rule.says, alsoOrders(action, rule.who)].filter(Boolean).join(" ")} />{rule.rests !== undefined && <b className="font-semibold text-foreground"> It rests: <Inert text={rule.rests} /></b>}</p>
                 <button type="button" className="link shrink-0 text-xs" onClick={() => choose(action)}>Change</button>
               </div>
             ))}
@@ -232,7 +240,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         )}
 
         {/* Facts in a quiet table. */}
-        {fields.length > 0 && <Fields of={fields} />}
+        {rest.length > 0 && <Fields of={rest} />}
 
         {/* The next action as one button. */}
         {nextAction && (
@@ -401,7 +409,7 @@ function Fields({ of }: { of: ArtifactField[] }) {
       </dl>
       {sorted.length > FACTS + 2 && (
         <Button variant="link" className="h-auto px-0 py-1 text-sm" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show fewer facts" : `Show all ${sorted.length} facts`}
+          {all ? "Show fewer facts" : `Show ${sorted.length - FACTS} more facts`}
         </Button>
       )}
     </div>
