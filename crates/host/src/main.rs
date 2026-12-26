@@ -338,7 +338,10 @@ async fn host(
     };
     let key = data.host_key()?;
     data.forget_links();
-    let owner = env::var("USER").unwrap_or_else(|_| "Owner".into());
+    let owner = match demo {
+        Some(_) => "Robin Hale".into(),
+        None => env::var("USER").unwrap_or_else(|_| "Owner".into()),
+    };
     let settings = Settings {
         port: serve.port,
         owner: owner.clone(),

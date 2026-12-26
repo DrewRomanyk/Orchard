@@ -1,7 +1,7 @@
 import { readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { more } from "../browser/orchard.ts";
+import { more, sidebar } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /** The demo has a repository `ridgeline/doors`, where only a bot merges. Each look lets the job of the bot go on. */
@@ -23,12 +23,11 @@ async function add(page: Page, link: string) {
 /** Opens the task, and gives what the tests do there. */
 async function atTheTask(page: Page, start: () => Promise<{ url: string; dir: string; link: () => Promise<string> }>) {
   // Without the proxy, because a panel comes only from the Host's own port.
-  const { url, dir, link } = await start();
+  const { dir, link } = await start();
   await page.goto(await link());
   const main = page.getByRole("main");
   await expect(main).toBeVisible();
-  await page.goto(`${url}#/projects`);
-  await main.getByRole("link", { name: "ridgeline-web" }).click();
+  await (await sidebar(page)).getByRole("link", { name: "ridgeline-web", exact: true }).click();
   await main.getByRole("link", { name: "Show free places before signing in" }).click();
   await expect(main.getByText("free-places").first()).toBeVisible();
   const task = page.url();

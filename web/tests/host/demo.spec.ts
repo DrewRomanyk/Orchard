@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { needsYou } from "../browser/orchard.ts";
+import { needsYou, sidebar } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -24,8 +24,9 @@ async function open(page: Page, start: () => Promise<{ url: string; link: () => 
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const tap = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true }).click();
-const task = async (page: Page, project: string, name: string) => {
-  await page.getByRole("main").getByRole("link", { name: project }).click();
+const project = async (page: Page, name: string) => (await sidebar(page)).getByRole("link", { name, exact: true }).click();
+const task = async (page: Page, of: string, name: string) => {
+  await project(page, of);
   await page.getByRole("main").getByRole("link", { name }).click();
   await expect(heading(page)).toHaveText(name);
 };
@@ -48,8 +49,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   const main = page.getByRole("main");
   const rows = main.getByRole("table", { name: "Needs you" }).getByRole("link");
   const first = await rows.allTextContents();
-  await go("projects");
-  await main.getByRole("link", { name: "ridgeline-web" }).click();
+  await project(page, "ridgeline-web");
   await main.getByRole("link", { name: "Ready for Mill Road" }).click();
   await expect(main.getByRole("listitem").filter({ hasText: "Sell day passes to guests" })).toContainText("Accepted");
   await expect(main.getByRole("listitem").filter({ hasText: "Show the day pass as a code for the door" })).toContainText("Waiting");
@@ -64,9 +64,9 @@ test("the first page is whole from the start and stays as it is", async ({ page,
 });
 
 test("the Lead answers, and its list becomes two tasks", async ({ page, start }) => {
-  const go = await open(page, start, "projects");
+  const go = await open(page, start);
   const main = page.getByRole("main");
-  await main.getByRole("link", { name: "ridgeline-web" }).click();
+  await project(page, "ridgeline-web");
   await main.getByRole("link", { name: "Write to the Lead" }).click();
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("What is missing in ridgeline-web?");
   await tap(page, "Send");
@@ -110,7 +110,7 @@ async function lookNow(page: Page, waiting: string) {
 
 test("a pull request goes out and is merged, and what waited for it has a page to try", async ({ page, start, wrong }) => {
   test.setTimeout(240_000);
-  const go = await open(page, start, "projects");
+  await open(page, start);
   const main = page.getByRole("main");
   await task(page, "ridgeline-web", "Sell day passes to guests");
   await tap(page, "Open pull request");
@@ -126,7 +126,6 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   if (await look.isVisible()) await look.click();
   await merge.click();
   await expect(panel.getByText("Merged into main", { exact: true })).toBeVisible();
-  await go("projects");
   await lookNow(page, "Show the day pass as a code for the door");
   await task(page, "ridgeline-web", "Show the day pass as a code for the door");
   await tap(page, "Try it");
@@ -164,9 +163,9 @@ test("a pull request goes out and is merged, and what waited for it has a page t
 });
 
 test("somebody else's pull request gets a review", async ({ page, start }) => {
-  await open(page, start, "projects");
+  await open(page, start);
   const main = page.getByRole("main");
-  await main.getByRole("link", { name: "ridgeline-web" }).click();
+  await project(page, "ridgeline-web");
   await main.getByRole("link", { name: "Review a pull request" }).click();
   await page.getByLabel("Pull request link").fill("https://github.com/ridgeline/web/pull/205");
   await page.getByRole("radio", { name: /^Codex/ }).check();
