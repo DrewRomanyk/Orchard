@@ -37,7 +37,7 @@ h2 { font-size: var(--head); line-height: 1.35; font-weight: 600; letter-spacing
 h3 { font-size: var(--base); font-weight: 600 }
 [hidden] { display: none !important }
 a { color: inherit; text-decoration: none }
-button, input, textarea { font: inherit; color: inherit; background: none; padding: 0; margin: 0 }
+button, input, textarea, select { font: inherit; color: inherit; background: none; padding: 0; margin: 0 }
 button { cursor: pointer; text-align: inherit }
 svg { flex: none; display: block } .i, .g { width: 1rem; height: 1rem }
 code, pre, .mono { font-family: var(--mono); font-size: .8125rem }
@@ -170,6 +170,15 @@ dialog { border: 1px solid var(--border); border-radius: 12px; background: var(-
 /* 12. An artifact on a task */
 .thing { border: 1px solid var(--border); border-radius: 12px } .thing > header { display: flex; align-items: center; gap: .625rem; padding: .625rem .5rem .625rem 1rem; min-height: 3.25rem; border-bottom-width: 1px } .thing > header h2 { font-size: var(--lg) } .thing > .in { padding: 1rem } .thing .lines > :last-child { border-bottom: 0 } .thing .lines > :first-child { border-top: 0 } .thing .lines > * { padding-inline: 1rem }
 .big { font-size: 2rem; font-weight: 600; letter-spacing: -.03em; line-height: 1.1 }
+/* 13. A workflow that one can change: the step row, and each step can be tapped */
+.flow { display: flex; align-items: stretch; margin: .75rem 0 0 } .flow li { flex: 1 1 0; min-width: 0; position: relative } .flow li + li::before { content: ""; position: absolute; top: 1.5rem; left: calc(-50% + 1.125rem); right: calc(50% + 1.125rem); height: 1px; background: var(--input) }
+.flow button { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; gap: .1875rem; padding: .625rem .375rem; border: 1px solid transparent; border-radius: 12px 12px 0 0; border-bottom: 0; text-align: center; font-size: var(--sm); line-height: 1.3 } .flow button:hover .who-ok { border-color: var(--foreground) } .flow b { font-weight: 600 } .flow small { font-size: var(--xs); color: var(--muted-foreground); font-weight: 400 }
+.who-ok { width: 1.75rem; height: 1.75rem; display: grid; place-items: center; border-radius: 99px; border: 1px solid var(--border); background: var(--background); color: var(--muted-foreground) } .who-ok.you { background: var(--accent); border-color: var(--primary); color: var(--primary) } .who-ok svg { width: 1rem; height: 1rem }
+.flow button[aria-pressed=true] { background: var(--muted) } .flow-in { background: var(--muted); border-radius: 12px; padding: 1rem } .flow-in .inp, .flow-in .btn:not(.bare):not(.fill), .flow-in .seg { background: var(--background) } .flow-in .seg { border: 1px solid var(--border) } .flow-in .seg [aria-pressed=true] { background: var(--accent) } .flow-in .fields { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)) } .flow-in .foot { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; margin-top: 1rem }
+@container main (max-width: 43rem) { .flow { flex-direction: column } .flow button { flex-direction: row; gap: .75rem; text-align: left; border-radius: 8px; padding: .375rem .5rem } .flow small { margin-left: auto } .flow li + li::before { top: -.5rem; bottom: auto; height: 1rem; width: 1px; left: 1.375rem } .flow-in { margin-top: .5rem } }
+.col > .sr:first-child + .sect { margin-top: 0 } @container main (max-width: 36rem) { .sets .about { flex-basis: 8.5rem } .ask-first .under { flex-wrap: wrap } } @media (min-width: 761px) { .toast { left: calc(50% + var(--side) / 2) } } .bad { color: var(--destructive) } .btn.fill.bad { background: var(--destructive); color: light-dark(#fff, #2a0f0d) } .btn.btn.btn.btn:disabled { background: var(--muted); color: var(--muted-foreground); border-color: var(--border); cursor: default }
+.ask-first { padding-top: 22vh } .ask-first h1 { text-align: center; margin-bottom: 1.25rem }
+.box { padding: 1.25rem } .box h2 { margin-bottom: .375rem } .box .decide { margin-top: 1.25rem }
 @media (max-width: 760px), (pointer: coarse) { .inp { min-height: 44px; font-size: 1rem } .picker label { min-height: 44px } .btn, .btn.s, .nav, .menu > :is(button, a) { min-height: 44px } .btn.sq { width: 44px; min-height: 44px } .field .under .btn:not(.send) { min-height: 40px } .btn.send { width: 36px; min-height: 36px } .field textarea, .finds input, .choice textarea, .note textarea { font-size: 1rem } .seg button { min-height: 40px } }
 @media (max-width: 760px) {
   :root { --gutter: 1rem } .phone { display: inline-flex } .bar { padding: 0 .25rem } .scroll { padding: 1rem var(--gutter) 2rem } .dock { padding: .375rem .625rem .625rem }
@@ -335,8 +344,9 @@ const crumbs = (...c) => `<nav class="crumbs" aria-label="Where you are">${c.map
 const leadBar = (p) => ico("dots", "More", "more:" + p, 'aria-haspopup="menu"') + btn(`${lead}Lead`, "panel:lead/" + p, "end s", `aria-expanded="${place().q.panel === "lead/" + p}"`);
 const pages = {
   home(_, q) {
+    if (!to()) return { crumb: crumbs(["Home"]), body: `<div class="col ask-first" style="text-align:center"><h1>Which project comes first?</h1><p class="quiet">Orchard works on repositories that you choose.</p><a class="btn fill" style="margin-top:1.25rem" href="#/new/project">Choose a repository</a></div>` };
     const need = ORDER.filter((id) => T[id].s === "needs" || S.decided[id]), work = ORDER.filter((id) => T[id].s === "works" && !S.decided[id]), left = need.filter((id) => !S.decided[id]).length;
-    return { crumb: crumbs(["Home"]), body: `<div class="col mid"><h1 class="sr">Home</h1>${field({ ask: "What should be done?", act: "ask", wide: true, first: btn(`${icon("project")}${P[S.to || "web"]}${icon("down")}`, "to", "bare") })}
+    return { crumb: crumbs(["Home"]), body: `<div class="col mid"><h1 class="sr">Home</h1>${field({ ask: "What should be done?", act: "ask", wide: true, first: btn(`${icon("project")}${P[to()]}${icon("down")}`, "to", "bare") })}
       <section class="sect"><header><h2>Needs you</h2>${left ? `<span class="count">${left}</span>` : ""}${btn(`${S.order}${icon("down")}`, "order", "bare s end quiet", "")}</header><div class="frame"><table class="work need"><thead><tr><th>Kind</th><th class="name">Task</th><th class="where">Project</th><th class="urgent">Urgency</th><th class="since">Since</th><th class="act"><span class="sr">Decide</span></th></tr></thead><tbody>${need.map((id) => homeRow(id, q.panel)).join("")}</tbody></table></div></section>
       <section class="sect"><header><h2>Being worked on</h2><span class="n">${work.length}</span></header><table class="work"><tbody>${work.map((id) => { const t = T[id]; return `<tr><td>${sign("works")}</td><td class="name"><a href="${tl(id)}">${t.n}</a></td><td class="what">${t.now}</td><td class="who">${agent(t.who)}</td><td class="since">${t.t}</td></tr>`; }).join("")}</tbody></table></section>
       ${S.lead < ANSWERS.length ? `<a class="more" href="#/answers">${lead}The Lead answered ${ANSWERS.length - S.lead} questions for you today.<span class="link">Look through them</span></a>` : ""}</div>` };
@@ -351,11 +361,11 @@ const pages = {
   initiative(i) { const p = T[ORDER.find((id) => T[id].i === i)].p, l = inWork("", i); return { crumb: crumbs([P[p], "#/project/" + p], [I[i]]).replace('"crumbs"', '"crumbs place"'), acts: leadBar(p), body: `<div class="col wide"><h1 class="sr">${I[i]}</h1><p class="quiet lead-in">${{ minute: "From opening the app to a paid place in less than 60 seconds. Today it takes 2 minutes 40.", renew: "Nobody loses their pass because they forgot it.", door: "Nobody waits at the front desk." }[i]} ${l.filter((id) => T[id].s === "done").length} of ${l.length} done.</p>${views("", i)}</div>`, dock: field({ ask: `Ask the Lead of ${P[p]}`, act: "lead:" + p, wide: true, one: true }) }; },
   threads: () => ({ crumb: crumbs(["Threads"]), acts: btn(`${icon("plus")}New thread`, "go:#/thread/new", "s"), body: `<div class="col wide"><h1 class="sr">Threads</h1><section><table class="work"><tbody>${[["slow", "Why is the calendar slow on Mondays?", "works", "Comparing two weeks of requests", CC, "4 min"], ["prices", "Prices for students in Austria", "", "Three gyms already have one", CC, "2 h"], ["names", "Names for the new monthly pass", "", "“Ridge Pass” is the shortest", LUNA, "Wed"]].map(([id, n, s, w, who, t]) => `<tr><td>${s ? sign(s) : `<span class="quiet">${icon("thread")}</span>`}</td><td class="name"><a href="#/thread/${id}">${n}</a></td><td class="what">${w}</td><td class="who">${agent(who)}</td><td class="since">${t}</td></tr>`).join("")}</tbody></table></section></div>` }),
   thread(id) {
-    if (id === "new") return { crumb: crumbs(["Threads", "#/threads"], ["New thread"]), body: `<div class="col" style="padding-top:26vh"><h1 style="text-align:center;margin-bottom:1.25rem">What do you want to know?</h1></div>`, dock: field({ ask: "Ask anything", act: "say", first: btn(`Web app${icon("down")}`, "to", "bare") }) };
+    if (id === "new") return { crumb: crumbs(["Threads", "#/threads"], ["New thread"]), body: `<div class="col" style="padding-top:26vh"><h1 style="text-align:center;margin-bottom:1.25rem">What do you want to know?</h1></div>`, dock: field({ ask: "Ask anything", act: "say", first: btn(`${P[to()]}${icon("down")}`, "to", "bare") }) };
     return { crumb: crumbs(["Threads", "#/threads"], ["Why is the calendar slow on Mondays?"]), acts: btn(`${icon("task")}Make a task of it`, "go:" + tl("search"), "s hide-p") + ico("dots", "More", "more-thread"), body: `<div class="col">${talk("thread")}</div>`, dock: beside([["works", "Compares the requests of two Mondays", "Helper", "2 min"], ["works", "npm run load-test", "Command", "48 s"]]) + field({ ask: "Ask something else", act: "say", stop: true }) };
   },
   task: (id, q, sub, inPanel) => taskPage(id, sub, inPanel),
-  lead: (p) => ({ body: `<div class="col">${talk("lead")}${proposal()}</div>`, dock: field({ ask: `Ask the Lead of ${P[p]}`, act: "say" }) }),
+  lead: (p) => ({ body: `<div class="col">${inWork(p).length ? talk("lead") + proposal() : talk("first")}</div>`, dock: field({ ask: `Ask the Lead of ${P[p]}`, act: "say" }) }),
   screens: () => ({ crumb: crumbs(["Every screen of the mock"]), body: `<div class="col"><h1>Every screen of the mock</h1><div class="lines" style="margin-top:1rem">${[["Home", "#/home"], ["Home with a question at the right", "#/home?panel=task/hold"], ["The Lead’s answers", "#/answers"], ["Project", "#/project/web"], ["Project with the Lead at the right", "#/project/web?panel=lead/web"], ["Initiative", "#/initiative/minute"], ["All work", "#/all"], ["Task: design to approve", tl("waitlist")], ["Task: waits for others", tl("group")], ["Task: waits for the plan", tl("receipts")], ["Task: works", tl("search")], ["Task: question", tl("hold")], ["Task: result", tl("hours")], ["Task: changes", tl("hours") + "/changes"], ["Task: checks", tl("hours") + "/checks"], ["Task: pull request on its way", tl("zone")], ["Task: ready to merge", tl("library")], ["Task: merged", tl("home")], ["Artifact: a pull request that waits", tl("zone")], ["Artifact: a Jira ticket", tl("refund") + "/ticket"], ["Artifact: a flag", tl("tap")], ["Models and plans", "#/settings/models"], ["Look", "#/settings/look"], ["Thread", "#/thread/slow"], ["New thread", "#/thread/new"], ...(typeof MORE === "undefined" ? [] : MORE)].map(([n, h]) => `<a href="${h}"><span class="grow">${n}</span>${icon("right")}</a>`).join("")}</div></div>` }),
 };
 
@@ -370,7 +380,7 @@ function taskPage(id, sub, inPanel) {
   if (sub === "changes") return { crumb, acts, ...changesPage(id) };
   if (sub === "checks") return { crumb, acts, body: `<div class="col"><h1>Checks</h1>${checks(id)}</div>` };
   if (sub === "ticket" && id === "refund") return { crumb: crumbs([P[t.p], "#/project/" + t.p], [t.n, tl(id)], ["PAY-218"]), acts, ...ticket() };
-  const live = see === W, v = ({ Design: () => design(id, live), Build: () => live && t.s === "needs" ? question(id, inPanel) : build(id, live), "Your OK": () => result(id, live), "Pull request": () => pull(id), "Checks and reviewers": () => pullChecks(id, live), Merged: () => merged(id), "Live for everybody": () => flag(id) })[see]();
+  const live = see === W, v = ({ Design: () => t.talk ? build(id, live) : design(id, live), Build: () => live && t.s === "needs" ? question(id, inPanel) : build(id, live), "Your OK": () => result(id, live), "Pull request": () => pull(id), "Checks and reviewers": () => pullChecks(id, live), Merged: () => merged(id), "Live for everybody": () => flag(id) }[see] || (() => build(id, live)))();
   if (live && t.s === "waits") return { crumb, acts, body: `<div class="col">${top}${steps}${waits(id)}</div>`, dock: "" };
   return { crumb, acts, body: `<div class="col">${top}${steps}${v.body}</div>`, dock: v.act || v.dock };
 }
@@ -418,9 +428,9 @@ const PLAN = {
 function build(id, live) {
   const t = T[id];
   if (!live) return { body: talk("past"), dock: field({ ask: "Ask the worker something", act: "say", model: t.who }) };
-  const plan = PLAN[id] || [["done", "Find where the search is built"], ["done", "Read cities and postcodes from the list of gyms"], ["done", "Order by distance"], ["works", "Tests for spelling mistakes and postcodes"], ["later", "Pictures for desktop and phone"]];
-  return { body: `<details class="fold" style="margin-bottom:1.25rem" ${S.open.plan ? "open" : ""}><summary>${icon("right")}<span class="strong">Plan</span><span class="quiet">${plan.filter(([s]) => s === "done").length} of ${plan.length}</span></summary><ol style="padding:.25rem 0 0 1.4375rem">${plan.map(([s, n]) => `<li class="row" style="min-height:1.75rem">${sign(s, "")}<span class="${s === "later" ? "quiet" : ""}">${n}</span></li>`).join("")}</ol></details>${talk(TALK[id] ? id : "hold")}`,
-    dock: beside([["works", "Looks for other places that use the old search", "Helper · Haiku 5.5", "2 min"], ["done", "Compares postcodes of 14 countries", "Helper · Haiku 5.5", "3 min"], ["works", "npm test -- --watch", "Command", "6 min"]]) + field({ ask: "Tell the worker something", act: "say", stop: true, model: t.who }) };
+  const plan = PLAN[id] || (id !== "search" ? [] : [["done", "Find where the search is built"], ["done", "Read cities and postcodes from the list of gyms"], ["done", "Order by distance"], ["works", "Tests for spelling mistakes and postcodes"], ["later", "Pictures for desktop and phone"]]);
+  return { body: `${plan.length ? `<details class="fold" style="margin-bottom:1.25rem" ${S.open.plan ? "open" : ""}><summary>${icon("right")}<span class="strong">Plan</span><span class="quiet">${plan.filter(([s]) => s === "done").length} of ${plan.length}</span></summary><ol style="padding:.25rem 0 0 1.4375rem">${plan.map(([s, n]) => `<li class="row" style="min-height:1.75rem">${sign(s, "")}<span class="${s === "later" ? "quiet" : ""}">${n}</span></li>`).join("")}</ol></details>` : ""}${talk(TALK[id] ? id : "begin")}`,
+    dock: (id === "search" ? beside([["works", "Looks for other places that use the old search", "Helper · Haiku 5.5", "2 min"], ["done", "Compares postcodes of 14 countries", "Helper · Haiku 5.5", "3 min"], ["works", "npm test -- --watch", "Command", "6 min"]]) : "") + field({ ask: "Tell the worker something", act: "say", stop: true, model: t.who }) };
 }
 const beside = (rows) => `<ul class="beside" aria-label="At work beside it">${rows.filter(([s]) => s === "works").map(([s, w, k, d]) => `<li title="${k}, ${d}">${sign(s, "")}<span class="cut ${k === "Command" ? "mono" : ""}">${w}</span><span class="quiet" style="white-space:nowrap">${d}</span>${ico("close", `Stop “${w}”`, "x")}</li>`).join("")}</ul>`;
 /* The picture that the result shows: the calendar of the made-up web app. */
@@ -507,6 +517,8 @@ const TALK = {
   search: () => `${from(CC, "9:41")}${did("Worked for 9 minutes · 21 commands · 6 files", [["Read", "src/search/index.ts"], ["Changed", "src/search/places.ts"], ["Ran", "npm test search", "✓ finds “Harbour Street” by its city\n✓ finds a gym by its postcode\n✗ finds “Lyon” when someone writes “Lion”\n\n2 passed, 1 failed"]], "did")}
     <div class="doc"><p>The search knows cities and postcodes now and puts the nearest gym first. Spelling mistakes are next: “Lion” should find Lyon.</p></div><p class="me">Also by the name of the street, please.</p>
     ${from(CC, "9:52")}<div class="doc"><p>Yes. The list of gyms has the streets already, so it is the same search with one more field.</p></div>${did("Working for 3 minutes · 4 commands · 2 files", [["Changed", "src/search/places.ts"], ["Ran", "npm test search"]], "did2")}`,
+  first: () => `<p class="me">What would you do first?</p>${from(CC, "just now")}${did("Worked for 2 minutes · 7 commands", [["Read", "README.md"], ["Ran", "npm test", "31 passed, 2 skipped"]], "did")}<div class="doc"><p>The tests run and take 40 seconds. Two of them are skipped since March, and both are about opening the door without network. I would begin there, because nobody would notice when that breaks.</p></div>`,
+  begin: () => `${from(CC, "just now")}<div class="doc"><p>I read the design and the project first. Then I build it.</p></div><p class="did row">${sign("works", "")}Reading the project</p>`,
   hold: () => `${from(CC, "9:20")}${did("Worked for 11 minutes · 18 commands · 4 files", [["Read", "src/booking/pay.ts"], ["Changed", "src/booking/hold.ts"], ["Ran", "npm test booking", "14 passed"]], "did")}<div class="doc"><p>A place is held as soon as someone goes to pay, and free again when they leave. The design does not say what happens when they do nothing.</p></div>`,
   renew: () => `${from(CX, "9:22")}${did("Worked for 24 minutes · 33 commands · 9 files", [["Read", "src/passes/buy.ts"], ["Changed", "src/passes/renew.ts"], ["Ran", "npm test passes", "31 passed"]], "did")}<div class="doc"><p>A pass renews itself on the day it ends. The mail before that is next. It says the price and has a link to stop.</p></div>${did("Working for 7 minutes · 9 commands · 2 files", [["Changed", "src/mail/renewal.tsx"]], "did2")}`,
   qr: () => `${from(AG, "9:05")}${did("Worked for 40 minutes · 52 commands · 11 files", [["Changed", "app/door/Code.swift"], ["Ran", "xcodebuild test", "Test Succeeded, 48 tests"]], "did")}<div class="doc"><p>The door reads the code in less than half a second. In the dark it needs three, so the app makes the screen brighter now while the code shows.</p></div>`,
@@ -524,7 +536,8 @@ const facts = (id) => { const t = T[id]; return { body: `<dl class="facts"><dt>P
 /* An address is typed by anybody. Only what exists is shown, everything else is Home. */
 const KNOWN = { task: T, facts: T, project: P, lead: P, initiative: I, thread: { slow: 1, prices: 1, names: 1, new: 1 } }, ALONE = ["home", "answers", "all", "threads", "screens", "try"];
 KNOWN.settings = { models: 1, look: 1 };
-const known = ([k, id, sub]) => (sub === undefined || /^(\d|changes|checks|ticket|flag)$/.test(sub)) && (Object.hasOwn(KNOWN, k) ? Object.hasOwn(KNOWN[k], id ?? "") : ALONE.includes(k));
+const SUB = { task: /^(\d|changes|checks|ticket|flag)$/, project: /^settings$/, new: /^(door|site|brand|data)$/ };
+const known = ([k, id, sub]) => (sub === undefined || (SUB[k]?.test(sub) && (k !== "new" || (id === "project" && !P[sub])))) && (k !== "task" && k !== "facts" || ORDER.includes(id)) && (k !== "initiative" || ORDER.some((x) => T[x].i === id)) && (Object.hasOwn(KNOWN, k) ? Object.hasOwn(KNOWN[k], id ?? "") : ALONE.includes(k));
 const place = () => { const [path, query = ""] = (location.hash.slice(2) || "home").split("?"), at = path.split("/"), panel = new URLSearchParams(query).get("panel"); return { path: known(at) && !["facts", "lead"].includes(at[0]) ? at : ["home"], q: panel && ["task", "facts", "lead"].includes(panel.split("/")[0]) && known(panel.split("/")) ? { panel } : {} }; };
 function side() {
   const { path: [pg, id] } = place(), need = ORDER.filter((x) => T[x].s === "needs").length, cur = (on) => on ? 'aria-current="page"' : "";
@@ -540,12 +553,14 @@ const ends = () => $$(".jump").forEach((j) => { const e = j.closest(".main, .asi
 function draw(keep) {
   const { path: [pg, id, sub], q } = place(), v = (pages[pg] || pages.home)(id, q, sub), pv = q.panel && inPanel(q.panel), was = $$(".scroll").map((e) => e.scrollTop), sideWas = $(".side .list")?.scrollTop || 0;
   const words = $$("textarea").map((x) => x.value);
+  const on = document.activeElement?.dataset, focusOn = on?.act || on?.pick;
   $("#app")?.remove();
   const app = document.createElement("div"); app.id = "app"; app.style = "display:contents";
   app.innerHTML = `<nav class="side" aria-label="Orchard">${side()}</nav><div class="drop" data-act="drawer"></div><main class="main"><div class="bar"><button class="btn bare sq phone" data-act="drawer" aria-label="Menu">${icon("menu")}</button>${v.crumb || '<span class="grow"></span>'}${v.acts || ""}</div><div class="scroll">${v.body}</div>${v.dock && !q.panel?.startsWith("lead/") ? `<div class="dock">${v.body.includes('class="talk"') ? jump : ""}${v.dock}</div>` : ""}</main>${pv ? `<aside class="aside" aria-label="${pv.t}"><div class="grip" role="separator" aria-orientation="vertical" aria-label="Width of the panel" tabindex="0"></div><div class="bar">${pv.face ? lead : ""}<h2 class="grow cut" style="margin-left:${pv.face ? ".375rem" : 0}">${pv.t}</h2>${pv.full ? ico("outside", "Open as a page", "go:" + pv.full) : ""}${ico("close", "Close (Escape)", "close")}</div><div class="scroll">${pv.body}</div>${pv.dock ? `<div class="dock">${pv.body.includes('class="talk"') ? jump : ""}${pv.dock}</div>` : ""}</aside>` : ""}`;
   document.body.prepend(app);
   $(".side .list").scrollTop = sideWas;
   if (keep) $$(".scroll").forEach((e, k) => { e.scrollTop = was[k] || 0; });
+  if (keep && focusOn) $(`[data-act="${CSS.escape(focusOn)}"], [data-pick="${CSS.escape(focusOn)}"]`)?.focus({ preventScroll: true });
   if (keep === "words") $$("textarea").forEach((e, k) => { e.value = words[k] || ""; });
   document.title = ($("main h1")?.textContent || $(".crumbs > :last-child")?.textContent || "Orchard") + " · Orchard";
   if (pg === "thread" && !keep) $("main .scroll").scrollTop = 1e6;
@@ -576,20 +591,17 @@ const ACTS = {
   end(_, at) { at.closest(".main, .aside").querySelector(".scroll").scrollTop = 1e6; },
   x() {}, copy() {}, stop(_, at) { at.closest(".field").previousElementSibling?.remove(); at.remove(); },
   fold() { document.documentElement.classList.toggle("folded"); }, drawer() { document.documentElement.classList.toggle("drawer"); }, search: find,
-  new(_, at) { menu(at, [["Task", "task", "go:#/home", "⌥N"], ["Thread", "thread", "go:#/thread/new", "⌥T"], ["Project", "project", "go:#/home"]]); },
   settings() { go("#/settings/models"); },
   scheme([v]) { if (v) document.documentElement.dataset.scheme = v; else delete document.documentElement.dataset.scheme; draw(true); },
   go(a) { go(a.join(":")); }, close() { setPanel(""); }, panel([x]) { setPanel(place().q.panel === x ? "" : x); }, view([v]) { S.view = v; draw(); }, unfold([k]) { S.open[k] = true; draw(true); },
   raw() { S.open.raw = !S.open.raw; draw(true); }, again() { S.again = true; draw(true); }, models: (_, at) => picker(at), effort: (_, at) => menu(at, ["Effort", ["Low", "", "x"], ["Medium", "", "x"], ["High", "check", "x"]]),
-  to: (_, at) => menu(at, Object.entries(P).map(([p, n]) => [n, (S.to || "web") === p ? "check" : "", "set-to:" + p])), "set-to"([p]) { S.to = p; draw("words"); },
+  to: (_, at) => menu(at, Object.entries(P).map(([p, n]) => [n, to() === p ? "check" : "", "set-to:" + p])), "set-to"([p]) { S.to = p; draw("words"); },
   order: (_, at) => menu(at, ["What blocks others first", "Priority", "Oldest", "Project"].map((n) => [n, S.order === n ? "check" : "", "set-order:" + n])), "set-order"([n]) { S.order = n; const f = { Priority: (a, b) => T[b].pr - T[a].pr, Project: (a, b) => T[a].p.localeCompare(T[b].p) * -1 }[n]; if (f) ORDER.sort(f); draw(true); },
   inis: ([p], at) => menu(at, [["All initiatives", S.ini ? "" : "check", "set-ini:"], ...[...new Set(inWork(p).map((id) => T[id].i).filter(Boolean))].map((i) => [I[i], S.ini === i ? "check" : "", "set-ini:" + i])]), "set-ini"([i]) { S.ini = i; draw(true); },
-  more: ([p], at) => menu(at, [["Settings", "gear", "x"], ["Priority", "work", "x", "Normal"], "-", ["Pause", "pause", "x"], ["Archive", "box", "x"]]),
-  "more-task": ([id], at) => menu(at, [["Priority", "work", "x", PRIO[T[id].pr]], ["Rename", "file", "x"], ["Ask the Lead about it", "thread", `panel:lead/${T[id].p}`], "-", ["Pause", "pause", "x"], ["Drop this task", "close", "x", "", "bad"]]),
+  "more-task": ([id], at) => menu(at, [["Priority", "work", "x", PRIO[T[id].pr]], ["Rename", "file", "x"], ["Ask the Lead about it", "thread", `panel:lead/${T[id].p}`], "-", ["Pause", "pause", "x"], ["Archive", "box", "archive-task:" + id]]),
   "more-thread": (_, at) => menu(at, [["Make a task of it", "task", "go:" + tl("search")], ["Rename", "file", "x"], "-", ["Put away", "box", "go:#/threads"]]),
-  ask() { const v = $("main textarea").value.trim(); if (!v) return; T.fresh = { n: esc(v.slice(0, 70)), p: S.to || "web", s: "works", at: 0, pr: 1, who: CC, t: "now", now: "The Lead looks at it" }; if (!ORDER.includes("fresh")) ORDER.unshift("fresh"); draw(); },
   lead([p]) { const v = $("main textarea").value.trim(); if (v) (S.said.lead ||= []).push(v); setPanel("lead/" + p); setTimeout(() => { const e = $(".aside .scroll"); if (e) e.scrollTop = 1e6; }, 30); },
-  say(_, at) { const box = at.closest(".aside, .main"), x = $(".field textarea", box), v = x.value.trim(); if (!v) return; const k = box.matches(".aside") ? "lead" : place().path[0] === "task" ? "search" : "thread"; if (place().path[1] === "new") return go("#/thread/slow"); (S.said[k] ||= []).push(v); draw(true); $$(".scroll").forEach((e) => { e.scrollTop = 1e6; }); },
+  say(_, at) { const box = at.closest(".aside, .main"), x = $(".field textarea", box), v = x.value.trim(); if (!v) return; const k = box.matches(".aside") ? "lead" : place().path[0] === "task" ? (TALK[place().path[1]] ? place().path[1] : "begin") : "thread"; if (place().path[1] === "new") return go("#/thread/slow"); (S.said[k] ||= []).push(v); draw(true); $$(".scroll").forEach((e) => { e.scrollTop = 1e6; }); },
   decide([id, k]) { const t = T[id]; S.decided[id] = t.o[k] === "Merge" ? "Merged" : `${t.o[k]}. The work goes on.`; if (t.o[k] === "Merge") step(id, "done", 1); else step(id, "works", 0, "Goes on with your answer"); draw(true); },
   answer([id]) { const f = $("#q"), v = f.a.value || $("textarea", f).value.trim(); if (!v) return $("textarea", f).focus(); S.decided[id] = `${esc(v)}. The work goes on.`; step(id, "works", 0, "Goes on with your answer"); if (place().q.panel) setPanel(""); else draw(); },
   approve([id, later]) { S.notes[id] = {}; step(id, later ? "waits" : "works", 1, "Reading the design"); if (later) T[id].until = "Starts when you say so"; if (place().q.panel) { S.decided[id] = "Approved. The work starts."; setPanel(""); } else go(tl(id)); }, "approve-menu": ([id], at) => menu(at, [["Approve, start later", "", `approve:${id}:later`]]),
@@ -640,6 +652,94 @@ Object.assign(ACTS, {
   "more-pr": (_, at) => menu(at, [["Run CI", "again", "again"], ["Comment", "thread", "x"], "-", ["Who may do what", "person", "x"], ["Close it", "close", "x", "", "bad"]]),
   "more-flag": (_, at) => menu(at, [["Change the plan", "work", "x"], ["Who may do what", "person", "x"]]), "more-ticket": (_, at) => menu(at, [["Move to “In review”", "", "x"], ["Move to “Done”", "", "x"], "-", ["Who may do what", "person", "x"], ["Take off this task", "close", "x"]]),
   comment(_, at) { const v = $("main textarea").value.trim(); if (v) { (S.said.ticket ||= []).push(v); draw(true); $("main .scroll").scrollTop = 1e6; } },
+});
+/* ---------- A project: its settings, a new one, put away ---------- */
+/* Each step: name, who does it, who accepts it (you, lead, or nobody: it goes on by itself), and what else the agent is told. */
+const FLOWS = {
+  "Design first": [["Design", "The worker", "you"], ["Build", "The worker", ""], ["Your OK", "You", "you"], ["Pull request", "Orchard", ""], ["Checks and reviewers", "GitHub", "you"], ["Merged", "Orchard", ""]],
+  "Small change": [["Build", "The worker", ""], ["Your OK", "You", "you"], ["Pull request", "Orchard", ""], ["Checks and reviewers", "GitHub", "you"], ["Merged", "Orchard", ""]],
+  "Ridgeline release": [["Design", "The worker", "you"], ["Build", "The worker", ""], ["Security look", "Another agent", "lead", "Look for anything that lets one gym see the members of another."], ["Your OK", "You", "you"], ["Pull request", "Orchard", ""], ["Merged", "Orchard", "you"], ["Live for everybody", "Orchard", "you"]],
+};
+const OK = { you: ["You", "The task waits under “Needs you” until you say yes."], lead: ["The Lead", "The Lead looks at it, and asks you when it is not sure."], "": ["Nobody", "The next step starts by itself when this one is finished."] };
+const CHECKS = { web: [["Tests", "npm test", 1], ["Types", "npm run types", 1], ["Pages open in a browser", "npm run pages", 1], ["Size of the page", "npm run size", 0], ["Spelling", "npm run spelling", 0]] };
+const checksOf = (p) => CHECKS[p] ||= [["Tests", "npm test", 1], ["Types", "npm run types", 1], ["Spelling", "npm run spelling", 0]];
+const OLD = Object.keys(P), WAS = [...ORDER], AWAY = { old: { n: "Old website", w: "3 October", tasks: 41, ids: [] } };
+Object.assign(S, { flow: "Ridgeline release", step: 2, setup: {}, picks: {}, repo: {} });
+const seg = (label, act, list, now) => `<div class="seg" role="group" aria-label="${label}">${list.map(([v, n]) => `<button data-act="${esc(act)}:${esc(v)}" aria-pressed="${v === now}">${n}</button>`).join("")}</div>`;
+const face = (ok) => `<span class="who-ok ${ok}">${ok === "you" ? icon("person") : ok === "lead" ? lead : icon("right")}</span>`;
+function flow() {
+  const l = FLOWS[S.flow], s = l[S.step = Math.min(S.step, l.length - 1)], k = S.step;
+  return `<ol class="flow" aria-label="Steps of ${S.flow}">${l.map(([n, , ok], j) => `<li><button data-act="flow-step:${j}" aria-pressed="${j === k}">${face(ok)}<b>${n}</b><small>${ok ? `${OK[ok][0]} accept${ok === "lead" ? "s" : ""}` : "By itself"}</small></button></li>`).join("")}</ol>
+  <div class="flow-in"><div class="fields"><label><span class="lab-on">Step</span><input class="inp" value="${s[0]}" data-pick="step-name"></label><label><span class="lab-on">Done by</span>${select("Done by", "step-by", ["The worker", "Another agent", "You", "GitHub", "Orchard"], s[1]).replace('"sel ', '"sel wide-sel ')}</label></div>
+  ${/worker|agent/.test(s[1]) ? `<label style="display:block;margin-top:1rem"><span class="lab-on">What it should mind</span><textarea class="inp" rows="2" style="padding-block:.5rem;resize:vertical" placeholder="Nothing more than the task" data-pick="step-say">${s[3] || ""}</textarea></label>` : ""}
+  <div style="margin-top:1rem"><p class="lab-on strong small" style="margin-bottom:.375rem">Who accepts it</p>${seg("Who accepts it", "step-ok", Object.entries(OK).map(([v, [n]]) => [v, n]), s[2])}<p class="small quiet" style="margin-top:.5rem">${OK[s[2]][1]}</p></div>
+  <div class="foot">${btn(`${icon("plus")}Add a step after it`, "step-add", "s")}${k ? ico("left", "Earlier", "step-move:-1") : ""}${k < l.length - 1 ? ico("right", "Later", "step-move:1") : ""}${l.length > 1 ? btn("Remove", "step-off", "s bare end") : ""}</div></div>`;
+}
+const checkRows = (p) => `<div class="sets">${checksOf(p).map(([n, c, must], k) => `<div>${about(n, `<code>${c}</code>`)}${seg(n, `check-must:${p}:${k}`, [["1", "Must pass"], ["0", "Only informs"]], String(must))}${ico("close", `Remove ${n}`, `check-off:${p}:${k}`)}</div>`).join("")}<form data-form="check-add:${p}"><input class="inp" style="flex:1 1 12rem;width:auto" placeholder="Another command, like npm run links" aria-label="Another command">${`<button class="btn">Add</button>`}</form></div>`;
+const row = (n, w, more) => `<div>${about(n, w)}${more}</div>`;
+const agents = (p) => row("Lead", "Splits up work, answers what it can, and asks you the rest", select("Lead", `pick:${p}:lead`, ["As everywhere", ...Object.entries(MODELS).flatMap(([t, l]) => Object.keys(l).map((m) => `${t} · ${m}`))], S.picks[p + "lead"] || "Claude Code · Opus")) + row("Workers", `Everywhere: ${pickName()}`, select("Workers", `pick:${p}:work`, ["As everywhere", ...Object.entries(MODELS).flatMap(([t, l]) => Object.keys(l).map((m) => `${t} · ${m}`))], S.picks[p + "work"] || "As everywhere")) + row("Tools", "With your own skills and settings, or as they come", seg("Tools", `pick-seg:${p}:setup`, [["mine", "My setup"], ["clean", "A clean one"]], S.picks[p + "setup"] || "mine"));
+const tasksOf = (p) => { const n = inWork(p).length; return n === 1 ? "1 task" : `${n} tasks`; };
+const overview = pages.project;
+pages.project = (p, q, sub) => {
+  if (sub === "settings") return { crumb: crumbs([P[p], "#/project/" + p], ["Settings"]), body: `<div class="col"><h1 class="sr">Settings of ${P[p]}</h1>
+    ${section("Workflow", `<div class="row" style="flex-wrap:wrap">${seg("Workflow", "flow-pick", Object.keys(FLOWS).map((n) => [n, n]), S.flow)}${btn(`${icon("plus")}New`, "flow-new", "s bare")}</div>${flow()}<div class="sets" style="margin-top:1rem">${row("For a new task", "Work that has begun keeps its steps", select("For a new task", `pick:${p}:flow`, [["", "The Lead picks"], ...Object.keys(FLOWS)], S.picks[p + "flow"] || ""))}</div>`)}
+    ${section("Checks", checkRows(p))}${section("Agents", `<div class="sets">${agents(p)}</div>`)}
+    ${section("Repository", `<div class="sets">${row(`ridgeline/${S.repo[p] || p}`, "GitHub", `<a class="btn s bare" href="#/screens">Open${icon("outside")}</a>`)}${row("Work goes into", "", select("Work goes into", `pick:${p}:base`, ["main", "next"], S.picks[p + "base"] || "main"))}${row("Each task becomes", "", select("Each task becomes", `pick:${p}:squash`, ["One commit", "All its commits"], S.picks[p + "squash"] || "One commit"))}</div>`)}
+    ${section("Project", `<div class="sets">${row("Name", "", `<input class="inp" style="width:14rem" aria-label="Name" value="${P[p]}" data-pick="name:${p}">`)}${row("Priority", "Its tasks go first when agents are few", select("Priority", `pick:${p}:prio`, [...PRIO].reverse(), S.picks[p + "prio"] || "Normal"))}${row("Archive", "Hides it and stops its work. You can bring it back.", btn("Archive", "archive:" + p))}${row("Delete", `Its ${tasksOf(p)} and their conversations. The repository stays.`, btn("Delete…", "delete:" + p, "bad"))}</div>`)}</div>` };
+  if (!inWork(p).length) return { crumb: crumbs([P[p]]), acts: leadBar(p), body: `<div class="col ask-first"><h1>What should be done first?</h1>${prompt(p)}<p class="small quiet" style="text-align:center;margin-top:1rem">Or <a class="link" href="#/project/${p}?panel=lead/${p}">ask the Lead what it would do first</a></p></div>` };
+  return overview(p, q);
+};
+/* A new task is one field. Nothing to fill in but the words. */
+const to = () => P[S.to] ? S.to : Object.keys(P)[0];
+const prompt = (p) => field({ ask: "Describe it, or paste a link to a ticket", act: "ask", wide: true, first: btn(`${icon("project")}${P[p]}${icon("down")}`, "to", "bare", 'aria-label="Project"') + btn(`${S.way || "The Lead picks the steps"}${icon("down")}`, "ways", "bare", 'aria-label="Workflow"') });
+const REPOS = { door: ["Door scanner", "door-scanner", "Kotlin", "today"], site: ["Website", "website", "TypeScript", "yesterday"], brand: ["Brand", "brand", "Pictures and fonts", "in November"], data: ["Reports", "reports", "Python", "in October"] };
+pages.new = (id, q, sub) => {
+  if (id === "task") return { crumb: crumbs(["New task"]), body: `<div class="col ask-first"><h1>What should be done?</h1>${prompt(to())}</div>` };
+  if (!sub) return { crumb: crumbs(["New project"]), body: `<div class="col" style="max-width:40rem"><h1>Which repository?</h1><input class="inp" style="margin:1rem 0 .5rem" placeholder="Search, or paste an address" aria-label="Search" data-filter autofocus><div class="lines">${Object.entries(REPOS).filter(([k]) => !P[k]).map(([k, [, r, l, w]]) => `<a href="#/new/project/${k}">${icon("project")}<span class="grow"><span class="strong">ridgeline/${r}</span><span class="small quiet" style="display:block">${l}, changed ${w}</span></span>${icon("right")}</a>`).join("")}</div><p class="small quiet" style="margin-top:1rem">These are the ones that your GitHub account can change.</p></div>` };
+  const [n, r] = REPOS[sub];
+  return { crumb: crumbs(["New project", "#/new/project"], ["ridgeline/" + r]), body: `<div class="col"><label class="fields"><span class="lab-on">Name</span><input class="inp" style="max-width:24rem;margin-top:-.75rem" id="name" value="${n}"></label>${section("Checks", `<p class="quiet small" style="margin:-.25rem 0 .5rem">Found in the repository. You can change all of this later.</p>${checkRows(sub)}`)}${section("Agents", `<div class="sets">${agents(sub)}</div>`)}</div>`, dock: `<div class="decide"><span class="next">Orchard may push branches and open pull requests there</span>${btn("Add project", "add-project:" + sub, "fill")}</div>` };
+};
+/* What is put away */
+const putAway = (p) => { AWAY[p] = { n: P[p], w: "Just now", tasks: inWork(p).length, ids: inWork(p) }; ORDER.splice(0, ORDER.length, ...ORDER.filter((id) => T[id].p !== p)); delete P[p]; };
+const bring = (p) => { const a = AWAY[p]; P[p] = a.n; for (const k of Object.keys(P).sort((a, b) => (OLD.indexOf(a) + 1 || 99) - (OLD.indexOf(b) + 1 || 99))) { const n = P[k]; delete P[k]; P[k] = n; } ORDER.push(...a.ids); ORDER.sort((x, y) => WAS.indexOf(x) - WAS.indexOf(y)); delete AWAY[p]; };
+function toast(words, act, label) { $(".toast")?.remove(); const t = document.createElement("div"); t.className = "toast"; t.role = "status"; t.innerHTML = `<span class="cut">${words}</span>${act ? btn(label, act, "s") : ""}${ico("close", "Close", "toast-off")}`; document.body.append(t); }
+TABS.archived = "Archived"; KNOWN.settings.archived = 1; KNOWN.new = { task: 1, project: 1 };
+SETTINGS.archived = () => section("Archived projects", Object.keys(AWAY).length ? `<div class="sets">${Object.entries(AWAY).map(([p, a]) => row(a.n, `${a.w}, ${a.tasks} task${a.tasks === 1 ? "" : "s"}`, btn("Bring back", "bring:" + p) + btn("Delete…", "delete:" + p, "bare bad"))).join("")}</div>` : `<p class="quiet">Nothing is archived.</p>`);
+/* What a list or an input changes is kept at once. */
+const KEEP = {
+  "step-name": (v) => { FLOWS[S.flow][S.step][0] = v || "Step"; }, "step-by": (v) => { FLOWS[S.flow][S.step][1] = v; }, "step-say": (v) => { FLOWS[S.flow][S.step][3] = v; },
+  pick: (p, k, v) => { S.picks[p + k] = v; }, name: (p, v) => { if (v) P[p] = v; },
+};
+document.addEventListener("change", (e) => { const [k, ...a] = (e.target.dataset?.pick || "").split(":"); if (!KEEP[k]) return; KEEP[k](...a, esc(e.target.value.trim())); draw(true); });
+document.addEventListener("input", (e) => { if (e.target.matches("[data-filter]")) for (const a of $$("main .lines a")) a.hidden = !a.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase()); });
+document.addEventListener("click", (e) => { if (!e.target.closest(".toast")) $(".toast")?.remove(); }, true);
+document.addEventListener("submit", (e) => { e.preventDefault(); const [k, ...a] = (e.target.dataset.form || "").split(":"); ACTS[k]?.(a, e.target); });
+Object.assign(ACTS, {
+  "flow-step"([k]) { S.step = +k; draw(true); }, "flow-pick"([n]) { S.flow = n; S.step = 0; draw(true); },
+  "flow-new"() { let n = "My workflow", k = 2; while (FLOWS[n]) n = `My workflow ${k++}`; FLOWS[n] = FLOWS[S.flow].map((x) => [...x]); S.flow = n; S.step = 0; draw(true); },
+  "step-ok"([v]) { FLOWS[S.flow][S.step][2] = v; draw(true); }, "step-add"() { FLOWS[S.flow].splice(++S.step, 0, ["New step", "Another agent", "lead"]); draw(true); $('[data-pick="step-name"]').select(); },
+  "step-off"() { FLOWS[S.flow].splice(S.step, 1); S.step = Math.max(0, S.step - 1); draw(true); }, "step-move"([d]) { const l = FLOWS[S.flow], [x] = l.splice(S.step, 1); S.step += +d; l.splice(S.step, 0, x); draw(true); },
+  "check-must"([p, k, v]) { checksOf(p)[k][2] = +v; draw(true); }, "check-off"([p, k]) { checksOf(p).splice(k, 1); draw(true); }, "check-add"([p], f) { const v = esc($("input", f).value.trim()); if (!v) return $("input", f).focus(); checksOf(p).push([v.split(" ").at(-1), v, 1]); draw(true); $(`[data-form="check-add:${p}"] input`).focus(); },
+  "pick-seg"([p, k, v]) { S.picks[p + k] = v; draw(true); },
+  ways: (_, at) => menu(at, [["The Lead picks the steps", S.way ? "" : "check", "way-set:"], ...Object.keys(FLOWS).map((n) => [n, S.way === n ? "check" : "", "way-set:" + n])]), "way-set"([n]) { S.way = n; draw("words"); },
+  new(_, at) { menu(at, [["Task", "task", "go:#/new/task", "⌥N"], ["Thread", "thread", "go:#/thread/new", "⌥T"], ["Project", "project", "go:#/new/project"]]); },
+  more: ([p], at) => menu(at, [["Settings", "gear", `go:#/project/${p}/settings`], S.picks[p + "pause"] ? ["Go on", "right", "pause:" + p] : ["Pause", "pause", "pause:" + p], "-", ["Archive", "box", "archive:" + p]]),
+  pause([p]) { const on = S.picks[p + "pause"] = !S.picks[p + "pause"]; draw(true); toast(on ? `${P[p]} is paused. What runs now is finished first.` : `${P[p]} goes on.`, on ? "pause:" + p : "", "Go on"); },
+  "archive-task"([id]) { const { n, p } = T[id]; ORDER.splice(ORDER.indexOf(id), 1); go("#/project/" + p); toast(`“${n}” is archived.`, "bring-task:" + id, "Undo"); }, "bring-task"([id]) { ORDER.push(id); ORDER.sort((x, y) => WAS.indexOf(x) - WAS.indexOf(y)); $(".toast")?.remove(); go(tl(id)); },
+  archive([p]) { const n = P[p]; putAway(p); go("#/home"); toast(`${n} is archived.`, "bring:" + p, "Undo"); },
+  bring([p]) { bring(p); $(".toast")?.remove(); go("#/project/" + p); }, "toast-off"() { $(".toast")?.remove(); },
+  delete([p]) { const n = P[p] || AWAY[p].n, k = P[p] ? inWork(p).length : AWAY[p].tasks, d = dialog("", `<form class="box"><h2>Delete ${n}?</h2><p>${k ? `${k} task${k === 1 ? "" : "s"} and all conversations are gone for good.` : "It is gone for good."} The repository on GitHub stays as it is.</p><label style="display:block;margin-top:1rem"><span class="lab-on">Write “${n}” to go on</span><input class="inp" autocomplete="off"></label><div class="decide"><button type="button" class="btn" data-no>Keep it</button><button class="btn fill bad" disabled>Delete</button></div></form>`);
+    $("input", d).oninput = (e) => { $(".fill", d).disabled = esc(e.target.value.trim()) !== n; }; $("[data-no]", d).onclick = () => d.close();
+    $("form", d).onsubmit = () => { if (P[p]) putAway(p); delete AWAY[p]; d.close(); if (place().path[0] === "settings") draw(); else go("#/home"); toast(`${n} is deleted.`); }; },
+  "add-project"([k]) { P[k] = esc($("#name").value.trim()) || REPOS[k][0]; S.repo[k] = REPOS[k][1]; S.to = k; go("#/project/" + k); },
+  ask() {
+    const v = $("main textarea").value.trim(), p = place().path[0] === "project" ? place().path[1] : to(); if (!v) return $("main textarea").focus();
+    const id = "fresh" + ORDER.length, own = S.way && FLOWS[S.way].map(([n]) => n), first = v.split(/[\n.?!]/)[0], n = esc(first.length > 64 ? first.slice(0, 64).replace(/\s+\S*$/, "") : first);
+    T[id] = { n, p, s: "works", way: own || SHORT, at: 0, pr: 1, who: CC, t: "now", now: "Reading the project", talk: true }; ORDER.unshift(id); WAS.unshift(id);
+    TALK[id] = () => `<p class="me">${esc(v)}</p><p class="from">${lead}The Lead<span>Just now</span></p><div class="doc"><p>${T[id].way[0] === "Design" ? "The worker writes down first what it wants to build, and you say yes or no to that." : own ? "It has begun. You hear from me when it needs you." : "This is small, so the worker builds it right away. You look at the result before anything goes out."}</p></div>${own || T[id].way[0] === "Design" ? "" : `<div style="margin-top:.75rem">${btn("Design it first", "design-first:" + id, "s")}</div>`}<p class="did row">${sign("works", "")}Reading the project</p>`;
+    S.way = ""; go(tl(id));
+  },
+  "design-first"([id]) { T[id].way = WAY; draw(true); },
 });
 pages.try = () => ({ crumb: crumbs([T.hours.n, tl("hours")], ["Try it"]), body: `<div class="col wide" style="border:1px solid var(--border);border-radius:12px;overflow:hidden">${calendar(true).replace("<svg", '<svg width="100%"')}</div>` });
 draw();
