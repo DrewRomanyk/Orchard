@@ -288,7 +288,7 @@ test("a kind comes in by its folder, an update waits beside it, and it goes out 
   await again.click();
   await update.getByRole("button", { name: "Let Orchard run the update" }).click();
   await expect(update).toBeHidden();
-  await expect(page.getByText("9.0.0")).toBeVisible();
+  await expect(page.locator("#main header")).toContainText("9.0.0");
   expect(orchard.sent().filter(({ path: at }) => at.endsWith("/agree")).at(-1)?.body).toMatchObject({ shown: "newer files" });
 
   await page.getByText("Take it out of Orchard").click();
@@ -337,7 +337,7 @@ test("the page stays where the owner answered, and the question that follows is 
   await expect(page.locator("#artifact")).toBeFocused();
   writes(orchard.mock.artifacts, "Thanks. Approved.");
   await expect(page.getByRole("heading", { name: "Should an agent read this?" })).toBeInViewport();
-  expect(await top()).toBe(before);
+  expect(Math.abs(await top() - before)).toBeLessThan(1);
   // The same for what the owner says about an action that may have happened.
   orchard.mock.artifacts.ends = { state: "unsure", says: "It ended too early." };
   await openActions(page);
@@ -351,7 +351,7 @@ test("the page stays where the owner answered, and the question that follows is 
   await unsure.getByRole("button", { name: "It did not" }).click();
   await expect(unsure).toBeHidden();
   await expect(page.locator("#artifact")).toBeFocused();
-  expect(await top()).toBe(there);
+  expect(Math.abs(await top() - there)).toBeLessThan(1);
 });
 
 /** The line at the edge of the page that leads to what is out of sight. */

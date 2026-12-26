@@ -152,7 +152,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
           <li key={action.name} className="grid gap-1.5 py-3 first:pt-1 last:pb-1">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <h4 className="font-semibold"><Inert text={action.title} /></h4>
+                <h3 className="font-semibold"><Inert text={action.title} /></h3>
                 {action.says !== action.title && <p className="text-sm text-muted-foreground"><Inert text={action.says} /></p>}
                 {differs(action, artifact.place).map((one) => <p key={one} className="text-sm text-muted-foreground"><Inert text={one} /></p>)}
                 {no !== undefined && <p className="text-sm text-muted-foreground">Not possible: <Inert text={no} /></p>}
