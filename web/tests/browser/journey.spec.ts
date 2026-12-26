@@ -1,4 +1,4 @@
-import { audit, expect, needsYou, opened, overview, test } from "./orchard.ts";
+import { audit, expect, needsYou, opened, overview, test, toEnd } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -306,7 +306,7 @@ test("continue shows what was left and asks you to look first", async ({ page, o
   }
   await next.getByRole("button", { name: "Open its log" }).click();
   await expect(inspector).toContainText("Usage limit reached. It resets at 23:40.");
-  await inspector.getByRole("button", { name: "Go to the end" }).click();
+  await toEnd(page);
   await overview(page);
 
   await next.getByRole("checkbox", { name: "I looked at what the last worker did" }).check();
@@ -473,7 +473,7 @@ test("the offline message stays in sight with something open beside the task", a
   test.skip(test.info().project.name === "phone", "There is no room on a phone.");
   await orchard.open("tasks/t-late?beside=log");
   const beside = page.getByRole("complementary");
-  await expect(beside).toContainText("Oldest line first");
+  await expect(beside).toContainText("Worked");
   orchard.mock.stop();
   const message = page.getByText("Orchard is not answering.");
   await expect(message).toBeVisible();
@@ -532,7 +532,7 @@ test("text from a worker stays text", async ({ page, orchard }) => {
   phase.branch = nasty;
   task.title = nasty;
   task.outcome = nasty;
-  orchard.mock.world.logs.get("t-late-build")!.push({ n: 99, at: new Date().toISOString(), kind: "said", text: nasty });
+  orchard.mock.world.logs.get("t-late-build")!.push({ n: 99, run: 2, at: new Date().toISOString(), kind: "said", text: nasty });
   orchard.mock.world.changes.get("t-late-build")![0]!.path = nasty;
   orchard.mock.world.changes.get("t-late-build")![0]!.patch = `@@ ${nasty}\n+${nasty}\n-${nasty}`;
   orchard.mock.addRevision(task, `# ${nasty}\n\n- ${nasty}\n\n${nasty}`, nasty);
@@ -561,7 +561,7 @@ test("on a phone a tab takes the place of the overview, and Back gives your plac
   await expect(opened(page)).toContainText("crates/store/src/saves.rs");
   await expect(page.getByRole("tab", { name: "Changes", selected: true })).toBeInViewport({ ratio: 1 });
   await page.getByRole("tab", { name: "Log" }).click();
-  await expect(opened(page)).toContainText("Oldest line first");
+  await expect(opened(page)).toContainText("Worked");
   await page.goBack();
   await expect(page.getByRole("tab", { name: "Overview", selected: true })).toBeAttached();
   await expect(link).toBeFocused();
@@ -612,8 +612,6 @@ test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
   const lead = page.getByRole("region", { name: "Project Lead" });
   await expect(lead).toContainText("At work");
   await expect(lead).toContainText("It got 3 questions.");
-  await lead.getByText("The Lead’s log").click();
-  await expect(lead).toContainText("Deleting kept edits is a decision.");
   await lead.getByText("The Lead’s notes").click();
   await expect(lead).toContainText("Drew prefers a stable order over a fast one.");
   await lead.getByRole("button", { name: "Stop the Lead" }).click();

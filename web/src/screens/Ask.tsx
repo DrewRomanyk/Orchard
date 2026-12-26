@@ -1,17 +1,17 @@
-import { useEffect } from "react";
-import { cn } from "cn";
+import { useEffect, useRef } from "react";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
+import { Composer, Field, useWish } from "../talk/Composer.tsx";
 import { plain } from "../text/inert.ts";
 import { arrive } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, openPanel, opensElsewhere } from "../ui/route.ts";
 import { useChange, useHost, useRead } from "../ui/use.ts";
-import { NoLead, WISH } from "./HandOver.tsx";
-import { theLead, ToLead } from "./LeadRun.tsx";
+import { Also, NoLead, WISH } from "./HandOver.tsx";
+import { theLead, toLead } from "./LeadRun.tsx";
+import { LeadTool } from "./LeadTalk.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { beginForm } from "./NewTask.tsx";
-import { useWish, Write } from "./Talk.tsx";
 
 // A new task is one wish. The Lead of its project makes a list of tasks of it, and none is there before the owner accepts them.
 // See docs/decisions/003-dispatch.md.
@@ -41,26 +41,38 @@ export function Ask({ project, projects, pick, home = false }: { project: Projec
   const host = useHost();
   const accounts = useAccounts().value;
   const said = useRead(paths.read.leadTalk(id));
+  const talk = said.value;
   const wish = useWish(ASK);
   const written = wish.to(id);
   const change = useChange(undefined, true);
+  const nothing = useRef<HTMLButtonElement>(null);
   // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
   const under = projects.find((one) => one.id === wish.open?.project && one.lead)?.id;
   useEffect(() => { if (under !== undefined && under !== id) pick(under); }, [under, id, pick]);
   useEffect(() => { if (!home) arrive(document.getElementById(WISH)); }, [home]);
   const theirs = () => (home ? openPanel(`lead.${id}`) : go(href(["projects", id], { panel: `lead.${id}` })));
-  // Home says nothing about a tap before there is something to send.
-  const quiet = home && !written.text && !written.told && !change.busy;
+  const where = (
+    <select aria-label="Project" className="min-h-8.5 w-auto max-w-full border-0 bg-transparent px-2 py-1 text-sm font-semibold text-muted-foreground hover:bg-hover touch:min-h-touch" disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
+      {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
+    </select>
+  );
+  const field = { id: WISH, label: "What should be done?", placeholder: "What should be done?", written };
+  // Before what was said is here, nobody knows what the Lead gets with it.
+  const account = talk && accounts?.find((one) => one.id === lead?.accountId);
   return (
     <>
-      <Write to={theLead(id, lead)} talk={said.value ?? []} apart={id} written={written} change={change} id={WISH} label="What should be done?" look={home ? "box" : "page"} done={theirs} beside={
-        <select aria-label="Project" className={cn("min-h-8.5 w-auto max-w-full py-1 touch:min-h-touch", home && "border-0 bg-transparent px-2 text-sm font-semibold text-muted-foreground hover:bg-hover")} disabled={change.busy || under !== undefined} value={id} onChange={(event) => pick(event.target.value)}>
-          {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
-        </select>
-      }>
-        {quiet ? null : lead ? <Wait of={said} what="what you and the Lead wrote">{(talk) => <ToLead key={id} project={id} paused={paused} lead={lead} talk={talk} written={written} focus={WISH} change={change} calm next={theirs} />}</Wait>
-          : <NoLead key={id} project={project} accounts={accounts} />}
-      </Write>
+      {lead && (talk || !said.refusal) ? (
+        <>
+          {talk && (!home || written.text) && <Also project={id} talk={talk} />}
+          <Composer {...field} to={theLead(id, lead)} talk={talk} change={change} without="Write what you want first." done={theirs} next={theirs} {...toLead(paused, lead, account)} tools={<>{where}<LeadTool project={project} lead={lead} /></>} />
+        </>
+      ) : (
+        <section aria-label="Write to the Lead" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+          <Field {...field} busy={false} tap={nothing} tools={where}>{null}</Field>
+          {lead ? <Wait of={said} what="what you and the Lead wrote">{() => null}</Wait>
+            : (!home || written.text) && <NoLead key={id} project={project} accounts={accounts} />}
+        </section>
+      )}
       {!home && <p><a className="text-primary" href={href(["projects", id, "write"])} onClick={(event) => {
         if (!opensElsewhere(event) && written.told === undefined && wish.text && beginForm(host, id, wish.text)) wish.set(undefined);
       }}>Write it myself</a></p>}

@@ -10,7 +10,7 @@ among questions borrow call answer_question {"requestId": "$id", "version": 1, "
 call take_messages {}
 if clarification call answer_question {"requestId": "$id", "version": 1, "note": "Take the simplest way that meets every acceptance case, and write down what you chose. If that changes what a member pays or sees, ask again as a decision.", "basis": "Approved design."}
 call take_messages {}
-if decision call pass_up {"requestId": "$id", "version": 1, "note": "This changes what a member pays, so it is yours. I would do as the worker recommends."}
+if decision call pass_up {"requestId": "$id", "version": 1, "note": "This changes what a member pays, so it is yours."}
 call take_messages {}
 if results call answer_result {"resultId": "$resultId", "answer": "leave_to_owner", "reason": "The checks say how it is built. Whether it is what you meant, you see better than I do."}
 # Each message of the owner gets its own answer, the oldest first.

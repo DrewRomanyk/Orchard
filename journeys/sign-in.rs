@@ -782,6 +782,7 @@ const DOES: &[(&str, &str)] = &[
         "GET /api/threads/:id/log",
         "thread_log x LogPart { after: None, before: None }",
     ),
+    ("GET /api/threads/:id/log/:n", "thread_step x 1"),
     ("POST /api/threads", "Drew start_thread 1"),
     ("POST /api/threads/:id/messages", "Drew write_in_thread x 1"),
     ("POST /api/threads/:id/stop", "Drew stop_thread x 1"),
@@ -800,6 +801,7 @@ const DOES: &[(&str, &str)] = &[
         "GET /api/projects/:id/lead/log",
         "lead_log x LogPart { after: None, before: None }",
     ),
+    ("GET /api/projects/:id/lead/log/:n", "lead_step x 1"),
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
     (
         "GET /api/projects/:id/lead/messages",
@@ -835,6 +837,7 @@ const DOES: &[(&str, &str)] = &[
         "GET /api/phases/:id/log",
         "phase_log x LogPart { after: None, before: None }",
     ),
+    ("GET /api/phases/:id/log/:n", "phase_step x 1"),
     ("GET /api/phases/:id/changes", "changes x c1"),
     ("GET /api/phases/:id/newer-base", "newer_base x c1 7"),
     ("POST /api/projects", "Drew add_project 1"),
@@ -987,6 +990,7 @@ fn sample_of(answer: &str) -> Value {
         "LeadMessage" => json!(samples::lead_message(None)),
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),
+        "AgentStep" => json!(samples::a_step()),
         "Changes" => json!(samples::changes()),
         "WouldBring" => json!(samples::would_bring()),
         "ReviewText" => json!(samples::review_text()),
@@ -1055,6 +1059,7 @@ async fn every_route_does_its_own_work_for_the_owner() {
             path.replace(":id", "x")
                 .replace(":kind", "x")
                 .replace(":revision", "1")
+                .replace("/log/:n", "/log/1")
                 .replace(":pack", "x")
                 .replace(":skill", "x")
                 .replace("=x", "=c1")

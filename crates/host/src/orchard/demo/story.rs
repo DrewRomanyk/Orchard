@@ -529,7 +529,10 @@ impl Visitor {
             let now = self.wait(&task, 0, asks).await?;
             let phase = &now.phase_details[0];
             if phase.status == PhaseStatus::Continue && to > Stand::Continue {
-                self.go_on(&now, phase, account).await?;
+                match self.go_on(&now, phase, account).await {
+                    Err(refusal) if is_for_now(&refusal) => {}
+                    done => done?,
+                }
             } else if phase.status != PhaseStatus::Asks || self.asks_owner(&now) {
                 break;
             }
@@ -593,32 +596,30 @@ impl Visitor {
         self.orchard.approve(&self.owner, id, approval).await
     }
 
+    /// Another task can be merged meanwhile, and then this one starts from something newer. A busy
+    /// computer can also be too slow for the look at what is merged, and Orchard says to try again.
     async fn start(&self, task: &Task, position: usize, account: &str) -> Reply<()> {
-        let phase = &task.phase_details[position];
-        let start = Start {
-            request_id: Self::tap(),
-            account_id: account.into(),
-            signed_in: self.orchard.tools.who(account),
-            publication: 1,
-            plan: task.plan.version,
-            generation: 0,
-            base_commit: phase.base_commit.clone().unwrap_or_default(),
-            earlier: phase.earlier.clone(),
-            waiting: phase.waiting.iter().map(|one| one.id.clone()).collect(),
-            pause: None,
-            pace: None,
-            asks: None,
-        };
-        let begin = async || {
-            self.orchard
-                .start(&self.owner, &phase.id, start.clone())
-                .await
-        };
-        let mut begun = begin().await;
-        // A busy computer can be too slow for the look at what is merged, and Orchard says to try again.
-        for _ in 0..5 {
-            match begun {
-                Err(refusal) if refusal.error == Problem::Blocked => begun = begin().await,
+        let mut begun = Err(too_slow());
+        for _ in 0..10 {
+            let task = self.orchard.task(&task.summary.id).await?;
+            let phase = &task.phase_details[position];
+            let start = Start {
+                request_id: Self::tap(),
+                account_id: account.into(),
+                signed_in: self.orchard.tools.who(account),
+                publication: 1,
+                plan: task.plan.version,
+                generation: 0,
+                base_commit: phase.base_commit.clone().unwrap_or_default(),
+                earlier: phase.earlier.clone(),
+                waiting: phase.waiting.iter().map(|one| one.id.clone()).collect(),
+                pause: None,
+                pace: None,
+                asks: None,
+            };
+            begun = self.orchard.start(&self.owner, &phase.id, start).await;
+            match &begun {
+                Err(refusal) if is_for_now(refusal) => sleep(BETWEEN).await,
                 _ => break,
             }
         }
@@ -756,7 +757,7 @@ impl Visitor {
         Err(too_slow())
     }
 
-    /// The Lead begins and ends work at any moment, and then the tap is outdated.
+    /// The Lead begins and ends work at any moment, and then the tap is outdated or too early.
     async fn ask_lead(&self, project: &str, text: &str) -> Reply<()> {
         let desk = &self.orchard;
         for _ in 0..TRIES {
@@ -778,7 +779,7 @@ impl Visitor {
                 pause: None,
             };
             match desk.write_to_lead(&self.owner, project, write).await {
-                Err(refusal) if refusal.error == Problem::Outdated => sleep(BETWEEN).await,
+                Err(refusal) if is_for_now(&refusal) => sleep(BETWEEN).await,
                 done => return done.map(drop),
             }
         }
@@ -1049,6 +1050,11 @@ const BETWEEN: Duration = Duration::from_millis(100);
 
 fn too_slow() -> Refusal {
     Refusal::new(Problem::Failed, "Something in it took too long.")
+}
+
+/// Something changed under the tap, or has not ended yet.
+fn is_for_now(refusal: &Refusal) -> bool {
+    matches!(refusal.error, Problem::Outdated | Problem::Blocked)
 }
 
 fn is_checked(phase: &Phase) -> bool {

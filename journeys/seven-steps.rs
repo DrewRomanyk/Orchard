@@ -1322,11 +1322,12 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
                 let thread = orchard.tap("/api/threads", &begin);
                 let id = text(&thread["id"]);
                 let began = Instant::now();
-                while orchard.get(&format!("/api/threads/{id}"))["newest"] != 2 {
-                    assert!(
-                        began.elapsed().as_secs() < 60,
-                        "{order:?}: no answer in the thread"
-                    );
+                loop {
+                    let thread = orchard.get(&format!("/api/threads/{id}"));
+                    if thread["newest"] == 2 {
+                        break;
+                    }
+                    assert!(began.elapsed().as_secs() < 60, "{order:?}: {thread:#}");
                     sleep(Duration::from_millis(100));
                 }
                 let thread = json!({ "threadId": id, "newest": 2 });

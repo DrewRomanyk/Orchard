@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     env,
     path::{Path, PathBuf},
     time::Duration,
@@ -8,14 +9,15 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LineKind,
-    LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, at, check, environment, failure,
-    gateway, has, installed, instructions_stay_inside, models, probe, spellings, steers,
-    takes_any_case, text,
+    LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, answer_in, at, called, check,
+    environment, failure, gateway, has, installed, instructions_stay_inside, models, probe,
+    spellings, steers, takes_any_case, text, whole,
 };
 use crate::{
     claude_names::STEERS,
     error::{Result, refused},
     run::Launch,
+    step::{Does, Edit, Step, StepState, Todo, Words},
     toolbox::tool_folders,
 };
 
@@ -363,6 +365,8 @@ impl Adapter for Claude {
         let settings = settings.to_string();
         let settings = run.write("claude-settings.json", settings.as_bytes())?;
         let mut args: Vec<String> = ALONE.map(Into::into).into();
+        // Its words come while it writes them.
+        args.push("--include-partial-messages".into());
         args.extend(["--tools".into(), TOOLS.into()]);
         args.extend(["--append-system-prompt".into(), INSTRUCTIONS.into()]);
         args.extend(["--mcp-config".into(), text(&mcp)]);
@@ -448,6 +452,9 @@ struct ClaudeReader {
     asked: String,
     model: Option<Answered>,
     is_news: bool,
+    words: Words,
+    /// Its tools at work, by their ID, with what stands on their line.
+    at_work: HashMap<String, LogLine>,
 }
 
 impl Reader for ClaudeReader {
@@ -479,12 +486,23 @@ impl Reader for ClaudeReader {
                     self.trouble.went_on();
                 }
                 self.name(at(&event, "/message/model"));
-                blocks(&event).filter_map(did).collect()
+                let within = event["parent_tool_use_id"].as_str();
+                blocks(&event)
+                    .flat_map(|block| self.did(block, within))
+                    .collect()
             }
             ("user", _) => {
                 self.trouble.went_on();
-                blocks(&event).filter_map(went_wrong).collect()
+                blocks(&event).filter_map(|b| self.came_back(b)).collect()
             }
+            // A helper's own words are in its message, once that is complete.
+            ("stream_event", _) if event["parent_tool_use_id"].is_null() => {
+                match at(&event, "/event/delta/type") {
+                    "text_delta" => self.words.add(at(&event, "/event/delta/text")),
+                    _ => Vec::new(),
+                }
+            }
+            ("system", "task_notification") => self.ended_behind(&event).into_iter().collect(),
             ("rate_limit_event", _) => {
                 let info = &event["rate_limit_info"];
                 if info["status"] == "rejected" {
@@ -607,31 +625,138 @@ fn blocks(event: &Value) -> impl Iterator<Item = &Value> {
     event["message"]["content"].as_array().into_iter().flatten()
 }
 
-fn did(block: &Value) -> Option<LogLine> {
-    let name = at(block, "/name");
-    match (at(block, "/type"), name) {
-        ("text", _) => Some(LogLine::new(LineKind::Said, at(block, "/text"))),
-        ("tool_use", "Bash") => Some(LogLine::new(LineKind::Ran, at(block, "/input/command"))),
-        ("tool_use", "Edit" | "Write") => Some(LogLine::new(
-            LineKind::Edited,
-            at(block, "/input/file_path"),
-        )),
-        ("tool_use", "Read") => None,
-        ("tool_use", _) => Some(match name.strip_prefix("mcp__orchard__") {
-            Some(tool) => LogLine::new(LineKind::Orchard, format!("orchard {tool}")),
-            None => LogLine::new(LineKind::Ran, name),
-        }),
-        _ => None,
+/// What the tools of Claude Code are for. Those that are not here are shown as they came.
+fn does(name: &str) -> Does {
+    match name {
+        "Bash" => Does::Command,
+        "Read" => Does::Read,
+        "Edit" | "Write" => Does::Edit,
+        "Grep" | "Glob" | "WebSearch" => Does::Search,
+        "TodoWrite" => Does::Plan,
+        "Agent" | "Task" => Does::Helper,
+        name if name.starts_with("mcp__") => Does::Call,
+        _ => Does::Other,
     }
 }
 
-fn went_wrong(block: &Value) -> Option<LogLine> {
-    if at(block, "/type") != "tool_result" || block["is_error"] != true {
-        return None;
+impl ClaudeReader {
+    fn did(&mut self, block: &Value, within: Option<&str>) -> Vec<LogLine> {
+        let thought = |text: &str| {
+            let mut step = Step::new(Does::Thought, "", StepState::Done);
+            step.within = within.map(Into::into);
+            step.got = whole(&text.into());
+            let line = step.line(text.trim());
+            Vec::from_iter((!line.text.is_empty()).then_some(line))
+        };
+        match at(block, "/type") {
+            "text" if within.is_some() => thought(at(block, "/text")),
+            "text" => self.words.whole(at(block, "/text")),
+            "thinking" => thought(at(block, "/thinking")),
+            "tool_use" => {
+                let line = began(block, within);
+                self.at_work.insert(at(block, "/id").into(), line.clone());
+                vec![line]
+            }
+            _ => Vec::new(),
+        }
     }
-    let text = match &block["content"] {
-        Value::String(text) => text,
-        content => at(content, "/0/text"),
+
+    fn came_back(&mut self, block: &Value) -> Option<LogLine> {
+        if at(block, "/type") != "tool_result" {
+            return None;
+        }
+        let got = answer_in(&block["content"]);
+        let failed = block["is_error"] == true;
+        let id = at(block, "/tool_use_id");
+        let Some(mut line) = self.at_work.remove(id) else {
+            return Some(LogLine::new(LineKind::Problem, got?)).filter(|_| failed);
+        };
+        let step = line.step.as_mut()?;
+        // Everything that it was given stands in its first line.
+        (step.given, step.got) = (None, got);
+        if failed {
+            let said = step
+                .got
+                .as_deref()
+                .and_then(|got| got.strip_prefix("Exit code "));
+            step.code = said.and_then(|said| said.lines().next()?.trim().parse().ok());
+        }
+        step.state = match failed {
+            true => StepState::Failed,
+            // This is only the answer that it began.
+            false if step.background => StepState::Running,
+            false => StepState::Done,
+        };
+        if step.state == StepState::Running {
+            self.at_work.insert(id.into(), line.clone());
+        }
+        Some(line)
+    }
+
+    /// Something in the background has ended.
+    fn ended_behind(&mut self, event: &Value) -> Option<LogLine> {
+        let mut line = self.at_work.remove(at(event, "/tool_use_id"))?;
+        let step = line.step.as_mut()?;
+        step.state = match at(event, "/status") {
+            "completed" => StepState::Done,
+            _ => StepState::Failed,
+        };
+        step.got = whole(&event["summary"]);
+        Some(line)
+    }
+}
+
+fn began(block: &Value, within: Option<&str>) -> LogLine {
+    let (name, input) = (at(block, "/name"), &block["input"]);
+    let does = does(name);
+    let mut step = Step::new(does, at(block, "/id"), StepState::Running);
+    step.within = within.map(Into::into);
+    step.background = input["run_in_background"] == true;
+    step.given = whole(input);
+    let said = |key: &str| whole(&input[key]);
+    let text = match does {
+        Does::Command => said("command"),
+        Does::Edit => {
+            step.edits = vec![Edit {
+                path: at(input, "/file_path").into(),
+                was: said("old_string"),
+                now: said("new_string").or_else(|| said("content")),
+            }];
+            said("file_path")
+        }
+        Does::Search => said("pattern").or_else(|| said("query")),
+        Does::Plan => {
+            let all = input["todos"].as_array().into_iter().flatten();
+            step.plan = all.map(todo).collect();
+            Some("Plan".into())
+        }
+        Does::Helper => said("description"),
+        _ => None,
     };
-    Some(LogLine::new(LineKind::Problem, text))
+    if let Some((server, tool)) = name
+        .strip_prefix("mcp__")
+        .and_then(|name| name.split_once("__"))
+    {
+        return called(step, server, tool);
+    }
+    let path = (does == Does::Read).then(|| said("file_path")).flatten();
+    match path {
+        // It gets short like every path of the worker's own folder.
+        Some(path) => LogLine {
+            path: Some(path),
+            ..step.line("read")
+        },
+        None => step.line(text.unwrap_or_else(|| name.into())),
+    }
+}
+
+fn todo(one: &Value) -> Todo {
+    Todo {
+        text: at(one, "/content").into(),
+        state: match at(one, "/status") {
+            "completed" => Some(StepState::Done),
+            "in_progress" => Some(StepState::Running),
+            _ => None,
+        },
+    }
 }

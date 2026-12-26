@@ -26,6 +26,7 @@
 //! | `apply PATCHES` | Changes the folder as these files beside the script say, such as `rule page` for `rule.patch` and `page.patch`. Each one builds on the one before, and those that are in already are left out. |
 //! | `run PROGRAM ARGS` | Runs a program |
 //! | `wait SECONDS` | Sleeps |
+//! | `repeat TOOL FILE` | Prints the recorded lines of a real tool, `claude`, `codex` or `antigravity`, which are then read as that tool's own |
 //! | `leave PROGRAM ARGS` | Starts a program that keeps the output open, and does not wait for it |
 //! | `flood LINES LETTERS` | Prints that many lines, each at least that long. The length can be left out. |
 //! | `garbage BYTES` | Prints bytes that are not text, without a line break |
@@ -195,6 +196,13 @@ impl Actor<'_> {
                 let done = program(rest).output()?;
                 let code = done.status.code().unwrap_or(-1);
                 tell("ran", &format!("{rest}\nEnded with code {code}"))?;
+            }
+            "repeat" => {
+                for line in fs::read_to_string(text)?.lines() {
+                    let mut event = event("repeats", line);
+                    event["tool"] = first.into();
+                    println!("{event}");
+                }
             }
             "leave" => {
                 program(rest).spawn()?;
