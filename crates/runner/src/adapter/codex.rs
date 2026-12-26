@@ -511,12 +511,13 @@ fn did(item: &Value, over: bool) -> Vec<LogLine> {
         "error" if over => LogLine::new(LineKind::Problem, at(item, "/message")),
         "command_execution" => {
             let code = item["exit_code"].as_i64();
+            let failed = code.is_some_and(|code| code != 0);
             let mut step = Step {
-                code,
+                code: code.and_then(|code| code.try_into().ok()),
                 got: whole(&item["aggregated_output"]),
                 ..step(Does::Command)
             };
-            if code.is_some_and(|code| code != 0) {
+            if failed {
                 step.state = StepState::Failed;
             }
             step.line(at(item, "/command"))

@@ -688,7 +688,7 @@ fn looked(name: &str, input: &Value) -> (String, Option<String>) {
 }
 
 /// The code is only given in words, on a line of its own.
-fn code(output: &str) -> Option<i64> {
+fn code(output: &str) -> Option<i32> {
     let line = output
         .lines()
         .take(3)

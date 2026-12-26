@@ -68,7 +68,7 @@ pub struct Step {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub code: Option<i64>,
+    pub code: Option<i32>,
     /// All that the tool was given, as it came.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub given: Option<String>,

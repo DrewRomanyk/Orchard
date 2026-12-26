@@ -1937,7 +1937,7 @@ sent! {
         /// The agent goes on meanwhile.
         background: bool,
         /// What a command ended with.
-        code: i64,
+        code: i32,
         /// All that the tool was given, as it came.
         given: String,
         /// All that came back, as it came.

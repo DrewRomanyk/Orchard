@@ -1496,7 +1496,10 @@ fn antigravity_output() {
     let (lines, ending) = read(&tool, "antigravity-denied.capture.jsonl");
     assert_eq!(failure(ending), Failure::PermissionDenied);
     assert_eq!(lines[0], (LineKind::Orchard, "orchard get_brief".into()));
-    assert_eq!(lines.last().unwrap().0, LineKind::Problem);
+    let denied = whole_step(&tool, "antigravity-denied.capture.jsonl", "7");
+    assert_eq!((&denied["does"], &denied["state"]), (&"read".into(), &"failed".into()));
+    let why = denied["got"].as_str().unwrap();
+    assert!(why.contains("user denied permission"), "{why}");
 
     // A hook of ours refused the search. The run goes on, and the query is in the log.
     let (lines, ending) = read(&tool, "antigravity-refused-tools.capture.jsonl");
