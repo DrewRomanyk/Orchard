@@ -49,7 +49,7 @@ Accepted by the project lead on 2026-12-23, and built. Drew's word on [two quest
 The tap is written down before anything is sent, with everything that goes into the commit, so a second try makes the same commit with the same ID. A new branch is pushed only if none of this name exists.
 
 - **A lost answer is looked up, never repeated.** If the branch is at our commit, it goes on. If nobody can tell whether the pull request was opened, a look that finds nothing proves nothing for ten minutes. `gh` can be asked again before that, because GitHub refuses a second one for the same branch. A kind cannot, because nobody knows what its program does.
-- **After a stop in between** the page shows how far it came. "Finish" does the rest, with the same refusals as the first tap. "Leave it" changes nothing at GitHub.
+- **After a stop in between** the page shows how far it came. "Finish" does the rest, with the same refusals as the first tap. "Dismiss" changes nothing at GitHub.
 - **A branch or pull request of somebody else is never touched.** Orchard says what is there and offers another name. The same goes for a copy of the repository with the same branch.
 - **A later result** goes on top of the commit that was sent, never as a forced push, and needs its own tap. If the pull request is merged or closed by then, there is a new one that names the old one. A task has only one open.
 - **If somebody took a part of a merged one back since,** Orchard refuses and names the files. Otherwise only what came later would arrive, and the task would count as merged.

@@ -60,7 +60,8 @@ export function Merged({ task, folded }: { task: Task; folded: boolean }) {
   // It stays open where the owner just said it, or the answer would go with the form.
   const [closed] = useState(folded);
   const resultId = delivered(task);
-  if (resultId === undefined) return null;
+  // Nobody merges a review, and the Host takes no word about it.
+  if (resultId === undefined || task.onlyReads) return null;
   return closed ? <More title="Who says that it is merged">{() => <Accepted task={task} resultId={resultId} />}</More> : <Accepted task={task} resultId={resultId} />;
 }
 

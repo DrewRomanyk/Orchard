@@ -115,10 +115,10 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   const go = await open(page, start, "projects");
   const main = page.getByRole("main");
   await task(page, "Crumb", "Bake more than one loaf");
-  await expect(main.getByText(/ goes to tide\/crumb as /)).toBeVisible();
-  await tap(page, "Open the pull request");
+  await tap(page, "Open pull request");
   await expect(main.getByRole("heading", { name: /#8$/ })).toBeVisible();
   await main.getByRole("region", { name: "Bake more than one loaf #8" }).getByRole("button", { name: "All about this pull request" }).click();
+  await main.getByText("Conversations and files", { exact: true }).click();
   const panel = page.frameLocator("iframe[data-shown]");
   await panel.getByRole("button", { name: "Suggest to merge…" }).click();
   // So soon after another tap Orchard cannot tell that this one was the owner's, and asks. Somebody slower gets the question at once.
@@ -142,7 +142,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await tried.close();
 
   // The stand-in asked for a pull request on its way. That leaves nothing before all of it is accepted.
-  await expect(main.getByRole("region", { name: "Asked for" })).toContainText("asks for a pull request");
+  await expect(main.getByRole("group", { name: "Requested pull request" })).toContainText("requests a pull request");
   const decide = async (name: string) => {
     // A check can end while the result is on screen, and then the page asks to read that first.
     const [yes, read] = [page.getByRole("button", { name, exact: true }), page.getByRole("button", { name: "I read what changed" })];
@@ -158,7 +158,7 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   await decide("Accept");
   await tap(page, "Start with Stand-in");
   // One tap accepts the last of it and opens the pull request, with the words of the stand-in that are shown.
-  await expect(main.getByText("What stands here as the title and the text is its own.")).toBeVisible();
+  await expect(main.getByText("Its title and text are filled in below.")).toBeVisible();
   await main.getByText(/ goes to tide\/crumb as /).click();
   await expect(page.getByLabel("Title")).toHaveValue("Show weights that a scale can show");
   await decide("Accept and open the pull request");
@@ -172,9 +172,8 @@ test("somebody else's pull request gets a review", async ({ page, start }) => {
   const main = page.getByRole("main");
   await main.getByRole("link", { name: "Crumb" }).click();
   await main.getByRole("link", { name: "Review a pull request" }).click();
-  await page.getByLabel("Link to the pull request").fill("https://github.com/tide/crumb/pull/7");
-  await tap(page, "Look at it");
+  await page.getByLabel("Pull request link").fill("https://github.com/tide/crumb/pull/7");
   await page.getByRole("radio", { name: /^Stand-in/ }).check();
-  await tap(page, "Start the review of #7 with Stand-in");
+  await tap(page, "Review #7 with Stand-in");
   await expect(main.getByText("100 grams show as 4 oz and not as 3.5 oz")).toBeVisible();
 });

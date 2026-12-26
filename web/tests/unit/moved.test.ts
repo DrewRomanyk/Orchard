@@ -15,12 +15,15 @@ const page = {
   /** The owner taps or types. */
   own: () => {},
 };
-const button = { y: 100, scrolled: 0, says: "Accept", dataset: {} as Record<string, string> };
+const button = { y: 100, scrolled: 0, says: "Accept", inBar: false, dataset: {} as Record<string, string> };
 /** Two buttons are drawn one after the other: this ends the one there is, and another one comes in its place. */
 let replace = () => {};
+/** One is drawn where nothing went. */
+let alone = () => {};
 const element = {
   dataset: button.dataset,
   get textContent() { return button.says; },
+  closest: () => (button.inBar ? {} : null),
   getBoundingClientRect: () => ({ x: 0, y: button.y, width: 80 }),
   parentElement: { scrollLeft: 0, get scrollTop() { return button.scrolled; }, parentElement: null },
 };
@@ -36,6 +39,7 @@ before(async () => {
       useLayoutEffect: (effect: () => () => void) => {
         let end = effect();
         replace = () => { end(); end = effect(); };
+        alone = () => { end = effect(); };
       },
       useHost: () => ({ subscribe: (hears: () => void) => ((page.news = hears), () => {}) }),
     },
@@ -55,7 +59,7 @@ before(async () => {
 before(() => { performance.now = () => time; });
 after(() => vite.close());
 beforeEach(() => {
-  Object.assign(button, { y: 100, scrolled: 0, says: "Accept" });
+  Object.assign(button, { y: 100, scrolled: 0, says: "Accept", inBar: false });
   time += 10_000;
   delete button.dataset.moved;
 });
@@ -116,4 +120,16 @@ test("a button that comes in the place of another one takes no tap for a moment,
   page.own();
   replace();
   assert.equal(isMoved(), false, "it follows from the owner's own tap");
+  t.mock.timers.tick(1);
+});
+
+test("a button that comes into the bar over the page takes no tap for a moment, although none stood there", (t) => {
+  still(t);
+  // The one before went long ago, or somewhere else.
+  alone();
+  assert.equal(isMoved(), false, "it stands in the page");
+  button.inBar = true;
+  alone();
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(500);
 });

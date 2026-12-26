@@ -1,4 +1,4 @@
-import { audit, dock, expect, more, standing, startLater, step, test, type Orchard } from "./orchard.ts";
+import { audit, expect, more, standing, startLater, step, test, type Orchard } from "./orchard.ts";
 
 const NAME = "Go on without Review";
 
@@ -52,14 +52,13 @@ test("the owner goes on without a review, and it is said wherever the task count
 
   await (await more(page, `${NAME}…`)).getByRole("button", { name: NAME }).click();
   const card = page.getByRole("region", { name: "Pull request" });
-  await page.getByText(/ goes to tide\/timer as /).click();
+  await expect(card).toContainText("Accepted, without Review.");
   const proposed = await card.getByLabel("Text", { exact: true }).inputValue();
-  await expect(card).toContainText("You accepted it, without Review. The text says so.");
   await card.getByLabel("Text", { exact: true }).fill("Mine");
-  await expect(card).toContainText("The text does not say so.");
+  await expect(card).toContainText("Not noted in the text.");
   await card.getByLabel("Text", { exact: true }).fill(proposed);
   await expect(card.getByLabel("Text", { exact: true })).toHaveValue(/\*\*Not done:\*\* Review\. The owner went on without them\./);
-  await dock(page).getByRole("button", { name: "Open the pull request" }).click();
+  await card.getByRole("button", { name: "Open pull request" }).click();
   await expect(left).toContainText("So you cannot bring it back");
   await expect(left.getByRole("button")).toHaveCount(0);
 });

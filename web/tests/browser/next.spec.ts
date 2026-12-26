@@ -99,7 +99,7 @@ test("the last accepted result leads to its pull request", async ({ page, orchar
   await page.getByRole("menuitemradio", { name: "Only accept" }).click();
   await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
   await isAt(page, "Pull request");
-  await expect(dock(page).getByRole("button", { name: "Open the pull request" })).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: "Open pull request" })).toBeVisible();
 });
 
 test("the last accepted result of a project without GitHub leads to where its repository is named", async ({ page, orchard }) => {

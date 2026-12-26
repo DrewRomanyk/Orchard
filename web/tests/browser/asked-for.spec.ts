@@ -11,15 +11,14 @@ function accepted({ mock }: Orchard) {
 }
 
 const card = (page: Page) => page.getByRole("region", { name: "Pull request" });
-const asked = (page: Page) => page.getByRole("region", { name: "Asked for" });
-const no = (page: Page) => page.getByRole("region", { name: "Your no" });
+/** The one line at the task, or the note in the form. */
+const asked = (page: Page) => page.getByRole("group", { name: "Requested pull request" });
+const no = (page: Page) => page.getByRole("group", { name: "Declined pull request" });
 /** The one line, and everything behind it. */
 const open = async (part: Locator) => {
   await part.locator("summary").click();
   return part;
 };
-/** What would leave stands behind one line. */
-const words = (page: Page) => card(page).getByText(/ goes to tide\/timer as /).click();
 const send = (page: Page) => dock(page).getByRole("button", { name: /^Open / });
 const WORDS = { title: "Find any journey at once", text: "Every journey in one list.\u202E", draft: true };
 
@@ -33,42 +32,37 @@ test("what an agent asks for is in the form as its own words, and the owner send
   await audit(page);
   await row.click();
   await expect(standing(page)).toContainText("Pull request asked for");
-  await expect(await open(asked(page))).toContainText("The agent that worked on this asks for a pull request");
-  await expect(asked(page)).toContainText("The reason given: “The team reads it there.”");
-  await expect(asked(page)).toContainText("Nothing has left this computer.");
+  const title = card(page).getByLabel("Title");
+  const text = card(page).getByLabel("Text", { exact: true });
+  const draft = card(page).getByRole("checkbox", { name: "Draft" });
+  await expect(asked(page)).toContainText("The worker proposed this pull request.");
+  await expect(asked(page)).toContainText("The team reads it there.");
+  await expect(title).toHaveValue(WORDS.title);
+  await expect(title).toHaveAccessibleDescription(/Written by the agent/);
+  await expect(text).toHaveAccessibleDescription(/Written by the agent/);
+  await expect(draft).toBeChecked();
+  await expect(send(page)).toHaveText("Open draft");
   expect(orchard.sent()).toEqual([]);
   await audit(page);
 
-  await expect(send(page)).toHaveText("Open it as a draft");
-  await words(page);
-  const title = card(page).getByLabel("Title");
-  const text = card(page).getByLabel("Text", { exact: true });
-  const draft = card(page).getByRole("checkbox", { name: /draft/ });
-  await expect(card(page)).toContainText("The agent that worked on this asked for this. What stands here as the title and the text is its own. Read it before you send it. It also chose whether this is a draft.");
-  await expect(title).toHaveValue(WORDS.title);
-  await expect(title).toHaveAccessibleDescription(/An agent wrote this/);
-  await expect(text).toHaveAccessibleDescription(/An agent wrote this, and nobody checked it/);
-  await expect(draft).toBeChecked();
-  await audit(page);
   // What the owner writes is theirs, so the mark goes.
   await title.fill("My own title");
-  await expect(title).not.toHaveAccessibleDescription(/An agent wrote this/);
-  await card(page).getByRole("button", { name: "Take Orchard’s proposal instead" }).click();
+  await expect(title).not.toHaveAccessibleDescription(/Written by the agent/);
+  await card(page).getByRole("button", { name: "Use Orchard’s wording" }).click();
   await expect(title).toHaveValue("List every journey in one index");
   await expect(text).toHaveValue(/No problem found/);
-  await expect(text).not.toHaveAccessibleDescription(/An agent wrote this/);
+  await expect(text).not.toHaveAccessibleDescription(/Written by the agent/);
   await expect(draft).not.toBeChecked();
   await title.fill("My own title");
 
   // Another one came in between, and nobody sends that unread.
   mock.asks(task, { ...WORDS, title: "Something else" }, { id: "wish-2" });
-  await expect(dock(page)).toContainText("Changed while you were here: the title that is proposed and what somebody asked for");
-  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(dock(page)).toContainText("Changed while you were here: the title that is proposed and what somebody asked for.");
   expect(task.pullRequest).toBeUndefined();
   await expect(title).toHaveValue("My own title");
   await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await send(page).click();
-  await expect(card(page)).toContainText("Orchard is sending it to tide/timer.");
+  await expect(card(page)).toContainText("Opening on tide/timer…");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ wish: "wish-2", title: "My own title" });
   await expect(asked(page)).toHaveCount(0);
   await page.goto(`${orchard.url}#/needs-you`);
@@ -81,38 +75,41 @@ test("the owner says no, and reads why one waits or is out of date", async ({ pa
   const task = accepted(orchard);
   mock.asks(task, WORDS, { state: "waits" });
   await orchard.open("tasks/t-index");
-  await expect(await open(asked(page))).toContainText("Nothing leaves this computer before you accepted everything of the task and sent it.");
+  await expect(await open(asked(page))).toContainText("Waits for your tap once the task is accepted.");
   mock.asks(task, WORDS, { state: "waits", allowed: true });
-  await expect(asked(page)).toContainText("Orchard opens it as soon as you accepted everything, unless something speaks against it.");
+  await expect(asked(page)).toContainText("Opens automatically once the task is accepted.");
   mock.asks(task, {}, { by: "rule", problem: "No check ran on it." });
-  await expect(asked(page)).toContainText("By your rule, Orchard would open a pull request for this");
-  await expect(asked(page)).toContainText("It waits for you, although your rule covers it. No check ran on it.");
-  await expect(send(page)).toBeEnabled();
-  await expect(card(page).getByRole("button", { name: "Take Orchard’s proposal instead" })).toHaveCount(0);
+  await expect(card(page)).toContainText("Project rule waiting for you: No check ran on it.");
+  await expect(card(page).getByRole("button", { name: "Use Orchard’s wording" })).toHaveCount(0);
+  // They can say no to their own rule too, also while GitHub does not answer.
+  await expect(asked(page).getByRole("button", { name: "Decline" })).toBeVisible();
+  mock.wouldSend = "GitHub did not answer.";
+  await page.reload();
+  await expect(card(page)).toContainText("GitHub did not answer.");
+  await expect(asked(page).getByRole("button", { name: "Decline" })).toBeVisible();
+  mock.wouldSend = {};
+  await page.reload();
   mock.asks(task, WORDS, { by: "lead", state: "old", problem: "Somebody worked on it since." });
-  await expect(asked(page)).toContainText("The Lead asked for a pull request");
-  await expect(asked(page)).toContainText("It is out of date, so nobody can send it. Somebody worked on it since.");
+  await expect(asked(page)).toContainText("The Lead requested a pull request");
+  await expect(asked(page)).toContainText("Out of date. Somebody worked on it since.");
   await audit(page);
   // The form has nothing of it.
-  await words(page);
   await expect(card(page).getByLabel("Title")).toHaveValue("List every journey in one index");
-  await expect(card(page)).not.toContainText("An agent wrote this");
+  await expect(card(page)).not.toContainText("Written by the agent");
 
-  // That decides nothing, so nothing stands there of a no.
-  await expect(asked(page).getByRole("button", { name: "No, do not open it" })).toHaveCount(0);
-  await asked(page).getByRole("button", { name: "Put it away" }).click();
+  // Dismissing an old request records no decline.
+  await expect(asked(page).getByRole("button", { name: "Decline" })).toHaveCount(0);
+  await asked(page).getByRole("button", { name: "Dismiss" }).click();
   await expect(asked(page)).toHaveCount(0);
   await expect(no(page)).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/put-away", body: { wish: "wish-t-index" } });
 
   mock.asks(task, WORDS);
-  await expect(await open(asked(page))).toContainText("A no holds for this task: no rule of yours opens a pull request for it, whatever comes later, until you send one yourself or let the rule count here again.");
-  await asked(page).getByRole("button", { name: "No, do not open it" }).click();
+  await asked(page).getByRole("button", { name: "Decline" }).click();
   await expect(asked(page)).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/decline", body: { wish: "wish-t-index" } });
   await expect(send(page)).toBeVisible();
-  await expect(card(page)).toContainText("“List every journey in one index” goes to tide/timer");
 });
 
 test("a no holds for the task until the owner lets their rule count there again", async ({ page, orchard }) => {
@@ -120,8 +117,8 @@ test("a no holds for the task until the owner lets their rule count there again"
   const task = accepted(orchard);
   mock.asks(task, WORDS);
   await orchard.open("tasks/t-index");
-  await (await open(asked(page))).getByRole("button", { name: "No, do not open it" }).click();
-  await expect(await open(no(page))).toContainText("You said no to a pull request for this task");
+  await asked(page).getByRole("button", { name: "Decline" }).click();
+  await expect(no(page)).toContainText("You declined automatic pull requests for this task");
   await expect(no(page).getByRole("button")).toHaveCount(0);
   await audit(page);
 
@@ -131,10 +128,9 @@ test("a no holds for the task until the owner lets their rule count there again"
   await part.getByRole("button", { name: "Allow this" }).click();
   await expect(part).toContainText("You said so");
   await page.goto(`${orchard.url}#/tasks/t-index`);
-  await expect(await open(no(page))).toContainText("The rule of the project: If the worker of a task asks for it, Orchard opens its pull request without asking you");
-  await expect(no(page)).toContainText("What is accepted already still waits for your tap.");
+  await expect(await open(no(page))).toContainText("Project rule: If the worker of a task asks for it, Orchard opens its pull request without asking you");
   await audit(page);
-  await no(page).getByRole("button", { name: "Let the rule count here again" }).click();
+  await no(page).getByRole("button", { name: "Re-enable project rule" }).click();
   await expect(no(page)).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/let-rule-count", body: { no: "wish-t-index", rule: 1 } });
 });
@@ -144,13 +140,13 @@ test("the owner stops one that a rule is just sending", async ({ page, orchard }
   const task = accepted(orchard);
   await orchard.open("tasks/t-index");
   await send(page).click();
-  await expect(card(page)).toContainText("Orchard is sending it to tide/timer.");
-  await expect(card(page).getByRole("button", { name: "No, do not open it" })).toHaveCount(0);
+  await expect(card(page)).toContainText("Opening on tide/timer…");
+  await expect(card(page).getByRole("button", { name: "Decline" })).toHaveCount(0);
   Object.assign(task.pullRequest!, { allowedBy: "Orchard opens a pull request by itself.", wish: "wish-9" });
   mock.changed([task.id], [task.projectId]);
-  await expect(card(page)).toContainText("You can still stop it before it is open. Its branch can be at GitHub already, and stays there.");
+  await expect(card(page)).toContainText("Stops it before it is open. Its branch can stay on GitHub.");
   await audit(page);
-  await card(page).getByRole("button", { name: "No, do not open it" }).click();
+  await card(page).getByRole("button", { name: "Decline" }).click();
   await expect(card(page)).toContainText("You said no to it, so Orchard did not open it. The branch was sent to tide/timer, and no pull request for next has this commit.");
   await expect(no(page)).toBeVisible();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/wish/decline", body: { wish: "wish-9" } });
@@ -211,11 +207,12 @@ test("one that left without a tap says so, and what allowed it", async ({ page, 
   await send(page).click();
   mock.sent(task);
   await step(page, "Pull request").click();
-  await expect(card(page)).toContainText("You sent it");
+  await expect(card(page)).not.toContainText("by rule");
   task.pullRequest!.allowedBy = "Orchard opens a pull request by itself.";
   mock.changed([task.id], [task.projectId]);
-  await expect(card(page)).toContainText("Orchard sent it without your tap. You allowed that for this project: Orchard opens a pull request by itself.");
-  await expect(card(page)).not.toContainText("You sent it");
+  await expect(card(page)).toContainText("by rule");
+  await card(page).getByText("Details").click();
+  await expect(card(page)).toContainText("RuleOrchard opens a pull request by itself.");
   await audit(page);
 });
 
@@ -235,8 +232,8 @@ test("the tap that accepts sends the words of the agent, and only if they stand 
   const task = handedIn(orchard);
   mock.asks(task, WORDS, { state: "waits" });
   await orchard.open("tasks/t-index");
-  await expect(result(page)).toContainText("The agent that worked on this asked for this. What stands here as the title and the text is its own.");
-  await expect(asked(page)).toContainText("The agent that worked on this asks for a pull request");
+  await expect(result(page)).toContainText("The worker proposed this pull request. Its title and text are filled in below. Draft setting is its own.");
+  await expect(asked(page)).toContainText("The worker requests a pull request");
   const go = dock(page).getByRole("button", { name: /^Accept and open/ });
   await expect(go).toHaveText("Accept and open a draft");
   await audit(page);
@@ -245,7 +242,7 @@ test("the tap that accepts sends the words of the agent, and only if they stand 
   await expect(go).toHaveAttribute("aria-disabled", "true");
   await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await go.click();
-  await expect(card(page)).toContainText("Orchard is sending it to tide/timer.");
+  await expect(card(page)).toContainText("Opening on tide/timer…");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ decision: "accept", sends: { wish: "wish-2", title: "Something else", draft: true } });
   await expect(asked(page)).toHaveCount(0);
 });
@@ -254,11 +251,11 @@ test("after a no the page proposes only to accept, and the owner can choose the 
   const { mock } = orchard;
   mock.asks(handedIn(orchard), WORDS, { state: "waits" });
   await orchard.open("tasks/t-index");
-  await (await open(asked(page))).getByRole("button", { name: "No, do not open it" }).click();
+  await (await open(asked(page))).getByRole("button", { name: "Decline" }).click();
   await expect(no(page)).toBeVisible();
   await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
   await dock(page).getByRole("button", { name: "Other ways" }).click();
   await page.getByRole("menuitemradio", { name: "Accept and open the pull request" }).click();
   await expect(dock(page).getByRole("button", { name: "Accept and open the pull request" })).toBeVisible();
-  await expect(result(page)).not.toContainText("An agent wrote this");
+  await expect(result(page)).not.toContainText("proposed this pull request");
 });

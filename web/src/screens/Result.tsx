@@ -6,12 +6,12 @@ import { Changed } from "../components/icons.tsx";
 import { OpensRow, ROWS } from "../components/row.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Covered, Decide, Uncover, Ways } from "../frame/Bar.tsx";
-import { Doc, Inert, OneName, Prose, Said } from "../text/Text.tsx";
+import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, OldWords, When } from "../ui/parts.tsx";
 import { both, same, useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
-import { accountName, checkWord, isFinished, list, modelWord, short, steeredSays, toolWord, weightWord } from "../ui/words.ts";
+import { accountName, checkWord, isFinished, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
 import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, chosenAccount, designChanged, isHeld, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
@@ -19,6 +19,7 @@ import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { factsOf, Goes, goesPlainly, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, goesOn, GoesOnWith, wentOn } from "./Question.tsx";
 import { CheckSign, checksFor, ended, WaitsForCheck } from "./Shown.tsx";
+import { FindingCard } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 import { TestIt } from "./TestIt.tsx";
@@ -46,7 +47,6 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const waits = open && current && !overtaken && task.stage !== "dropped";
   const withLead = waits && result.offer?.with === "lead";
   const found = result.findings ?? [];
-  const heavy = found.some((one) => one.weight !== "small");
   const why = task.stage === "dropped" ? "You had not decided about this before the task was dropped."
     : phase.status === "left_out" ? "You went on without this phase, so nobody decides about this any more."
     : current && overtaken ? "The next worker first handles what you wrote after this was made. Then it proposes a result again."
@@ -63,7 +63,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           {result.steered.word === "yes" && <>{" "}<Button variant="link" className="h-auto px-0" onClick={() => view.show("log")}>See the log</Button></>}
         </p>
       )}
-      {found.length > 0 && <div className={waits && heavy ? "note" : ""}><Findings found={found} /></div>}
+      {found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} />}
       {result.gaps.length > 0 && (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
           <p className="font-semibold">{result.review ? "What the review could not check" : "What the worker did not show"}</p>
@@ -105,26 +105,18 @@ const worst = (checks: Check[]): Check["state"] => WORST.find((state) => checks.
 const checksSay = (checks: Check[]): string => doubt(checks) ?? (checks.length === 0 ? "None" : checks.length === 1 ? "The one that must pass did" : `All ${checks.length} that must pass did`);
 
 /** The Host sorts them and has looked at each place. What stands there is the reviewer's word. */
-function Findings({ found }: { found: Finding[] }) {
-  const id = useId();
-  const weights = [...new Set(found.map((one) => one.weight))];
+function Findings({ found, phase, commit }: { found: Finding[]; phase: Phase; commit: string }) {
+  const needsDiff = found.some((one) => one.place?.line !== undefined);
+  const changes = useRead(needsDiff ? paths.read.changes(phase.id, commit) : undefined).value;
   return (
-    <Said by="What the review found">
-      {weights.map((weight) => (
-        <div key={weight} className="grid grid-cols-[minmax(0,1fr)] gap-1">
-          <p id={`${id}-${weight}`} className="font-semibold">{weightWord[weight]}</p>
-          <ul aria-labelledby={`${id}-${weight}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
-            {found.filter((one) => one.weight === weight).map(({ place, text, evidence }, i) => (
-              <li key={i}>
-                {place && <p className="wrap-anywhere"><code><OneName text={place.file} /></code>{place.line !== undefined && `, line ${place.line}`}</p>}
-                <p><Prose text={text} /></p>
-                <p className="text-sm text-muted-foreground">How it knows: <Prose text={evidence} /></p>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
-    </Said>
+    <section aria-label="Review findings" className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
+      <h3 className="font-semibold">What the reviewer found ({found.length})</h3>
+      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2.5">
+        {found.map((finding, i) => (
+          <li key={i}><FindingCard finding={finding} changes={changes} /></li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -299,10 +291,10 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const accept = (was: Was & Partial<Read>, more: Pick<ResultDecision, "despiteChecks"> = {}) => {
     const goes = sends && isReady(one) && was.sends ? one.body(was as Was & Read) : undefined;
     send(was, { decision: "accept", ...more, ...(own && { note: own }), ...(goes && { sends: goes }) },
-      goes ? "Accepted, and Orchard is sending it" : `Accepted commit ${short(was.result.commit)}`, goes ? one.key : `tested ${phase.id}`);
+      goes ? "Accepted, and Orchard is sending it" : task.review ? "Review accepted" : `Accepted commit ${short(was.result.commit)}`, goes ? one.key : `tested ${phase.id}`);
   };
   const leave = () => { setDespite(false); setReturning(undefined); focusOn(`r-${phase.id}`); };
-  const label = !sends ? "Accept" : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
+  const label = !sends ? (task.review ? "Accept review" : "Accept") : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
   const next = <Follows view={view} />;
   // Beside its own changes or checks the owner accepts it only if the page has nothing else to say that a yes rests on.
   const covered = useContext(Covered);
@@ -310,7 +302,8 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const plain = checks.length > 0 && checks.every((c) => c.state === "pass") && !result.gaps.length && !result.findings?.length && result.review?.word !== "findings" && !result.steered
     && !result.offer?.because && !tested.old && !view.projectUnread && !olderOf(task, project) && !task.design.edit && !(last && one.refusal)
     && !task.requests.some((r) => r.phaseId === phase.id && r.state === "open") && (!sends || isReady(one) && goesPlainly(task, one));
-  const does = sends ? isReady(one) && <Goes of={one} />
+  // A review leaves nothing behind but its words.
+  const does = task.review ? undefined : sends ? isReady(one) && <Goes of={one} />
     : phase.readOnly ? "Accepting finishes this phase." : <>Accepting adds the branch <code><Inert text={phase.branch ?? "for this phase"} /></code> to your repository, and merges nothing.</>;
 
   let dock: ReactNode;
@@ -356,7 +349,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide next={next} here={beside} above={covered && plain && <p className="text-sm text-muted-foreground">{does}</p>}>
+      <Decide next={next} here={beside} above={covered && plain && does && <p className="text-sm text-muted-foreground">{does}</p>}>
         <Button variant="outline" onClick={() => setReturning(result.id)}>Ask for changes</Button>
         {covered && !plain ? <Uncover of={covered} /> : last && !one.refusal ? (
           <Ways<Way> of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {
@@ -372,8 +365,8 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       <h3 id={id} className="sr-only">What a yes does</h3>
       <WhyYours offer={result.offer} returning={back} />
       {(own || tested.old) && <><OldWords words={tested} set={setTested} />{own && <Said by="What you tested yourself"><Doc text={own} top={4} /></Said>}</>}
-      {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} one={one} busy={change.busy} /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
-      {!sends && !back && <p className="text-sm text-muted-foreground">{does}</p>}
+      {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} one={one} busy={change.busy} folded /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
+      {!sends && !back && does && <p className="text-sm text-muted-foreground">{does}</p>}
       {dock}
     </section>
   );

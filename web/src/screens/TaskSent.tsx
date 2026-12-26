@@ -31,7 +31,8 @@ export function Sent({ at, view, artifacts, looking, look }: {
   const sent = task.pullRequest?.state === "opened" ? task.pullRequest : undefined;
   return (
     <>
-      {looking === undefined && <Wishes task={task} />}
+      {/* The form of the pull request says itself who asked for it. */}
+      {looking === undefined && <Wishes task={task} asked={!(at === "pull-request" && project?.upstream && !task.pullRequest && task.wish?.state === "asks")} />}
       {at === "merged" && phase?.result && <Said plain by="What the worker says it made"><Doc text={phase.result.summary} top={3} /></Said>}
       {at !== "pull-request" && sent && <There sent={sent} phase={phase} view={view} artifacts={artifacts} />}
       {/* Without a repository there is no step for one, so this one says where to name it. */}

@@ -5,7 +5,7 @@ import { ROWS } from "../components/row.tsx";
 import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
-import { More, Place, Quote, Title, WaitPage } from "../ui/parts.tsx";
+import { Place, Quote, Title, WaitPage } from "../ui/parts.tsx";
 import { back, go, href, type Params } from "../ui/route.ts";
 import { focusOn, useRead, useWide } from "../ui/use.ts";
 import { isLast, keyOf, placeIn, wayOf, type At, type Tab } from "../ui/way.ts";
@@ -165,8 +165,8 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               </div>
               {above && <Wishes task={task} />}
               {at === "ok" && phase && <Others of={task.requests.filter((one) => one.phaseId === phase.id && one.state === "open")} task={task} />}
-              {task.review && (at === "ok" ? <Reviews of={task.review} /> : at !== "design" && <More title="What is reviewed">{() => <Reviews of={task.review!} />}</More>)}
-              {at === "ok" && <ReviewTextPart task={task} open={params.has("text")} look={(open) => go(address({ text: open ? "1" : undefined }), open ? { opened: true } : { replace: true })} />}
+              {task.review && at !== "design" && <Reviews of={task.review} projectId={task.projectId} />}
+              {at === "ok" && <ReviewTextPart task={task} />}
               {at !== "design" && <LeftOutPart task={task} />}
               {at !== "design" && <ArtifactsPart task={task} {...artifacts} />}
               {phase && at !== "design" && <Details phase={phase} view={view} />}
