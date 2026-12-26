@@ -396,6 +396,21 @@ fn what_the_owner_did_is_no_news_of_a_stranger() {
         Some("News from outside"),
         "{items}"
     );
+
+    // Once a task is over, its news stands with the artifact and asks for nothing.
+    let shown = host.task(&namesake);
+    assert_ne!(shown["artifacts"][0]["held"], json!([]), "{shown}");
+    host.tap(&format!("/api/tasks/{namesake}/drop"), &dropping(&shown));
+    let items = host.get("/api/inbox")["items"].clone();
+    let news_of = |task: &str| {
+        let mut items = items.as_array().unwrap().iter();
+        items.any(|item| item["kind"] == "news" && item["taskId"] == task)
+    };
+    assert!(!news_of(&namesake), "{items}");
+    assert!(news_of(&task), "the other one goes on: {items}");
+    let shown = host.task(&namesake);
+    assert_eq!(shown["artifacts"][0]["held"], json!([]), "{shown}");
+    assert_ne!(shown["artifacts"][0]["waiting"], json!([]), "{shown}");
 }
 
 /// "Waiting since" is about the thing that waits. A task changes for many other reasons.

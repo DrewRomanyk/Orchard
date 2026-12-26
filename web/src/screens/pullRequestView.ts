@@ -157,6 +157,16 @@ export function prState(artifact: Pick<Artifact, "fields">): PrState | undefined
 const activeBot = (actions: ArtifactAction[]): ArtifactAction | undefined =>
   actions.find((one) => one.state === "asked" && one.request && ["sending", "asked", "running"].includes(one.request.state));
 
+/** Whether something stands in red: a check failed, required or not, or somebody wants changes. */
+export function prWrong(artifact: Pick<Artifact, "fields">, data: PrData | undefined): boolean {
+  const changes = fieldOf(artifact, "changes_requested");
+  return fieldOf(artifact, "checks") === "failed" || (typeof changes === "number" && changes > 0) || data?.checks.some((one) => one.state === "failed") === true;
+}
+
+/** Whether a merge is what helps next. GitHub may take one also while a check is red or somebody wants changes, and then other work helps first. */
+export const mergeHelps = (artifact: Pick<Artifact, "fields">, data: PrData | undefined): boolean =>
+  prState(artifact) === "open" && fieldOf(artifact, "merge") === "ready" && !prWrong(artifact, data);
+
 /**
  * One-line summary of what happens next on a pull request.
  * Leaves out anything the Host has not provided.
