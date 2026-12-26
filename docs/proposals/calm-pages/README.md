@@ -1,31 +1,31 @@
 # The pieces of the calm pages
 
-[`mock.html`](mock.html) shows [the brief](../calm-pages.md) with a made-up company. `#/screens` lists every screen, Settings has light and dark. Build each piece once, in `web/src/components`.
+[`mock.html`](mock.html) shows [the brief](../calm-pages.md) for a made-up company, and `#/screens` lists all of it. Build each piece once, in `web/src/components`. Sizes are pixels, words in code are colors of `theme.css`.
 
-Text is `base`, in conversations and designs `lg` at 1.6, names of pages `xl`. Radius: `sm` in menus, `md` for buttons, `lg` for cards. Gutter 32 px, on a phone 16.
+**Type:** text 14, conversations and designs 15 at 1.6, headings 17, a task's name 24 (on a phone 21), all bold is 600. So `--text-xl` becomes 1.5rem, and 1.0625rem is new. **Radius:** menus 6, buttons 8, cards 12. **Gutter:** 32, on a phone 16. Lines of prose end at 736.
 
-| Piece | How it is | Replaces |
-|---|---|---|
-| **State sign** | 16 px. Needs you: one disc for every reason, `count` with the edge `needs-mark` and "!". The number in the sidebar is the same disc. Others are rings: `working` turns, `done`, on its way (three quarters), waits (dashed, `input`). | `Glyph`, all its marks |
-| **Row of work** | A table with fixed columns: sign 28, name 34 %, what, steps 88, priority 32, agent 208, since 56. On Home the buttons are last, 256. The whole row is the link. A decided row stays, with its answer. Narrow: "what" goes below the name. | rows in `Needs`, `Work`, `Projects`, `Initiative`, `Waits` |
-| **Views** | List, Dependencies, Board. Boxes 224 × 76, gaps 72 and 18. | `Work` |
-| **Panel** | 448 px, from 352 to 60 % of the window, bar 48. In the address as `?panel=`. | `TaskSide`, `LeadTalk` |
-| **Step row** | The steps are the tabs. A done one opens what it made, a later one does not open. Narrow: only the open one has its word. | `TaskHead`, the tabs in `Task`, `Next` |
-| **Decision** | The buttons follow what they decide, and stick to the bottom when that is long. The yes is filled, but with comments "Ask for changes, 1 comment" is. | `HandOver`, forms in `Result`, `Review`, `Question`, `Begin` |
-| **Conversation** | 736 px wide. The owner in `muted`, at most 80 %. The agent without a frame. What it did: one closed line. | `Talk`, `LeadTalk`, `Log`, `Threads` |
-| **Field** | Edge `input`, focus `primary`. The round button, 32 px, is filled only when there are words. At work and empty: Stop. Helpers sit on top, 12 px narrower at each side. | `Note`, textareas that send |
-| **Menu** | Rows of 32. What takes away is last, after a line. | `Pause`, `Drop`, `OutOfSight` |
-| **Card of data** | Name, "Raw", then pairs or rows. The Lead's proposal is one. | `Proposal`, `Output` for known data |
+| Piece | Measures and states | At 390 | Replaces |
+|---|---|---|---|
+| **State sign** | 16. Needs you: a disc, `count` with edge `needs-mark` and "!". The number is the same disc, 20. Rings: `working` turns, `done`, on its way ¾, waits dashed `input`. | same | `Glyph` |
+| **Sidebar** | 268, folded 52. Rows 33. Open: `background`, words `primary`. Below: Settings, the plan's rest. | drawer 304 | `Sidebar` |
+| **Bar** | 52, line below. Has a place's name, which stands nowhere else. | menu, last two names | `TopBar` |
+| **Needs-you table** | Frame `border`. Head 34 on `hover`, rows 68. Kind 120, task, project 104, urgency 144, since 72, buttons 232. Suggested: `accent`. A decided row stays. | kind, name, question, buttons below each other, no "Open" | `Needs` |
+| **List of work** | Band 32 on `hover` with sign and word. Rows 42: priority 30, name 34 %, what, steps 88, agent 144, since 64. | name, what | `Work`, `Projects`, `Initiative` |
+| **Dependencies** | An area for each initiative, `muted`. Cards 240 × 80, gaps 56 and 16. | area scrolls | new |
+| **Step row** | 28 high. Now: pill in `needs-soft`, `working-soft` or `done-soft`. Done ones open what they made. | signs, only now has its word | `TaskHead`, tabs |
+| **Decision bar** | 56, line above. "Next: …", then the buttons, the filled one last. With comments, "Ask for changes, 1 comment" is filled. | filled one on top, 44 | `HandOver`, `Begin` |
+| **Conversation** | 864 wide. Owner: `muted`, at most 80 %. Agent: sign, name, no frame. What it did is one closed line. | same | `Talk`, `LeadTalk`, `Log` |
+| **Field** | Edge `input`, focus `primary`. Button 34, filled only when there are words. At work and empty: Stop. Chips above, 32, for helpers and commands. | text 16, chips scroll | `Note`, textareas that send |
+| **Panel** | 448, from 352 to 60 %. Address `?panel=`. | whole page | `TaskSide` |
+| **Menu** | Rows 32. Taking away is last. | rows 44 | `Pause`, `Drop` |
+| **Card of data** | Name, "Raw", pairs. The Lead's proposal is one. | two pairs a row | `Proposal`, `Output` |
 
 ## Rules one does not see
 
-- **Widths ask the container** (`@container`), never the window. The panel makes a page narrow too.
-- **The mark for a comment is `accent`.** Amber stays for "needs you".
-- **A page and its panel are one screen,** so the project's field goes while the Lead is open.
-- **The suggested answer** is first, with a `primary` edge in a row and "Suggested" on the page.
-- Back and forward appear only in the installed app.
-- On a phone there is no "Open", because the row is the link.
+- **Widths ask the container** (`@container`: 896, 688, 576), never the window, because of the panel.
+- **A page and its panel are one screen** with one filled button. The project's field goes while the Lead is open.
+- **A comment is marked in `accent`.** Amber stays for "needs you".
+- Only the signs of the tools have colors of their own.
+- Back and forward: only in the installed app.
 
-The mock has no banner, error or loading. Keep `Place`, `Unsure`, `Wait` and `Act`.
-
-Still to come: models, a new task, settings, a new project, and an artifact.
+The mock has no banner, error or loading: keep `Place`, `Unsure`, `Wait`, `Act`. Models, a new task, settings, a new project and an artifact follow.
