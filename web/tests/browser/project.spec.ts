@@ -54,6 +54,23 @@ test("a project says which checks nobody has seen run, until they were tried", a
   await expect(line).toHaveCount(0);
 });
 
+test("the settings name the agent for new work, and the owner chooses another or none", async ({ page, orchard }) => {
+  project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
+  await orchard.open("projects/prj-orchard/settings");
+  const area = page.getByRole("region", { name: "Agent for new work" });
+  await expect(area).toContainText("Codex, the model that Codex takes by itself, with low effort. It is chosen already wherever you start something here.");
+  await area.getByRole("button", { name: "Change the agent for new work" }).click();
+  await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
+  await audit(page);
+  await area.getByRole("radio", { name: "Ask me each time" }).check();
+  // It stays in sight until it is saved.
+  await expect(area.getByRole("button", { name: "Close the agent for new work" })).toHaveCount(0);
+  await area.getByRole("button", { name: "Save this agent" }).click();
+  await expect(area).toContainText("You choose at each start");
+  expect(project(orchard).agent).toBeUndefined();
+  await expect(area.getByRole("heading")).toBeFocused();
+});
+
 test("the owner changes the settings of a project", async ({ page, orchard }) => {
   const had = structuredClone(project(orchard).checks);
   project(orchard).checks[1]!.command = ["sh", "-c", "cargo build && cargo test"];
