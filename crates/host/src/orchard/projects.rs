@@ -8,7 +8,9 @@ use std::{
 };
 
 use orchard_core::RunFor;
-use orchard_runner::{Branch, Chosen, Commit, Error, Project, Repository};
+use orchard_runner::{
+    Branch, Chosen, Commit, Error, Project, Repository, move_away, remove_what_moved,
+};
 use orchard_store::{
     self as store, Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker,
 };
@@ -222,13 +224,13 @@ impl Orchard {
                 let mut open = self.copies.lock().await;
                 folders.iter().for_each(|folder| drop(open.remove(folder)));
                 drop(open);
+                // One that cannot go keeps none of the others here.
                 let gone = blocking(move || {
-                    let away = folders
-                        .iter()
-                        .try_for_each(|one| orchard_runner::move_away(one));
+                    let away: Vec<_> = folders.iter().map(|one| move_away(one)).collect();
                     fault::point("deleted folders moved away");
-                    away?;
-                    (folders.iter()).try_for_each(|one| orchard_runner::remove_what_moved(one))
+                    let gone: Vec<_> = folders.iter().map(|one| remove_what_moved(one)).collect();
+                    away.into_iter().try_for_each(|one| one.map(drop))?;
+                    gone.into_iter().collect::<orchard_runner::Result<()>>()
                 });
                 gone.await??;
                 self.store.deleted(SPACE, &project).await?;

@@ -251,7 +251,8 @@ impl Store {
     }
 
     /// Delete everything that Orchard knows of an archived project. `name` is what the owner typed,
-    /// `only_here` is [`ArchivedProject::only_here`] as it was on screen, and the Host still puts the folders of a run in order for each phase of `ending`.
+    /// `only_here` is [`ArchivedProject::only_here`] as it was on screen, and the Host still puts the
+    /// folders of a run in order for each phase of `ending`.
     /// Afterwards the Host removes the folders in [`Store::deletions`], also after a crash.
     pub async fn delete_project(
         &self,
