@@ -519,8 +519,8 @@ export class Mock {
     };
     const asks = this.#asking().filter((id) => may(this.initiative(id).projectId));
     const leads = this.#leadsToStart().filter(may);
-    // Only the newest list of a project can wait.
-    const proposals = this.world.proposals.filter((list) => list.state === "open" && this.proposals(list.projectId)[0] === list).map(({ projectId }) => projectId).filter(may);
+    const proposals = this.world.proposals.filter((list) => list.state === "open" && this.proposals(list.projectId).includes(list) && may(list.projectId))
+      .map(({ projectId, message }) => ({ projectId, ...(message && { message: message.n }) }));
     const drafts = this.world.drafts.filter(({ projectId }) => !this.world.projects.some(({ id }) => id === projectId) || may(projectId)).map(({ number }) => number);
     for (const item of items) if (item.section === "paused") waits(this.task(item.taskId).projectId, item.kind === "question");
     const { attached, missing } = this.world.plugins;
@@ -1525,14 +1525,14 @@ export class Mock {
 
   proposals(projectId: string): T.Proposal[] {
     const { base } = this.project(projectId);
-    return this.world.proposals.filter((one) => one.projectId === projectId).slice(0, 1).map((one) => Object.assign(one, { base }));
+    return this.world.proposals.filter((one, i, all) => one.projectId === projectId && all.findIndex((other) => other.projectId === projectId && other.message?.n === one.message?.n) === i).map((one) => Object.assign(one, { base }));
   }
 
   #openList(projectId: string, number: number): T.Proposal {
     const lists = this.proposals(projectId);
     const list = lists.find((one) => one.number === number);
     if (!list) throw new Refused("not_found", "Orchard has no such list.");
-    if (list !== lists[0] || list.state !== "open") throw outdated("This has changed since the page showed it. Look at it again.");
+    if (list.state !== "open") throw outdated("This has changed since the page showed it. Look at it again.");
     return list;
   }
 
