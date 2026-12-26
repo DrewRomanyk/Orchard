@@ -352,9 +352,12 @@ test("the page stays where the owner answered, and the question that follows is 
   await question(page).getByLabel("Text", { exact: true }).fill("Thank you.");
   await question(page).getByRole("button", { name: "Write a comment" }).click();
   const unsure = page.getByRole("region", { name: "Did “Write a comment” happen?" });
-  // It comes right below the button that was tapped, so nobody has to be led there.
-  await expect(unsure.getByRole("heading")).toBeInViewport();
-  await expect(edge(page).filter({ hasText: "Show the question" })).toHaveCount(0);
+  // Beside a task the button that was tapped can stand far below it, and then the page leads there.
+  await expect(async () => {
+    const lead = edge(page).getByRole("button", { name: "Show the question" });
+    if (await lead.isVisible()) await lead.click({ timeout: 1000 });
+    await expect(unsure.getByRole("heading")).toBeInViewport({ timeout: 500 });
+  }).toPass({ timeout: 8000 });
   await unsure.getByRole("button", { name: "It did not" }).scrollIntoViewIfNeeded();
   const there = await top();
   await unsure.getByRole("button", { name: "It did not" }).click();
@@ -1298,7 +1301,7 @@ test("an artifact type is readable without JSON, edits an action in the panel, a
   await expect(panel.getByRole("region", { name: "What would change" })).toContainText("The Lead may do “Write a comment” everywhere");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("heading", { name: "Different from Orchard’s version" })).toBeVisible();
-  await expect(page.getByText("You and the Lead")).toBeVisible();
+  await expect(page.getByRole("link", { name: "You and the Lead" })).toBeVisible();
   await audit(page);
 
   // One tap back to Orchard's original version (still waits for Host preview and confirmation).

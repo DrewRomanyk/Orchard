@@ -259,8 +259,13 @@ test("the field sends what should be done to the Lead of the chosen project and 
   await expect(send).toHaveAttribute("aria-disabled", "true");
   await expect(send).toHaveAccessibleDescription("Write what you want first.");
   expect(orchard.sent()).toEqual([]);
+  // On whose behalf the agent runs matters only once there is something to send.
+  const whose = page.getByText(/^Orchard cannot tell who is signed in to Codex/);
+  await expect(page.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
+  await expect(whose).toHaveCount(0);
   await audit(page);
   await field.fill("Ring only by day");
+  await expect(whose).toBeVisible();
   await page.getByLabel("Project", { exact: true }).selectOption({ label: "Engineering pack" });
   await expect(field).toHaveValue("Ring only by day");
   await page.goto(`${orchard.url}#/work`);
