@@ -15,9 +15,8 @@ use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
     LeadSetting, LeadShown, NewPhase, Order, PauseShown, Plan, ProjectView, Ranks, Receiver,
-    Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself, StartsOn, TakingUp,
-    TalkShown,
-    Tap, Tapped, TaskView, Undoes, Word,
+    Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself, StartsOn,
+    TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
 };
 
 use super::{
