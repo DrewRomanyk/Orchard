@@ -4,7 +4,7 @@ import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
 const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
-const sentTo = (orchard: Orchard, end: string) => orchard.sent().filter(({ path }) => path.endsWith(end)).map(({ body }) => body);
+const sentTo = (orchard: Orchard, end: string) => orchard.mock.posts.filter(({ path }) => path.endsWith(end)).map(({ body }) => body);
 /** The agent of this thread ended without an answer. */
 const died = (orchard: Orchard, id: string) => {
   orchard.mock.threads.ends(orchard.mock.thread(id), "lost", "Orchard ended while it ran.");
