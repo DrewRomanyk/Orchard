@@ -229,7 +229,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 78 | Several changes raise the number of the data | The next free one at the merge | Reserved numbers, of which a late one is skipped |
 | 152 | How does the owner go back to an older Orchard? | `orchard go-back` | Commands to paste. A wrong number empties the data. |
 | 163 | Runs may still work when it goes back | Refuse and name them, and go on with one more word | Go on, with two agents side by side |
-| 173 | How is a project removed ([421](https://github.com/DrewRomanyk/Orchard/issues/421))? | Hidden. Workers stop, nothing is deleted, and it comes back paused. | Deleted |
+| 173 | How is a project removed ([421](https://github.com/DrewRomanyk/Orchard/issues/421))? Changed 2026-12-25. | Archived: hidden, its workers stop, and it comes back paused. An archived one can be deleted for good, by writing its name. | Only one of the two |
 
 ## How Orchard is built
 
