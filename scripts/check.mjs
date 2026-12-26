@@ -74,6 +74,7 @@ const python = ["uv", "run", "--python", "3.13.12"];
 
 step("Repository", [process.execPath, "scripts/check-repo.mjs"]);
 step("Script: first wrong", [process.execPath, "--test", "scripts/first-wrong.test.mjs"]);
+step("Script: near", [process.execPath, "--test", "scripts/nearest.test.mjs"]);
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
 // Before the others, because the tests take the longest.

@@ -1,0 +1,88 @@
+// The few commands that say soonest whether a change is right. `what-to-check.mjs` has all that it can break.
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { EVERY_KIND } from "./what-to-check.mjs";
+import { filesOf, partOf } from "./rust-files.mjs";
+
+const TEST = /^\s*#\[(tokio::)?test\b/m;
+/** All of the workspace, so that each command takes the same builds of what they depend on. */
+const lint = (...what) => ["cargo", "clippy", "--locked", "--workspace", "--all-features", ...what, "--", "-D", "warnings", "-F", "unsafe-code"];
+
+const called = (target, module) => [target, module].filter(Boolean).join(" ");
+const tested = (which, module) => ["cargo", "test", "--locked", ...which, "--all-features", ...(module ? [module + "::"] : [])];
+
+/** As many programs of tests as one waits for at once. */
+const MOST = 3;
+
+/** The functions that stand around the lines which changed since `since`. */
+export function touched(root, since, file) {
+  if (!existsSync(join(root, file))) return [];
+  const lines = readFileSync(join(root, file), "utf8").split("\n"), names = new Set();
+  const diff = execFileSync("git", ["diff", "--unified=0", since, "--", file], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
+  for (const [, from, count = "1"] of diff.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
+    for (let at = Number(from) + Number(count) - 1, inside = false; at >= 1 && !inside; at--) {
+      const name = /^\s*(?:pub(?:\([^)]*\))? )?(?:const )?(?:async )?fn (\w+)/.exec(lines[at - 1])?.[1];
+      if (name) names.add(name);
+      inside = name !== undefined && at <= Number(from);
+    }
+  }
+  return [...names];
+}
+
+/** `nothing` has those files that none of the commands is about. `namesIn` gives the functions that changed in one. */
+export function nearest(root, packages, files, namesIn = () => []) {
+  const steps = new Map(), nothing = [];
+  const add = (name, command) => steps.set(name, { name, command });
+  const node = (...args) => [process.execPath, ...args];
+  const text = file => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
+  const libraries = new Set(), programs = new Set();
+
+  /** The files of tests that call one of these most often. Those of the Host only speak HTTP to it. */
+  const callers = calls => packages.flatMap(one => one.targets).filter(one => one.kind[0] === "test")
+    .flatMap(({ name, src_path }) => [...filesOf(root, src_path)].map(([file, module]) => ({ target: name, module, said: text(file) })))
+    .filter(one => TEST.test(one.said)).map(one => ({ ...one, count: one.said.match(calls)?.length ?? 0 }))
+    .filter(one => one.count > 0).sort((a, b) => b.count - a.count).slice(0, MOST);
+
+  for (const file of files) {
+    const parts = /^(crates|journeys)\/.*\.rs$/.test(file) ? partOf(root, packages, file) : [];
+    const tests = parts.filter(one => one.kind === "test");
+    if (parts.length > 0) {
+      if (tests.length < parts.length) libraries.add(file);
+      for (const { target } of tests) programs.add(target);
+      if (!TEST.test(text(file))) {
+        const names = tests.length === parts.length ? [] : namesIn(file);
+        const calls = names.length > 0 && new RegExp(`\\b(${names.join("|")})\\(`, "g");
+        for (const { target, module, count } of calls ? callers(calls) : []) {
+          add(`Tests: ${called(target, module)}, which calls ${names.join(" or ")} ${count} times`, tested(["--workspace", "--test", target], module));
+        }
+        continue;
+      }
+      for (const { crate, kind, target, module } of parts) {
+        const which = kind === "test" ? ["--workspace", "--test", target] : ["-p", crate, ...(kind === "lib" ? ["--lib"] : ["--bin", target])];
+        add(`Tests: ${called(target, module)}`, tested(which, module));
+      }
+    } else if (/^crates\/.*\.(sql|toml|json)$/.test(file)) {
+      libraries.add(file);
+    } else if (/^web\/tests\/unit\/.*\.test\.ts$/.test(file) && text(file)) {
+      add("Types: the page", node("web/scripts/typecheck.mjs"));
+      add(`Tests: ${file}`, node("--test", "--test-reporter", "dot", file));
+    } else if (/^web\/(src|components|mock|tests|scripts)\/|^web\/[^/]+\.ts$/.test(file)) {
+      add("Types: the page", node("web/scripts/typecheck.mjs"));
+      if (/^web\/(src|mock|scripts)\//.test(file)) add("Tests: the page's unit tests", ["pnpm", "--dir", "web", "test", "--test-reporter", "dot"]);
+    } else if (/^kinds\/([^/]+)\//.test(file) && EVERY_KIND.includes(file.split("/")[1])) {
+      add(`Tests: the kind ${file.split("/")[1]}`, node(`kinds/${file.split("/")[1]}/check.mjs`));
+    } else if (/^scripts\/[\w-]+?(\.test)?\.mjs$/.test(file) && text(file.replace(/(\.test)?\.mjs$/, ".test.mjs"))) {
+      const test = file.replace(/(\.test)?\.mjs$/, ".test.mjs");
+      add(`Tests: ${test}`, node("--test", test));
+    } else if (file.endsWith(".md") || file === "scripts/what-to-check.mjs") {
+      add("Repository", node("scripts/check-repo.mjs"));
+    } else nothing.push(file);
+  }
+  const types = [
+    // Also those that use them, because that is where a changed type is missed.
+    ...(libraries.size > 0 ? [{ name: "Types: libraries and programs", command: lint("--lib", "--bins") }] : []),
+    ...(programs.size > 0 ? [{ name: `Types: ${[...programs].join(", ")}`, command: lint(...[...programs].flatMap(name => ["--test", name])) }] : []),
+  ];
+  return { steps: [...types, ...steps.values()], nothing };
+}
