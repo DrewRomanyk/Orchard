@@ -179,6 +179,8 @@ test("news in the panel and its end never move the page", async ({ page, orchard
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
   await orchard.open("projects/prj-orchard");
   await expect(page.getByRole("link", { name: /^Lead\b/ })).toBeVisible();
+  // Before the page is long enough, the wheel turns for nothing.
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeGreaterThan(250);
   await page.mouse.wheel(0, 250);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(250);
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
