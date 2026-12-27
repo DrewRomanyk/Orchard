@@ -138,7 +138,7 @@ mise exec -- node scripts/lane.mjs --branch <name> --commit "$(git rev-parse HEA
 | It ends with | Which means |
 |---|---|
 | 0 | Passed |
-| 75 | Replaced by a newer check of the same branch. Neither a pass nor a failure. |
+| 75 | Replaced by a check of the same branch that was started later. Neither a pass nor a failure. |
 | 76 | No result: stopped, cut or not started |
 | Another number | Failed |
 

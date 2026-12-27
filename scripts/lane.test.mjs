@@ -1,7 +1,7 @@
 // node --test scripts/lane.test.mjs
 // What lane.mjs and light do with short jobs, in a home of their own, so never in the lane or the places that others use.
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -146,26 +146,6 @@ test("a check ends with whoever holds its input, if it was told to", async () =>
   child.stdin.destroy();
   assert.equal(await ends, 76);
   assert(!lives(says("own")));
-});
-
-test("a check of an ancestor takes the place of no newer one, unless that is gone", async () => {
-  const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.test", "-c", "commit.gpgSign=false", ...args], { cwd: home, encoding: "utf8" }).trim();
-  git("init", "--quiet");
-  const [older, newer] = ["Older", "Newer"].map((text) => {
-    git("commit", "--quiet", "--allow-empty", "--message", text);
-    return git("rev-parse", "HEAD");
-  });
-  const check = (commit, script) => start("env", ["-C", home, process.execPath, LANE, "--branch", "x", "--commit", commit, "--", "bash", "-c", script]);
-  const first = check(newer, "echo ran > $HOME/ran; sleep 64");
-  await there("ran");
-  const late = check(older, "true");
-  assert.equal(await late.ends, 75, late.said);
-  assert.match(lastLine(late), new RegExp(`replaced by ${newer}`));
-  assert(lives(first.child.pid));
-  first.child.kill("SIGKILL");
-  await first.ends;
-  const again = check(older, "true");
-  assert.equal(await again.ends, 0, again.said);
 });
 
 test("a check that somebody stops has no result", async () => {

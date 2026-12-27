@@ -10,7 +10,7 @@
 //   and any other is that of the command, which failed
 //
 // Checks of other branches wait in line. A newer one of the same branch stops the older one, also while that waits. The
-// newer one is the one that came later, unless its commit is an ancestor of the other's.
+// newer one is the one that came later. Whoever starts it knows which commit counts, as join.mjs looks right before.
 //
 // The lane has all but the last two processors, which stay free for everybody else. On its own ones
 // others only get what it leaves, because it runs in a systemd scope with a thousand times the weight of what T3 Code
@@ -18,7 +18,7 @@
 // session it makes for itself, so the end finds all of it.
 // Not in the scope is what another service starts, such as `systemd-run` or Docker. No weight holds against what runs
 // outside of your own systemd, and none divides memory or the disk.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, homedir } from "node:os";
@@ -93,14 +93,6 @@ async function run({ branch, commit, withInput, command }) {
 
   if (withInput) process.stdin.on("close", () => stop({ code: NO_RESULT, says: "stopped, because whoever started it is gone" })).on("error", () => {}).resume();
 
-  const there = JSON.parse(read(claim) || "{}");
-  // One that was killed left its claim behind.
-  const isAlive = there.own && read(`/proc/${there.own.split("-")[0]}/cmdline`).includes("lane.mjs");
-  const isOlder = isAlive && there.commit !== commit && spawnSync("git", ["merge-base", "--is-ancestor", commit, there.commit]).status === 0;
-  if (isOlder) {
-    console.log(`Lane: ${what}: replaced by ${there.commit}, which is newer and was there first.`);
-    process.exit(REPLACED);
-  }
   writeFileSync(`${claim}.${own}`, JSON.stringify({ own, commit }));
   renameSync(`${claim}.${own}`, claim);
   const look = () => {
