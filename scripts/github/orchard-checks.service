@@ -6,6 +6,8 @@ Description=Checks that GitHub starts for Orchard
 WorkingDirectory=%h/.local/share/orchard-checks/runner
 ExecStart=%h/.local/share/orchard-checks/runner/run.sh
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Without this, run.sh passes no stop on, and GitHub thinks for minutes that this runner is still there.
+Environment=RUNNER_MANUALLY_TRAP_SIG=1
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=%h/.local/share/orchard-checks/before-job.sh
 # A home folder that is empty but for this, so without the owner's sign-ins and the folders of T3 Code. This keeps a test
 # from using them by mistake. It is no wall, because the lane needs systemd, and whoever reaches that can start something
