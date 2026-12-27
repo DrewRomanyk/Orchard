@@ -794,10 +794,9 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
     let id = menu.view().await?.id;
     let one = named("takes it over");
     let store = &menu.desk.store;
-    for _ in 0..2 {
-        let left = store.tap_rollout(one, &id, RolloutTap::Leave, menu.now);
-        done(left.await?);
-    }
+    let leave = || store.tap_rollout(one, &id, RolloutTap::Leave, menu.now);
+    done(leave().await?);
+    assert_eq!(leave().await?, Tapped::Repeat(id.clone()));
     let turn = menu.view().await?.turn;
     assert_eq!(
         menu.decide(turn, None).await?,
