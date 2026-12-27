@@ -15,6 +15,7 @@ What Orchard keeps in its data folder:
 | Halves of what a crash interrupted | Any | When the next Orchard starts, and each hour | Nothing |
 | A project's private copy, the Lead's notes, the edits of threads | Commits, saves and unsaved edits | Only with the project | It can be the only copy |
 | Kept folders | Any | Never | The only copy |
+| What an agent's tool keeps, so that [the same agent goes on](003-dispatch.md#the-same-agent-goes-on) | A long conversation, a few MB | When its task is finished or dropped, a new agent takes over, or its project is deleted | Nobody goes on with it any more |
 | Conversation, logs and evidence | 4 MB of output and 200 MB of evidence for a run | Never | The record |
 | The copies from before an update | Up to three | As before, by the update itself | The way back |
 
@@ -34,6 +35,7 @@ What Orchard keeps in its data folder:
 - **A start that nobody tapped asks for room before the store,** so its yes, its tries and the Lead's starts are not used up. The task says why, as for every other reason.
 - **Checks, trials and pages to try wait too.** What the owner stands in front of, such as a look at a pull request, is refused with the numbers instead.
 - **An agent at work is never ended for lack of room,** because its work is worth more than what that frees. Below 1 GB, checks and tried pages end, as they can run again. A check does that once by itself. The second time its result is unknown, or one that fills the disk by itself would never end.
+- **A start goes back to wait only until it is decided whether the same agent goes on,** because that is decided once for each run. If the disk fills up after that, the start has failed and says so.
 - **An end that the disk may have caused says so,** starts no other try, and names what is saved.
 - **Unsaved edits that Git has no room for wait in their folder** instead of being kept for the owner, who could do nothing with them.
 

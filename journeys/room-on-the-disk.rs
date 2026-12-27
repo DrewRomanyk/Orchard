@@ -275,6 +275,30 @@ fn a_disk_that_fills_up_while_the_folder_is_made_sends_the_run_back_to_wait() {
     assert_eq!(world.runs(), 1);
 }
 
+/// Whether the same agent goes on is decided once for each run. So one that fails after that says so,
+/// and does not wait to be stopped by its own second try.
+#[test]
+fn a_start_that_fails_after_its_agent_was_decided_does_not_wait() {
+    let mut world = World::new(PLENTY);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "copied");
+    let fail = world.place.path("fail");
+    let fails = format!("agent decided={}", fail.display());
+    world.start(&[("ORCHARD_HOLD_AT", &at), ("ORCHARD_FAIL_AT", &fails)]);
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    fs::write(&fail, "").unwrap();
+    hold.on();
+    host.start_phase(&task, BUILD);
+    hold.until_there();
+    world.free(LITTLE);
+    hold.go_on();
+    let ended = host.until_status(&task, BUILD, "stopped");
+    let says = "It could not start. A test wants this to fail.";
+    assert_eq!(phase(&ended, BUILD)["run"]["detail"], says);
+    assert_eq!(waits(&ended), None);
+}
+
 /// The owner need not wait for it, and one that was stopped never starts.
 #[test]
 fn a_stop_ends_the_wait_and_nothing_of_it_starts() {
@@ -1109,6 +1133,7 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
         "private/runs",
         "private/plugin-notes",
         "private/folders",
+        "private/conversations",
     ]
     .iter()
     .flat_map(|name| [".p7-1.12-0.old", ".p7-2.12-3.new"].map(|half| world.data(name).join(half)))

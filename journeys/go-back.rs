@@ -665,6 +665,7 @@ fn going_back_can_break_off_after_every_step() {
         "kept",
         "private/runs",
         "private/waits",
+        "private/conversations",
         "private/projects",
         "private/notes",
     ];
@@ -698,7 +699,7 @@ fn going_back_can_break_off_after_every_step() {
             break;
         }
     }
-    assert_eq!(steps, 12);
+    assert_eq!(steps, 13);
 }
 
 #[test]

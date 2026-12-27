@@ -131,6 +131,7 @@ impl Orchard {
             // Something else ended it before. If that is recorded already, it holds.
             End::new(Ending::Stopped, "It was stopped before Orchard ended.")
         };
+        let has_run_unseen = run.process.is_some() && !run.stopped;
         let process = run.process.and_then(|process| {
             let recorded = Recorded {
                 group: u32::try_from(process.group).ok()?,
@@ -142,7 +143,15 @@ impl Orchard {
         let remains = remains.or(process);
         let remains = remains.filter(|_| !run.stopped);
         self.forget_wait(&run.worker);
-        self.settle_or_again(&run.worker, end, remains).await;
+        // Its tool can have shortened the conversation, and nobody heard of it.
+        let noted = match has_run_unseen {
+            true => self.store.brief_may_be_gone(&run.worker).await,
+            false => Ok(()),
+        };
+        match noted {
+            Ok(()) => self.settle_or_again(&run.worker, end, remains).await,
+            Err(error) => self.not_finished(&run.worker, &error.into()).await,
+        }
         self.live.remove(&run.worker);
         self.changed();
         // Questions can have come for a Lead meanwhile. Before that, `begin` wakes it.

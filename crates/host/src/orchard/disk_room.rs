@@ -572,6 +572,7 @@ impl places::Places {
             self.runs(),
             self.plugin_notes(),
             self.private().join("folders"),
+            self.private().join("conversations"),
         ];
         let all = own.iter().chain(&private);
         let all = all.flat_map(|folder| halves(folder));

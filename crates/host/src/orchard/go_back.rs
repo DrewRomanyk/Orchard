@@ -181,7 +181,11 @@ impl GoBack {
                 for name in OF_RUNS {
                     move_away(&root, &newer, name)?;
                 }
-                for name in ["runs", "waits"].iter().chain(&WITH_IT).chain(&OF_DATABASE) {
+                for name in ["runs", "waits", "conversations"]
+                    .iter()
+                    .chain(&WITH_IT)
+                    .chain(&OF_DATABASE)
+                {
                     move_away(&private, &of_private, name)?;
                 }
                 rustix::fs::sync();

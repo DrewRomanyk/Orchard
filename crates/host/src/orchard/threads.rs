@@ -440,6 +440,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             automatic: false,
             asks: store::Asks::default(),
             models: None,
+            agent: None,
         },
         reads: None,
         away: None,

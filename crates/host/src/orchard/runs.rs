@@ -7,7 +7,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    fs,
+    fs, io,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -16,9 +16,9 @@ use std::{
 
 use orchard_core::RunFor;
 use orchard_runner::{
-    Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
-    LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded, Reset,
-    Run, RunFolder, Seen, Step, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded,
+    Adapter, Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand,
+    Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded,
+    Reset, Run, RunFolder, Seen, Step, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded,
     stop_hidden,
 };
 use orchard_store::{
@@ -34,6 +34,8 @@ use super::{
     Orchard, Reply, SPACE,
     accounts::Tools,
     blocking,
+    brief::has_only_news,
+    conversations::{Person, Talk},
     disk_room::{Door, Taken},
     fault,
     held_room::HeldRoom,
@@ -82,6 +84,20 @@ pub const WORKER: &str = concat!(
      Orchard and messages sent through it survive. Checkpoint with save_progress. Where your \
      result can be seen or measured, show it to the owner with attach_evidence. End with \
      finish_phase for a result, request_help for a question or wait_for for an outside event. \
+     After success end your turn."
+);
+
+/// For the same agent in a later run. Everything of the first message is in its conversation, and so is
+/// whatever it read in the runs before, also what strangers wrote.
+pub const GOES_ON: &str = concat!(
+    "You go on as the same Orchard worker on the same task phase, in a new run. Your last run is \
+     over. ",
+    the_tools!(),
+    " At first get_brief tells only what is new, or everything if Orchard is not certain that \
+     you have it. Work only in this folder. It is a new one with \
+     your last save: the one before is gone, and so are edits that you had not saved. Only what \
+     this run lets you read, write and call counts, whatever stands earlier in this conversation. \
+     Checkpoint with save_progress. End as before with finish_phase, request_help or wait_for. \
      After success end your turn."
 );
 
@@ -187,6 +203,10 @@ struct Watched {
     longest: usize,
     /// The last long answer of each tool that comes in parts.
     answers: HashMap<Tool, Reading<String>>,
+    /// Its agent knows its assignment, so its brief has only what is new.
+    only_news: bool,
+    /// Its tool said so. From then on only a whole brief counts.
+    is_shortened: bool,
 }
 
 /// Its agent may still be working, but nobody can tell.
@@ -257,6 +277,8 @@ impl Live {
             reading: HashMap::new(),
             longest: PART,
             answers: HashMap::new(),
+            only_news: false,
+            is_shortened: false,
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -361,7 +383,8 @@ impl Live {
         }
     }
 
-    /// From here on something of it may run.
+    /// From here on it cannot go back to wait for room: something of it may run, or it is decided whether
+    /// the same agent goes on, which happens once.
     pub fn begins(&self, worker: &Worker) {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
             one.began = true;
@@ -432,6 +455,28 @@ impl Live {
         Some(reading.missing())
     }
 
+    fn goes_on(&self, worker: &Worker, only_news: bool) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.only_news = only_news;
+        }
+    }
+
+    /// Whether the brief that begins with this part, or goes on with it, has only what is new. Whoever
+    /// asks again after all of that lost the rest, and gets everything from then on. So does whoever asks
+    /// after its conversation was shortened.
+    pub fn gets_only_news(&self, worker: &Worker, part: usize) -> bool {
+        let mut live = lock(&self.0);
+        let Some(run) = live.get_mut(&key(worker)) else {
+            return false;
+        };
+        let had_it = |reading: &Reading<String>| reading.missing().is_empty();
+        let had_it = run.answers.get(&Tool::GetBrief).is_some_and(had_it);
+        if part == 1 && (had_it || run.is_shortened) {
+            run.only_news = false;
+        }
+        run.only_news
+    }
+
     fn gets_whole(&self, worker: &Worker, longest: usize) {
         if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
             run.longest = longest;
@@ -480,6 +525,45 @@ impl Live {
         let run = live.get(&key(worker));
         let reading = run.and_then(|run| run.answers.get(&tool));
         reading.map(Reading::missing).unwrap_or_default()
+    }
+
+    /// The agent's tool says that this one of Orchard's tools answered it with `text`.
+    fn answer_arrives(&self, worker: &Worker, tool: &str, text: &str) {
+        let mut live = lock(&self.0);
+        let answers = live.get_mut(&key(worker)).map(|run| &mut run.answers);
+        for (known, reading) in answers.into_iter().flatten() {
+            if known.name() == tool {
+                reading.arrives(text);
+            }
+        }
+    }
+
+    /// Whatever arrived counts only if it arrives again.
+    fn is_shortened(&self, worker: &Worker) {
+        let mut live = lock(&self.0);
+        let Some(run) = live.get_mut(&key(worker)) else {
+            return;
+        };
+        run.is_shortened = true;
+        (run.answers.values_mut()).for_each(Reading::is_shortened);
+    }
+
+    /// Whether every part of the last brief arrived. One with only what is new says nothing about the rest, if
+    /// that can be gone. Its own text says so, because the agent can have asked for another one since.
+    fn has_brief(&self, worker: &Worker) -> bool {
+        let live = lock(&self.0);
+        let Some(run) = live.get(&key(worker)) else {
+            return false;
+        };
+        let brief = run.answers.get(&Tool::GetBrief);
+        brief.is_some_and(|brief| {
+            brief.is_here() && !(run.is_shortened && has_only_news(&brief.whole()))
+        })
+    }
+
+    fn was_shortened(&self, worker: &Worker) -> bool {
+        let live = lock(&self.0);
+        live.get(&key(worker)).is_some_and(|run| run.is_shortened)
     }
 
     /// Whether this run never asked this tool for its answer. What is not here is for the store to
@@ -538,6 +622,40 @@ impl Live {
         });
         workers.collect()
     }
+}
+
+/// All that one process of a run needs.
+struct Ready<'a> {
+    account: &'a str,
+    who: Option<&'a String>,
+    adapter: &'a Arc<dyn Adapter>,
+    assignment: Assignment,
+    token: &'a str,
+    talk: Option<&'a Talk>,
+    /// The model that somebody chose for this run.
+    asked: Option<&'a str>,
+}
+
+/// What became of it.
+enum Started {
+    Ended(Ended, Recorded),
+    /// Before its agent started.
+    Stopped,
+    /// Its agent was to go on and did not start, because nobody can say who is signed in now.
+    NobodyKnown,
+}
+
+fn talking(assignment: Assignment, talk: &Talk) -> Assignment {
+    Assignment {
+        task: if talk.goes_on { GOES_ON } else { WORKER }.into(),
+        model: assignment.model.or_else(|| talk.model.clone()),
+        conversation: talk.kept.clone(),
+        ..assignment
+    }
+}
+
+fn not_listening() -> Refusal {
+    Refusal::new(Problem::Failed, "Orchard does not listen for workers yet.")
 }
 
 /// Whether the agent said or did something.
@@ -667,6 +785,7 @@ impl Orchard {
         self.live.remove(&worker);
         self.programs.forget(&worker);
         self.changed();
+        self.spawn(|orchard| async move { orchard.forget_conversations().await });
         self.after_run(&worker).await;
     }
 
@@ -754,17 +873,28 @@ impl Orchard {
             )
             .await?;
         }
+        self.live.begins(worker);
+        let mut talk = None;
+        if standing.is_for.task().is_some() {
+            talk = self
+                .who_goes_on(worker, account, who.as_ref(), &adapter)
+                .await?;
+            if talk.is_none() {
+                return Ok(None);
+            }
+            fault::point("agent decided");
+            if fault::fails("agent decided") {
+                return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+            }
+        }
         if stopped(told) {
             return Ok(None);
         }
-        self.live.begins(worker);
         let token = secret::random::<32>();
         if !self.store.admit(worker, &hash(&token)).await? {
             return Ok(None);
         }
-        let outside = self.outside.get().ok_or_else(|| {
-            Refusal::new(Problem::Failed, "Orchard does not listen for workers yet.")
-        })?;
+        let outside = self.outside.get().ok_or_else(not_listening)?;
         let file = RunFile::new(outside.port, token.clone(), &outside.key).to_json();
         let path = assignment.run.write_token(&file)?;
         assignment.mcp.args.push(path.to_string_lossy().into());
@@ -777,6 +907,64 @@ impl Orchard {
             ],
         });
 
+        loop {
+            let ready = Ready {
+                account,
+                who: who.as_ref(),
+                adapter: &adapter,
+                assignment: match &talk {
+                    Some(talk) => talking(assignment.clone(), talk),
+                    None => assignment.clone(),
+                },
+                token: &token,
+                talk: talk.as_ref(),
+                asked,
+            };
+            let (ended, recorded) = match self.start_agent(worker, ready, told).await? {
+                Started::Ended(ended, recorded) => (ended, recorded),
+                Started::Stopped => return Ok(None),
+                Started::NobodyKnown => {
+                    talk = self
+                        .new_agent_for_nobody_known(worker, &adapter, told)
+                        .await?;
+                    if talk.is_none() {
+                        return Ok(None);
+                    }
+                    self.changed();
+                    continue;
+                }
+            };
+            if let Some(tried) = talk.as_ref().filter(|_| !stopped(told))
+                && let Some(new) =
+                    (self.new_agent_instead(worker, &adapter, (tried, &ended), told)).await?
+            {
+                fault::point("new agent instead");
+                talk = Some(new);
+                self.changed();
+                continue;
+            }
+            return Ok(Some((ended, recorded)));
+        }
+    }
+
+    /// Starts one process and stays with it until it ended.
+    async fn start_agent(
+        &self,
+        worker: &Worker,
+        ready: Ready<'_>,
+        told: &mut watch::Receiver<Option<Why>>,
+    ) -> Reply<Started> {
+        let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
+        let Ready {
+            account,
+            who,
+            adapter,
+            assignment,
+            token,
+            talk,
+            asked,
+        } = ready;
+        let outside = self.outside.get().ok_or_else(not_listening)?;
         let guard = GuardCommand {
             program: self.options.program.clone(),
             args: vec!["guard".into()],
@@ -785,14 +973,22 @@ impl Orchard {
         if kind != Kind::Antigravity {
             self.live.gets_whole(worker, LONGEST_ANSWER);
         }
+        self.live
+            .goes_on(worker, talk.is_some_and(|talk| talk.has_brief));
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {
             port: outside.port,
-            take: outside.tools.of(&token),
+            take: outside.tools.of(token),
         };
+        let prepares = adapter.clone();
         let start = move || {
-            let launch = adapter.prepare(&assignment)?;
+            // Of a process of this run before this one, which is gone.
+            match fs::remove_file(&record) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
+            let launch = prepares.prepare(&assignment)?;
             let Some(held) = held else {
                 return Ok((launch, reader, Waiting::start(&guard, &record)?));
             };
@@ -809,14 +1005,22 @@ impl Orchard {
         };
         // Dropping the guard ends it. It has started nothing.
         if !self.store.record_process(worker, &process).await? || stopped(told) {
-            return Ok(None);
+            return Ok(Started::Stopped);
         }
         fault::point("process recorded");
         // Preparing can take minutes, and the owner may be signed in another way by now.
         tokio::select! {
             biased;
-            _ = told.wait_for(Option::is_some) => return Ok(None),
-            same = self.is_still_signed_in(account, who) => same?,
+            _ = told.wait_for(Option::is_some) => return Ok(Started::Stopped),
+            same = self.is_still_signed_in(account, who.cloned()) => same?,
+        }
+        if let Some(talk) = talk {
+            match self.is_still_there(talk, who, adapter).await? {
+                Person::Same => {}
+                Person::Another => return Err(self.somebody_else(account).await),
+                Person::Unknown if talk.goes_on => return Ok(Started::NobodyKnown),
+                Person::Unknown => self.store.person_is_unknown(worker).await?,
+            }
         }
         fault::point("asked again");
         let last = told.clone();
@@ -826,12 +1030,13 @@ impl Orchard {
             (!stopped).then(|| waiting.go(&launch, reader)).transpose()
         };
         let Some((run, events)) = runner(go).await? else {
-            return Ok(None);
+            return Ok(Started::Stopped);
         };
         fault::point("agent runs");
-        self.note_default(worker, account, kind, asked);
+        let had = talk.and_then(|talk| talk.model.clone());
+        self.note_default(worker, account, kind, (asked, had));
         let ended = self.watch(worker, kind, run, events, told).await?;
-        Ok(Some((ended, recorded)))
+        Ok(Started::Ended(ended, recorded))
     }
 
     pub(super) async fn token_for(&self, account: &str) -> Reply<Token> {
@@ -845,12 +1050,21 @@ impl Orchard {
     /// Whether the tool can still be used, by whoever was signed in when the store made the worker.
     async fn is_still_signed_in(&self, account: &str, who: Option<String>) -> Reply<()> {
         self.ask_right_now(account).await?;
-        let name = self.usable(account).await?.name;
+        self.usable(account).await?;
         if self.tools.who(account) == who {
             return Ok(());
         }
-        let why = format!("Somebody else is signed in to {name} now.");
-        Err(Refusal::new(Problem::Blocked, why))
+        Err(self.somebody_else(account).await)
+    }
+
+    async fn somebody_else(&self, account: &str) -> Refusal {
+        match self.usable(account).await {
+            Ok(usable) => {
+                let why = format!("Somebody else is signed in to {} now.", usable.name);
+                Refusal::new(Problem::Blocked, why)
+            }
+            Err(refusal) => refusal,
+        }
     }
 
     /// Everything a worker gets: its folder with the last save, a scratch folder, and where
@@ -930,6 +1144,7 @@ impl Orchard {
                 files: tools.files,
                 task: task.into(),
                 mcp,
+                conversation: None,
                 token: None,
                 model,
                 effort,
@@ -1012,7 +1227,37 @@ impl Orchard {
                 Event::Line(line) => lines.push(new_line(line)),
                 Event::Sign => gave_sign = true,
                 Event::Answered(answered) => self.name_model(worker, answered).await,
-                Event::Ended(end) => ended = Some(end),
+                // Before the end, so it is known as soon as anybody asks what the run left.
+                Event::Conversation(id) => {
+                    if let Err(error) = self.store.name_conversation(worker, &id).await {
+                        eprintln!("The name of a conversation was lost: {error}");
+                    }
+                }
+                Event::AsksFor(model) => {
+                    if let Err(error) = self.store.conversation_asks_for(worker, &model).await {
+                        eprintln!("The model of a conversation was lost: {error}");
+                    }
+                }
+                Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
+                Event::Shortened => {
+                    self.live.is_shortened(worker);
+                    self.brief_may_be_gone(worker).await;
+                }
+                Event::Ended(end) => {
+                    // The database can have refused it before.
+                    if self.live.was_shortened(worker) {
+                        self.brief_may_be_gone(worker).await;
+                    }
+                    // Its last request had everything that came before, and its tool kept that. After any
+                    // other end nobody knows.
+                    if end.ending == Exit::Finished
+                        && self.live.has_brief(worker)
+                        && let Err(error) = self.store.brief_arrived(worker).await
+                    {
+                        eprintln!("That a brief arrived was lost: {error}");
+                    }
+                    ended = Some(end);
+                }
             }
         }
         if gave_sign && self.live.gave_sign(worker, now(), !lines.is_empty()) {
@@ -1022,14 +1267,21 @@ impl Orchard {
         ended
     }
 
+    async fn brief_may_be_gone(&self, worker: &Worker) {
+        if let Err(error) = self.store.brief_may_be_gone(worker).await {
+            eprintln!("That a conversation was shortened was lost: {error}");
+        }
+    }
+
     /// Codex does not say which model works, unless the service takes another one. So this keeps the one
-    /// that it asks for by itself, before the next version has another. The agent does not wait for it.
+    /// that it asks for by itself, before the next version has another. Whoever goes on keeps the one that
+    /// it `had`. The agent does not wait for it.
     pub(super) fn note_default(
         &self,
         worker: &Worker,
         account: &str,
         kind: Kind,
-        asked: Option<&str>,
+        (asked, had): (Option<&str>, Option<String>),
     ) {
         if kind != Kind::Codex || asked.is_some() {
             return;
@@ -1037,7 +1289,8 @@ impl Orchard {
         let (worker, account) = (worker.clone(), account.to_owned());
         self.spawn(|orchard| async move {
             let tools = orchard.clone();
-            let found = blocking(move || tools.tools.default_model(&account)).await;
+            let found = blocking(move || had.or_else(|| tools.tools.default_model(&account)));
+            let found = found.await;
             if let Ok(Some(model)) = found {
                 orchard.keep_model(&worker, model, false).await;
             }
@@ -1782,6 +2035,40 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
 #[path = "../../../../journeys/older_store.rs"]
 #[allow(dead_code)]
 pub(super) mod older_store;
+
+/// A tool can shorten a long conversation before its agent asks for anything, or while the brief is on its way.
+#[test]
+fn a_brief_with_only_news_says_nothing_about_what_was_shortened() {
+    let news = super::brief::A_SHORT_ONE;
+    let (live, worker) = (Live::default(), run_of("p1"));
+    let _told = live.add(&worker);
+    let gives = |text: &str| live.answer(&worker, Tool::GetBrief, Some(text), 1);
+    let arrives = |text: &str| {
+        let shown = format!("{text}\n\nNext: call take_messages.");
+        live.answer_arrives(&worker, Tool::GetBrief.name(), &shown);
+        live.has_brief(&worker)
+    };
+    live.goes_on(&worker, true);
+    assert!(live.gets_only_news(&worker, 1));
+    gives(news);
+    assert!(arrives(news));
+    live.is_shortened(&worker);
+    assert!(!live.has_brief(&worker));
+    assert!(!arrives(news), "it was on its way");
+    assert!(!live.gets_only_news(&worker, 1));
+    assert!(!live.has_brief(&worker), "it only asked for the whole one");
+    gives("everything");
+    assert!(arrives("everything"));
+    // Two calls at once can end in any order.
+    gives(news);
+    assert!(!arrives(news));
+
+    let (live, worker) = (Live::default(), run_of("p2"));
+    let _told = live.add(&worker);
+    live.goes_on(&worker, true);
+    live.is_shortened(&worker);
+    assert!(!live.gets_only_news(&worker, 1), "nothing was asked before");
+}
 
 #[test]
 fn the_pages_hear_of_signs_without_a_line_once_a_minute() {

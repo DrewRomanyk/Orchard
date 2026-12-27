@@ -2,14 +2,19 @@
 //! Orchard brings both together before the next worker starts, who gets what does not fit. See
 //! decision 014.
 
+use std::time::Duration;
+
 use orchard_core::phase::Status;
 use orchard_runner::{Apart, Commit, Joined, Sent, WouldJoin};
 use orchard_store::{JoinedView, Joins, LogKind, PhaseView, ProjectView, TaskView, Worker};
-use tokio::time::timeout;
+use tokio::{
+    sync::watch,
+    time::{Instant, timeout},
+};
 
 use super::{
-    Orchard, Reply, fault,
-    merges::{Attempt, COMPARING, patience},
+    Orchard, Reply, fault, lock,
+    merges::{Attempt, COMPARING, STILL_NEW, patience},
     projects::Head,
     runner,
     sending::sent_before,
@@ -22,6 +27,24 @@ use crate::{
 
 /// As many files as a sentence can name.
 const NAMED: usize = 5;
+
+/// How long all that is asked of git may take together, also when no page waits for it any more. Without
+/// it, one git that hangs would keep everybody from asking anew.
+const GOES_ON: Duration = Duration::from_secs(60);
+
+/// What is asked about the newer base of a phase, and the answer once it is there, with the time until
+/// which it is kept. Only a late one is kept at all, for the page that hears of it and asks again.
+/// The tap looks at everything anew.
+pub type Asking = ((String, i64), watch::Receiver<Option<Said>>);
+type Said = (Instant, Reply<WouldBring>);
+
+/// Whether git is still at work on it, or the page that heard of the answer can still come for it.
+fn is_wanted(answer: &watch::Receiver<Option<Said>>) -> bool {
+    match &*answer.borrow() {
+        Some((until, _)) => *until > Instant::now(),
+        None => answer.has_changed().is_ok(),
+    }
+}
 
 /// Both are in one commit of Orchard's copy, and nobody goes by it yet.
 pub(super) struct Together {
@@ -200,43 +223,99 @@ impl Orchard {
         sent_before(&self.store.opened_so_far(super::SPACE, task).await?)
     }
 
-    /// What a tap on Continue would bring in, for the owner to see before it.
+    /// What a tap on Continue would bring in, for the owner to see before it. On a busy computer git
+    /// can take longer than a page waits. Then it goes on without the page, which hears of the end.
     pub(super) async fn would_bring(&self, phase: &str, of: &str, save: i64) -> Reply<WouldBring> {
+        let limit = fault::patience().unwrap_or(COMPARING);
+        let asked = (of.to_owned(), save);
+        let mut answer = {
+            let mut asking = lock(&self.would_bring);
+            asking.retain(|_, (_, answer)| is_wanted(answer));
+            let same = asking.get(phase).filter(|(what, _)| *what == asked);
+            // Pages ask again with all news, and nobody waits sooner for several at once.
+            if let Some((_, answer)) = same {
+                answer.clone()
+            } else {
+                let (tell, answer) = watch::channel(None);
+                asking.insert(phase.into(), (asked, answer.clone()));
+                let (phase, of) = (phase.to_owned(), of.to_owned());
+                // Before the page begins to wait. Else an answer just after that would count as early,
+                // and the page would never hear of it.
+                let began = Instant::now();
+                self.spawn(move |orchard| async move {
+                    let mut closing = orchard.closing.subscribe();
+                    // A read that was cut off would let the next one begin beside it. So it goes on
+                    // by itself, and only the wait for it ends.
+                    let mut look = {
+                        let (orchard, phase) = (orchard.clone(), phase.clone());
+                        tokio::spawn(async move { orchard.look_what_comes(&phase, &of, save).await })
+                    };
+                    let said = tokio::select! {
+                        said = timeout(fault::limit("what comes", GOES_ON), &mut look) => said,
+                        _ = closing.wait_for(|closing| *closing) => return look.abort(),
+                    };
+                    let failed = |why: &str| Err(Refusal::new(Problem::Failed, why));
+                    let said = match said {
+                        Ok(Ok(said)) => said,
+                        Ok(Err(_)) => failed("Orchard could not finish this."),
+                        Err(_) => failed(
+                            "Git did not answer for a minute. Load this page again later to ask it anew.",
+                        ),
+                    };
+                    let is_late = began.elapsed() >= limit;
+                    let until = Instant::now() + if is_late { STILL_NEW } else { Duration::ZERO };
+                    tell.send_replace(Some((until, said)));
+                    // Nothing of this is stored, so no page would hear of it.
+                    if is_late && let Ok((view, _)) = orchard.phase_in_task(&phase).await {
+                        orchard.tell_project(&view.summary.project);
+                    }
+                });
+                answer
+            }
+        };
+        let answered = timeout(limit, answer.wait_for(Option::is_some)).await;
+        match answered.map(|said| said.ok().and_then(|said| said.clone())) {
+            Ok(Some((_, said))) => said,
+            Ok(None) => Err(Refusal::new(
+                Problem::Failed,
+                "Orchard could not finish this.",
+            )),
+            Err(_) => Err(Refusal::new(
+                Problem::Failed,
+                "Git did not answer in time. Orchard goes on asking it, and the answer comes here.",
+            )),
+        }
+    }
+
+    async fn look_what_comes(&self, phase: &str, of: &str, save: i64) -> Reply<WouldBring> {
         let (view, position) = self.phase_in_task(phase).await?;
         let project = self.project_view(&view.summary.project).await?;
-        let limit = fault::patience().unwrap_or(COMPARING);
-        let ask = async {
-            let mut head = self.read_heads(&project).await;
-            if head.commit.is_err() {
-                // Somebody can have rewritten it since the last look, which is once a minute.
-                self.ask_upstream_now(&project).await;
-                head = self.read_heads(&project).await;
-            }
-            let sides = Sides::of(&view, position, &project, head, (of, save))?;
-            let sent = self.sent_so_far(&view.summary.id).await?;
-            let copy = self.copy_of(&project.id).await?;
-            let Sides {
-                branch,
-                start,
-                work,
-                newer,
-            } = sides;
-            let would = runner(move || copy.would_join(limit, (&start, &work), &newer, &sent));
-            let WouldJoin {
-                commits,
-                conflicts,
-                taken_back,
-            } = would.await?;
-            Ok(WouldBring {
-                branch,
-                commits: i64::try_from(commits).unwrap_or(i64::MAX),
-                conflicts,
-                taken_back,
-            })
-        };
-        timeout(limit, ask).await.unwrap_or_else(|_| {
-            let why = "Git did not answer in time.";
-            Err(Refusal::new(Problem::Failed, why))
+        let mut head = self.read_heads(&project).await;
+        if head.commit.is_err() {
+            // Somebody can have rewritten it since the last look, which is once a minute.
+            self.ask_upstream_now(&project).await;
+            head = self.read_heads(&project).await;
+        }
+        let sides = Sides::of(&view, position, &project, head, (of, save))?;
+        let sent = self.sent_so_far(&view.summary.id).await?;
+        let copy = self.copy_of(&project.id).await?;
+        let Sides {
+            branch,
+            start,
+            work,
+            newer,
+        } = sides;
+        let would = runner(move || copy.would_join(GOES_ON, (&start, &work), &newer, &sent));
+        let WouldJoin {
+            commits,
+            conflicts,
+            taken_back,
+        } = would.await?;
+        Ok(WouldBring {
+            branch,
+            commits: i64::try_from(commits).unwrap_or(i64::MAX),
+            conflicts,
+            taken_back,
         })
     }
 
