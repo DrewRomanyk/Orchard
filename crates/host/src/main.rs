@@ -16,7 +16,7 @@ use orchard_host::{
     link,
     orchard::{
         Demo, Options, Orchard, PREVIEW_PORTS,
-        go_back::{self, GoBack, Kept},
+        go_back::{self, Astray, GoBack, Kept},
     },
     own_name, own_parts,
     types::Refusal,
@@ -583,6 +583,7 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
     if there.is_half_done() {
         println!("It broke off before. Orchard ends that now.");
     } else {
+        say_what_is_astray(&runtime.block_on(there.missing()));
         let copies = runtime.block_on(there.copies()).map_err(not_back)?;
         if copies.is_empty() {
             let why = "There is no copy from before an upgrade of this data.";
@@ -608,9 +609,12 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
         runtime.block_on(there.decide(number)).map_err(not_back)?;
     }
     let newer = runtime.block_on(there.finish());
-    let newer = newer.map_err(|refusal| Stop::HalfBack(refusal.message, again))?;
+    let (newer, astray) = newer.map_err(|refusal| Stop::HalfBack(refusal.message, again))?;
+    println!("Your data is as it was before that upgrade.");
+    say_what_is_astray(&astray);
     println!(
-        "Your data is as it was before that upgrade. What came after it is in {}.\n\
+        "What came after it is in {}. Nothing else has what the runs of the newer Orchard saved or left \
+         there, so keep it as long as you may need any of that.\n\
          Now go back to the older Orchard, because this one would change the data again: `git \
          reflog` in its folder shows which commit you had. Check that one out, build it and start \
          it.\n\
@@ -618,6 +622,17 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
         newer.display()
     );
     Ok(())
+}
+
+/// Before anything that an owner can take for leave to clean up.
+fn say_what_is_astray(astray: &[Astray]) {
+    if astray.is_empty() {
+        return;
+    }
+    for one in astray {
+        println!("{one}");
+    }
+    println!("Remove no folder named above, and none around it, before you have that work.");
 }
 
 const AGREE_AGAIN: &str = "\

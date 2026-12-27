@@ -14,10 +14,11 @@ What Orchard keeps in its data folder:
 | Downloads that the owner prepared | Any | After 60 days, or over a twentieth of the disk (3 to 30 GB) | The owner runs the command again |
 | Halves of what a crash interrupted | Any | When the next Orchard starts, and each hour | Nothing |
 | A project's private copy, the Lead's notes, the edits of threads | Commits, saves and unsaved edits | Only with the project | It can be the only copy |
-| Kept folders | Any | Never | The only copy |
+| Kept folders | Any | Never. Going back to older data [leaves those that it means in their place](#going-back) | The only copy |
 | What an agent's tool keeps, so that [the same agent goes on](003-dispatch.md#the-same-agent-goes-on) | A long conversation, a few MB | When its task is finished or dropped, a new agent takes over, or its project is deleted | Nobody goes on with it any more |
 | Conversation, logs and evidence | 4 MB of output and 200 MB of evidence for a run | Never | The record |
 | The copies from before an update | Up to three | As before, by the update itself | The way back |
+| What `go-back` moved into a `newer-` folder | Any | Never | What the runs of the newer Orchard left can be the only copy |
 
 **What goes**
 
@@ -38,6 +39,12 @@ What Orchard keeps in its data folder:
 - **A start goes back to wait only until it is decided whether the same agent goes on,** because that is decided once for each run. If the disk fills up after that, the start has failed and says so.
 - **An end that the disk may have caused says so,** starts no other try, and names what is saved.
 - **Unsaved edits that Git has no room for wait in their folder** instead of being kept for the owner, who could do nothing with them.
+
+<a id="going-back"></a>**Going back to older data**
+
+- **A copy notes which folders its data means,** by their number on the disk and when they were made, because a run after going back gets the same name as another one had. The folders themselves are not copied: they can be large, and the disk may be full. So going back needs no room for them.
+- **They all go away with the newer data first, and those of the copy come back then,** from whichever `newer-` folder has them. So nothing lands on something that is there, and a crash leaves each of them in one place, with the list beside it.
+- **What cannot be told is named and not guessed:** a copy without the list whose name fits several folders, a folder that is gone, and edits that the newer Orchard saved into its own Git copy.
 
 **A case that has to fail.** A thread read a branch, and the owner deleted it since. Its copy is over every limit and stays, because it may have the last of those commits.
 

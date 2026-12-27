@@ -96,6 +96,43 @@ pub async fn not_stopped(file: &Path) -> Result<Vec<NotStopped>> {
     Ok(rows.into_iter().map(run).collect())
 }
 
+/// A run in this data.
+pub struct RunThere {
+    pub worker: Worker,
+    /// The data says that its folder was moved aside, as it was.
+    pub kept: bool,
+}
+
+/// Every run in this file, the oldest first.
+pub async fn runs_there(file: &Path) -> Result<Vec<RunThere>> {
+    let mut data = there(file).connect().await?;
+    // A copy of an older version can be from before folders were kept.
+    let knows: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='kept')",
+    )
+    .fetch_one(&mut data)
+    .await?;
+    let sql = match knows {
+        true => {
+            "SELECT w.space, w.phase, w.generation, EXISTS (SELECT 1 FROM kept k WHERE
+                k.space=w.space AND k.phase=w.phase AND k.generation=w.generation)
+            FROM workers w ORDER BY w.rowid"
+        }
+        false => "SELECT space, phase, generation, 0 FROM workers ORDER BY rowid",
+    };
+    let rows: Vec<(String, String, i64, bool)> = sqlx::query_as(sql).fetch_all(&mut data).await?;
+    data.close().await?;
+    let run = |(space, phase, generation, kept)| RunThere {
+        worker: Worker {
+            space,
+            phase,
+            generation,
+        },
+        kept,
+    };
+    Ok(rows.into_iter().map(run).collect())
+}
+
 /// Writes everything in this file into a new one, also what SQLite keeps beside it so far, and
 /// reads the new one to see that it is whole. It needs nothing beside it.
 pub async fn copy_data(file: &Path, to: &Path) -> Result<()> {
