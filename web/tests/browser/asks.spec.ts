@@ -32,6 +32,13 @@ test("the owner chooses the model and the effort of a start, and the page always
   await says(card, "Codex, GPT Large · xhigh");
   await audit(page);
   // This one does not have it, so the choice of the effort goes.
+  await asksFor(card, "GPT Small");
+  await says(card, "Codex, GPT Small");
+});
+
+test("an effort goes along to a model that has it, and the start asks for what stands there", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const card = start(page);
   await asksFor(card, "GPT Small", "low");
   await says(card, "Codex, GPT Small · low");
   await asksFor(card, "GPT Large");

@@ -250,7 +250,9 @@ export async function asksFor(part: Page | Locator, model: string, effort?: stri
 
 export async function effortOf(part: Page | Locator, effort: string): Promise<void> {
   const open = await picker(part);
-  await open.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: effort, exact: true }).check();
+  const one = open.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: effort, exact: true });
+  await tapRow(one);
+  await expect(one).toBeChecked();
   await open.press("Escape");
   await expect(open).toHaveCount(0);
 }
