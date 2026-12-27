@@ -21,7 +21,8 @@ jobs:
     # counts as good, and each writes the status that counts.
     name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Not checked, because this label asks for nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
     runs-on: orchard-athena
-    timeout-minutes: 120
+    # With the time it waits in the lane, where several checks of up to an hour can be before it.
+    timeout-minutes: 360
     defaults:
       run:
         shell: bash
