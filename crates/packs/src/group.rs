@@ -65,6 +65,8 @@ impl Drop for Group {
 /// program gets another `PATH`, Rust starts it by its name only with a fork of the whole Host, which
 /// takes many times as long:
 /// <https://github.com/rust-lang/rust/blob/1.95.0/library/std/src/sys/process/unix/unix.rs>.
+/// A script is left to the system, which looks on if its interpreter is missing and gives it to `sh` if
+/// it names none.
 #[cfg(unix)]
 pub(crate) fn by_place(path: &str, program: &OsStr) -> Command {
     use rustix::fs::{Access, access};
@@ -73,10 +75,22 @@ pub(crate) fn by_place(path: &str, program: &OsStr) -> Command {
         .split(':')
         .map(|folder| Path::new(folder).join(program));
     let runs = |place: &PathBuf| place.is_file() && access(place, Access::EXEC_OK).is_ok();
-    let found = places.find(runs).filter(|_| is_name);
+    let found = places
+        .find(runs)
+        .filter(|place| is_name && is_native(place));
     let mut command = Command::new(found.as_deref().map_or(program, Path::as_os_str));
     std::os::unix::process::CommandExt::arg0(&mut command, program);
     command
+}
+
+/// Whether it is a program of Linux or of a Mac, and no script.
+#[cfg(unix)]
+fn is_native(program: &Path) -> bool {
+    use std::io::Read;
+    let mut first = [0; 4];
+    let read = std::fs::File::open(program).and_then(|mut file| file.read_exact(&mut first));
+    let mac = [[0xcf, 0xfa, 0xed, 0xfe], [0xca, 0xfe, 0xba, 0xbe]];
+    read.is_ok() && (first == *b"\x7fELF" || mac.contains(&first))
 }
 
 #[cfg(not(unix))]
@@ -138,16 +152,22 @@ mod tests {
     fn a_program_is_found_where_the_system_would_find_it() {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
-        // One without `it`, a folder of that name, a file that nobody may run, and two that fit.
-        for folder in ["none", "folder/it", "text", "first", "second"] {
+        // One without `it`, a folder of that name, a file that nobody may run, two that fit, and a script.
+        for folder in ["none", "folder/it", "text", "first", "second", "script"] {
             fs::create_dir_all(at(folder)).unwrap();
         }
         for (file, mode) in [
             ("text/it", 0o644),
             ("first/it", 0o755),
             ("second/it", 0o755),
+            ("script/it", 0o755),
         ] {
-            fs::write(at(file), "#!/bin/sh\n").unwrap();
+            let says = if file == "script/it" {
+                "#!/gone\n"
+            } else {
+                "\x7fELF"
+            };
+            fs::write(at(file), says).unwrap();
             fs::set_permissions(at(file), fs::Permissions::from_mode(mode)).unwrap();
         }
         let all = ["none", "folder", "text", "first", "second"];
@@ -162,6 +182,7 @@ mod tests {
             |path: &str, program: &str| by_place(path, program.as_ref()).get_program().to_owned();
         assert_eq!(found(&path(&all), "it"), at("first/it"));
         assert_eq!(found(&path(&all[..3]), "it"), "it");
+        assert_eq!(found(&path(&["script", "first"]), "it"), "it");
         // This is no name, so the system would not look on `PATH`.
         assert_eq!(found(&path(&["."]), "first/it"), "first/it");
     }
