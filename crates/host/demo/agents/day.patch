@@ -1,0 +1,43 @@
+diff --git a/src/day.js b/src/day.js
+new file mode 100644
+index 0000000..ae88c40
+--- /dev/null
++++ b/src/day.js
+@@ -0,0 +1,11 @@
++/** The day of a gym on which something was paid, such as 2027-01-31. */
++export function gymDay(paidAt) {
++  return new Date(paidAt).toISOString().slice(0, 10);
++}
++
++/** What the gyms took on each of their days. */
++export function takings(charges) {
++  const days = {};
++  for (const { paidAt, cents } of charges) days[gymDay(paidAt)] = (days[gymDay(paidAt)] ?? 0) + cents;
++  return days;
++}
+diff --git a/tests/day.test.js b/tests/day.test.js
+new file mode 100644
+index 0000000..90ccefe
+--- /dev/null
++++ b/tests/day.test.js
+@@ -0,0 +1,20 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { gymDay, takings } from "../src/day.js";
++
++test("a winter evening belongs to its own day", () => {
++  assert.equal(gymDay("2027-01-31T23:30:00Z"), "2027-01-31");
++});
++
++test("half past midnight in summer is the next day", () => {
++  assert.equal(gymDay("2027-06-30T23:30:00Z"), "2027-07-01");
++});
++
++test("the clocks change on a Sunday, and that evening is right too", () => {
++  assert.equal(gymDay("2027-03-28T23:30:00Z"), "2027-03-29");
++});
++
++test("the days add up to all that was paid", () => {
++  const paid = [["2027-01-30T12:00:00Z", 1900], ["2027-01-30T18:00:00Z", 2400], ["2027-01-31T09:00:00Z", 1900]];
++  assert.deepEqual(takings(paid.map(([paidAt, cents]) => ({ paidAt, cents }))), { "2027-01-30": 4300, "2027-01-31": 1900 });
++});

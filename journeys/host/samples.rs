@@ -171,6 +171,7 @@ pub fn phase() -> Phase {
         base_problem: None,
         newer_base: None,
         goes_on: None,
+        tries: None,
         run: None,
         save: None,
         result: None,
@@ -309,6 +310,27 @@ pub fn full_phase() -> Phase {
             holds: true,
             says: s("Build goes on with your answer on Codex."),
             stuck: Some(s("This account’s budget is used up.")),
+        }),
+        tries: Some(Tries {
+            all: vec![Try {
+                n: 1,
+                of: 3,
+                generation: 2,
+                at: s(AT),
+                because: s("Unit failed"),
+                failed: vec![FailedCheck {
+                    name: s("Unit"),
+                    attempt: 1,
+                    output: s("1 failed"),
+                }],
+                from: s("c1"),
+                to: Some(s("c2")),
+                summary: Some(s("Repaired it.")),
+            }],
+            next: Some(NextTry {
+                is: TryStep::Owner,
+                says: s("Unit failed, and all 3 tries are used up."),
+            }),
         }),
         run: Some(run()),
         save: Some(Save {
@@ -1628,7 +1650,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main"}}),
+            "asks": asks(), "startsFrom": "main", "tries": 3}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
@@ -1709,7 +1731,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ByItself",
             json!({"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
-            "asks": asks(), "keep": true, "startsFrom": "main"}),
+            "asks": asks(), "keep": true, "startsFrom": "main", "tries": 0}),
         ),
         (
             "AwaitedFlag",
@@ -1720,7 +1742,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "StartByItself",
             json!({"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
-            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main"}),
+            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main", "tries": 3}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
@@ -1822,7 +1844,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
-            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1}),
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3}),
         ),
         (
             "UsualAgent",
@@ -2170,6 +2192,8 @@ pub fn full_task() -> Task {
             by: s("Drew"),
             at: s(AT),
             holds: true,
+            tries: 3,
+            tries_used: 1,
             says: s("Build starts by itself with Codex once “Alarms” is merged."),
             stuck: Some(s("Codex has reached its limit for now.")),
         }),

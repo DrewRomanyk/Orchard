@@ -1,0 +1,14 @@
+diff --git a/src/day.js b/src/day.js
+index eacb826..c0d9749 100644
+--- a/src/day.js
++++ b/src/day.js
+@@ -3,7 +3,8 @@ const HOUR = 60 * 60 * 1000;
+ /** The day of a gym on which something was paid, such as 2027-01-31. In summer its clocks are an hour ahead. */
+ export function gymDay(paidAt) {
+   const at = new Date(paidAt);
+-  return new Date(at.getTime() + HOUR).toISOString().slice(0, 10);
++  const summer = at.getUTCMonth() >= 3 && at.getUTCMonth() <= 9;
++  return new Date(at.getTime() + (summer ? HOUR : 0)).toISOString().slice(0, 10);
+ }
+ 
+ /** What the gyms took on each of their days. */

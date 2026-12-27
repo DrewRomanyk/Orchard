@@ -14,7 +14,7 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, Had, StartsShown, add},
+    beforehand::{ByItself, Had, StartsShown, add, with_tries},
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
@@ -215,6 +215,8 @@ pub struct Accept<'a> {
     pub accounts: &'a BTreeMap<&'a str, StartsOn<'a>>,
     /// See [`ProposalView::base`].
     pub base: &'a str,
+    /// As [`ByItself::tries`], for each line that starts by itself.
+    pub tries: i64,
     /// As [`ByItself::starts_from`]. The base branch alone does not say where that is outside.
     pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
@@ -423,6 +425,7 @@ impl Store {
             flags,
             usual,
             pause,
+            tries,
         } = accept;
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
@@ -437,6 +440,7 @@ impl Store {
             Some(number) => json(&(what, "pause", number)),
             None => what,
         };
+        let what = with_tries(what, tries);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(Ok(earlier.into()));
@@ -541,6 +545,7 @@ impl Store {
                 pause: PauseShown::default(),
                 keep: false,
                 starts_from: from,
+                tries,
             };
             if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));

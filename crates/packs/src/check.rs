@@ -137,6 +137,7 @@ struct Action {
     action: String,
     input: Json,
     operation: String,
+    account: Option<String>,
     settings: Option<Json>,
 }
 
@@ -464,6 +465,11 @@ impl<'a> Play<'a> {
                 let can = !matches!(question, Question::DidIt(_)) || action.did_it;
                 ensure(can, || {
                     "kind.json does not say didIt for this action".into()
+                })?;
+                let hears_account = matches!(question, Question::Act(_))
+                    && self.kind.asks_before.contains(&act.action);
+                ensure(act.account.is_none() || hears_account, || {
+                    "only act hears of the account, and only if kind.json says asksBefore".into()
                 })?;
                 let input = values_of(&act.input)?;
                 check_input(&action.inputs, &input)?;

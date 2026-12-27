@@ -235,6 +235,19 @@ export const inShell = (words: string[]) => words.map((word) => (/^[\w@%+=:,./-]
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * Beside a start: what a no leads to, and how many runs that can be. `change` names the phases whose checks count, and is
+ * empty if none of them is part of this. With `each` it is about several tasks.
+ */
+export function triesSay({ tries, runs, change, each = false }: { tries: number; runs: number; change: string[]; each?: boolean }): string {
+  const when = change.length ? `If a check of ${change.join(" or ")} fails, or an agent ends without a result,` : "If an agent ends without a result,";
+  if (tries === 0) return `${when} it waits for you`;
+  return `${when} Orchard sends the work back by itself, ${tries === 1 ? "once" : `${tries} times`} at most${each ? " in each task" : ""}. So up to ${runs} runs`;
+}
+
+/** The phase whose checks count for this. An earlier one can leave a failing test on purpose. */
+export const lastToChange = <T extends { readOnly: boolean }>(phases: T[]): T | undefined => phases.findLast(({ readOnly }) => !readOnly);
+
 /** Every one of several. Nobody says "all 2". */
 export const every = (n: number) => (n === 2 ? "both" : `all ${n}`);
 

@@ -1041,7 +1041,7 @@ const STILL: &[(&str, &str)] = &[
     ("record_process", "needs a worker that is not cut off"),
     ("record_plugin", "needs a worker that is not cut off"),
     ("record_go", "needs a worker that is not cut off"),
-    ("end_run", "how the last worker ended"),
+    ("end_run_for", "how the last worker ended"),
     ("fence", "how the last worker ended"),
     ("confirm_stopped", "how the last worker ended"),
     ("runs_for", "how the last worker ended"),

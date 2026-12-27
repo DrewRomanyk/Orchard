@@ -1,6 +1,6 @@
 // The repository of the door readers, where nobody merges but a bot. A comment `/merge` starts its job, and what became
 // of that stands only in a check of that name. How it goes is written down here, so that each case can be shown.
-import { readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 
 const file = new URL("../../bot.json", import.meta.url);
 /** Written once the demo chose the rule of 44, because the bot must not be asked before that. */
@@ -36,6 +36,27 @@ function write(all) {
   const next = new URL("../../bot.json.next", import.meta.url);
   writeFileSync(next, JSON.stringify(all));
   renameSync(next, file);
+}
+
+/** Several programs ask at once, and one that read before another wrote would undo that. A folder of a dead one counts for 5 s. */
+function alone(what) {
+  const taken = new URL("../../bot.json.taken", import.meta.url);
+  for (;;) {
+    try {
+      mkdirSync(taken);
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const since = statSync(taken, { throwIfNoEntry: false })?.mtimeMs;
+      if (since && Date.now() - since > 5000) rmdirSync(taken);
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try {
+    return what();
+  } finally {
+    rmdirSync(taken);
+  }
 }
 
 const runsOf = (jobs, name) => jobs.filter((job) => job.name === name);
@@ -109,11 +130,14 @@ export const knows = ({ id, owner, name }) => (id ? id.startsWith("PR_doors_") :
 
 export function graphql(query, { id, number = Number(id?.split("_").at(-1)) }, like) {
   if (!PULLS[number]) return { repository: { pullRequest: null } };
-  const all = read();
-  if (query.includes("statusCheckRollup")) {
-    goOn(all[number]);
-    write(all);
-  }
+  const all = alone(() => {
+    const all = read();
+    if (query.includes("statusCheckRollup")) {
+      goOn(all[number]);
+      write(all);
+    }
+    return all;
+  });
   const node = shown(number, all[number], like);
   return { viewer: { login: "you", id: "demo-you" }, repository: { pullRequest: node }, node: { ...node, reviewThreads: node.threads } };
 }
@@ -121,7 +145,10 @@ export function graphql(query, { id, number = Number(id?.split("_").at(-1)) }, l
 /** What a program asks for at this repository, or nothing if it is about another one. */
 export function send(method, path, body) {
   const [, rest] = path.match(new RegExp(`^/repos/${PLACE}/(.+)$`)) ?? [];
-  if (!rest) return undefined;
+  return rest && alone(() => answer(method, rest, body));
+}
+
+function answer(method, rest, body) {
   const all = read();
   const [, head, what] = rest.match(/^commits\/(\w+)\/([a-z-]+)\?/) ?? [];
   if (what) {

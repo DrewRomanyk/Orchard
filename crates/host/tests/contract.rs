@@ -139,6 +139,26 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..full_phase().goes_on.unwrap()
     };
     add("GoesOn", vec![json(&on), json(&on_time)]);
+    let tried = full_phase().tries.unwrap();
+    let first = Tries {
+        next: None,
+        ..full_phase().tries.unwrap()
+    };
+    let at_work = Try {
+        to: None,
+        summary: None,
+        ..tried.all[0].clone()
+    };
+    add("Tries", vec![json(&tried), json(&first)]);
+    add("Try", vec![json(&tried.all[0]), json(&at_work)]);
+    add("FailedCheck", vec![json(&tried.all[0].failed[0])]);
+    let next = all(TryStep::ALL, |is| {
+        json(&NextTry {
+            is,
+            ..tried.next.clone().unwrap()
+        })
+    });
+    add("NextTry", next);
     let agent = |asks| Agent {
         account_id: s("codex"),
         asks,

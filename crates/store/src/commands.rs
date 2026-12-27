@@ -67,6 +67,8 @@ pub enum Refusal {
     HasStarted(String),
     /// The tool can say who is signed in and did not, so nothing can be approved beforehand on it.
     NobodyNamed,
+    /// More than [`orchard_core::tries::MOST`].
+    TooManyTries,
     /// The owner went on without this phase.
     PhaseLeftOut,
     /// What was left out cannot be brought back, because the work was sent without it.

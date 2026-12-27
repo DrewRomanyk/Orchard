@@ -74,7 +74,7 @@ An action happens by itself only if the workflow allows it and no level holds it
 
 **An account's own rule still counts.** On a plan that a person has to start, approving a task names the agents that begin by themselves, and how often each may try again. A changed workflow gives a task that is already approved nothing new.
 
-**Three ready workflows:** **small** (one change, no design to read), **usual**, and **with rollout**. A design can live in Orchard, then in a file in the repository, a Google Doc, Word and others, as kinds of an artifact.
+**Two ready workflows:** **small** (one change, no design to read) and **usual**, in which the rollout is [optional](#optional-phases-and-steps). A design can live in Orchard, then in a file in the repository, a Google Doc, Word and others, as kinds of an artifact.
 
 **Also a small change goes through a workflow,** the small one. The Lead proposes it and never builds.
 
@@ -82,7 +82,8 @@ An action happens by itself only if the workflow allows it and no level holds it
 
 The owner, on 2026-12-26: a workflow says for each step whether **the same agent** goes on or **a new one** begins. Orchard knows no roles such as "builder" or "reviewer". In this text these words only name whoever does it.
 
-- **Steps with the same agent form a group,** and the page shows them as one, with one conversation. In the default workflow the design is one, building is one, and each review begins with a new agent. What a group and the steps in it are called is open: the owner and the design thread choose the words.
+- **A phase has one agent and one conversation,** and consists of steps. In the default workflow the design is a phase, and building is one. In a rollout Orchard moves the flag, and a fix comes from the agent that builds.
+- **A review is a step with an agent of its own,** and no phase. That agent begins fresh, looks at one version and is gone. Its conversation is of no interest and shows nowhere by itself; it is only kept like the record of each run. What counts is the review: it stands at the version of the artifact that it looked at, and says for each finding what became of it: repaired, with the commit, not followed, with the reason, or open. The agent of the phase does that, and whoever is asked in the end reads first what is open or was not followed. A repaired version gets a new review.
 - **One agent makes all pull requests of a task.** It may use helpers of its own. It also gets the failed checks, the comments and a bug in the rollout. If that is too much for one agent, the task is too large: the agent says so, and the Lead proposes how to split it.
 - **The task never jumps back.** A flag that is turned back gets a new change from the same agent. If the design is wrong, the agent of the design writes a new version, and the owner approves what changed.
 - **An agent cannot always go on:** its conversation is too long, its plan is used up, or the owner wants another model. Then a new one takes over from the design, the saved work and a short record of what was decided and why. The conversation shows where that happened.
@@ -90,9 +91,35 @@ The owner, on 2026-12-26: a workflow says for each step whether **the same agent
 
 Today each run starts fresh, also a repair. Going on with the same agent has to be built for each tool that can do it.
 
+## Optional phases and steps
+
+The owner, on 2026-12-27: nobody should have to know before the design whether a task needs a rollout.
+
+- **The workflow marks what is optional,** a phase or a step, with a sentence that says when it is needed. It is off at first.
+- **The design says yes or no to each, with the reason,** and the owner can switch each one before the tap. Approving that version turns on exactly those. The timeline of the task shows only what is on.
+- **If the need shows later,** the agent proposes a new version of the design. The owner is asked only about the difference, and work that it does not touch goes on.
+- **An agent only chooses from what the workflow offers.** It cannot add something else, and cannot leave out what is not marked. So a review that must happen is not optional.
+- **To turn a phase on gives no other right.** If the workflow lets Orchard move a flag by itself, that stands beside the button, with the flag and its steps. "Always needs a person" still wins.
+- **The approval names its choice,** and the Host compares it again when it stores the tap. A changed workflow turns on nothing in a task that is already approved.
+
+## When a flag may open
+
+The owner, on 2026-12-27: a flag does not have to wait for all changes of its task.
+
+- **The design names for each flag** the changes that it needs, where they have to run, its steps, the numbers to watch with their limits, and what happens if one turns bad. It also says if turning the flag off is not enough, for example because data was written in a new form. All of it is approved with the design.
+- **Merged is not live.** Orchard knows today what is merged. What runs in a place it has to learn from a source, such as GitHub's deployments or a tool of the company. The question is whether that contains the merge, as one deployment often carries several. Without a source it asks the owner once. It never guesses, and time that went by says nothing.
+- **A deployment can be taken back.** Then the flag moves no further, and the page says why. If nobody knows any more what runs, it stands still too.
+- **A change behind a flag that is already open** reaches people as soon as it is live, without steps of its own. So the design says which flag a change is behind, and the question about that change says how many people get it at once. The owner goes on, gives it a flag of its own, or lets it wait.
+- **An agent can read the logs before each step,** if the workflow offers that and the project has a source for logs. It sees what numbers miss, begins fresh each time, and can only hold back: Orchard moves the flag, and only if the numbers are good and the agent says "clear". Logs hold words of strangers, so that agent has no other right. "Cannot tell" is no "clear": the flag stands still, and the owner is asked after a time that the design names. As logs can hold data about people, the project has to say yes once that a provider of models gets them. The approval of the design names the agent, its account and how often it may start.
+- **A task ends when its flag is gone.** After some days at 100%, as the design says, the agent that builds removes it from the code, with a pull request like any other. The question about it says that going back takes a new change from then on. Only when that is live everywhere, also in versions of an app that people still have, the flag itself is deleted, which is a right of its own. The other way round, code that still runs would get the default and could take the feature away. If the flag is turned back before, none of this begins.
+- **Some flags stay on purpose.** The design says for each when it goes, or why it stays.
+- **A task that only waits for days** is quiet: it needs nobody, and does not count as work in progress.
+- **The steps of a flag or a pull request come from its artifact,** because companies and repositories differ. No page has them built in.
+
 ## What changes inside
 
 - **Today** a phase belongs to a task and leaves one commit, a chain of phases ends in one pull request, and flags are artifacts beside it that no step knows.
+- **Words:** what the data calls a phase today, one run of an agent with its result, is a step in this text.
 - **Change:** a workflow stays a list of phases, and a group of them can repeat, once for each change. Each repetition is a *line* with an ID that stays, what it waits for (a line, or a thing outside) and its links to artifacts. The three headings are worked out from that. Outputs and versions are those of #563, step 4. Design, change and rollout are no kinds in the data, because not everyone works that way.
 - **A one-line fix** is one line with its checks, without an empty design or rollout.
 - **A task of today** becomes one line with its phases, so nothing old is lost and no old yes counts for more than before.
@@ -110,7 +137,7 @@ Today each run starts fresh, also a repair. Going on with the same agent has to 
 | 1 | One change: failed checks go back to the agent a limited number of times, agents check and review by themselves, the owner is asked once, with the proof. A task goes on after a used-up plan or a crash. | Large |
 | 2 | One change: the draft pull request, with the owner's review and the tab of the agents beside it | Large |
 | 3 | Several changes, side by side and on top of each other | Large |
-| 4 | Rollout: a flag that is turned back waits for its fix | Medium |
+| 4 | Rollout: a flag opens once its changes are live, and one that is turned back waits for its fix | Large |
 | 5 | Comments: answer, mark, stop a loop | Large |
 | 6 | Designs elsewhere, from a file in the repository on | Medium each |
 
@@ -121,3 +148,5 @@ Later: work that small answers to reviewers do not need a new yes.
 On 2026-12-26, for the default workflow: agents may open draft pull requests, checking and reviewing agents start by themselves, and Orchard may answer reviewers by itself. Each as the workflow says, and only where the action is not held back.
 
 In the evening of the same day: a yes for each change, with one for all that are ready beside it. The yes also merges, and holds or "wait for all reviewers" can stop that, for example as labels. How many changes are built at once is a setting, also without a limit. Late that evening: no roles, the workflow says "same agent" or "new agent", and one agent makes all pull requests of a task.
+
+On 2026-12-27: phases and steps can be optional, and the design proposes which a task needs. A phase has one agent. Reviewing agents are short-lived, and their review counts, not their conversation.

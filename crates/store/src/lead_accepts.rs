@@ -23,6 +23,7 @@ use crate::{
     leads::{Lead, may_act, withdraw_refused},
     results::{Decided, Proposal},
     reviews::is_of_pull_request,
+    tries::goes_back,
     values::{from_json, json},
     who_accepts::{InForce, in_force},
     workers::Worker,
@@ -184,6 +185,10 @@ impl Store {
             let Some(setting) = for_lead(&mut tx, space, phase).await? else {
                 continue;
             };
+            // It goes to its agent first, and the next result is another one.
+            if goes_back(&mut tx, space, phase).await? {
+                continue;
+            }
             all.push(ToOffer {
                 result: row.try_get("id")?,
                 project: row.try_get("project")?,
@@ -216,6 +221,9 @@ impl Store {
         let Some(found) = Proposal::read(&mut tx, space, result).await? else {
             return Ok(false);
         };
+        if goes_back(&mut tx, space, &found.phase).await? {
+            return Ok(false);
+        }
         let setting = for_lead(&mut tx, space, &found.phase).await?;
         // One that was given since is another right, and only for results after it.
         let Some(setting) = setting.filter(|one| one.number == new.setting) else {

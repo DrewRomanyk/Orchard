@@ -61,7 +61,7 @@ test("the head names no agent for a phase that nobody has started", async ({ pag
   await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
   // It waits for its start, and nobody has worked on it.
   const [review, task] = orchard.mock.phase("t-late-review");
-  task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: [review.id], by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, says: "" };
+  task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: [review.id], by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, tries: 0, triesUsed: 0, says: "" };
   orchard.mock.changed([task.id], []);
   await expect(page.getByRole("region", { name: "Starts by itself" })).toBeVisible();
   await expect(standing(page)).not.toContainText(/Ready to start|Codex|Claude/);
@@ -602,6 +602,8 @@ test("what stays undecided, and a check that goes on, are named before and after
   await expect(main.getByRole("article")).toContainText(question!.ask);
   await expect(main.getByRole("radio")).toHaveCount(0);
   await expect(main.getByRole("textbox")).toHaveCount(0);
+  // While it closes, its heading is already empty.
+  await expect(window).toHaveCount(0);
   await audit(page);
 
   // Nothing that waits for this one builds on what was merged already.

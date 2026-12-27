@@ -282,12 +282,15 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     );
   }
   if (ready) {
+    const next = phase?.tries?.next;
     const few = [checksInShort(checks), ...speaks.flatMap(({ few }) => few ?? [])];
+    const fails = checks.some(({ state }) => state === "fail");
     const fine = few.length === 1 && checks.length > 0 && checks.every(({ state }) => state === "pass");
     return draw(
       <>
+        {next?.is === "owner" && <p><Inert text={next.says} /></p>}
         {!(yes.asked && isCut(ready)) && <p className={isCut(ready) ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>}
-        {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : "text-foreground")}><Inert text={few.join(" · ")} /></p>}
+        {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : fails ? "text-destructive" : "text-foreground")}><Inert text={few.join(" · ")} /></p>}
       </>,
       <Above>
         <div className="flex max-w-full flex-wrap items-end gap-1.5 @xl:justify-end">
@@ -367,7 +370,7 @@ function Running({ item, title, agent, ticket }: { item: InboxItem; title: strin
         <Now item={item} />
       </p></td>
       <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">
-        {!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.replace(/^On /, "")} />)}
+        {!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.startsWith("On ") ? item.detail.slice(3) : ""} />)}
       </td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={item.at} /></td>
     </tr>

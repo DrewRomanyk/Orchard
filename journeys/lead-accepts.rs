@@ -15,10 +15,11 @@ use orchard_core::{
     touched::Touched,
 };
 use orchard_store::{
-    Accepts, Approve, Asked, Asking, CheckOn, CheckState, Choice, Decide, Finished, LeadAnswer,
-    LeadStarted, NewPhase, NewProject, NewTask, OfferView, Offered, Order, ProjectCheck, Receiver,
-    Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings, Shown, Store,
-    Tapped, ToOffer, Verdict, Wording, Worker, Yes,
+    Accepts, Approve, Asked, Asking, ByItself, CheckOn, CheckState, Choice, Decide, Finished,
+    LeadAnswer, LeadStarted, NewPhase, NewProject, NewTask, OfferView, Offered, Order,
+    ProjectCheck, Receiver, Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts,
+    Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Verdict, Wording, Worker,
+    Yes,
 };
 use sqlx::Result;
 
@@ -566,6 +567,56 @@ async fn the_lead_accepts_what_the_owner_lets_it() -> Result<()> {
     };
     let reviews = format!(r#"[["{review}","clear"]]"#);
     assert_eq!(kept, [by_lead("[]"), by_lead(&reviews)]);
+    Ok(())
+}
+
+/// A result with a failed check goes to its agent first. The Lead has nothing to say about it as long as a
+/// try is left.
+#[tokio::test]
+async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    // A run that nobody knows the person of is not theirs who the yes names.
+    for (tries, known, offered) in [(0, true, 1), (2, true, 0), (2, false, 1)] {
+        let task = trial.task(DESIGN).await?;
+        let from = store.projects("home").await?.remove(0).starts_from();
+        let starts = ByItself {
+            account: "codex",
+            phases: &[(trial.phase(&task, 0).await?.0, 0)],
+            policy: order().policy,
+            signed_in: Some("drew"),
+            before: StartsShown::default(),
+            asks: order().asks,
+            pause: trial.sees(&task).await?,
+            keep: false,
+            starts_from: &from,
+            tries,
+        };
+        let shown = StartsByItself {
+            starts,
+            publication: 1,
+            newest: 1,
+            plan: trial.desk.plan(&task).await?.version,
+        };
+        done(store.start_by_itself(tap(), &task, shown).await?);
+        let worker = trial.start(&task, 0).await?;
+        if known {
+            store.runs_for(&worker, "drew").await?;
+        }
+        trial.end(&worker, &task, &[], Word::Clear).await?;
+        trial.check(CheckState::Pass).await?;
+        // It passed when Orchard looked, and failed before the Lead had it.
+        let new = trial.found().await?;
+        sqlx::query("UPDATE checks SET state='fail' WHERE files=?")
+            .bind(&task)
+            .execute(&trial.desk.raw)
+            .await?;
+        let found = store.results_to_offer("home", &trial.project).await?;
+        assert_eq!(found.len(), offered, "{tries} {known}");
+        assert!(!trial.offer_this(&new, &nothing()).await?);
+        let told = store.result_offer("home", &new.result).await?;
+        assert_eq!(told.is_some(), offered == 1, "{tries} {known}");
+    }
     Ok(())
 }
 

@@ -467,6 +467,12 @@ fn a_kind_that_says_something_else_than_its_cases_does_not_fit() {
 
     let folder = example();
     change(&folder, "cases/act.json", |case| {
+        case["steps"][0]["ask"]["account"] = "kim".into()
+    });
+    assert!(why(&folder).contains("only act hears of the account"));
+
+    let folder = example();
+    change(&folder, "cases/act.json", |case| {
         case["steps"].as_array_mut().unwrap().truncate(3);
     });
     let why = why(&folder);
