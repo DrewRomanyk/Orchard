@@ -14,6 +14,8 @@ Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=%h/.local/share/orchard-checks/befor
 # outside of this service. Only folders, because a mount of one file is gone once somebody replaces that file.
 TemporaryFileSystem=%h:mode=0700
 BindPaths=%h/.cache %h/.cargo %h/.rustup %h/.local/share/orchard-checks %h/.local/share/mise %h/.local/share/pnpm -%h/.local/share/uv
+# Windows has a home folder of the same owner.
+InaccessiblePaths=-/mnt/c/Users
 # The programs of the agents, which some tests start without asking a model.
 BindReadOnlyPaths=%h/.local/bin -%h/.codex/packages -%h/.local/share/claude
 KillMode=mixed

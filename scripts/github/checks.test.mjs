@@ -96,6 +96,23 @@ test("the workflow has the least rights and puts nothing from outside into a com
   assert.doesNotMatch(text, /^ {4}if:/m);
 });
 
+test("a job that has nothing to check says so, and fails if it cannot tell", { skip: process.platform !== "linux" && "The runner is on Linux" }, () => inside(({ root, write, read, env }) => {
+  const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
+  const [, block] = /name: Say what happens\n[\s\S]*?run: \|\n((?: {10}.*\n)+)/.exec(text);
+  write("step.sh", block);
+  for (const [kind, there, code, said] of [
+    ["check", "", 0, /state=pending\n-f\ndescription=The check runs/], ["draft", "", 0, /state=pending\n-f\ndescription=Not checked, because it is a draft/],
+    ["label", "0", 0, /state=pending\n-f\ndescription=Not checked\./], ["label", "1", 0, /^$/], ["label", undefined, 1, /^$/],
+  ]) {
+    write("said", "");
+    write("bin/gh", `#!/bin/sh\ncase "$2" in */status) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
+    // As GitHub starts it.
+    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, KIND: kind, SHA: "a", GITHUB_REPOSITORY: "a/b" } });
+    assert.equal(status, code, `${kind} ${there}`);
+    assert.match(read("said"), said);
+  }
+}));
+
 /** A folder with programs of its own, which goes at the end. */
 async function inside(what) {
   const root = mkdtempSync(join(tmpdir(), "checks-"));

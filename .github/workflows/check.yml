@@ -36,7 +36,9 @@ jobs:
             check) says='The check runs, or waits in the lane.' ;;
             draft) says='Not checked, because it is a draft. The label "check" asks for it.' ;;
             *)
-              [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '[.statuses[] | select(.context == "Linux")] | length')" = 0 ] || exit 0
+              # In a line of its own, so that the job fails if GitHub does not answer.
+              there=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '[.statuses[] | select(.context == "Linux")] | length')
+              [ "$there" = 0 ] || exit 0
               says='Not checked. The label "check" asks for it.' ;;
           esac
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=pending -f description="$says"
