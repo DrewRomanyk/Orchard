@@ -21,8 +21,7 @@ export function usePayer({ about, accounts, before, reader, told }: {
   const plain = ({ accountId, asks }: Before): Agent => ({ accountId, ...sentAsks({ asks }) });
   const choosing = useChosen(about, before && plain(before));
   const picked = told ? told.accountId : choosing.picked ? choosing.agent?.accountId : undefined;
-  const agent = told ? plain(told) : reader === undefined ? choosing.agent
-    : [choosing.agent, before && plain(before)].find((one) => one?.accountId === reader) ?? { accountId: reader };
+  const agent = told ? plain(told) : reader === undefined ? choosing.agent : before?.accountId === reader ? plain(before) : { accountId: reader };
   const takes = useTakes(agent, accounts);
   const account = accounts?.find((one) => one.id === agent?.accountId);
   /** Who gets the words. While an agent is at work it is that one, and once it ends it is the one that the owner chose. */

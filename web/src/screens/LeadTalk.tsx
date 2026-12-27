@@ -13,6 +13,7 @@ import { arrive } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useChange, useRead } from "../ui/use.ts";
+import { NotListed } from "./AgentLine.tsx";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ListsWait } from "./Proposal.tsx";
@@ -109,6 +110,7 @@ export function LeadTool({ project: { id, paused }, lead }: { project: Project; 
             <p><a className="text-primary" href={href(["projects", id, "settings"])}>Change the Lead</a></p>
           </PopoverContent>
         </Popover>
+        {account && lead.status !== "working" && <NotListed brief account={account} asks={lead.asks} />}
       </Tool>
       {paused && <Note of="pause">The project is paused.</Note>}
     </>

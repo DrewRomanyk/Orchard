@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.t
 import { heading } from "../components/popup.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Agent as Is } from "../talk/Agent.tsx";
-import { inFull, isGone, listed } from "../talk/models.ts";
+import { defaultOf, inFull, isGone, listed, modelName, realName } from "../talk/models.ts";
 import { ToolSign } from "../talk/ToolSign.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Place, When } from "../ui/parts.tsx";
@@ -48,7 +48,7 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
   called?: string;
   /** What stands on the button while nothing is chosen, or another answer. */
   none?: string;
-  /** The choice is kept and starts nothing now. So without a model it stays one where the tool chooses at each start. */
+  /** The tap sends the choice as it is. So without a model it stays one where the tool chooses at each start. */
   setting?: boolean;
   disabled?: boolean;
   /** Without a frame, for the line below a field. */
@@ -216,9 +216,9 @@ function useLate(waits: boolean): boolean {
 const canWrite = (alone: boolean, offered: Models | undefined) => !alone || !offered?.models.length || offered.cutBy !== undefined;
 
 function earlierRow({ asks }: Agent, account: Account, offered: Models | undefined): Omit<Row, "id"> {
-  const one = listed(asks?.model, offered?.models);
+  const one = asks?.model === undefined ? defaultOf(offered?.models) : listed(asks.model, offered?.models);
   const gone = isGone(asks?.model, offered);
-  const says = asks?.model === undefined ? account.kind === "stand_in" ? account.name : `${account.name} chooses the model` : inFull(asks.model, offered?.models);
+  const says = one ? realName(one, offered!.models) : asks?.model !== undefined ? modelName(asks.model) : account.kind === "stand_in" ? account.name : `${account.name} chooses the model`;
   return { account, says: [says, ...(asks?.effort === undefined ? [] : [asks.effort])].join(" · "), ...(asks?.model !== undefined && { model: asks.model }), ...(one && { mark: one.name }), ...(gone && { off: "Not listed now" }) };
 }
 

@@ -25,10 +25,10 @@ export const PaidBy = ({ account }: { account: Account }) => (
 );
 
 /** Who works, how, and who pays, inside a sentence. `of` is its last run, or what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
-export function AgentWords({ account, of = { next: true }, unasked = false }: { account: Account; of?: Knows | undefined; unasked?: boolean }) {
+export function AgentWords({ account, of = { next: true }, ...rest }: { account: Account; of?: Knows | undefined; unasked?: boolean; exact?: boolean }) {
   return (
     <>
-      <Is account={account} of={of} unasked={unasked} inSentence />
+      <Is account={account} of={of} {...rest} inSentence />
       {account.kind === "stand_in" ? ", which costs nothing"
         : account.plugin === undefined && account.byUse === undefined ? `, on your ${PLANS[account.kind]} plan`
         : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
@@ -86,7 +86,7 @@ export function useAgent(about: string, { usual, sure }: { usual: Agent | undefi
 /** Orchard puts no other model in its place, so whoever goes on has to know. */
 export function NotListed({ account, asks, alone = false, brief = false }: { account: Account; asks: Asks | undefined; /** Nobody taps for it, and then nothing starts. */ alone?: boolean; brief?: boolean }) {
   const model = asks?.model;
-  const offered = useRead(model !== undefined && hasLimits(account) && account.available ? paths.read.models(account.id) : undefined).value;
+  const offered = useRead(model !== undefined && hasLimits(account) && (account.available || account.limit !== undefined) ? paths.read.models(account.id) : undefined).value;
   if (!isGone(model, offered)) return null;
   const says = <><Inert text={account.name} /> does not list <Inert text={modelName(model!)} /> now.</>;
   return brief ? <span>{says}</span> : <p className="note">{says} {alone ? "So nothing starts by itself with it." : "It is asked for it all the same, and can refuse it."}</p>;

@@ -161,24 +161,26 @@ test("nothing on the page waits while a tool hangs over what is left, also with 
 
 test("the page asks once more after a limit started again, whatever is drawn meanwhile", async ({ page, orchard }) => {
   const { left } = orchard.mock;
-  left.set("acc-codex", { limits: [{ name: "Weekly", left: 12 }] });
+  left.set("acc-claude", { limits: [{ name: "Weekly", left: 12 }] });
+  // Without an agent of the project there is a box to tick beside the choice.
+  delete orchard.mock.project("prj-orchard").agent;
   await page.clock.install();
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  await takes(card, /Codex/);
-  const line = card.getByText("Little is left on Codex:");
+  await takes(card, /Claude Code/);
+  const line = card.getByText("Little is left on Claude Code:");
   await expect(line).toContainText("Weekly 12% left");
   // While it opens, the page reads everything a second time. After that only an event or its own clock makes it ask.
   await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
-  left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 12 }], readAt: ago(41) });
+  left.set("acc-claude", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 12 }], readAt: ago(41) });
   orchard.mock.changed();
   await expect(line).toContainText("Five hours 3% left");
   // No event tells the page of this.
-  left.set("acc-codex", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 11 }] });
+  left.set("acc-claude", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 11 }] });
   // The limit has started again by then, and the Host asks the tool only a minute after it last did.
   await page.clock.fastForward(9000);
   // This asks for nothing. An answer would set the page's clock back.
-  await card.getByText("What it gets").click();
+  await card.getByRole("checkbox", { name: "Use for all new tasks in this project" }).check();
   await expect(line).toContainText("Weekly 12% left");
   await page.clock.runFor(12_000);
   await expect(line).toContainText("Weekly 11% left");

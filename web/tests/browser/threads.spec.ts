@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, takes } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
@@ -275,6 +275,39 @@ test("another account that the next run would go on with is named, unless the ow
   await elsewhere("acc-claude", "Shorter still.");
   await expect(page.getByText("which account the agent starts on")).toHaveCount(0);
   await expect(who(page, "Claude Code")).toBeVisible();
+});
+
+test("an agent at work is named with its own model, and the choice for the next one stays", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("threads/h2");
+  await asksFor(page, "Haiku 9");
+  const one = mock.thread("h2");
+  expect(mock.threads.write(one, { text: "From my phone.", accountId: "acc-claude", asks: { model: "claude-opus-9" }, generation: one.run.generation, working: false, newest: one.talk.at(-1)!.n })).toBeUndefined();
+  mock.changed([], [], ["h2"]);
+  await works(page);
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Claude Code, Opus 9");
+  await field(page).fill("Read this too.");
+  await send(page).click();
+  await expect(field(page)).toHaveValue("");
+  expect(sentTo(orchard, "/h2/messages").at(-1)).not.toHaveProperty("asks");
+  mock.agentReplies("h2", "Both are read.");
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Claude Code, Haiku 9");
+});
+
+test("what goes out again without a model is not called one that the list names by now", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  Object.assign(mock.thread("h2").run, { accountId: "acc-codex", asks: undefined, models: undefined });
+  mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true }]);
+  mock.keepsQuiet.add("acc-codex");
+  await orchard.open("threads/h2");
+  await field(page).fill("The folder.");
+  mock.loseAnswers = true;
+  await send(page).click();
+  await expect.poll(() => sentTo(orchard, "/h2/messages").length).toBeGreaterThan(0);
+  mock.loseAnswers = false;
+  mock.keepsQuiet.delete("acc-codex");
+  await page.reload();
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex chooses the model (now GPT Large)");
 });
 
 test("the first tap stops the agent that the owner just started", async ({ page, orchard }) => {

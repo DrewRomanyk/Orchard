@@ -13,7 +13,7 @@ import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { askedWord, count, requestWord } from "../ui/words.ts";
-import { AgentWords, BeforeStart } from "./AgentLine.tsx";
+import { AgentWords, BeforeStart, NotListed } from "./AgentLine.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { answering, follows, questionChanged, useAnswering, wentOn, wording } from "./answer.ts";
 import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal } from "./facts.ts";
@@ -290,6 +290,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
   return (
     <>
       <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} of={{ next: true, ...(phase.run?.asks && { asks: phase.run.asks }) }} />.</p>
+      <NotListed account={account} asks={phase.run?.asks} alone />
       <DesignWaits view={view} />
       <BeforeStart account={account} who="worker" />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
@@ -329,6 +330,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           ? <>Asking starts it with {account ? <AgentWords account={account} of={{ next: true, ...(lead.asks && { asks: lead.asks }) }} /> : <Inert text={lead.accountId} />}.</>
           : "It is at work now and gets this question too. Nothing else starts."}
       </p>
+      {starts && account && <NotListed account={account} asks={lead.asks} />}
       {lead.waiting.length > 0 && (
         <>
           <p className="text-muted-foreground">It also has {count(lead.waiting.length, "other question")} that {lead.waiting.length === 1 ? "waits" : "wait"}:</p>

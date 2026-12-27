@@ -207,10 +207,10 @@ test("the button names the model that starts, and not the one that the last run 
 test("where the tap sends no model the page says that the tool chooses, and names the one it takes now beside that", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true }]);
+  mock.project("prj-orchard").agent = { accountId: "acc-codex" };
   await orchard.open("projects/prj-orchard/lead");
   await expect(page.getByRole("main").getByRole("button", { name: /^Who answers: / })).toHaveAccessibleName("Who answers: Codex chooses the model (now GPT Large)");
   // A setting without a model stays one, until the owner takes a line.
-  mock.project("prj-orchard").agent = { accountId: "acc-codex" };
   await orchard.open("projects/prj-orchard/settings");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(chosen(page)).toHaveAccessibleName("Agent for new tasks: Codex chooses the model (now GPT Large)");
@@ -242,6 +242,43 @@ test("a model that its tool does not list any more is named beside the start, an
   Object.assign(mock.world.threads.find(({ id }) => id === "h2")!.run!, { asks: { model: "claude-opus-4" } });
   await orchard.open("threads/h2");
   await expect(page.getByRole("main")).toContainText("Claude Code does not list Opus 4 now.");
+});
+
+test("a start of the Lead, an answer, and a tap at a usage limit say too that the model is not listed", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [codex, project] = [mock.world.accounts.find(({ id }) => id === "acc-codex")!, mock.project("prj-orchard")];
+  project.lead!.asks = { model: "gpt-old" };
+  await orchard.open("projects/prj-orchard/lead");
+  await expect(page.getByRole("main")).toContainText("Codex does not list gpt-old now.");
+  const [r] = mock.request("req-cut");
+  const phase = mock.phase(r.phaseId)[0];
+  phase.run!.asks = { model: "gpt-older" };
+  await orchard.open(`tasks/${r.taskId}?phase=${r.phaseId}&question=${r.id}`);
+  await expect(page.getByRole("article", { name: r.ask })).toContainText(/does not list gpt-older now\. So nothing starts by itself with it\./);
+  await page.getByText("Ask the Lead instead").click();
+  await expect(page.getByRole("article", { name: r.ask })).toContainText("Codex does not list gpt-old now. It is asked for it all the same, and can refuse it.");
+
+  mock.phase("t-drafts-build")[0].run!.asks = { model: "gpt-old" };
+  Object.assign(codex, { available: false, why: "Usage limit reached.", limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
+  await orchard.open("tasks/t-drafts");
+  await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("Codex does not list gpt-old now.");
+});
+
+test("what a tool chooses by itself has the same name in the picker, beside the tap and in what is sent", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true }]);
+  mock.proposes();
+  mock.project("prj-orchard").agent = { accountId: "acc-codex" };
+  await orchard.open("projects/prj-orchard/proposal");
+  const line = page.getByRole("region", { name: "Write a month as CSV", exact: true });
+  await expect(chosen(line)).toHaveAccessibleName("Who starts “Write a month as CSV”: Codex, GPT Large");
+  await expect((await picker(line)).getByRole("region", { name: "The Lead suggests" }).locator("[data-row]")).toHaveAccessibleName("Codex, GPT Large");
+  await page.keyboard.press("Escape");
+  const decision = page.getByRole("region", { name: "Your decision" });
+  await expect(decision).toContainText("with Codex, GPT Large, on your ChatGPT plan");
+  await expect(decision).not.toContainText("chooses the model");
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
+  await expect.poll(() => (orchard.sent().at(-1)?.body.starts as { asks?: object }[] | undefined)?.map(({ asks }) => asks)).toEqual([{ model: "gpt-large" }, { model: "gpt-large" }]);
 });
 
 test("another change of the Lead leaves its model as the owner chose it", async ({ page, orchard }) => {
