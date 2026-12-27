@@ -157,12 +157,13 @@ test("light has two places, the third waits, and one inside another takes none",
 
 test("light keeps to the processors that the lane leaves free, and only while a check runs", { skip: !split() && "Too few processors" }, async () => {
   const env = { LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0" };
+  // From others than the free ones, because whoever runs these tests can be there already.
   const where = async () => {
-    const one = start(LIGHT, ["bash", "-c", "taskset -cp $$"], env);
+    const one = start("taskset", ["-c", "0,1", LIGHT, "bash", "-c", "taskset -cp $$"], env);
     assert.equal(await one.ends, 0, one.said);
     return one.said.trim().split(" ").at(-1);
   };
-  const given = await where();
+  assert.equal(await where(), "0,1");
   const one = lane("x", "a", "echo ran > $HOME/ran; until [ -e $HOME/go ]; do sleep 0.05; done");
   await there("ran");
   assert.equal(await where(), split().free);
@@ -170,7 +171,7 @@ test("light keeps to the processors that the lane leaves free, and only while a 
   await one.ends;
   // Nobody was left to clear away what says that a check runs.
   await until(() => !existsSync(says(".cache/orchard/lane/last-group").split("\n")[0]), "the end of the scope");
-  assert.equal(await where(), given);
+  assert.equal(await where(), "0,1");
 });
 
 test("light does nothing if the disk is too full", () => {
