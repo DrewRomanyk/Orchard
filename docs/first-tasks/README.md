@@ -101,7 +101,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - Nothing runs again only because `next` moved.
 - The author merges after the review.
 - If `next` is broken, that is repaired before anything else merges.
-- If several agents share a computer, only one heavy job runs at a time. The full check is one. `--changed` is not, unless its first line says so.
+- If several agents share a computer, only one heavy job runs at a time. The full check is one. `--changed` is not, unless its first line says so. On Linux the full check runs beside them, [in the lane](#the-lane).
 - What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` runs only on the system it is on, and Linux names the files that a Mac has to try.
 - The Rust tests run in one queue, each in a process of its own, so no test can count on another one of its file. `mise exec -- node scripts/rust-tests.mjs -- -p orchard-host --test sign-in` runs a part of them the same way.
 - On a Mac a check also runs the tests of a panel's closed frame if the change needs them, without `--browser`. Elsewhere Safari's engine may not start, and then the check names it as left out.
@@ -126,6 +126,26 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 - The smallest part is a program of Rust tests or a file of page tests. If one test in it failed, all of it runs again.
 - The checks that look at every file, such as the format, always run.
 - `check <name> --whole` runs everything.
+
+### The lane
+
+On Linux [`lane.mjs`](../../scripts/lane.mjs) runs one whole check at a time and protects it from the other agents. `join.mjs check` uses it by itself. For any other commit, in a worktree that nobody changes meanwhile:
+
+```sh
+mise exec -- node scripts/lane.mjs --branch <name> --commit "$(git rev-parse HEAD)" -- node scripts/check.mjs --browser
+```
+
+| It ends with | Which means |
+|---|---|
+| 0 | Passed |
+| 75 | Replaced by a newer check of the same branch. Neither a pass nor a failure. |
+| 76 | No result: stopped, cut or not started |
+| Another number | Failed |
+
+- **On 16 processors** the page tests have 0 to 5, everything else in the check 6 to 11, and 12 to 15 stay free for builders. With fewer than 16 nothing is divided.
+- **Builders** start a small job with [`scripts/light`](../../scripts/light), which keeps to the free processors while a check runs, and a heavy one behind `heavy.lock`. The lane waits for neither.
+- **What the check leaves running** is named in its output and stopped. That changes no result.
+- **Not enforced, because it would need rights:** who starts something in another way can still use the lane's processors. T3 Code's agents then get what the lane leaves there, but a program from outside of your systemd shares them evenly. Nobody divides memory or the disk.
 
 ### New tests run several times
 

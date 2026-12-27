@@ -10,9 +10,10 @@
 //
 // Checks of other branches wait in line. A newer one of the same branch stops the older one, also while that waits.
 //
-// The command runs in a systemd scope of its own, which does two things without any rights. It has a thousand times the
-// weight of what T3 Code starts for agents, so on each processor they only get the time that the lane leaves. And
-// everything the command starts stays in it, whatever group or session it makes for itself, so the end finds all of it.
+// The lane has three quarters of the processors, and the last quarter stays free for everybody else. On its own ones
+// others only get what it leaves, because it runs in a systemd scope with a thousand times the weight of what T3 Code
+// starts for agents. None of that needs rights. Everything the command starts stays in the scope, whatever group or
+// session it makes for itself, so the end finds all of it.
 // Not in the scope is what another service starts, such as `systemd-run` or Docker. No weight holds against what runs
 // outside of your own systemd, and none divides memory or the disk.
 import { spawn } from "node:child_process";
@@ -26,8 +27,14 @@ import { parseArgs } from "node:util";
 
 export const REPLACED = 75, NO_RESULT = 76;
 
-/** Two halves of whole cores, if there are enough: one for the page tests and one for everything else. See check.mjs. */
-export const halves = (count = cpus().length) => count < 12 ? undefined : { pages: `0-${count / 2 - 1}`, others: `${count / 2}-${count - 1}` };
+/**
+ * Whole cores for the page tests, for everything else in the check, see check.mjs, and for whoever is not in the lane.
+ * A small computer has too few for that, so there the lane only has its weight.
+ */
+export function split(count = cpus().length) {
+  const each = 2 * Math.floor(count * 3 / 16);
+  return count < 16 ? undefined : { pages: `0-${each - 1}`, others: `${each}-${2 * each - 1}`, lane: `0-${2 * each - 1}`, free: `${2 * each}-${count - 1}` };
+}
 
 const read = (file) => {
   try {
@@ -100,7 +107,7 @@ async function run({ branch, commit, command }) {
   let ended;
   if (!why) {
     // What a lane left that was killed. The name is never used twice, so this can be nobody else's.
-    const before = read(last);
+    const [before] = read(last).split("\n");
     if (before) await end(before);
     look();
   }
@@ -122,8 +129,8 @@ async function run({ branch, commit, command }) {
       (trap '' TERM INT HUP; read -r _ <&3; echo 1 > "$group/cgroup.kill") > /dev/null 2>&1 &
       echo "$! $group" >&3
       exec "$@" 3<&-`;
-    const parts = halves();
-    const child = spawn("taskset", ["-c", `0-${cpus().length - 1}`,
+    const parts = split();
+    const child = spawn("taskset", ["-c", parts?.lane ?? `0-${cpus().length - 1}`,
       "systemd-run", "--user", "--scope", "--quiet", "--collect", "--property=CPUWeight=10000", `--unit=orchard-lane-${own}`, "--",
       "sh", "-c", guarded, "lane", ...command], {
       // In a group of its own, so that a stop reaches what the command started before all of it is killed.
@@ -138,7 +145,8 @@ async function run({ branch, commit, command }) {
       return { code: NO_RESULT, says: "it could not start in a scope of systemd" };
     }
     const [, guard, group] = /^(\d+) (.+)$/.exec(place);
-    writeFileSync(last, group);
+    // `light` reads the second line.
+    writeFileSync(last, `${group}\n${parts?.free ?? ""}\n`);
     if (!existsSync(join(group, "cpu.weight"))) console.log("Lane: this systemd gives no weight to a scope, so nothing protects this check from others.");
 
     const left = () => inside(group).filter(pid => pid !== Number(guard));

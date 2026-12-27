@@ -338,7 +338,7 @@ function run(one) {
   const from = performance.now();
   // Playwright counts all processors, also those that are not its own.
   const [command, ...args] = !isSplit ? one.command
-    : ["taskset", "-c", isOfPages(one) ? pagesOn : othersOn, ...one.command, ...(one.isPlaywright ? ["--workers", String(countOf(pagesOn) / 2)] : [])];
+    : ["taskset", "-c", isOfPages(one) ? pagesOn : othersOn, ...one.command, ...(one.isPlaywright ? ["--workers", String(Math.ceil(countOf(pagesOn) * 2 / 3))] : [])];
   // In a group of its own, so that stopping it also reaches what it started.
   const report = reportOf(one.name);
   mkdirSync(reports, { recursive: true });

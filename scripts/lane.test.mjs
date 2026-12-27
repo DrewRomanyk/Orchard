@@ -8,10 +8,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test as aTest } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { halves } from "./lane.mjs";
+import { split } from "./lane.mjs";
 
 // Everywhere else nothing starts the lane.
-const test = (name, what) => aTest(name, { skip: process.platform !== "linux" && "Only Linux has the lane" }, what);
+const test = (name, ...rest) => aTest(name, { skip: process.platform !== "linux" && "Only Linux has the lane", ...(rest.length > 1 && process.platform === "linux" && rest[0]) }, rest.at(-1));
 const LANE = fileURLToPath(new URL("lane.mjs", import.meta.url)), LIGHT = fileURLToPath(new URL("light", import.meta.url));
 let home, started;
 beforeEach(() => {
@@ -68,12 +68,12 @@ test("without a systemd that runs for somebody nothing runs, and that is no resu
   assert.equal(says("ran"), "");
 });
 
-test("a check has all processors, says which half is for the pages, and weighs more than others", async () => {
-  const one = lane("x", "a", 'nproc; echo "$ORCHARD_PAGES_ON $ORCHARD_OTHERS_ON"; cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.weight');
+test("a check has its processors, says which are for the pages, and weighs more than others", async () => {
+  const one = lane("x", "a", 'taskset -cp $$ | sed "s/.* //"; echo "$ORCHARD_PAGES_ON $ORCHARD_OTHERS_ON"; cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.weight');
   assert.equal(await one.ends, 0, one.said);
-  const parts = halves();
-  assert.deepEqual(one.said.split("\n").slice(1, 4), [`${cpus().length}`, `${parts?.pages ?? ""} ${parts?.others ?? ""}`, "10000"]);
-  assert.deepEqual([halves(8), halves(16)], [undefined, { pages: "0-7", others: "8-15" }]);
+  const parts = split();
+  assert.deepEqual(one.said.split("\n").slice(1, 4), [parts?.lane ?? `0-${cpus().length - 1}`, `${parts?.pages ?? ""} ${parts?.others ?? ""}`, "10000"]);
+  assert.deepEqual([split(8), split(16)], [undefined, { pages: "0-5", others: "6-11", lane: "0-11", free: "12-15" }]);
 });
 
 test("checks of different branches run one after the other, in their order", async () => {
@@ -153,5 +153,27 @@ test("light has two places, the third waits, and one inside another takes none",
   writeFileSync(file("go"), "");
   assert.deepEqual(await Promise.all([...both, third].map(one => one.ends)), [0, 0, 0]);
   assert.equal(says("three"), "4");
+});
+
+test("light keeps to the processors that the lane leaves free, and only while a check runs", { skip: !split() && "Too few processors" }, async () => {
+  const env = { LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0" };
+  const where = async () => {
+    const one = start(LIGHT, ["bash", "-c", "taskset -cp $$"], env);
+    assert.equal(await one.ends, 0, one.said);
+    return one.said.trim().split(" ").at(-1);
+  };
+  const given = await where();
+  const one = lane("x", "a", "echo ran > $HOME/ran; until [ -e $HOME/go ]; do sleep 0.05; done");
+  await there("ran");
+  assert.equal(await where(), split().free);
+  one.child.kill("SIGKILL");
+  await one.ends;
+  // Nobody was left to clear away what says that a check runs.
+  await until(() => !existsSync(says(".cache/orchard/lane/last-group").split("\n")[0]), "the end of the scope");
+  assert.equal(await where(), given);
+});
+
+test("light does nothing if the disk is too full", () => {
+  const env = { LIGHT_MOST_USED: "100000" };
   assert.equal(spawnSync(LIGHT, ["true"], { env: { ...process.env, HOME: home, ...env, LIGHT_LEAST_FREE: "1000000" } }).status, 73);
 });

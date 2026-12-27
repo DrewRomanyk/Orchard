@@ -1,9 +1,10 @@
 #!/bin/bash
 # light <command>: runs a small job beside a heavy one, in one of two places. Waits if both are taken,
 # and whoever came first is first.
-#   light mise exec -- cargo test --locked -p orchard-host --test sign-in
+#   scripts/light mise exec -- cargo test --locked -p orchard-host --test sign-in
 # For single test files, one crate and a review's own cases. Whole checks, all browser tests and Cargo
 # for the whole workspace belong behind heavy.lock.
+# While a check runs in the lane, see lane.mjs, it keeps to the processors that the lane leaves free.
 # It ends with 73 and does nothing if the disk is too full, which stopped this computer twice.
 [ $# -gt 0 ] || { echo "Usage: light <command>" >&2; exit 2; }
 here=$HOME/.cache/orchard
@@ -16,11 +17,9 @@ room() {
 }
 # Inside another light one, a place is ours already. Two that wait for a second one would never end.
 inside() {
-  local pid=$$ fd
+  local pid=$$
   while [ "${pid:-0}" -gt 1 ]; do
-    for fd in /proc/"$pid"/fd/*; do
-      case "$(readlink "$fd" 2>/dev/null)" in "$here"/light-[12].lock) return 0 ;; esac
-    done
+    [ -z "$(find "/proc/$pid/fd" -lname "$here/light-[12].lock" -print -quit 2>/dev/null)" ] || return 0
     pid=$(sed -n 's/^PPid:\t//p' /proc/"$pid"/status 2>/dev/null)
   done
   return 1
@@ -49,6 +48,9 @@ case " $* " in
   *" --workers"* | *" -j "*) ;;
   *playwright\ test* | *test:browser* | *test:host*) set -- "$@" --workers=2 ;;
 esac
+if { read -r group && read -r free; } 2>/dev/null < "$here/lane/last-group" && [ -d "$group" ] && [ -n "$free" ]; then
+  set -- taskset -c "$free" "$@"
+fi
 # Without the lock, so that something it leaves behind does not keep the place.
 nice -n 5 "$@" 9>&- <&0 &
 child=$!
