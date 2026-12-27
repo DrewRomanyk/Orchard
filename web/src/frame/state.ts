@@ -115,6 +115,10 @@ export const groupColor: Record<Group, string> = { needs: "text-needs", working:
 /** The edge of a card. */
 export const groupEdge = (group: Group): string => (group === "needs" ? "border-needs" : "border-border");
 
+/** A phase in the timeline of a task, by the word at its end. One without such a word did not begin, or waits. */
+export const phaseEdge: Record<string, string> = { "Needs you": "border-needs bg-needs-soft", Done: "border-done/45", Working: "border-working/60" };
+export const phaseInk: Record<string, string> = { "Needs you": "text-needs", Done: "text-done", Working: "text-working" };
+
 /** The step that a task is at. While the inbox has not said what that is, it has no color. */
 export const stepColor = (state: State | undefined): string =>
   (!state || state === "waiting" || state === "dropped" ? "bg-muted text-foreground" : state === "working" ? "bg-working-soft text-working" : isQuiet(state) ? "bg-done-soft text-done" : "bg-needs-soft text-needs");

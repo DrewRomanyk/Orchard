@@ -1173,6 +1173,8 @@ sent! {
         /// Absent if Orchard never sent it back and does not consider that now.
         tries: Tries,
         run: Run,
+        /// Present if it is the independent review of what earlier phases changed.
+        review: bool,
         save: Save,
         result: PhaseResult,
         /// Whether the owner's repository has `branch` with the accepted result. Absent before one

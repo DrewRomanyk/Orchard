@@ -28,6 +28,7 @@ switch-file/
 | `fields` | What a reading says, see [below](#fields) |
 | `entries` | Sorts of things that people write or do there, such as a comment or a review |
 | `events` | [Rules](#events) that Orchard applies to two readings |
+| `steps` | Optional. [Its way](#steps) from the beginning to the end, 8 at most |
 | `actions` | What can be changed outside, see [below](#actions) |
 | `creates` | Optional. It can open a new one, see [Create](#create). |
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
@@ -152,6 +153,19 @@ The field `version` is always there. Each event says at most once per reading wh
 | `wake` | It also ends a wait |
 
 An entry that is about an older version than the present one does not end a wait.
+
+## Steps
+
+`steps` say where one is on its way, such as a pull request that is not merged yet. The page draws them as a small bar and knows nothing else about them. An agent does not get them, because the fields say the same.
+
+```json
+"steps":[{"title":"On","reached":[[{"field":"state","is":"on"}]]},
+ {"title":"For everyone","shows":"percent","reached":[[{"field":"state","is":"on"},{"field":"percent","atLeast":100}]]}]
+```
+
+- A step is **reached** once every condition of one of its lists holds. The conditions are those of a [rule](#who-may-trigger-it), so they are about closed fields. What nobody knows is not reached.
+- Each step stands for itself, and an earlier one can still be open. **Once the last one is reached, all are:** nobody waits for the checks of what is merged.
+- `shows` names a field whose value stands with the step.
 
 ## News for a task
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { Activity, useEffect, useRef, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
@@ -19,9 +19,10 @@ import { ProjectPage } from "./screens/Project.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
-import { TaskPage } from "./screens/Task.tsx";
+import { MadePanel } from "./screens/Shown.tsx";
+import { KeepsTask, TaskPage } from "./screens/Task.tsx";
 import { TaskPanel } from "./screens/TaskFacts.tsx";
-import { NewThreadPage, ThreadPage, ThreadsPage } from "./screens/Threads.tsx";
+import { NewThreadPage, ThreadPage, ThreadPanel, ThreadsPage } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
 import { isFull, returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
@@ -80,6 +81,10 @@ const PANELS: Record<string, { name: string; fills?: true; draw: (of: string) =>
   task: { name: "This task", draw: (task) => <TaskPanel key={task} id={task} /> },
   action: { name: "Action", draw: (of) => <KindActionPanel key={of} of={of} /> },
   phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
+  talk: { name: "Conversation", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
+  changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },
+  checks: { name: "Checks", fills: true, draw: (of) => <MadePanel key={of} what="checks" of={of} /> },
+  thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
 function panelIn(place: Place): Panel | undefined {
@@ -105,7 +110,8 @@ function draw({ hash, path, query }: Place): ReactNode {
 export function Pages() {
   const place = usePlace();
   const [panel, room] = [panelIn(place), useRoomForPanel()];
-  const last = useRef<string>(undefined);
+  const [last, seen] = [useRef<string>(undefined), useRef<string>(undefined)];
+  const instead = panel !== undefined && !room;
   // Runs after the new page took the focus, so a row the owner comes back to gets it.
   useEffect(() => {
     const page = withPanel(place.hash);
@@ -113,5 +119,16 @@ export function Pages() {
     last.current = page;
     return returnToSpot(stayed);
   }, [place]);
-  return <Shell panel={panel}>{panel && !room ? <PanelPage key={panel.at} panel={panel} walk={<Walk brief />} /> : draw(place)}</Shell>;
+  const task = place.hash.length <= LONGEST && place.path[0] === "tasks" ? place.path[1] : undefined;
+  // The window can also get narrow while the page is there.
+  useEffect(() => { if (!instead) seen.current = task; });
+  // A task that was there stays behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would
+  // begin again with a new page. The panel stands first, so that whatever looks for the title finds the one that is seen.
+  return (
+    <Shell panel={panel}>
+      {task !== undefined && <KeepsTask key={task} id={task} />}
+      {instead && <PanelPage key={panel.at} panel={panel} walk={<Walk brief />} />}
+      {(!instead || task !== undefined && seen.current === task) && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}
+    </Shell>
+  );
 }
