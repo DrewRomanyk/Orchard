@@ -273,7 +273,7 @@ test("an initiative that is not there yet is made right here, and the Lead gets 
   const made = orchard.mock.world.initiatives.find(({ name }) => name === "A calm first run")!;
   expect(made.projectId).toBe("prj-pack");
   await hand(page).click();
-  await expect(page.locator("h1")).toHaveText("The Lead of Engineering pack");
+  await expect(page.getByRole("heading", { name: "The Lead of Engineering pack" })).toBeVisible();
   expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ text: "Measure the first one.", initiative: made.id })]);
   await expect(page.getByRole("group", { name: "You" })).toContainText("For the initiative A calm first run");
 });

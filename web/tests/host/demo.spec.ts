@@ -105,7 +105,7 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await page.getByRole("combobox", { name: "Project" }).selectOption("ridgeline-web");
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
   await turning(page).getByRole("button", { name: "Send", exact: true }).click();
-  await expect(main.getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 
 /** Orchard looks at a repository once a minute, and at once before a start of what waits for it. This start names a worker that never was, so it is refused after the look. Orchard takes an answer from the last five seconds, so it can take a second one. What was approved beforehand then starts by itself. */

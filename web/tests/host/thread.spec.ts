@@ -145,11 +145,11 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await expect(page.getByText(/up to the answer of Stand-in at/)).toBeVisible();
   await expect(page.getByText("“The cache is missing.”")).toBeVisible();
   await panel.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.locator("h1")).toHaveText("The Lead of Bells");
+  await expect(page.getByRole("heading", { name: "The Lead of Bells" })).toBeVisible();
   await expect(page.getByText("One task waits for you.")).toBeVisible();
   await expect(page.getByRole("group", { name: "You" })).toContainText("For the initiative A fast export");
 
-  const project = new URL(page.url().replace("#/", "")).pathname.replace(/\/lead$/, "");
+  const project = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${orchard.url}#${project}/proposal`);
   const line = page.getByRole("region", { name: "Cache the export" });
   await line.getByText("Details", { exact: true }).click();
