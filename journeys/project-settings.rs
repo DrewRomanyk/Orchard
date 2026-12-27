@@ -606,7 +606,7 @@ fn a_project_gets_its_own_look_and_an_old_name_still_finds_the_task() {
         (look("🚀", "#4338ca", "RÉ"), 400, "a letter from A to Z"),
         (
             look("🚀", "#4338ca", "chi"),
-            409,
+            422,
             "“Chimes” has the key CHI",
         ),
     ] {

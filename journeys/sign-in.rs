@@ -1076,6 +1076,9 @@ fn sample_of(answer: &str) -> Value {
         "WhoAccepts" => json!(samples::who_accepts(orchard_host::types::OnlyByTap::Plan)),
         "Rules" => json!(samples::rules()),
         "MayCreate" => json!(samples::may_create()),
+        "FoundTask" => json!(orchard_host::types::FoundTask {
+            task_id: "t1".into()
+        }),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),

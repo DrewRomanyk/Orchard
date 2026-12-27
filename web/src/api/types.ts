@@ -60,7 +60,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/previews/stop {previewId} → Preview[]
  * GET    /api/tasks                        TaskSummary[]   Those of every project
  * GET    /api/tasks/:id                    Task
- * GET    /api/task-names/:name             FoundTask   By a name such as `RGW-14`, also with a key that its project had before
+ * GET    /api/task-names/:id               FoundTask   By a name such as `RGW-14`, also with a key that its project had before
  * GET    /api/tasks/:id/review-text        ReviewText  For the owner to copy from an accepted review. Asks nobody and sends nothing
  * GET    /api/tasks/:id/pull-request       PullRequest  What would be sent. Asks GitHub, and sends nothing
  * GET    /api/initiatives                  InitiativeSummary[], oldest first
