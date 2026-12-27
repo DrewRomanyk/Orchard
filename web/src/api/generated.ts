@@ -438,6 +438,11 @@ export type Artifact = {
   rules: Array<RuleHere>,
   /** The fields of its kind with the owner's words for this place. */
   kindFields: Array<KindField>,
+  /**
+   * Whether it contains each change that a linked task merged, those of open tasks first. Empty if
+   * its kind cannot tell, or if nothing was merged yet.
+   */
+  contains: Array<ChangeThere>,
   /** What the kind's own panel gets besides the rest, as JSON. */
   data: string,
   /** Absent if the kind has none, or if its files changed. */
@@ -913,6 +918,17 @@ export type ChangeProject = {
   was: SettingsShown,
 };
 
+/** An answer about one change. It counts for the last look only. */
+export type ChangeThere = {
+  taskId: string,
+  /** The commit that has the work of the task since the merge. */
+  version: string,
+  is: ContainsIt,
+  /** What the answer rests on. Words of others. */
+  says: string,
+  link?: string,
+};
+
 export type Changed = {
   /** Load these again. If all four are empty, load everything again. */
   tasks: Array<string>,
@@ -1081,6 +1097,9 @@ export type ConfirmPlace = {
    */
   byItself?: Array<ActsThen>,
 };
+
+/** `cannot_tell` is no yes: also if the last look could not read it. */
+export type ContainsIt = "yes" | "no" | "cannot_tell";
 
 export type Continue = {
   requestId: string,
@@ -1864,6 +1883,8 @@ export type Kind = {
   /** It can open a new one from an accepted commit. */
   creates: boolean,
   hasPanel: boolean,
+  /** It can say whether one contains the change of a task. */
+  contains: boolean,
   /** What is different from what the owner agreed to before, by its place in the folder. */
   changed: Array<string>,
   /** Those whose entries go to an agent without a tap. */
@@ -5016,7 +5037,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
@@ -5038,6 +5059,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
+  ChangeThere: { is: "ContainsIt" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
   Chart: { kind: "ChartKind" },
@@ -5051,6 +5073,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
   ConfirmPlace: { byItself: "ActsThen" },
+  ContainsIt: ["yes", "no", "cannot_tell"],
   Continue: { asks: "Asks" },
   Continues: { asks: "Asks" },
   CreateChoice: { who: "WhoMay" },

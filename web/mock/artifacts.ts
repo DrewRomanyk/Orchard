@@ -98,7 +98,7 @@ function pullRequest(): Kept {
   const long = entry("line-501", "Comment on a line", "mira", 40, "Does this still fit with a <b>very</b> long account name? It ran over the button for me at 360 px.", { place: "web/src/screens/Limit.tsx:48" });
   const nit = entry("line-502", "Comment on a line", "jonas", 31, "The name says plan, but this holds the account.", { place: "crates/host/src/data.rs:112" });
   const review = entry("review-77", "Review", "mira", 38, "Approved\nReads well now. Two small things inline.");
-  const comment = manifest("pull-request").actions.find(({ name }) => name === "answer")!;
+  const comment = manifest("pull-request").actions!.find(({ name }) => name === "answer")!;
   const text = "Good catch. A long name now wraps cleanly at 360 px. See 9f31c2e.";
   return {
     id: "art-pull", kindId: PULL, kind: "Pull request", icon: "pull_request", title: "Show who pays before every start", link: HERE, place: "github.example/orchard/orchard", state: "known", reading: 14, readAt: at(1), version: VERSION, actsAs: "drew", seen: 3, over: 3,
@@ -147,7 +147,7 @@ const variants = "new: true, classic: false";
 const flagFields = (state: string, percent: number) => reading(FLAG, { state, default_variant: "classic", targeting: "fractional", variant: "new", percent, variants });
 
 function flag(): Kept {
-  const { title, protects, changes } = manifest("flag-file").actions.find(({ name }) => name === "advance")!;
+  const { title, protects, changes } = manifest("flag-file").actions!.find(({ name }) => name === "advance")!;
   return {
     id: "art-flag", kindId: FLAG, kind: manifest("flag-file").title, icon: "flag", title: "who-pays", place: "/Users/you/shop/flags.json", state: "known", reading: 7, readAt: at(1), version: "v7", seen: 9, over: 9,
     fields: flagFields("on", 15), data: JSON.stringify(shares(15)),
