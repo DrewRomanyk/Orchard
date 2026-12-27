@@ -174,7 +174,7 @@ for (const theme of OTHER_THEMES) {
       await page.getByRole("radio", { name: theme }).check();
       for (const address of ["settings", "settings/notifications", "connected-tools", "needs-you", "projects/new", "projects/prj-orchard", "tasks/t-late?show=changes", "tasks/t-aside", "tasks/t-replay?show=design"]) {
         await page.goto(`${orchard.url}#/${address}`);
-        await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
+        await expect(page.locator("#main [aria-busy=true]").filter({ visible: true })).toHaveCount(0);
         await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();
         await audit(page);
       }

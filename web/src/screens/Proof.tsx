@@ -39,7 +39,7 @@ export function Proof({ evidence }: { evidence: Evidence[] }) {
   return (
     <section aria-labelledby={id} className="@container grid grid-cols-[minmax(0,1fr)] gap-2">
       <h3 id={id} className="font-semibold">What the worker shows</h3>
-      <ul className={cn("grid list-none grid-cols-[minmax(0,1fr)] gap-3", all.length > 1 && "@xl:grid-cols-2", all.length === 2 && "@xl:grid-cols-[1.45fr_1fr]")}>
+      <ul className={cn("grid list-none grid-cols-[minmax(0,1fr)] gap-3", all.length > 1 && "@xl:grid-cols-2", all.length === 2 && "@xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]")}>
         {shown.map((one, n) => <Card key={one.file.id} one={one} onLarge={(run = false) => setLarge({ n, run })} />)}
       </ul>
       {all.length > shown.length && <Button variant="outline" className="justify-self-start" onClick={() => setMore(true)}>Show {all.length - shown.length} more</Button>}

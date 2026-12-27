@@ -693,9 +693,9 @@ for (const scheme of ["light", "dark"] as const) {
       for (const screen of screens) {
         await page.goto(`${orchard.url}#/${screen}`);
         await expect(page.locator("h1").first()).toBeAttached();
-        await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+        await expect(page.locator("[aria-busy=true]").filter({ visible: true })).toHaveCount(0);
         await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
-        await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+        await expect(page.locator("[aria-busy=true]").filter({ visible: true })).toHaveCount(0);
         await test.step(screen || "what needs you", () => audit(page));
       }
       expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);

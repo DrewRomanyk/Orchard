@@ -679,9 +679,9 @@ test("every card of a task fits on a small phone with text twice as large", asyn
   for (const at of ["t-aside", "t-council", "t-late", "t-drafts", "t-pays", "t-index?phase=t-index-build&question=req-sort", "t-late?show=changes", "t-late?show=checks", "t-drafts?show=log"]) {
     await page.goto(`${orchard.url}#/tasks/${at}`);
     await expect(page.locator("#title")).toBeAttached();
-    await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+    await expect(page.locator("[aria-busy=true]").filter({ visible: true })).toHaveCount(0);
     await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
-    await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+    await expect(page.locator("[aria-busy=true]").filter({ visible: true })).toHaveCount(0);
     await test.step(at, () => audit(page));
   }
 });

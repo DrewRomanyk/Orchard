@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { everyWay } from "../../mock/proof.ts";
-import { audit, dock, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, made, test, type Orchard } from "./orchard.ts";
 
 const card = (page: Page) => page.getByRole("region", { name: "Result of Build" });
 const part = (page: Page) => card(page).getByRole("region", { name: "What the worker shows" });
@@ -59,15 +59,19 @@ test("nothing moves while pictures are on their way, and one that does not come 
   await expect(part(page).getByRole("img", { name: "Before, Now by Late by" })).toBeVisible();
 });
 
-test("the pictures are still there after a look at the changes", async ({ page, orchard }) => {
+test("the pictures are still there after a look at the changes, and every card is as wide as before", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   await expect.poll(() => widths(page)).toEqual([1120, 1120]);
+  const cards = () => part(page).getByRole("listitem").evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().width)));
+  const before = await cards();
+  expect(before.length).toBeGreaterThan(1);
   for (let n = 0; n < 2; n++) {
     await card(page).getByRole("link", { name: /^Changes/ }).click();
     await expect(page.getByText("crates/store/src/saves.rs").first()).toBeVisible();
     await page.goBack();
     await expect(part(page).getByRole("button", { name: `See it large: ${PAIR}` })).toBeVisible();
     await expect.poll(() => widths(page)).toEqual([1120, 1120]);
+    await expect.poll(cards).toEqual(before);
     await expect(part(page)).not.toContainText(/cannot show|could not be loaded/);
   }
 });
@@ -182,6 +186,7 @@ test("the proof of a result that was sent back makes room for how the phase goes
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await expect(page.getByRole("region", { name: "Continue Build" })).toBeInViewport();
   await expect(part(page)).toHaveCount(0);
+  await made(page, "Build");
   await card(page).getByText("What the worker showed").click();
   await expect(part(page).getByRole("listitem")).toHaveCount(2);
   await audit(page);

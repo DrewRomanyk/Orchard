@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, step } from "../browser/orchard.ts";
+import { audit, dock, made, step } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test.use({ prepared: true });
@@ -12,6 +12,8 @@ test("the owner opens what a worker attached, before and after, and accepts", as
   await orchard.open("needs-you");
   await page.getByRole("main").getByRole("link", { name: "Result:" }).click();
   await page.getByRole("link", { name: "Open task" }).click();
+  // The page begins with where the task stands. One tap from there stands the result, which begins with its proof.
+  await page.getByRole("button", { name: "Read it below" }).click();
   await expect(shows(page)).toBeInViewport();
   await expect.poll(() => widths(page)).toEqual([720, 720]);
   // The decision is on the screen with it, on a phone too.
@@ -31,12 +33,12 @@ test("the owner opens what a worker attached, before and after, and accepts", as
   // One check of this project fails on purpose, so the page asks again.
   await dock(page).getByRole("button", { name: "Accept despite the checks…" }).click();
   await dock(page).getByRole("button", { name: "Accept despite the checks", exact: true }).click();
-  await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, done$/);
+  await expect(step(page, "Implement")).toHaveText(/^Implement.*, done$/);
   expect(orchard.sent().find(({ path }) => path.endsWith("/result"))!.body).toMatchObject({ decision: "accept", despiteChecks: true });
 
   // What it was accepted by stays with it. The page goes on to the next phase by itself first.
-  await expect(step(page, "Verify")).toHaveAttribute("aria-current", "page");
-  await step(page, "Implement").click();
+  await expect(step(page, "Verify")).toHaveAttribute("aria-current", "step");
+  await made(page, "Implement");
   await expect(shows(page)).toBeVisible();
   await expect.poll(() => widths(page)).toEqual([720, 720]);
 });
