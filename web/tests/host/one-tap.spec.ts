@@ -14,7 +14,10 @@ test("words that ask for changes go back with the result, and the worker goes on
   // The stand-in can be done before one looks, so its next result counts too.
   await expect(page.getByRole("region", { name: /^(Stand-in at work since|Result of Implement)/ })).toBeVisible();
   await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, now$/);
-  const [back, ...more] = orchard.sent().filter(({ path }) => path.endsWith("/result"));
+  // The last result looks the same until the tap arrived.
+  const results = () => orchard.sent().filter(({ path }) => path.endsWith("/result"));
+  await expect.poll(() => results().length).toBeGreaterThan(0);
+  const [back, ...more] = results();
   expect(more).toEqual([]);
   expect(back!.body).toMatchObject({ decision: "send_back", note: "Say the hours in words too.", continues: { accountId: "stand-in" } });
   expect(orchard.sent().filter(({ path }) => path.endsWith("/continue")), "nobody taps Continue").toEqual([]);
