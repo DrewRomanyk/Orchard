@@ -1,0 +1,317 @@
+//! What Orchard sends back by itself because a yes of the owner allows it, and what became of it. See
+//! [`orchard_core::tries`].
+
+use std::collections::BTreeMap;
+
+use orchard_core::{
+    phase::Status,
+    tries::{Check, Ended, Failed, Next, No, Standing, next},
+};
+use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+
+use crate::{
+    beforehand::{Beforehand, read},
+    checks::CheckState,
+    runs::Reason,
+    values::{PhaseFacts, from_json, json},
+    workers::Worker,
+};
+
+/// How a phase stands with the tries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TriesView {
+    /// Of the yes that holds and names this phase, see [`crate::StartsView`]. Otherwise both are 0.
+    pub allowed: i64,
+    pub used: i64,
+    pub next: Next,
+    /// Every one that this phase had, oldest first, also under an earlier yes.
+    pub all: Vec<TryView>,
+}
+
+/// It begins when Orchard sends the work back and ends with the next result. A run that the owner
+/// continued after a crash is still within it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TryView {
+    /// The run that Orchard started for it.
+    pub generation: i64,
+    /// Which one of how many, counted over all phases of its yes.
+    pub n: i64,
+    pub of: i64,
+    pub at: String,
+    /// What it answers.
+    pub no: No,
+    pub from: String,
+    /// The last save within it.
+    pub to: Option<String>,
+    /// The agent's own words about its result.
+    pub summary: Option<String>,
+}
+
+impl TriesView {
+    pub fn is_due(&self) -> bool {
+        matches!(self.next, Next::Again(_))
+    }
+}
+
+/// How the checks that failed are stored.
+fn kept(no: &No) -> (&'static str, String) {
+    match no {
+        No::NoResult => ("no_result", "[]".into()),
+        No::Checks(failed) => {
+            let failed = failed
+                .iter()
+                .map(|one| (&one.name, one.attempt, &one.output));
+            ("checks", json(&failed.collect::<Vec<_>>()))
+        }
+    }
+}
+
+fn no(row: &SqliteRow) -> Result<No> {
+    if row.try_get::<&str, _>("because")? == "no_result" {
+        return Ok(No::NoResult);
+    }
+    let failed: Vec<(String, i64, String)> = from_json(row.try_get("failed")?)?;
+    let failed = failed.into_iter().map(|(name, attempt, output)| Failed {
+        name,
+        attempt,
+        output,
+    });
+    Ok(No::Checks(failed.collect()))
+}
+
+/// The yes under which this phase goes on with a try now, its newest generation, and what goes back.
+/// Ask it in the transaction that starts it.
+pub(crate) async fn due(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    phase: &str,
+) -> Result<Option<(Beforehand, i64, No)>> {
+    let Some(one) = read(tx, space, Some(task)).await?.remove(task) else {
+        return Ok(None);
+    };
+    if one.may_try().is_none() {
+        return Ok(None);
+    }
+    let Some(facts) = PhaseFacts::read(tx, space, phase).await? else {
+        return Ok(None);
+    };
+    let (last, status) = (facts.generation, facts.status);
+    Ok(match next_of(tx, space, &one, phase, status).await? {
+        Next::Again(no) => Some((one, last, no)),
+        _ => None,
+    })
+}
+
+/// The same for a result that a Lead could have.
+pub(crate) async fn goes_back(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
+    let task: Option<String> = sqlx::query_scalar("SELECT task FROM phases WHERE space=? AND id=?")
+        .bind(space)
+        .bind(phase)
+        .fetch_one(&mut *tx)
+        .await?;
+    Ok(match task {
+        Some(task) => due(tx, space, &task, phase).await?.is_some(),
+        None => false,
+    })
+}
+
+async fn next_of(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: &Beforehand,
+    phase: &str,
+    status: Status,
+) -> Result<Next> {
+    let covers = one.begun.iter().any(|named| named.id == phase);
+    if one.ended.is_some() || one.tries == 0 || !covers {
+        return Ok(Next::Nothing);
+    }
+    let row = sqlx::query(
+        "SELECT f.files, n.reason, n.signed_in, p.read_only, f.generation<=f.redo_after AS undone,
+        p.read_only=0 AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space
+            AND l.task=p.task AND l.position>p.position AND l.read_only=0) AS last_to_change,
+        (SELECT r.files FROM results r WHERE r.space=f.space AND r.phase=f.phase
+            AND r.generation=f.generation AND r.decision IS NULL AND r.superseded=0
+            AND r.publication=f.publication) AS proposed
+        FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+        JOIN runs n ON n.space=f.space AND n.phase=f.phase AND n.generation=f.generation
+        WHERE f.space=? AND f.phase=?",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(&mut *tx)
+    .await?;
+    // The owner opened earlier work again since. Or it ran for somebody else than the yes names, or
+    // nobody knows for whom.
+    if row.try_get("undone")? || row.try_get::<Option<String>, _>("signed_in")? != one.signed_in {
+        return Ok(Next::Nothing);
+    }
+    let files: Option<String> = row.try_get("files")?;
+    let proposed: Option<String> = row.try_get("proposed")?;
+    let reason = row.try_get::<Option<&str>, _>("reason")?;
+    let no_result = reason.and_then(Reason::named) == Some(Reason::NoResult);
+    let ended = match status {
+        // Checks are only known for the current save, and a result always is one.
+        Status::Result if proposed.is_some() && proposed == files => {
+            Ended::Result(checks(tx, space, phase).await?)
+        }
+        Status::Stopped | Status::Continue if no_result => Ended::NoResult,
+        _ => Ended::Otherwise,
+    };
+    let rows = sqlx::query(
+        "SELECT g.because, g.failed, n.base, (SELECT coalesce(sum(o.aside_files),0) FROM runs o
+            WHERE o.space=g.space AND o.phase=g.phase AND o.generation>=g.generation) AS aside
+        FROM went_on g JOIN runs n USING(space,phase,generation)
+        JOIN phase_facts f USING(space,phase) WHERE g.space=? AND g.phase=? AND g.number=?
+            AND g.n IS NOT NULL AND g.generation>f.redo_after ORDER BY g.generation",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(one.number)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut changed: bool = row.try_get("read_only")?;
+    if let Some(last) = rows.last() {
+        // Edits that nobody saved are no part of a result, but they are work.
+        let unsaved = ended == Ended::NoResult && last.try_get::<i64, _>("aside")? > 0;
+        let from: String = last.try_get("base")?;
+        changed |= unsaved || files.is_some_and(|files| files != from);
+    }
+    let before = rows.iter().map(no).collect::<Result<Vec<_>>>()?;
+    Ok(next(Standing {
+        allowed: one.tries,
+        used: one.used,
+        ended: &ended,
+        last_to_change: row.try_get("last_to_change")?,
+        before: &before,
+        changed,
+    }))
+}
+
+async fn checks(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Vec<Check>> {
+    let rows: Vec<(String, String, i64, String, bool)> = sqlx::query_as(
+        "SELECT name, state, attempt, output, counts FROM check_states WHERE space=? AND phase=?
+        ORDER BY place",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_all(tx)
+    .await?;
+    let checks = rows
+        .into_iter()
+        .map(
+            |(name, state, attempt, output, counts)| match CheckState::named(&state) {
+                // Another task ran another command under this name on the same commit. Nothing runs
+                // this one again before the owner says so.
+                _ if !counts => Check::NoAnswer,
+                CheckState::Waiting | CheckState::Running => Check::Open,
+                CheckState::Pass => Check::Passed,
+                CheckState::Fail => Check::Failed(Failed {
+                    name,
+                    attempt,
+                    output,
+                }),
+                CheckState::Cancelled | CheckState::Skipped | CheckState::Unknown => {
+                    Check::NoAnswer
+                }
+            },
+        );
+    Ok(checks.collect())
+}
+
+/// Counts it, in the transaction that made this worker.
+pub(crate) async fn went_on(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    one: &Beforehand,
+    no: &No,
+) -> Result<()> {
+    let (because, failed) = kept(no);
+    sqlx::query(
+        "INSERT INTO went_on(space,phase,generation,number,n,because,failed) VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .bind(one.number)
+    .bind(one.used + 1)
+    .bind(because)
+    .bind(failed)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// Every try of each phase, oldest first.
+pub(crate) async fn all(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+) -> Result<BTreeMap<String, Vec<TryView>>> {
+    let rows = sqlx::query(
+        "WITH had AS (SELECT g.*, (SELECT min(o.generation) FROM went_on o WHERE o.space=g.space
+                AND o.phase=g.phase AND o.n IS NOT NULL AND o.generation>g.generation) AS next
+            FROM went_on g JOIN phases p ON p.space=g.space AND p.id=g.phase
+            WHERE g.space=?1 AND g.n IS NOT NULL AND (?2 IS NULL OR p.task=?2)),
+        ended AS (SELECT h.*, (SELECT min(r.generation) FROM results r WHERE r.space=h.space
+                AND r.phase=h.phase AND r.generation>=h.generation
+                AND (h.next IS NULL OR r.generation<h.next)) AS result FROM had h)
+        SELECT e.phase, e.generation, e.n, b.tries, n.started_at, n.base, e.because, e.failed,
+        (SELECT r.summary FROM results r WHERE r.space=e.space AND r.phase=e.phase
+            AND r.generation=e.result) AS summary,
+        (SELECT s.files FROM saves s WHERE s.space=e.space AND s.phase=e.phase
+            AND s.generation>=e.generation AND (e.next IS NULL OR s.generation<e.next)
+            AND (e.result IS NULL OR s.generation<=e.result) ORDER BY s.number DESC LIMIT 1) AS until
+        FROM ended e JOIN runs n USING(space,phase,generation)
+        JOIN beforehand b ON b.number=e.number ORDER BY e.phase, e.generation",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let mut all: BTreeMap<String, Vec<TryView>> = BTreeMap::new();
+    for row in &rows {
+        let one = TryView {
+            generation: row.try_get("generation")?,
+            n: row.try_get("n")?,
+            of: row.try_get("tries")?,
+            at: row.try_get("started_at")?,
+            no: no(row)?,
+            from: row.try_get("base")?,
+            to: row.try_get("until")?,
+            summary: row.try_get("summary")?,
+        };
+        all.entry(row.try_get("phase")?).or_default().push(one);
+    }
+    Ok(all)
+}
+
+/// `one` is the newest yes of the task.
+pub(crate) async fn view(
+    tx: &mut SqliteConnection,
+    space: &str,
+    one: Option<&Beforehand>,
+    phase: &str,
+    status: Status,
+    all: Vec<TryView>,
+) -> Result<TriesView> {
+    let holds = one.filter(|one| {
+        let mut named = one.phases.iter().chain(&one.begun);
+        one.ended.is_none() && named.any(|named| named.id == phase)
+    });
+    Ok(match holds {
+        Some(one) => TriesView {
+            allowed: one.tries,
+            used: one.used,
+            next: next_of(tx, space, one, phase, status).await?,
+            all,
+        },
+        None => TriesView {
+            allowed: 0,
+            used: 0,
+            next: Next::Nothing,
+            all,
+        },
+    })
+}

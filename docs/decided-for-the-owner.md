@@ -14,7 +14,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 31 | "Ask me first" is tapped when a worker has begun | The worker goes on, and the owner can stop it | End the worker |
 | 48 | A step waited for a merge, but its start lacks the merged code | Ask, and say what is missing | Start |
 | 51 | Nobody can tell whether the merged code is there | Ask once for each task and merge | Start, or ask at each phase |
-| 56 | A check fails after the worker finished | The owner sees it beside the result and taps for another worker | Start one |
+| 56 | A check fails after the worker finished | Changed with [the first step](proposals/first-step.md): the work goes back by itself, as often as the approval says. After that, or without one, the owner sees it beside the result and taps for another worker. | Always wait for a tap |
 | 69 | What is quiet while a project is paused? | Everything. One line counts it. | Only new questions |
 | 70 | How long does one chosen task go on in a paused project? | Until it is held again | For one phase |
 | 74 | Checks run when a project is paused | They end by themselves. They cost nothing. | Stop them |

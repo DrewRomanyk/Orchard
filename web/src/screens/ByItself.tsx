@@ -6,18 +6,20 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { accountName } from "../ui/words.ts";
+import { accountName, lastToChange } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
 import { Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
+import { HowOften, MOST } from "./Tries.tsx";
 
 /** What the owner chose so far. */
 interface Chosen {
   accountId?: Id | undefined;
   phaseIds: Id[];
+  tries: number;
 }
 
 const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
@@ -77,7 +79,7 @@ export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen, 
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
   if (!account || accountId === undefined || !was.from) return undefined;
-  return { ...chosenAccount(account), ...sentAsks(choosing.of(accountId)), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from };
+  return { ...chosenAccount(account), ...sentAsks(choosing.of(accountId)), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from, tries: chosen.tries };
 }
 
 /** Why nothing can start by itself on an account now. What it may spend counts only once something would start. */
@@ -99,19 +101,22 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
   const known = useUsual(view, (a) => whyNotItself(a, task.review?.whose));
   const agent = useAgent(`itself ${task.id}`, known, project);
   const [not, leaveOut] = useState<Id[]>([]);
-  const chosen: Chosen = { accountId: agent.accountId, phaseIds: phases.flatMap(({ id }) => (not.includes(id) ? [] : [id])) };
-  return { phases, chosen, agent, ...known, not, leaveOut };
+  const [tries, setTries] = useState(MOST);
+  const chosen: Chosen = { accountId: agent.accountId, phaseIds: phases.flatMap(({ id }) => (not.includes(id) ? [] : [id])), tries };
+  return { phases, chosen, agent, ...known, not, leaveOut, setTries };
 }
 
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
 
 /** Who starts these phases by themselves, and what else the owner has to know before the tap. */
-export function Starting({ id, task, accounts, held, of: { chosen, agent } }: {
+export function Starting({ id, task, accounts, held, of: { chosen, agent, setTries } }: {
   id: string; task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
 }) {
+  const change = lastToChange(task.phaseDetails);
   return (
     <>
       <AgentLine alone id={id} accounts={accounts} of={agent} phase={task.phaseDetails.find((p) => p.id === chosen.phaseIds[0])} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
+      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={chosen.phaseIds.length + chosen.tries} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
       {held && <p className="note">Nothing starts before the project goes on.</p>}
       {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
         <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>

@@ -529,6 +529,13 @@ impl Orchard {
         Self::start_as(place, point.map(|point| ("ORCHARD_DIE_AT", point)))
     }
 
+    /// The same, for a point that it can reach before it says its link.
+    pub fn dies_at(place: &Place, point: &str) {
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        let mut command = Self::command(&program, place, &[("ORCHARD_DIE_AT", point)]);
+        wait_for_death(&mut command.stdout(Stdio::null()).spawn().unwrap());
+    }
+
     /// What a tool said about itself is old at once.
     pub fn start_with_old_answers(place: &Place) -> Self {
         Self::start_as(place, Some(("ORCHARD_ANSWERS_AGE", "1")))
@@ -560,6 +567,10 @@ impl Orchard {
     }
 
     pub fn start_with(program: &Path, place: &Place, variables: &[(&str, &str)]) -> Self {
+        Self::started(Self::command(program, place, variables))
+    }
+
+    fn command(program: &Path, place: &Place, variables: &[(&str, &str)]) -> Command {
         let (data, scripts) = (place.data(), place.scripts());
         let packs = place.path("packs");
         let mut own = vec![
@@ -614,10 +625,15 @@ impl Orchard {
     pub fn demo_in(temporary: &Path) -> Self {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
         let variables = [("TMPDIR", temporary.to_str().unwrap())];
-        Self::serve(&program, &["--demo".as_ref()], &variables, &path())
+        Self::started(Self::serve(
+            &program,
+            &["--demo".as_ref()],
+            &variables,
+            &path(),
+        ))
     }
 
-    fn serve(program: &Path, more: &[&OsStr], variables: &[(&str, &str)], path: &str) -> Self {
+    fn serve(program: &Path, more: &[&OsStr], variables: &[(&str, &str)], path: &str) -> Command {
         let mut command = Command::new(program);
         command
             .args(["serve", "--port", "0", "--print-link", "--web", "/nowhere"])
@@ -635,6 +651,10 @@ impl Orchard {
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
         command.envs(variables.iter().copied());
+        command
+    }
+
+    fn started(mut command: Command) -> Self {
         let mut program = command.spawn().unwrap();
         let mut lines = BufReader::new(program.stdout.take().unwrap()).lines();
         let mut before = Vec::new();
@@ -960,14 +980,21 @@ impl Orchard {
 
     /// It stopped answering, which only SIGKILL explains.
     pub fn died(mut self) {
-        let deadline = Instant::now() + PATIENCE;
-        while self.program.try_wait().unwrap().is_none() {
-            assert!(Instant::now() < deadline, "it runs but does not answer");
-            sleep(Duration::from_millis(20));
-        }
-        let ended = self.program.wait().unwrap();
-        assert_eq!(ended.signal(), Some(9), "{ended}");
+        wait_for_death(&mut self.program);
     }
+}
+
+fn wait_for_death(program: &mut Child) {
+    let deadline = Instant::now() + PATIENCE;
+    while program.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = program.kill();
+            panic!("it runs but does not answer");
+        }
+        sleep(Duration::from_millis(20));
+    }
+    let ended = program.wait().unwrap();
+    assert_eq!(ended.signal(), Some(9), "{ended}");
 }
 
 pub fn text(value: &Value) -> &str {

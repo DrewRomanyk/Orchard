@@ -220,6 +220,7 @@ impl Desk {
                 pause: self.sees(task).await?,
                 keep: false,
                 starts_from: &from,
+                tries: 0,
             },
             publication: 1,
             newest: 1,

@@ -531,6 +531,7 @@ async fn an_approval_names_no_phase_that_had_a_worker() -> Result<()> {
                 pause: desk.sees(&task).await?,
                 keep: false,
                 starts_from: &from,
+                tries: 0,
             },
             publication: 1,
             newest: 1,

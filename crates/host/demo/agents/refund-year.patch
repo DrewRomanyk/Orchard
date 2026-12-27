@@ -1,0 +1,54 @@
+diff --git a/src/charges.js b/src/charges.js
+index b1afa97..83c1aef 100644
+--- a/src/charges.js
++++ b/src/charges.js
+@@ -1,9 +1,9 @@
+ import { write } from "./ledger.js";
+ 
+-/** `card` is what the bank calls the card, never its number. */
+-export function charge(ledger, charges, { id, card, cents, why }) {
++/** `card` is what the bank calls the card, never its number. `paidAt` is when it paid. */
++export function charge(ledger, charges, { id, card, cents, why, paidAt }) {
+   write(ledger, { from: `card:${card}`, to: "gyms", cents, why });
+-  const one = { id, card, cents, why, refunded: 0 };
++  const one = { id, card, cents, why, paidAt, refunded: 0 };
+   charges.push(one);
+   return one;
+ }
+diff --git a/src/refunds.js b/src/refunds.js
+index a812cad..d152569 100644
+--- a/src/refunds.js
++++ b/src/refunds.js
+@@ -1,7 +1,10 @@
+ import { write } from "./ledger.js";
+ 
+-/** Puts the money on the member's credit, for the next class or pass. */
+-export function refund(ledger, charge, member, cents) {
++const YEAR = 366 * 24 * 60 * 60 * 1000;
++
++/** Puts the money on the member's credit, for the next class or pass. A payment can be refunded for a year. */
++export function refund(ledger, charge, member, cents, now) {
++  if (!(now - charge.paidAt <= YEAR)) throw new Error("This payment is more than a year old. The desk can give a free class instead.");
+   if (cents > charge.cents - charge.refunded) throw new Error("That is more than what is left of this payment.");
+   charge.refunded += cents;
+   return write(ledger, { from: "gyms", to: `credit:${member}`, cents, why: `Refund of ${charge.why}` });
+diff --git a/tests/refund-year.test.js b/tests/refund-year.test.js
+new file mode 100644
+index 0000000..e87d539
+--- /dev/null
++++ b/tests/refund-year.test.js
+@@ -0,0 +1,14 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { charge } from "../src/charges.js";
++import { refund } from "../src/refunds.js";
++
++const paid = () => charge([], [], { id: "p-1", card: "c-1", cents: 2400, why: "Lead climbing", paidAt: Date.UTC(2026, 0, 15) });
++
++test("a payment can be refunded for a year", () => {
++  assert.equal(refund([], paid(), "m-204", 2400, Date.UTC(2027, 0, 15)).cents, 2400);
++});
++
++test("after a year the desk reads what it can do instead", () => {
++  assert.throws(() => refund([], paid(), "m-204", 2400, Date.UTC(2027, 1, 15)), /more than a year old.*free class/);
++});

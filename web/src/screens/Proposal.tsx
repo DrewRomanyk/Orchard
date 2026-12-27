@@ -12,7 +12,7 @@ import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/p
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useHandsOver, useRead } from "../ui/use.ts";
-import { accountName, count, every, list as both, stillTemplate } from "../ui/words.ts";
+import { accountName, count, every, lastToChange, list as both, stillTemplate } from "../ui/words.ts";
 import { Agents, AgentWords, BeforeStart, Changeable } from "./AgentLine.tsx";
 import { notNamed, ChooseAsks, sentAsks, useAsks } from "./Asks.tsx";
 import { useUsualIn, whyNotItself } from "./ByItself.tsx";
@@ -22,6 +22,7 @@ import { useAccounts } from "./Limit.tsx";
 import { Level } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 import { ownPriority } from "./quick.ts";
+import { HowOften, MOST as MOST_TRIES } from "./Tries.tsx";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
 export const listAt = ({ projectId, message }: ListWaits) => href(["projects", projectId, "proposal"], { message });
@@ -292,6 +293,9 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
   const declining = useChange();
   const choosing = useAsks(`list ${number}`, (id) => (id === usual?.accountId ? usual.asks : undefined));
   const [changing, setChanging] = useState<Id>();
+  const [tries, setTries] = useState(MOST_TRIES);
+  // An earlier phase that changes files can leave a failing test on purpose.
+  const changers = begins.flatMap(({ line, phases }) => { const name = lastToChange(line.workflow.phases)?.name; return name !== undefined && phases.includes(name) ? [name] : []; });
   const used = [...Map.groupBy(begins, ({ accountId }) => accountId)];
   // Also one that cannot start anything now, because it can by the time of the tap.
   const watched = later ? [] : [...new Set(wants.flatMap(({ accountId }) => accountId ?? []))];
@@ -325,7 +329,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
           return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];
         }),
         ...(begins.some((one) => one.usual) && { usual: was.agent ? { agent: was.agent } : {} }),
-        ...(begins.length > 0 && was.pause),
+        ...(begins.length > 0 && { ...was.pause, tries }),
       }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
   return (
@@ -345,6 +349,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
           </div>
         );
       })}
+      {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
       <p>
         {approved.length > 0 && <>You approve the {approved.length === 1 ? "design" : "designs"} of <Titles of={approved} />.</>}
         {drafts.length > 0 && <> <Titles of={drafts} /> {drafts.length === 1 ? "stays a draft" : "stay drafts"} for later.</>}
