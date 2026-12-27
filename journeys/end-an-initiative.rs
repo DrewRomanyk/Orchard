@@ -1072,6 +1072,10 @@ const STILL: &[(&str, &str)] = &[
         "only says what is true of the last worker's conversation",
     ),
     (
+        "brief_may_be_gone",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
         "person_is_unknown",
         "only says what is true of the last worker's conversation",
     ),

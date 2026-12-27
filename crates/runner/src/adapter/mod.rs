@@ -426,6 +426,10 @@ pub trait Reader: Send {
         })
         .filter(|_| went_well && line.kind == LineKind::Orchard)
     }
+    /// Whether the last line said that the tool replaced a part of the conversation with a summary.
+    fn shortened(&mut self) -> bool {
+        false
+    }
     /// Whether it is certain that no model was asked for anything. A line that the reader does not know
     /// makes it uncertain. A reader that cannot tell says no.
     fn did_nothing(&self) -> bool {

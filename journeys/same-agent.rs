@@ -401,6 +401,32 @@ fn whoever_was_stopped_before_its_turn_ended_reads_all_of_it_again() {
     orchard.stop();
 }
 
+/// Then nobody knows what is left of its brief there. It does not matter in which run that was.
+#[test]
+fn whoever_goes_on_after_its_conversation_was_shortened_reads_all_of_it_again() {
+    let work = |shortens: &str| {
+        format!(
+            "recall\ncall get_brief {{}}\ncall take_messages {{}}\n{shortens}\
+             call finish_phase {{\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}}\nfinish\n"
+        )
+    };
+    let (shortens, only_works) = (work("shorten\n"), work(""));
+    let (story, orchard) = Story::new(&format!(
+        "{shortens}== run 2\n{only_works}== run 3\n{shortens}== run 4\n{only_works}"
+    ));
+    orchard.start_phase(&story.task, PART);
+    orchard.until_status(&story.task, PART, "result");
+    for (run, has_all) in [(2, true), (3, false), (4, true)] {
+        story.send_back(&orchard);
+        let (agent, log) = story.after(&orchard, "result");
+        assert_eq!(agent, SAME);
+        let its = log.rsplit_once("I remember").unwrap().1;
+        assert!(its.contains(&format!("run {run}")), "{its}");
+        assert_eq!(its.contains("Between 22"), has_all, "run {run}: {its}");
+    }
+    orchard.stop();
+}
+
 /// The new one was decided, and its Host died before it started it.
 #[test]
 fn a_dead_host_between_the_two_agents_starts_no_third_one() {

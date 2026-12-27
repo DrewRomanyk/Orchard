@@ -471,6 +471,19 @@ fn only_what_says_its_id_can_name_a_conversation_beforehand() {
     assert!(claude(None).prepare(&unnamed).is_err());
 }
 
+#[test]
+fn claude_says_when_it_shortened_the_conversation() {
+    let mut reader = claude(None).reader();
+    let mut hears = |subtype: &str| {
+        let line = json!({ "type": "system", "subtype": subtype }).to_string();
+        reader.line(Stream::Out, line.as_bytes());
+        reader.shortened()
+    };
+    assert!(!hears("init"));
+    assert!(hears("compact_boundary"));
+    assert!(!hears("status"));
+}
+
 /// Whether an answer of Orchard arrived whole is compared with these words.
 #[test]
 fn what_orchard_answered_is_told_as_the_tool_printed_it() {

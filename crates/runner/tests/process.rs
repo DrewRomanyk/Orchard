@@ -128,7 +128,8 @@ fn rest(events: &Receiver<Event>) -> (Vec<(LineKind, String)>, Ended) {
             | Event::Answered(_)
             | Event::Conversation(_)
             | Event::AsksFor(_)
-            | Event::Heard(_) => {}
+            | Event::Heard(_)
+            | Event::Shortened => {}
             Event::Ended(ended) => return (lines, ended),
         }
     }
@@ -146,7 +147,8 @@ fn until(events: &Receiver<Event>, text: &str) {
             | Event::Answered(_)
             | Event::Conversation(_)
             | Event::AsksFor(_)
-            | Event::Heard(_) => {}
+            | Event::Heard(_)
+            | Event::Shortened => {}
             Event::Ended(ended) => panic!("Ended early: {ended:?}"),
         }
     }

@@ -108,6 +108,7 @@ A whole answer can still fill the memory of a model: Codex dropped one of 1.5 MB
 - **A name for the model goes along each time.** Codex would otherwise take what is its default today, without a word.
 - **If the service answers with another model,** Codex still keeps the one that was asked for, and the next run asks for that one again. Which one answers is up to the service each time, so this is no reason for a new agent.
 - **Codex prints nothing while a model answers,** only what is complete. So from `turn.started` on nobody can say that no model answered, also if nothing follows.
+- **A tool can shorten a long conversation by itself,** and then the brief is gone from it. Claude Code prints `compact_boundary`. Codex 0.179.0 prints nothing about it.
 - **Antigravity does not go on.** It has `--conversation ID`, but nobody has shown that the settings, hooks and sandbox of the new run hold there, and only a real model can show it.
 - **A plugin does not go on yet.** [The contract](../../contracts/runner/README.md#planned-going-on-with-a-conversation) says what is missing.
 

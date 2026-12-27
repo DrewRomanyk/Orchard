@@ -210,6 +210,8 @@ struct Watched {
     answers: HashMap<Tool, Reading<String>>,
     /// Its agent knows its assignment, so its brief has only what is new.
     only_news: bool,
+    /// Its tool shortened its conversation in this run, so whatever it knew from before can be gone.
+    is_shortened: bool,
 }
 
 /// Its agent may still be working, but nobody can tell.
@@ -278,6 +280,7 @@ impl Live {
             longest: PART,
             answers: HashMap::new(),
             only_news: false,
+            is_shortened: false,
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -415,14 +418,16 @@ impl Live {
     }
 
     /// Whether the brief that begins with this part, or goes on with it, has only what is new. Whoever
-    /// asks again after all of that lost the rest, and gets everything from then on.
+    /// asks again after all of that lost the rest, and gets everything from then on. So does whoever asks
+    /// after its conversation was shortened.
     pub fn gets_only_news(&self, worker: &Worker, part: usize) -> bool {
         let mut live = lock(&self.0);
         let Some(run) = live.get_mut(&key(worker)) else {
             return false;
         };
         let had_it = |reading: &Reading<String>| reading.missing().is_empty();
-        if part == 1 && run.answers.get(&Tool::GetBrief).is_some_and(had_it) {
+        let had_it = run.answers.get(&Tool::GetBrief).is_some_and(had_it);
+        if part == 1 && (had_it || run.is_shortened) {
             run.only_news = false;
         }
         run.only_news
@@ -489,11 +494,23 @@ impl Live {
         }
     }
 
-    /// Whether every part of the last answer of this tool arrived.
-    fn is_here(&self, worker: &Worker, tool: Tool) -> bool {
+    /// Whatever arrived counts only if it arrives again.
+    fn is_shortened(&self, worker: &Worker) {
+        let mut live = lock(&self.0);
+        let Some(run) = live.get_mut(&key(worker)) else {
+            return;
+        };
+        run.is_shortened = true;
+        (run.answers.values_mut()).for_each(Reading::is_shortened);
+    }
+
+    /// Whether every part of the last brief arrived. One with only what is new says nothing about the rest, if
+    /// that can be gone.
+    fn has_brief(&self, worker: &Worker) -> bool {
         let live = lock(&self.0);
         let run = live.get(&key(worker));
-        run.and_then(|run| run.answers.get(&tool))
+        run.filter(|run| !(run.is_shortened && run.only_news))
+            .and_then(|run| run.answers.get(&Tool::GetBrief))
             .is_some_and(Reading::is_here)
     }
 
@@ -1113,11 +1130,17 @@ impl Orchard {
                     }
                 }
                 Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
+                Event::Shortened => {
+                    self.live.is_shortened(worker);
+                    if let Err(error) = self.store.brief_may_be_gone(worker).await {
+                        eprintln!("That a conversation was shortened was lost: {error}");
+                    }
+                }
                 Event::Ended(end) => {
                     // Its last request had everything that came before, and its tool kept that. After any
                     // other end nobody knows.
                     if end.ending == Exit::Finished
-                        && self.live.is_here(worker, Tool::GetBrief)
+                        && self.live.has_brief(worker)
                         && let Err(error) = self.store.brief_arrived(worker).await
                     {
                         eprintln!("That a brief arrived was lost: {error}");
@@ -1839,6 +1862,34 @@ fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
         assert!(!live.gave_sign(&worker, now + 1, false));
         now += 2;
     }
+}
+
+/// A tool can shorten a long conversation before its agent asks for anything, or while the brief is on its way.
+#[test]
+fn a_brief_with_only_news_says_nothing_about_what_was_shortened() {
+    let (live, worker) = (Live::default(), run_of("p1"));
+    let _told = live.add(&worker);
+    let reads = |text: &str| {
+        let is_short = live.gets_only_news(&worker, 1);
+        live.answer(&worker, Tool::GetBrief, Some(text), 1);
+        is_short
+    };
+    let arrives = |text: &str| {
+        let shown = format!("{text}\n\nNext: call take_messages.");
+        live.answer_arrives(&worker, Tool::GetBrief.name(), &shown);
+        live.has_brief(&worker)
+    };
+    live.goes_on(&worker, true);
+    assert!(reads("news"));
+    assert!(arrives("news"));
+    live.is_shortened(&worker);
+    assert!(!live.has_brief(&worker));
+    assert!(!arrives("news"), "it was on its way");
+    assert!(!reads("everything"));
+    assert!(arrives("everything"));
+
+    live.goes_on(&worker, true);
+    assert!(!reads("everything"), "nobody asked before");
 }
 
 #[cfg(test)]

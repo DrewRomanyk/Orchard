@@ -453,7 +453,8 @@ fn a_guard_that_an_agent_stops_goes_on() {
                 | Event::Answered(_)
                 | Event::Conversation(_)
                 | Event::AsksFor(_)
-                | Event::Heard(_) => {}
+                | Event::Heard(_)
+                | Event::Shortened => {}
                 Event::Ended(ended) => break ended,
             }
         };
@@ -513,7 +514,8 @@ fn a_guard_that_stands_still_is_noticed_and_goes_on() {
             | Event::Answered(_)
             | Event::Conversation(_)
             | Event::AsksFor(_)
-            | Event::Heard(_) => {}
+            | Event::Heard(_)
+            | Event::Shortened => {}
             Event::Ended(ended) => break ended,
         }
     };

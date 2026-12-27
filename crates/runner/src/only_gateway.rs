@@ -133,6 +133,10 @@ impl Reader for Both {
         self.reader.heard(line)
     }
 
+    fn shortened(&mut self) -> bool {
+        self.reader.shortened()
+    }
+
     fn did_nothing(&self) -> bool {
         self.reader.did_nothing()
     }

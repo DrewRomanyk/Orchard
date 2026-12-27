@@ -29,7 +29,7 @@ pub struct Conversation {
     pub session: Option<String>,
     /// The model that its tool asks for, if the tool said it.
     pub model: Option<String>,
-    /// It is certain that its agent has its whole assignment there.
+    /// Its agent got its whole assignment there, and its tool did not say that it left out any of it since.
     pub has_brief: bool,
 }
 
@@ -64,8 +64,8 @@ pub struct WhoGoesOn {
     pub conversation: Option<Conversation>,
 }
 
-/// What a run and a conversation have in common.
-const OF_RUN: &str = "(phase,began)=(SELECT coalesce(conversation_in,phase), conversation FROM runs
+/// The conversation of a run, as the step and the run with which it began.
+const ITS: &str = "(SELECT coalesce(conversation_in,phase), conversation FROM runs
     WHERE space=?1 AND phase=?2 AND generation=?3)";
 
 /// The run before this one that got as far as having an agent, of all whose agent this one could be. One
@@ -255,7 +255,8 @@ impl Store {
     /// Whoever was signed in when this conversation began may be another one by now. So nobody goes on
     /// with it later.
     pub async fn person_is_unknown(&self, worker: &Worker) -> Result<()> {
-        let forget = format!("UPDATE conversations SET person=NULL WHERE space=?1 AND {OF_RUN}");
+        let forget =
+            format!("UPDATE conversations SET person=NULL WHERE space=?1 AND (phase,began)={ITS}");
         let forget = sqlx::query(&forget).bind(&worker.space).bind(&worker.phase);
         self.change(forget.bind(worker.generation)).await?;
         Ok(())
@@ -264,7 +265,7 @@ impl Store {
     /// The tool said how it calls the conversation of this run. The first name holds.
     pub async fn name_conversation(&self, worker: &Worker, session: &str) -> Result<()> {
         let name = format!(
-            "UPDATE conversations SET session=?4 WHERE space=?1 AND session IS NULL AND {OF_RUN}"
+            "UPDATE conversations SET session=?4 WHERE space=?1 AND session IS NULL AND (phase,began)={ITS}"
         );
         let name = sqlx::query(&name).bind(&worker.space).bind(&worker.phase);
         self.change(name.bind(worker.generation).bind(session))
@@ -276,7 +277,7 @@ impl Store {
     /// because another one gets another conversation.
     pub async fn conversation_asks_for(&self, worker: &Worker, model: &str) -> Result<()> {
         let name = format!(
-            "UPDATE conversations SET model=?4 WHERE space=?1 AND model IS NULL AND {OF_RUN}"
+            "UPDATE conversations SET model=?4 WHERE space=?1 AND model IS NULL AND (phase,began)={ITS}"
         );
         let name = sqlx::query(&name).bind(&worker.space).bind(&worker.phase);
         self.change(name.bind(worker.generation).bind(model))
@@ -288,15 +289,16 @@ impl Store {
     /// go on with. Whether the last part arrived is not known yet.
     pub async fn read_its_brief(&self, worker: &Worker) -> Result<()> {
         let given = format!(
-            "UPDATE conversations SET brief='given' WHERE space=?1 AND brief='none' AND {OF_RUN}"
+            "UPDATE conversations SET brief='given' WHERE space=?1 AND brief='none' AND (phase,began)={ITS}"
         );
         let given = sqlx::query(&given).bind(&worker.space).bind(&worker.phase);
         self.change(given.bind(worker.generation)).await?;
         Ok(())
     }
 
-    /// It is certain that everything about the step of this run is in this conversation, so a later run can
-    /// leave out what its agent knows.
+    /// Everything about the step of this run came into this conversation, so a later run can leave out what its
+    /// agent knows. Codex does not say if it shortened the conversation since. Then its agent has to ask
+    /// again.
     pub async fn brief_arrived(&self, worker: &Worker) -> Result<()> {
         let mut tx = self.write().await?;
         let step = "UPDATE runs SET read_step=1 WHERE space=? AND phase=? AND generation=?
@@ -305,10 +307,29 @@ impl Store {
         let other = step.bind(worker.generation).execute(&mut *tx).await?;
         if other.rows_affected() == 0 {
             let all = format!(
-                "UPDATE conversations SET brief='arrived' WHERE space=?1 AND brief='given' AND {OF_RUN}"
+                "UPDATE conversations SET brief='arrived' WHERE space=?1 AND brief='given' AND (phase,began)={ITS}"
             );
             let all = sqlx::query(&all).bind(&worker.space).bind(&worker.phase);
             all.bind(worker.generation).execute(&mut *tx).await?;
+        }
+        tx.commit().await
+    }
+
+    /// The tool replaced a part of the conversation with a summary. Nobody knows of which step that was.
+    pub async fn brief_may_be_gone(&self, worker: &Worker) -> Result<()> {
+        let mut tx = self.write().await?;
+        for gone in [
+            format!(
+                "UPDATE runs SET read_step=0 WHERE space=?1 AND read_step=1
+                AND (conversation_in,conversation)={ITS}"
+            ),
+            format!(
+                "UPDATE conversations SET brief='given' WHERE space=?1 AND brief='arrived'
+                AND (phase,began)={ITS}"
+            ),
+        ] {
+            let gone = sqlx::query(&gone).bind(&worker.space).bind(&worker.phase);
+            gone.bind(worker.generation).execute(&mut *tx).await?;
         }
         tx.commit().await
     }

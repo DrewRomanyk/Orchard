@@ -372,6 +372,13 @@ async fn only_a_brief_that_surely_arrived_is_known_there() -> Result<()> {
             let decided = decided.unwrap();
             assert_eq!(decided.agent, Agent::Same);
             assert_eq!(decided.conversation.unwrap().has_brief, arrived);
+            // Its tool shortens it in this run, and the next one gets all of it.
+            hosts.one.brief_may_be_gone(&next).await?;
+            hosts.over(&next, Ending::Stopped).await?;
+            let third = hosts.next(&next).await?;
+            let decided = hosts.one.decide_agent(&third, ME, STAYS).await?.unwrap();
+            assert_eq!(decided.agent, Agent::Same);
+            assert!(!decided.conversation.unwrap().has_brief);
         } else {
             assert_eq!(why(decided), Why::NotKept);
         }
@@ -622,7 +629,13 @@ async fn one_conversation_holds_the_steps_of_a_phase() -> Result<()> {
 /// design.
 #[tokio::test]
 async fn a_step_is_known_once_its_brief_surely_arrived() -> Result<()> {
-    for (first_arrived, arrives) in [(true, false), (true, true), (false, false), (false, true)] {
+    for (first_arrived, reaches, arrives) in [
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+        (false, true, false),
+        (false, true, true),
+    ] {
         let hosts = Hosts::with_two_steps().await?;
         let first = hosts.first().await?;
         if !first_arrived {
@@ -636,8 +649,10 @@ async fn a_step_is_known_once_its_brief_surely_arrived() -> Result<()> {
         let known = hosts.one.known(&next).await?.unwrap();
         assert!(!known.this_step && !known.began_step);
 
-        hosts.one.reach(&next).await?;
-        hosts.one.read_its_brief(&next).await?;
+        if reaches {
+            hosts.one.reach(&next).await?;
+            hosts.one.read_its_brief(&next).await?;
+        }
         if arrives {
             hosts.one.brief_arrived(&next).await?;
         }
@@ -649,9 +664,21 @@ async fn a_step_is_known_once_its_brief_surely_arrived() -> Result<()> {
         let has_brief = decided.conversation.unwrap().has_brief;
         assert_eq!(has_brief, first_arrived || arrives);
         let known = hosts.one.known(&last).await?.unwrap();
-        assert!(known.began_step);
+        assert_eq!(known.began_step, reaches);
         assert_eq!(known.this_step, arrives);
         assert_eq!(known.skills.contains("implement"), arrives);
+        let brief: String = sqlx::query_scalar("SELECT brief FROM conversations")
+            .fetch_one(&hosts.raw)
+            .await?;
+        assert_eq!(brief == "arrived", first_arrived, "only of its own step");
+
+        // Its tool shortens it, and nothing of any step is certain any more.
+        hosts.one.brief_may_be_gone(&last).await?;
+        hosts.over(&last, Ending::Stopped).await?;
+        let after = hosts.next(&last).await?;
+        let decided = hosts.one.decide_agent(&after, ME, STAYS).await?.unwrap();
+        assert_eq!(decided.agent, Agent::Same);
+        assert!(!decided.conversation.unwrap().has_brief);
     }
     Ok(())
 }

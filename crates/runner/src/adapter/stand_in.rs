@@ -86,6 +86,7 @@ impl Adapter for StandIn {
 struct StandInReader {
     finished: bool,
     did_something: bool,
+    shortened: bool,
     conversation: Option<String>,
     last_error: String,
     /// The tool whose recorded lines it repeats, with the reader of that tool.
@@ -132,6 +133,10 @@ impl Reader for StandInReader {
             "edited" => LineKind::Edited,
             "orchard" => LineKind::Orchard,
             "repeats" => return self.repeated(at(&event, "/tool"), at(&event, "/text")),
+            "shortened" => {
+                self.shortened = true;
+                return Vec::new();
+            }
             "finished" => {
                 self.finished = true;
                 return Vec::new();
@@ -153,6 +158,10 @@ impl Reader for StandInReader {
             text: text.into(),
         })
         .filter(|_| line.kind == LineKind::Orchard)
+    }
+
+    fn shortened(&mut self) -> bool {
+        std::mem::take(&mut self.shortened)
     }
 
     fn did_nothing(&self) -> bool {
