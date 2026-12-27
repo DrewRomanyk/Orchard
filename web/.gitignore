@@ -1,6 +1,7 @@
 /dist/
 /.generated/
 /test-results/
+/test-results-host/
 /.shots/
 /.components/
 *.tsbuildinfo

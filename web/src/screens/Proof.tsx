@@ -92,7 +92,7 @@ function Inside({ one, large = false }: { one: Shows; large?: boolean }) {
       </div>
     );
   }
-  return <div className={box}>{file.sort === "data" ? <Data text={text} most={large ? 50 : 4} /> : <Doc text={text.slice(0, large ? SIGNS : 2000)} top={5} />}</div>;
+  return <div className={box}>{file.sort === "data" ? <Data text={text} most={large ? 50 : 4} /> : <Doc text={text.slice(0, large ? SIGNS : 2000)} top={large ? 3 : 4} />}</div>;
 }
 
 /** It keeps its place while the file is on its way, and says if it does not come. */

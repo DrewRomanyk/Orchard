@@ -289,7 +289,8 @@ test("a tap on Stop never decides about the result, however late it comes", asyn
   await go(page).click();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
-  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  // Also while a picture that one of these taps opened covers the page.
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true, includeHidden: true });
   await expect(accept).toHaveAttribute("aria-disabled", "false");
   await stop(page).scrollIntoViewIfNeeded();
   const at = (await stop(page).boundingBox())!;
