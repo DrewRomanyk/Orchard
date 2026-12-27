@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brief } from "../first-wrong.mjs";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
-import { failedTests, last, read } from "../what-ran.mjs";
+import { failedTests, last, ofFailed, read } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** Each checkout builds some 6 GB, and cargo never throws away what is old. */
@@ -52,7 +52,7 @@ export function judge({ code, log, runs, train, said = "" }) {
   }
   if (wrong.length === 0) return { state: "failure", title: code === 0 ? "Failed: it does not say that everything passed" : `Failed with ${code} before any step did`, text: last(log) };
   const parts = wrong.slice(0, 5).map(({ name, said }) => {
-    const { line, text } = brief(said, 30), tests = failedTests(said);
+    const { line, text } = brief(ofFailed(said), 30), tests = failedTests(said);
     return [`== ${name}: ${cut(line, 500)}`, ...tests.slice(0, 10).map(one => `  failed: ${one}`),
       ...(tests.length > 10 ? [`  and ${tests.length - 10} more`] : []), "", cut(text, 4000)].join("\n");
   });
@@ -73,7 +73,9 @@ async function run() {
   // Not in the folder that the runner empties at the end, and only ever one.
   writeFileSync(log, "");
   // The lane takes away what GitHub adds, and with it the names that begin like that.
-  const env = { ...process.env, ORCHARD_CHECK_LOG: log, TMPDIR: own };
+  const env = { ...process.env, ORCHARD_CHECK_LOG: log, TMPDIR: own,
+    // Otherwise the page tests look for a browser in node_modules, where there is none.
+    PLAYWRIGHT_BROWSERS_PATH: join(homedir(), ".cache/ms-playwright") };
   const command = train ? ["scripts/join.mjs", "check", train, "--here"] : ["scripts/lane.mjs", "--with-input", "--branch", branch, "--commit", commit, "--", "sh", "-c",
     `{ mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- pnpm --dir web exec playwright install chromium && mise exec -- node scripts/check.mjs --verbose "$@"; } >> "$ORCHARD_CHECK_LOG" 2>&1`,
     "check", ...flags];
@@ -90,8 +92,9 @@ async function run() {
   };
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, stop);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
-  rmSync(own, { recursive: true, force: true });
   if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs, train, said }) }));
+  // Last, because nothing here says how the check ended. Tests leave folders that nobody may open.
+  execFileSync("sh", ["-c", 'chmod -R u+rwX "$1"; rm -rf "$1"', "sh", own], { stdio: "inherit" });
 }
 
 function say() {

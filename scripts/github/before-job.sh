@@ -50,6 +50,11 @@ if ! { [ "$used" -le "${LIGHT_MOST_USED:-300}" ] && [ "$free" -ge "${LIGHT_LEAST
 fi
 
 # What a job left that was cut, and what the runner writes about itself.
-rm -rf "${ORCHARD_LEFT_IN:-/tmp}"/orchard-from-github-*
+for left in "${ORCHARD_LEFT_IN:-/tmp}"/orchard-from-github-*; do
+  [ -d "$left" ] && [ ! -L "$left" ] || continue
+  # Tests leave folders that nobody may open.
+  chmod -R u+rwX "$left"
+  rm -rf "$left"
+done
 [ ! -d "$home/runner/_diag" ] || find "$home/runner/_diag" -type f -mtime +7 -delete
 echo "Allowed: $allowed is private, and the disk has $free GB free."

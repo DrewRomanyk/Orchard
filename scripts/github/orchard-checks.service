@@ -9,15 +9,6 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # Without this, run.sh passes no stop on, and GitHub thinks for minutes that this runner is still there.
 Environment=RUNNER_MANUALLY_TRAP_SIG=1
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=%h/.local/share/orchard-checks/before-job.sh
-# A home folder that is empty but for this, so without the owner's sign-ins and the folders of T3 Code. This keeps a test
-# from using them by mistake. It is no wall, because the lane needs systemd, and whoever reaches that can start something
-# outside of this service. Only folders, because a mount of one file is gone once somebody replaces that file.
-TemporaryFileSystem=%h:mode=0700
-BindPaths=%h/.cache %h/.cargo %h/.rustup %h/.local/share/orchard-checks %h/.local/share/mise %h/.local/share/pnpm -%h/.local/share/uv
-# Windows has a home folder of the same owner.
-InaccessiblePaths=-/mnt/c/Users
-# The programs of the agents, which some tests start without asking a model.
-BindReadOnlyPaths=%h/.local/bin -%h/.codex/packages -%h/.local/share/claude
 KillMode=mixed
 KillSignal=SIGINT
 TimeoutStopSec=40

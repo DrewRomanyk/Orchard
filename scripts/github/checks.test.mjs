@@ -57,6 +57,34 @@ test("a failure names its steps and tests, with a part of what each said", () =>
   assert(text.length < 6000, `${text.length}`);
 });
 
+test("a failure of a Rust test is told from what a test says that passed", () => {
+  const said = `     Running a.rs (x)
+---- one a::fine stdout ----
+thread 'x' panicked at a:1:
+on purpose
+
+successes:
+test a::wrong ... FAILED
+---- one a::wrong stdout ----
+running 1 test
+test a::wrong ... FAILED
+---- a::wrong stdout ----
+thread 'y' panicked at b:2:
+left is not right
+---- one a::other stdout ----
+fine too
+
+The longest: one a::fine 1.0 s
+
+failures:
+    one a::wrong
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s`;
+  const { text } = judge({ code: 1, runs: "only what the changes need", log: report([["FAIL", "Rust: the tests", said]]) });
+  assert.match(text, /^== Rust: the tests: thread 'y' panicked at b:2: {2}left is not right\n {2}failed: one a::wrong\n\n/);
+  assert.doesNotMatch(text, /on purpose|fine too/);
+});
+
 test("a joint pull request counts only as join.mjs wrote it down", () => {
   const of = (code, said) => judge({ code, said, log: "", runs: "the whole", train: "one" }).state;
   const passed = "**Linux, the whole, at abcdef1: passed.** 5 passed.\n";
@@ -156,6 +184,8 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
       if (df !== undefined) write("bin/df", `#!/bin/sh\necho "${df}"\n`);
       // This test can run inside of a check that GitHub started, so it stays away from the real ones.
       write("left/orchard-from-github-old/file", "");
+      mkdirSync(join(root, "left/orchard-from-github-old/closed/inside"), { recursive: true });
+      chmodSync(join(root, "left/orchard-from-github-old/closed"), 0);
       symlinkSync("/bin/bash", join(root, "bin/Runner.Worker"));
       // The runner goes on with such a step after the hook failed.
       const { signal, stdout } = spawnSync(join(root, "bin/Runner.Worker"), ["-c", `bash "$1"; echo "ended with $?"; echo ran > "$2"`, "worker", join(ROOT, "scripts/github/before-job.sh"), join(root, "ran")], {
@@ -165,6 +195,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
       assert.equal(signal, code === 0 ? null : "SIGKILL");
       assert.match(stdout, code === 0 ? /^Allowed: .*\nended with 0\n$/ : /^Refused: /);
       assert.equal(existsSync(join(root, "left/orchard-from-github-old")), code !== 0);
+      if (code !== 0) chmodSync(join(root, "left/orchard-from-github-old/closed"), 0o700);
       assert.equal(read("systemctl"), stops ? "--user disable --now --no-block orchard-checks.service\n" : "");
     }));
   }
@@ -212,7 +243,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(summary, /The Mac's part/);
   });
   test("a check that failed says which test, and ends badly", async () => {
-    const { first, second, status, summary } = await job(`cat <<'END'\n${report([BAD]).replace("left is not right", "left is not right\n::error::x")}\nEND\nexit 1`);
+    const { first, second, status, summary } = await job(`cat <<'END'\n${report([BAD]).replace("left is not right", "left is not right\n::error::x")}\nEND\nmkdir -p "$TMPDIR/closed/inside"; chmod 0 "$TMPDIR/closed"; exit 1`);
     assert.deepEqual([first.code, second.code], [0, 1]);
     assert.match(status, /state=failure\n-f\ndescription=Failed: Rust: the tests\n/);
     assert.match(summary, /failed: one::breaks/);

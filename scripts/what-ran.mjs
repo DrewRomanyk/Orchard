@@ -34,7 +34,22 @@ function count(said) {
   return { passed: passed + ran, failed: failed + python.failed, skipped: skipped + python.skipped };
 }
 
-/** The names of the tests that failed, in the words of cargo, node, playwright and unittest. */
-export const failedTests = (said) => [...new Set([
-  /^test (.+) \.\.\. FAILED$/gm, /^\s*✖ (?!failing tests)(.+?) \([\d.]+ms\)$/gm, /^ +\d+\) (\[.+?\] › .+?)[ ─]*$/gm, /^(?:FAIL|ERROR): (.+)$/gm,
-].flatMap(pattern => [...said.replaceAll(/\x1b\[[\d;]*m/g, "").matchAll(pattern)].map(([, name]) => name)))];
+/** The names at the end of rust-tests.mjs, each with the program that it belongs to. */
+const failedInRust = (said) => /^The longest: .*\n\nfailures:\n((?: {4}\S.*\n)+)/m.exec(said)?.[1].trim().split(/\n +/) ?? [];
+
+/** The names of the tests that failed, in the words of rust-tests.mjs, cargo, node, playwright and unittest. */
+export function failedTests(said) {
+  const rust = failedInRust(said);
+  return rust.length > 0 ? rust : [...new Set([
+    /^test (.+) \.\.\. FAILED$/gm, /^\s*✖ (?!failing tests)(.+?) \([\d.]+ms\)$/gm, /^ +\d+\) (\[.+?\] › .+?)[ ─]*$/gm, /^(?:FAIL|ERROR): (.+)$/gm,
+  ].flatMap(pattern => [...said.replaceAll(/\x1b\[[\d;]*m/g, "").matchAll(pattern)].map(([, name]) => name)))];
+}
+
+/** Without what passed: with --verbose rust-tests.mjs shows that too, and a test can panic on purpose and pass. */
+export function ofFailed(said) {
+  const parts = failedInRust(said).map((name) => {
+    const from = said.indexOf(`---- ${name} stdout ----\n`);
+    return from < 0 ? "" : said.slice(from).split(/\n(?=---- \S+ \S+ stdout ----$| {5}Running |The longest: )/m)[0];
+  }).filter(Boolean);
+  return parts.length > 0 ? parts.join("\n\n") : said;
+}
