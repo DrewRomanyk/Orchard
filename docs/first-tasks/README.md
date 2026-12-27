@@ -148,7 +148,7 @@ mise exec -- node scripts/lane.mjs --branch <name> --commit "$(git rev-parse HEA
 | Another number | Failed |
 
 - **On 16 processors** the page tests have 0 to 5, everything else in the check 6 to 13, and 14 and 15 stay free for builders. With fewer than 16 nothing is divided.
-- **Builders** start a small job with [`scripts/light`](../../scripts/light), which keeps to the free processors while a check runs, and a heavy one behind `heavy.lock`. The lane waits for neither.
+- **Builders** start a small job with [`scripts/light`](../../scripts/light), which keeps to the free processors while a check runs, and a heavy one behind `heavy.lock`. Four small ones run at once, three while a check runs, and one while less than 5 GB of memory is available. The lane waits for neither.
 - **What the check leaves running** is named in its output and stopped. That changes no result.
 - **Not enforced, because it would need rights:** who starts something in another way can still use the lane's processors. T3 Code's agents then get what the lane leaves there, but a program from outside of your systemd shares them evenly. Nobody divides memory or the disk.
 
