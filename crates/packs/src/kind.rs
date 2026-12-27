@@ -120,6 +120,7 @@ pub struct Kind {
     pub events: Vec<KindEvent>,
     pub parts: Option<Parts>,
     pub actions: Vec<KindAction>,
+    pub asks_before: BTreeSet<String>,
     /// Opens a new one from a commit. It is not among the actions, because those need an artifact.
     pub creates: Option<KindAction>,
     /// It says for each artifact where that is, and the owner can want something else at one place.
@@ -277,6 +278,7 @@ pub enum Acted {
         entry: Option<String>,
     },
     Refused(String),
+    AccountChanged(String),
     Unsure(String),
     /// Proof that it did not happen and cannot happen any more.
     DidNot(String),
@@ -416,6 +418,8 @@ struct ActionFile {
     risk: Option<String>,
     #[serde(default)]
     did_it: bool,
+    #[serde(default)]
+    asks_before: bool,
     seen_by_others: bool,
     can_be_undone: bool,
     #[serde(default)]
@@ -649,6 +653,12 @@ impl Kind {
         }
         count("actions", file.actions.len(), 0, 16)?;
         check_names("actions", file.actions.iter().map(|one| &one.name))?;
+        let asks_before = file
+            .actions
+            .iter()
+            .filter(|a| a.asks_before)
+            .map(|a| a.name.clone())
+            .collect();
         let actions = file
             .actions
             .into_iter()
@@ -692,6 +702,7 @@ impl Kind {
             entries,
             events,
             parts: file.parts,
+            asks_before,
             actions,
             creates,
             place: file.place,
@@ -839,15 +850,70 @@ impl Kind {
 
     /// Everything that is no clear answer is unsure. Only a program that never started did nothing.
     pub fn act(&self, ask: Ask<'_>, act: &Act<'_>) -> (Acted, String) {
-        self.acted(ask, act, "act")
+        self.act_checked(ask, act, None, &mut || Err("No permission to send.".into()))
+    }
+
+    pub fn act_checked(
+        &self,
+        ask: Ask<'_>,
+        act: &Act<'_>,
+        account: Option<&str>,
+        decide: &mut dyn FnMut() -> Result<(), String>,
+    ) -> (Acted, String) {
+        let mut body = self.action_body(act, "act");
+        if self.asks_before.contains(act.action) {
+            if let Some(account) = account {
+                body["account"] = json!(account);
+            }
+            let mut decision = None;
+            let mut check = || {
+                let answer = decide();
+                decision = Some(answer.clone());
+                answer
+            };
+            let result = self.outcome(ask, &body, true, Some(&mut check), |lines| {
+                self.acted_as(act.action, "act", lines)
+            });
+            return match decision {
+                Some(Ok(())) if matches!(result.0, Acted::AccountChanged(_)) => (
+                    Acted::Unsure(
+                        "The program reported a changed account after permission.".into(),
+                    ),
+                    result.1,
+                ),
+                Some(Ok(())) => result,
+                Some(Err(why)) => (Acted::Refused(why), result.1),
+                None => {
+                    let acted = match result.0 {
+                        known @ (Acted::Refused(_) | Acted::AccountChanged(_)) => known,
+                        Acted::Unsure(why) => Acted::Refused(format!(
+                            "{why} It had not asked for permission to send yet."
+                        )),
+                        Acted::Did { .. } | Acted::DidNot(_) => {
+                            Acted::Refused("The program never asked for permission to send.".into())
+                        }
+                    };
+                    (acted, result.1)
+                }
+            };
+        }
+        self.outcome(ask, &body, true, None, |lines| {
+            self.acted_as(act.action, "act", lines)
+        })
     }
 
     /// Asks whether that operation happened. It changes nothing.
     pub fn did_it(&self, ask: Ask<'_>, act: &Act<'_>) -> (Acted, String) {
-        self.acted(ask, act, "did_it")
+        self.outcome(
+            ask,
+            &self.action_body(act, "did_it"),
+            false,
+            None,
+            |lines| self.acted_as(act.action, "did_it", lines),
+        )
     }
 
-    fn acted(&self, ask: Ask<'_>, act: &Act<'_>, question: &str) -> (Acted, String) {
+    fn action_body(&self, act: &Act<'_>, question: &str) -> Json {
         let mut body = json!({
             "question": question,
             "artifact": {"id": act.artifact, "version": act.version},
@@ -856,9 +922,7 @@ impl Kind {
             "operation": act.operation,
         });
         self.tell(&mut body, act.settings);
-        self.outcome(ask, &body, question != "did_it", |lines| {
-            self.acted_as(act.action, question, lines)
-        })
+        body
     }
 
     /// Whatever it says, only a look at the place itself tells whether there is one now.
@@ -871,7 +935,9 @@ impl Kind {
             "operation": new.operation,
         });
         self.tell(&mut body, new.settings);
-        self.outcome(ask, &body, true, |lines| self.created(new.place, lines))
+        self.outcome(ask, &body, true, None, |lines| {
+            self.created(new.place, lines)
+        })
     }
 
     fn outcome(
@@ -879,9 +945,10 @@ impl Kind {
         ask: Ask<'_>,
         body: &Json,
         changes: bool,
+        decide: Option<&mut dyn FnMut() -> Result<(), String>>,
         read: impl FnOnce(Vec<Line>) -> Result<Acted, String>,
     ) -> (Acted, String) {
-        let answered = self.ask(ask, body).and_then(|said| {
+        let answered = self.ask_with(ask, body, decide).and_then(|said| {
             let log = said.log.clone();
             Ok((said.read(read)?, log))
         });
@@ -941,6 +1008,15 @@ impl Kind {
 
     /// Everything that it said before `done`, one object for each line.
     pub(crate) fn ask(&self, ask: Ask<'_>, question: &Json) -> Result<Answers, Problem> {
+        self.ask_with(ask, question, None)
+    }
+
+    pub(crate) fn ask_with(
+        &self,
+        ask: Ask<'_>,
+        question: &Json,
+        mut decide: Option<&mut dyn FnMut() -> Result<(), String>>,
+    ) -> Result<Answers, Problem> {
         let mut log = Log::default();
         let mut lines = vec![];
         let mut done = false;
@@ -951,6 +1027,7 @@ impl Kind {
             let mut whole = question.clone();
             whole["format"] = json!(FORMAT);
             let call = Call {
+                wrapped: false,
                 program,
                 folder: self.folder.path(),
                 input: whole.to_string() + "\n",
@@ -960,10 +1037,25 @@ impl Kind {
                 patience: PATIENCE,
             };
             (ask.may_start)().map_err(Why::NotStarted)?;
-            call.run(&mut log, &mut |line| {
+            let (send, receive) = std::sync::mpsc::channel();
+            call.converse(&mut log, decide.is_some().then_some(receive), &mut |line| {
                 ensure(!done, || "it wrote a line after done".into())?;
                 let line: Map<String, Json> = serde_json::from_str(line)
                     .map_err(|_| "a line is no JSON object".to_owned())?;
+                if line.contains_key("mayI") {
+                    ensure(
+                        lines.is_empty() && line.len() == 1 && line["mayI"] == true,
+                        || "Invalid last question.".into(),
+                    )?;
+                    let check = decide.take().ok_or("Unexpected last question.")?;
+                    let reply = match check() {
+                        Ok(()) => json!({"yes":true}),
+                        Err(why) => json!({"no":why}),
+                    };
+                    return send
+                        .send(format!("{reply}\n"))
+                        .map_err(|_| "The program closed its input.".into());
+                }
                 match line.get("done") {
                     Some(Json::Bool(true)) if line.len() == 1 => done = true,
                     Some(_) => return Err("done has to stand alone and be true".into()),
@@ -1159,6 +1251,9 @@ impl Kind {
             ("did", _) => {
                 let can_ask = self.action(action).is_some_and(|one| one.later.is_some());
                 self.did(&body, can_ask)
+            }
+            ("accountChanged", "act") if self.asks_before.contains(action) => {
+                Ok(Acted::AccountChanged(says(&body)?))
             }
             ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
             ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),
@@ -1575,6 +1670,7 @@ fn creates(file: CreatesFile) -> Result<KindAction, String> {
         protects: "The commit that the owner accepted.".into(),
         risk: file.risk,
         did_it: false,
+        asks_before: false,
         seen_by_others: file.seen_by_others,
         can_be_undone: file.can_be_undone,
         suggests: vec![],

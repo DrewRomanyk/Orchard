@@ -135,6 +135,20 @@ pub(crate) enum Touches<'a> {
 }
 
 impl Touches<'_> {
+    /// Common local holds on an outgoing request. A push of accepted work keeps the
+    /// exception for complete initiatives. A rule acting at a pull request does not.
+    pub(crate) async fn stops_request(
+        self,
+        tx: &mut SqliteConnection,
+        space: &str,
+    ) -> Result<Option<crate::Stops>> {
+        Ok(match self.refused(tx, space).await? {
+            None => None,
+            Some(Refusal::Dropped) => Some(crate::Stops::Dropped),
+            Some(_) => Some(crate::Stops::Changed),
+        })
+    }
+
     /// Why nobody can change it now. `None` also if there is no such thing.
     pub async fn refused(self, tx: &mut SqliteConnection, space: &str) -> Result<Option<Refusal>> {
         let of_task = "SELECT project, id FROM tasks WHERE space=?1 AND id=?2";

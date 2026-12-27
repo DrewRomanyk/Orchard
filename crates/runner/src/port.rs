@@ -4,7 +4,7 @@
 use std::{
     fs, io,
     ops::RangeInclusive,
-    process::{Command, Output},
+    process::Output,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -94,7 +94,7 @@ struct Listener {
 /// it nothing, without an error, below a program without a developer's signature, as Cargo makes it.
 fn listeners() -> Result<Vec<Listener>> {
     let output = listed(
-        Command::new("/usr/bin/nettop")
+        crate::guard::own::command("/usr/bin/nettop")
             // One look, addresses as numbers, and only the state beside them.
             .args(["-m", "tcp", "-L", "1", "-n", "-J", "state"])
             .env_clear()
@@ -238,7 +238,7 @@ tcp6 ::1.4001<->*.*,Listen,
     fn a_program_that_hangs_is_an_error() {
         let began = Instant::now();
         let limit = Duration::from_millis(100);
-        let hangs = listed(Command::new("/bin/sleep").arg("60"), limit);
+        let hangs = listed(std::process::Command::new("/bin/sleep").arg("60"), limit);
         assert_eq!(hangs.unwrap_err().kind(), io::ErrorKind::TimedOut);
         assert!(began.elapsed() < Duration::from_secs(30));
     }

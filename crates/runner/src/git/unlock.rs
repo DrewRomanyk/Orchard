@@ -6,7 +6,7 @@ use std::{
         unix::ffi::OsStrExt,
     },
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, fstat, openat, statat};
@@ -160,7 +160,7 @@ fn free(folder: BorrowedFd<'_>, entries: &[Entry]) -> io::Result<()> {
 }
 
 fn run(program: &str, args: &[&str], paths: &[String]) -> io::Result<()> {
-    let mut command = Command::new(program);
+    let mut command = crate::guard::own::command(program);
     command.args(args).args(paths).env_clear();
     command.stdin(Stdio::piped()).stdout(Stdio::null());
     let mut child = spawning(command.stderr(Stdio::null()))?;

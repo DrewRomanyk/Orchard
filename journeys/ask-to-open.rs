@@ -1802,3 +1802,26 @@ fn a_title_from_data_45_cannot_let_a_different_action_happen() {
     );
     assert!(desk.place.data().join("private/before/data-45").exists());
 }
+
+#[test]
+fn new_readers_or_another_account_on_the_held_token_stop_the_push() {
+    for readers in [true, false] {
+        let (desk, orchard, task) = sends_while("create pushes", |desk| {
+            if readers {
+                desk.set("public", true);
+            } else {
+                fs::write(desk.github.join(KIMS), r#"{"login":"kim","id":34}"#).unwrap();
+            }
+        });
+        let half = ended(&orchard, &task, 1);
+        let why = text(&half["problem"]);
+        let expected = if readers {
+            "More people can read"
+        } else {
+            "The account kim would open it"
+        };
+        assert!(why.contains(expected), "{why}");
+        nothing_left(&desk);
+        orchard.stop();
+    }
+}
