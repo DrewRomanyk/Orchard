@@ -8,13 +8,13 @@ import { Inert } from "../text/Text.tsx";
 import { useCopy } from "./copy.ts";
 import { arrive, isUnheard } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
-import { useClock } from "./settings.ts";
+import { useClock, useSettings } from "./settings.ts";
 import type { Shown } from "./shown.ts";
 import { useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
-import { list } from "./words.ts";
+import { exactly, list, shortly } from "./words.ts";
 import { cn } from "cn";
 
 /** `first` is the answer that somebody suggests. */
@@ -228,6 +228,12 @@ export function Quote({ text }: { text: string }) {
 export function When({ at }: { at: string }) {
   const clock = useClock();
   return <time dateTime={at}>{clock(at)}</time>;
+}
+
+/** The same where there is little room. The tooltip has the whole of it. */
+export function Shortly({ at }: { at: string }) {
+  const { hours } = useSettings();
+  return <time dateTime={at} title={exactly(at, hours)}>{shortly(at, hours)}</time>;
 }
 
 /** The page's own heading. It takes the focus when the page opens, and names the tab. */

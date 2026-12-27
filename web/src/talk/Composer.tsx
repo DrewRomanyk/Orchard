@@ -190,6 +190,8 @@ interface Sending {
   /** The ID of what says which files go out with it, if the agent gets any. */
   reads?: string | undefined;
   thread?: HandedOver;
+  /** In which initiative the owner wants what they ask of a Lead. */
+  initiative?: { id: string; name: string } | undefined;
   /** Why nothing goes out without words, also if older messages wait. */
   without?: string;
   done?: () => void;
@@ -201,7 +203,7 @@ interface Sending {
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without words it only starts
  * one, for the messages that wait. Of all that can change meanwhile only another payer or reader stops a tap.
  */
-export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, reads, thread, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
+export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, reads, thread, initiative, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
   const { account } = payer;
   const { run, atWork } = to;
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
@@ -212,6 +214,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   const silent = () => undefined;
   const shown = useShown(account ? {
     payer: payer.facts, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },
+    initiative: initiative && { id: initiative.id, name: initiative.name },
   } : undefined, {
     payer: (was, now) => (idle ? undefined : payer.changed(was, now, starts)),
     // How the last run ended stands in the conversation.
@@ -221,6 +224,8 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     // What was sent goes out again as it was, and the page names what is newer beside it. If the Host refuses that, the newer
     // one is a change like any other.
     thread: (was, now) => (idle || was?.newest === now?.newest ? undefined : "the thread, which has a new message"),
+    // Which one it is they choose themselves, right here.
+    initiative: (was, now) => (idle || was?.id !== now?.id || was?.name === now?.name ? undefined : "the name of the initiative"),
   });
   const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? without ?? "Write your message first."
     : !starts ? undefined
@@ -235,6 +240,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const told = written.told ?? {
         ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...was.pause,
         ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
+        ...(was.initiative && { initiative: was.initiative.id }),
       };
       const over = () => written.tell(undefined);
       if (text) written.tell(told);

@@ -175,15 +175,10 @@ export async function pick(page: Page, name: string): Promise<void> {
   await tapRow(page.getByRole("menuitem", { name, exact: true }));
 }
 
-/** Turns the thread on the page into a task. The button stands beside the menu, and in it only where a phone has no room. */
+/** Opens the panel that turns the thread on the page into a task. */
 export async function turnIntoTask(page: Page): Promise<void> {
-  const button = page.getByRole("link", { name: "Turn into a task" });
-  const more = page.getByRole("button", { name: "More about this thread" });
-  await expect(more).toBeVisible();
-  if (page.viewportSize()!.width >= 640) return button.click();
-  await expect(button).toBeHidden();
-  await more.click();
-  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
+  await page.getByRole("link", { name: "Turn into a task" }).click();
+  await expect(page.getByRole("heading", { name: "Turn into a task" })).toBeVisible();
 }
 
 /** Opens the settings from the page of a project, the same way. */

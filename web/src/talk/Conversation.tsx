@@ -1,3 +1,4 @@
+import { cn } from "cn";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Read } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -86,6 +87,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
     const here = <T extends { at: string }>(some: T[]) => (from === undefined ? some : some.filter(({ at }) => at >= from));
     return named(rows(here(said.all), here(all), run, atWork), names.current);
   }, [said.all, all, from, run, atWork]);
+  const turned = useMemo(() => turnsIn(list), [list]);
   const waiting = said.all.filter(isWaiting);
   const last = list.at(-1);
   const lastWho = list.findLast(({ kind }) => kind === "who");
@@ -111,7 +113,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
             <div role="log" aria-label={to.is === "worker" ? "What the worker did" : `What you and the ${to.is} wrote`}>
               <Stays begins={`${lines[0]?.n} ${said.all[0]?.n}`} box={box} opensAt={fromTop && !to.talk ? "beginning" : "end"}>
                 <Chunks all={list} keyOf={keyOf} tall="h-[150rem]">
-                  {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} newest={row === lastWho} />}
+                  {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} newest={row === lastWho} turned={turned.has(row.key)} />}
                 </Chunks>
               </Stays>
               {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
@@ -134,6 +136,18 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
       <div ref={end} className="scroll-mb-(--dock,0px)" />
     </>
   );
+}
+
+/** Where another account answers than before. */
+function turnsIn(list: Row<Line>[]): Set<string> {
+  const out = new Set<string>();
+  let last: string | undefined;
+  for (const row of list) {
+    if (row.kind !== "who" || row.by === undefined) continue;
+    if (last !== undefined && last !== row.by) out.add(row.key);
+    last = row.by;
+  }
+  return out;
 }
 
 const keyOf = ({ key }: Row<Line>) => key;
@@ -189,11 +203,12 @@ function Older({ load, byItself }: { load: () => Promise<boolean>; byItself: boo
   );
 }
 
-function OneRow({ row, to, accounts, project, opened, newest }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean; newest: boolean }) {
+function OneRow({ row, to, accounts, project, opened, newest, turned }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean; newest: boolean; turned: boolean }) {
   const { run } = to;
   switch (row.kind) {
     case "owner": return <Owner message={row.message} />;
-    case "who": return <Who row={row} to={to} accounts={accounts} newest={newest} />;
+    // In a thread the model stands once, at the field. Only where another account goes on, the talk says so.
+    case "who": return to.is === "agent" && !turned ? <p className="sr-only">The agent</p> : <Who row={row} to={to} accounts={accounts} newest={newest} />;
     case "said": return <Message text={row.text} at={row.at} />;
     case "problem": return <div className="grid gap-0.5 py-1.5"><p className="text-sm text-destructive"><Inert text={row.text} /></p><Time at={row.at} /></div>;
     case "answer": return (
@@ -233,6 +248,7 @@ function Owner({ message, waits }: { message: Line; waits?: string }) {
       <div className={`grid max-w-4/5 gap-1 rounded-lg rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
         <p><Inert text={message.text} /></p>
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
+        {"initiative" in message && message.initiative && <p className="text-sm">For the initiative <a className="text-primary" href={href(["initiatives", message.initiative.initiativeId])}><Inert text={message.initiative.name} /></a></p>}
       </div>
       <p className="text-sm text-muted-foreground">{waits !== undefined && `${waits} · `}<Time at={message.at} /></p>
     </div>
@@ -245,7 +261,8 @@ function Who({ row: { run: generation, by }, to, accounts, newest }: { row: Extr
   const id = by ?? run?.accountId;
   const account = accounts?.find((one) => one.id === id);
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 pt-2 pb-0.5 text-sm wrap-anywhere text-muted-foreground">
+    <p className={cn("flex min-w-0 flex-wrap items-center gap-x-1.5 pt-2 pb-0.5 text-sm wrap-anywhere text-muted-foreground", to.is === "agent" && "mb-2 border-t border-border")}>
+      {to.is === "agent" && <span>From here on:</span>}
       {to.is === "Lead" && <><LeadFace asks={false} /><b className="font-semibold text-foreground">The Lead</b>{id !== undefined && <span aria-hidden="true">·</span>}</>}
       {account ? <Agent account={account} of={run?.accountId === id ? run : undefined} /> : id !== undefined ? <Inert text={id} /> : to.is !== "Lead" && "An agent"}
       {to.is === "worker" && generation !== undefined && generation > 1 && <span>· Worker {generation}</span>}

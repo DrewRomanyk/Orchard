@@ -114,7 +114,7 @@ test("thirty projects with forty tasks each stay usable, with long names and in 
   await orchard.open("tasks/p2-20");
   const nav = await sidebar(page);
   await expect(nav.locator("button[data-fold]").filter({ hasText: "38 more tasks · 3 working" })).toHaveCount(29);
-  await expect(nav.locator("button[data-fold]").first()).toHaveAttribute("title", "3 working, 2 waiting, 33 done");
+  await expect(nav.locator("[data-slot=projects] button[data-fold^=prj-]").first()).toHaveAttribute("title", "3 working, 2 waiting, 33 done");
   await expect(nav.getByRole("list", { name: "More tasks" }).getByRole("link")).toHaveCount(38);
   // Every row is one line inside the sidebar.
   const wrong = await nav.evaluate((el) => {
@@ -240,7 +240,7 @@ test("without a project there is no way to a task yet", async ({ page, orchard }
   await orchard.open();
   const nav = await sidebar(page);
   await expect(nav.getByRole("link", { name: "Add a project" })).toBeVisible();
-  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Home", "All work", "Threads", "Add a project", "Settings"]);
+  await expect(nav.getByRole("link")).toHaveText(["Orchard", "Home", "All work", "New thread", "Add a project", "Settings"]);
   if (phone()) await page.keyboard.press("Escape");
   await expect((await newThings(page)).getByRole("menuitem")).toHaveText(["Thread", "Project"]);
 });

@@ -300,7 +300,7 @@ test("the bar on top says where one is, with the way up", async ({ page, orchard
   await way.getByRole("link", { name: "Orchard", exact: true }).click();
   await expect(title(page)).toHaveText("Orchard");
   await expect(way.getByRole("listitem")).toHaveText(["Orchard"]);
-  for (const [address, last] of [["accounts", "Accounts"], ["threads/h2/task", "Turn into a task"], ["projects/prj-orchard/accepts", "Who accepts results"], ["initiatives/i-handoff/change", "Change"], ["needs-you", "Home"]] as const) {
+  for (const [address, last] of [["accounts", "Accounts"], ["threads/h2/task", "Why do people leave the first run?"], ["projects/prj-orchard/accepts", "Who accepts results"], ["initiatives/i-handoff/change", "Change"], ["needs-you", "Home"]] as const) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(way.locator("[aria-current=page]")).toHaveText(last);
   }

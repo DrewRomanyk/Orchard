@@ -110,10 +110,7 @@ export function find(query: string, { projects = [], tasks = [], initiatives, th
       return { to: href(["initiatives", id]), name, ...(beside !== undefined && { beside }) };
     }), 6),
     ...group("Tasks", best(tasks, (task) => { const at = rank(task.title, names.get(task.projectId)); return at === undefined ? at : at + done(task); }).map(hit)),
-    ...group("Threads", [
-      ...best(threads, (one) => rank(one.begins)).map(({ id, begins }) => ({ to: href(["threads", id]), name: begins })),
-      ...(rank("All threads", "list talks chats") === undefined ? [] : [{ to: href(["threads"]), name: "All threads" }]),
-    ], 6),
+    ...group("Threads", best(threads, (one) => rank(one.begins)).map(({ id, begins }) => ({ to: href(["threads", id]), name: begins })), 6),
     ...group("Settings", best(PLACES, ([name, , more]) => rank(name, more)).map(([name, page]) => ({ to: href([page]), name }))),
   ];
 }

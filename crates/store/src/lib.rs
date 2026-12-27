@@ -110,13 +110,13 @@ pub use sendings::{
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{
-    Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, WithThread,
-    Word,
+    Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, WishedIn,
+    WithThread, Word,
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
 pub use threads::{
-    Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo, NewFolder,
-    ReadAt, ThreadView,
+    Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo,
+    NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
 };
 pub use tries::{TriesView, TryView};
 pub use waits::{Impossible, NewWait, Plan, Planned};
@@ -184,7 +184,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 56;
+pub const VERSION: i64 = 57;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -582,6 +582,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1))",
         ),
         ("artifacts", "place", "TEXT"),
+        ("threads_away", "until", "INTEGER"),
         ("artifacts", "place_before", "TEXT"),
         (
             "sendings",

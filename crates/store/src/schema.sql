@@ -1702,12 +1702,14 @@ CREATE TABLE IF NOT EXISTS threads (
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
 ) STRICT;
 
--- The owner put this thread away when `newest` was its last message. A later one brings it back.
+-- The owner put this thread away when `newest` was its last message. A later one brings it back, and
+-- so does the moment `until`, in milliseconds since 1970. Without that it is settled.
 CREATE TABLE IF NOT EXISTS threads_away (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
     newest INTEGER NOT NULL,
     at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    until INTEGER,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, id) REFERENCES threads (space, id)
 ) STRICT;
@@ -1746,6 +1748,14 @@ CREATE TABLE IF NOT EXISTS thread_handovers (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS thread_handovers_by_phase ON thread_handovers (space, phase);
+
+-- The initiative in which the owner wants what they ask of a project's Lead with this message.
+CREATE TABLE IF NOT EXISTS wished_in (
+    message INTEGER PRIMARY KEY REFERENCES lead_messages (seq),
+    space TEXT NOT NULL,
+    initiative TEXT NOT NULL,
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
+) STRICT;
 
 -- The threads that a run of a Lead really got to read. It may name only these in a list.
 CREATE TABLE IF NOT EXISTS thread_given (

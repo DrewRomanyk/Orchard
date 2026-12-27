@@ -88,9 +88,9 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await tap(page, "Send");
   await expect(main.getByText("make a task of it")).toBeVisible();
   await turnIntoTask(page);
-  await page.getByRole("radio", { name: /^ridgeline-web/ }).check();
+  await page.getByRole("combobox", { name: "Project" }).selectOption("ridgeline-web");
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
-  await tap(page, "Send");
+  await page.getByRole("complementary", { name: "Turn into a task" }).getByRole("button", { name: "Send", exact: true }).click();
   await expect(main.getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 

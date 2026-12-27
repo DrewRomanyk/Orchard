@@ -6,7 +6,7 @@ use orchard_core::{
     handoff::Blocked,
     lead::{LastRun, may_start_for_owner},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
@@ -75,8 +75,8 @@ pub struct ThreadView {
     pub at: String,
     /// When the owner wrote the oldest message that has no answer.
     pub waits: Option<String>,
-    /// When the owner put it away, if nothing was written in it since.
-    pub away: Option<String>,
+    /// The owner put it away, and nothing was written in it since.
+    pub away: Option<Away>,
     /// An agent wrote something that the owner did not have on screen yet.
     pub unread: bool,
     /// `Idle` if its newest run ended normally.
@@ -92,6 +92,26 @@ pub struct ThreadView {
     pub became: Vec<Became>,
     /// Each Lead that the owner handed it to, with the time that reached furthest.
     pub handed_to: Vec<HandedTo>,
+}
+
+/// How long a thread stays away if nothing is written in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Away {
+    /// Until the owner takes it back.
+    Settled,
+    /// Until then, in milliseconds since 1970.
+    Snoozed(i64),
+}
+
+/// Whose turn it is in a thread. A list has a place for each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The owner's: the agent answered, asks something or failed.
+    Yours,
+    /// An agent is at work, whatever the owner said before.
+    Working,
+    Snoozed(i64),
+    Settled,
 }
 
 /// The owner handed the thread to the Lead of this project, up to its message `newest`. Whether that
@@ -266,6 +286,8 @@ impl Store {
             }
             let last = run.worker.as_ref();
             let next = next_run(&mut tx, space, &phase, last, base, &order, false).await?;
+            // This one can end without a word, and then the owner has to hear of it.
+            is_back(&mut tx, space, thread).await?;
             if let Some(at) = reads {
                 reads_at(&mut tx, &next.worker, at).await?;
             }
@@ -298,15 +320,15 @@ impl Store {
         Ok(true)
     }
 
-    /// The owner puts a thread away, or takes it back. Nothing else changes in it. `newest` is the last
-    /// message on screen, and what is written later brings it back by itself. While an agent is at
-    /// work, an answer is still to come, so it stays.
+    /// The owner puts a thread away, or takes it back with `None`. Nothing else changes in it. `newest`
+    /// is the last message on screen, and what is written later brings it back by itself. While an agent
+    /// is at work, an answer is still to come, so it stays.
     pub async fn put_away(
         &self,
         tap: Tap<'_>,
         thread: &str,
         newest: i64,
-        away: bool,
+        away: Option<Away>,
     ) -> Result<Tapped<()>> {
         let what = json(&("put-away", thread, newest, away));
         let space = tap.space;
@@ -319,20 +341,21 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         let view = ThreadView::from(&row)?;
-        if view.newest != newest || away && view.status == LeadStatus::Working {
+        if view.newest != newest || away.is_some() && view.status == LeadStatus::Working {
             return Ok(Refusal::Outdated.into());
         }
-        if away != view.away.is_some() {
-            sqlx::query("DELETE FROM threads_away WHERE space=? AND id=?")
-                .bind(space)
-                .bind(thread)
-                .execute(&mut *tx)
-                .await?;
-            if away {
-                sqlx::query("INSERT INTO threads_away(space,id,newest) VALUES (?,?,?)")
+        if away != view.away {
+            is_back(&mut tx, space, thread).await?;
+            if let Some(away) = away {
+                let until = match away {
+                    Away::Settled => None,
+                    Away::Snoozed(until) => Some(until),
+                };
+                sqlx::query("INSERT INTO threads_away(space,id,newest,until) VALUES (?,?,?,?)")
                     .bind(space)
                     .bind(thread)
                     .bind(newest)
+                    .bind(until)
                     .execute(&mut *tx)
                     .await?;
             }
@@ -340,6 +363,28 @@ impl Store {
         tap.record(&mut tx, &what, thread, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
+    }
+
+    /// Whether a snooze was over at `now`. Call it now and then: a thread counts as back from that moment
+    /// on, but only this tells the open pages, and only then it stays back if the clock is set back.
+    pub async fn wake_threads(&self, space: &str, now: i64) -> Result<bool> {
+        let over: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM threads_away WHERE space=? AND until<=?)",
+        )
+        .bind(space)
+        .bind(now)
+        .fetch_one(&self.0)
+        .await?;
+        if over {
+            let mut tx = self.write().await?;
+            sqlx::query("DELETE FROM threads_away WHERE space=? AND until<=?")
+                .bind(space)
+                .bind(now)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+        }
+        Ok(over)
     }
 
     /// Every thread, the one with the newest message first.
@@ -376,6 +421,15 @@ impl Store {
     ) -> Result<Vec<TalkView>> {
         (self.lines_after(Talk::Thread, space, thread, after, limit)).await
     }
+}
+
+async fn is_back(tx: &mut SqliteConnection, space: &str, thread: &str) -> Result<()> {
+    sqlx::query("DELETE FROM threads_away WHERE space=? AND id=?")
+        .bind(space)
+        .bind(thread)
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 async fn may_start(
@@ -596,8 +650,7 @@ const THREADS: &str = concat!(
             ORDER BY m.seq LIMIT 1) AS begins,
         (SELECT m.at FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             AND m.speaker='owner' AND m.answer IS NULL ORDER BY m.seq LIMIT 1) AS waits,
-        (SELECT v.at FROM threads_away v WHERE v.space=t.space AND v.id=t.id AND v.newest=n.seq)
-            AS away,
+        v.id IS NOT NULL AS away, v.until,
         EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             AND m.seq>t.seen AND m.speaker='agent') AS unread,
         (SELECT json_group_array(json_object('task',k.id,'title',k.title) ORDER BY x.rowid)
@@ -620,6 +673,7 @@ const THREADS: &str = concat!(
     LEFT JOIN thread_reads a ON a.space=r.space AND a.phase=r.phase AND a.generation=r.generation
     JOIN thread_messages n ON n.space=t.space AND n.seq=
         (SELECT max(seq) FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase)
+    LEFT JOIN threads_away v ON v.space=t.space AND v.id=t.id AND v.newest=n.seq
     WHERE t.space=?1 AND t.id=coalesce(?2,t.id) ORDER BY n.seq DESC"
 );
 
@@ -643,6 +697,16 @@ impl FolderRead {
 }
 
 impl ThreadView {
+    /// At `now`, in milliseconds since 1970.
+    pub fn place(&self, now: i64) -> Place {
+        match self.away {
+            _ if self.status == LeadStatus::Working => Place::Working,
+            Some(Away::Settled) => Place::Settled,
+            Some(Away::Snoozed(until)) if until > now => Place::Snoozed(until),
+            _ => Place::Yours,
+        }
+    }
+
     fn from(row: &SqliteRow) -> Result<Self> {
         let state: &str = row.try_get("state")?;
         let ending: Option<&str> = row.try_get("ending")?;
@@ -660,7 +724,11 @@ impl ThreadView {
             newest: row.try_get("newest")?,
             at: row.try_get("at")?,
             waits: row.try_get("waits")?,
-            away: row.try_get("away")?,
+            away: match (row.try_get("away")?, row.try_get("until")?) {
+                (false, _) => None,
+                (true, None) => Some(Away::Settled),
+                (true, Some(until)) => Some(Away::Snoozed(until)),
+            },
             is_ending: status != LeadStatus::Working && !run.settled,
             unread: row.try_get("unread")?,
             status,

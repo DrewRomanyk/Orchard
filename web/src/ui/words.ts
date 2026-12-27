@@ -293,6 +293,13 @@ export function clock(at: string | Date, hours: 12 | 24 = usualHours(), now = ne
   return `${day}, ${time}`;
 }
 
+/** The same where there is little room: the time of today, or else only the day. */
+export function shortly(at: string | Date, hours: 12 | 24 = usualHours(), now = new Date()): string {
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) || date.toDateString() === now.toDateString() ? clock(date, hours, now)
+    : date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
 /** The same to the second, with its day. */
 export function exactly(at: string, hours: 12 | 24 = usualHours()): string | undefined {
   const date = new Date(at);

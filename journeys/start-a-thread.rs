@@ -263,13 +263,16 @@ fn nothing_starts_a_thread_again_but_a_tap() {
     // Put away, it asks for nothing. Taken back, it asks again.
     let put = |away| json!({ "newest": stopped["newest"], "away": away });
     let away = orchard.tap(&at(&thread, "/away"), &put(true));
-    assert!(
-        away["away"].is_string() && away["waits"].is_null(),
-        "{away:#}"
+    assert_eq!(
+        (&away["place"], &away["waits"], &away["until"]),
+        (&json!("settled"), &Value::Null, &Value::Null)
     );
     assert_eq!(orchard.get("/api/inbox")["threads"], json!([]));
     let back = orchard.tap(&at(&thread, "/away"), &put(false));
-    assert_eq!((&back["away"], &back["waits"]), (&Value::Null, &now["at"]));
+    assert_eq!(
+        (&back["place"], &back["waits"]),
+        (&json!("yours"), &now["at"])
+    );
     assert_eq!(orchard.get("/api/inbox")["threads"], json!([thread["id"]]));
 
     // Every message is read and answered by the next one.
@@ -288,6 +291,84 @@ fn nothing_starts_a_thread_again_but_a_tap() {
     assert_eq!(orchard.get("/api/inbox")["threads"], json!([]));
     let (status, why) = orchard.refused(&at(&thread, "/messages"), &write(&done, None));
     assert_eq!(status, 400, "there is nothing to answer: {why}");
+}
+
+/// The Host keeps a snooze, so it goes on without a page and without the Host. The time is played.
+#[test]
+fn a_snoozed_thread_comes_back_at_its_time_also_after_a_night_without_orchard() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let place = Place::new();
+    // It ends without a word, so its message waits for the owner.
+    place.script("thread", "call take_messages {}\ncrash 3\n");
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let thread = started(&orchard, "One");
+    let ended = until(&orchard, &thread, "stopped");
+    let asks = |orchard: &Orchard| orchard.get("/api/inbox")["threads"].clone();
+    let away = at(&thread, "/away");
+    let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+    let now = i64::try_from(now.as_millis()).unwrap();
+    let snooze = |until: i64| json!({ "newest": ended["newest"], "away": true, "until": until });
+    for wrong in [snooze(now - 1000), snooze(now + 367 * DAY)] {
+        let (status, why) = orchard.refused(&away, &wrong);
+        assert_eq!(status, 400, "{why}");
+    }
+    let back = json!({ "newest": ended["newest"], "away": false, "until": now + DAY });
+    assert_eq!(orchard.refused(&away, &back).0, 400);
+    assert_eq!(asks(&orchard), json!([thread["id"]]), "nothing was changed");
+
+    let mut tap = snooze(now + DAY);
+    tap["requestId"] = json!("snooze-1");
+    let snoozed = orchard.tap(&away, &tap);
+    assert_eq!(
+        (&snoozed["place"], &snoozed["waits"]),
+        (&json!("snoozed"), &Value::Null)
+    );
+    let until_then = text(&snoozed["until"]).to_owned();
+    assert_eq!(asks(&orchard), json!([]));
+    orchard.stop();
+    let orchard = Orchard::start(&place);
+    let still = orchard.get(&at(&thread, ""));
+    assert_eq!(
+        (&still["place"], &still["until"]),
+        (&json!("snoozed"), &json!(until_then))
+    );
+    orchard.stop();
+
+    // Its time comes while no Orchard runs.
+    place.sql(&format!("UPDATE threads_away SET until={}", now - DAY));
+    let orchard = Orchard::start(&place);
+    let is_back = |orchard: &Orchard| {
+        let woken = orchard.get(&at(&thread, ""));
+        assert_eq!(
+            (&woken["place"], &woken["until"], &woken["waits"]),
+            (&json!("yours"), &Value::Null, &ended["waits"])
+        );
+        assert_eq!(woken["run"], ended["run"], "nothing started");
+        assert_eq!(asks(orchard), json!([thread["id"]]));
+    };
+    is_back(&orchard);
+    // The tap that made it arrives again. It was in time once, and does nothing now.
+    tap["until"] = json!(now + DAY);
+    assert_eq!(orchard.tap(&away, &tap)["place"], "yours");
+
+    // While Orchard runs, open pages hear of it.
+    orchard.tap(&away, &snooze(now + DAY));
+    let heard = orchard.events();
+    let names_it = format!("\"{}\"", text(&thread["id"]));
+    place.sql(&format!("UPDATE threads_away SET until={}", now - DAY));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while place.rows("SELECT id FROM threads_away").len() == 1 {
+        assert!(Instant::now() < deadline, "nobody ended the snooze");
+        sleep(Duration::from_millis(40));
+    }
+    let tells = |line: String| line.contains("threads") && line.contains(&names_it);
+    let mut told = 0;
+    while told < 2 {
+        let line = heard.recv_timeout(Duration::from_secs(30)).expect("news");
+        told += usize::from(tells(line));
+    }
+    is_back(&orchard);
 }
 
 /// It has the time of a Lead's run. Without a limit it would hold its account for ever, and nobody
