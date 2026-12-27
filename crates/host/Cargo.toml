@@ -163,6 +163,10 @@ name = "try-a-result"
 path = "../../journeys/try-a-result.rs"
 
 [[test]]
+name = "show-proof"
+path = "../../journeys/show-proof.rs"
+
+[[test]]
 name = "review-a-pull-request"
 path = "../../journeys/review-a-pull-request.rs"
 

@@ -272,6 +272,11 @@ pub fn full_phase() -> Phase {
             observed: s("12 passed"),
             commit: s("c1"),
             current: true,
+            result_id: Some(s("r-1")),
+            point: Some(s("At night nothing rings.")),
+            file: Some(evidence_file(EvidenceSort::Picture)),
+            before: Some(evidence_file(EvidenceSort::Page)),
+            chart: Some(chart()),
         }],
         waiting: all(MessageKind::ALL, |kind| Message {
             id: s("m-1"),
@@ -665,6 +670,7 @@ pub fn project(lead: Option<Lead>) -> Project {
         running_check: lead.as_ref().map(|_| running_check()),
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
+        proposed_to_try: lead.as_ref().map(|_| proposed_to_try()),
         prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
         agent: lead.as_ref().map(|_| Agent {
             account_id: s("codex"),
@@ -829,6 +835,36 @@ pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
     WhoAccepts {
         settings: all(SinceSet::ALL, accept_setting),
         only_by_tap: Some(why),
+    }
+}
+
+pub fn evidence_file(sort: EvidenceSort) -> EvidenceFile {
+    let is = |other| (sort == other).then_some(());
+    EvidenceFile {
+        id: 1,
+        name: s(".orchard-proof/night.png"),
+        sort,
+        size: 2048,
+        width: is(EvidenceSort::Picture).map(|()| 1440),
+        height: is(EvidenceSort::Picture).map(|()| 900),
+        address: is(EvidenceSort::Page).map(|()| s("/panels/a1b2")),
+    }
+}
+
+pub fn chart() -> Chart {
+    Chart {
+        kind: ChartKind::Bar,
+        x: s("run"),
+        y: vec![s("before"), s("now")],
+        before: Some(s("before")),
+    }
+}
+
+pub fn proposed_to_try() -> ProposedToTry {
+    ProposedToTry {
+        how_to_try: how_to_try(),
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
     }
 }
 

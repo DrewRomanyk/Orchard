@@ -41,6 +41,12 @@
   --color-done: light-dark(#26704b, #83d3a8);
   --color-done-soft: light-dark(#e9f5ee, #1b3529);
 
+  /* The columns of a chart, told apart also by who sees no red or green. None of them says anything else on the page. */
+  --color-chart-before: light-dark(#a9bab1, #5f7469);
+  --color-chart-1: light-dark(#0a7d4f, #2fb97c);
+  --color-chart-2: light-dark(#7a55c7, #9887ef);
+  --color-chart-3: light-dark(#e0669f, #e24d8b);
+
   --font-sans: "Avenir Next", Seravek, "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --font-serif: initial;

@@ -76,7 +76,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 19 | Where does an initiative that is ready to complete show up? | On its page and in "Needs you" | Only on its page |
 | 33 | When does Orchard notify? | Only if no window of it has the focus | Always |
 | 47 | "Try it" before the gap in the sign-in is closed, with the local network, on Linux at once? | No to all three. Only its own port, and Linux later. | Yes |
-| 55 | Where does "Try it" stand? | Below the decision. It changes its height, and a tap must not land on Accept. | Above it |
+| 55 | Where does "Try it" stand? | Right below what the worker shows. What decides stands in the bar at the bottom, so nothing here moves it. | In a dialog |
 | 57 | The page moves a button right before a tap | Each button that sends ignores a pointer for a moment then | Keep everything above it still |
 | 145 | An older page gets a state that it does not know | It shows nothing there and says that it is out of date | Show the rest |
 | 167 | A tab of an earlier try may reach the page of a new one | Say so, with an issue ([457](https://github.com/DrewRomanyk/Orchard/issues/457)). A check would break pages with names of their own. | Check the address |

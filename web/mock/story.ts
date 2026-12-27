@@ -2,6 +2,7 @@ import type {
   Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
   Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
+import { everyWay } from "./proof.ts";
 import type { KeptThread } from "./threads.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -460,6 +461,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
           },
         ],
         evidence: [
+          ...everyWay("a41f09c2be70").slice(0, 2),
           { claim: "A late save changes nothing.", method: "Stopped a worker, then replayed its last save 100 times.", observed: "100 refusals. The save number stayed at 5.", commit: "a41f09c2be70", current: true },
           { claim: "A repeated save answers like the first.", method: "Sent save 5 twice.", observed: "Both returned the same commit.", commit: "77d0e1b4c9aa", current: false },
         ],

@@ -796,6 +796,8 @@ CREATE TABLE IF NOT EXISTS log_lines (
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
 
+-- `point` is the case of the approved design that it is about, in the design's words. `chart` says how to
+-- draw its table, as the contract of the tool has it.
 CREATE TABLE IF NOT EXISTS evidence (
     id INTEGER PRIMARY KEY,
     space TEXT NOT NULL,
@@ -804,8 +806,26 @@ CREATE TABLE IF NOT EXISTS evidence (
     claim TEXT NOT NULL,
     method TEXT NOT NULL,
     observed TEXT NOT NULL,
+    point TEXT,
+    chart TEXT CHECK (json_valid(chart)),
     UNIQUE (space, phase, save, claim, method, observed),
     FOREIGN KEY (space, phase, save) REFERENCES saves (space, phase, number)
+) STRICT;
+
+-- The files that evidence shows, as they were when the worker attached them. `hash` names the bytes, which
+-- the Host keeps. `before` is how the same thing looked before the change.
+CREATE TABLE IF NOT EXISTS evidence_files (
+    id INTEGER PRIMARY KEY,
+    space TEXT NOT NULL,
+    evidence INTEGER NOT NULL REFERENCES evidence (id),
+    before INTEGER NOT NULL CHECK (before IN (0, 1)),
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    size INTEGER NOT NULL CHECK (size > 0),
+    width INTEGER CHECK (width > 0),
+    height INTEGER CHECK (height > 0),
+    UNIQUE (evidence, before)
 ) STRICT;
 
 -- The project's checks on one commit, whichever phase saved it. `attempt` goes up with every
@@ -863,7 +883,8 @@ CREATE TABLE IF NOT EXISTS result_checks (
 -- `superseded` means that this phase or an earlier one was reopened after it, or that the owner
 -- told the phase something before deciding it. The next worker proposes again. `review` is the word
 -- with which a review ends, see `orchard_core::review`. `findings` is what the review of a pull request
--- found, as `Finding` in results.rs.
+-- found, as `Finding` in results.rs. `how_to_try` is how its worker would show it in a browser, as the
+-- table of that name has it. Only the owner makes that the project's.
 CREATE TABLE IF NOT EXISTS results (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -883,6 +904,7 @@ CREATE TABLE IF NOT EXISTS results (
     superseded INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1)),
     review TEXT CHECK (review IN ('clear', 'findings')),
     findings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(findings)),
+    how_to_try TEXT CHECK (json_valid(how_to_try)),
     PRIMARY KEY (space, id),
     -- Finishing ends the run, so a worker has at most one result.
     UNIQUE (space, phase, generation),

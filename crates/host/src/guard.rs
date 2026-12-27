@@ -47,9 +47,10 @@ addEventListener('activate', (event) => event.waitUntil((async () => {
 })()));
 ";
 
-/// Only Orchard's own files, and no page may frame it.
+/// Only Orchard's own files, and no page may frame it. What evidence shows is at `blob:`, where only
+/// the page itself can put anything: a picture's own request could not carry the key of the session.
 const CONTENT_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
-    img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
+    img-src 'self' blob:; media-src blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; \
     base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /// That, and the page may show panels of this Host. Nothing else of it lets itself be framed.

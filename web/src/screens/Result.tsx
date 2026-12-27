@@ -7,7 +7,7 @@ import { OpensRow, ROWS } from "../components/row.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Covered, Decide, Uncover, Ways } from "../frame/Bar.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
-import { Act, Field, OldWords, When } from "../ui/parts.tsx";
+import { Act, Field, More, OldWords, When } from "../ui/parts.tsx";
 import { both, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
@@ -18,6 +18,7 @@ import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
+import { Proof, showsOf } from "./Proof.tsx";
 import { factsOf, Goes, goesPlainly, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, GoesOnWith } from "./Question.tsx";
 import { CheckSign, checksFor, ended, WaitsForCheck } from "./Shown.tsx";
@@ -34,6 +35,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const current = task.design.publication?.number === result.publication;
   const overtaken = ["working", "stopped", "continue", "left_out"].includes(phase.status);
   const open = !result.decision;
+  const shows = showsOf(phase.evidence.filter((one) => one.commit === result.commit && (one.current || (result.decision && one.resultId === result.id))));
   const [testing, setTesting] = useState(false);
   const waits = open && current && !overtaken && task.stage !== "dropped";
   const withLead = waits && result.offer?.with === "lead";
@@ -54,6 +56,11 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           {result.steered.word === "yes" && <>{" "}<Button variant="link" className="h-auto px-0" onClick={() => view.show("log")}>See the log</Button></>}
         </p>
       )}
+      {/* Before anything technical. What an earlier result showed is no proof of this one. */}
+      {result.decision?.kind !== "sent_back" ? <Proof evidence={shows} />
+        // How the phase goes on has to be on the screen then.
+        : shows.length > 0 && <More title="What the worker showed">{() => <Proof evidence={shows} />}</More>}
+      <TryIt result={result} phase={phase} view={view} waits={waits} />
       {found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} />}
       {result.gaps.length > 0 && (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
@@ -64,7 +71,6 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
           )}
         </div>
       )}
-      <TryIt result={result} phase={phase} view={view} waits={waits} />
       <div>
         <ul className={ROWS}>
           <li><ChangesRow phase={phase} commit={result.commit} view={view} /></li>
@@ -234,7 +240,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
-    claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),
+    claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
     steered: result.steered, branch: phase.branch, ...commands,
     run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, plan: task.plan.version, account: account && terms(account),
     newest: task.design.latest.number, without: phase.startsWithout?.says, pause: loaded ? { now: pauseFor(project, task) } : undefined, from: loaded ? branchesOf(project) : undefined,
