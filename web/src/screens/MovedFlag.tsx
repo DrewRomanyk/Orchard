@@ -100,7 +100,8 @@ const NotEnough = ({ why }: { why: string }) => <p className="note"><b>Turning i
 export function FlagsAsk({ task, lead }: { task: Task; lead: () => void }) {
   const about = useStanding(task)?.about.filter(({ kind, section }) => kind === "rollout" && section === "needs_you") ?? [];
   const asking = task.rollouts.filter(({ id }) => about.some((item) => item.id === `${task.id}:rollout:${id}`));
-  return asking.map((of) => <FlagAsks key={of.id} task={task} of={of} lead={lead} />);
+  // While it is being turned off it asks nothing yet, so its question then is new and changed under nobody's finger.
+  return asking.map((of) => <FlagAsks key={`${of.id} ${of.asks !== undefined}`} task={task} of={of} lead={lead} />);
 }
 
 function FlagAsks({ task, of: { id, flag, now, asks, notEnough }, lead }: { task: Task; of: Rollout; lead: () => void }) {

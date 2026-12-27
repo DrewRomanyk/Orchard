@@ -292,6 +292,8 @@ impl Orchard {
         otherwise: &'static str,
         play: impl Future<Output = Reply<()>> + Send + 'static,
     ) {
+        // On the heap, because all of it is more than the stack of a thread holds without optimizations.
+        let play = Box::pin(play);
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
             let played = tokio::select! {
@@ -346,12 +348,14 @@ impl Visitor {
             let (many, mut handed_in) = (before(told), self.handed_in.subscribe());
             let there = handed_in.wait_for(|now| *now >= many).await;
             drop(there.expect("this one sends it"));
-            // On the heap, or all of it at once is more than the stack of a thread holds without optimizations.
             let links = told
                 .links
                 .iter()
                 .map(|link| Box::pin(self.link(task, link)));
-            tokio::try_join!(try_join_all(links), self.bring(task, told, told.to))?;
+            tokio::try_join!(
+                try_join_all(links),
+                Box::pin(self.bring(task, told, told.to))
+            )?;
             if !told.rollout.is_empty() {
                 Box::pin(self.let_its_flag_move(task)).await?;
             }

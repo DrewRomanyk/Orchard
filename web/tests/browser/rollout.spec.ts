@@ -76,7 +76,8 @@ test("a flag that waits for the owner stands in the inbox and leads to its quest
   const { mock } = orchard;
   mock.rolls(mock.task("t-index"), { state: "asks", now: "Somebody else moved it to 60%. Shall Orchard go on from there?", asks: { id: "moved_by_hand 60%", yes: "Go on from 60%" }, can: ["yes", "off", "leave"] });
   await orchard.open("needs-you");
-  await page.getByRole("main").getByRole("link", { name: /Somebody else moved it to 60%/ }).click();
+  const row = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Somebody else moved it to 60%." });
+  await row.getByRole("link", { name: /^Flag: / }).click();
   await expect(page.getByRole("button", { name: "Go on from 60%" })).toBeVisible();
   // It moved once more, so the old question is none any more.
   mock.rolls(mock.task("t-index"), { state: "asks", now: "Somebody else moved it to 70%. Shall Orchard go on from there?", asks: { id: "moved_by_hand 70%", yes: "Go on from 70%" }, can: ["yes", "off", "leave"] });
