@@ -1,4 +1,6 @@
-import type { Asks, Id, OfferedModel, Run } from "../api/types.ts";
+import type { Read } from "../api/host.ts";
+import * as paths from "../api/paths.ts";
+import type { Account, Asks, Id, Models, OfferedModel, Run } from "../api/types.ts";
 
 const big = (words: string) => words.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
@@ -40,6 +42,13 @@ export const defaultOf = (list: OfferedModel[] | undefined): string | undefined 
   const usual = list?.find((one) => one.isDefault);
   return usual && modelName(usual.standsFor ?? usual.name);
 };
+
+/** Whether the full name of `model`, or of the default without one, stands only in the tool's list. Asking for that can start the tool. A plugin names no default. */
+export const needsList = ({ kind, plugin }: Account, model: string | undefined): boolean => (model !== undefined ? /^[a-z]+$/.test(model) : kind !== "stand_in" && plugin === undefined);
+
+/** What has to be read before a line can say for good who goes on with these. */
+export const namedBy = (account: Account | undefined, asks: Asks | undefined): Read<Models>[] =>
+  (account && needsList(account, asks?.model) ? [paths.read.models(account.id)] : []);
 
 /** The next run of a new agent. A short name such as "opus" can stand for another model than in the last run, so only the choice counts. */
 export const nextAs = (asks: Asks | undefined): Knows => ({ next: true, ...(asks && { asks }) });
