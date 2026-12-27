@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { Activity, useEffect, useRef, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
@@ -120,5 +120,13 @@ export function Pages() {
     last.current = page;
     return returnToSpot(stayed);
   }, [place]);
-  return <Shell panel={panel}>{panel && !room ? <PanelPage key={panel.at} panel={panel} walk={<Walk brief />} /> : draw(place)}</Shell>;
+  const instead = panel !== undefined && !room;
+  // A task stays there behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would
+  // begin again with a new page. The panel stands first, so that whatever looks for the title finds the one that is seen.
+  return (
+    <Shell panel={panel}>
+      {instead && <PanelPage key={panel.at} panel={panel} walk={<Walk brief />} />}
+      {(!instead || place.path[0] === "tasks") && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}
+    </Shell>
+  );
 }

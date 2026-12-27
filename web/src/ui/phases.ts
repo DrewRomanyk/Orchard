@@ -77,13 +77,19 @@ function buildSteps(task: Task, project: Project | undefined): PhaseStep[] {
 const POINT = { merged: "Merged", flag_some: "On for some people", flag_everyone: "On for everyone" };
 
 function rolloutSteps(task: Task): PhaseStep[] {
-  const known = flagsOf(task).filter(({ artifact }) => artifact.steps.length > 0);
-  const several = known.length > 1;
-  const own = known.flatMap(({ artifact: { id, title, steps } }) => {
-    const next = steps.findIndex(({ reached }) => !reached);
-    return steps.map((step, i): PhaseStep => ({
-      key: `${id}-${i}`, word: several ? `${title}: ${step.title}` : step.title, is: step.reached ? "past" : i === next && next > 0 ? "now" : "later",
-    }));
+  const flags = flagsOf(task);
+  const several = flags.length > 1;
+  const own = flags.flatMap(({ artifact: { id, title, state, steps } }): PhaseStep[] => {
+    // What was read of it before says nothing about now, so such a flag is not done with it.
+    if (state === "gone") return [{ key: id, word: title, is: "left", says: "Gone" }];
+    if (state === "new") return [{ key: id, word: title, is: "now", says: "Not read yet" }];
+    const next = state === "known" ? steps.findIndex(({ reached }) => !reached) : -1;
+    return [
+      ...steps.map((step, i): PhaseStep => ({
+        key: `${id}-${i}`, word: several ? `${title}: ${step.title}` : step.title, is: step.reached ? "past" : i === next && next > 0 ? "now" : "later",
+      })),
+      ...(state === "unknown" ? [{ key: id, word: title, is: "now", says: "Cannot be read now" } as const] : []),
+    ];
   });
   if (own.length > 0) return own;
   const about = { resultId: task.phaseDetails.findLast((phase) => isLast(task, phase))?.result?.id ?? "", flag: task.plan.flag };
@@ -96,6 +102,8 @@ function rolloutSteps(task: Task): PhaseStep[] {
 export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem, "kind" | "phaseId" | "artifactId">): string | undefined {
   if (kind === "approve_design") return "design";
   if (artifactId !== undefined) {
+    // It can be here before what it is about is.
+    if (artifactId === task.pullRequest?.artifactId) return "pull-request";
     const about = task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact;
     return about && (isPull(about) ? "pull-request" : isFlag(about) ? "rollout" : undefined);
   }

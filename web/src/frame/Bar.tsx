@@ -64,10 +64,11 @@ const ACTS = "**:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[
 
 /**
  * What the owner decides here, with what comes next at its left. The filled button stands last, and on a phone on top.
+ * `about` names the exact version, because the page above it can be scrolled to another one.
  * `above` has what belongs to the decision, such as a field. While the owner looks at something else than it rests on, there
  * is only the way back.
  */
-export function Decide({ next, above, children }: { next?: ReactNode; above?: ReactNode; children?: ReactNode }) {
+export function Decide({ about, next, above, children }: { about?: ReactNode; next?: ReactNode; above?: ReactNode; children?: ReactNode }) {
   const covered = useContext(Covered);
   // The next decision takes its place, with other buttons.
   useLayoutEffect(() => goes, []);
@@ -76,6 +77,7 @@ export function Decide({ next, above, children }: { next?: ReactNode; above?: Re
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
         {!covered && above}
         <div className={`flex items-center justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:items-start @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>
+          {!covered && about && <p className="self-center text-sm @max-3xl:order-last @max-3xl:min-h-0! @max-3xl:basis-full @max-3xl:text-center">{about}</p>}
           {next && <p className="flex-1 self-center text-sm text-muted-foreground @max-3xl:hidden">{next}</p>}
           {covered ? <Button onClick={covered.leave}>{covered.back}</Button> : children}
         </div>

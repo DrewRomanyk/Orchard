@@ -103,8 +103,8 @@ export function placeIn(task: Task, project: Project | undefined, params: URLSea
     const at = newer || edits && task.stage !== "dropped" ? "design" : now;
     return { at, phase, named, leads: at === "design" && !params.has("rev") && !params.has("read") ? undefined : "design" };
   }
-  // A newer revision waits. Whatever the worker needs from the owner comes first.
-  const waits = newer && !own && show === null && !["asks", "result", "stopped"].includes(phase?.status ?? "");
+  // A newer revision waits. Whatever the worker needs from the owner comes first, and so does a pull request that they came to send.
+  const waits = newer && !own && show === null && !(params.has("send") && ["pull-request", "reviewers"].includes(now as string)) && !["asks", "result", "stopped"].includes(phase?.status ?? "");
   const at = waits ? "design" : now;
   if (show === "rollout") return { at, phase, named, leads: "rollout" };
   const step = STEPS.find((one) => one === show);

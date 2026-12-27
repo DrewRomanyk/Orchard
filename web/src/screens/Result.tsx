@@ -296,10 +296,12 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const next = <Follows view={view} />;
   const says = result.offer?.because || own || tested.old || (last && !back && !only);
 
+  // The address can have led to another step, or the page can be scrolled to one.
+  const exact = <><Inert text={phase.name} />, commit <code>{short(result.commit)}</code></>;
   let dock: ReactNode;
   if (back) {
     dock = (
-      <Decide above={(
+      <Decide about={exact} above={(
         <>
           <OldWords words={words} set={set} />
           <Field label="What should change?" hint={!repair ? undefined : note === repair ? "The Lead wrote this. You can change it. The worker gets what stands here when you send it." : "The worker gets your words. Those of the Lead stay with the result."}>
@@ -317,7 +319,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     );
   } else if (yes.asked) {
     dock = (
-      <Decide above={yes.asked}>
+      <Decide about={exact} above={yes.asked}>
         {goBack}
         <Act {...yes.act} change={change} shown={shown} off={sends && isReady(one) && one.off} />
       </Decide>
@@ -334,7 +336,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide next={next}>
+      <Decide about={exact} next={next}>
         {!failed && changes}
         {last && !one.refusal ? (
           <Ways<Way> plain={failed} of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {

@@ -4,7 +4,7 @@ import type { Account, Phase, Project, Task } from "../api/types.ts";
 import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
 import { hasRollout, phasesOf } from "../ui/phases.ts";
-import { cameBack, go, href, withPanel, type Params } from "../ui/route.ts";
+import { cameBack, closePanel, go, href, withPanel, type Params } from "../ui/route.ts";
 import { focusOn, useAnswered, useDraft, useRead, useStatus, useWide } from "../ui/use.ts";
 import { placeIn } from "../ui/way.ts";
 import { ArtifactPage } from "./Artifact.tsx";
@@ -146,7 +146,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const asks = at !== "design" && hasBar(question, task);
   const waits = typeof at === "string" ? at === "ok" : phase?.status === "result";
   const bar = !dropped && !asks && waits && phase?.result && !phase.result.decision ? phase : undefined;
-  const covers = bar && coversIn(panel, task, bar);
+  const covers = coversIn(panel, task, bar);
   const { latest, publication, edit } = task.design;
   const parts = {
     design: { to: address({ show: "design" }), lead: toDesign },
@@ -172,7 +172,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                   <DesignView view={view} revision={rev} exact={exact} bar={at === "design"} />
                 </Part>
               )}
-              <Changes view={view} artifacts={artifacts} bar={bar} named={named} asked={typeof at === "string" && at !== "design" ? undefined : phase} />
+              <Changes view={view} artifacts={artifacts} bar={bar} merges={!dropped && at === "merged"} named={named} asked={typeof at === "string" && at !== "design" ? undefined : phase} />
               {hasRollout(task) && <Rollout task={task} project={project} artifacts={artifacts} />}
               <ArtifactsPart task={task} {...artifacts} />
             </Covered>
@@ -185,11 +185,18 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   );
 }
 
-/** Beside the page can stand other changes than those of the result that waits. Nobody says yes to it while they read those. */
-function coversIn(panel: string | undefined, task: Task, bar: Phase): Covers | undefined {
+/**
+ * Beside the page can stand something else than what the owner decides about: other changes or checks than those of the result that
+ * waits, or older changes while anything else waits. Nobody says yes while they read those.
+ */
+function coversIn(panel: string | undefined, task: Task, bar: Phase | undefined): Covers | undefined {
   const [what, taskId, phaseId, ...rest] = panel?.split(".") ?? [];
-  if (what !== "changes" || taskId !== task.id) return undefined;
-  const shown = rest.length ? rest.join(".") : task.phaseDetails.find(({ id }) => id === phaseId)?.save?.commit;
+  if (what !== "changes" && what !== "checks" || taskId !== task.id) return undefined;
+  const phase = task.phaseDetails.find(({ id }) => id === phaseId);
+  const newest = phase?.save?.commit ?? phase?.result?.commit;
+  const shown = rest.join(".") || newest;
+  if (!bar) return what === "checks" || shown?.split("..").at(-1) === newest ? undefined : { back: "Close these older changes", leave: closePanel };
   const { commit } = bar.result!;
-  return shown === commit ? undefined : { back: "See the changes of this result", leave: () => go(withPanel(location.hash, panelOf("changes", bar, commit)), { replace: true }) };
+  if (what === "checks" ? phaseId === bar.id : shown === commit) return undefined;
+  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, what === "checks" ? panelOf(what, bar) : panelOf(what, bar, commit)), { replace: true }) };
 }

@@ -72,4 +72,7 @@ test("a newer revision of the design comes first, unless the worker needs the ow
     assert.equal(at(task([phase("build", status), phase("review", "blocked")], edit), "")[0], place, status);
   }
   assert.equal(at(task([phase("build", "working")], { ...edit, stage: "dropped" }), "")[0], "phase-build");
+  const done = task([phase("build", "done")], edit);
+  assert.deepEqual([at(done, "", github)[0], at(done, "send=one.1", github)[0]], ["design", "pull-request"], "whoever came to send it gets the form");
+  assert.equal(at(task([phase("build", "working")], edit), "send=one.1", github)[0], "design", "there is nothing to send");
 });

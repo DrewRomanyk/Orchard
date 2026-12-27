@@ -9,7 +9,7 @@ const task = (phases: Phase[], more: object = {}) => ({
   id: "t", stage: "open", onlyReads: false, design: { latest: { number: 2 }, publication: { revision: 2 } }, plan: { merged: [], words: [] }, requests: [], phaseDetails: phases, artifacts: [], ...more,
 }) as unknown as Task;
 const github = { upstream: { host: "github.com" } } as Project;
-const flag = (id: string, title: string, reached: boolean[]) => ({ linkId: `l-${id}`, artifact: { id, title, icon: "flag", steps: reached.map((is, i) => ({ title: `Step ${i + 1}`, reached: is })) } });
+const flag = (id: string, title: string, reached: boolean[]) => ({ linkId: `l-${id}`, artifact: { id, title, icon: "flag", state: "known", steps: reached.map((is, i) => ({ title: `Step ${i + 1}`, reached: is })) } });
 const says = (of: Task, project?: Project) => phasesOf(of, project).map(({ word, steps }) => `${word}: ${steps.map((step) => `${step.word}${step.says ? ` ${step.says}` : ""} ${step.is}`).join(", ")}`);
 
 test("a task has only the phases that it needs", () => {
@@ -35,6 +35,11 @@ test("the rollout has the steps that the flag reports, and without one only what
   assert.equal(rollout({ artifacts: [flag("f", "New timer", [false, false])] }), "Rollout: Step 1 later, Step 2 later", "nothing is at work on a flag that is off");
   assert.equal(rollout({ artifacts: [flag("f", "One", [true]), flag("g", "Two", [false])] }), "Rollout: One: Step 1 past, Two: Step 1 later");
   assert.equal(rollout({ plan: { merged: [], words: [], flag: "timer" } }), "Rollout: On for some people later, On for everyone later");
+  const [one] = [flag("f", "New timer", [true, true])];
+  const not = (state: string) => rollout({ artifacts: [{ ...one, artifact: { ...one.artifact, state } }] });
+  assert.equal(not("gone"), "Rollout: New timer Gone left", "what was read of it once is not how it is");
+  assert.equal(not("unknown"), "Rollout: Step 1 past, Step 2 past, New timer Cannot be read now now");
+  assert.equal(not("new"), "Rollout: New timer Not read yet now");
   assert.equal(phasesOf(task(work), undefined).length, 2, "without a flag there is no rollout");
 });
 
