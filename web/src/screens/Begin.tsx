@@ -7,6 +7,7 @@ import { Tick } from "../components/choice.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
+import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
@@ -150,7 +151,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const known = useUsual(view, whyNot, phase);
   const { usual, sure } = known;
   // Whoever goes on in this phase with the same account is asked for the same.
-  const agent = useAgent(`${phase.id} ${last?.generation ?? 0}`, known, last ? undefined : project, accounts);
+  const agent = useAgent(`${phase.id} ${last?.generation ?? 0}`, known, last ? undefined : project, accounts, lastOfAgent(task, phase));
   const { accountId: chosen } = agent;
   const newer = last && phase.newerBase;
   const would = useRead(newer ? paths.read.newerBase(phase.id, newer, phase.save?.number ?? 0) : undefined);

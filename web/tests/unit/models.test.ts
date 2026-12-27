@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultOf, exactName, inFull, isGone, isShort, listed, modelName, modelOf, realName, takesDefault } from "../../src/talk/models.ts";
+import { defaultOf, exactName, goesOnAs, inFull, isGone, isSameAgent, isShort, listed, modelName, type LastRun, modelOf, nextAs, realName, takesDefault } from "../../src/talk/models.ts";
 import { clock } from "../../src/ui/words.ts";
 
 test("a model has the name that people read, and one that nobody knows stays as it is", () => {
@@ -49,11 +49,27 @@ test("the model that answered counts, then the one that was asked for, and witho
   // Another model stepped in, and the last one that answered is the one at work.
   assert.equal(modelOf({ asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] }), "claude-sonnet-5-6");
   assert.equal(modelOf({ asks, models: [{ name: "claude-opus-5-6", answered: true }, { name: "claude-haiku-5-5", answered: true }] }), "claude-haiku-5-5");
+  // The tool can take another model for the same short name by now, so what the last run had says nothing about the next one.
+  assert.deepEqual([modelOf(nextAs(asks)), modelOf(nextAs({ effort: "high" })), modelOf(nextAs(undefined))], ["opus", undefined, undefined]);
+});
+
+test("the agent that goes on keeps its model, and only another model or account ends that", () => {
+  // What answered in the last run says nothing about that. The Host does.
+  const run = { accountId: "a", models: [{ name: "claude-sonnet-5-6", answered: true }], model: "claude-opus-5-6" } as LastRun;
+  assert.equal(modelOf(goesOnAs(undefined, run)), "claude-opus-5-6", "also one that its tool took by itself");
+  assert.equal(modelOf(goesOnAs({ effort: "low" }, run)), "claude-opus-5-6");
+  assert.equal(modelOf(goesOnAs({ model: "opus" }, { ...run, asks: { model: "opus" } })), "opus", "a chosen name is asked for again, whatever it stands for now");
+  const unknown = goesOnAs(undefined, { ...run, model: undefined });
+  assert.deepEqual([modelOf(unknown), unknown.keeps, takesDefault(unknown)], [undefined, true, false], "nobody may call that the default");
+  assert.deepEqual([isSameAgent(run, "a", undefined), isSameAgent(run, "a", { effort: "low" }), isSameAgent(run, "a", { model: "opus" }), isSameAgent(run, "b", undefined)], [true, true, false, false]);
+  // The page asks for it by its full name, so that nobody else can take its place. The Host has the same rule.
+  assert.deepEqual([isSameAgent(run, "a", { model: "claude-opus-5-6" }), isSameAgent(run, "a", { model: "claude-sonnet-5-6" }), isSameAgent(run, "b", { model: "claude-opus-5-6" })], [true, false, false]);
+  assert.equal(isSameAgent({ ...run, asks: { model: "opus" } }, "a", undefined), false, "nobody knows what the tool takes by itself then");
 });
 
 test("only a run that takes the default now is told its name", () => {
   const at = "2026-12-26T10:00:00Z";
-  assert.deepEqual([takesDefault({ next: true }), takesDefault({ startedAt: at }), takesDefault({})], [true, true, false]);
+  assert.deepEqual([takesDefault(nextAs(undefined)), takesDefault({ startedAt: at }), takesDefault({})], [true, true, false]);
   assert.equal(takesDefault({ startedAt: at, endedAt: at }), false, "the default can have been another one then");
 });
 

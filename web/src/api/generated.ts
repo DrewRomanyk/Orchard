@@ -2749,6 +2749,17 @@ export type Phase = {
   /** Set while a new worker cannot start, in plain words. */
   handoffBlocked?: string,
   waitsFor?: PhaseWait,
+  /** See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task. */
+  partOf?: string,
+  sharesAgent?: boolean,
+  /**
+   * The run whose agent goes on here, with the model that it had, unless the owner chooses another
+   * account or model. Its tool can still refuse, and then a new one takes over. Also there while the
+   * step has to wait for the one before. Absent once it is done, and if it is known that a new one begins.
+   * Some reasons show only at the start, such as a conversation that is too long, or another person
+   * signed in since.
+   */
+  sameAgent?: RunOfTask,
 };
 
 export type PhaseLine = {
@@ -3580,6 +3591,14 @@ export type RunChecks = {
   /** The newest save, and what every required check said about it. */
   commit: string,
   checks: Array<SeenCheck>,
+};
+
+/** A run of any step of the same task. */
+export type RunOfTask = {
+  phaseId: string,
+  generation: number,
+  /** The model that this agent keeps, also if another one stepped in. Absent if nobody knows it. */
+  model?: string,
 };
 
 /** Two tasks can have the same commit. Then it counts for both, and this names the first. */
@@ -4985,6 +5004,16 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+  /**
+   * The name of the phase that it belongs to. What is called a phase here is a step of it. Absent if
+   * the workflow is a flat list.
+   */
+  partOf?: string,
+  /**
+   * Present if the agent of that phase does it, in one conversation with the other steps there that
+   * have this. Any other step has an agent of its own.
+   */
+  sharesAgent?: boolean,
   /** Present if it is the independent review, which ends with a word. */
   review?: boolean,
   /**
@@ -5195,7 +5224,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PartKind: ["extension", "kind", "connector", "runner"],
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
-  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],

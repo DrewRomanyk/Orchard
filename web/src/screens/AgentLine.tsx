@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Agent as Is } from "../talk/Agent.tsx";
-import { isGone, modelName, type Knows } from "../talk/models.ts";
+import { defaultOf, goesOnAs, isGone, isSameAgent, listed, modelName, nextAs, realName, type Knows, type LastRun } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
@@ -36,6 +36,28 @@ export function AgentWords({ account, of = {}, ...rest }: { account: Account; of
   );
 }
 
+/**
+ * Who does the next run, in the same words as `AgentWords`. `goesOn` is the last run of the agent that would go on, see
+ * `lastOfAgent`.
+ */
+export function NextAgent({ account, asks, goesOn, ...rest }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined; unasked?: boolean }) {
+  return <AgentWords account={account} of={goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks)} {...rest} />;
+}
+
+/**
+ * Its tool can still refuse to go on. Then a new agent begins in the same run, and that can have another model if nobody named
+ * one. `unasked` as for `Agent`.
+ */
+export function IfNew({ account, asks, goesOn, unasked = false }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined; unasked?: boolean }) {
+  const same = goesOn && account.kind !== "stand_in" && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
+  const asked = same !== undefined && !unasked && account.plugin === undefined;
+  const offered = useRead(asked ? paths.read.models(account.id) : undefined);
+  if (!same || (asked && !offered.value && !offered.refusal)) return null;
+  const list = offered.value?.models, usual = defaultOf(list);
+  if (usual && listed(same.model, list) === usual) return null;
+  return <p className="text-muted-foreground">If it cannot go on, a new agent takes over{usual ? <> with <Inert text={realName(usual, list!)} /></> : <>, and <Inert text={account.name} /> chooses its model</>}.</p>;
+}
+
 /** What the owner has to know about an agent before their tap starts it. Nothing of it is folded. */
 export function BeforeStart({ account, who, alone = false }: {
   account: Account;
@@ -62,6 +84,10 @@ export interface AgentChoice extends Choosing {
   accountId: Id | undefined;
   /** What a tap starts and sends. */
   takes: Takes | undefined;
+  /** The last run of the agent that would go on here, see `lastOfAgent`. */
+  goesOn: LastRun | undefined;
+  /** That one goes on, and nobody knows which model it keeps. */
+  keepsUnknown: boolean;
   /** The project has no agent, and the owner sees that the one they took becomes it. */
   keeps: boolean;
   /** Absent if the project has one, and until the owner took another agent. */
@@ -70,15 +96,24 @@ export interface AgentChoice extends Choosing {
   receipt: (account: string) => string;
 }
 
-export function useAgent(about: string, { usual, sure }: { usual: Agent | undefined; sure: boolean }, project: Project | undefined, accounts: Account[] | undefined): AgentChoice {
+/**
+ * An agent that goes on keeps the model that it had, also if that is not the default any more. So without another choice the
+ * page names that one, and the tap asks for it.
+ */
+export function useAgent(about: string, { usual, sure }: { usual: Agent | undefined; sure: boolean }, project: Project | undefined, accounts: Account[] | undefined, goesOn?: LastRun): AgentChoice {
   const choosing = useChosen(about, usual);
   // Who was offered an agent takes another one for this task only, unless they say more.
   const [yes = usual === undefined, set] = useState<boolean>();
-  const { agent, picked } = choosing;
+  const { picked } = choosing;
+  const real = accounts?.some(({ id, kind }) => id === goesOn?.accountId && kind !== "stand_in");
+  const kept = real && goesOn && choosing.agent && choosing.agent.asks?.model === undefined && isSameAgent(goesOn, choosing.agent.accountId, undefined) ? goesOn : undefined;
+  const agent = kept?.model === undefined ? choosing.agent : { ...choosing.agent!, asks: { ...choosing.agent!.asks, model: kept.model } };
+  const named = useTakes(kept ? undefined : agent, accounts);
   const offers = project !== undefined && !project.agent && picked && agent?.accountId !== usual?.accountId;
   const keeps = offers && yes;
   return {
-    ...choosing, sure, accountId: agent?.accountId, takes: useTakes(agent, accounts),
+    ...choosing, agent, sure, accountId: agent?.accountId, goesOn, keepsUnknown: kept !== undefined && kept.model === undefined,
+    takes: kept ? { ...agent!, ...(kept.model !== undefined && { listed: true }) } : named,
     keeps, receipt: (account) => (keeps ? ` New tasks in ${project.name} use ${account} from now on.` : ""), ...(offers && { keep: { yes, set } }),
   };
 }
@@ -106,19 +141,27 @@ export function AgentLine({ accounts, of, whyNot, phase, alone = false }: {
   /** See `ModelPicker` and `BeforeStart`. */
   alone?: boolean;
 }) {
-  const { agent, accountId, pick, keep, takes } = of;
+  const { agent, accountId, pick, keep, takes, goesOn, keepsUnknown } = of;
   const account = accounts?.find((a) => a.id === accountId);
   if (!accounts) return <p className="text-muted-foreground">The accounts have not loaded.</p>;
   if (accounts.length === 0) return <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Agents and plans</a>.</p>;
   if (!account && !of.sure) return <p className="text-muted-foreground">The agent has not loaded.</p>;
   const before = phase?.chosenBefore ?? [];
+  const was = goesOn && goesOn.asks?.model === undefined ? accounts.find(({ id, kind }) => id === goesOn.accountId && kind !== "stand_in") : undefined;
+  const same = was && {
+    title: "Same model", says: `The same agent goes on${goesOn!.model === undefined ? "" : ` with ${modelName(goesOn!.model)}`}`,
+    chosen: accountId === was.id && (keepsUnknown || (goesOn!.model !== undefined && agent?.asks?.model === goesOn!.model)),
+    onPick: () => pick({ accountId: was.id, ...(accountId === was.id && agent?.asks?.effort !== undefined && { asks: { effort: agent.asks.effort } }) }),
+  };
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
+        <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
         {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
       </div>
       {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
+      {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}
+      {account && takes && goesOn && !isSameAgent(goesOn, account.id, takes.asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
       {account && alone && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
       {account && <BeforeStart account={account} who="worker" alone={alone} />}

@@ -9,11 +9,13 @@ import { Agent } from "../talk/Agent.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
+import { lastOfAgent } from "../ui/phases.ts";
+import { nextAs } from "../talk/models.ts";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useWords } from "../ui/use.ts";
 import { askedWord, count, requestWord } from "../ui/words.ts";
-import { AgentWords, BeforeStart, NotListed } from "./AgentLine.tsx";
+import { AgentWords, BeforeStart, IfNew, NextAgent, NotListed } from "./AgentLine.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { answering, follows, questionChanged, useAnswering, wentOn, wording } from "./answer.ts";
 import { chosenAccount, instructions, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, undecided, whyFinal } from "./facts.ts";
@@ -287,9 +289,11 @@ export const ContinueYourself = ({ phase, account, when }: { phase: Phase; accou
 export function GoesOnWith({ account, phase, view }: { account: Account; phase: Phase; view: TaskView }) {
   const why = notReady(account);
   const held = isHeld(view.task, view.project);
+  const goesOn = lastOfAgent(view.task, phase);
   return (
     <>
-      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} of={{ next: true, ...(phase.run?.asks && { asks: phase.run.asks }) }} />.</p>
+      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <NextAgent account={account} asks={phase.run?.asks} goesOn={goesOn} />.</p>
+      <IfNew account={account} asks={phase.run?.asks} goesOn={goesOn} />
       <NotListed account={account} asks={phase.run?.asks} alone />
       <DesignWaits view={view} />
       <BeforeStart account={account} who="worker" />
@@ -327,7 +331,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
       <p className="text-muted-foreground">
         {starts
-          ? <>Asking starts it with {account ? <AgentWords account={account} of={{ next: true, ...(lead.asks && { asks: lead.asks }) }} /> : <Inert text={lead.accountId} />}.</>
+          ? <>Asking starts it with {account ? <AgentWords account={account} of={nextAs(lead.asks)} /> : <Inert text={lead.accountId} />}.</>
           : "It is at work now and gets this question too. Nothing else starts."}
       </p>
       {starts && account && <NotListed account={account} asks={lead.asks} />}

@@ -1192,6 +1192,24 @@ sent! {
         /// Set while a new worker cannot start, in plain words.
         handoff_blocked: String,
         waits_for: PhaseWait,
+        /// See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task.
+        part_of: String,
+        shares_agent: bool,
+        /// The run whose agent goes on here, with the model that it had, unless the owner chooses another
+        /// account or model. Its tool can still refuse, and then a new one takes over. Also there while the
+        /// step has to wait for the one before. Absent once it is done, and if it is known that a new one begins.
+        /// Some reasons show only at the start, such as a conversation that is too long, or another person
+        /// signed in since.
+        same_agent: RunOfTask,
+    }
+
+    /// A run of any step of the same task.
+    struct RunOfTask {
+        phase_id: Id,
+        generation: i64,
+        ;
+        /// The model that this agent keeps, also if another one stepped in. Absent if nobody knows it.
+        model: String,
     }
 
     struct Run {
@@ -2152,6 +2170,12 @@ sent! {
         read_only: bool,
         skills: Vec<String>,
         ;
+        /// The name of the phase that it belongs to. What is called a phase here is a step of it. Absent if
+        /// the workflow is a flat list.
+        part_of: String,
+        /// Present if the agent of that phase does it, in one conversation with the other steps there that
+        /// have this. Any other step has an agent of its own.
+        shares_agent: bool,
         /// Present if it is the independent review, which ends with a word.
         review: bool,
         /// Whom the workflow suggests to accept its result. Absent if that is the owner. It

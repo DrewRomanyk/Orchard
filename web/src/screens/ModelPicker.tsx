@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.t
 import { heading } from "../components/popup.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Agent as Is } from "../talk/Agent.tsx";
-import { defaultOf, inFull, isGone, listed, modelName, realName } from "../talk/models.ts";
+import { defaultOf, inFull, isGone, listed, modelName, nextAs, realName } from "../talk/models.ts";
 import { ToolSign } from "../talk/ToolSign.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Place, When } from "../ui/parts.tsx";
@@ -31,6 +31,8 @@ interface Picking {
   whyNot: (account: Account) => string | undefined;
   /** It starts while nobody looks on. A wrong name would fail then, so the owner can only write one if the tool has no full list. */
   alone?: boolean;
+  /** The agent that goes on keeps its model, and nobody knows which one that is. */
+  keeps?: boolean;
   /** What the owner chose here before, or what somebody suggests. */
   before?: { title: string; agents: Agent[] } | undefined;
   others?: Other[];
@@ -57,7 +59,7 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
   const [open, setOpen] = useState(false);
   // Only the Host is asked for these, so they are there once it opens.
   useRead(paths.read.favorites);
-  const { accounts, chosen, onPick, others } = picking;
+  const { accounts, chosen, onPick, others, keeps } = picking;
   const account = accounts.find((one) => one.id === chosen?.accountId);
   const field = useRef<HTMLInputElement>(null);
   const closing = <T extends unknown[]>(then: (...all: T) => void) => (...all: T) => { setOpen(false); then(...all); };
@@ -65,7 +67,7 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={<Button id={id} variant={quiet ? "ghost" : "outline"} size="sm" className={quiet ? "min-w-0 font-normal text-muted-foreground data-disabled:border-transparent" : "min-w-0"} focusableWhenDisabled disabled={disabled} />}>
         <span className="sr-only">{called}: </span>
-        <span className="min-w-0 truncate">{account ? <Is account={account} of={{ next: true, ...(chosen?.asks && { asks: chosen.asks }) }} listed exact={!setting} /> : others?.find((one) => one.chosen)?.title ?? none}</span>
+        <span className="min-w-0 truncate">{account ? <Is account={account} of={{ ...nextAs(chosen?.asks), ...(keeps && { keeps }) }} listed exact={!setting} /> : others?.find((one) => one.chosen)?.title ?? none}</span>
         <ChevronDown />
       </PopoverTrigger>
       <PopoverContent aria-label={called} // Above its button it would grow upward with each answer, and move what is under a finger.
@@ -116,7 +118,7 @@ function useSaid(accounts: Account[]) {
   };
 }
 
-function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, before, others = [], children, field }: Picking & { onEffort: (next: Agent) => void; field: React.RefObject<HTMLInputElement | null> }) {
+function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, keeps = false, before, others = [], children, field }: Picking & { onEffort: (next: Agent) => void; field: React.RefObject<HTMLInputElement | null> }) {
   const favorites = useRead(paths.read.favorites).value;
   const said = useSaid(accounts);
   const arrived = useArrived(accounts, accounts.map((one) => said.list(one)));
@@ -144,7 +146,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
   // On a phone the favorites would leave no room for what the owner just asked for.
   useLayoutEffect(() => { if (unfolds.current && scroller.current) scroller.current.scrollTop += unfolds.current.getBoundingClientRect().top - scroller.current.getBoundingClientRect().top; unfolds.current = null; }, [folded]);
   const draw = (one: Row, group: string, agent = taken(one, chosen?.asks)) => (
-    <Line key={one.id} row={one} group={group} chosen={isChosen(one, chosen)} share={said.share(one)} twin={accounts.some((other) => other.id !== one.account.id && other.kind === one.account.kind)}
+    <Line key={one.id} row={one} group={group} chosen={!keeps && isChosen(one, chosen)} share={said.share(one)} twin={accounts.some((other) => other.id !== one.account.id && other.kind === one.account.kind)}
       favorite={one.mark !== undefined && Boolean(favorites?.some(({ accountId, model }) => accountId === one.account.id && model === one.mark))} hold={hold}
       onStar={() => fold(shut)} onPick={() => onPick(agent)} />
   );

@@ -19,7 +19,7 @@ export function Agent({ account, of, bare = false, listed = false, unasked = fal
   const model = of && modelOf(of);
   const simple = account.kind === "stand_in";
   // Only a short name and the default need the tool's list. Asking for it can start the tool. A plugin names no default.
-  const byItself = of !== undefined && !simple && model === undefined;
+  const byItself = of !== undefined && !simple && model === undefined && !of.keeps;
   const asks = !unasked && (byItself ? account.plugin === undefined && takesDefault(of) : model !== undefined && (listed || isShort(model)));
   const list = useRead(asks ? paths.read.models(account.id) : undefined).value?.models;
   const twin = accounts?.some(({ id, kind }) => id !== account.id && kind === account.kind) ?? false;
@@ -29,7 +29,7 @@ export function Agent({ account, of, bare = false, listed = false, unasked = fal
   const named = !unnamed && (twin || simple || (!of && !bare));
   const effort = of?.asks?.effort;
   const says = [
-    ...(model !== undefined ? [inFull(model, list)] : unnamed ? [`${account.name}${inSentence ? ", which" : ""} ${of.next ? "chooses" : "chose"} the model${usual ? ` (now ${realName(usual, list!)})` : ""}`] : usual ? [realName(usual, list!)] : []),
+    ...(model !== undefined ? [inFull(model, list)] : of?.keeps && !simple ? ["Same model"] : unnamed ? [`${account.name}${inSentence ? ", which" : ""} ${of.next ? "chooses" : "chose"} the model${usual ? ` (now ${realName(usual, list!)})` : ""}`] : usual ? [realName(usual, list!)] : []),
     ...(effort ? [effort] : []),
   ].join(" · ");
   return (
