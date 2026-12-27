@@ -630,8 +630,9 @@ took back since. The older Orchard asks you again, as far as it has these:
   - people whose comments go to an agent
   - kinds, with what you set differently there, and plugins with their accounts
   - connected tools: connect each of them again
-Checks that still waited do not run. Accepted work that is not in your repository yet, and that you \
-took back since, is open again with the phases after it.
+Checks that still waited do not run. Accepted work whose branch is not in your repository yet is \
+open again, with the phases after it, if you opened it again, dropped it or put its project away \
+since, or if the newer data cannot be read.
 All else is as it was then. A project that you paused or put away since is not, and an account that \
 you removed since is there again. Look at these before you start work.";
 

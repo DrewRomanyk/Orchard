@@ -185,7 +185,7 @@ If it says that runs may still work, start the newer Orchard once, so that it en
 - kinds, with what you set differently there, and plugins with their accounts
 - connected tools: connect each of them again
 
-Checks that still waited do not run. Accepted work that is not in your repository yet, and that you took back since, is open again with the phases after it. **All else is as it was then.** A project that you paused or put away since is not, and an account that you removed since is there again. Look at these before you start work.
+Checks that still waited do not run. Accepted work whose branch is not in your repository yet is open again, with the phases after it, if you opened it again, dropped it or put its project away since, or if the newer data cannot be read. **All else is as it was then.** A project that you paused or put away since is not, and an account that you removed since is there again. Look at these before you start work.
 
 **What you did with the newer Orchard is not there afterwards.** It is in a folder with a name like `newer-2026-12-24-213005` in `~/.local/share/orchard/private`, on a Mac in `~/Library/Application Support/Orchard/private`. Delete that once you are sure that you need nothing in it. What already reached your repository or GitHub stays there.
 

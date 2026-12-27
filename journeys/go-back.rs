@@ -556,7 +556,7 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
             "people whose comments go to an agent",
             "plugins with their accounts",
             "connect each of them again",
-            "Accepted work that is not in your repository yet, and that you took back since,",
+            "is open again, with the phases after it, if you opened it again",
             "Checks that still waited do not run.",
             "A project that you paused",
         ] {
