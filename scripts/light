@@ -1,0 +1,58 @@
+#!/bin/bash
+# light <command>: runs a small job beside a heavy one, in one of two places. Waits if both are taken,
+# and whoever came first is first.
+#   light mise exec -- cargo test --locked -p orchard-host --test sign-in
+# For single test files, one crate and a review's own cases. Whole checks, all browser tests and Cargo
+# for the whole workspace belong behind heavy.lock.
+# It ends with 73 and does nothing if the disk is too full, which stopped this computer twice.
+[ $# -gt 0 ] || { echo "Usage: light <command>" >&2; exit 2; }
+here=$HOME/.cache/orchard
+room() {
+  local used free
+  read -r used free < <(df --output=used,avail -BG / | tail -1 | tr -d G)
+  [ "$used" -le "${LIGHT_MOST_USED:-300}" ] && [ "$free" -ge "${LIGHT_LEAST_FREE:-25}" ] && return
+  echo "light: the disk has $used GB used and $free GB free, so nothing runs. Allowed are 300 GB used at most and 25 GB free at least. Ask who can let go of the target folder of a finished worktree." >&2
+  exit 73
+}
+# Inside another light one, a place is ours already. Two that wait for a second one would never end.
+inside() {
+  local pid=$$ fd
+  while [ "${pid:-0}" -gt 1 ]; do
+    for fd in /proc/"$pid"/fd/*; do
+      case "$(readlink "$fd" 2>/dev/null)" in "$here"/light-[12].lock) return 0 ;; esac
+    done
+    pid=$(sed -n 's/^PPid:\t//p' /proc/"$pid"/status 2>/dev/null)
+  done
+  return 1
+}
+take() {
+  for n in 1 2; do
+    exec 9>"$here/light-$n.lock"
+    flock -n 9 && return
+  done
+  exec 9>&-
+  return 1
+}
+room
+if ! inside; then
+  # Only the first one looks for a place, and the others wait at the gate in their order.
+  exec 8>"$here/light-gate.lock"
+  flock -n 8 || { echo "light: others came first, so this waits" >&2; flock 8 || exit 1; }
+  until take; do sleep 0.2 8>&-; done
+  exec 8>&-
+  room
+  echo "light: place $n of 2" >&2
+fi
+export CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=2
+# Playwright takes half of all cores and knows no variable for it.
+case " $* " in
+  *" --workers"* | *" -j "*) ;;
+  *playwright\ test* | *test:browser* | *test:host*) set -- "$@" --workers=2 ;;
+esac
+# Without the lock, so that something it leaves behind does not keep the place.
+nice -n 5 "$@" 9>&- <&0 &
+child=$!
+trap 'kill -TERM $child 2>/dev/null' TERM INT HUP
+wait $child; code=$?
+while kill -0 $child 2>/dev/null; do wait $child; code=$?; done
+exit $code

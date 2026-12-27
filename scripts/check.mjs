@@ -122,6 +122,14 @@ const steps = [];
 const step = (name, command, more = {}) => steps.push({ name, command, after: [], parts: [{ name, reached: need => reaches(need, name) }], ...more });
 /** Tests that run several times. They count until their file changes again. */
 const repeated = (file, times) => ({ name: `${file}, ${times} times`, file, reached: (_, files) => files.includes(file) });
+/**
+ * Where lane.mjs gives each side processors of its own, the page tests run beside everything else, and `alone` counts
+ * within a side. The page is built once before both, because a Host reads its files while it starts.
+ */
+const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ...outside } = process.env;
+const isSplit = Boolean(flags.browser && pagesOn && othersOn);
+const countOf = (range) => range.split("-").reduce((from, to) => to - from + 1);
+const isOfPages = one => one.isPlaywright || one.name === "Web";
 const reports = join(target_directory, "check");
 const reportOf = name => join(reports, name.replaceAll(/[^\w-]+/g, "-") + ".json");
 const python = ["uv", "run", "--python", "3.13.12"];
@@ -131,7 +139,7 @@ step("Script: choice", [process.execPath, "--test", "scripts/first-wrong.test.mj
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
 // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
-const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : long ? availableParallelism() : 9;
+const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : isSplit ? countOf(othersOn) : long ? availableParallelism() : 9;
 const rustTests = (name, ...args) => [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), "--write", reportOf(name), ...(flags.verbose ? ["--verbose"] : []), ...args];
 /** Each program of tests as a part of a step. */
 const programParts = (programs) => programs.map(one => ({ name: one.source, file: one.source, program: one, reached: need => reachesProgram(need, one) }));
@@ -212,7 +220,7 @@ if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
 else leftOut.push("The tests of scripts/tidy.mjs");
-if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs"]);
+if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs", "scripts/lane.test.mjs"]);
 else leftOut.push("The tests of scripts/join.mjs");
 
 if (need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
@@ -268,6 +276,13 @@ if (!flags.list && (need.web || flags.browser || always.length + tagged.length >
   process.exit(1);
 }
 
+if (isSplit) {
+  const build = "Web: build the page";
+  for (const one of steps) if (isOfPages(one) || one.name === "Rust: the tests") one.after.push(build);
+  step(build, ["pnpm", "--dir", "web", "exec", "vite", "build", "--logLevel", "warn"]);
+  steps.unshift(steps.pop());
+}
+
 const head = ask("git", "rev-parse", "HEAD").trim();
 /** What passed on an earlier commit, by the commit where it really ran, and nothing since can reach it. */
 const kept = new Map();
@@ -312,7 +327,7 @@ function sayKept() {
 const MOST = 3;
 // Many tests start whole programs. With ten threads for each file, some of them came too late.
 // A short job leaves room for others on the same computer, because it does not wait for them.
-const env = { ...(!long && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long ? "5" : "3", ...process.env };
+const env = { ...(!long && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long ? "5" : "3", ...outside, ...(isSplit && { ORCHARD_PAGE_IS_BUILT: "1" }) };
 const seconds = (from) => ((performance.now() - from) / 1000).toFixed(1).padStart(6) + " s";
 const started = performance.now();
 const running = new Set();
@@ -321,7 +336,9 @@ function run(one) {
   running.add(one);
   one.is = "running";
   const from = performance.now();
-  const [command, ...args] = one.command;
+  // Playwright counts all processors, also those that are not its own.
+  const [command, ...args] = !isSplit ? one.command
+    : ["taskset", "-c", isOfPages(one) ? pagesOn : othersOn, ...one.command, ...(one.isPlaywright ? ["--workers", String(countOf(pagesOn) / 2)] : [])];
   // In a group of its own, so that stopping it also reaches what it started.
   const report = reportOf(one.name);
   mkdirSync(reports, { recursive: true });
@@ -434,7 +451,8 @@ function next() {
       one.is = "not run";
       continue;
     }
-    if (one.alone ? running.size > 0 : running.size >= MOST || [...running].some(other => other.alone)) continue;
+    const beside = [...running].filter(other => !isSplit || isOfPages(other) === isOfPages(one));
+    if (one.alone ? beside.length > 0 : beside.length >= MOST || beside.some(other => other.alone)) continue;
     if (one.after.every(name => is(name) === "pass")) run(one);
   }
   if (running.size === 0) end();

@@ -13,13 +13,16 @@
 // the status names. It says of each step on which commit it ran, and `merge` looks there. They prove that somebody
 // who may write to this repository said so about this commit. They do not prove that the tests ran.
 //
-// `make` and `check` take the lock for heavy jobs themselves. Behind it, they would wait forever.
+// `make` takes the lock for heavy jobs itself, and so does `check` on a Mac. Behind it, they would wait forever.
+// On Linux `check` runs in the lane, see lane.mjs. If a newer one of the same branch replaces it, it ends with 75
+// and writes nothing down.
 // Worktrees and logs are in ~/.cache/orchard/join. With its build, each worktree takes some 6 GB.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { NO_RESULT, REPLACED } from "./lane.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(homedir(), ".cache/orchard");
@@ -35,7 +38,7 @@ const begins = ({ name, runs }, commit) => `**${name}, ${runs}, at ${short(commi
 const short = (sha) => sha.slice(0, 7);
 
 class Refused extends Error {}
-const refuse = (why) => { throw new Refused(why); };
+const refuse = (why, code = 1) => { throw Object.assign(new Refused(why), { code }); };
 
 function ask(command, args, { cwd = root, ...more } = {}) {
   return execFileSync(command, args, { cwd, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["pipe", "pipe", "pipe"], ...more }).trim();
@@ -157,16 +160,17 @@ async function make(name, ...numbers) {
 }
 
 /**
- * Runs a shell command in a worktree, behind the lock for heavy jobs. Each worktree has a build folder
+ * Runs a shell command in a worktree, behind the lock for heavy jobs or in the lane. Each worktree has a build folder
  * of its own, whatever the caller has set. Cargo only compares times, so in a shared one it could test
  * what another worktree has built.
  */
-function locked(folder, log, command) {
-  console.log("Waits for the lock for heavy jobs, then runs. This takes minutes.");
-  const [lock, ...flags] = process.platform === "darwin" ? ["lockf", "-k"] : ["flock"];
-  writeFileSync(log, "");
-  const child = spawn(lock, [...flags, join(cache, "heavy.lock"), "sh", "-c",
-    `{ ${command}; } >> "$ORCHARD_JOIN_LOG" 2>&1`], {
+function locked(folder, log, command, lane) {
+  console.log(lane ? "Runs in the lane, once no other check does. This takes minutes." : "Waits for the lock for heavy jobs, then runs. This takes minutes.");
+  // With -o nothing that the command leaves behind can keep the lock.
+  const [first, ...flags] = lane ? [process.execPath, join(root, "scripts/lane.mjs"), "--branch", lane.branch, "--commit", lane.commit, "--"]
+    : [...(process.platform === "darwin" ? ["lockf", "-k"] : ["flock", "-o"]), join(cache, "heavy.lock")];
+  // Only once it is its turn, because an older check of the same commit can still write there.
+  const child = spawn(first, [...flags, "sh", "-c", `: > "$ORCHARD_JOIN_LOG"; { ${command}; } >> "$ORCHARD_JOIN_LOG" 2>&1`], {
     cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
     env: {
       ...process.env, CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_JOIN_LOG: log,
@@ -185,7 +189,7 @@ function locked(folder, log, command) {
   return new Promise((done, failed) => child.on("error", failed).on("close", done)).then((code) => {
     signals.forEach(signal => process.off(signal, stop));
     // It says nothing about the commit.
-    return stopped ? refuse("Stopped before the end. Nothing was written down.") : code;
+    return stopped ? refuse("Stopped before the end. Nothing was written down.", NO_RESULT) : code;
   });
 }
 
@@ -282,6 +286,9 @@ function inShort(names) {
   return [...names.filter(name => !name.includes("/")), ...(files > 0 ? [`${files} files of tests`] : [])].join(", ");
 }
 
+/** No step of a check ends with this. */
+const CHANGED = 78;
+
 async function check(name, ...flags) {
   const branch = branchOf(name);
   if (flags.some(one => one !== "--whole")) refuse("After the name, check only takes --whole.");
@@ -292,8 +299,6 @@ async function check(name, ...flags) {
   mkdirSync(home, { recursive: true });
   if (!existsSync(folder)) git("worktree", "add", "--quiet", "--detach", folder, commit);
   const there = (...args) => ask("git", args, { cwd: folder });
-  if (there("status", "--porcelain")) refuse(`Somebody changed files in ${folder}, so this would not test the commit.`);
-  there("checkout", "--quiet", "--detach", commit);
 
   const log = join(home, `${name}-${short(commit)}.log`), written = `${log}.json`, before = `${log}.before.json`;
   console.log(`${branch} is at ${short(commit)}. The log: ${log}`);
@@ -302,11 +307,15 @@ async function check(name, ...flags) {
     writeFileSync(before, JSON.stringify(earlier));
     console.log(`Goes on from the result of ${short(earlier.commit)}: only what failed there, and what can differ since. With --whole everything runs.`);
   }
-  rmSync(written, { force: true });
-  const code = await locked(folder, log, "mise exec -- pnpm --dir web install --frozen-lockfile && "
+  // In its turn, because an older check of this branch can still use the folder until then.
+  const code = await locked(folder, log, `rm -f "$ORCHARD_JOIN_LOG.json"; [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && `
+    + "mise exec -- pnpm --dir web install --frozen-lockfile && "
     + (computer.name === "Linux" ? "mise exec -- pnpm --dir web exec playwright install chromium && " : "")
     + "mise exec -- node scripts/check.mjs --verbose " + computer.flags
-    + ' --write "$ORCHARD_JOIN_LOG.json"' + (earlier ? ' --after "$ORCHARD_JOIN_LOG.before.json"' : ""));
+    + ' --write "$ORCHARD_JOIN_LOG.json"' + (earlier ? ' --after "$ORCHARD_JOIN_LOG.before.json"' : ""), computer.name === "Linux" && { branch, commit });
+  if (code === CHANGED) refuse(`Somebody changed files in ${folder}, so this would not test the commit.`);
+  if (code === REPLACED) refuse("A newer check of this branch took its place. Nothing was written down.", REPLACED);
+  if (code === NO_RESULT) refuse("It has no result. Nothing was written down.", NO_RESULT);
   if (there("rev-parse", "HEAD") !== commit || there("status", "--porcelain")) {
     refuse(`The files in ${folder} changed during the check, so its result belongs to no commit. Nothing was written down.`);
   }
@@ -419,5 +428,5 @@ try {
 } catch (error) {
   const late = error.code === "ETIMEDOUT" ? "It took longer than a minute." : "";
   console.error(error instanceof Refused ? error.message : [error.message, late].filter(Boolean).join("\n"));
-  process.exitCode = 1;
+  process.exitCode = error instanceof Refused ? error.code : 1;
 }

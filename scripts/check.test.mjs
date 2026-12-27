@@ -93,7 +93,12 @@ test("another change needs no Mac, and nobody says it does", () => {
 
 /** Runs it with a stand-in for each step. `ends` gives for a part of a command its exit code and its report. */
 function run(ends, ...args) {
-  const plan = root + "-plan.json", result = root + "-result.json";
+  return runWith({}, ends, ...args);
+}
+/** `began` has the command of each step in its order. The code of a step can be the part of another one that has to begin before it ends. */
+function runWith(more, ends, ...args) {
+  const plan = root + "-plan.json", result = root + "-result.json", log = root + "-began";
+  writeFileSync(log, "");
   writeFileSync(plan, JSON.stringify(ends));
   const preload = `data:text/javascript,${encodeURIComponent(`
     import cp from "node:child_process";
@@ -104,17 +109,21 @@ function run(ends, ...args) {
     cp.spawn = (command, args, options) => {
       const line = [command, ...args].join(" ");
       const [, code = 0, report] = plan.find(([part]) => line.includes(part)) ?? [];
+      fs.appendFileSync(${JSON.stringify(log)}, line + (options.env.ORCHARD_PAGE_IS_BUILT ? " [built]" : "") + "\\n");
       const file = options.env.PLAYWRIGHT_JSON_OUTPUT_FILE ?? args[args.indexOf("--write") + 1];
       if (report) fs.writeFileSync(file, JSON.stringify(report));
-      return real(process.execPath, ["-e", "process.exit(" + code + ")"], options);
+      const waits = "for (let n = 0; n < 200; n++) { if (require('fs').readFileSync(" + JSON.stringify(${JSON.stringify(log)}) + ", 'utf8').includes(" + JSON.stringify(code) + ")) process.exit(0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } process.exit(1)";
+      return real(process.execPath, ["-e", typeof code === "string" ? waits : "process.exit(" + code + ")"], options);
     };
     syncBuiltinESMExports();`)}`;
-  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", preload, "scripts/check.mjs", "--browser", "--write", result, ...args], { cwd: root, encoding: "utf8" });
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", preload, "scripts/check.mjs", "--browser", "--write", result, ...args], { cwd: root, encoding: "utf8", env: { ...process.env, ORCHARD_PAGES_ON: undefined, ORCHARD_OTHERS_ON: undefined, ...more } });
   assert(existsSync(result), stdout + stderr);
+  const began = readFileSync(log, "utf8").trim().split("\n");
+  rmSync(log);
   const { passed, ...written } = JSON.parse(readFileSync(result, "utf8"));
   rmSync(plan);
   rmSync(result);
-  return { status, said: stdout + stderr, passed, ...written };
+  return { status, said: stdout + stderr, began, passed, ...written };
 }
 const head = () => git("rev-parse", "HEAD").trim();
 /** All that a whole check has, as if it had passed on this commit. */
@@ -161,6 +170,27 @@ test("a step whose tests cannot be told apart failed with all of them", () => {
     assert.equal(status, 1);
     assert(failed["crates/core/src/lib.rs"], JSON.stringify([code, report]));
   }
+});
+
+const LANE = { ORCHARD_PAGES_ON: "0-7", ORCHARD_OTHERS_ON: "8-15" };
+const isOfPages = line => /test:|web\/scripts\/check/.test(line);
+test("in the lane the page tests run beside the Rust tests, on processors of their own and one after the other", () => {
+  // The Rust tests end only once the last of the page tests began.
+  const { began } = runWith(LANE, [["rust-tests.mjs --at-once", "test:panel"]]);
+  for (const line of began) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-7" : "8-15"} `), line);
+  assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 8 /);
+  assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:host", "test:panel"]);
+  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4 \[built\]$/);
+  // While one of them reads the page, no other one may build it.
+  assert.match(began[0], / vite build /);
+  const { notRun } = runWith(LANE, [["vite build", 1]]);
+  for (const name of ["journeys/one-tap.rs", "Browser: test:host", "Web"]) assert(notRun.includes(name), name);
+});
+
+test("outside of the lane the page tests run alone", () => {
+  const { status, began } = run([["rust-tests.mjs --at-once", "test:browser"]]);
+  assert.equal(status, 1, "they began while others ran");
+  assert(!began.some(line => /taskset|--workers|\[built\]/.test(line)));
 });
 
 test("what waited for a step that failed did not run", () => {
