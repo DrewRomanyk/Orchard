@@ -8,7 +8,7 @@
 //   --verbose                                 also the output of what passed, and all of what failed
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { availableParallelism, release } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -33,6 +33,17 @@ const isMac = process.platform === "darwin";
 if (flags.mac && !isMac) {
   console.error("Only a Mac can run the Mac's part.");
   process.exit(2);
+}
+
+// Under WSL, Ubuntu's disk is a file that grows on C:, and Linux does not see when that one is full.
+for (const disk of [cwd, "/mnt/c"]) {
+  if (disk !== cwd && !(/microsoft/i.test(release()) && existsSync(disk))) continue;
+  // Not Node's statfs: it leaves out the unit that Linux counts in, and said 256 times too much of a folder shared with a container.
+  const free = ask("df", "-Pk", disk).match(/\s(-?\d+)\s+\d+%\s/)?.[1] / 2 ** 20;
+  if (free >= 25) continue;
+  const help = disk === cwd ? "Run node scripts/tidy.mjs to see what can go." : "Clearing files in Ubuntu gives nothing back to Windows until its owner compacts the disk of WSL.";
+  console.error(`Only ${Math.floor(free)} GB free${disk === cwd ? "" : " on C:"}. ${free < 10 ? "Checks need at least 10 GB." : "Aim for 25 GB."} ${help}`);
+  if (free < 10) process.exit(73);
 }
 
 let compared, since;
@@ -156,6 +167,8 @@ if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engi
 else leftOut.push("Skill pack");
 if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/callers.test.mjs"]);
 else leftOut.push("The tests of scripts/callers.mjs");
+if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
+else leftOut.push("The tests of scripts/tidy.mjs");
 if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs"]);
 else leftOut.push("The tests of scripts/join.mjs");
 

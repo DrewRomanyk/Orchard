@@ -53,6 +53,7 @@ const TABLE = [
   [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
+  [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
   [/^scripts\/join(\.test)?\.mjs$/, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
@@ -77,7 +78,7 @@ export const changedFiles = (folder, since) => [
 ].flatMap(args => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean));
 
 /** What a Mac runs beside the tests with a mark: programs that ask for the system. T3 Code runs on the owner's Mac. */
-export const MACS_PART = { runners: true, join: true };
+export const MACS_PART = { runners: true, join: true, tidy: true };
 
 /** Whether a program of tests runs whole for what changed, so that the Mac's part need not repeat it. */
 export const runsAnyway = (need, { crate, target }) =>
@@ -89,7 +90,7 @@ export const runsAnyway = (need, { crate, target }) =>
  * file has to be tried on a Mac, see `on-a-mac.mjs`. `mac` has those files, because only a Mac can do it.
  */
 export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () => false) {
-  const need = { mac: files.filter(file => needsAMac(file)), unknown: [], tests: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
+  const need = { mac: files.filter(file => needsAMac(file)), unknown: [], tests: [], contracts: false, runners: false, pack: false, callers: false, join: false, tidy: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
   for (const file of files) {
     // Only the programs that it is part of can break.
     const tests = file.startsWith("journeys/") && file.endsWith(".rs") ? testsWith(file) : [];
@@ -111,7 +112,7 @@ export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () =>
   }
   if (need.unknown.length > 0) {
     need.mac = [...new Set([...need.mac, ...need.unknown])];
-    need.contracts = need.runners = need.pack = need.callers = need.join = need.web = need.page = need.killed = true;
+    need.contracts = need.runners = need.pack = need.callers = need.join = need.tidy = need.web = need.page = need.killed = true;
     need.kinds = new Set(EVERY_KIND);
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
