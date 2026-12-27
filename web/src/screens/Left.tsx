@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useReducer, useRef } from "react";
-import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Account, LeftOf, Pace, WhatIsLeft } from "../api/types.ts";
+import { PaceSign, paceWords } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { useHost, useRead, useStatus } from "../ui/use.ts";
@@ -49,14 +49,10 @@ function useLeft(account: Account | undefined) {
 /** The share and when it starts again. */
 const Rest = ({ limit: { left, resets } }: { limit: LeftOf }) => <>{left}% left{resets !== undefined && <>, starts again <When at={resets} /></>}</>;
 
-const PACE: Record<Pace["is"], [sign: string, words: string, color: string]> = {
-  under: ["↓", "Under pace", "bg-done-soft text-done"], on: ["≈", "On pace", "bg-muted text-muted-foreground"], over: ["↑", "Over pace", "bg-needs-soft text-needs"],
-};
-
 /** The line is where the bar would end with even use. Every bar has the same color, whatever is left. Only the word for the pace changes its color. */
 const Bar = ({ left, pace, names }: { left: number; pace: Pace | undefined; names: string }) => (
   <svg role="meter" aria-labelledby={names} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left}
-    aria-valuetext={`${left}% left${pace ? `, ${PACE[pace.is][1].toLowerCase()}. With even use ${pace.even}% would be left` : ""}`}
+    aria-valuetext={`${left}% left${pace ? `, ${paceWords[pace.is].toLowerCase()}. With even use ${pace.even}% would be left` : ""}`}
     width="100%" height="14" className="block overflow-visible">
     <rect x="0" y="3" width="100%" height="8" rx="4" className="fill-muted stroke-input" />
     {left > 0 && <rect x="0" y="3" width={`${left}%`} height="8" rx="4" className="fill-chart-1" />}
@@ -67,13 +63,12 @@ const Bar = ({ left, pace, names }: { left: number; pace: Pace | undefined; name
 /** One limit with its bar and its pace, in this order also for whoever hears it. */
 function Meter({ limit, pace, now }: { limit: LeftOf; pace: Pace | undefined; now: number | undefined }) {
   const id = useId();
-  const [sign, words, color] = pace ? PACE[pace.is] : [];
   const runsOut = limit.left > 0 ? pace?.runsOut : undefined;
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] gap-1">
       <div className="flex items-baseline justify-between gap-x-3">
         <span className="min-w-0"><span id={id}>{limit.of !== undefined && <><Inert text={limit.of} />: </>}<Inert text={limit.name} /></span> <Rest limit={limit} />.</span>
-        {pace && <span className={cn("rounded-full border border-transparent px-1.5 text-xs font-semibold whitespace-nowrap", color)}><span aria-hidden="true">{sign} </span>{words}</span>}
+        {pace && <PaceSign is={pace.is} />}
       </div>
       <Bar left={limit.left} pace={pace} names={id} />
       {runsOut !== undefined && <p className="text-sm">{now !== undefined && Date.parse(runsOut) <= now ? "At this speed it may have run out by now." : <>At this speed it runs out <When at={runsOut} />.</>}</p>}
@@ -104,7 +99,7 @@ export function useLittle(account: Account | undefined) {
 
 const paceWord = (limit: LeftOf, readAt: string, now: number | undefined) => {
   const pace = paceNow(limit, readAt, now);
-  return pace && `, ${PACE[pace.is][1].toLowerCase()}`;
+  return pace && `, ${paceWords[pace.is].toLowerCase()}`;
 };
 
 /**

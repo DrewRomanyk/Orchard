@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
-import type { Thread } from "../api/types.ts";
+import type { Pace, Thread } from "../api/types.ts";
 import { Talk } from "../components/icons.tsx";
 import type { LeadIs, State } from "./state.ts";
 
@@ -53,6 +53,14 @@ export const leadTitle = (is: LeadIs) => (is === "needs" ? "The Lead needs you" 
 
 /** How many things need the owner. */
 export const NeedsNumber = ({ n, className }: { n: number; className?: string }) => <span className={cn("min-w-4.5 rounded-full border border-needs bg-needs-fill px-1 text-center text-xs leading-4 font-bold text-needs-foreground", className)}>{n}</span>;
+
+export const paceWords = { under: "Under pace", on: "On pace", over: "Over pace" } as const;
+const PACE = { under: ["↓", "bg-done-soft text-done"], on: ["≈", "bg-muted text-muted-foreground"], over: ["↑", "bg-needs-soft text-needs"] } as const;
+
+/** How a limit is used beside its time. The owner chose amber for over pace, although nothing waits for them there. */
+export const PaceSign = ({ is }: { is: Pace["is"] }) => (
+  <span className={cn("shrink-0 rounded-full border border-transparent px-1.5 text-xs font-semibold whitespace-nowrap", PACE[is][1])}><span aria-hidden="true">{PACE[is][0]} </span>{paceWords[is]}</span>
+);
 
 const LEAF = "M45 6C26 6 9 16 9 31C9 40 15 45 23 45C36 45 44 28 45 6Z";
 
