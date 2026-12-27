@@ -68,7 +68,8 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
         <span className="min-w-0 truncate">{account ? <Is account={account} of={{ next: true, ...(chosen?.asks && { asks: chosen.asks }) }} listed exact={!setting} /> : others?.find((one) => one.chosen)?.title ?? none}</span>
         <ChevronDown />
       </PopoverTrigger>
-      <PopoverContent aria-label={called} className="flex w-[calc(100vw-1rem)] flex-col overflow-hidden sm:w-104"
+      <PopoverContent aria-label={called} // Above its button it would grow upward with each answer, and move what is under a finger.
+        className="flex w-[calc(100vw-1rem)] flex-col overflow-hidden data-[side=top]:has-[[data-tall]]:h-130 sm:w-104"
         // A finger that opens it wants to see the list, and the keyboard of a phone would cover it.
         first={(by) => (by === "touch" ? null : field.current)}>
         <Inside {...picking} field={field} onPick={closing(onPick)} onEffort={onPick} {...(others && { others: others.map((one) => ({ ...one, onPick: closing(one.onPick) })) })} />
@@ -121,7 +122,8 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
   const arrived = useArrived(accounts, accounts.map((one) => said.list(one)));
   const [query, setQuery] = useState("");
   // If the favorites come after it opened, the list does not unfold under a finger any more.
-  const [folded, fold] = useState(favorites === undefined ? true : undefined);
+  const [late] = useState(favorites === undefined);
+  const [folded, fold] = useState(late ? true : undefined);
   const scroller = useRef<HTMLDivElement>(null);
   const all = useId();
   const off = (account: Account) => (whyNot(account) === undefined ? undefined : "Not ready");
@@ -151,10 +153,10 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
   const [there, add] = useState<string[]>([]);
   const come = arrived.filter((one) => !said.isAsking(one) && !there.includes(one.id)).map((one) => one.id);
   if (come.length) add([...there, ...come]);
-  const late = useLate(pending.length > 0);
-  const waits = (one: Account) => <p key={one.id} aria-busy="true" className="px-2 py-1.5 text-sm text-muted-foreground"><ToolSign kind={one.kind} /> {late ? <><Inert text={one.name} /> has not answered yet, so nobody knows which models it has. The others do not wait for it.</> : <>Asking <Inert text={one.name} /> which models it has…</>}</p>;
+  const slow = useLate(pending.length > 0);
+  const waits = (one: Account) => <p key={one.id} aria-busy="true" className="px-2 py-1.5 text-sm text-muted-foreground"><ToolSign kind={one.kind} /> {slow ? <><Inert text={one.name} /> has not answered yet, so nobody knows which models it has. The others do not wait for it.</> : <>Asking <Inert text={one.name} /> which models it has…</>}</p>;
   return (
-    <div className="contents" onKeyDown={moves}>
+    <div className="contents" data-tall={full || late || undefined} onKeyDown={moves}>
       <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] gap-2 border-b border-border p-2.5">
         <input ref={field} type="search" aria-label="Find a model" placeholder="Find a model or tool" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={query}
           className="min-h-8 w-full rounded-md border border-input bg-background px-2.5 text-sm outline-none focus:border-primary touch:min-h-touch touch:text-field"
@@ -162,7 +164,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
           onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); const [first] = found.filter((one) => one.off === undefined); if (first) onPick(taken(first, chosen?.asks)); } }} />
         <Effort chosen={chosen} accounts={accounts} list={said.list} asking={said.isAsking} onEffort={onEffort} />
       </div>
-      <div ref={scroller} data-scroller className={cn("relative min-h-0 overflow-y-auto [overflow-anchor:none] overscroll-contain px-1.5 pb-1.5", full && "max-h-88 in-data-[side=top]:h-88")}>
+      <div ref={scroller} data-scroller className={cn("relative min-h-0 overflow-y-auto [overflow-anchor:none] overscroll-contain px-1.5 pb-1.5", full && "max-h-88 in-data-[side=top]:max-h-none in-data-[side=top]:grow")}>
         {text ? (
           <>
             <p role="status" className="sr-only">{found.length === 1 ? "1 model fits" : `${found.length} models fit`}</p>
@@ -185,7 +187,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
             ))}</Group>}
             <h3 className="mt-1.5 flex">
               <button type="button" aria-expanded={!shut} aria-controls={shut ? undefined : all} className={cn(heading, "flex min-h-7.5 w-full cursor-pointer items-center justify-between rounded-sm py-1 hover:bg-hover touch:min-h-touch")} onClick={(event) => { fold(!shut); if (shut) unfolds.current = event.currentTarget; }}>
-                <span>All models{pending.length === 0 ? ` (${rows.filter((one) => one.model !== undefined).length})` : <> · {!late && "asking "}<Inert text={list(pending.map((one) => one.name))} />{late ? pending.length === 1 ? " has not answered yet" : " have not answered yet" : "…"}</>}</span>
+                <span>All models{pending.length === 0 ? ` (${rows.filter((one) => one.model !== undefined).length})` : <> · {!slow && "asking "}<Inert text={list(pending.map((one) => one.name))} />{slow ? pending.length === 1 ? " has not answered yet" : " have not answered yet" : "…"}</>}</span>
                 <span className="flex items-center gap-1">{shut ? "Show" : "Hide"}<ChevronDown className={cn("size-3.5", !shut && "rotate-180")} /></span>
               </button>
             </h3>
@@ -328,6 +330,8 @@ function Left({ share }: { share: Share }): ReactNode {
   }
 }
 
+const EFFORT = "grid min-h-20 grid-cols-[minmax(0,1fr)] content-start justify-items-start gap-1 touch:min-h-24";
+
 /** How hard the chosen one thinks. Only what that model has, or what every tool has if nobody told Orchard. */
 function Effort({ chosen, accounts, list, asking, onEffort }: { chosen: Agent | undefined; accounts: Account[]; list: (account: Account) => Loaded<Models>; asking: (account: Account) => boolean; onEffort: (next: Agent) => void }) {
   const account = accounts.find((one) => one.id === chosen?.accountId);
@@ -338,7 +342,8 @@ function Effort({ chosen, accounts, list, asking, onEffort }: { chosen: Agent | 
   if (!account || account.kind === "stand_in") return null;
   const asks: Asks = chosen?.asks ?? {};
   const offered = list(account).value;
-  if (asking(account)) return <p aria-busy="true" className="min-h-7.5 text-sm text-muted-foreground">Asking <Inert text={account.name} /> how much effort there is…</p>;
+  // As high as with a usual answer, so that the rows below stay under a finger.
+  if (asking(account)) return <p aria-busy="true" className={cn(EFFORT, "text-sm text-muted-foreground")}>Asking <Inert text={account.name} /> how much effort there is…</p>;
   const { efforts, sure } = effortsFor(asks, offered);
   const gone = isGone(asks.model, offered);
   const lost = asks.effort !== undefined && !efforts.includes(asks.effort);
@@ -348,7 +353,7 @@ function Effort({ chosen, accounts, list, asking, onEffort }: { chosen: Agent | 
     onEffort({ accountId: account.id, ...(Object.keys(next).length && { asks: next }) });
   };
   return (
-    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1">
+    <section aria-labelledby={id} className={EFFORT}>
       <h3 id={id} className="text-xs font-semibold text-muted-foreground">Effort</h3>
       {gone && <p className="text-sm"><Inert text={account.name} /> does not list <Inert text={inFull(asks.model!, undefined)} /> now.</p>}
       {lost && !gone && <p className="text-sm"><Inert text={account.name} /> does not list the effort <Inert text={asks.effort!} /> for it now.</p>}

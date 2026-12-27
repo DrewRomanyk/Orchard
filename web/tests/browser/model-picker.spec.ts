@@ -289,6 +289,30 @@ test("a picker above its button stays there when its list is folded, although it
   await expect(open).toHaveAttribute("data-side", "top");
 });
 
+for (const [side, late, path] of [["top", "the list of the chosen tool", "**/acc-codex/models"], ["bottom", "the list of the chosen tool", "**/acc-codex/models"], ["top", "what the favorites are", "**/api/favorites"]] as const)
+  test(`${late} moves nothing under a finger if it comes late, with the picker at the ${side}`, async ({ page, orchard }) => {
+    let come = () => {};
+    const may = new Promise<void>((done) => (come = done));
+    await page.route(path, async (route) => { await may; await route.continue(); });
+    if (side === "bottom") await page.setViewportSize({ width: page.viewportSize()!.width, height: 560 });
+    await orchard.open(side === "bottom" ? "tasks/t-logs" : `threads/${orchard.mock.world.threads[0]!.id}`);
+    await chosen(side === "bottom" ? start(page) : page).click();
+    const open = page.getByRole("dialog");
+    await expect(open).toHaveAttribute("data-side", side);
+    await page.waitForTimeout(300);
+    const field = open.getByRole("searchbox"), all = open.getByRole("button", { name: /^All models/ }), low = open.getByRole("radio", { name: "low", exact: true });
+    const at = async () => ({ field: (await field.boundingBox())!.y, ...(path.endsWith("models") ? { all: (await all.boundingBox())!.y } : { low: (await low.boundingBox())!.y }) });
+    const before = await at();
+    come();
+    if (path.endsWith("models")) await expect(low).toBeVisible(); else await expect(open).toContainText("No favorites yet.");
+    await page.waitForTimeout(300);
+    expect(await at()).toEqual(before);
+    // Also what the owner chose themselves.
+    await low.check();
+    await page.waitForTimeout(300);
+    expect(await at()).toEqual(before);
+  });
+
 test("what takes the focus in the picker never scrolls the page there", async ({ page, orchard }) => {
   // Whether the page really jumps is a matter of milliseconds, because the picker gets its place at about the same time.
   await page.addInitScript(() => {

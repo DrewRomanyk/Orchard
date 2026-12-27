@@ -81,7 +81,9 @@ fn words<'a>(list: &'a Value, word: impl Fn(&'a Value) -> &'a Value) -> Vec<Stri
     words.map(str::to_owned).collect()
 }
 
-/// From `codex debug models`. It hides some, such as one for its own reviews.
+/// From `codex debug models`. It hides some, such as one for its own reviews. It takes the first of
+/// the others if nobody asks for one: its app server marks that one, checked with 0.179.0. Orchard
+/// runs it without the owner's settings, so a model that stands there does not count.
 pub fn of_codex(out: &str) -> Option<Vec<Model>> {
     let catalog: Value = serde_json::from_str(out).ok()?;
     let mut models: Vec<&Value> = catalog["models"].as_array()?.iter().collect();

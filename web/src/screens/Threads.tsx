@@ -161,7 +161,7 @@ function Begin({ last }: { last: Thread | undefined }) {
 /** Who answers in a thread. The owner can choose another account, model or effort for each message. */
 function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sent, disabled }: { accounts: Account[] | undefined; of: Paying; /** It is out already, or goes out again as it was. So the tap adds no model. */ sent: boolean; disabled: boolean }) {
   if (!accounts) return <span>The accounts have not loaded.</span>;
-  if (!accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Accounts</a>.</span>;
+  if (!accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</span>;
   return (
     <Tool account={account}>
       <ModelPicker quiet setting={sent} called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled}>

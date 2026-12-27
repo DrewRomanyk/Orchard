@@ -24,11 +24,11 @@ export const PaidBy = ({ account }: { account: Account }) => (
     : account.pays && <>Who pays: <Inert text={account.pays} /></>
 );
 
-/** Who works, how, and who pays, inside a sentence. `of` is its last run, or what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
-export function AgentWords({ account, of = { next: true }, ...rest }: { account: Account; of?: Knows | undefined; unasked?: boolean; exact?: boolean }) {
+/** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
+export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; unasked?: boolean; exact?: boolean }) {
   return (
     <>
-      <Is account={account} of={of} {...rest} inSentence />
+      <Is account={account} of={{ ...of, next: true }} {...rest} inSentence />
       {account.kind === "stand_in" ? ", which costs nothing"
         : account.plugin === undefined && account.byUse === undefined ? `, on your ${PLANS[account.kind]} plan`
         : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
@@ -109,7 +109,7 @@ export function AgentLine({ accounts, of, whyNot, phase, alone = false }: {
   const { agent, accountId, pick, keep, takes } = of;
   const account = accounts?.find((a) => a.id === accountId);
   if (!accounts) return <p className="text-muted-foreground">The accounts have not loaded.</p>;
-  if (accounts.length === 0) return <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p>;
+  if (accounts.length === 0) return <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Agents and plans</a>.</p>;
   if (!account && !of.sure) return <p className="text-muted-foreground">The agent has not loaded.</p>;
   const before = phase?.chosenBefore ?? [];
   return (

@@ -54,6 +54,18 @@ test("the owner chooses the model and the effort of a start, and the page always
   await loadsANewerPage(page, orchard);
 });
 
+test("before the picker opens only the tool that stands there is asked, for the name of its default", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  await says(start(page), "Codex chooses the model");
+  // The way here led over Home, which names others.
+  orchard.mock.modelsAskedOf.clear();
+  await page.reload();
+  await says(start(page), "Codex chooses the model");
+  await expect.poll(() => [...orchard.mock.modelsAskedOf], "only the tool that stands there is asked, for the name of its default").toEqual(["acc-codex"]);
+  await picker(start(page));
+  await expect.poll(() => orchard.mock.modelsAskedOf.size, "and then the others, side by side").toBeGreaterThan(1);
+});
+
 test("a choice that the owner takes back is no unfinished work", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const card = start(page);

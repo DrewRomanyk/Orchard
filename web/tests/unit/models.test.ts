@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultOf, exactName, inFull, isGone, isShort, listed, modelName, modelOf, realName } from "../../src/talk/models.ts";
+import { defaultOf, exactName, inFull, isGone, isShort, listed, modelName, modelOf, realName, takesDefault } from "../../src/talk/models.ts";
 import { clock } from "../../src/ui/words.ts";
 
 test("a model has the name that people read, and one that nobody knows stays as it is", () => {
@@ -46,9 +46,15 @@ test("the model that answered counts, then the one that was asked for, and witho
   assert.equal(modelOf({ asks, models: [{ name: "a", answered: false }] }), "a");
   assert.equal(modelOf({ asks }), "opus");
   assert.equal(modelOf({ asks: { effort: "high" } }), undefined);
-  // Another model stepped in, or a small one helped the first.
+  // Another model stepped in, and the last one that answered is the one at work.
   assert.equal(modelOf({ asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] }), "claude-sonnet-5-6");
-  assert.equal(modelOf({ asks, models: [{ name: "claude-opus-5-6", answered: true }, { name: "claude-haiku-5-5", answered: true }] }), "claude-opus-5-6");
+  assert.equal(modelOf({ asks, models: [{ name: "claude-opus-5-6", answered: true }, { name: "claude-haiku-5-5", answered: true }] }), "claude-haiku-5-5");
+});
+
+test("only a run that takes the default now is told its name", () => {
+  const at = "2026-12-26T10:00:00Z";
+  assert.deepEqual([takesDefault({ next: true }), takesDefault({ startedAt: at }), takesDefault({})], [true, true, false]);
+  assert.equal(takesDefault({ startedAt: at, endedAt: at }), false, "the default can have been another one then");
 });
 
 test("a model is gone only if a full list does not have it", () => {

@@ -166,7 +166,8 @@ WHEN new.steered IS NOT old.steered BEGIN
         FROM phase_owners WHERE space = new.space AND phase = new.phase;
 END;
 
--- The models that a tool or a plugin named for a run, each once and in that order. `answered` is 0 for
+-- The models that a tool or a plugin named for a run, each once and in that order. One that answers
+-- again after another one moves to the end. `answered` is 0 for
 -- one that was only asked for.
 CREATE TABLE IF NOT EXISTS run_models (
     space TEXT NOT NULL,

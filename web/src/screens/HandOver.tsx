@@ -154,7 +154,7 @@ export function NoLead({ project, accounts }: { project: Project; accounts: Acco
       <h2 id="no-lead" className="text-lg font-semibold"><Inert text={project.name} /> has no Lead yet</h2>
       <p>The Lead is an agent that reads the project and proposes tasks. Choose who that is.</p>
       {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
-        : !accounts.length ? <p>No agent tool was found. Look at <a className={LINK} href={href(["accounts"])}>Accounts</a>.</p> : (
+        : !accounts.length ? <p>No agent tool was found. Look at <a className={LINK} href={href(["accounts"])}>Agents and plans</a>.</p> : (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={chosen} onPick={choose} whyNot={notReady} disabled={change.busy} />
             {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}

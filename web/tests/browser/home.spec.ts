@@ -118,15 +118,20 @@ test("one tap in the row lets the worker go on, and sends what the page of the q
   // That was all. No second row asks for the start.
   await expect(needs(page).getByRole("row").filter({ hasText: "Replay an approval" })).toHaveCount(2);
   mock.goOn(...mock.phase("t-replay-build"));
-  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: "Replay an approval" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: "Replay an approval" })).toBeVisible();
   expect(mock.phase("t-replay-build")[0].run!.generation).toBe(2);
 });
 
 const only = (change: (codex: Account, mock: Mock) => void) => (mock: Mock) => change(mock.world.accounts.find(({ id }) => id === "acc-codex")!, mock);
 /** Whatever the page of the question says a word about before the start. */
-test("Home opens all the time, so it asks no tool which model it would take", async ({ page, orchard }) => {
+test("Home opens all the time, so it asks no tool which model it would take, not even for what a short name stands for", async ({ page, orchard }) => {
+  // Home may ask for the name of an agent at work that nobody named, so these are named.
+  for (const { phaseDetails } of orchard.mock.world.tasks) for (const { run } of phaseDetails) if (run && !run.endedAt) run.models = [{ name: "gpt-large", answered: true }];
+  // The tool lists it as something newer.
+  orchard.mock.offers.set("acc-codex", [{ name: "opus", standsFor: "claude-opus-9", isDefault: true }]);
+  orchard.mock.phase("t-replay-build")[0].run!.asks = { model: "opus", effort: "high" };
   await orchard.open();
-  await expect(row(page, REPLAY)).toContainText(GOES_ON);
+  await expect(row(page, REPLAY)).toContainText("Then Build goes on with Codex, Opus · high, on your ChatGPT plan");
   await page.waitForTimeout(500);
   expect(orchard.mock.askedForModels).toBe(0);
 });
@@ -425,6 +430,10 @@ test("a result with a failed check says so in its row, and its yes is asked for 
   await orchard.open();
   const result = row(page, LATE);
   await expect(result).toContainText("1 of 2 checks failed · The agent names 2 gaps");
+  // In the color for errors, with a sign, and only what failed.
+  const failed = result.getByText("1 of 2 checks failed", { exact: true });
+  await expect(failed).toHaveClass("text-destructive");
+  await expect(failed.locator("svg")).toBeVisible();
   const [first, second] = [result.getByRole("button", { name: "Accept…", exact: true }), result.getByRole("button", { name: "Accept despite the checks", exact: true })];
   if (!phone()) {
     // In one line with "Open", also where the page is narrow.
@@ -511,7 +520,7 @@ for (const refused of [false, true]) {
     await expect(page.getByRole("main").getByRole("table")).toHaveCount(0);
     free();
     await expect(row(page, REPLAY)).toBeVisible();
-    await expect(page.getByRole("table", { name: "Being worked on" })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Working" })).toBeVisible();
     await expect(row(page, refused ? "New tasks" : "3 new tasks")).toBeVisible();
   });
 }
@@ -607,7 +616,7 @@ test("the ticket that a task follows stands before its title, once the owner kno
   await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Design: Write the first-run guide");
   ticket(orchard.mock, "t-pays", "WEB-7");
   await page.reload();
-  const work = page.getByRole("table", { name: "Being worked on" });
+  const work = page.getByRole("table", { name: "Working" });
   await expect(work.getByRole("link", { name: "WEB-7 Show who pays before every start", exact: true })).toBeVisible();
   await audit(page);
   ticket(orchard.mock, "t-pays", "WEB-7", false);
@@ -629,7 +638,7 @@ test("Home begins with what needs the owner, and without a project it says how t
 test("what is being worked on says what happens right now", async ({ page, orchard }) => {
   orchard.mock.home.steps.set("t-pays-review", { kind: "ran", text: "pnpm test", at: new Date().toISOString() });
   await orchard.open();
-  const work = page.getByRole("table", { name: "Being worked on" });
+  const work = page.getByRole("table", { name: "Working" });
   const mine = work.getByRole("row").filter({ hasText: "Show who pays" });
   await expect(mine).toContainText("Runs pnpm test");
   orchard.mock.home.steps.set("t-pays-review", { kind: "said", text: "I look at the last screen", at: new Date().toISOString() });

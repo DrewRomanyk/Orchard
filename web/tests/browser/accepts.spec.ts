@@ -261,7 +261,7 @@ test("where no result reaches the Lead by itself, that stands before every choic
   Object.assign(codex, { starts: "ask", byUse: { mark: "m", number: 1 } });
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(says).toContainText("You did not allow that work on Codex starts by itself");
-  await expect(says.getByRole("link", { name: "Go to Accounts" })).toBeVisible();
+  await expect(says.getByRole("link", { name: "Go to Agents and plans" })).toBeVisible();
   await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
   await page.getByText("What it did and what it may do").click();
   await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("None. Who accepts results");

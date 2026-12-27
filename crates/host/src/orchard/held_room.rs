@@ -70,7 +70,7 @@ impl Orchard {
             self.ask_plugin_again(&known.plugin);
             return Err(blocked(format!(
                 "Its closed room is not the one that you confirmed. This has changed: {}. Look at \
-                 it on the Accounts page.",
+                 it on the Agents and plans page.",
                 changed.join(", ")
             )));
         }
