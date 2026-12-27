@@ -132,10 +132,20 @@ struct Allowed {
     ends: &'static str,
 }
 
+/// An accepted result whose commit is not in the owner's repository yet. Orchard adds it by itself.
+macro_rules! still_owed {
+    () => {
+        "SELECT 1 FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        WHERE r.decision='accepted' AND r.superseded=0 AND p.read_only=0
+        AND NOT EXISTS (SELECT 1 FROM given g
+            WHERE g.space=r.space AND g.result=r.id AND g.at IS NOT NULL)"
+    };
+}
+
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 14] = [
+const ALLOWED: [Allowed; 17] = [
     // With its tries, and with an answer that lets a phase go on.
     Allowed {
         table: "beforehand",
@@ -220,6 +230,37 @@ const ALLOWED: [Allowed; 14] = [
         ends: "UPDATE sendings SET rule_ended=1 WHERE allowed_by IS NOT NULL
             AND state IN ('half','sending')",
     },
+    // The owner can have opened the phase again or dropped the task, so the result waits for them once
+    // more. These three belong together, and the result comes last because the others look for it.
+    Allowed {
+        table: "plans",
+        columns: &["done"],
+        ends: concat!(
+            "UPDATE plans SET done=NULL WHERE done IS NOT NULL AND EXISTS (",
+            still_owed!(),
+            " AND p.space=plans.space AND p.task=plans.task)"
+        ),
+    },
+    Allowed {
+        table: "result_decisions",
+        columns: &[],
+        ends: concat!(
+            "DELETE FROM result_decisions WHERE EXISTS (",
+            still_owed!(),
+            " AND r.space=result_decisions.space AND r.id=result_decisions.result)"
+        ),
+    },
+    Allowed {
+        table: "results",
+        columns: &["decision"],
+        ends: concat!(
+            "UPDATE results SET decision=NULL, decided_by=NULL, decided_at=NULL, note='',
+                despite_checks=0
+            WHERE EXISTS (",
+            still_owed!(),
+            " AND r.space=results.space AND r.id=results.id)"
+        ),
+    },
 ];
 
 /// Ends everything in this copy that would act by itself because the owner allowed it once. What became
@@ -255,7 +296,7 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 14] = [
+    const COUNTS: [(&str, &str); 17] = [
         (
             "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
             VALUES ('s','t',1,'Drew','a',1,1,0)",
@@ -324,6 +365,21 @@ mod tests {
             VALUES ('s','w','t','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
             "SELECT count(*) FROM sendings WHERE rule_ended=0",
         ),
+        (
+            "INSERT INTO plans(space,task,done) VALUES ('s','t',1)",
+            "SELECT count(*) FROM plans WHERE done IS NOT NULL",
+        ),
+        (
+            "INSERT INTO result_decisions(space,result,role,permission,checks,reviews)
+            VALUES ('s','r','owner','own_tap','[]','[]')",
+            "SELECT count(*) FROM result_decisions",
+        ),
+        (
+            "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
+                decision,decided_by,decided_at)
+            VALUES ('s','r','i',1,1,'','1','','[]','accepted','Drew','then')",
+            "SELECT count(*) FROM results WHERE decision IS NOT NULL",
+        ),
     ];
 
     async fn counting(data: &mut sqlx::SqliteConnection) -> Vec<(&'static str, i64)> {
@@ -345,6 +401,10 @@ mod tests {
         for (one, _) in COUNTS {
             sqlx::query(one).execute(&mut data).await.unwrap();
         }
+        let phase =
+            "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills)
+            VALUES ('s','i','p','t',1,'','','',0,'[]')";
+        sqlx::query(phase).execute(&mut data).await.unwrap();
         // A budget that is used up is no yes.
         let spent =
             "INSERT INTO accounts(space,id,name,kind,budget) VALUES ('s','c','','codex','spent')";

@@ -399,6 +399,71 @@ fn going_back_lets_nothing_act_that_the_owner_only_allowed_before() {
     orchard.stop();
 }
 
+/// Orchard adds accepted work to the repository by itself, also later if something was in the way. The
+/// owner can have taken their yes back in between, and the older Orchard would add it all the same.
+#[test]
+fn accepted_work_that_did_not_arrive_waits_for_another_yes_after_going_back() {
+    for taken_back in ["reopened", "dropped"] {
+        let place = Place::new();
+        place.script(
+            "implement",
+            "write quiet.txt Hush\ncall finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+        );
+        let orchard = start_older(&place);
+        let project = orchard.add_project_with(&place, &json!([]));
+        let arrived = orchard.add_task(&project, "Loud hours");
+        orchard.start_phase(&arrived, PART);
+        orchard.until_status(&arrived, PART, "result");
+        orchard.accept(&arrived, PART, true);
+        let task = orchard.add_task(&project, "Quiet hours");
+        orchard.start_phase(&task, PART);
+        let view = orchard.until_status(&task, PART, "result");
+        let branch = text(&phase(&view, PART)["branch"]).to_owned();
+        place.git(&["branch", &branch, "main"]);
+        let done = phase(&orchard.accept(&task, PART, true), PART).clone();
+        assert_eq!(done["delivery"]["state"], "failed", "{done}");
+        orchard.stop();
+        let number = match std::env::var_os("ORCHARD_OLDER") {
+            Some(_) => self::number(&place),
+            None => make_older(&place),
+        };
+
+        let orchard = Orchard::start(&place);
+        if taken_back == "dropped" {
+            let body = dropping(&orchard.task(&task));
+            orchard.tap(&format!("/api/tasks/{task}/drop"), &body);
+        } else {
+            let reopen = json!({
+                "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
+                "saves": [], "note": "No, not like this.",
+            });
+            let path = format!("/api/phases/{}/reopen", text(&done["id"]));
+            orchard.tap(&path, &reopen);
+        }
+        orchard.stop();
+        place.git(&["branch", "-D", &branch]);
+        went_back(&place, &[], &format!("{number}\n"));
+
+        let there = || place.git(&["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
+        let orchard = start_older(&place);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(
+            !there().contains(&branch),
+            "{taken_back}: it came by itself"
+        );
+        let view = orchard.task(&task);
+        assert_eq!(phase(&view, PART)["status"], "result", "{view}");
+        // What had arrived is no question any more.
+        let other = orchard.task(&arrived);
+        assert_eq!(phase(&other, PART)["status"], "done", "{other}");
+        let view = orchard.accept(&task, PART, true);
+        assert_eq!(phase(&view, PART)["status"], "done", "{view}");
+        assert_eq!(phase(&view, PART)["delivery"]["state"], "delivered");
+        assert!(there().contains(&branch));
+        orchard.stop();
+    }
+}
+
 fn shown_lead(orchard: &Orchard) -> Value {
     orchard.get("/api/projects")[0]["lead"].clone()
 }
@@ -457,6 +522,8 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
             "people whose comments go to an agent",
             "plugins with their accounts",
             "connect each of them again",
+            "accepted work that is not in your repository yet",
+            "Checks that still waited do not run.",
             "A project that you paused",
         ] {
             assert!(said.contains(asked_again), "{asked_again}: {said}");

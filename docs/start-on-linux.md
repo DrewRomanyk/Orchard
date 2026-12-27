@@ -177,7 +177,8 @@ If it says that runs may still work, start the newer Orchard once, so that it en
 
 **Nothing that you allowed to happen by itself goes along,** because only the newer data knows what you took back since. The older Orchard asks you again for what it has of these:
 
-- work that starts by itself, with its next tries. Checks that still waited do not run
+- work that starts by itself, with its next tries
+- accepted work that is not in your repository yet: accept it again
 - the rules for what happens without asking you, and who accepts a result
 - a Lead that starts by itself
 - accounts that start work by themselves, and their budget
@@ -185,7 +186,7 @@ If it says that runs may still work, start the newer Orchard once, so that it en
 - kinds, with what you set differently there, and plugins with their accounts
 - connected tools: connect each of them again
 
-**All else is as it was then.** A project that you paused or put away since is not, and an account that you removed since is there again. Look at these before you start work.
+Checks that still waited do not run. **All else is as it was then.** A project that you paused or put away since is not, and an account that you removed since is there again. Look at these before you start work.
 
 **What you did with the newer Orchard is not there afterwards.** It is in a folder with a name like `newer-2026-12-24-213005` in `~/.local/share/orchard/private`, on a Mac in `~/Library/Application Support/Orchard/private`. Delete that once you are sure that you need nothing in it. What already reached your repository or GitHub stays there.
 
