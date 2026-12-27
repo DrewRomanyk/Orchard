@@ -780,8 +780,8 @@ CREATE TABLE IF NOT EXISTS runs (
     -- earlier step goes on in this one.
     conversation_in TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase
         AND conversation IS NOT NULL AND conversation > 0)),
-    -- Such an agent got everything about this step. For the step with which a conversation began, the
-    -- conversation says it.
+    -- Everything about this step surely arrived there. For the step with which a conversation began, its
+    -- `brief` says it.
     read_step INTEGER NOT NULL DEFAULT 0 CHECK (read_step IN (0, 1)),
     -- Why a new agent took over, in the words of same_agent.rs in core.
     new_agent TEXT,
@@ -807,8 +807,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     -- The model that the tool said it asks for, when the conversation began. Not one that only answered
     -- for once, or beside it.
     model TEXT,
-    -- Its agent got every part of its assignment there.
-    read_brief INTEGER NOT NULL DEFAULT 0 CHECK (read_brief IN (0, 1)),
+    -- Whether the agent has its whole assignment there. `given` says only that Orchard sent every part.
+    brief TEXT NOT NULL DEFAULT 'none' CHECK (brief IN ('none', 'given', 'arrived')),
     -- Nothing goes on with one that `leaves`: Orchard removes what is kept of it, also after a crash.
     state TEXT NOT NULL DEFAULT 'kept' CHECK (state IN ('kept', 'leaves', 'gone')),
     PRIMARY KEY (space, phase, began),

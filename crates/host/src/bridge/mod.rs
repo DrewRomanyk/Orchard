@@ -5,7 +5,6 @@
 //! It speaks revision 2026-07-28, where every request names its version, and the two before it,
 //! which open with `initialize`.
 
-mod arrived;
 mod link;
 
 use std::{
@@ -26,16 +25,10 @@ use tokio::{
     time::{Instant, sleep, timeout, timeout_at},
 };
 
-use self::arrived::{Arrived, Before, Leaves};
-use crate::{
-    ReaderTool,
-    reader::PERHAPS_LEFT,
-    secret::{hash, random},
-    tools::Tool,
-};
+use crate::{ReaderTool, reader::PERHAPS_LEFT, secret::hash};
+use link::Failure;
 pub(crate) use link::Link;
 pub use link::Speaks;
-use link::{Failure, Ids};
 
 const CURRENT: &str = "2026-07-28";
 /// Revisions with a handshake, newest first.
@@ -84,8 +77,7 @@ fn no_such_method() -> Value {
 /// one thread, because calls are answered in the order their tasks were started.
 pub async fn run(speaks: Speaks) -> io::Result<()> {
     let (out, messages) = mpsc::unbounded_channel();
-    let arrived = Arc::<Arrived>::default();
-    let writer = tokio::spawn(write(messages, arrived.clone()));
+    let writer = tokio::spawn(write(messages));
     let bridge = Arc::new(Bridge {
         link: Link::new(speaks),
         out,
@@ -95,8 +87,6 @@ pub async fn run(speaks: Speaks) -> io::Result<()> {
         turn: tokio::sync::Mutex::new(()),
         open: Mutex::default(),
         received: AtomicU64::new(0),
-        leaves: Mutex::default(),
-        arrived,
     });
     let mut input = BufReader::new(stdin());
     tokio::pin!(writer);
@@ -119,29 +109,13 @@ pub async fn run(speaks: Speaks) -> io::Result<()> {
 }
 
 /// The only place that writes to standard output, one whole message per line.
-async fn write(
-    mut messages: mpsc::UnboundedReceiver<Message>,
-    arrived: Arc<Arrived>,
-) -> io::Result<()> {
+async fn write(mut messages: mpsc::UnboundedReceiver<Value>) -> io::Result<()> {
     let mut output = stdout();
-    while let Some(Message { text, brief }) = messages.recv().await {
-        output.write_all(format!("{text}\n").as_bytes()).await?;
+    while let Some(message) = messages.recv().await {
+        output.write_all(format!("{message}\n").as_bytes()).await?;
         output.flush().await?;
-        if let Some(brief) = brief {
-            arrived.is_written(brief);
-        }
     }
     Ok(())
-}
-
-struct Message {
-    text: Value,
-    /// If it has one.
-    brief: Option<Leaves>,
-}
-
-fn lock<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    what.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 enum Line {
@@ -173,7 +147,7 @@ async fn next_line(input: &mut BufReader<Stdin>) -> io::Result<Line> {
 
 struct Bridge {
     link: Link,
-    out: mpsc::UnboundedSender<Message>,
+    out: mpsc::UnboundedSender<Value>,
     /// An earlier revision was agreed on with `initialize`.
     greeted: AtomicBool,
     ended: AtomicBool,
@@ -185,10 +159,6 @@ struct Bridge {
     /// answer it. A client can use the ID of a cancelled request again while it still runs.
     open: Mutex<HashMap<String, u64>>,
     received: AtomicU64,
-    /// The request whose answer has a brief, by its number, and the ID of its call.
-    leaves: Mutex<Option<(u64, String)>>,
-    /// The calls for a brief whose answers its tool has.
-    arrived: Arc<Arrived>,
 }
 
 impl Bridge {
@@ -224,9 +194,7 @@ impl Bridge {
         {
             // This only drops the answer. A call that already reached the Host happens there, and
             // the next one waits for it as before.
-            if self.requests().remove(&id.to_string()).is_none() {
-                self.arrived.cancelled();
-            }
+            self.requests().remove(&id.to_string());
         }
     }
 
@@ -259,14 +227,10 @@ impl Bridge {
                 let list = json!({ "tools": bridge.list(until).await.map_err(failed_list)? });
                 Ok(if modern { cacheable(whole(list)) } else { list })
             }),
-            ("tools/call", _) => {
-                // Now, because what is written while this one waits for its turn proves nothing.
-                let before = self.arrived.before();
-                self.later(id, |number, until| async move {
-                    let result = bridge.call(number, &params, before, until).await?;
-                    Ok(if modern { whole(result) } else { result })
-                })
-            }
+            ("tools/call", _) => self.later(id, |number, until| async move {
+                let result = bridge.call(number, &params, until).await?;
+                Ok(if modern { whole(result) } else { result })
+            }),
             // It belongs to the other kind of revision.
             _ => self.fail(Some(id), no_such_method()),
         }
@@ -341,7 +305,7 @@ impl Bridge {
     }
 
     /// What the model should know comes back as a result. An error is only for a broken request.
-    async fn call(&self, number: u64, params: &Value, before: Before, until: Instant) -> Answer {
+    async fn call(&self, number: u64, params: &Value, until: Instant) -> Answer {
         let Some(name) = params["name"].as_str() else {
             return Err(error(INVALID_PARAMS, "`tools/call` needs a `name`."));
         };
@@ -356,6 +320,10 @@ impl Bridge {
             };
             return Ok(self.problem(&never, name));
         };
+        if !self.requests().values().any(|open| *open == number) {
+            // It was cancelled while it waited, and nobody reads this.
+            return Err(error(INVALID_REQUEST, "This request was cancelled."));
+        }
         let over = Failure::Ended {
             perhaps_done: false,
         };
@@ -368,22 +336,9 @@ impl Bridge {
             }
             Ok(_) => {
                 let session = session(params);
-                let call = random::<16>();
-                let has_brief = || self.arrived.named(&before);
-                if !self.requests().values().any(|open| *open == number) {
-                    // It was cancelled while it waited, and nobody reads this.
-                    return Err(error(INVALID_REQUEST, "This request was cancelled."));
-                }
-                let ids = Ids {
-                    session: session.as_deref(),
-                    call: Some(&call),
-                    has_brief: Some(&has_brief),
-                };
-                let said = self.link.call(name, arguments, ids, until).await;
-                if said.is_ok() && name == Tool::GetBrief.name() {
-                    *lock(&self.leaves) = Some((number, call));
-                }
-                said
+                self.link
+                    .call(name, arguments, session.as_deref(), until)
+                    .await
             }
             Err(failure) => Err(failure),
         };
@@ -423,16 +378,13 @@ impl Bridge {
             let mut open = bridge.requests();
             if open.get(&key) == Some(&number) {
                 open.remove(&key);
-                let mut leaves = lock(&bridge.leaves);
-                let brief = leaves.take_if(|(request, _)| *request == number);
-                let brief = brief.map(|(_, call)| bridge.arrived.leaves(call));
-                bridge.reply_with(id, answer, brief);
+                bridge.reply(id, answer);
             }
         });
     }
 
     fn requests(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
-        lock(&self.open)
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn idle(&self) {
@@ -442,15 +394,8 @@ impl Bridge {
     }
 
     fn reply(&self, id: Value, answer: Answer) {
-        self.reply_with(id, answer, None);
-    }
-
-    fn reply_with(&self, id: Value, answer: Answer, brief: Option<Leaves>) {
         match answer {
-            Ok(result) => self.send(Message {
-                text: json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-                brief,
-            }),
+            Ok(result) => self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
             Err(error) => self.fail(Some(id), error),
         }
     }
@@ -460,13 +405,10 @@ impl Bridge {
         if let Some(id) = id {
             message["id"] = id;
         }
-        self.send(Message {
-            text: message,
-            brief: None,
-        });
+        self.send(message);
     }
 
-    fn send(&self, message: Message) {
+    fn send(&self, message: Value) {
         // If the client stopped reading, `run` ends for that reason.
         let _ = self.out.send(message);
     }

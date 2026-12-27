@@ -22,7 +22,8 @@ pub struct Facts<'a> {
     pub people: (Option<&'a str>, Option<&'a str>),
     /// What was chosen for the last run and what is chosen now. `None` is what the tool takes by itself.
     pub chosen: (Option<&'a str>, Option<&'a str>),
-    /// The model that the conversation really had.
+    /// The model that its tool asked for by name. Whichever answered is up to the service, each time anew,
+    /// also for a new agent.
     pub had: Option<&'a str>,
     pub tool_can: bool,
     /// The conversation is there, and its agent read its whole assignment in it.

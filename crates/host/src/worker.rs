@@ -1,7 +1,7 @@
 use axum::{
     Extension, Json,
     extract::{Path, State},
-    http::{HeaderMap, Method},
+    http::Method,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use crate::{
     desk::{AnswerPart, ReadPart, Receipt, Reply, Role, Worker, WorkerDesk},
     guard::Sent,
-    proof::HAS_BRIEF,
     schema,
     server::{Access, App, Route},
     tools::Tool,
@@ -62,11 +61,9 @@ async fn call<D: WorkerDesk>(
     Extension(worker): Extension<Worker>,
     Path(name): Path<String>,
     Extension(call): Extension<RequestId>,
-    headers: HeaderMap,
     Sent(arguments): Sent<Value>,
 ) -> Reply<Json<Said>> {
-    let has_brief = headers.get(HAS_BRIEF).and_then(|call| call.to_str().ok());
-    app.desk.reach(&worker, has_brief).await?;
+    app.desk.reach(&worker).await?;
     let Some(tool) = Tool::named(&name, worker.role) else {
         return Err(Refusal::new(
             Problem::NotFound,
@@ -78,7 +75,7 @@ async fn call<D: WorkerDesk>(
         .map_err(|why| Refusal::new(Problem::Invalid, format!("{why}. Nothing was done.")))?;
     let desk = &*app.desk;
     if let Tool::GetBrief | Tool::TakeMessages | Tool::ReadPlan = tool {
-        return in_parts(desk, &worker, call.as_str(), tool, read(arguments)?)
+        return in_parts(desk, &worker, tool, read(arguments)?)
             .await
             .map(Json);
     }
@@ -91,7 +88,6 @@ async fn call<D: WorkerDesk>(
 async fn in_parts<D: WorkerDesk>(
     desk: &D,
     worker: &Worker,
-    call: &str,
     tool: Tool,
     wanted: ReadPart,
 ) -> Reply<Said> {
@@ -104,16 +100,15 @@ async fn in_parts<D: WorkerDesk>(
         Tool::ReadPlan => Some(tell(desk.read_plan(worker).await)?),
         _ => Some(tell(desk.take_messages(worker).await)?),
     };
-    let given = desk.part_of(worker, call, tool, whole.as_deref(), part);
-    let given = given.await?;
+    let given = desk.part_of(worker, tool, whole.as_deref(), part).await?;
     let AnswerPart { text, part, of } = given;
     if part == of {
         return Ok(said(text, tool, worker.role));
     }
     Ok(Said {
         text: format!(
-            "{text}\n\nThis was only part {part} of {of}. Call {} with `part`: {} for the next one \
-             before you do anything else.",
+            "{text}{} Call {} with `part`: {} for the next one before you do anything else.",
+            only_part(part, of),
             tool.name(),
             part + 1
         ),
@@ -121,10 +116,27 @@ async fn in_parts<D: WorkerDesk>(
     })
 }
 
+fn only_part(part: usize, of: usize) -> String {
+    format!("\n\nThis was only part {part} of {of}.")
+}
+
+/// Whether `answer`, as the agent's tool showed it, is this part whole. Orchard's own words after it say
+/// which part it is, and that nothing of it was cut.
+pub(crate) fn is_part(answer: &str, text: &str, part: usize, of: usize) -> bool {
+    let after = match part == of {
+        true => NEXT.into(),
+        false => only_part(part, of),
+    };
+    (answer.strip_prefix(text)).is_some_and(|rest| rest.starts_with(&after))
+}
+
 /// The prompt can be lost in the same summary as the brief, so the tools that a run calls again and
 /// again say this too.
 const BRIEF_AGAIN: &str = "If the exact text of your brief is gone, for example after a summary \
     of this conversation, call get_brief again before you go on.";
+
+/// Begins what stands after the last part of an answer that comes in parts.
+const NEXT: &str = "\n\nNext: ";
 
 /// Adds what the store never sees, so that a repeat still gets the same words.
 fn said(told: String, tool: Tool, role: Role) -> Said {
@@ -280,7 +292,6 @@ pub(crate) async fn refused_call(desk: crate::orchard::Orchard, worker: Worker) 
         Extension(worker),
         Path("save_progress".into()),
         Extension(RequestId::try_from(String::from("first")).unwrap()),
-        HeaderMap::new(),
         Sent(json!({"note": "x".repeat(1201)})),
     )
     .await

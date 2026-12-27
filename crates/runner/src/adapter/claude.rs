@@ -512,7 +512,7 @@ struct ClaudeReader {
     is_news: bool,
     words: Words,
     asks_for: Option<String>,
-    did_something: bool,
+    may_have_asked: bool,
     /// Its tools at work, by their ID, with what stands on their line.
     at_work: HashMap<String, LogLine>,
 }
@@ -523,11 +523,13 @@ impl Reader for ClaudeReader {
             (Stream::Out, Ok(event)) => event,
             (stream, _) => {
                 // Nobody knows what such a line of its answer would have said.
-                self.did_something |= stream == Stream::Out && !line.trim_ascii().is_empty();
+                self.may_have_asked |= stream == Stream::Out && !line.trim_ascii().is_empty();
                 self.trouble.note(line);
                 return Vec::new();
             }
         };
+        // Without its conversation it ends with this alone, before it begins.
+        self.may_have_asked |= at(&event, "/type") != "result";
         match (at(&event, "/type"), at(&event, "/subtype")) {
             ("system", "init") => {
                 self.asked = at(&event, "/model").into();
@@ -544,7 +546,6 @@ impl Reader for ClaudeReader {
             ("assistant", _) => {
                 self.category = at(&event, "/error").into();
                 if self.category.is_empty() {
-                    self.did_something = true;
                     // It recovered, so an earlier limit does not explain what comes later.
                     self.resets = None;
                     self.trouble.went_on();
@@ -556,13 +557,11 @@ impl Reader for ClaudeReader {
                     .collect()
             }
             ("user", _) => {
-                self.did_something = true;
                 self.trouble.went_on();
                 blocks(&event).filter_map(|b| self.came_back(b)).collect()
             }
             // A helper's own words are in its message, once that is complete.
             ("stream_event", _) if event["parent_tool_use_id"].is_null() => {
-                self.did_something = true;
                 match at(&event, "/event/delta/type") {
                     "text_delta" => self.words.add(at(&event, "/event/delta/text")),
                     _ => Vec::new(),
@@ -595,7 +594,7 @@ impl Reader for ClaudeReader {
     }
 
     fn did_nothing(&self) -> bool {
-        !self.did_something && !matches!(self.ending, Some(Ending::Finished))
+        !self.may_have_asked && !matches!(self.ending, Some(Ending::Finished))
     }
 
     fn end(&mut self, exit: Exit) -> Ending {

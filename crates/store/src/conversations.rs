@@ -29,6 +29,8 @@ pub struct Conversation {
     pub session: Option<String>,
     /// The model that its tool asks for, if the tool said it.
     pub model: Option<String>,
+    /// It is certain that its agent has its whole assignment there.
+    pub has_brief: bool,
 }
 
 /// What is true of the run that begins now.
@@ -47,6 +49,8 @@ pub struct Now<'a> {
 pub struct Known {
     /// Everything about the step of this run. Otherwise it is new to the agent.
     pub this_step: bool,
+    /// It worked on this step already, whether or not all about it surely arrived.
+    pub began_step: bool,
     /// By name.
     pub skills: BTreeSet<String>,
     /// By phase and generation. Whatever these handed in, the agent said itself.
@@ -77,7 +81,7 @@ const IS_OVER: &str = "w.stopped=1 AND (r.aside_files IS NOT NULL OR r.process_g
 async fn last(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<SqliteRow>> {
     let last = format!(
         "SELECT r.*, coalesce(r.conversation_in,r.phase) AS talk_phase,
-        c.person, c.state='kept' AND c.read_brief=1 AND c.session IS NOT NULL AS is_kept,
+        c.person, c.state='kept' AND c.brief<>'none' AND c.session IS NOT NULL AS is_kept,
         c.session, r.phase=?2 AND p.redo_after>=r.generation AS begins_anew,
         EXISTS (SELECT 1 FROM runs o JOIN phases q ON q.space=o.space AND q.id=o.phase
             WHERE o.space=r.space AND o.conversation=r.conversation
@@ -90,6 +94,9 @@ async fn last(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Sqlit
             AND NOT EXISTS (SELECT 1 FROM reached e WHERE e.space=r.space AND e.phase=r.phase
                 AND e.generation=r.generation) AS was_stuck,
         c.model AS had,
+        coalesce(c.brief='arrived',0) OR EXISTS (SELECT 1 FROM runs o WHERE o.space=r.space
+            AND o.conversation=r.conversation AND o.conversation_in=coalesce(r.conversation_in,r.phase)
+            AND o.read_step=1) AS has_brief,
         (SELECT coalesce(sum(min(length(l.text),?4)+min(length(coalesce(l.whole,l.step,'')),?4)),0)
             FROM log_lines l JOIN runs o USING(space,phase,generation)
             WHERE o.space=r.space AND o.conversation=r.conversation
@@ -117,6 +124,7 @@ fn conversation(row: &SqliteRow, model: &str) -> Result<Conversation> {
         account: row.try_get("account")?,
         session: row.try_get("session")?,
         model: row.try_get(model)?,
+        has_brief: row.try_get("has_brief")?,
     })
 }
 
@@ -276,9 +284,20 @@ impl Store {
         Ok(())
     }
 
-    /// The agent has everything about the step of this run in its conversation, so a later run can leave
-    /// out what it knows. Whoever never got it has nothing to go on with.
+    /// The agent asked for every part of its assignment in this conversation. Whoever never did has nothing to
+    /// go on with. Whether the last part arrived is not known yet.
     pub async fn read_its_brief(&self, worker: &Worker) -> Result<()> {
+        let given = format!(
+            "UPDATE conversations SET brief='given' WHERE space=?1 AND brief='none' AND {OF_RUN}"
+        );
+        let given = sqlx::query(&given).bind(&worker.space).bind(&worker.phase);
+        self.change(given.bind(worker.generation)).await?;
+        Ok(())
+    }
+
+    /// It is certain that everything about the step of this run is in this conversation, so a later run can
+    /// leave out what its agent knows.
+    pub async fn brief_arrived(&self, worker: &Worker) -> Result<()> {
         let mut tx = self.write().await?;
         let step = "UPDATE runs SET read_step=1 WHERE space=? AND phase=? AND generation=?
             AND conversation_in IS NOT NULL";
@@ -286,7 +305,7 @@ impl Store {
         let other = step.bind(worker.generation).execute(&mut *tx).await?;
         if other.rows_affected() == 0 {
             let all = format!(
-                "UPDATE conversations SET read_brief=1 WHERE space=?1 AND read_brief=0 AND {OF_RUN}"
+                "UPDATE conversations SET brief='arrived' WHERE space=?1 AND brief='given' AND {OF_RUN}"
             );
             let all = sqlx::query(&all).bind(&worker.space).bind(&worker.phase);
             all.bind(worker.generation).execute(&mut *tx).await?;
@@ -298,9 +317,11 @@ impl Store {
     /// this run.
     pub async fn known(&self, worker: &Worker) -> Result<Option<Known>> {
         let mut tx = self.0.begin().await?;
-        let runs: Vec<(String, i64, bool, String)> = sqlx::query_as(
+        let runs: Vec<(String, i64, bool, String, bool)> = sqlx::query_as(
             "SELECT r.phase, r.generation,
-                r.read_step=1 OR r.conversation_in IS NULL AND c.read_brief=1, p.skills
+                r.read_step=1 OR r.conversation_in IS NULL AND c.brief='arrived', p.skills,
+                EXISTS (SELECT 1 FROM reached e WHERE e.space=r.space AND e.phase=r.phase
+                    AND e.generation=r.generation)
             FROM runs n JOIN runs r ON r.space=n.space AND r.conversation=n.conversation
                 AND coalesce(r.conversation_in,r.phase)=coalesce(n.conversation_in,n.phase)
                 AND r.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
@@ -319,7 +340,8 @@ impl Store {
             return Ok(None);
         }
         let mut known = Known::default();
-        for (phase, generation, read, skills) in runs {
+        for (phase, generation, read, skills, reached) in runs {
+            known.began_step |= reached && phase == worker.phase;
             if read {
                 known.this_step |= phase == worker.phase;
                 known.skills.extend(from_json::<Vec<String>>(&skills)?);
@@ -370,7 +392,8 @@ impl Store {
             self.change(sqlx::query(&leave).bind(space)).await?;
         }
         let rows = sqlx::query(
-            "SELECT space, phase AS talk_phase, began AS conversation, account, session, NULL AS had
+            "SELECT space, phase AS talk_phase, began AS conversation, account, session, NULL AS had,
+                0 AS has_brief
             FROM conversations WHERE space=? AND state='leaves' ORDER BY rowid",
         )
         .bind(space)
@@ -434,6 +457,7 @@ async fn begin(
         account,
         session: None,
         model: None,
+        has_brief: false,
     };
     Ok(WhoGoesOn {
         agent,

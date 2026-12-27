@@ -12,7 +12,7 @@ use std::{
     process::{Command, Output},
 };
 
-use model::in_place_of_a_model;
+use model::{answered_by, in_place_of_a_model};
 use orchard_runner::{
     Adapter, Antigravity, Assignment, ByUse, Claude, Codex, Conversation, McpCommand, Name, Person,
     Reader, RunFolder, StandIn, Stream, TokenCommand, Toolbox,
@@ -291,10 +291,7 @@ fn whatever_an_agent_said_or_did_counts() {
     let item = |kind: &str| json!({ "type": "item.started", "item": { "id": "i", "type": kind } });
     let error = json!({ "type": "item.completed", "item": { "type": "error", "message": "x" } });
     let fails = json!({ "type": "turn.failed", "error": { "message": "x" } });
-    for nothing in [
-        vec![],
-        vec![begins.clone(), turn.clone(), error, fails.clone()],
-    ] {
+    for nothing in [vec![], vec![begins.clone(), error.clone()]] {
         assert!(did_nothing(&codex, &nothing), "{nothing:?}");
     }
     for does in [
@@ -307,6 +304,8 @@ fn whatever_an_agent_said_or_did_counts() {
         assert!(!did_nothing(&codex, &did), "{does}");
     }
     assert!(!did_nothing(&codex, &[json!({ "type": "turn.completed" })]));
+    // It prints an answer only when a piece of it is complete, so a model may have begun one.
+    assert!(!did_nothing(&codex, &[begins.clone(), turn, error, fails]));
 
     let claude = claude(None);
     let begins = json!({ "type": "system", "subtype": "init", "session_id": ONE });
@@ -314,10 +313,7 @@ fn whatever_an_agent_said_or_did_counts() {
         "errors": ["No conversation found with session ID: x"] });
     let limit = json!({ "type": "assistant", "error": "rate_limit",
         "message": { "model": "<synthetic>", "content": [] } });
-    for nothing in [
-        vec![lost.clone()],
-        vec![begins.clone(), limit, lost.clone()],
-    ] {
+    for nothing in [vec![], vec![lost.clone()]] {
         assert!(did_nothing(&claude, &nothing), "{nothing:?}");
     }
     for did in [
@@ -325,6 +321,8 @@ fn whatever_an_agent_said_or_did_counts() {
         json!({ "type": "stream_event", "event": { "type": "message_start" } }),
         json!({ "type": "user", "message": { "content": [] } }),
         json!({ "type": "result", "subtype": "success", "is_error": false, "result": "x" }),
+        limit,
+        lost,
     ] {
         assert!(
             !did_nothing(&claude, &[begins.clone(), did.clone()]),
@@ -336,6 +334,12 @@ fn whatever_an_agent_said_or_did_counts() {
         let mut reader = tool.reader();
         reader.line(Stream::Out, br#"{"type":"item.start"#);
         assert!(!reader.did_nothing());
+        for unknown in [json!({ "type": "news" }), json!({}), json!(1)] {
+            assert!(
+                !did_nothing(tool, std::slice::from_ref(&unknown)),
+                "{unknown}"
+            );
+        }
     }
     // It cannot go on, and nothing was proven about it.
     let antigravity = Antigravity::installed("");
@@ -467,7 +471,59 @@ fn only_what_says_its_id_can_name_a_conversation_beforehand() {
     assert!(claude(None).prepare(&unnamed).is_err());
 }
 
-fn run(codex: &Codex, assignment: &Assignment) -> (Output, Box<dyn Reader>) {
+/// Whether an answer of Orchard arrived whole is compared with these words.
+#[test]
+fn what_orchard_answered_is_told_as_the_tool_printed_it() {
+    let answer = "{\n  \"design\": \"Quiet\"\n}\n\nNext: call take_messages.";
+    let got = |tool: &dyn Adapter, lines: &[Value]| {
+        let mut reader = tool.reader();
+        let lines = lines.iter().flat_map(|line| {
+            let line = line.to_string();
+            reader.line(Stream::Out, line.as_bytes())
+        });
+        let lines: Vec<_> = lines.collect();
+        let all = lines.iter().filter_map(|line| reader.heard(line));
+        all.map(|got| (got.tool, got.text)).collect::<Vec<_>>()
+    };
+    let expected = [("get_brief".to_owned(), answer.to_owned())];
+    let content = json!([{ "type": "text", "text": answer }]);
+    let codexs = |kind: &str, server: &str, status: &str| {
+        json!({ "type": kind, "item": { "id": "i", "type": "mcp_tool_call", "server": server,
+            "tool": "get_brief", "arguments": {}, "status": status,
+            "result": { "content": content, "structured_content": null } } })
+    };
+    let done = codexs("item.completed", "orchard", "completed");
+    assert_eq!(got(&codex(None), &[done]), expected);
+    for other in [
+        codexs("item.started", "orchard", "in_progress"),
+        codexs("item.completed", "orchard", "failed"),
+        codexs("item.completed", "mail", "completed"),
+    ] {
+        assert_eq!(
+            got(&codex(None), std::slice::from_ref(&other)),
+            [],
+            "{other}"
+        );
+    }
+    let claudes = |name: &str, failed: bool| {
+        let call = json!({ "type": "tool_use", "id": "t", "name": name, "input": {} });
+        let back = json!({ "type": "tool_result", "tool_use_id": "t", "is_error": failed,
+            "content": content });
+        [
+            json!({ "type": "assistant", "message": { "content": [call] } }),
+            json!({ "type": "user", "message": { "content": [back] } }),
+        ]
+    };
+    let name = "mcp__orchard__get_brief";
+    assert_eq!(got(&claude(None), &claudes(name, false)), expected);
+    assert_eq!(got(&claude(None), &claudes(name, true)), []);
+    assert_eq!(
+        got(&claude(None), &claudes("mcp__mail__get_brief", false)),
+        []
+    );
+}
+
+fn run(codex: &Codex, assignment: &Assignment) -> (Output, Box<dyn Reader>, Vec<String>) {
     let launch = codex.prepare(assignment).unwrap();
     let output = Command::new(launch.program)
         .args(launch.args)
@@ -478,10 +534,13 @@ fn run(codex: &Codex, assignment: &Assignment) -> (Output, Box<dyn Reader>) {
         .output()
         .unwrap();
     let mut reader = codex.reader();
+    let mut got = Vec::new();
     for line in output.stdout.split(|byte| *byte == b'\n') {
-        reader.line(Stream::Out, line);
+        let lines = reader.line(Stream::Out, line);
+        got.extend(lines.iter().filter_map(|line| reader.heard(line)));
     }
-    (output, reader)
+    let briefs = got.into_iter().filter(|got| got.tool == "get_brief");
+    (output, reader, briefs.map(|got| got.text).collect())
 }
 
 /// Codex promises none of this: that a run without a terminal keeps its conversation, that a later one
@@ -508,16 +567,17 @@ fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
         ..Codex::installed(&env::var("PATH").unwrap())
     };
     let begins = place.assignment(1, "THE FIRST TASK", Some(place.kept(None, false)));
-    let (output, mut reader) = run(&codex, &begins);
+    let (output, mut reader, briefs) = run(&codex, &begins);
     assert!(output.status.success(), "{output:?}");
     let id = reader.conversation().expect("it named its conversation");
     assert!(!reader.did_nothing());
+    assert_eq!(briefs, ["The bells are blue."]);
     let kept = place.kept(Some(&id), true);
     let before = asked.try_iter().count();
     assert_eq!(before, 2);
 
     let goes_on = place.assignment(2, "ONLY WHAT IS NEW", Some(kept));
-    let (output, mut reader) = run(&codex, &goes_on);
+    let (output, mut reader, _) = run(&codex, &goes_on);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(reader.conversation().as_ref(), Some(&id), "it is the same");
     let requests: Vec<Value> = asked.try_iter().collect();
@@ -535,7 +595,7 @@ fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
 
     // One that is not there fails before any model hears of it.
     let gone = place.assignment(3, "Go on", Some(place.kept(Some(OTHER), true)));
-    let (output, reader) = run(&codex, &gone);
+    let (output, reader, _) = run(&codex, &gone);
     assert!(
         !output.status.success() && reader.did_nothing(),
         "{output:?}"
@@ -550,4 +610,47 @@ fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
     };
     assert!(delete().status.success());
     assert!(!delete().status.success(), "it fails also if it is gone");
+}
+
+/// Whichever answers is up to the service, each time anew. If its name stayed with the conversation, a
+/// later run would ask for it by name, and nobody chose it.
+#[test]
+fn the_real_codex_keeps_the_model_that_was_asked_for() {
+    let Some(program) = on_path("codex") else {
+        println!("Not tried: Codex is not installed.");
+        return;
+    };
+    let place = Place::new();
+    let (address, asked) = answered_by("gpt-6-other", |_| {
+        json!({ "type": "message", "id": "m", "role": "assistant",
+            "content": [{ "type": "output_text", "text": "Done" }] })
+    });
+    let codex = Codex {
+        by_use: Some(by_use(address)),
+        ..Codex::installed(&env::var("PATH").unwrap())
+    };
+    let begins = place.assignment(1, "Go", Some(place.kept(None, false)));
+    let (output, mut reader, _) = run(&codex, &begins);
+    assert!(output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stdout);
+    let rerouted = format!("model rerouted: {MODEL} -> gpt-6-other");
+    assert!(said.contains(&rerouted), "{said}");
+    let id = reader.conversation().unwrap();
+
+    // Asked as for an account whose conversations Codex keeps beside the owner's.
+    let there = place.program(&format!(
+        "CODEX_HOME=\"{}\" exec \"{}\" \"$@\"",
+        place.home().display(),
+        program.display()
+    ));
+    let had = Codex {
+        program: there,
+        by_use: None,
+    }
+    .model_of(&place.kept(Some(&id), true));
+    assert_eq!(had.as_deref(), Some(MODEL));
+    let goes_on = place.assignment(2, "Go on", Some(place.kept(Some(&id), true)));
+    assert!(run(&codex, &goes_on).0.status.success());
+    let models: Vec<_> = asked.try_iter().map(|body| body["model"].clone()).collect();
+    assert_eq!(models, [MODEL, MODEL]);
 }

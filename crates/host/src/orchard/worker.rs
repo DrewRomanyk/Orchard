@@ -678,15 +678,11 @@ impl WorkerDesk for Orchard {
         Ok(())
     }
 
-    async fn reach(&self, worker: &Worker, has_brief: Option<&str>) -> Reply<()> {
+    async fn reach(&self, worker: &Worker) -> Reply<()> {
         let worker = holder(worker);
         // Also if the database does not take it, because then the call is refused and not missing.
         self.live.called(&worker);
         self.store.reach(&worker).await?;
-        if has_brief.is_some_and(|calls| self.live.brief_arrives(&worker, calls)) {
-            self.store.read_its_brief(&worker).await?;
-            self.live.has_brief(&worker);
-        }
         Ok(())
     }
 
@@ -708,15 +704,20 @@ impl WorkerDesk for Orchard {
     async fn part_of(
         &self,
         worker: &Worker,
-        call: &str,
         tool: Tool,
         text: Option<&str>,
         part: usize,
     ) -> Reply<AnswerPart> {
         let again = format!("Call {} again without `part`.", tool.name());
         let holder = holder(worker);
-        let why = match self.live.answer(&holder, call, tool, text, part) {
-            Answer::Part { text, of } => return Ok(AnswerPart { text, part, of }),
+        let why = match self.live.answer(&holder, tool, text, part) {
+            Answer::Part { text, of } => {
+                if tool == Tool::GetBrief && self.live.left(&holder, tool).is_empty() {
+                    self.store.read_its_brief(&holder).await?;
+                    fault::point("brief given");
+                }
+                return Ok(AnswerPart { text, part, of });
+            }
             Answer::NoSuch { of } => format!("There is no part {part}. The last one is {of}."),
             Answer::Changed => format!(
                 "This changed since you read part 1, so the parts do not belong together any \

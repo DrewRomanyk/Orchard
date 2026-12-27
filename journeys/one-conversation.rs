@@ -77,6 +77,7 @@ impl Hosts {
         // The first name holds, so nobody can lead a later run to another conversation.
         self.one.name_conversation(worker, "another").await?;
         self.one.read_its_brief(worker).await?;
+        self.one.brief_arrived(worker).await?;
         self.one.conversation_asks_for(worker, "big").await?;
         Ok(())
     }
@@ -145,6 +146,7 @@ async fn one_run_at_a_time_has_a_conversation() -> Result<()> {
         account: "any".into(),
         session: Some("talk-1".into()),
         model: Some("big".into()),
+        has_brief: true,
     };
     assert_eq!(goes_on.conversation, Some(its));
     assert!(hosts.two.known(&next).await?.unwrap().this_step);
@@ -339,6 +341,40 @@ async fn a_conversation_without_an_id_or_a_person_is_left() -> Result<()> {
         let next = hosts.next(&first).await?;
         let decided = hosts.one.decide_agent(&next, ME, STAYS).await?;
         assert_eq!(why(decided), expected);
+    }
+    Ok(())
+}
+
+/// Orchard sent the last part of the brief, and then nobody knows whether it arrived. The same agent goes
+/// on, and gets all of it.
+#[tokio::test]
+async fn only_a_brief_that_surely_arrived_is_known_there() -> Result<()> {
+    for (given, arrived) in [(true, false), (true, true), (false, true)] {
+        let hosts = Hosts::open().await?;
+        let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
+        hosts.one.decide_agent(&first, ME, STAYS).await?.unwrap();
+        hosts.one.name_conversation(&first, "talk-1").await?;
+        hosts.one.conversation_asks_for(&first, "big").await?;
+        if given {
+            hosts.one.read_its_brief(&first).await?;
+        }
+        if arrived {
+            hosts.one.brief_arrived(&first).await?;
+        }
+        if given && arrived {
+            // Asking for it again takes nothing away.
+            hosts.one.read_its_brief(&first).await?;
+        }
+        hosts.over(&first, Ending::Stopped).await?;
+        let next = hosts.next(&first).await?;
+        let decided = hosts.one.decide_agent(&next, ME, STAYS).await?;
+        if given {
+            let decided = decided.unwrap();
+            assert_eq!(decided.agent, Agent::Same);
+            assert_eq!(decided.conversation.unwrap().has_brief, arrived);
+        } else {
+            assert_eq!(why(decided), Why::NotKept);
+        }
     }
     Ok(())
 }
@@ -582,25 +618,40 @@ async fn one_conversation_holds_the_steps_of_a_phase() -> Result<()> {
     Ok(())
 }
 
+/// What surely arrived of one step says nothing about another one, and once any of them did, the agent has the
+/// design.
 #[tokio::test]
-async fn a_step_is_known_once_its_agent_read_about_it() -> Result<()> {
-    for reads in [false, true] {
+async fn a_step_is_known_once_its_brief_surely_arrived() -> Result<()> {
+    for (first_arrived, arrives) in [(true, false), (true, true), (false, false), (false, true)] {
         let hosts = Hosts::with_two_steps().await?;
         let first = hosts.first().await?;
+        if !first_arrived {
+            let given = "UPDATE conversations SET brief='given'";
+            sqlx::query(given).execute(&hosts.raw).await?;
+        }
         hosts.over(&first, Ending::Finished).await?;
         let next = hosts.begins_the_next_step().await?;
-        hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
-        if reads {
-            hosts.one.read_its_brief(&next).await?;
+        let decided = hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
+        assert_eq!(decided.conversation.unwrap().has_brief, first_arrived);
+        let known = hosts.one.known(&next).await?.unwrap();
+        assert!(!known.this_step && !known.began_step);
+
+        hosts.one.reach(&next).await?;
+        hosts.one.read_its_brief(&next).await?;
+        if arrives {
+            hosts.one.brief_arrived(&next).await?;
         }
         hosts.over(&next, Ending::Stopped).await?;
         hosts.without_a_step_before().await?;
         let last = hosts.next(&next).await?;
         let decided = hosts.one.decide_agent(&last, ME, STAYS).await?.unwrap();
         assert_eq!(decided.agent, Agent::Same);
+        let has_brief = decided.conversation.unwrap().has_brief;
+        assert_eq!(has_brief, first_arrived || arrives);
         let known = hosts.one.known(&last).await?.unwrap();
-        assert_eq!(known.this_step, reads);
-        assert_eq!(known.skills.contains("implement"), reads);
+        assert!(known.began_step);
+        assert_eq!(known.this_step, arrives);
+        assert_eq!(known.skills.contains("implement"), arrives);
     }
     Ok(())
 }
@@ -661,8 +712,8 @@ async fn a_review_shares_its_agent_with_nobody() -> Result<()> {
     Ok(())
 }
 
-/// Data of the version before knew no phases of several steps. A task from then keeps an agent for each. A
-/// brief counted as read there when it was sent, which proves nothing, so a new agent begins once.
+/// Data of the version before knew no phases of several steps. A task from then keeps an agent for each, and
+/// its conversations go on.
 #[tokio::test]
 async fn data_from_before_phases_keeps_an_agent_for_each_step() -> Result<()> {
     let hosts = Hosts::open().await?;
@@ -685,17 +736,8 @@ async fn data_from_before_phases_keeps_an_agent_for_each_step() -> Result<()> {
             .fetch_one(&hosts.raw)
             .await?;
     assert_eq!(kept, (None, false));
-    assert_eq!(
-        why(host.decide_agent(&next, ME, STAYS).await?),
-        Why::NotKept
-    );
-
-    // Its successor goes on as ever, also after Orchard was opened once more.
-    hosts.works(&next).await?;
-    hosts.over(&next, Ending::Stopped).await?;
-    let last = hosts.next(&next).await?;
-    let host = Host::open(&place).await?;
-    let decided = host.decide_agent(&last, ME, STAYS).await?.unwrap();
+    let decided = host.decide_agent(&next, ME, STAYS).await?.unwrap();
     assert_eq!(decided.agent, Agent::Same);
+    assert!(decided.conversation.unwrap().has_brief);
     Ok(())
 }

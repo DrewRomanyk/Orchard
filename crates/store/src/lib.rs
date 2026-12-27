@@ -473,7 +473,6 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     }
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
-    let mut forget_briefs = false;
     for (table, column, is) in [
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
@@ -679,11 +678,6 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 )
                 .await?;
             }
-            if (table, column) == ("runs", "read_step") {
-                // Before this, a brief counted as read when it was sent, and nothing can prove that it
-                // arrived. So a new agent begins there once.
-                forget_briefs = true;
-            }
         }
     }
     if version < CREATING {
@@ -727,9 +721,6 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
-    if forget_briefs {
-        tx.execute("UPDATE conversations SET read_brief=0").await?;
-    }
     let number = format!("PRAGMA user_version = {VERSION}");
     tx.execute(&*number).await?;
     rebuild::step("upgraded");

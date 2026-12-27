@@ -492,7 +492,7 @@ struct CodexReader {
     /// What each helper was started for, by its ID.
     helpers: HashMap<String, String>,
     conversation: Option<String>,
-    did_something: bool,
+    may_have_asked: bool,
 }
 
 impl Reader for CodexReader {
@@ -501,11 +501,15 @@ impl Reader for CodexReader {
             (Stream::Out, Ok(event)) => event,
             (stream, _) => {
                 // Nobody knows what such a line of its answer would have said.
-                self.did_something |= stream == Stream::Out && !line.trim_ascii().is_empty();
+                self.may_have_asked |= stream == Stream::Out && !line.trim_ascii().is_empty();
                 self.trouble.note(line);
                 return Vec::new();
             }
         };
+        // It prints an answer only once a piece of it is complete. So with the turn it can have begun.
+        let is_error = at(&event, "/item/type") == "error";
+        let before = ["thread.started", "error", "turn.failed"].contains(&at(&event, "/type"));
+        self.may_have_asked |= !before && !is_error;
         match at(&event, "/type") {
             "thread.started" => {
                 let id = at(&event, "/thread_id");
@@ -514,10 +518,8 @@ impl Reader for CodexReader {
             }
             kind @ ("item.started" | "item.updated" | "item.completed") => {
                 let item = &event["item"];
-                let is_error = at(item, "/type") == "error";
                 if !is_error {
                     self.trouble.went_on();
-                    self.did_something = true;
                 }
                 let over = kind == "item.completed";
                 if is_error && over {
@@ -529,7 +531,6 @@ impl Reader for CodexReader {
                 }
             }
             "turn.completed" => {
-                self.did_something = true;
                 self.ending = Some(Ending::Finished);
                 Vec::new()
             }
@@ -562,7 +563,7 @@ impl Reader for CodexReader {
     }
 
     fn did_nothing(&self) -> bool {
-        !self.did_something
+        !self.may_have_asked
     }
 
     fn end(&mut self, exit: Exit) -> Ending {

@@ -452,7 +452,8 @@ fn a_guard_that_an_agent_stops_goes_on() {
                 | Event::Sign
                 | Event::Answered(_)
                 | Event::Conversation(_)
-                | Event::AsksFor(_) => {}
+                | Event::AsksFor(_)
+                | Event::Heard(_) => {}
                 Event::Ended(ended) => break ended,
             }
         };
@@ -487,6 +488,16 @@ fn a_guard_that_ends_after_its_run_is_collected() {
     wait_for("it is collected", || state(guard).is_empty());
 }
 
+/// Then Orchard ends the agent, which could have said more. So no other one may start in its place.
+#[test]
+fn nobody_calls_a_run_idle_whose_guard_was_kept_still() {
+    let stage = Stage::new();
+    let ends = "trap 'exit 1' TERM; while :; do kill -STOP $PPID; sleep 0.05; done";
+    let (_run, events) = stage.start_shell(ends);
+    let (lines, ended) = rest(&events);
+    assert!(!ended.did_nothing, "{ended:?} {lines:?}");
+}
+
 /// An agent can end while its guard cannot go on. The run must not look busy for ever.
 #[test]
 fn a_guard_that_stands_still_is_noticed_and_goes_on() {
@@ -498,7 +509,11 @@ fn a_guard_that_stands_still_is_noticed_and_goes_on() {
     let ended = loop {
         match events.recv_timeout(40 * SECOND).expect("No ending arrived") {
             Event::Line(line) => lines.push(line.text),
-            Event::Sign | Event::Answered(_) | Event::Conversation(_) | Event::AsksFor(_) => {}
+            Event::Sign
+            | Event::Answered(_)
+            | Event::Conversation(_)
+            | Event::AsksFor(_)
+            | Event::Heard(_) => {}
             Event::Ended(ended) => break ended,
         }
     };

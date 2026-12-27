@@ -124,7 +124,11 @@ fn rest(events: &Receiver<Event>) -> (Vec<(LineKind, String)>, Ended) {
     loop {
         match events.recv_timeout(20 * SECOND).expect("No ending arrived") {
             Event::Line(line) => lines.push((line.kind, line.text)),
-            Event::Sign | Event::Answered(_) | Event::Conversation(_) | Event::AsksFor(_) => {}
+            Event::Sign
+            | Event::Answered(_)
+            | Event::Conversation(_)
+            | Event::AsksFor(_)
+            | Event::Heard(_) => {}
             Event::Ended(ended) => return (lines, ended),
         }
     }
@@ -141,7 +145,8 @@ fn until(events: &Receiver<Event>, text: &str) {
             | Event::Sign
             | Event::Answered(_)
             | Event::Conversation(_)
-            | Event::AsksFor(_) => {}
+            | Event::AsksFor(_)
+            | Event::Heard(_) => {}
             Event::Ended(ended) => panic!("Ended early: {ended:?}"),
         }
     }
@@ -471,6 +476,18 @@ fn a_command_in_a_group_of_its_own_is_found_too() {
     wait_for("the command", || alive(&nap(7303)));
     assert!(run.stop(SECOND).confirmed);
     assert!(!alive(&nap(7303)));
+}
+
+/// Another agent may start in its place only then.
+#[test]
+fn nobody_calls_a_run_idle_whose_words_were_lost() {
+    let stage = Stage::new();
+    let (_run, events) = stage.start("crash 3");
+    assert!(rest(&events).1.did_nothing);
+    let (_run, events) = stage.start("garbage 17000000\ncrash 3");
+    let (lines, ended) = rest(&events);
+    assert!(lines.iter().any(|(_, text)| text.contains("was skipped")));
+    assert!(!ended.did_nothing, "{lines:?}");
 }
 
 #[test]

@@ -33,9 +33,6 @@ call finish_phase {"summary": "Done again", "gaps": [], "handled": "$ids"}
 finish
 "#;
 
-/// What the first call after a brief says of it can be too early.
-const READS: &str = "call get_brief {}\ncall take_messages {}\n";
-
 struct Story {
     place: Place,
     project: String,
@@ -236,7 +233,7 @@ fn an_agent_that_lost_its_brief_gets_all_of_it_again() {
 
 #[test]
 fn an_answer_and_a_stop_change_nothing_about_who_it_is() {
-    let (story, orchard) = Story::new(&format!("{READS}remember the question\n{ASKS}"));
+    let (story, orchard) = Story::new(&format!("remember the question\n{ASKS}"));
     orchard.start_phase(&story.task, PART);
     let asks = orchard.until_status(&story.task, PART, "asks");
     story.place.script(
@@ -294,7 +291,12 @@ fn a_conversation_that_is_lost_costs_one_new_agent_and_no_tap() {
 /// Nobody can say that such an agent did nothing. So its run failed, and the next one needs a tap.
 #[test]
 fn an_agent_that_began_to_work_is_never_started_a_second_time() {
-    for script in ["say I begin\ncrash 3", "call get_brief {}\ncrash 3"] {
+    let too_long = "garbage 17000000\ncrash 3";
+    for script in [
+        "say I begin\ncrash 3",
+        "call get_brief {}\ncrash 3",
+        too_long,
+    ] {
         let (story, orchard) = Story::with_a_result();
         story.place.script("implement", script);
         story.send_back(&orchard);
@@ -343,6 +345,60 @@ fn a_dead_host_leaves_nobody_in_the_conversation() {
         assert!(log.contains("run 3"), "{point}: {log}");
         orchard.stop();
     }
+}
+
+/// Then the answer with the rest of its brief never came, and Orchard cannot tell. Whoever goes on reads
+/// all of it, and has the design before it hands anything in.
+#[test]
+fn a_host_that_died_with_the_brief_in_its_hands_gives_all_of_it_again() {
+    let (story, orchard) = Story::new(WORKS);
+    orchard.stop();
+    let orchard = Orchard::start_and_die_at(&story.place, Some("brief given"));
+    orchard.start_phase(&story.task, PART);
+    orchard.died();
+
+    let orchard = Orchard::start(&story.place);
+    orchard.until_status(&story.task, PART, "stopped");
+    go_on(&orchard, &story.task, |_| {});
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(agent, SAME);
+    let (_, second) = log.split_once("I remember").unwrap();
+    for all in ["Between 22", "## Scope", "## Start from the brief"] {
+        assert!(second.contains(all), "{all}: {second}");
+    }
+    assert!(!second.contains("goesOn"), "{second}");
+
+    // This one ended its turn after it had read all of it, so the next one gets only what is new.
+    story.send_back(&orchard);
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(agent, SAME);
+    let third = log.rsplit_once("I remember").unwrap().1;
+    assert!(third.contains("goesOn"), "{third}");
+    assert!(!third.contains("Between 22"), "{third}");
+    orchard.stop();
+}
+
+/// Its tool showed the brief. But the agent was cut off before it ended a turn, and what its tool had
+/// kept by then is not known.
+#[test]
+fn whoever_was_stopped_before_its_turn_ended_reads_all_of_it_again() {
+    let reads = "call get_brief {}\ncall take_messages {}\nsay Ready\nhang";
+    let (story, orchard) = Story::new(reads);
+    orchard.start_phase(&story.task, PART);
+    let is_ready =
+        |phase: &Value| phase["status"] == "working" && orchard.log_text(phase).contains("Ready");
+    let task = orchard.until(&story.task, PART, is_ready);
+    let part = phase(&task, PART);
+    let stop = json!({ "generation": part["run"]["generation"] });
+    orchard.tap(&format!("/api/phases/{}/stop", text(&part["id"])), &stop);
+    orchard.until_status(&story.task, PART, "stopped");
+    story.place.script("implement", WORKS);
+    go_on(&orchard, &story.task, |_| {});
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(agent, SAME);
+    let (_, second) = log.split_once("I remember").unwrap();
+    assert!(second.contains("Between 22"), "{second}");
+    orchard.stop();
 }
 
 /// The new one was decided, and its Host died before it started it.
@@ -463,7 +519,7 @@ fn a_tool_that_does_not_say_who_is_signed_in_costs_the_conversation_and_no_tap()
 fn whoever_goes_on_hears_how_a_check_of_earlier_work_ended() {
     let place = Place::new();
     place.script("implement", WORKS);
-    place.script("verify", &format!("{READS}{ASKS}"));
+    place.script("verify", &format!("call get_brief {{}}{ASKS}"));
     let orchard = Orchard::start(&place);
     let checks = json!([{ "name": "Hangs", "command": ["sh", "-c", "sleep 600"] }]);
     let project = orchard.add_project_with(&place, &checks);

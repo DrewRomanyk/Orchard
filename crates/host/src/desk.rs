@@ -332,12 +332,12 @@ desk! {
 
         /// Its agent wants to know which tools it has.
         list_tools(worker: &Worker) -> ();
-        reach(worker: &Worker, has_brief: Option<&str>) -> ();
+        reach(worker: &Worker) -> ();
         /// Runs the command of an account that is paid by use. The answer is written nowhere.
         fresh_token(worker: &Worker) -> Token;
         /// One part of what a tool answers that only reads. `text` is the whole answer, or nothing
         /// if the run goes on with the one that it began.
-        part_of(worker: &Worker, call: &str, tool: Tool, text: Option<&str>, part: usize) -> AnswerPart;
+        part_of(worker: &Worker, tool: Tool, text: Option<&str>, part: usize) -> AnswerPart;
         /// Written for the part that the agent asks for, counted from 1.
         brief(worker: &Worker, part: usize) -> Brief;
         take_messages(worker: &Worker) -> Digest;

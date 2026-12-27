@@ -2,17 +2,17 @@
 //! Orchard, so it comes in parts that none of them cuts. A Lead's yes to a result needs every part
 //! of it, and a phase ends only after every part of the brief.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    mem::take,
-};
+use std::{collections::BTreeSet, mem::take};
 
 use orchard_core::{delivery::RESULT, touched::Touched};
 use orchard_runner::{Changes, Commit, steers};
 use orchard_store::{Batch, Ran, Steered, Worker, Wrote};
 
 use super::{Orchard, Reply, SPACE, nothing_here, runner, show};
-use crate::desk::{About, ResultPiece, ResultToRead};
+use crate::{
+    desk::{About, ResultPiece, ResultToRead},
+    worker::is_part,
+};
 
 /// How many bytes of what changed a Lead reads for one result. The owner has a longer one.
 const PATCHES: usize = 60_000;
@@ -33,9 +33,7 @@ const ENOUGH: usize = 1_000;
 pub struct Reading<P = Vec<ResultPiece>> {
     parts: Vec<P>,
     given: BTreeSet<usize>,
-    /// Which call got which part, and the parts of which its bridge said that they arrived. An answer can get
-    /// lost, or its call can be cancelled.
-    sent: BTreeMap<String, usize>,
+    /// The parts that the agent's own tool showed whole.
     arrived: BTreeSet<usize>,
     /// The plugins of which it says that somebody wrote to their agents.
     steered: BTreeSet<String>,
@@ -46,7 +44,6 @@ impl Reading {
         Self {
             parts: cut(pieces),
             given: BTreeSet::new(),
-            sent: BTreeMap::new(),
             arrived: BTreeSet::new(),
             steered,
         }
@@ -80,7 +77,6 @@ impl Reading<String> {
         Self {
             parts,
             given: BTreeSet::new(),
-            sent: BTreeMap::new(),
             arrived: BTreeSet::new(),
             steered: BTreeSet::new(),
         }
@@ -90,16 +86,15 @@ impl Reading<String> {
         self.parts.concat() == text
     }
 
-    pub fn send(&mut self, part: usize, call: &str) -> Option<String> {
-        let text = self.give(part)?;
-        self.sent.insert(call.into(), part);
-        Some(text)
+    /// The tool showed this answer.
+    pub fn arrives(&mut self, answer: &str) {
+        let of = self.parts.len();
+        let shows = |part: &usize| is_part(answer, &self.parts[part - 1], *part, of);
+        let arrived: Vec<_> = self.given.iter().copied().filter(shows).collect();
+        self.arrived.extend(arrived);
     }
 
-    /// Whether every part of it arrived, now that the answers to these calls did.
-    pub fn arrives<'a>(&mut self, calls: impl Iterator<Item = &'a str>) -> bool {
-        let parts = calls.filter_map(|call| self.sent.get(call));
-        self.arrived.extend(parts);
+    pub fn is_here(&self) -> bool {
         self.arrived.len() == self.parts.len()
     }
 }
@@ -455,6 +450,30 @@ mod tests {
 
     use super::*;
     use crate::{desk::ResultPart, worker::tell};
+
+    /// Only what the run got and the tool then showed whole is certain.
+    #[test]
+    fn a_text_is_here_once_every_part_of_it_arrived() {
+        // The last one is short, and stands in the first one too.
+        let text = "a line of a brief\n".repeat(ROOM / 18 + 1) + "a line".repeat(200).as_str();
+        let mut reading = Reading::of_text(&text, PART);
+        let parts = [1, 2].map(|part| reading.give(part).unwrap());
+        assert_eq!(reading.parts(), 2);
+        let first = format!("{}\n\nThis was only part 1 of 2. Call it again.", parts[0]);
+        let last = format!("{}\n\nNext: call take_messages.", parts[1]);
+        reading.arrives(&first);
+        assert!(!reading.is_here());
+        // Its tool cut it, or it is something else.
+        for other in [&last[1..], &last[..20], &parts[1], "There is no part 3."] {
+            reading.arrives(other);
+            assert!(!reading.is_here(), "{other}");
+        }
+        reading.arrives(&last);
+        assert!(reading.is_here());
+        let mut unread = Reading::of_text("short", PART);
+        unread.arrives("short\n\nNext: call take_messages.");
+        assert!(!unread.is_here(), "nobody gave it");
+    }
 
     /// Every text comes whole, and no answer is longer than any tool lets through.
     #[test]

@@ -381,18 +381,19 @@ fn a_host_that_dies_between_two_steps_runs_nothing_twice() {
     }
 }
 
-/// Killed right after its agent got the brief of the step, it cannot say whether that arrived. So the agent
-/// gets it again, unless a later call said so.
+/// Only an agent that ended a turn after its tool had shown the brief surely has it. Whoever was killed before
+/// reads all about the step again, and keeps what it knew before.
 #[test]
-fn a_brief_counts_as_read_once_a_later_call_says_that_it_arrived() {
-    for (calls, knows) in [
-        ("", false),
-        ("call take_messages {}\ncall take_messages {}\n", true),
-    ] {
+fn a_step_is_told_again_unless_its_agent_ended_a_turn_with_it() {
+    for ends in [false, true] {
         let (story, orchard) = Story::with_the_first_step();
-        let script = format!("call get_brief {{}}\n{calls}say I begin\nhang");
+        let end = if ends { "finish" } else { "hang" };
+        let script = format!("call get_brief {{}}\ncall take_messages {{}}\nsay I begin\n{end}");
         story.place.script("fix", &script);
         orchard.start_phase(&story.task, NEXT);
+        if ends {
+            orchard.until_status(&story.task, NEXT, "stopped");
+        }
         let deadline = Instant::now() + Duration::from_secs(30);
         while !(orchard.log_text(phase(&orchard.task(&story.task), NEXT))).contains("I begin") {
             assert!(Instant::now() < deadline, "it never begins");
@@ -407,9 +408,27 @@ fn a_brief_counts_as_read_once_a_later_call_says_that_it_arrived() {
         let (agent, log) = story.after(&orchard, NEXT, "result");
         assert_eq!(agent, SAME);
         let (_, log) = log.rsplit_once("I remember").unwrap();
-        assert_eq!(!log.contains("name: implement"), knows, "{log}");
+        assert_eq!(!log.contains("name: implement"), ends, "{log}");
+        assert!(!has_its_whole_brief(log), "{log}");
         orchard.stop();
     }
+}
+
+/// Its last turn never ended, so nobody knows what its tool kept of the design. It goes on and reads all.
+#[test]
+fn a_step_after_a_turn_that_never_ended_gets_the_whole_brief() {
+    let (story, orchard) = Story::new();
+    let script = WORKS.replace("finish\n", "hang\n");
+    story.place.script("reproduce", &script);
+    orchard.start_phase(&story.task, FIRST);
+    orchard.until(&story.task, FIRST, |step| step["status"] == "result");
+    orchard.accept(&story.task, FIRST, true);
+    orchard.start_phase(&story.task, NEXT);
+    let (agent, log) = story.after(&orchard, NEXT, "result");
+    assert_eq!(agent, SAME);
+    assert!(log.contains("run 1, the bells"), "{log}");
+    assert!(has_its_whole_brief(&log), "{log}");
+    orchard.stop();
 }
 
 /// Closing Orchard while a step waits decides nothing about its agent.

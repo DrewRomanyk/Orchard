@@ -24,8 +24,10 @@ pub(super) struct Talk {
     pub kept: Option<Conversation>,
     /// It goes on with it.
     pub goes_on: bool,
-    /// It has everything about this step. Otherwise it knows the task from an earlier step.
-    pub knows_step: bool,
+    /// Its agent worked on this step there before. Otherwise it knows the task from an earlier step.
+    pub began_step: bool,
+    /// Its agent surely has its whole assignment there, so its brief tells only what is new.
+    pub has_brief: bool,
     /// The model that it had. The tool does not take the same one by itself.
     pub model: Option<String>,
     /// Who was signed in when this was decided, as a hash.
@@ -186,9 +188,10 @@ impl Orchard {
     ) -> Reply<Talk> {
         let goes_on = decided.agent == Agent::Same;
         let model = decided.conversation.as_ref();
+        let has_brief = goes_on && model.is_some_and(|one| one.has_brief);
         let model = model.and_then(|one| one.model.clone());
-        let knows_step = match goes_on {
-            true => (self.store.known(worker).await?).is_some_and(|known| known.this_step),
+        let began_step = match goes_on {
+            true => (self.store.known(worker).await?).is_some_and(|known| known.began_step),
             false => false,
         };
         let mut kept = (decided.conversation.as_ref()).map(|one| self.as_kept(one, goes_on));
@@ -201,7 +204,8 @@ impl Orchard {
         Ok(Talk {
             kept,
             goes_on,
-            knows_step,
+            began_step,
+            has_brief,
             model: model.filter(|_| goes_on),
             person,
         })

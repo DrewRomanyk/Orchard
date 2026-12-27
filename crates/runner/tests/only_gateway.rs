@@ -144,7 +144,11 @@ fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
             .expect("it did not end")
         {
             Event::Line(line) => lines.push(line.text),
-            Event::Sign | Event::Answered(_) | Event::Conversation(_) | Event::AsksFor(_) => {}
+            Event::Sign
+            | Event::Answered(_)
+            | Event::Conversation(_)
+            | Event::AsksFor(_)
+            | Event::Heard(_) => {}
             Event::Ended(ended) => return (lines, ended),
         }
     }
@@ -323,7 +327,8 @@ print("again", len(again), "and then", opened())
                     Event::Sign
                     | Event::Answered(_)
                     | Event::Conversation(_)
-                    | Event::AsksFor(_) => {}
+                    | Event::AsksFor(_)
+                    | Event::Heard(_) => {}
                     Event::Ended(ended) => panic!("{said:?} {ended:?}"),
                 }
             }

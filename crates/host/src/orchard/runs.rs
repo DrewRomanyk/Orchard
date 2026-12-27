@@ -91,7 +91,8 @@ pub const GOES_ON: &str = concat!(
     "You go on as the same Orchard worker on the same task phase, in a new run. Your last run is \
      over. ",
     the_tools!(),
-    " At first get_brief tells only what is new. Work only in this folder. It is a new one with \
+    " At first get_brief tells only what is new, or everything if Orchard is not certain that \
+     you have it. Work only in this folder. It is a new one with \
      your last save: the one before is gone, and so are edits that you had not saved. Only what \
      this run lets you read, write and call counts, whatever stands earlier in this conversation. \
      Checkpoint with save_progress. End as before with finish_phase, request_help or wait_for. \
@@ -103,11 +104,12 @@ pub const NEXT_STEP: &str = concat!(
     "You go on as the same Orchard worker on the same task, now with another step of it, in a new run. \
      Your last run is over. ",
     the_tools!(),
-    " At first get_brief tells which step this is and only what is new to you. Work only in this \
-     folder. It is a new one with the work that was accepted: the one before is gone, and so are \
-     edits that you had not saved. Only what this run lets you read, write and call counts, whatever \
-     stands earlier in this conversation. Checkpoint with save_progress. End as before with \
-     finish_phase, request_help or wait_for. After success end your turn."
+    " At first get_brief tells which step this is and only what is new to you, or everything if Orchard \
+     is not certain that you have the rest. Work only in this folder. It is a new one with the work \
+     that was accepted: the one before is gone, and so are edits that you had not saved. Only what \
+     this run lets you read, write and call counts, whatever stands earlier in this conversation. \
+     Checkpoint with save_progress. End as before with finish_phase, request_help or wait_for. \
+     After success end your turn."
 );
 
 pub const LEAD: &str = concat!(
@@ -194,8 +196,6 @@ struct Watched {
     knows_tools: bool,
     /// Its agent called one of them, whatever came of it.
     called: bool,
-    /// Every part of its brief arrived, and the store knows.
-    has_brief: bool,
     /// When its tool last wrote anything, in Unix milliseconds.
     last_sign: Option<i64>,
     /// Until then the pages need not hear of it again.
@@ -271,7 +271,6 @@ impl Live {
             calls,
             knows_tools: false,
             called: false,
-            has_brief: false,
             last_sign: None,
             told_until: None,
             unseen: None,
@@ -362,22 +361,6 @@ impl Live {
         }
     }
 
-    /// The answers to these calls for a brief arrived. Whether the store has to hear that all of it did.
-    pub fn brief_arrives(&self, worker: &Worker, calls: &str) -> bool {
-        let mut live = lock(&self.0);
-        let Some(one) = live.get_mut(&key(worker)).filter(|one| !one.has_brief) else {
-            return false;
-        };
-        let brief = one.answers.get_mut(&Tool::GetBrief);
-        brief.is_some_and(|brief| brief.arrives(calls.split(',')))
-    }
-
-    pub fn has_brief(&self, worker: &Worker) {
-        if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
-            one.has_brief = true;
-        }
-    }
-
     /// How many parts this result has, if the run can read it already.
     pub fn parts(&self, worker: &Worker, result: &str) -> Option<usize> {
         let live = lock(&self.0);
@@ -451,16 +434,9 @@ impl Live {
         }
     }
 
-    /// Part `part` of what `tool` answers to `call`, and how many there are. `text` is the whole answer if it
+    /// Part `part` of what `tool` answers, and how many there are. `text` is the whole answer if it
     /// was made anew. The parts come from it then, unless the run already reads the same words.
-    pub fn answer(
-        &self,
-        worker: &Worker,
-        call: &str,
-        tool: Tool,
-        text: Option<&str>,
-        part: usize,
-    ) -> Answer {
+    pub fn answer(&self, worker: &Worker, tool: Tool, text: Option<&str>, part: usize) -> Answer {
         let mut live = lock(&self.0);
         let Some(run) = live.get_mut(&key(worker)) else {
             return match text {
@@ -488,7 +464,7 @@ impl Live {
             return Answer::NotHere;
         };
         let of = reading.parts();
-        match reading.send(part, call) {
+        match reading.give(part) {
             Some(text) => Answer::Part { text, of },
             None => Answer::NoSuch { of },
         }
@@ -500,6 +476,25 @@ impl Live {
         let run = live.get(&key(worker));
         let reading = run.and_then(|run| run.answers.get(&tool));
         reading.map(Reading::missing).unwrap_or_default()
+    }
+
+    /// The agent's tool says that this one of Orchard's tools answered it with `text`.
+    fn answer_arrives(&self, worker: &Worker, tool: &str, text: &str) {
+        let mut live = lock(&self.0);
+        let answers = live.get_mut(&key(worker)).map(|run| &mut run.answers);
+        for (known, reading) in answers.into_iter().flatten() {
+            if known.name() == tool {
+                reading.arrives(text);
+            }
+        }
+    }
+
+    /// Whether every part of the last answer of this tool arrived.
+    fn is_here(&self, worker: &Worker, tool: Tool) -> bool {
+        let live = lock(&self.0);
+        let run = live.get(&key(worker));
+        run.and_then(|run| run.answers.get(&tool))
+            .is_some_and(Reading::is_here)
     }
 
     /// Whether this run never asked this tool for its answer. What is not here is for the store to
@@ -581,7 +576,7 @@ enum Started {
 
 fn talking(assignment: Assignment, talk: &Talk) -> Assignment {
     Assignment {
-        task: match (talk.goes_on, talk.knows_step) {
+        task: match (talk.goes_on, talk.began_step) {
             (true, true) => GOES_ON,
             (true, false) => NEXT_STEP,
             (false, _) => WORKER,
@@ -855,7 +850,7 @@ impl Orchard {
             self.live.gets_whole(worker, LONGEST_ANSWER);
         }
         self.live
-            .goes_on(worker, talk.is_some_and(|talk| talk.goes_on));
+            .goes_on(worker, talk.is_some_and(|talk| talk.has_brief));
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {
@@ -1117,7 +1112,18 @@ impl Orchard {
                         eprintln!("The model of a conversation was lost: {error}");
                     }
                 }
-                Event::Ended(end) => ended = Some(end),
+                Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
+                Event::Ended(end) => {
+                    // Its last request had everything that came before, and its tool kept that. After any
+                    // other end nobody knows.
+                    if end.ending == Exit::Finished
+                        && self.live.is_here(worker, Tool::GetBrief)
+                        && let Err(error) = self.store.brief_arrived(worker).await
+                    {
+                        eprintln!("That a brief arrived was lost: {error}");
+                    }
+                    ended = Some(end);
+                }
             }
         }
         if gave_sign && self.live.gave_sign(worker, now(), !lines.is_empty()) {
@@ -1833,37 +1839,6 @@ fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
         assert!(!live.gave_sign(&worker, now + 1, false));
         now += 2;
     }
-}
-
-/// Each part of a brief can get lost by itself, and an earlier brief says nothing about a newer one.
-#[test]
-fn a_brief_arrived_once_each_of_its_parts_did() {
-    let (live, worker) = (Live::default(), run_of("p1"));
-    let _told = live.add(&worker);
-    let get = |call: &str, text: &str, part| {
-        let given = live.answer(&worker, call, Tool::GetBrief, Some(text), part);
-        assert!(matches!(given, Answer::Part { of, .. } if of == text.len().div_ceil(19_000)));
-    };
-    assert!(!live.brief_arrives(&worker, "a"), "nobody asked");
-    let (long, other) = ("x".repeat(50_000), "y".repeat(100));
-    for (call, part) in [("a", 1), ("b", 2), ("c", 3)] {
-        get(call, &long, part);
-    }
-    assert!(!live.brief_arrives(&worker, "a,c"));
-    assert!(!live.brief_arrives(&worker, "a,c,unknown"));
-    get("d", &long, 1);
-    assert!(
-        !live.brief_arrives(&worker, "a,c,d"),
-        "the second is missing"
-    );
-    get("e", &long, 2);
-    assert!(live.brief_arrives(&worker, "c,d,e"), "it came again");
-
-    get("f", &other, 1);
-    assert!(!live.brief_arrives(&worker, "a,b,c,d,e"));
-    assert!(live.brief_arrives(&worker, "f"));
-    live.has_brief(&worker);
-    assert!(!live.brief_arrives(&worker, "f"), "the store knows");
 }
 
 #[cfg(test)]
