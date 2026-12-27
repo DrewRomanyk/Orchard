@@ -72,8 +72,8 @@ impl Orchard {
         };
         let last = self.store.last_conversation(worker).await?;
         let last = last.filter(|last| keeps && last.account == account);
-        if last.is_some() && !self.until_last_is_over(worker, told).await? {
-            return Ok(None);
+        if last.is_some() {
+            self.until_last_is_over(worker, told).await?;
         }
         let had = match last {
             Some(last) => {
@@ -82,7 +82,9 @@ impl Orchard {
             }
             None => None,
         };
-        // Asking a tool for its model can take a while too.
+        fault::point("model looked up");
+        // Both can take a while. If this run is to end by now, nothing is decided about its agent, or closing
+        // Orchard would take the conversation from a step that only waited.
         if told.borrow().is_some() {
             return Ok(None);
         }
@@ -100,21 +102,20 @@ impl Orchard {
 
     /// The next step can begin right after the owner accepted a result, and its agent may still say its last
     /// words then. Two must never talk in one conversation, so this waits, but not for ever: later a new
-    /// agent begins. False if this run is to end meanwhile. Then nothing is decided about its agent, or
-    /// closing Orchard would take the conversation from a step that only waited.
+    /// agent begins. Nor does it wait once this run is to end.
     async fn until_last_is_over(
         &self,
         worker: &Worker,
         told: &mut watch::Receiver<Option<Told>>,
-    ) -> Reply<bool> {
+    ) -> Reply<()> {
         let until = Instant::now() + fault::limit("last run", LAST_RUN);
         while !self.store.last_is_over(worker).await? && Instant::now() < until {
             tokio::select! {
                 () = tokio::time::sleep(LOOK_AGAIN) => {}
-                _ = told.wait_for(Option::is_some) => return Ok(false),
+                _ = told.wait_for(Option::is_some) => break,
             }
         }
-        Ok(told.borrow().is_none())
+        Ok(())
     }
 
     /// The same run with a new agent, if its tool could not go on and did nothing. `None` if that is not
@@ -259,7 +260,7 @@ impl Orchard {
                 return;
             }
             let gone = async {
-                self.forget(&one).await?;
+                self.forget_conversation(&one).await?;
                 Ok::<_, crate::types::Refusal>(self.store.conversation_gone(&one).await?)
             };
             if let Err(why) = gone.await {
@@ -273,7 +274,7 @@ impl Orchard {
     }
 
     /// Everything that is kept of one that is over.
-    pub(super) async fn forget(&self, one: &Kept) -> Reply<()> {
+    pub(super) async fn forget_conversation(&self, one: &Kept) -> Reply<()> {
         let first = began(one);
         let (kept, folder) = (self.as_kept(one, false), self.places.work(&first));
         // Without its tool, such as after an update that moved it, this has to wait. An account that is

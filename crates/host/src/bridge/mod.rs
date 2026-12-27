@@ -5,6 +5,7 @@
 //! It speaks revision 2026-07-28, where every request names its version, and the two before it,
 //! which open with `initialize`.
 
+mod arrived;
 mod link;
 
 use std::{
@@ -25,6 +26,7 @@ use tokio::{
     time::{Instant, sleep, timeout, timeout_at},
 };
 
+use self::arrived::{Arrived, Before};
 use crate::{
     ReaderTool,
     reader::PERHAPS_LEFT,
@@ -41,8 +43,6 @@ const EARLIER: [&str; 2] = ["2025-11-25", "2025-06-18"];
 pub(crate) const LONGEST_MESSAGE: usize = 1024 * 1024;
 /// How long calls may still take once the client closed the input.
 const LAST_CALLS: Duration = Duration::from_secs(5);
-/// So many calls for a brief stand in one header at most.
-const MOST_PARTS: usize = 64;
 
 pub(crate) const INSTRUCTIONS: &str = "Start with get_brief, then take_messages. If the exact \
     text of your brief is gone after a summary of the conversation or otherwise, call get_brief \
@@ -84,7 +84,7 @@ fn no_such_method() -> Value {
 /// one thread, because calls are answered in the order their tasks were started.
 pub async fn run(speaks: Speaks) -> io::Result<()> {
     let (out, messages) = mpsc::unbounded_channel();
-    let arrived = Arc::<Mutex<Vec<String>>>::default();
+    let arrived = Arc::<Arrived>::default();
     let writer = tokio::spawn(write(messages, arrived.clone()));
     let bridge = Arc::new(Bridge {
         link: Link::new(speaks),
@@ -121,18 +121,17 @@ pub async fn run(speaks: Speaks) -> io::Result<()> {
 /// The only place that writes to standard output, one whole message per line.
 async fn write(
     mut messages: mpsc::UnboundedReceiver<Message>,
-    arrived: Arc<Mutex<Vec<String>>>,
+    arrived: Arc<Arrived>,
 ) -> io::Result<()> {
     let mut output = stdout();
     while let Some(Message { text, brief }) = messages.recv().await {
+        if let Some(call) = &brief {
+            arrived.begins(call);
+        }
         output.write_all(format!("{text}\n").as_bytes()).await?;
         output.flush().await?;
-        if let Some(call) = brief {
-            let mut arrived = lock(&arrived);
-            // A brief with more parts than this never counts as read, so a new agent begins.
-            let too_many = (arrived.len() + 1).saturating_sub(MOST_PARTS);
-            arrived.drain(..too_many);
-            arrived.push(call);
+        if brief.is_some() {
+            arrived.is_written();
         }
     }
     Ok(())
@@ -191,8 +190,8 @@ struct Bridge {
     received: AtomicU64,
     /// The request whose answer has a brief, by its number, and the ID of its call.
     leaves: Mutex<Option<(u64, String)>>,
-    /// The calls for a brief whose answers were written. See [`crate::proof::HAS_BRIEF`].
-    arrived: Arc<Mutex<Vec<String>>>,
+    /// The calls for a brief whose answers its tool has.
+    arrived: Arc<Arrived>,
 }
 
 impl Bridge {
@@ -262,10 +261,10 @@ impl Bridge {
                 Ok(if modern { cacheable(whole(list)) } else { list })
             }),
             ("tools/call", _) => {
-                // Whoever asks for this now has read these. What is written while it waits proves nothing.
-                let has_brief = lock(&self.arrived).join(",");
+                // Now, because what is written while this one waits for its turn proves nothing.
+                let before = self.arrived.before();
                 self.later(id, |number, until| async move {
-                    let result = bridge.call(number, &params, &has_brief, until).await?;
+                    let result = bridge.call(number, &params, before, until).await?;
                     Ok(if modern { whole(result) } else { result })
                 })
             }
@@ -343,7 +342,7 @@ impl Bridge {
     }
 
     /// What the model should know comes back as a result. An error is only for a broken request.
-    async fn call(&self, number: u64, params: &Value, has_brief: &str, until: Instant) -> Answer {
+    async fn call(&self, number: u64, params: &Value, before: Before, until: Instant) -> Answer {
         let Some(name) = params["name"].as_str() else {
             return Err(error(INVALID_PARAMS, "`tools/call` needs a `name`."));
         };
@@ -374,11 +373,11 @@ impl Bridge {
             }
             Ok(_) => {
                 let session = session(params);
-                let call = random::<16>();
+                let (call, has_brief) = (random::<16>(), self.arrived.named(before).await);
                 let ids = Ids {
                     session: session.as_deref(),
                     call: Some(&call),
-                    has_brief: Some(has_brief).filter(|calls| !calls.is_empty()),
+                    has_brief: Some(&*has_brief).filter(|calls| !calls.is_empty()),
                 };
                 let said = self.link.call(name, arguments, ids, until).await;
                 if said.is_ok() && name == Tool::GetBrief.name() {

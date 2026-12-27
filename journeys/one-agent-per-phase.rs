@@ -424,9 +424,29 @@ fn a_step_that_waited_when_orchard_closed_still_has_its_agent() {
     orchard.start_phase(&story.task, NEXT);
     std::thread::sleep(Duration::from_millis(500));
     orchard.stop();
+    goes_on_after_closing(&story);
+}
+
+/// The same while it asks the tool for the model of that agent.
+#[test]
+fn a_step_that_looked_up_its_model_when_orchard_closed_still_has_its_agent() {
+    let (story, orchard) = Story::with_the_first_step();
+    orchard.stop();
+    let (orchard, hold) = Orchard::start_and_hold_at(&story.place, "model looked up");
+    hold.on();
+    orchard.start_phase(&story.task, NEXT);
+    hold.until_there();
+    orchard.signal("-INT");
+    std::thread::sleep(Duration::from_millis(500));
+    hold.go_on();
+    // Only waits for its end.
+    orchard.stop_with("-0");
+    goes_on_after_closing(&story);
+}
+
+fn goes_on_after_closing(story: &Story) {
     let new = "SELECT count(*) FROM runs WHERE conversation IS NOT NULL";
     assert_eq!(story.place.number(new), Some(1));
-
     let orchard = Orchard::start(&story.place);
     orchard.until_status(&story.task, NEXT, "stopped");
     story.goes_on(&orchard, NEXT);
