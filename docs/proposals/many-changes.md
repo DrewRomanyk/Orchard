@@ -26,10 +26,12 @@ The page groups the work of a task under three headings. They come from what is 
 | Being checked | The project's checks and the pull request's own, and reviewing agents: does it fit the design, is it safe, fast and usable? | Nothing required is open |
 | Waits for your review | The person whom the step names, or nobody | Their yes, for exactly this commit |
 | Ready | Orchard takes "draft" away. Reviewers and the last checks of the repository look. | All that the repository asks for is there, and no comment blocks. One that is only a suggestion does not, but somebody looked at it, also if its writer approved. |
-| Merged | The owner, a rule, or the repository's own bot | |
+| Merged | Orchard after the owner's yes, the owner, a rule, or the repository's own bot | |
 
 - **What fails goes back to the agent, not to the person.** It gets the failed check or the finding and goes on, three times at most. Then the Lead looks, and then the owner, who reads what was tried. If the same check fails with the same words twice, it goes up at once.
 - **A commit after the person's yes needs a new one,** and the page shows only what is new since.
+- **One yes for each change, or for all that are ready.** "Yes to all" names each change and its commit, and counts for exactly those. One that is not ready yet, or that changes later, asks again. If the workflow says that a version has to be opened first, "Yes to all" waits for that too.
+- **A yes also merges,** without a second tap. Something can hold that back: a *hold* on one change, with a button in Orchard or a label on the pull request, and "wait for all reviewers", as a label or a setting of the workflow or the project. The page says what holds and who set it. Labels are read right before the merge. Taking a hold away starts nothing that nobody approved.
 - **Changes can stand on each other.** Each names the one below it, and they merge from the bottom. A new commit or a squash below can change what an upper one contains although its own commit is the same. So base, content, checks and the yes are compared again right before each merge, and nobody pushes while a merge is on its way.
 - **The analysis of the agents has a tab of its own beside each change,** also for our own work. The owner picks findings, edits them, and adds words of their own, for a line or for the whole. One tap sends them to the agent, or posts them if the pull request is somebody else's.
 - **How many changes a task gets** the design proposes, by what is easy to review. The agent may propose to split one, and the Lead decides.
@@ -67,7 +69,7 @@ An action happens by itself only if the workflow allows it and no level holds it
 | Accept the design, accept a change | The owner, who has to open each version first. Who wants the quick "Accept" in the list turns that off. |
 | Answer a reviewer on our own pull request | By itself, marked as from Orchard |
 | Post on the pull request of somebody else | The owner's tap |
-| Merge | The owner's tap, or a rule |
+| Merge | By itself after the owner's yes, once the checks passed, the reviewers are done and nothing holds it |
 | A step of a rollout | By itself while the numbers are good |
 
 **An account's own rule still counts.** On a plan that a person has to start, approving a task names the agents that begin by themselves, and how often each may try again. A changed workflow gives a task that is already approved nothing new.
@@ -87,7 +89,7 @@ An action happens by itself only if the workflow allows it and no level holds it
 - **A right to start names each phase and counts once,** today. Trying again after a failed check needs a right with a number in it: this phase, three times.
 - **Nothing twice** counts for each: the tap or the right is written down before anything is sent, and a lost answer is looked up. Until a flag that was turned back is read again, the page says that nobody knows whether it is.
 - **Without numbers a rollout stands still.** Missing ones are no good ones.
-- **A limit:** at most two lines of one project are at work at once, and what is closest to merging goes first. Otherwise five changes start five agents.
+- **A limit:** how many lines of one project are at work at once is a setting: a number, or no limit. It begins with two, and what is closest to merging goes first. The limits of an account hold in any case.
 
 ## Order
 
@@ -105,3 +107,5 @@ Later: work that small answers to reviewers do not need a new yes.
 ## Answered by the owner
 
 On 2026-12-26, for the default workflow: agents may open draft pull requests, checking and reviewing agents start by themselves, and Orchard may answer reviewers by itself. Each as the workflow says, and only where the action is not held back.
+
+In the evening of the same day: a yes for each change, with one for all that are ready beside it. The yes also merges, and holds or "wait for all reviewers" can stop that, for example as labels. How many changes are built at once is a setting, also without a limit.
