@@ -417,6 +417,22 @@ pub(crate) fn stop(
     finish(recorded, path, grace, &mut || {}, ended, stop)
 }
 
+/// A short command can leave children in another group, too. As their subreaper we own
+/// each number until we collect it, just as for the agent in watch.
+pub(crate) fn finish_children() {
+    while !collect(getpid(), &mut None) {
+        for child in children() {
+            let _ = kill_process(child, Signal::KILL);
+        }
+        if let Ok(table) = Table::read() {
+            for process in table.below(std::process::id()) {
+                process.signal_from(&table, Signal::KILL);
+            }
+        }
+        thread::sleep(QUICK);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -44,7 +44,7 @@ pub fn ask_with(
 
 /// It has nothing to read and starts outside of every project.
 pub fn question(program: &Path, args: &[&str], own: &[&str], set: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(program);
+    let mut command = crate::guard::own::command(program);
     command
         .args(args)
         .env_clear()
@@ -185,8 +185,7 @@ fn ends_soon(child: &Child) {
 /// What a program started belongs to its group. Only before anybody collected the program, because
 /// the number of its group can be another one's afterwards.
 fn end_all(child: &mut Child) -> io::Result<ExitStatus> {
-    let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
-    let _ = child.kill();
+    crate::guard::own::force(child);
     child.wait()
 }
 

@@ -1,0 +1,154 @@
+//! The Host's own short commands need all three streams, including stdin. Like the leash,
+//! this guard watches its parent. Unlike a worker it never has to be found again by number.
+
+use std::{
+    env,
+    ffi::OsStr,
+    fs::File,
+    io,
+    os::unix::process::{CommandExt, ExitStatusExt, parent_id},
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitCode},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use rustix::process::{Pid, Signal, kill_process, kill_process_group};
+use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGTERM, SIGUSR1};
+
+/// At entry to the Host, before any threads or pipes exist.
+fn close_inherited() {
+    close_fds::set_fds_cloexec(3, &[]);
+}
+
+static HOST: OnceLock<PathBuf> = OnceLock::new();
+static LOCK: OnceLock<PathBuf> = OnceLock::new();
+
+/// Once in the serving process, before it starts any threads.
+pub fn install() -> io::Result<()> {
+    close_inherited();
+    signal_hook::flag::register(SIGCHLD, Arc::new(AtomicBool::new(false)))?;
+    HOST.set(env::current_exe()?)
+        .map_err(|_| io::Error::other("already serving"))
+}
+
+/// Demo setup runs before the data folder exists. From here on, recovery waits for us.
+pub fn in_folder(lock: &Path) {
+    LOCK.set(lock.into()).expect("only one data folder");
+}
+
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    named(program.as_ref(), program.as_ref())
+}
+
+pub fn named(program: &OsStr, name: &OsStr) -> Command {
+    let Some(host) = HOST.get() else {
+        let mut command = Command::new(program);
+        command.arg0(name);
+        return command;
+    };
+    let mut command = Command::new(host);
+    command
+        .arg("guard-own")
+        .arg(std::process::id().to_string())
+        .arg(LOCK.get().map_or(OsStr::new(""), |path| path.as_os_str()))
+        .arg(program)
+        .arg(name)
+        .process_group(0);
+    command
+}
+
+/// Only for an uncollected child of this process. The guard has to live to collect its own.
+pub(crate) fn force_one(child: &mut Child) {
+    if HOST.get().is_some() {
+        force(child);
+    } else {
+        let _ = child.kill();
+    }
+}
+
+pub fn force(child: &Child) {
+    let pid = Pid::from_child(child);
+    if HOST.get().is_some() {
+        let _ = kill_process(pid, Signal::USR1);
+    } else {
+        let _ = kill_process_group(pid, Signal::KILL);
+        let _ = kill_process(pid, Signal::KILL);
+    }
+}
+
+pub fn main() -> ExitCode {
+    match run() {
+        Ok(code) => ExitCode::from(code),
+        Err(error) => {
+            eprintln!("orchard guard: {error}");
+            ExitCode::from(127)
+        }
+    }
+}
+
+fn run() -> io::Result<u8> {
+    let mut args = env::args_os().skip(2);
+    let missing = || io::Error::other("incomplete command");
+    let parent = args
+        .next()
+        .and_then(|s| s.to_str()?.parse::<u32>().ok())
+        .ok_or_else(missing)?;
+    // Lock before checking the parent. If a new Host already passed its exclusive lock,
+    // this one's parent has gone and nothing can start.
+    let path = args.next().ok_or_else(missing)?;
+    let lock = (!path.is_empty()).then(|| File::open(path)).transpose()?;
+    if let Some(file) = &lock {
+        file.lock_shared()?;
+    }
+    let mut command = Command::new(args.next().ok_or_else(missing)?);
+    command
+        .arg0(args.next().ok_or_else(missing)?)
+        .args(args)
+        .process_group(0);
+    let stop = Arc::new(AtomicBool::new(false));
+    let force = Arc::new(AtomicBool::new(false));
+    for signal in [SIGTERM, SIGINT, SIGHUP] {
+        signal_hook::flag::register(signal, stop.clone())?;
+    }
+    signal_hook::flag::register(SIGUSR1, force.clone())?;
+    signal_hook::flag::register(SIGCHLD, Arc::new(AtomicBool::new(false)))?;
+    #[cfg(target_os = "linux")]
+    rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
+    if parent_id() != parent || stop.load(Ordering::Relaxed) || force.load(Ordering::Relaxed) {
+        return Ok(1);
+    }
+    let mut child = command.spawn()?;
+    let group = Pid::from_child(&child);
+    let mut delay = Duration::from_micros(250);
+    #[cfg(not(target_os = "linux"))]
+    let mut tree = crate::group::Tree::new(child.id());
+    while !crate::group::has_ended(child.id())? {
+        if parent_id() != parent || force.load(Ordering::Relaxed) {
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = tree.look();
+                tree.signal_outside(Signal::KILL);
+            }
+            break;
+        }
+        if stop.swap(false, Ordering::Relaxed) {
+            let _ = kill_process_group(group, Signal::TERM);
+        }
+        thread::sleep(delay);
+        delay = (delay * 2).min(Duration::from_millis(20));
+    }
+    // The leader is our unreaped child until after the last signal.
+    let _ = kill_process_group(group, Signal::KILL);
+    let status = child.wait()?;
+    #[cfg(target_os = "linux")]
+    crate::below::finish_children();
+    let code = status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));
+    Ok(u8::try_from(code).unwrap_or(1))
+}

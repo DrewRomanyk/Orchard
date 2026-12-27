@@ -10,7 +10,7 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Child, ExitStatus, Stdio},
     time::Duration,
 };
 
@@ -18,7 +18,7 @@ use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
     io::Errno,
-    process::{Pid, Signal, WaitId, WaitIdOptions, geteuid, kill_process_group, waitid},
+    process::{Pid, WaitId, WaitIdOptions, geteuid, waitid},
 };
 
 use super::{Answer, Ask, LONGEST_LINE, Limit, NoAnswer, Request};
@@ -132,7 +132,7 @@ impl Call {
             .ok_or_else(|| io::Error::other("It names no program."))?;
         check_data(&bridge.data)?;
         let child = spawning(
-            Command::new(program)
+            crate::guard::own::command(program)
                 .args(args)
                 .current_dir(&bridge.folder)
                 .env_clear()
@@ -208,15 +208,14 @@ impl Call {
     /// Ends all of it for good. Its number is only safe to signal until its status is collected.
     fn end(&mut self) -> io::Result<ExitStatus> {
         self.end_group();
-        // It can have left its group, and then the wait would have no end.
-        let _ = self.child.kill();
+
         self.collected = true;
         self.child.wait()
     }
 
     /// Fails if nothing but the ended program is left.
     fn end_group(&self) {
-        let _ = kill_process_group(Pid::from_child(&self.child), Signal::KILL);
+        crate::guard::own::force(&self.child);
     }
 }
 

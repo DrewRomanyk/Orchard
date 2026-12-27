@@ -2,7 +2,7 @@ use std::{
     env, fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 use crate::{
@@ -197,7 +197,7 @@ impl CheckRoom {
         }
         let new = self.output.join(format!("cache-{}", unique()));
         remove(&new)?;
-        let mut command = Command::new("/bin/cp");
+        let mut command = crate::guard::own::command("/bin/cp");
         // Shares the blocks on disk where the file system can.
         command.arg(if cfg!(target_os = "macos") {
             "-cR"

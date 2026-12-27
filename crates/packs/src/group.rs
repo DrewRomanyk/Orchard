@@ -8,6 +8,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+type Start = fn(&OsStr, &OsStr) -> Command;
+type Force = fn(&Child);
+static GUARD: std::sync::OnceLock<(Start, Force)> = std::sync::OnceLock::new();
+
+/// Installed once by the Host before any kind, extension or check runs.
+pub fn guard_programs(start: Start, force: Force) {
+    GUARD.set((start, force)).expect("only one Host");
+}
+
 pub(crate) struct Group {
     pub child: Child,
     ended: bool,
@@ -78,7 +87,11 @@ pub(crate) fn by_place(path: &str, program: &OsStr) -> Command {
     let found = places
         .find(runs)
         .filter(|place| is_name && is_native(place));
-    let mut command = Command::new(found.as_deref().map_or(program, Path::as_os_str));
+    let place = found.as_deref().map_or(program, Path::as_os_str);
+    if let Some((start, _)) = GUARD.get() {
+        return start(place, program);
+    }
+    let mut command = Command::new(place);
     std::os::unix::process::CommandExt::arg0(&mut command, program);
     command
 }
@@ -112,6 +125,9 @@ fn ask(child: &mut Child) {
 #[cfg(unix)]
 fn stop(child: &mut Child) {
     use rustix::process::{Pid, Signal, kill_process_group};
+    if let Some((_, force)) = GUARD.get() {
+        return force(child);
+    }
     // Fails if only the ended program is left, which is the usual case.
     let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
 }

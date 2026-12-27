@@ -36,7 +36,12 @@ pub(crate) fn listed(command: &mut Command, limit: Duration) -> io::Result<Outpu
     });
     let said = all.recv_timeout(limit);
     loop {
-        match (&said, child.try_wait()) {
+        let status = if said.is_ok() {
+            child.try_wait()
+        } else {
+            Ok(None)
+        };
+        match (&said, status) {
             (Ok(_), Ok(Some(status))) => {
                 return Ok(Output {
                     status,
@@ -46,7 +51,7 @@ pub(crate) fn listed(command: &mut Command, limit: Duration) -> io::Result<Outpu
             }
             (Ok(_), Ok(None)) if Instant::now() < end => thread::sleep(Duration::from_millis(2)),
             _ => {
-                let _ = child.kill();
+                crate::guard::own::force_one(&mut child);
                 let _ = child.wait();
                 let name = command.get_program().to_string_lossy();
                 let why = format!("{name} did not end within {} seconds", limit.as_secs());
@@ -309,7 +314,7 @@ impl Table {
     #[cfg(not(target_os = "linux"))]
     pub fn read() -> io::Result<Self> {
         let output = listed(
-            Command::new("/bin/ps")
+            crate::guard::own::command("/bin/ps")
                 .args(["-A", "-o", "pid=,ppid=,pgid=,stat=,ruid=,lstart="])
                 .env_clear()
                 .env("LC_ALL", "C")
