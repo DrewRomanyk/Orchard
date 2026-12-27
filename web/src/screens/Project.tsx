@@ -7,6 +7,7 @@ import { Archive, Gear, Pause, Plus, PullRequest } from "../components/icons.tsx
 import { BarEnd } from "../frame/Bar.tsx";
 import { useLines } from "../frame/lines.ts";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
+import { useLeadOpen } from "../frame/SidePanel.tsx";
 import { leadIs } from "../frame/state.ts";
 import { useWritten } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -15,7 +16,7 @@ import { href } from "../ui/route.ts";
 import { focusOn, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
-import { AskLead, LeadButton, LeadField, useLeadOpen } from "./Ask.tsx";
+import { AskLead, LeadButton, LeadField } from "./Ask.tsx";
 import { WISH } from "./HandOver.tsx";
 import { PauseArea, usePausing } from "./Pause.tsx";
 import { PriorityMenu } from "./Priority.tsx";

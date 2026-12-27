@@ -1230,8 +1230,15 @@ async fn another_lead_is_one_line_across_the_conversation() -> Result<()> {
         marks().await?,
         [is(Some("codex"), Some("codex large"), None)]
     );
+    let seen = store.changes("home", None).await?.cursor;
     choose(Some("codex"), None, Some(1)).await?;
     assert_eq!(marks().await?, [], "it is what it was");
+    let told = store.changes("home", Some(seen)).await?.projects;
+    assert_eq!(
+        told,
+        std::slice::from_ref(project),
+        "another page still shows the line"
+    );
     // It is at work, so another account stops it, and that is said also if they come back.
     choose(Some("other"), None, Some(1)).await?;
     choose(None, None, None).await?;

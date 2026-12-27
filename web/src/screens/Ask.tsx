@@ -4,7 +4,7 @@ import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
 import { buttonVariants } from "../components/button.tsx";
 import { LeadSign, leadTitle } from "../frame/Glyph.tsx";
-import { PanelLink } from "../frame/SidePanel.tsx";
+import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
 import type { LeadIs } from "../frame/state.ts";
 import { Composer, Field, useWish, useWritten, type Written } from "../talk/Composer.tsx";
 import { plain } from "../text/inert.ts";
@@ -13,7 +13,7 @@ import { arrive } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, openPanel, opensElsewhere, usePlace } from "../ui/route.ts";
 import { useChange, useHandsOver, useHost, useRead, type Change } from "../ui/use.ts";
-import { aboutPlace, leadPanel, readLeadPanel, type Thing } from "./about.ts";
+import { aboutPlace, leadPanel, type Thing } from "./about.ts";
 import { Also, NoLead, WISH } from "./HandOver.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
 import { LeadTool } from "./LeadTalk.tsx";
@@ -70,8 +70,8 @@ function Ask({ project, projects, pick }: { project: Project; projects: Project[
 }
 
 /** One field to the Lead, on a page that is not its conversation. `quiet` as long as nobody needs to know more. */
-function ToTheLead({ project, label, without, written, change, quiet, next, tools }: {
-  project: Project; label: string; without: string; written: Written; change: Change; quiet: boolean; next: () => void; tools?: ReactNode;
+function ToTheLead({ project, label, without, written, change, quiet, next, back, tools }: {
+  project: Project; label: string; without: string; written: Written; change: Change; quiet: boolean; next: () => void; back?: (about: Thing) => void; tools?: ReactNode;
 }) {
   const { id, lead, paused } = project;
   const accounts = useAccounts().value;
@@ -84,7 +84,7 @@ function ToTheLead({ project, label, without, written, change, quiet, next, tool
   if (lead && (talk || !said.refusal)) return (
     <>
       {talk && !quiet && <Also project={id} talk={talk} />}
-      <Composer {...field} to={theLead(id, lead)} talk={talk} change={change} without={without} done={next} next={next} {...toLead(paused, lead, account)} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
+      <Composer {...field} to={theLead(id, lead)} talk={talk} change={change} without={without} next={next} {...(back && { back })} {...toLead(paused, lead, account)} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
     </>
   );
   return (
@@ -102,17 +102,11 @@ function BeforeTheLead({ children }: { children: ReactNode }) {
   return <section ref={box} aria-label="Write to the Lead" className="grid grid-cols-[minmax(0,1fr)] gap-4">{children}</section>;
 }
 
-/** Whether the Lead of this project is open beside the page. Its field is the only one then. */
-export function useLeadOpen(project: string): boolean {
-  const [, of] = /^lead\.(.+)$/.exec(usePlace().query.get("panel") ?? "") ?? [];
-  return of !== undefined && readLeadPanel(of).project === project;
-}
-
 /** The field of the Lead's panel on a page of work. What one writes in one is there in the other. */
 export function LeadField({ project, label }: { project: Project; label: string }) {
   const written = useWritten(`lead ${project.id}`);
   const change = useChange(undefined, true);
-  return <ToTheLead project={project} label={label} without="Write your message first." written={written} change={change} quiet={!written.text} next={() => openPanel(leadPanel(project.id))} />;
+  return <ToTheLead project={project} label={label} without="Write your message first." written={written} change={change} quiet={!written.text} next={() => openPanel(leadPanel(project.id))} back={(about) => openPanel(leadPanel(project.id, about))} />;
 }
 
 /** At the bottom of a page of work, until the panel of the Lead is open. */
@@ -125,9 +119,11 @@ export function AskLead({ project }: { project: Project }) {
 }
 
 /** The Lead is one tap away, beside the page. */
-export const LeadButton = ({ project, is, about, className }: { project: string; is: LeadIs; about?: Thing; className?: string }) => (
-  <PanelLink panel={leadPanel(project, about)} title={leadTitle(is)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "border-border text-foreground no-underline aria-[current]:bg-accent touch:min-h-touch", className)}><LeadFace asks={false} className="size-5" />Lead<LeadSign is={is} /></PanelLink>
-);
+export function LeadButton({ project, is, about, className }: { project: string; is: LeadIs; about?: Thing; className?: string }) {
+  // Beside a panel the name of the page needs the room.
+  const narrow = usePlace().query.has("panel");
+  return <PanelLink panel={leadPanel(project, about)} open={useLeadOpen(project)} title={leadTitle(is)} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "border-border text-foreground no-underline aria-[current]:bg-accent touch:min-h-touch", className)}><LeadFace asks={false} className="size-5" /><span className={narrow ? "sr-only" : undefined}>Lead</span><LeadSign is={is} /></PanelLink>;
+}
 
 /** Opens the Lead beside the page to talk about this, which decides nothing. From what stands `beside` another page already, it opens the task with it. */
 export function TalkAbout({ project, about, beside, children = "Talk to the Lead about it", ...rest }: Omit<ComponentProps<typeof PanelLink>, "panel" | "about"> & { project: string; about: Thing; beside?: true | undefined }) {

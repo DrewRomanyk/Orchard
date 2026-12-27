@@ -1872,6 +1872,11 @@ CREATE TRIGGER IF NOT EXISTS lead_marks_insert AFTER INSERT ON lead_marks BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.project);
 END;
 
+-- The owner took a choice back.
+CREATE TRIGGER IF NOT EXISTS lead_marks_delete AFTER DELETE ON lead_marks BEGIN
+    INSERT INTO changes (space, project) VALUES (old.space, old.project);
+END;
+
 -- What a task has reached shows on every task that waits for it too.
 CREATE TRIGGER IF NOT EXISTS plans_update AFTER UPDATE ON plans BEGIN
     INSERT INTO changes (space, task) SELECT DISTINCT space, task FROM waits

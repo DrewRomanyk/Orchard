@@ -117,7 +117,7 @@ function Wish({ thread, talk, project, lead, said, accounts }: {
       )}
       <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} others={said.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id)} lead={lead} accounts={accounts} />
       <Also project={project.id} talk={said} />
-      <Composer to={theLead(project.id, lead)} talk={said} written={written} change={change} id={WISH} label="What do you want from the Lead?" placeholder="What do you want from the Lead?" done={theirs} next={theirs}
+      <Composer to={theLead(project.id, lead)} talk={said} written={written} change={change} id={WISH} label="What do you want from the Lead?" placeholder="What do you want from the Lead?" next={theirs}
         {...toLead(project.paused, lead, accounts?.find((one) => one.id === lead.accountId))} thread={{ id: thread.id, newest: last.n, says: HANDED }} tools={<LeadTool project={project} lead={lead} />} />
     </>
   );

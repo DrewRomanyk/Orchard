@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { HelpRequest, Phase, Task } from "../api/types.ts";
+import type { HelpRequest, Phase, PhaseResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Check } from "../components/icons.tsx";
@@ -103,7 +103,7 @@ function DesignAsks({ view, phase }: { view: TaskView; phase: Phase | undefined 
 }
 
 /** Which exact result waits. What it says stands with the changes below, and the bar at the bottom decides about it. */
-function ResultAsks({ phase, view: { task, project, beside } }: { phase: Phase; view: TaskView }) {
+function ResultAsks({ phase, view }: { phase: Phase; view: TaskView }) {
   const { result } = phase;
   if (!result || result.decision) return null;
   const lead = result.offer?.with === "lead";
@@ -112,10 +112,14 @@ function ResultAsks({ phase, view: { task, project, beside } }: { phase: Phase; 
     <div>
       <p className="font-semibold">{again ? <Inert text={again.says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
       <p className="text-muted-foreground">Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
-      {project?.lead && canAskAbout(task, "result") && <TalkAbout project={task.projectId} about={{ kind: "result", taskId: task.id, id: result.id }} beside={beside} />}
+      <TalkAboutResult result={result} view={view} />
     </div>
   );
 }
+
+/** From a result that waits to the Lead of its project, on the page of its task and beside Home. */
+export const TalkAboutResult = ({ result, view: { task, project, beside } }: { result: PhaseResult; view: TaskView }) =>
+  !result.decision && project?.lead && canAskAbout(task, "result") && <TalkAbout project={task.projectId} about={{ kind: "result", taskId: task.id, id: result.id }} beside={beside} />;
 
 /** What one phase asks, does or waits for, until its result is accepted. `result` stands there while that one waits, and `except` stands above already. */
 export function PhaseBody({ phase, view, except, result }: { phase: Phase; view: TaskView; except?: HelpRequest | undefined; result: ReactNode }) {

@@ -14,7 +14,7 @@ import { Demo } from "./Demo.tsx";
 import { Glyph, LeadSign, leadTitle, Logo, NeedsNumber, ThreadGlyph } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
-import { PanelLink } from "./SidePanel.tsx";
+import { PanelLink, useLeadOpen } from "./SidePanel.tsx";
 import { homeOf, isQuiet, leadIs, live, QUIET, statesOf, type LeadIs, type State } from "./state.ts";
 
 /** Where the owner is, as far as the sidebar knows it. */
@@ -298,6 +298,7 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
 function ProjectRow({ project, lead, needs, near, current }: { project: Project; lead: LeadIs; needs: number | undefined; near: boolean; current: "page" | "true" | undefined }) {
   const folded = useSettings().folded ?? [];
   const shut = folded.includes(project.id);
+  const leadOpen = useLeadOpen(project.id);
   const Chevron = shut ? ChevronRight : ChevronDown;
   return (
     <div className="flex">
@@ -306,7 +307,7 @@ function ProjectRow({ project, lead, needs, near, current }: { project: Project;
         {shut && needs ? <><span className="sr-only">, needs you: </span><NeedsNumber n={needs} /></> : null}
         {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
       </a>
-      {near && project.lead && <PanelLink panel={`lead.${project.id}`} title={leadTitle(lead)} className={cn(ROW, "w-auto shrink-0 gap-1 px-1.75 text-muted-foreground touch:min-w-touch touch:justify-center")}><Talk className="size-4" /><span className="sr-only">Ask the Lead</span><LeadSign is={lead} /></PanelLink>}
+      {near && project.lead && <PanelLink panel={`lead.${project.id}`} open={leadOpen} title={leadTitle(lead)} className={cn(ROW, "w-auto shrink-0 gap-1 px-1.75 text-muted-foreground touch:min-w-touch touch:justify-center")}><Talk className="size-4" /><span className="sr-only">Ask the Lead</span><LeadSign is={lead} /></PanelLink>}
       <button type="button" aria-expanded={!shut} aria-label={`Tasks of ${project.name}`} title={shut ? "Unfold" : "Fold"} onClick={() => choose({ folded: shut ? folded.filter((id) => id !== project.id) : [...folded, project.id] })}
         className={cn(ROW, "w-auto shrink-0 cursor-pointer px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Chevron className="size-4" /></button>
     </div>

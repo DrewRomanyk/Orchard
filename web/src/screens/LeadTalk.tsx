@@ -77,13 +77,15 @@ function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; t
     if (document.activeElement?.matches("[data-panel]") || opened !== undefined && opened !== at) focusOn(FIELD);
     open(at);
   }, [at]);
-  const drop = () => swapPanel(at, leadPanel(project.id));
-  const isAbout: IsAbout | undefined = about && !gone ? { of: about, says, take: drop } : undefined;
+  const swap = (from: string, to?: Thing) => swapPanel(from, leadPanel(project.id, to));
+  const isAbout: IsAbout | undefined = about && { of: about, says, gone, take: () => swap(at) };
+  // What was opened since stays, because its message is still to come.
+  const sent = (was: Thing | undefined) => { if (was || gone) swap(was ? leadPanel(project.id, was) : at); };
   return (
     <>
       {gone && <p className="note">What you opened this from is not there any more, so the Lead gets only your words.</p>}
       <Composer to={theLead(project.id, lead)} talk={talk} written={written} id={FIELD} label="Write to the Lead" placeholder="Ask the Lead…" change={change} {...toLead(project.paused, lead, account)}
-        about={isAbout} done={drop} tools={<LeadTool project={project} lead={lead} />} />
+        about={isAbout} done={sent} back={(was) => swap(at, was)} tools={<LeadTool project={project} lead={lead} />} />
     </>
   );
 }
@@ -119,10 +121,10 @@ function Begin({ project, lead: { status, run }, talk, off, stops = false }: { p
   const silent = () => undefined;
   const shown = useShown({ generation: run?.generation ?? 0, working: status === "working", newest: talk.at(-1)?.n ?? 0, mark: markBelow(talk) }, {
     // What was said stands beside it, and so does another line.
-    generation: silent, newest: silent, mark: silent, working: "whether the Lead is at work",
+    generation: stops ? "which run of the Lead this is" : silent, newest: silent, mark: silent, working: "whether the Lead is at work",
   });
   return (
-    <Act change={change} shown={shown} off={off} hush size="sm" look={stops ? "stop" : "plain"} title={off || TITLE} className="touch:min-h-touch" onAct={({ mark, ...was }) =>
+    <Act change={change} shown={shown} off={off} hush size={stops ? undefined : "sm"} look={stops ? "stop" : "plain"} title={off || TITLE} className="touch:min-h-touch" onAct={({ mark, ...was }) =>
       void change.send<LeadMessage[], RefreshLead>(`${paths.project(project)}/lead/refresh`, { ...was, ...(mark !== undefined && { mark }) }, {
         say: "The Lead begins anew with your next message", shows: paths.read.leadTalk(project), focus: FIELD,
       })}>{stops ? "Stop it and refresh" : REFRESH}</Act>

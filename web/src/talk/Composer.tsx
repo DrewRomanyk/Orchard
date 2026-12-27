@@ -66,8 +66,8 @@ export function useWish(key: string) {
   return { text, set, open, to };
 }
 
-/** What a message to the Lead is about, above the field. `says` is absent until its words are here, and `take` takes it away. */
-export interface IsAbout { of: Omit<About, "says">; says: string | undefined; take: () => void }
+/** What a message to the Lead is about, above the field. `says` is absent until its words are here, and while it is `gone`. `take` takes it away. */
+export interface IsAbout { of: Omit<About, "says">; says: string | undefined; gone: boolean; take: () => void }
 
 /** A thread that goes along with a message to the Lead, as far as the page shows it. `says` is the ID of what tells the owner so. */
 export interface HandedOver { id: string; newest: number; says: string }
@@ -144,10 +144,10 @@ export const SEND = <><ArrowUp /><span className="sr-only">Send</span></>;
 
 /**
  * The field and its button, below a conversation. `tools` says who answers. `done` puts away what else belonged to a
- * message that arrived.
+ * message that arrived. `back` brings back what a message was about that did not arrive, because its words are there again.
  */
-export function Composer({ to, talk, written, id, label, placeholder, tools, done, change, ...send }: {
-  to: Answers; /** Absent until it is here. */ talk: Line[] | undefined; written: Written; id: string; label: string; placeholder: string; tools: ReactNode;
+export function Composer({ to, talk, written, id, label, placeholder, tools, done, back, change, ...send }: {
+  to: Answers; /** Absent until it is here. */ talk: Line[] | undefined; written: Written; id: string; label: string; placeholder: string; tools: ReactNode; back?: (about: IsAbout["of"]) => void;
 } & Omit<Sending, "tap" | "focus">) {
   const { set, told, tell, text } = written;
   const { troubles } = useContext(VoiceContext);
@@ -157,18 +157,26 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const tap = useRef<HTMLButtonElement>(null);
   // The answer to a tap can be lost. What it wrote is then in the conversation, and nothing is left to send.
   const arrived = told !== undefined && !change.busy && talk?.some(({ n, from, text }) => from === "owner" && n > told.newest && text === told.text);
+  const { next } = send;
   useEffect(() => {
     if (!arrived) return;
     set(undefined);
     tell(undefined);
     troubles.set(undefined);
-    done?.();
-  }, [arrived, set, tell, troubles, done]);
+    done?.(told.about);
+    next?.();
+  }, [arrived, told, set, tell, troubles, done, next]);
   // Another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
-  const over = told !== undefined && !arrived && talk !== undefined && !unsure && !sending;
+  const over = told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
   useEffect(() => { if (over) tell(undefined); }, [over, tell]);
+  const before = useRef(told);
+  useEffect(() => {
+    const was = before.current;
+    before.current = told;
+    if (was?.about && !told && text) back?.(was.about);
+  }, [told, text, back]);
   // What was sent goes out again as it was, whatever was opened since.
-  const about = told ? told.about && { ...told.about, sent: true } : send.about && { ...send.about.of, says: send.about.says, sent: false };
+  const about = told ? told.about && { ...told.about, sent: true } : send.about && !send.about.gone && { ...send.about.of, says: send.about.says, sent: false };
   // Beside the prompt for something else the owner would not see what they stop.
   const below = send.without === undefined && send.thread === undefined;
   return (
@@ -215,8 +223,8 @@ interface Sending {
   about?: IsAbout | undefined;
   /** Why nothing goes out without words, also if older messages wait. */
   without?: string;
-  done?: () => void;
-  /** Where the owner goes afterwards. */
+  done?: (about: IsAbout["of"] | undefined) => void;
+  /** Where the owner goes afterwards, if they are still here. */
   next?: () => void;
 }
 
@@ -242,7 +250,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     run: silent, newest: silent,
     // A line across the conversation says it too.
     mark: silent,
-    // To open another thing or to take it away is the owner's own tap. That its words come is no change.
+    // To open another thing or to take it away is the owner's own tap. That its words come is no change, but that it is gone is one.
     about: (was, now) => (idle || written.told || !was?.says || !now || was.says === now.says || was.taskId !== now.taskId || was.id !== now.id ? undefined : "what your message is about"),
     // A tap here starts only this one.
     pause: silent,
@@ -251,14 +259,14 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     thread: (was, now) => (idle || was?.newest === now?.newest ? undefined : "the thread, which has a new message"),
   });
   const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? without ?? "Write your message first."
-    : !written.told && about && about.says === undefined ? "Off until what it is about has loaded."
+    : !written.told && about && !about.gone && about.says === undefined ? "Off until what it is about has loaded."
     : !starts ? undefined
     : (account && notReady(account)) ?? payer.off ?? not);
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text ? undefined : "Send it now";
   return (
     <Act change={change} shown={shown} off={off} hush={idle} look="go" button={tap} {...(says ? { size: "sm" as const } : { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
-      about={[(written.told ? written.told.about : about) && `${focus}-about`, starts && notesOf(focus, account, paused), starts && reads, thread?.says].filter(Boolean).join(" ")} onAct={(was) => {
+      about={[(written.told ? written.told.about : about && !about.gone) && `${focus}-about`, starts && notesOf(focus, account, paused), starts && reads, thread?.says].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;
       const told = written.told ?? {
@@ -269,7 +277,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const over = () => written.tell(undefined);
       if (text) written.tell(told);
       void change.send<unknown, Body>(to.talk, told, {
-        say: starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} reads it before it ends`, shows: to.answers, focus, done: () => { over(); done?.(); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
+        say: starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} reads it before it ends`, shows: to.answers, focus, done: () => { over(); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
       });
     }}>{says ?? SEND}</Act>
   );

@@ -17,7 +17,6 @@ import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
 import { aboutPlace } from "../screens/about.ts";
 import { Agent } from "./Agent.tsx";
-import { nextAs } from "./models.ts";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
 import { Chunks, Message, Opened, titleOf, Work } from "./Steps.tsx";
 import { Time } from "./Time.tsx";
@@ -97,8 +96,9 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   const lastWho = list.findLast(({ kind }) => kind === "who");
 
   const box = useRef<HTMLDivElement>(null);
+  const under = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  const { away, down } = useFollow(box, end, !fromTop);
+  const { away, down } = useFollow(box, under, end, !fromTop);
   const older = async () => {
     const done = await Promise.all([
       // Only what stops the other one from being shown, or both at once at the very beginning.
@@ -132,7 +132,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
           </>
         ) : <p className="quiet" aria-busy="true">Loading what was said…</p>}
       </div>
-      <div className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-[calc(var(--dock,0px)+1rem)] z-1 h-0"}>
+      <div ref={under} className={foot ? "sticky bottom-0 z-1 -mx-1 grid grid-cols-[minmax(0,1fr)] gap-1 bg-background px-1 pt-2 pb-4" : "sticky bottom-[calc(var(--dock,0px)+1rem)] z-1 h-0"}>
         {away && <Button variant="outline" size="sm" className="absolute -top-9 left-1/2 -translate-x-1/2 rounded-lg bg-popover shadow-pop" onClick={down}><ArrowDown />Latest</Button>}
         {foot && <Beside all={all} to={to} />}
         {foot}
@@ -222,9 +222,11 @@ function OneRow({ row, to, accounts, project, opened, newest, alone }: { row: Ro
 
 /** Says between two messages when and why it is another conversation for the Lead from there on, or another Lead. */
 function Mark({ mark: { what, at, was, now }, accounts }: { mark: LeadMark; accounts: Account[] | undefined }) {
+  // Another account is named. What its tool took by itself then, nobody can say any more.
+  const same = was?.accountId === now?.accountId;
   const who = ({ accountId, asks }: Chosen) => {
     const account = accounts?.find(({ id }) => id === accountId);
-    return account ? <Agent account={account} of={nextAs(asks, undefined)} /> : <Inert text={accountId} />;
+    return account ? <Agent account={account} of={asks || same ? { ...(asks && { asks }) } : undefined} /> : <Inert text={accountId} />;
   };
   return (
     <div role="group" aria-label={what === "refreshed" ? "The Lead was refreshed" : "The Lead was changed"} className="flex items-center gap-3 py-3 text-sm text-muted-foreground before:h-px before:min-w-4 before:flex-1 before:bg-border after:h-px after:min-w-4 after:flex-1 after:bg-border">

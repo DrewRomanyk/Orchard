@@ -1212,7 +1212,7 @@ fn the_lead_gets_no_words_from_the_review_of_a_stranger_with_a_message() {
     orchard.add_lead(&project);
     until_there(
         &place,
-        "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE ended_at IS NULL OR aside_files IS NULL)",
+        "SELECT 'free' WHERE NOT EXISTS (SELECT 1 FROM runs WHERE ended_at IS NULL OR aside_files IS NULL)",
     );
     orchard.stop();
     for (task, whose) in [(&asks, "others_copy"), (&ends, "own_copy")] {

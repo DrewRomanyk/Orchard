@@ -44,17 +44,23 @@ export function PanelTitle({ name, end, children }: { name: string; end?: ReactN
   );
 }
 
-/** Opens a panel beside the page that one is on, and leaves the page as it is. */
-export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">, "href"> & { panel: string }) {
+/** Opens a panel beside the page that one is on, and leaves the page as it is. `open` is whether it is there, if its address alone does not say so. */
+export function PanelLink({ panel, open, onClick, ...props }: Omit<ComponentProps<"a">, "href"> & { panel: string; open?: boolean }) {
   const { hash, query } = usePlace();
   return (
-    <a {...props} href={withPanel(hash, panel)} aria-current={query.get("panel") === panel || undefined} onClick={(event) => {
+    <a {...props} href={withPanel(hash, panel)} aria-current={(open ?? query.get("panel") === panel) || undefined} onClick={(event) => {
       onClick?.(event);
       if (opensElsewhere(event)) return;
       event.preventDefault();
       openPanel(panel);
     }} />
   );
+}
+
+/** Whether the Lead of this project is open beside the page, whatever it is asked about. Its field is the only one then. */
+export function useLeadOpen(project: string): boolean {
+  const at = usePlace().query.get("panel") ?? "";
+  return at === `lead.${project}` || at.startsWith(`lead.${project}.`);
 }
 
 /** `walk` leads on to the next decision, for whoever came here from Home. It lies over the title, where a link of the panel can stand too. */
