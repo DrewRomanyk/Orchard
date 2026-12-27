@@ -385,6 +385,7 @@ test("a list of a plugin that leaves models out helps, and another name still go
   await audit(page);
   await open.getByRole("searchbox").fill("gpt-older");
   await open.getByRole("button", { name: "Ask Codex through t3-code for “gpt-older”" }).click();
+  await expect(open).toHaveCount(0);
   // Nobody knows what this one has, so the list of the others does not limit it.
   await picker(card);
   await expect(open).toContainText("Nobody told Orchard which of these this model has.");

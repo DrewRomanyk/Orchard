@@ -159,11 +159,11 @@ test("the end of a run on another account is news to a tap that would then start
   startsElsewhere(orchard, "h2", "acc-claude");
   await works(page);
   await field(page).fill("The folder.");
-  await expect(page.getByRole("button", { name: /^Claude Code, / })).toBeVisible();
+  await expect(who(page, "Claude Code")).toBeVisible();
   orchard.mock.agentReplies("h2", "Then make it shorter.");
   await expect(page.getByRole("group", { name: /What changed/ })).toContainText("which account the agent starts on");
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(page.getByRole("button", { name: /^Codex, / })).toBeVisible();
+  await expect(who(page, "Codex")).toBeVisible();
   await page.getByRole("button", { name: "I read what changed" }).click();
   await send(page).click();
   await expect.poll(() => sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ text: "The folder.", accountId: "acc-codex", working: false })]);

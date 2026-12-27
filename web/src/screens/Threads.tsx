@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Account, PutAway, Run, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
+import type { Account, PutAway, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
@@ -11,7 +11,6 @@ import { Dots, Plus } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { ThreadGlyph } from "../frame/Glyph.tsx";
 import { CLEANS_UP, Composer, Field, Known, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
-import { nextAs } from "../talk/models.ts";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
@@ -20,6 +19,7 @@ import { go, href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
 import { threadWord, tooLong } from "../ui/words.ts";
+import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
 import { COPYING, FOLDER_SAYS, FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
@@ -159,14 +159,15 @@ function Begin({ last }: { last: Thread | undefined }) {
 }
 
 /** Who answers in a thread. The owner can choose another account, model or effort for each message. */
-function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, last, disabled }: { accounts: Account[] | undefined; of: Paying; last?: Run; disabled: boolean }) {
+function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, disabled }: { accounts: Account[] | undefined; of: Paying; disabled: boolean }) {
   if (!accounts) return <span>The accounts have not loaded.</span>;
   if (!accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Accounts</a>.</span>;
   return (
     <Tool account={account}>
-      <ModelPicker quiet called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled} of={account && nextAs(agent?.asks, last?.accountId === account.id ? last : undefined)}>
+      <ModelPicker quiet called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled}>
         {account && <><Pays account={account} /><Known account={account} who="thread" /></>}
       </ModelPicker>
+      {account && <NotListed brief account={account} asks={agent?.asks} />}
     </Tool>
   );
 }
@@ -282,14 +283,14 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   const change = useChange(undefined, true);
   const works = status === "working";
   const paying = usePayer({
-    about: `${key} ${run.generation}`, accounts, before: run, reader: works ? run.accountId : undefined, told: written.told?.accountId === undefined ? undefined : { accountId: written.told.accountId, ...(written.told.asks && { asks: written.told.asks }) },
+    about: key, accounts, before: run, reader: works ? run.accountId : undefined, told: written.told?.accountId === undefined ? undefined : { accountId: written.told.accountId, ...(written.told.asks && { asks: written.told.asks }) },
   });
   useEffect(() => { arrive(document.getElementById(FIELD)); }, [id]);
   return (
     <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} done={paying.choosing.drop}
       tools={<>
-        <ThreadTool accounts={accounts} of={paying} last={run} disabled={works || change.busy || written.told !== undefined} />
+        <ThreadTool accounts={accounts} of={paying} disabled={works || change.busy || written.told !== undefined} />
         {reads && <span id={FOLDER_SAYS} title="The last commit of whichever branch is checked out there">Reads <code className="wrap-anywhere"><Inert text={reads.folder} /></code><span className="sr-only">. <Goes account={paying.payer.account} /></span></span>}
         {away !== undefined && <span>Put away. A message brings it back.</span>}
       </>} />

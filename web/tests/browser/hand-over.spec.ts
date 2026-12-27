@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { about, audit, expect, test, turnIntoTask, type Orchard } from "./orchard.ts";
+import { about, audit, expect, test, turnIntoTask, type Orchard, takes } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks, or they write the task themselves.
 
@@ -192,7 +192,7 @@ test("a project without a Lead gets one on the same page, by a tap that starts n
   await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();
   const make = page.getByRole("button", { name: "Make it the Lead" });
   await expect(make).toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await takes(page, /^Codex/);
   await audit(page);
   await make.click();
   await expect(wish(page)).toBeFocused();
@@ -210,7 +210,7 @@ for (const goesOn of [false, true]) {
     const may = new Promise<void>((done) => (read = done));
     await page.route(`**${PACK}`, async (route) => { await may; await route.continue(); });
     await orchard.open("threads/h2/task?project=prj-pack");
-    await page.getByRole("radio", { name: /^Codex/ }).check();
+    await takes(page, /^Codex/);
     const reads = page.waitForRequest(`**${PACK}`);
     await page.getByRole("button", { name: "Make it the Lead" }).click();
     await reads;

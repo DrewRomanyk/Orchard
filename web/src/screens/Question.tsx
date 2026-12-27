@@ -6,7 +6,6 @@ import { Choice, Choices } from "../components/choice.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Agent } from "../talk/Agent.tsx";
-import { nextAs } from "../talk/models.ts";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
@@ -290,7 +289,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
   const held = isHeld(view.task, view.project);
   return (
     <>
-      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} of={nextAs(phase.run?.asks, phase.run)} />.</p>
+      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} of={{ next: true, ...(phase.run?.asks && { asks: phase.run.asks }) }} />.</p>
       <DesignWaits view={view} />
       <BeforeStart account={account} who="worker" />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
@@ -327,7 +326,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
       <p className="text-muted-foreground">
         {starts
-          ? <>Asking starts it with {account ? <AgentWords account={account} of={nextAs(lead.asks, lead.run?.accountId === account.id ? lead.run : undefined)} /> : <Inert text={lead.accountId} />}.</>
+          ? <>Asking starts it with {account ? <AgentWords account={account} of={{ next: true, ...(lead.asks && { asks: lead.asks }) }} /> : <Inert text={lead.accountId} />}.</>
           : "It is at work now and gets this question too. Nothing else starts."}
       </p>
       {lead.waiting.length > 0 && (

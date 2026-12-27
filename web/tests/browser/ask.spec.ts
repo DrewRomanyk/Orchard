@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, test, type Orchard, takes } from "./orchard.ts";
 
 // A new task is one prompt to the Lead of its project.
 
@@ -100,7 +100,7 @@ test("a project without a Lead gets one right there, and what was written is sti
   await wish(page).fill("Ring only by day");
   await expect(page.getByRole("heading", { name: "Engineering pack has no Lead yet" })).toBeVisible();
   await expect(send(page)).toHaveCount(0);
-  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await takes(page, /^Codex/);
   await audit(page);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
   await expect(wish(page)).toBeFocused();

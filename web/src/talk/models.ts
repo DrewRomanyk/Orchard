@@ -1,5 +1,4 @@
-import type { Asks, OfferedModel, Run } from "../api/types.ts";
-import { same } from "../ui/shown.ts";
+import type { Models, OfferedModel, Run } from "../api/types.ts";
 
 const big = (words: string) => words.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
@@ -18,13 +17,10 @@ export function modelName(id: string): string {
 }
 
 /** What is known of the model of a run, or of one that is still to come. */
-export type Knows = Partial<Pick<Run, "models" | "asks" | "startedAt" | "endedAt">> & {
+export type Knows = Partial<Pick<Run, "models" | "asks">> & {
   /** It did not start yet. */
   next?: true;
 };
-
-/** Whether it takes, or just took, what its tool says is the default. For an older run that can have been another one. */
-export const takesDefault = ({ next, startedAt, endedAt }: Knows): boolean => next === true || (startedAt !== undefined && endedAt === undefined);
 
 /**
  * The first model that answered, else the first that its tool named, else the one that the owner chose. The list has them in the
@@ -62,9 +58,6 @@ export function inFull(name: string, list: OfferedModel[] | undefined): string {
 /** What a tool takes if nobody asks for a model, if its list says so. */
 export const defaultOf = (list: OfferedModel[] | undefined): OfferedModel | undefined => list?.find((one) => one.isDefault);
 
-/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in or helped does not count. Without a choice the tool takes its default, and that can be another one by now. */
-export function nextAs(asks: Asks | undefined, last: Run | undefined): Knows {
-  const models = last && asks?.model !== undefined && same(asks, last.asks ?? {}) ? last.models : undefined;
-  const model = models?.find(({ answered }) => !answered) ?? models?.[0];
-  return { next: true, ...(asks && { asks }), ...(model && { models: [model] }) };
-}
+/** Whether the tool's list does not have it. A list that leaves some out cannot say so, and no list says nothing. */
+export const isGone = (name: string | undefined, offered: Models | undefined): boolean =>
+  name !== undefined && Boolean(offered?.models.length) && offered?.cutBy === undefined && !listed(name, offered?.models);

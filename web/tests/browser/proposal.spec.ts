@@ -105,7 +105,7 @@ test("the owner chooses who starts each task, and nothing starts where they want
   await expect(chosen(kept)).toHaveAccessibleName(/: Claude Code chooses the model$/);
   await expect((await picker(kept)).getByRole("region", { name: "The Lead suggests" })).toHaveCount(0);
   await takes(kept, /Ask me first/);
-  await expect(kept).toContainText("It asks you before each start");
+  await expect(chosen(kept)).toHaveAccessibleName("Who starts “Name the kept edits in the export”: Ask me first");
   // One without a budget can be chosen, and the page says what it waits for.
   await takes(format, /Claude Code/);
   await expect(decide(page)).toContainText("Nothing starts before you decide what Claude Code may spend.");
@@ -137,8 +137,10 @@ test("a budget that goes away is read first, and the list can still be accepted"
   await expect(acceptAll(page)).toHaveAccessibleDescription("");
   // What an account costs that nothing uses here is no news.
   mock.world.accounts.find(({ id }) => id === "acc-codex")!.pays = "Your own card.";
+  const read = page.waitForResponse("**/api/accounts");
   mock.changed();
-  await expect(line(page, "Write a month as CSV")).toContainText("Your own card.");
+  await (await read).finished();
+  await expect(changed(page)).toHaveCount(0);
   await acceptAll(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
 });
@@ -419,7 +421,7 @@ test("a newer list is never accepted by a tap that was meant for the older one",
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
   await expect(decide(page).getByRole("button", { name: "Decline", exact: true })).toHaveAccessibleDescription("Off until you have read what changed.");
   // What they chose for the old list says nothing about this one.
-  await expect(line(page, "Write a month as CSV")).toContainText("Starts with Codex");
+  await expect(chosen(line(page, "Write a month as CSV"))).toHaveAccessibleName(/: Codex chooses the model/);
   await expect(line(page, "Write a month as CSV")).toContainText("A month and a week.");
   await changed(page).last().getByRole("button", { name: "I read what changed" }).click();
   await accept(page).click();

@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.t
 import { heading } from "../components/popup.ts";
 import { Segmented } from "../components/segmented.tsx";
 import { Agent as Is } from "../talk/Agent.tsx";
-import { inFull, listed, type Knows } from "../talk/models.ts";
+import { inFull, isGone, listed } from "../talk/models.ts";
 import { ToolSign } from "../talk/ToolSign.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Place, When } from "../ui/parts.tsx";
@@ -42,19 +42,21 @@ interface Picking {
  * The one place to choose a model, with its account and its effort. It opens at its button, over the page. The Host asks the
  * tools only once it is open, and nothing here starts anything or gives a right.
  */
-export function ModelPicker({ id, called = "Agent and model", none = "Choose a model", of, disabled = false, quiet = false, ...picking }: Picking & {
+export function ModelPicker({ id, called = "Agent and model", none = "Choose a model", setting = false, disabled = false, quiet = false, ...picking }: Picking & {
   id?: string;
   /** What is chosen here, for a screen reader, where a page has several of these. */
   called?: string;
   /** What stands on the button while nothing is chosen, or another answer. */
   none?: string;
-  /** What is known of the next run, if that is more than what it is asked for. */
-  of?: Knows | undefined;
+  /** The choice is kept and starts nothing now. So without a model it stays one where the tool chooses at each start. */
+  setting?: boolean;
   disabled?: boolean;
   /** Without a frame, for the line below a field. */
   quiet?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  // Only the Host is asked for these, so they are there once it opens.
+  useRead(paths.read.favorites);
   const { accounts, chosen, onPick, others } = picking;
   const account = accounts.find((one) => one.id === chosen?.accountId);
   const field = useRef<HTMLInputElement>(null);
@@ -64,7 +66,7 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={<Button id={id} variant={quiet ? "ghost" : "outline"} size="sm" className={quiet ? "min-w-0 font-normal text-muted-foreground data-disabled:border-transparent" : "min-w-0"} focusableWhenDisabled disabled={disabled} />}>
         <span className="sr-only">{called}: </span>
-        <span className="min-w-0 truncate">{account ? <Is account={account} of={of ?? { next: true, ...(chosen?.asks && { asks: chosen.asks }) }} listed /> : others?.find((one) => one.chosen)?.title ?? none}</span>
+        <span className="min-w-0 truncate">{account ? <Is account={account} of={{ next: true, ...(chosen?.asks && { asks: chosen.asks }) }} listed exact={!setting} /> : others?.find((one) => one.chosen)?.title ?? none}</span>
         <ChevronDown />
       </PopoverTrigger>
       <PopoverContent ref={box} aria-label={called} className="flex w-[calc(100vw-1rem)] flex-col overflow-hidden sm:w-104"
@@ -119,7 +121,8 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
   const said = useSaid(accounts);
   const arrived = useArrived(accounts, accounts.map((one) => said.list(one)));
   const [query, setQuery] = useState("");
-  const [folded, fold] = useState<boolean>();
+  // If the favorites come after it opened, the list does not unfold under a finger any more.
+  const [folded, fold] = useState(favorites === undefined ? true : undefined);
   const scroller = useRef<HTMLDivElement>(null);
   const all = useId();
   const off = (account: Account) => (whyNot(account) === undefined ? undefined : "Not ready");
@@ -214,8 +217,9 @@ const canWrite = (alone: boolean, offered: Models | undefined) => !alone || !off
 
 function earlierRow({ asks }: Agent, account: Account, offered: Models | undefined): Omit<Row, "id"> {
   const one = listed(asks?.model, offered?.models);
+  const gone = isGone(asks?.model, offered);
   const says = asks?.model === undefined ? account.kind === "stand_in" ? account.name : `${account.name} chooses the model` : inFull(asks.model, offered?.models);
-  return { account, says: [says, ...(asks?.effort === undefined ? [] : [asks.effort])].join(" · "), ...(asks?.model !== undefined && { model: asks.model }), ...(one && { mark: one.name }) };
+  return { account, says: [says, ...(asks?.effort === undefined ? [] : [asks.effort])].join(" · "), ...(asks?.model !== undefined && { model: asks.model }), ...(one && { mark: one.name }), ...(gone && { off: "Not listed now" }) };
 }
 
 /** A star can add a line above the one that was tapped. What is under the finger stays there. */
@@ -336,7 +340,7 @@ function Effort({ chosen, accounts, list, asking, onEffort }: { chosen: Agent | 
   const offered = list(account).value;
   if (asking(account)) return <p aria-busy="true" className="min-h-7.5 text-sm text-muted-foreground">Asking <Inert text={account.name} /> how much effort there is…</p>;
   const { efforts, sure } = effortsFor(asks, offered);
-  const gone = asks.model !== undefined && Boolean(offered?.models.length) && !listed(asks.model, offered?.models);
+  const gone = isGone(asks.model, offered);
   const lost = asks.effort !== undefined && !efforts.includes(asks.effort);
   const rest = { ...(asks.model !== undefined && { model: asks.model }) };
   const set = (effort: string | undefined) => {

@@ -1699,7 +1699,7 @@ for (const [where, id] of [["with the approval", "t-guide"], ["with a start", "t
     await expect(keep).not.toBeChecked();
     // Right under the agents, so that nobody ticks what they have not seen.
     const model = (await chosen(part).elementHandle())!;
-    expect(await keep.evaluate((tick, model) => tick.compareDocumentPosition(model as Node) & Node.DOCUMENT_POSITION_FOLLOWING, model)).toBeTruthy();
+    expect(await keep.evaluate((tick, model) => tick.compareDocumentPosition(model as Node) & Node.DOCUMENT_POSITION_PRECEDING, model)).toBeTruthy();
     await keep.check();
     await page.getByRole("button", { name: where === "with the approval" ? "Approve and start with Claude Code" : where === "with a start" ? "Start with Claude Code" : "Let them start by themselves", exact: true }).click();
     await expect(page.getByText("New tasks in Orchard use Claude Code from now on.")).toBeAttached();

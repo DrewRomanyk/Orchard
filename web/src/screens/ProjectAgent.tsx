@@ -6,7 +6,7 @@ import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useHost } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
-import { PaidBy } from "./AgentLine.tsx";
+import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { InWords, useChosen } from "./Asks.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
@@ -29,11 +29,12 @@ export function ProjectAgentPart({ project }: { project: Project }) {
       <>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <ModelPicker called="Agent for new tasks" accounts={accounts} chosen={next} onPick={pick} whyNot={() => undefined}
+            <ModelPicker setting called="Agent for new tasks" accounts={accounts} chosen={next} onPick={pick} whyNot={() => undefined}
               others={[{ title: "Ask me each time", chosen: next === undefined, onPick: () => pick(null) }]} />
             {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
           </div>
         )}
+        {account && <NotListed account={account} asks={next?.asks} />}
         <Act change={change} shown={shown} off={same(next, agent) ? "Nothing is changed." : false} onAct={(was) =>
           void change.send<Project, SetAgent>(paths.project(project.id) + "/agent", { ...(next && { agent: next }), ...(was.agent && { was: was.agent }) }, {
             say: next ? "Saved. Nothing has started." : "Saved. Each start asks you.", sent: draft, focus: "agent",

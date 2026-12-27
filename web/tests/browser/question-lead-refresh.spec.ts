@@ -98,7 +98,7 @@ test("the owner can ask the tool again where they write to the Lead, and goes on
   await audit(page);
   mock.slow = 400;
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
-  await page.getByRole("button", { name: /^Claude Code/ }).click();
+  await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   const who = page.getByRole("dialog");
   await who.getByRole("button", retry).click();
   await expect(who.getByText("Asking Claude Code. This can take half a minute.")).toBeVisible();

@@ -1,10 +1,12 @@
 import { useState } from "react";
-import type { Account, Agent, Id, Phase, Project } from "../api/types.ts";
+import * as paths from "../api/paths.ts";
+import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Agent as Is } from "../talk/Agent.tsx";
-import { nextAs, type Knows } from "../talk/models.ts";
+import { isGone, modelName, type Knows } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
+import { useRead } from "../ui/use.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { type Choosing, type Takes, useChosen, useTakes } from "./Asks.tsx";
 import { LeftOn } from "./Left.tsx";
@@ -23,10 +25,10 @@ export const PaidBy = ({ account }: { account: Account }) => (
 );
 
 /** Who works, how, and who pays, inside a sentence. `of` is its last run, or what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
-export function AgentWords({ account, of = { next: true } }: { account: Account; of?: Knows | undefined }) {
+export function AgentWords({ account, of = { next: true }, unasked = false }: { account: Account; of?: Knows | undefined; unasked?: boolean }) {
   return (
     <>
-      <Is account={account} of={of} inSentence />
+      <Is account={account} of={of} unasked={unasked} inSentence />
       {account.kind === "stand_in" ? ", which costs nothing"
         : account.plugin === undefined && account.byUse === undefined ? `, on your ${PLANS[account.kind]} plan`
         : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
@@ -81,6 +83,15 @@ export function useAgent(about: string, { usual, sure }: { usual: Agent | undefi
   };
 }
 
+/** Orchard puts no other model in its place, so whoever goes on has to know. */
+export function NotListed({ account, asks, alone = false, brief = false }: { account: Account; asks: Asks | undefined; /** Nobody taps for it, and then nothing starts. */ alone?: boolean; brief?: boolean }) {
+  const model = asks?.model;
+  const offered = useRead(model !== undefined && hasLimits(account) && account.available ? paths.read.models(account.id) : undefined).value;
+  if (!isGone(model, offered)) return null;
+  const says = <><Inert text={account.name} /> does not list <Inert text={modelName(model!)} /> now.</>;
+  return brief ? <span>{says}</span> : <p className="note">{says} {alone ? "So nothing starts by itself with it." : "It is asked for it all the same, and can refuse it."}</p>;
+}
+
 /** What a start that nobody looks at does without its model. */
 export const MayGo = ({ name }: { name: string }) =>
   <p className="text-sm text-muted-foreground">If <Inert text={name} /> does not list this model any more by then, nothing starts and you read why.</p>;
@@ -104,10 +115,10 @@ export function AgentLine({ accounts, of, whyNot, phase, alone = false }: {
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone}
-          of={account && nextAs(agent?.asks, phase?.run?.accountId === account.id ? phase.run : undefined)} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
+        <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
         {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
       </div>
+      {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
       {account && alone && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
       {account && <BeforeStart account={account} who="worker" alone={alone} />}

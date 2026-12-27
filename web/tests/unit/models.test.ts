@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultOf, exactName, inFull, isShort, listed, modelName, modelOf, nextAs, realName, takesDefault } from "../../src/talk/models.ts";
+import { defaultOf, exactName, inFull, isGone, isShort, listed, modelName, modelOf, realName } from "../../src/talk/models.ts";
 import { clock } from "../../src/ui/words.ts";
 
 test("a model has the name that people read, and one that nobody knows stays as it is", () => {
@@ -34,12 +34,10 @@ test("what is asked for is the full name, unless two lines have the same one", (
   assert.deepEqual(["opus", "sonnet[1m]", "claude-opus-5-6", "gpt-5"].map(isShort), [true, true, false, false]);
 });
 
-test("the model that a tool takes by itself is known only from its list, and never for a run that is over", () => {
+test("the model that a tool takes by itself is known only from its list", () => {
   assert.equal(defaultOf([{ name: "a" }, { name: "b", isDefault: true }])?.name, "b");
   assert.equal(defaultOf([{ name: "a" }]), undefined);
   assert.equal(defaultOf(undefined), undefined);
-  const at = "2026-12-24T10:00:00Z";
-  assert.deepEqual([{ next: true } as const, { startedAt: at }, { startedAt: at, endedAt: at }, {}].map(takesDefault), [true, true, false, false]);
 });
 
 test("the model that answered counts, then the one that was asked for, and without either nobody knows", () => {
@@ -48,19 +46,16 @@ test("the model that answered counts, then the one that was asked for, and witho
   assert.equal(modelOf({ asks, models: [{ name: "a", answered: false }] }), "a");
   assert.equal(modelOf({ asks }), "opus");
   assert.equal(modelOf({ asks: { effort: "high" } }), undefined);
-  // The next run is not what the last one was, if it is asked for something else.
-  const last = { asks, models: [{ name: "claude-opus-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
-  assert.equal(modelOf(nextAs({ model: "opus", effort: "high" }, last)), "claude-opus-5-6");
-  assert.equal(modelOf(nextAs({ model: "haiku" }, last)), "haiku");
-  assert.equal(modelOf(nextAs(undefined, last)), undefined);
-  // Another model stepped in, but the next run is asked for the first one again.
-  const fell = { asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
-  assert.equal(modelOf(fell!), "claude-sonnet-5-6");
-  assert.equal(modelOf(nextAs(asks, fell)), "claude-opus-5-6");
-  // A small model that helped the first one is neither who worked nor who goes on.
-  const helped = { asks, models: [{ name: "claude-opus-5-6", answered: true }, { name: "claude-haiku-5-5", answered: true }] } as Parameters<typeof nextAs>[1];
-  assert.equal(modelOf(helped!), "claude-opus-5-6");
-  assert.equal(modelOf(nextAs(asks, helped)), "claude-opus-5-6");
+  // Another model stepped in, or a small one helped the first.
+  assert.equal(modelOf({ asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] }), "claude-sonnet-5-6");
+  assert.equal(modelOf({ asks, models: [{ name: "claude-opus-5-6", answered: true }, { name: "claude-haiku-5-5", answered: true }] }), "claude-opus-5-6");
+});
+
+test("a model is gone only if a full list does not have it", () => {
+  const models = [{ name: "opus", standsFor: "claude-opus-5-6" }];
+  assert.deepEqual([isGone("claude-opus-5-5", { models }), isGone("opus", { models }), isGone("claude-opus-5-6", { models })], [true, false, false]);
+  // Nobody knows it then.
+  assert.deepEqual([isGone("x", { models, cutBy: "T3 Code" }), isGone("x", { models: [] }), isGone("x", undefined), isGone(undefined, { models })], [false, false, false, false]);
 });
 
 test("a time has its day only if that is not today", () => {

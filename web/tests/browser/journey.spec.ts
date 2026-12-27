@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, more, needsYou, standing, startLater, step, test, takes } from "./orchard.ts";
+import { audit, dock, expect, more, needsYou, standing, startLater, step, test, takes, picker } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -275,7 +275,9 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Codex/);
-  await expect(start.getByRole("radio", { name: /Antigravity/ })).toBeDisabled();
+  const open = await picker(start);
+  await expect(open.locator("[data-row]").filter({ hasText: /Antigravity/ }).last()).toHaveAttribute("aria-disabled", "true");
+  await open.press("Escape");
   await expect(start).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
   await start.getByText("What it gets").click();
   await expect(start).toContainText("Design r1, approved");
@@ -591,7 +593,7 @@ test("choose a Lead, and read what that allows before it is on", async ({ page, 
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await expect(page.getByText("On this account the Lead never starts by itself.")).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await page.getByRole("radio", { name: /Codex/ }).check();
+  await takes(page, /Codex/);
   await expect(page.getByText("a worker’s question may start the Lead on Codex without asking you, up to 10 times without an action from you.")).toBeVisible();
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
   await audit(page);

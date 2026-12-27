@@ -52,7 +52,7 @@ test("an account that is paid by use starts by itself only after the owner allow
   // The project's own yes can be given before, and says what else it needs.
   await orchard.open("projects/prj-pack/settings");
   await page.getByRole("button", { name: "Change the Lead" }).click();
-  await page.getByRole("radio", { name: /Work/ }).check();
+  await takes(page.getByRole("region", { name: "Project Lead" }), /Work/);
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
   await expect(page.getByText("This account asks you first, so the Lead will not start by itself until you allow that for the account too.")).toBeVisible();
   await audit(page);
@@ -178,7 +178,7 @@ test("the page asks once more after a limit started again, whatever is drawn mea
   // The limit has started again by then, and the Host asks the tool only a minute after it last did.
   await page.clock.fastForward(9000);
   // This asks for nothing. An answer would set the page's clock back.
-  await card.getByRole("button", { name: "Change" }).click();
+  await card.getByText("What it gets").click();
   await expect(line).toContainText("Weekly 12% left");
   await page.clock.runFor(12_000);
   await expect(line).toContainText("Weekly 11% left");

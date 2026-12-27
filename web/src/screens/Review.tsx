@@ -15,7 +15,7 @@ import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui
 import { focusOn, useChange, useDraft, useHost, useLook, useRead, useSettled, useStatus, useUnsure, type Change } from "../ui/use.ts";
 import { count, list, short } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { PaidBy } from "./AgentLine.tsx";
+import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { type Choosing, sentAsks, type Takes, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, tooOpen, type InThePause, type Terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
@@ -262,6 +262,7 @@ function Found({ project, link, of, accounts, shown, choosing, asking: again, ch
           </Wait>
         </fieldset>
       </Fields>
+      {account && <NotListed account={account} asks={choosing.agent?.asks} />}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       {account && (
         <>

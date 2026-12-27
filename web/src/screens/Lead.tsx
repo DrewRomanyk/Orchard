@@ -10,7 +10,7 @@ import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { accountName, count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
-import { MayGo, PaidBy } from "./AgentLine.tsx";
+import { MayGo, NotListed, PaidBy } from "./AgentLine.tsx";
 import { InWords, sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
@@ -110,12 +110,13 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
   const [itself, setItself] = useState(now?.startsItself ?? false);
   const { agent, pick, drop, draft } = useChosen<Agent | null>(`lead ${project.id}`, now ? { accountId: now.accountId, ...sentAsks(now) } : null);
   const chosen = agent?.accountId ?? "";
+  // The setting keeps what the owner chose. What that means now is news all the same, if it changes while they look at it.
   const takes = useTakes(agent, accounts);
   const shown = useShown({
     lead: now && { accountId: now.accountId, startsItself: now.startsItself, ...(now.asks && { asks: now.asks }) },
     working: now?.status === "working" ? now.run?.generation : undefined,
-    accounts: accounts.map(terms), takes,
-  }, { takes: takesChanged, lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
+    accounts: accounts.map(terms), takes, chose: agent ?? undefined,
+  }, { takes: takesChanged, chose: () => undefined, lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
   const account = accounts.find((a) => a.id === chosen);
   // The owner can change that for an account that is paid by use.
   const accepts = useRead(paths.read.accepts(project.id)).value;
@@ -126,11 +127,12 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
     <div className="panel">
       <h4 className="font-semibold">Who sees questions first?</h4>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <ModelPicker called="Agent for the Lead" accounts={accounts} chosen={agent ?? undefined} onPick={pick} whyNot={notReady} alone={startsItself}
+        <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={agent ?? undefined} onPick={pick} whyNot={notReady} alone={startsItself}
           others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: !agent, onPick: () => pick(null) }]} />
         {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
       </div>
-      {account && startsItself && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
+      {account && <NotListed account={account} asks={agent?.asks} alone={startsItself} />}
+      {account && startsItself && agent?.asks?.model !== undefined && <MayGo name={account.name} />}
       {account && <Kept account={account} />}
       {account && <AskAgain key={account.id} account={account} useful={!account.needsRestart && (account.kept !== undefined || (!account.available && !account.limit))} />}
       {account && <Limit account={account} />}
@@ -163,7 +165,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
         <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
       )}
       {ends && <p className="note"><b>Saving this ends what the Lead may accept.</b> Every result then comes to you, until you allow it again under <a href={href(["projects", project.id, "accepts"])}>Who accepts results</a>.</p>}
-      {account && now?.status === "working" && chosen === now.accountId && !same(takes?.asks ?? {}, now.asks ?? {}) && (
+      {account && now?.status === "working" && chosen === now.accountId && !same(agent?.asks ?? {}, now.asks ?? {}) && (
         <p className="note">The Lead at work goes on with what it has. Its next run asks for this.</p>
       )}
       {account && <RunsAs account={account} />}
@@ -173,7 +175,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {
           const next = was.accounts.find((a) => a.id === chosen);
           void change.send<Project, SetLead>(paths.project(project.id) + "/lead", {
-            ...(next ? { accountId: next.id } : {}), startsItself, ...(next && sentAsks(was.takes)), ...(was.lead ? { was: was.lead } : {}),
+            ...(next ? { accountId: next.id } : {}), startsItself, ...(next && sentAsks(was.chose)), ...(was.lead ? { was: was.lead } : {}),
             ...(was.working === undefined ? {} : { working: was.working }),
           }, { say: next ? "Lead saved" : "Lead turned off", sent: draft, done: close });
         }}>

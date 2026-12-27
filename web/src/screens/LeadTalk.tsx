@@ -7,7 +7,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.t
 import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Composer, Known, Note, Tool, useWritten } from "../talk/Composer.tsx";
 import { Agent } from "../talk/Agent.tsx";
-import { nextAs } from "../talk/models.ts";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
@@ -102,7 +101,7 @@ export function LeadTool({ project: { id, paused }, lead }: { project: Project; 
         <Popover>
           <PopoverTrigger render={<Button variant="ghost" size="sm" className="min-w-0 font-normal text-muted-foreground" />}>
             <span className="sr-only">Who answers: </span>
-            <span className="min-w-0 truncate">{account ? <Agent account={account} of={nextAs(lead.asks, lead.run?.accountId === lead.accountId ? lead.run : undefined)} /> : "The Lead"}</span>
+            <span className="min-w-0 truncate">{account ? <Agent account={account} of={{ next: true, ...(lead.asks && { asks: lead.asks }) }} /> : "The Lead"}</span>
             <ChevronDown />
           </PopoverTrigger>
           <PopoverContent aria-label="Who answers" className="grid w-[calc(100vw-1rem)] grid-cols-[minmax(0,1fr)] gap-2 p-3 text-sm sm:w-96">

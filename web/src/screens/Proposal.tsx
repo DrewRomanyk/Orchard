@@ -12,7 +12,7 @@ import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, every, lastToChange, list as both, stillTemplate } from "../ui/words.ts";
-import { AgentWords, BeforeStart, MayGo } from "./AgentLine.tsx";
+import { AgentWords, BeforeStart, MayGo, NotListed } from "./AgentLine.tsx";
 import { sentAsks, type Takes, takesChanged, useAllTakes } from "./Asks.tsx";
 import { useUsualIn, whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, BRANCHES_CHANGED, chosenAccount, pauseChanged, pauseFor, suggestedChanged, terms } from "./facts.ts";
@@ -248,6 +248,7 @@ function Starting({ line, accounts, usual, starter, sure, later, why, disabled, 
               others={[{ title: "Ask me first", says: "You start each phase with a tap.", chosen: starter === null, onPick: () => choose(null) }]} {...(lead && { before: { title: "The Lead suggests", agents: [lead] } })} />
             {lead && starter?.accountId === lead.accountId && <span className="text-sm">The Lead suggests this</span>}
           </div>
+          {account && starter && <NotListed account={account} asks={starter.asks} alone />}
           {starter !== null && why !== undefined && <p className="text-muted-foreground">{account && <><Inert text={account.name} />: </>}<Inert text={why} /> Nothing of it starts.</p>}
         </>
       )}

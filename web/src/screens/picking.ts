@@ -1,5 +1,5 @@
 import type { Account, Agent, Asks, Favorite, LeftOf, Models, OfferedModel, WhatIsLeft } from "../api/types.ts";
-import { defaultOf, exactName, listed, modelName, realName } from "../talk/models.ts";
+import { defaultOf, exactName, isGone, listed, modelName, realName } from "../talk/models.ts";
 import { hasLimits, lowest, stillLeft } from "./whatIsLeft.ts";
 
 // What stands in the one place to choose a model. The tools say all of it, and nothing here is made up.
@@ -40,7 +40,7 @@ export function rowsOf(account: Account, offered: Models | undefined): Row[] {
 export function favoriteRow({ model }: Favorite, account: Account, offered: Models | undefined, asking: boolean): Row {
   const one = listed(model, offered?.models);
   if (one) return offeredRow(account, one, offered!.models);
-  const off = asking ? "Asking…" : offered?.models.length ? "Not listed now" : undefined;
+  const off = asking ? "Asking…" : isGone(model, offered) ? "Not listed now" : undefined;
   // Without a list the tool decides, as with a name that the owner writes.
   return row(account, model, { says: modelName(model), model, mark: model, ...(off !== undefined && { off }) });
 }
