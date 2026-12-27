@@ -63,7 +63,7 @@ test("the owner agrees to a plugin, takes its account and accepts how a run on i
   const card = page.getByRole("region", { name: "Start Build" });
   await takes(card, /Codex through t3-code/);
   await expect(card).toContainText(FULL);
-  await expect(card).toContainText("This one starts. Nothing else starts in this task after it until you accept that on Accounts.");
+  await expect(card).toContainText("This one starts. Nothing else starts in this task after it until you accept that on Agents and plans.");
   await dock(page).getByRole("button", { name: "Start with Codex through t3-code" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { accountId: "plugin-t3-code" } });
 });
@@ -72,7 +72,7 @@ test("what an agent without a sandbox can reach stands before each start, also w
   const { account } = confirmed(orchard);
   const { mock } = orchard;
   account.kept = { at: "2026-12-23T09:40:00Z", why: "T3 Code was restarted." };
-  const NOT_YET = "until you accept that on Accounts.";
+  const NOT_YET = "until you accept that on Agents and plans.";
   mock.project("prj-orchard").agent = { accountId: account.id };
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
@@ -421,7 +421,7 @@ test("a Lead through a plugin says what it can reach, where it is chosen and whe
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await page.getByRole("radio", { name: /Codex through t3-code/ }).check();
   await expect(page.getByRole("main")).toContainText(FULL);
-  await expect(page.getByRole("main")).toContainText("The Lead starts this time, but not again until you accept that on Accounts.");
+  await expect(page.getByRole("main")).toContainText("The Lead starts this time, but not again until you accept that on Agents and plans.");
   await audit(page);
   orchard.mock.project(orchard.mock.task("t-council").projectId).lead!.accountId = "plugin-t3-code";
   orchard.mock.changed();

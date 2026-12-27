@@ -418,6 +418,10 @@ test("a result with a failed check says so in its row, and its yes is asked for 
   await orchard.open();
   const result = row(page, LATE);
   await expect(result).toContainText("1 of 2 checks failed · The agent names 2 gaps");
+  // In the color for errors, with a sign, and only what failed.
+  const failed = result.getByText("1 of 2 checks failed", { exact: true });
+  await expect(failed).toHaveClass("text-destructive");
+  await expect(failed.locator("svg")).toBeVisible();
   const [first, second] = [result.getByRole("button", { name: "Accept…", exact: true }), result.getByRole("button", { name: "Accept despite the checks", exact: true })];
   if (!phone()) {
     // In one line with "Open", also where the page is narrow.

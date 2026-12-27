@@ -91,6 +91,8 @@ export class Mock {
     ]],
   ]);
   askedForModels = 0;
+  /** The accounts whose tools were asked. */
+  modelsAskedOf = new Set<string>();
   /** What the tool of an account says about its limits, just now unless there is a time. The others do not say it. */
   readonly left = new Map<string, Partial<T.WhatIsLeft>>([
     ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }] }],
@@ -849,6 +851,7 @@ export class Mock {
   /** What each account's tool offers. One without a list does not say. */
   #models({ id, name }: T.Account): T.Models {
     this.askedForModels += 1;
+    this.modelsAskedOf.add(id);
     const models = this.offers.get(id), cutBy = this.cutBy.get(id);
     return models ? { models, ...(cutBy !== undefined && { cutBy }) } : { models: [], why: `${name} does not say which models it has.` };
   }
@@ -2167,7 +2170,7 @@ export class Mock {
   /** Why nothing starts by itself on this account, in the words of the Host. */
   #maySpend({ name, budget }: T.Account): string | undefined {
     return budget === "not_set" ? `Decide first what ${name} may spend. Until then nothing starts by itself on it.`
-      : budget === "spent" ? `${name} has used up what you allowed. Allow it more under Accounts. Until then nothing starts by itself on it.` : undefined;
+      : budget === "spent" ? `${name} has used up what you allowed. Allow it more under Agents and plans. Until then nothing starts by itself on it.` : undefined;
   }
 
   /** The phase that is ready and that the owner approved to start by itself. */

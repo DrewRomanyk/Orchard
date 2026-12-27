@@ -662,6 +662,10 @@ test("what is accepted but not merged is on its way, and never called done or op
   await page.goto(`${orchard.url}#/work?state=working`);
   await expect(main.getByRole("region", { name: "Working 3" })).toContainText("Refuse late saves");
   await expect(main.getByRole("region", { name: "1 done" })).toBeVisible();
+  // Home has the same group, and the row says what happens.
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(main.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: "Refuse late saves" })).toContainText("Accepted");
+  await page.goto(`${orchard.url}#/work?state=working`);
   mock.merged("t-late");
   await main.getByRole("button", { name: "2 done" }).click();
   await expect(main.getByRole("region", { name: "2 done" })).toContainText("Refuse late saves");

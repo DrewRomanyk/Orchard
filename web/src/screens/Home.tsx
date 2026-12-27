@@ -339,7 +339,7 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
 /** Stands above the link that covers the row, so that its own buttons can be used. */
 const Above = ({ children }: { children: ReactNode }) => <div className="relative z-1 inline-grid max-w-full text-left @xl:justify-items-end @xl:[&_.act>div]:justify-end">{children}</div>;
 
-const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] px-1.5 py-2.75 @xl:min-h-10.5 @xl:py-2.25 @xl:grid-cols-[1rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @4xl:grid-cols-[1rem_minmax(0,34fr)_minmax(0,42fr)_9rem_4rem]";
+const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] px-1.5 py-2.75 @xl:min-h-10.5 @xl:py-2.25 @xl:grid-cols-[1rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @4xl:grid-cols-[1rem_minmax(0,34fr)_minmax(0,42fr)_12rem_4rem]";
 
 /** Everything that somebody does right now, also a question or a result that the Lead looks at, and what was accepted and is not finished yet. */
 function AtWork({ work: { inbox, tasks, states }, artifacts }: { work: Work; artifacts: ArtifactSummary[] | undefined }) {

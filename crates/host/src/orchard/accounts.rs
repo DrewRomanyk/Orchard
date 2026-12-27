@@ -2105,7 +2105,8 @@ mod tests {
         let worker = started.await.unwrap().unwrap();
         orchard.note_default(&worker, "codex", Kind::Claude, None);
         orchard.note_default(&worker, "codex", Kind::Codex, Some("small"));
-        assert_eq!(*lock(&tool.listed), 0, "these say it, or were told");
+        let begun = orchard.work.receiver_count();
+        assert_eq!(begun, 0, "these say it, or were told");
         orchard.note_default(&worker, "codex", Kind::Codex, None);
         let heard = tokio::time::timeout(Duration::from_secs(20), orchard.news.notified());
         assert!(heard.await.is_ok());

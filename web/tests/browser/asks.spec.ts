@@ -17,7 +17,8 @@ async function loadsANewerPage(page: Page, { mock }: { mock: Mock }) {
 test("the owner chooses the model and the effort of a start, and the page always says what is chosen", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  expect(orchard.mock.askedForModels, "nobody asks a tool before the owner chose it").toBe(0);
+  await expect(card).toContainText(`Codex, Default model, ${PLAN}`);
+  await expect.poll(() => [...orchard.mock.modelsAskedOf], "only the tool that stands there is asked, for the name of its default").toEqual(["acc-codex"]);
   const agent = card.getByRole("group", { name: "Which agent?" });
   await takes(card, /Codex/);
   const chosen = card.getByRole("region", { name: "Model and effort" });

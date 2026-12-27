@@ -171,12 +171,13 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   await orchard.open("tasks/t-pays");
   const in_ = (box: Locator) => box.locator('span[title="Claude Code"]').first();
   const field = page.locator("[data-slot=decide]");
-  for (const box of [field, page.getByRole("log")]) {
-    // The name is for a screen reader and the tooltip.
-    await expect(in_(box)).toHaveText("Claude Code, Opus 5.6 · high");
-    await expect(in_(box).locator(".sr-only")).toHaveText("Claude Code,");
-    await expect(in_(box).locator("svg")).toBeVisible();
-  }
+  // The name is for a screen reader and the tooltip.
+  await expect(in_(field)).toHaveText("Claude Code, Opus 5.6 · high");
+  await expect(in_(field).locator(".sr-only")).toHaveText("Claude Code,");
+  await expect(in_(field).locator("svg")).toBeVisible();
+  // The field names it, so neither the top nor the log does.
+  await expect(page.getByRole("log")).toContainText(/\w/);
+  for (const elsewhere of [page.getByRole("log"), page.locator("#main header")]) await expect(elsewhere.locator('span[title="Claude Code"]')).toHaveCount(0);
   // It cannot be another one in the middle of its work, and says why.
   await expect(field.getByRole("button")).toHaveCount(1);
   await expect(field.getByTitle("To take another agent, stop this one first.")).toBeVisible();
@@ -190,6 +191,10 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   await page.reload();
   await expect(in_(field)).toHaveText("Claude Code · Default model");
   await expect(in_(field).locator(".sr-only")).toHaveCount(0);
+  // The tool says which one it takes when nobody chose.
+  mock.offers.get("acc-claude")!.find(({ name }) => name === "opus")!.isDefault = true;
+  await page.reload();
+  await expect(in_(field)).toHaveText("Claude Code · Opus 9");
 });
 
 test("Home and the work name the model of whoever is at work", async ({ page, orchard }) => {
