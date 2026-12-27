@@ -2563,9 +2563,7 @@ fn a_lost_answer_is_looked_for() {
     // It was not opened. The commit is there, and the next try goes on from it.
     let there = There::new();
     there.gh("echo '[]' > all; echo 'gh: Bad (HTTP 502)' >&2; exit 1");
-    let began = Instant::now();
     let half = there.send().unwrap_err();
-    assert!(began.elapsed() >= SHOWN_BY, "GitHub had too little time");
     assert_eq!(half.got, got(Known::Yes, Known::Maybe));
     assert!(half.why.contains("HTTP 502"), "{half:?}");
     // It can still arrive, so an empty look says nothing before some time has passed.
@@ -2639,7 +2637,9 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
     let maybe = got(Known::Yes, Known::Maybe);
     assert_eq!(project.bring(&there.one, Got::NOTHING, || Ok(())), Ok(None));
 
+    let began = Instant::now();
     let half = ask(nothing, &|| did()).unwrap_err();
+    assert!(began.elapsed() >= SHOWN_BY, "GitHub had too little time");
     assert_eq!(half.got, maybe);
     assert!(half.why.contains("nobody found one"), "{half:?}");
     assert_eq!(ask(nothing, &unsure).unwrap_err().got, maybe);
