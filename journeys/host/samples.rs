@@ -1195,6 +1195,7 @@ pub fn model() -> OfferedModel {
         title: Some(s("Big")),
         stands_for: Some(s("maker-big-2")),
         efforts: Some(vec![s("low"), s("high"), s("max")]),
+        is_default: Some(true),
     }
 }
 
@@ -1223,6 +1224,7 @@ pub fn only_a_name() -> OfferedModel {
         title: None,
         stands_for: None,
         efforts: None,
+        is_default: None,
     }
 }
 

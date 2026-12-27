@@ -72,7 +72,7 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/projects/new", "Which repository?", undefined],
     ["#/projects/prj-orchard/new", "New task", undefined],
     ["#/tasks/t-late?phase=t-late-build&show=changes", "Changes", "Refuse late saves"],
-    ["#/accounts", "Accounts", "Settings"],
+    ["#/accounts", "Agents and plans", "Settings"],
     ["#/packs", "Workflows", "Settings"],
   ],
 };
@@ -207,7 +207,7 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   await page.reload();
   await rightChanges();
   await page.evaluate(() => void (location.hash = "#/accounts"));
-  await expect(page.locator("h1")).toHaveText("Accounts");
+  await expect(page.locator("h1")).toHaveText("Agents and plans");
   await page.goBack();
   await rightChanges();
 
@@ -218,7 +218,7 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
 });
 
 for (const [where, address, heading] of [
-  ["a project", "#/projects/prj-orchard", "Orchard"], ["the accounts", "#/accounts", "Accounts"], ["a new sign-in link", undefined, "Home"],
+  ["a project", "#/projects/prj-orchard", "Orchard"], ["the accounts", "#/accounts", "Agents and plans"], ["a new sign-in link", undefined, "Home"],
 ] as const) {
   test(`signing in again opens ${where} and not the task from before`, async ({ page, orchard }) => {
     // Lists themselves read the tasks that wait for the owner or that an agent works on, and this one is neither.

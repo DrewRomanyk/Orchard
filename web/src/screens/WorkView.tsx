@@ -20,10 +20,9 @@ import { count, isRunning, phaseWord, priorityWord, withoutOf } from "../ui/word
 import { cn } from "cn";
 import { Choice } from "./Choices.tsx";
 import { DependsView } from "./Depends.tsx";
-import { COVERS, Long, News, Now, saysOf } from "./InShort.tsx";
+import { COVERS, Long, News, Now, OnItsWay, saysOf } from "./InShort.tsx";
 import { AtNow } from "./OutOfSight.tsx";
 import { Bars } from "./Priority.tsx";
-import { onItsWay } from "./pullRequestView.ts";
 
 // The one view of work. All work, a project and an initiative show it, each with its own tasks. See docs/proposals/calm-pages.md.
 
@@ -74,7 +73,7 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
     }
     const groups = Map.groupBy(all, ({ group }) => group);
     groups.get("needs")?.sort((a, b) => (place.get(a.task.id)?.i ?? lines.length) - (place.get(b.task.id)?.i ?? lines.length));
-    for (const one of ["working", "on_its_way", "waiting"] as const) groups.get(one)?.sort((a, b) => LEVELS[a.task.priority.level] - LEVELS[b.task.priority.level]);
+    for (const one of ["working", "waiting"] as const) groups.get(one)?.sort((a, b) => LEVELS[a.task.priority.level] - LEVELS[b.task.priority.level]);
     // The Host gives the last change first. What was dropped is no news.
     groups.get("done")?.sort((a, b) => Number(a.state === "dropped") - Number(b.state === "dropped"));
     return { groups, all: (Object.keys(GROUPS) as Group[]).flatMap((one) => groups.get(one) ?? []), hidden: hidden.filter(({ group }) => group === "needs").length };
@@ -91,7 +90,7 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
   })) : [];
   const box = useRef<HTMLDivElement>(null);
   useStay(box);
-  const artifacts = useRead(shown?.groups.get("on_its_way")?.length ? read.artifacts : undefined).value;
+  const artifacts = useRead(shown?.all.some(({ state }) => state === "on_its_way") ? read.artifacts : undefined).value;
   const waits: Loaded<NonNullable<typeof shown>> = shown ? { value: shown } : { ...(work.all.refusal && { refusal: work.all.refusal }) };
   return (
     <div ref={box} className="@container grid grid-cols-[minmax(0,1fr)] content-start gap-4">
@@ -156,7 +155,7 @@ function useStay(box: { current: HTMLDivElement | null }): void {
   );
 }
 
-const SIGN: Record<Group, State> = { needs: "question", working: "working", on_its_way: "on_its_way", waiting: "waiting", done: "done" };
+const SIGN: Record<Group, State> = { needs: "question", working: "working", waiting: "waiting", done: "done" };
 
 /** How much is over. What was dropped is not done. */
 export function overWords(over: Shown[]): string {
@@ -250,9 +249,9 @@ function Other({ one, tasks, project }: { one: Waiting; tasks: TaskSummary[]; pr
 }
 
 /** Which model it is only its run says. So that is read where one is at work, and elsewhere its sign is enough. */
-function Who({ one: { task, group } }: { one: Shown }) {
+function Who({ one: { task, state } }: { one: Shown }) {
   const account = useRead(read.accounts).value?.find((one) => one.id === task.agent);
-  const run = useRead(account && group === "working" ? read.task(task.id) : undefined).value?.phaseDetails.find((phase) => isRunning(phase))?.run;
+  const run = useRead(account && state === "working" ? read.task(task.id) : undefined).value?.phaseDetails.find((phase) => isRunning(phase))?.run;
   return <p className="hidden min-w-0 truncate text-sm @4xl:col-start-5 @4xl:block">{account && <Agent account={account} of={run?.accountId === account.id ? run : undefined} bare />}</p>;
 }
 
@@ -269,14 +268,11 @@ export function What({ one: { task, state, group, about, needs }, tasks, artifac
     if (needs.item?.kind === "news") return <News item={needs.item} kind={kind} others={more} />;
     return <>{says ? (standalone ? says : <>{kind}: {says}</>) : kind}{more > 0 && <span className="whitespace-nowrap"> and {count(more, "more thing")}</span>}</>;
   }
+  if (state === "on_its_way") return <OnItsWay task={task} artifacts={artifacts} />;
   if (group === "working") {
     if (unseenIn(task, state, about).unseen.length) return <AtNow task={task} state={state} about={about} />;
     const now = about.filter(({ section }) => section === "working" || section === "waiting");
     return now.length > 1 ? <><Now item={now[0]!} /> <span className="whitespace-nowrap">and {count(now.length - 1, "more phase")}</span></> : now[0] && <Now item={now[0]} />;
-  }
-  if (group === "on_its_way") {
-    const now = onItsWay(task.id, artifacts);
-    return now !== undefined ? <Inert text={now} /> : <>Accepted<Inert text={withoutOf(task.phases)} /></>;
   }
   if (group === "done") return state === "dropped" ? "Dropped" : <Inert text={withoutOf(task.phases).replace(/^, w/, "W")} />;
   if (about.some(({ section }) => section === "paused")) return "Its project is paused";
@@ -315,13 +311,13 @@ export function Dots({ one, className }: { one: Shown; className?: string }) {
 }
 
 /** So much of one column is more than anybody looks through here. The list has all of it. */
-const MOST: Record<Group, number> = { needs: 30, working: 30, on_its_way: 30, waiting: 30, done: 10 };
+const MOST: Record<Group, number> = { needs: 30, working: 30, waiting: 30, done: 10 };
 
 /** Only to look at: what a task is at follows from the work, and nobody drags it. */
 function Board({ groups, names, tasks, artifacts }: { groups: Map<Group, Shown[]>; names: Map<string, string> | undefined; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined }) {
   const id = useId();
   return (
-    <div className="relative grid snap-x snap-proximity grid-cols-[repeat(5,minmax(11.5rem,1fr))] items-start gap-3 overflow-x-auto pb-2">
+    <div className="relative grid snap-x snap-proximity grid-cols-[repeat(4,minmax(11.5rem,1fr))] items-start gap-3 overflow-x-auto pb-2">
       {(Object.keys(GROUPS) as Group[]).map((group) => {
         const all = groups.get(group) ?? [];
         return (

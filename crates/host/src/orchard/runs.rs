@@ -622,7 +622,8 @@ impl Orchard {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
         let standing = self.standing(worker).await?;
         let (task, phase, answer) = self.names(&standing, worker).await?;
-        let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref());
+        let asked = standing.asks.model.as_deref();
+        let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref(), asked);
         let adapter = adapter.ok_or_else(|| {
             let why = self.why_not(account).unwrap_or_default();
             Refusal::new(Problem::Blocked, why)
@@ -723,6 +724,7 @@ impl Orchard {
             return Ok(None);
         };
         fault::point("agent runs");
+        self.note_default(worker, account, kind, asked);
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Some((ended, recorded)))
     }
@@ -915,21 +917,44 @@ impl Orchard {
         ended
     }
 
-    /// Losing it must not change anything else.
+    /// Codex does not say which model works, unless the service takes another one. So this keeps the one
+    /// that it asks for by itself, before the next version has another. The agent does not wait for it.
+    pub(super) fn note_default(
+        &self,
+        worker: &Worker,
+        account: &str,
+        kind: Kind,
+        asked: Option<&str>,
+    ) {
+        if kind != Kind::Codex || asked.is_some() {
+            return;
+        }
+        let (worker, account) = (worker.clone(), account.to_owned());
+        self.spawn(|orchard| async move {
+            let tools = orchard.clone();
+            let found = blocking(move || tools.tools.default_model(&account)).await;
+            if let Ok(Some(model)) = found {
+                orchard.keep_model(&worker, model, false).await;
+            }
+        });
+    }
+
     async fn name_model(&self, worker: &Worker, answered: Answered) {
         let asked = answered.instead_of.map(|model| (model, false));
         for (model, answered) in asked.into_iter().chain([(answered.model, true)]) {
-            // A gateway could repeat a token here.
-            let model = self.tokens.hide(&model);
-            match self
-                .store
-                .name_model(worker, &Named { model, answered })
-                .await
-            {
-                Ok(true) => self.changed(),
-                Ok(false) => {}
-                Err(error) => eprintln!("The model of {} was lost: {error}", worker.phase),
-            }
+            self.keep_model(worker, model, answered).await;
+        }
+    }
+
+    /// Losing it must not change anything else.
+    async fn keep_model(&self, worker: &Worker, model: String, answered: bool) {
+        // A gateway could repeat a token here.
+        let model = self.tokens.hide(&model);
+        let named = Named { model, answered };
+        match self.store.name_model(worker, &named).await {
+            Ok(true) => self.changed(),
+            Ok(false) => {}
+            Err(error) => eprintln!("The model of {} was lost: {error}", worker.phase),
         }
     }
 
@@ -1600,7 +1625,7 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
 #[cfg(test)]
 #[path = "../../../../journeys/older_store.rs"]
 #[allow(dead_code)]
-mod older_store;
+pub(super) mod older_store;
 
 #[test]
 fn the_pages_hear_of_signs_without_a_line_once_a_minute() {

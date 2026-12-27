@@ -15,7 +15,7 @@ It is Node 22.13 or newer without packages, like the [plugin for T3 Code](../t3-
 
 It takes no other version of the two. Omnigent changes its answers between versions, and Codex could change what the sandbox below relies on. A new version comes in after [the test by hand](#tests) passed with it.
 
-All of it has to be in Orchard's `PATH`. What is missing stands on the Accounts page, one thing at a time.
+All of it has to be in Orchard's `PATH`. What is missing stands on the Agents and plans page, one thing at a time.
 
 ## What it does now
 
@@ -120,7 +120,7 @@ Codex also asks `gpt-5.6-luna` for a title, once for each run and with up to 960
 
 ## Sign in
 
-`<folder>` is the plugin's own folder. The Accounts page shows the whole command.
+`<folder>` is the plugin's own folder. The Agents and plans page shows the whole command.
 
 ```sh
 ORCHARD_PLUGIN_DATA=<folder> node --disable-warning=ExperimentalWarning runners/omnigent/sign-in.mjs
