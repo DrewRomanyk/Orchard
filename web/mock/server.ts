@@ -10,6 +10,7 @@ import { onlyByTap, setAccepts } from "./accepts.ts";
 import { holding, impossible, invalid, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
+import { evidenceFile } from "./proof.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type World } from "./story.ts";
 
@@ -895,6 +896,9 @@ export class Mock {
       if (!signedIn) throw new Refused("signed_out", "Your session ended. Sign in again.");
       if (url.pathname === "/api/events") return this.#open(req, res);
       const path = url.pathname.split("/").slice(2).map(decodeURIComponent);
+      const attached = method === "GET" && path[0] === "evidence" ? evidenceFile(Number(path[1])) : undefined;
+      // The Host keeps the text of a page to itself. Its frame has it.
+      if (attached && attached.sort !== "page") return void res.writeHead(200, { "content-type": attached.type, "x-content-type-options": "nosniff" }).end(attached.bytes);
       if (method === "GET") return reply(200, this.#read(path, url.searchParams));
 
       const body = (await read(req)) as Record<string, unknown> & { requestId?: string };
@@ -2396,7 +2400,10 @@ export class Mock {
       if (/\p{Cc}/u.test(note) || [...note].length > 200) throw new Refused("invalid", "The line beside it is one line of at most 200 characters.");
     }
     if (JSON.stringify(project.howToTry) !== JSON.stringify(was && storedHow(was))) throw outdated("This has changed since the page showed it.");
-    if (next) project.howToTry = next;
+    if (next) {
+      project.howToTry = next;
+      delete project.proposedToTry;
+    }
     else delete project.howToTry;
     this.changed([], [project.id]);
   }
@@ -2866,7 +2873,10 @@ const otherName = (phase: T.Phase) => `${phase.branch!.replace("/", "-")}-${phas
 
 /** What a worker claimed for a result that no longer stands does not count for the next one. */
 function withdraw(phase: T.Phase): void {
-  for (const claim of phase.evidence) claim.current = false;
+  for (const claim of phase.evidence) {
+    if (claim.current && phase.result) claim.resultId = phase.result.id;
+    claim.current = false;
+  }
 }
 
 /** The owner's words are for whoever was on their screen. */

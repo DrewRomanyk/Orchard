@@ -128,6 +128,9 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   test.setTimeout(240_000);
   await open(page, start);
   const main = page.getByRole("main");
+  // Numbers that a worker measured stand there as a chart, before the checks.
+  await task(page, "ridgeline-web", "Say what to bring to a class");
+  await expect(main.getByRole("region", { name: "What the worker shows" }).getByRole("img", { name: "signs by class" })).toBeVisible();
   await task(page, "ridgeline-web", "Sell day passes to guests");
   await tap(page, "Open pull request");
   await expect(main.getByRole("heading", { name: /#213$/ })).toBeVisible();

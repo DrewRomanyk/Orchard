@@ -11,7 +11,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",
@@ -157,6 +157,7 @@
             },
             "entries": [],
             "data": {
+              "account": "user-sam",
               "checks": [
                 {
                   "name": "build",
@@ -217,7 +218,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",
@@ -370,6 +371,7 @@
             },
             "entries": [],
             "data": {
+              "account": "user-sam",
               "checks": [
                 {
                   "name": "build",
@@ -430,7 +432,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",
@@ -583,6 +585,7 @@
             },
             "entries": [],
             "data": {
+              "account": "user-sam",
               "checks": [
                 {
                   "name": "build",
@@ -643,7 +646,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",
@@ -768,6 +771,7 @@
             },
             "entries": [],
             "data": {
+              "account": "user-sam",
               "checks": [
                 {
                   "name": "build",
@@ -816,7 +820,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",
@@ -941,6 +945,7 @@
             },
             "entries": [],
             "data": {
+              "account": "user-sam",
               "checks": [
                 {
                   "name": "build",

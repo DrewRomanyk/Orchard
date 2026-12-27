@@ -9,7 +9,14 @@ run node --test
 run node scripts/accessibility.js
 call save_progress {"note": "Each class says what to bring.", "handled": "$ids"}
 call attach_evidence {"claim": "A beginner hears that they need no gear", "method": "node --test", "observed": "“First time on the wall” says that shoes and a harness are waiting"}
-call attach_evidence {"claim": "It fits in one line on a phone", "method": "node --test", "observed": "The longest sentence has 76 signs, and 80 fit"}
+write .orchard-proof/signs.csv class,signs
+append .orchard-proof/signs.csv First time on the wall,73
+append .orchard-proof/signs.csv "Kids, 8 to 12",68
+append .orchard-proof/signs.csv Bouldering technique,56
+append .orchard-proof/signs.csv Strength for climbers,56
+append .orchard-proof/signs.csv Lead climbing,48
+append .orchard-proof/signs.csv Yoga for climbers,35
+call attach_evidence {"claim": "Every sentence fits in one line on a phone", "method": "Counted the signs of each sentence", "observed": "The longest has 73 signs, and 80 fit.", "file": ".orchard-proof/signs.csv", "chart": {"kind": "bar", "x": "class", "y": ["signs"]}, "point": 3}
 call finish_phase {"summary": "Below each class stands one sentence about what to bring and what one can borrow.", "gaps": []}
 finish
 

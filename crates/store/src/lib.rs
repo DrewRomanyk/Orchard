@@ -46,7 +46,8 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, RulesFor, ToActFor,
+    Allowed, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace, RuleView,
+    RulesFor, ToActFor,
 };
 pub use archives::{ArchivedProject, Archiving, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
@@ -97,8 +98,8 @@ pub use readers::ReaderView;
 pub use requests::{Answered, Asked, Asking, Choice, GoesOn, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
-    Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
-    Weight,
+    Attached, CheckShown, Decide, FileShown, Finding, Finished, MOST_EVIDENCE, MOST_SHOWN,
+    NewEvidence, Receiver, Undoes, Verdict, Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
@@ -183,7 +184,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 55;
+pub const VERSION: i64 = 56;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -271,6 +272,17 @@ impl Store {
     /// runs ended.
     pub fn hurry(&self) {
         self.2.send_replace(true);
+    }
+
+    /// Serialize the last local check and its receipt with owner decisions. No remote reads here.
+    async fn before_request<T>(
+        &self,
+        check: impl AsyncFnOnce(&mut SqliteConnection) -> Result<T>,
+    ) -> Result<T> {
+        let mut tx = self.write().await?;
+        let answer = check(&mut tx).await?;
+        tx.commit().await?;
+        Ok(answer)
     }
 
     /// Every write takes the lock first, so what it checked still holds when it commits. Nothing
@@ -618,6 +630,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "proposals",
             "message",
             "INTEGER REFERENCES lead_messages (seq)",
+        ),
+        ("evidence", "point", "TEXT"),
+        ("evidence", "chart", "TEXT CHECK (json_valid(chart))"),
+        (
+            "results",
+            "how_to_try",
+            "TEXT CHECK (json_valid(how_to_try))",
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
     ] {

@@ -351,3 +351,9 @@ export const tooLong = (what: string, text: string, most: number): string | unde
 
 /** For whoever writes a design. A check that passes says nothing about these, so somebody has to try them. */
 export const ONLY_YOU = "Checks run in a closed room. They reach neither the internet nor programs that run outside it. So write under Acceptance what only you can try, for example what needs a browser and a server, a device or an account.";
+
+const SHORT = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const FULL = new Intl.NumberFormat("en", { maximumSignificantDigits: 6 });
+export const sayNumber = (value: number): string => FULL.format(value);
+/** All numbers of one axis in one style. */
+export const sayTicks = (ticks: number[]): string[] => ticks.map((tick) => (ticks.some((one) => Math.abs(one) >= 10_000) ? SHORT : FULL).format(tick));

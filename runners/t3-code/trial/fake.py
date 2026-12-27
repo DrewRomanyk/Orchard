@@ -61,7 +61,7 @@ class Fake:
         # T3 Code has these files open as long as it runs.
         self.notes, self.alone = self.home / "userdata/statev2.sqlite", threading.Lock()
         self.kept = sqlite3.connect(self.notes, check_same_thread=False)
-        case.addCleanup(self.kept.close)
+        case.addCleanup(self.close)
         self.kept.execute("PRAGMA journal_mode=WAL")
         self.kept.execute(
             f"CREATE TABLE {TABLE} (thread_id PRIMARY KEY, project_id, archived_at, deleted_at)")
@@ -79,6 +79,11 @@ class Fake:
         self.account("codex", "chatgpt")
         self.account("antigravity", "oauth-personal")
         self.account("claudeAgent", "Claude Max")
+
+    def close(self):
+        """An answer can still be on its way, and Python crashes if its connection goes meanwhile."""
+        with self.alone:
+            self.kept.close()
 
     def write(self, name, value):
         file = self.folder / name

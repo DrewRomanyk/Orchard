@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import unittest
 import uuid
@@ -45,6 +46,15 @@ FIRST = item(0, type="user_message", text="Do it", **BY_A_TOOL)
 class Answers(unittest.TestCase):
     def setUp(self):
         self.t3 = Fake(self)
+
+    def test_the_stand_in_ends_only_after_what_it_still_writes(self):
+        over = unittest.TestCase()
+        end = threading.Thread(target=over.doCleanups)
+        with Fake(over).alone:
+            end.start()
+            end.join(1)
+            self.assertTrue(end.is_alive())
+        end.join()
 
     # Models and effort.
 

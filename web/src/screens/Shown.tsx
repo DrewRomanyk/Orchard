@@ -9,7 +9,7 @@ import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { checkWord, isRunning, short } from "../ui/words.ts";
+import { checkWord, isRunning, list, short } from "../ui/words.ts";
 import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
@@ -134,8 +134,9 @@ export function ChecksPage({ phase, view: { task, project } }: { phase: Phase; v
                 <li key={i} className={`grid grid-cols-[minmax(0,1fr)] gap-1 border-l-3 border-input pl-3.5 ${e.current ? "" : "border-dashed"}`}>
                   <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground"><b className="font-semibold">{e.current ? "Claim" : "Outdated claim"}</b><span>{e.current ? "For" : e.commit === phase.save?.commit ? "For an earlier result of" : "For the older commit"} <code>{short(e.commit)}</code></span></p>
                   <p><Inert text={e.claim} /></p>
-                  <p className="text-muted-foreground"><b className="font-semibold">How:</b> <Inert text={e.method} /></p>
-                  <p className="text-muted-foreground"><b className="font-semibold">Seen:</b> <Inert text={e.observed} /></p>
+                  {([["For", e.point], ["How", e.method], ["Seen", e.observed], ["Shown in", e.file && list([e.before, e.file].flatMap((one) => one?.name ?? []))]] as const).map(([name, text]) => text && (
+                    <p key={name} className="text-muted-foreground"><b className="font-semibold">{name}:</b> <Inert text={text} /></p>
+                  ))}
                 </li>
               ))}
             </ul>

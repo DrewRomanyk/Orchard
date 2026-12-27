@@ -1,0 +1,15 @@
+[
+  {
+    "howToTry": {
+      "command": [
+        "pnpm",
+        "exec",
+        "vite"
+      ],
+      "note": "This shows sample data.",
+      "opens": "/needs"
+    },
+    "taskId": "t-1",
+    "title": "Quiet hours"
+  }
+]

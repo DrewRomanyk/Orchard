@@ -1,0 +1,28 @@
+[
+  {
+    "before": "before",
+    "kind": "line",
+    "x": "run",
+    "y": [
+      "before",
+      "now"
+    ]
+  },
+  {
+    "before": "before",
+    "kind": "bar",
+    "x": "run",
+    "y": [
+      "before",
+      "now"
+    ]
+  },
+  {
+    "kind": "bar",
+    "x": "run",
+    "y": [
+      "before",
+      "now"
+    ]
+  }
+]

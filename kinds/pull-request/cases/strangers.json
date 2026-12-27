@@ -11,7 +11,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "<img src=x onerror=alert(1)>",
@@ -197,6 +197,7 @@
               }
             ],
             "data": {
+              "account": "user-sam",
               "checks": [
                 {
                   "name": "<svg onload=alert(3)>",
