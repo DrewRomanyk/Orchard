@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{
-    Adapter, Answered, Antigravity, Assignment, Availability, Claude, Codex, Ending, Exit, Kind, LineKind,
-    LogLine, Reader, Stream, WhyNot, at, check, environment, text,
+    Adapter, Answered, Antigravity, Assignment, Availability, Claude, Codex, Ending, Exit, Kind,
+    LineKind, LogLine, Reader, Stream, WhyNot, at, check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 

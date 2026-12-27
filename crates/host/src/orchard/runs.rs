@@ -699,9 +699,7 @@ impl Orchard {
             return Ok(None);
         };
         fault::point("agent runs");
-        if kind == Kind::Codex && standing.asks.model.is_none() {
-            self.note_default(worker, account);
-        }
+        self.note_default(worker, account, kind, asked);
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Some((ended, recorded)))
     }
@@ -896,7 +894,16 @@ impl Orchard {
 
     /// Codex does not say which model works, unless the service takes another one. So this keeps the one
     /// that it asks for by itself, before the next version has another. The agent does not wait for it.
-    fn note_default(&self, worker: &Worker, account: &str) {
+    pub(super) fn note_default(
+        &self,
+        worker: &Worker,
+        account: &str,
+        kind: Kind,
+        asked: Option<&str>,
+    ) {
+        if kind != Kind::Codex || asked.is_some() {
+            return;
+        }
         let (worker, account) = (worker.clone(), account.to_owned());
         self.spawn(|orchard| async move {
             let tools = orchard.clone();
@@ -1578,7 +1585,7 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
 #[cfg(test)]
 #[path = "../../../../journeys/older_store.rs"]
 #[allow(dead_code)]
-mod older_store;
+pub(super) mod older_store;
 
 #[test]
 fn the_pages_hear_of_signs_without_a_line_once_a_minute() {

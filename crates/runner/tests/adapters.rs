@@ -1481,6 +1481,20 @@ fn codex_names_a_model_only_if_it_is_another_one() {
 }
 
 #[test]
+fn a_stand_in_names_the_model_that_it_plays() {
+    let plays = |model: Option<&str>| StandIn {
+        model: model.map(Into::into),
+        program: "/orchard".into(),
+        args: Vec::new(),
+        script: "/script".into(),
+    };
+    let lines = [json!({}), json!({})];
+    let opus = "claude-opus-5-6";
+    assert_eq!(models(&plays(Some(opus)), &lines), [(opus.into(), None)]);
+    assert_eq!(models(&plays(None), &lines), []);
+}
+
+#[test]
 fn antigravity_output() {
     let tool = antigravity();
     let (lines, ending) = read(&tool, "antigravity.documentation.jsonl");

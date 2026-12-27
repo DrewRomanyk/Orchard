@@ -346,7 +346,7 @@ pub(super) fn may_spend(account: &AccountView) -> Reply<()> {
         }
         Budget::Spent => {
             let why = format!(
-                "{} has used up what you allowed. Allow it more under Accounts. Until then \
+                "{} has used up what you allowed. Allow it more under Agents and plans. Until then \
                  nothing starts by itself on it.",
                 account.name
             );

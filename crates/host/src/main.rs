@@ -606,7 +606,7 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
          Now go back to the older Orchard, because this one would change the data again: `git \
          reflog` in its folder shows which commit you had. Check that one out, build it and start \
          it.\n\
-         What you took back since that copy counts again. So look at Connected tools, at Accounts \
+         What you took back since that copy counts again. So look at Connected tools, at Agents and plans \
          and at each project's Lead as soon as it runs. Work that you had approved to start by \
          itself asks you once more.",
         newer.display()

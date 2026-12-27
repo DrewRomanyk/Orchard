@@ -1315,11 +1315,11 @@ fn not_found(name: &str, program: &str, path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use orchard_runner::Reach as Where;
-    use orchard_store::AtLimit;
+    use orchard_runner::{Kind, Reach as Where};
+    use orchard_store::{AtLimit, Named};
 
     use super::{
-        super::{Options, Orchard, Outside},
+        super::{Options, Orchard, Outside, SPACE, runs::older_store},
         *,
     };
     use crate::RoomTools;
@@ -2084,6 +2084,37 @@ mod tests {
         assert!(start().await.is_ok(), "it answered");
         let why = "It is signed in with a key.";
         assert_eq!(tools.why_not_start("codex").unwrap(), why);
+    }
+
+    /// Codex does not say it itself, and the next version can have another one.
+    #[tokio::test]
+    async fn a_run_of_codex_keeps_the_name_of_its_default() {
+        let (orchard, tool, _feed, _dir) = orchard().await;
+        orchard.tools.ask("codex", Ask::Now, AT);
+        *lock(&tool.offers) = Some(vec![orchard_runner::Model {
+            name: "big".into(),
+            title: "Big".into(),
+            stands_for: None,
+            efforts: vec![],
+            is_default: true,
+        }]);
+        let database = orchard.places.database();
+        let setup = older_store::Host::open(&database);
+        let started = setup.await.unwrap();
+        let started = started.start(SPACE, "build", orchard_store::Reach::HostOnly);
+        let worker = started.await.unwrap().unwrap();
+        orchard.note_default(&worker, "codex", Kind::Claude, None);
+        orchard.note_default(&worker, "codex", Kind::Codex, Some("small"));
+        assert_eq!(*lock(&tool.listed), 0, "these say it, or were told");
+        orchard.note_default(&worker, "codex", Kind::Codex, None);
+        let heard = tokio::time::timeout(Duration::from_secs(20), orchard.news.notified());
+        assert!(heard.await.is_ok());
+        let again = Named {
+            model: "big".into(),
+            answered: false,
+        };
+        let is_news = orchard.store.name_model(&worker, &again).await.unwrap();
+        assert!(!is_news, "it is kept already");
     }
 
     #[tokio::test]
