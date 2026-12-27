@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard's answer to the last question before an action",
+  "oneOf": [
+    { "type": "object", "additionalProperties": false, "required": ["yes"], "properties": { "yes": { "const": true } } },
+    { "type": "object", "additionalProperties": false, "required": ["no"], "properties": { "no": { "type": "string", "minLength": 1 } } }
+  ]
+}

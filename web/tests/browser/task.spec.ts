@@ -193,6 +193,8 @@ test("what a line of the result opens stands beside the task, and Back leads to 
     await audit(page);
     await page.reload();
     await expect(beside(page, name)).toContainText(has);
+    // The page can come after what stands beside it, and only then there is a line to go back to.
+    if (wide()) await expect(line).toBeVisible();
     await page.goBack();
     await expect(beside(page, name)).toHaveCount(0);
     await expect(line).toBeFocused();

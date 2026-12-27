@@ -86,7 +86,7 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
     for (const [address, heading, place] of addresses) {
       await test.step(address || "no address", async () => {
         const opens = async () => {
-          await expect(page.locator("h1")).toHaveText(heading);
+          await expect(page.locator("h1").filter({ visible: true })).toHaveText(heading);
           await expect((await sidebar(page)).locator("[aria-current]")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
