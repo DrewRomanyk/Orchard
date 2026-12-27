@@ -27,7 +27,7 @@ const isPull = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "p
 export const pullsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isPull(artifact) && !(task.pullRequest?.state === "opened" && task.pullRequest.artifactId === artifact.id));
 export const hasOwnPart = (artifact: Pick<ArtifactSummary, "icon">): boolean => isFlag(artifact) || isPull(artifact);
 export const flagsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isFlag(artifact));
-export const hasRollout = (task: Task): boolean => task.plan.flag !== undefined || flagsOf(task).length > 0;
+export const hasRollout = (task: Task): boolean => task.plan.flag !== undefined || flagsOf(task).length > 0 || task.rollouts.length > 0 || (task.rolloutPlans?.plans.length ?? 0) > 0;
 
 /** Whether an agent only reviewed what others of this task made. The review of somebody else's change is the work of its task. */
 export const isReviewer = (task: Task, phase: Phase): boolean => phase.review === true && !task.review;
@@ -76,7 +76,19 @@ function buildSteps(task: Task, project: Project | undefined): PhaseStep[] {
 
 const POINT = { merged: "Merged", flag_some: "On for some people", flag_everyone: "On for everyone" };
 
+/** The steps that the owner agreed to, or those that a design still asks for. */
+function scheduled({ rollouts, rolloutPlans }: Task): PhaseStep[] {
+  // One that the owner moves has no steps of Orchard any more, and then the flag itself says how far it is.
+  const moved = rollouts.filter(({ state }) => state !== "left" && state !== "over" && state !== "replaced");
+  const all = moved.length > 0 ? moved : (rolloutPlans?.plans ?? []).map((plan) => ({ ...plan, id: plan.flag }));
+  return all.flatMap(({ id, flag, steps }) => steps.map(({ share, is }, i): PhaseStep => ({
+    key: `${id}-${i}`, word: all.length > 1 ? `${flag}: ${share}` : share, is: is === "over" ? "past" : is === "now" ? "now" : "later",
+  })));
+}
+
 function rolloutSteps(task: Task): PhaseStep[] {
+  const steps = scheduled(task);
+  if (steps.length > 0) return steps;
   const flags = flagsOf(task);
   const several = flags.length > 1;
   const own = flags.flatMap(({ artifact: { id, title, state, steps } }): PhaseStep[] => {
@@ -101,6 +113,7 @@ function rolloutSteps(task: Task): PhaseStep[] {
 /** The step that something in the inbox is about. */
 export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem, "kind" | "phaseId" | "artifactId">): string | undefined {
   if (kind === "approve_design") return "design";
+  if (kind === "rollout") return "rollout";
   if (artifactId !== undefined) {
     // It can be here before what it is about is.
     if (artifactId === task.pullRequest?.artifactId) return "pull-request";

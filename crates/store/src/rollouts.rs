@@ -47,6 +47,8 @@ pub struct MayMove<'a> {
     pub says: &'a str,
     /// Stands for what the actions of the kind do, see [`crate::CanAct::digest`].
     pub digest: &'a str,
+    /// What the task calls it from then on, unless somebody gave that flag a name before.
+    pub name: Option<&'a str>,
     /// Who gets the flag now, in percent.
     pub share: f64,
     pub now: i64,
@@ -501,7 +503,7 @@ pub(crate) async fn begin(
         .await?;
     }
     if let Some(first) = rights.first() {
-        name_flag(tx, space, task, first.flag).await?;
+        name_flag(tx, space, task, first.name).await?;
     }
     Ok(Ok(()))
 }
@@ -512,18 +514,13 @@ async fn name_flag(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    artifact: &str,
+    name: Option<&str>,
 ) -> Result<()> {
     let board = Board::read(tx, space).await?;
     let known = board.find(task).ok_or(Error::RowNotFound)?;
-    if known.flag.is_some() {
+    if known.flag.is_some() || name.is_none() {
         return Ok(());
     }
-    let title: String = sqlx::query_scalar("SELECT title FROM artifacts WHERE space=? AND id=?")
-        .bind(space)
-        .bind(artifact)
-        .fetch_one(&mut *tx)
-        .await?;
     let waits = known.waits.iter().map(|(listed, why)| NewWait {
         step: listed.wait.step,
         on: &listed.wait.on,
@@ -532,7 +529,7 @@ async fn name_flag(
     });
     let plan = Plan {
         version: known.version,
-        flag: Some(&title),
+        flag: name,
         waits: &waits.collect::<Vec<_>>(),
     };
     // Where a plan cannot have one, the owner still says these points by hand.

@@ -2238,7 +2238,6 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
                 false => format!("The flag {} stands still", one.flag_title),
             },
             detail,
-            artifact_id: Some(one.flag.clone()),
             at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
             ..item(task)
         });

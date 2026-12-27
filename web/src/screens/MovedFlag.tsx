@@ -1,0 +1,158 @@
+import { cn } from "cn";
+import * as paths from "../api/paths.ts";
+import type { LetMove, MoveRollout, NumberIs, Rollout, RolloutDoes, RolloutPlan, RolloutStep, Task } from "../api/types.ts";
+import { Check } from "../components/icons.tsx";
+import { Sign } from "../frame/Glyph.tsx";
+import { Inert } from "../text/Text.tsx";
+import { Act, More, When } from "../ui/parts.tsx";
+import { useShown } from "../ui/shown.ts";
+import { useChange } from "../ui/use.ts";
+import { KindIcon } from "./Artifact.tsx";
+import { tapped, type Opens } from "./Artifacts.tsx";
+import { approved } from "./facts.ts";
+import { useStanding } from "./TaskHead.tsx";
+
+const CARD = "grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border px-4 py-2.5";
+const headingOf = (id: string) => `flag-${id}`;
+
+/** The steps of a schedule as one bar. What nobody approved yet has none that is reached. */
+function Steps({ steps, flag, still }: { steps: RolloutStep[]; flag: string; still: boolean }) {
+  return (
+    <ol aria-label={`Steps of ${flag}`} className="flex w-full list-none gap-1 text-xs">
+      {steps.map(({ share, lasts, is }, i) => (
+        <li key={i} aria-current={is === "now" ? "step" : undefined} className="min-w-0 flex-1">
+          <span aria-hidden="true" className={cn("mb-1 block h-1.25 rounded-full forced-colors:border", is === "over" ? "bg-done" : is === "now" ? (still ? "bg-input" : "bg-working") : "bg-border")} />
+          <span className={cn("block wrap-anywhere", is === "now" ? "font-semibold text-foreground" : "text-muted-foreground")}>{share}</span>
+          <span className="block wrap-anywhere text-muted-foreground">{lasts}</span>
+          {is && <span className="sr-only">{is === "over" ? ", over" : is === "now" ? ", now" : ", not reached"}</span>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const NUMBER: Record<NumberIs, string> = { good: "Good", between: "Not good", crossed: "Limit crossed", unknown: "Not known" };
+
+const SAID: Record<RolloutDoes, string> = {
+  pause: "Paused", go_on: "It goes on", yes: "It goes on", off: "Orchard turned it off, or says why not", leave: "You move this flag yourself now",
+};
+
+/** One flag that Orchard moves by the schedule of the design: where it is, why, and the ways to stop it. */
+export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Rollout } & Opens) {
+  const { id, artifactId, flag, state, steps, share, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can } = of;
+  const heading = headingOf(id);
+  const change = useChange();
+  // Stopping counts whatever changed on screen since. A yes is one to what was asked.
+  const stops = useShown({ id }, { id: "which flag this is" });
+  const does = (what: RolloutDoes) => (was: { id: string }) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: what }, { say: SAID[what], shows: paths.read.task(task.id), focus: heading });
+  const over = state === "done" || state === "replaced" || state === "left" || state === "over";
+  return (
+    <section aria-labelledby={heading} className={CARD}>
+      <div className="flex min-h-8 items-center gap-2.5">
+        <KindIcon icon="flag" />
+        <h3 id={heading} tabIndex={-1} className="min-w-0 flex-1 truncate font-semibold outline-none"><a href={to(artifactId)} onClick={(event) => tapped(event, artifactId, open)} aria-current={artifactId === chosen || undefined} className="text-foreground no-underline hover:underline touch:-my-3.5 touch:py-3.5"><Inert text={flag} /></a></h3>
+        <span className="shrink-0 text-sm">{state === "done" ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : <>{share} have it</>}</span>
+      </div>
+      <Steps steps={steps} flag={flag} still={state !== "opens"} />
+      <p><Inert text={now} />{since && <span className="text-sm text-muted-foreground"> <When at={since} /></span>}</p>
+      {numbers.length > 0 && !over && (
+        <ul aria-label="Numbers" className="grid list-none gap-1 text-sm">
+          {numbers.map((one) => (
+            <li key={one.artifactId} className="flex flex-wrap items-baseline justify-between gap-x-4">
+              <span><a href={to(one.artifactId)} onClick={(event) => tapped(event, one.artifactId, open)} className="text-foreground"><Inert text={one.title} /></a> <span className="text-muted-foreground"><Inert text={one.limits} /></span></span>
+              <span><b className="font-semibold">{NUMBER[one.is]}</b>{one.value && <span className="text-muted-foreground">, <Inert text={one.value} /></span>}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {notEnough && !over && <NotEnough why={notEnough} />}
+      {(can.includes("pause") || can.includes("go_on") || can.includes("off")) && (
+        <div className="flex flex-wrap items-start gap-2">
+          {can.includes("go_on") && <Act look="first" change={change} shown={stops} onAct={does("go_on")}>Go on</Act>}
+          {can.includes("pause") && <Act change={change} shown={stops} onAct={does("pause")}>Pause</Act>}
+          {can.includes("off") && <Act look="stop" change={change} shown={stops} second={can.includes("go_on") || can.includes("pause")} onAct={does("off")}>Turn off for everyone</Act>}
+        </div>
+      )}
+      <More title="Moves and what you agreed to">{() => (
+        <div className="grid justify-items-start gap-3 text-sm">
+          {moves.length > 0 && (
+            <ol className="grid w-full list-none gap-1">
+              {moves.map((one) => <li key={one.actionId}><b className="font-semibold">{one.says}</b> <span className="text-muted-foreground"><When at={one.at} />{one.why && <>. <Inert text={one.why} /></>}</span></li>)}
+            </ol>
+          )}
+          <p><Inert text={says} /> <span className="text-muted-foreground"><Inert text={by} /> agreed <When at={at} />.</span></p>
+          <p className="text-muted-foreground">Cleaning up: <Inert text={cleanUp} /></p>
+          {can.includes("leave") && (
+            <div>
+              <p>If you move this flag yourself, Orchard stops watching its numbers. It stays as it is now.</p>
+              <Act change={change} shown={stops} onAct={does("leave")}>Move it myself</Act>
+            </div>
+          )}
+        </div>
+      )}</More>
+    </section>
+  );
+}
+
+const NotEnough = ({ why }: { why: string }) => <p className="note"><b>Turning it off is not enough:</b> <Inert text={why} /></p>;
+
+/** The flags of a task that wait for an answer of the owner. Only the inbox says which. */
+export function FlagsAsk({ task, lead }: { task: Task; lead: () => void }) {
+  const about = useStanding(task)?.about.filter(({ kind, section }) => kind === "rollout" && section === "needs_you") ?? [];
+  const asking = task.rollouts.filter(({ id }) => about.some((item) => item.id === `${task.id}:rollout:${id}`));
+  return asking.map((of) => <FlagAsks key={of.id} task={task} of={of} lead={lead} />);
+}
+
+function FlagAsks({ task, of: { id, flag, now, asks, notEnough }, lead }: { task: Task; of: Rollout; lead: () => void }) {
+  const change = useChange();
+  const shown = useShown({ id, asks: asks?.id, now }, { id: "which flag this is", asks: "what is asked", now: "why it stands still" });
+  return (
+    <div role="group" aria-label={`Flag ${flag}`} className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
+      <p className="font-semibold"><Sign state="rollout">The flag <Inert text={flag} /> waits for you</Sign></p>
+      <p><Inert text={now} /></p>
+      {notEnough && <NotEnough why={notEnough} />}
+      <div className="flex flex-wrap items-start gap-2">
+        {asks?.yes && <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: "yes", asks: was.asks! }, { say: SAID.yes, shows: paths.read.task(task.id), focus: headingOf(id) })}>{asks.yes}</Act>}
+        <button type="button" className="link min-h-8 touch:min-h-touch" onClick={lead}>See its numbers and steps</button>
+      </div>
+    </div>
+  );
+}
+
+/** What a design asks for, in Orchard's words and not in those of whoever wrote it. */
+export function Plans({ plans }: { plans: RolloutPlan[] }) {
+  return plans.map(({ flag, steps, says, missing, cleanUp, notEnough }) => (
+    <div key={flag} role="group" aria-label={`Rollout of ${flag}`} className={CARD}>
+      <Steps steps={steps} flag={flag} still />
+      <p><Inert text={says} /></p>
+      {notEnough && <NotEnough why={notEnough} />}
+      <p className="text-sm text-muted-foreground">Cleaning up: <Inert text={cleanUp} /></p>
+      {missing.length > 0 && (
+        <div className="note">
+          <b>Orchard cannot move it yet:</b>
+          <ul className="pl-4.5">{missing.map((one) => <li key={one}><Inert text={one} /></li>)}</ul>
+        </div>
+      )}
+    </div>
+  ));
+}
+
+export const isReady = (plans: RolloutPlan[]) => plans.length > 0 && plans.every(({ missing }) => missing.length === 0);
+
+/** The yes for a design that is approved already, such as when its flag was made only with the change. */
+export function LetMoves({ task, plans }: { task: Task; plans: RolloutPlan[] }) {
+  const change = useChange();
+  const publication = approved(task);
+  const says = plans.map((one) => one.says);
+  const shown = useShown(publication && { publication: publication.number, revision: publication.revision, says }, {
+    publication: "the approval of the design", revision: "the approved revision", says: "what Orchard would do with the flag",
+  });
+  return (
+    <>
+      <Plans plans={plans} />
+      <div><Act look="go" change={change} shown={shown} off={!isReady(plans) && "Off until nothing above is missing."} onAct={(was) => void change.send<Task, LetMove>(`${paths.task(task.id)}/rollouts`, { publication: was.publication, revision: was.revision, rollouts: was.says }, {
+        say: "Orchard moves it from now on", shows: paths.read.task(task.id), focus: "rollout",
+      })}>Let Orchard move it</Act></div>
+    </>
+  );
+}

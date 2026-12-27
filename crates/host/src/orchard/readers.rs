@@ -284,6 +284,9 @@ fn place_of(item: &InboxItem) -> String {
     if item.kind == InboxKind::ApproveDesign {
         place.push("show=design".into());
     }
+    if item.kind == InboxKind::Rollout {
+        place.push("show=rollout".into());
+    }
     match place.join("&") {
         all if all.is_empty() => format!("tasks/{}", item.task_id),
         all => format!("tasks/{}?{all}", item.task_id),

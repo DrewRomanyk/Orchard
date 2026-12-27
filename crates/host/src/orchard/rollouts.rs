@@ -25,6 +25,7 @@ use super::{
     kinds::{AllKinds, Known},
     lock, nothing_here,
     owner::{Did, did, outdated, tap},
+    plans,
     runs::now,
     show::moment,
 };
@@ -120,6 +121,7 @@ struct Planned {
 
 pub(super) struct Ready {
     flag: String,
+    name: Option<String>,
     place: Option<String>,
     numbers: Vec<String>,
     digest: String,
@@ -213,6 +215,10 @@ fn plan(schedule: Schedule, task: &str, all: &AllKinds, linked: &[ArtifactView])
     let ready = match (flag, flag_way, share) {
         (Some(flag), Some(way), Some(share)) if missing.is_empty() => Some(Ready {
             flag: flag.id.clone(),
+            name: plans::flag(&Some(flag.title.clone()))
+                .ok()
+                .flatten()
+                .map(Into::into),
             place: place.flatten().map(|there| there.id.clone()),
             numbers: numbers.iter().flatten().map(|one| one.id.clone()).collect(),
             digest: way.digest,
@@ -440,6 +446,24 @@ fn state(one: &RolloutView) -> RolloutState {
     }
 }
 
+fn can(one: &RolloutView) -> Vec<RolloutDoes> {
+    if one.ended.is_some() {
+        return vec![];
+    }
+    let said = one.stands.as_ref().map(|(said, _)| said);
+    let asks = matches!(said, Some(Next::Asks(_)));
+    let is_open = one.at.share > 0.0 || matches!(said, Some(Next::Asks(Ask::MovedByHand(_))));
+    let all = [
+        (RolloutDoes::Yes, said.and_then(yes_to).is_some()),
+        (RolloutDoes::GoOn, one.paused),
+        (RolloutDoes::Pause, !one.paused && !one.at.off && !asks),
+        (RolloutDoes::Off, is_open),
+        (RolloutDoes::Leave, true),
+    ];
+    let all = all.into_iter().filter(|(_, can)| *can);
+    all.map(|(does, _)| does).collect()
+}
+
 fn move_says(one: &MoveView, titles: &[String]) -> RolloutMove {
     let becomes = match one.becomes > 0.0 {
         true => percent(one.becomes),
@@ -526,6 +550,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         by: one.by.clone(),
         at: moment(one.set_at),
         paused: one.paused,
+        can: can(one),
         since: said.map(|(_, since)| moment(*since)),
         asks: said.and_then(|(said, _)| {
             Some(RolloutAsks {
@@ -892,6 +917,7 @@ impl Rights<'_> {
                 let one = |says| MayMove {
                     schedule: "",
                     flag: "",
+                    name: None,
                     place: None,
                     numbers: &[],
                     says,
@@ -905,6 +931,7 @@ impl Rights<'_> {
         all.map(|(schedule, ready, says)| MayMove {
             schedule: &schedule.text,
             flag: &ready.flag,
+            name: ready.name.as_deref(),
             place: ready.place.as_deref(),
             numbers: &ready.numbers,
             says,

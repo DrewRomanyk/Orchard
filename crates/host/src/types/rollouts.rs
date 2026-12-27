@@ -77,6 +77,8 @@ sent! {
         by: String,
         at: String,
         paused: bool,
+        /// What the owner can do with it now.
+        can: Vec<RolloutDoes>,
         ;
         /// Since when `now` is so.
         since: String,
