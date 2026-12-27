@@ -457,6 +457,7 @@ fn only_what_says_its_id_can_name_a_conversation_beforehand() {
         program: "/tool".into(),
         args: Vec::new(),
         script: "/script".into(),
+        model: None,
     };
     for (tool, goes_on, takes_an_id) in [
         (&codex(None) as &dyn Adapter, true, false),

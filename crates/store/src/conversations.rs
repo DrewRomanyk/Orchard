@@ -212,8 +212,8 @@ impl Store {
 
     /// The tool could not go on, and it is certain that its agent did nothing and that nothing of it is
     /// left. So a new one starts in the same run, by the same right. That happens once, because the
-    /// run then has a conversation of its own. `None` if anything of this is not so, or if it `is_to_end`,
-    /// as in [`Store::decide_agent`].
+    /// run then has a conversation of its own. `None` if anything of this is not so, or if it `is_to_end`.
+    /// That is asked once it is its turn to write, because the line can be long.
     pub async fn begin_anew(
         &self,
         worker: &Worker,
@@ -450,6 +450,42 @@ impl Store {
         let gone = gone.bind(&one.space).bind(&one.phase).bind(one.began);
         self.change(gone).await?;
         Ok(())
+    }
+}
+
+/// The run whose agent goes on with the next run of this step, as far as that can be known before anybody
+/// chooses who starts: whatever is still open, such as the account, is taken as the same. `None` if a new
+/// agent begins whoever it is.
+pub(crate) async fn could_go_on(
+    tx: &mut SqliteConnection,
+    (space, phase): (&str, &str),
+    publication: i64,
+) -> Result<Option<(String, i64)>> {
+    let next = Worker {
+        space: space.into(),
+        phase: phase.into(),
+        generation: i64::MAX,
+    };
+    let Some(last) = last(tx, &next).await? else {
+        return Ok(None);
+    };
+    let agent = same_agent::next(Some(Facts {
+        begins_anew: last.try_get("begins_anew")?,
+        has_undone: last.try_get("has_undone")?,
+        same_design: last.try_get::<i64, _>("publication")? == publication,
+        same_account: true,
+        people: (Some(""), Some("")),
+        chosen: (None, None),
+        had: Some(""),
+        tool_can: true,
+        is_kept: last.try_get::<Option<bool>, _>("is_kept")? == Some(true),
+        is_over: true,
+        was_stuck: last.try_get::<Option<bool>, _>("was_stuck")? == Some(true),
+        length: last.try_get("length")?,
+    }));
+    match agent {
+        Agent::Same => Ok(Some((last.try_get("phase")?, last.try_get("generation")?))),
+        _ => Ok(None),
     }
 }
 

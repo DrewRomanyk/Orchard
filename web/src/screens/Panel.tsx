@@ -27,6 +27,8 @@ const LOWEST = 120;
 const HIGHEST = 640;
 /** As high as the owner can make a panel: all of it, but never more than fits on the screen with what stands around it. */
 const largest = (wanted = Infinity) => Math.round(Math.min(wanted, innerHeight * 0.82));
+/** A tap counts so long after the finger went up, in milliseconds. */
+const RELEASES = 300;
 /** More messages than this in a second are no conversation. */
 const LOUD = 60;
 
@@ -44,7 +46,8 @@ type Why = keyof typeof CLOSED;
 
 /**
  * The kind's own page in a closed frame. It gets one artifact and can only ask; whatever it asks is decided outside
- * of it. The panel says how high it wants to be before anybody sees it. After that nothing around it moves because of it.
+ * of it. The panel says how high it wants to be before anybody sees it. After that nothing around it moves because of it,
+ * and before that nothing moves while the owner presses: what is below would slip away, and the browser drops their tap.
  */
 export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick<Kind, "id" | "title">; asks: Asks }) {
   const { panel } = artifact;
@@ -128,7 +131,21 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
       if (tap.inside()) return look();
       offer({ what, look, no: () => send(answer(id, { state: "declined", says: "" })) });
     };
-    const settle = (): void => { settled = true; setReady(true); };
+    let pressed = false;
+    let released: ReturnType<typeof setTimeout> | undefined;
+    let waits: (() => void)[] = [];
+    const still = (then: () => void) => { if (pressed) waits.push(then); else then(); };
+    const press = ({ button }: PointerEvent) => { if (button === 0) { clearTimeout(released); pressed = true; } };
+    const release = ({ type, target }: Event) => {
+      if (type === "blur" && target !== window) return; // The press itself takes the focus from something.
+      clearTimeout(released);
+      released = setTimeout(() => { pressed = false; const all = waits; waits = []; all.forEach((then) => then()); }, RELEASES);
+    };
+    // After some menus of the system no release comes.
+    const ends = ["pointerup", "pointercancel", "contextmenu", "blur"] as const;
+    addEventListener("pointerdown", press, true);
+    for (const end of ends) addEventListener(end, release, true);
+    const settle = (): void => { settled = true; still(() => setReady(true)); };
     const next = () => {
       if (settled || !begun) return;
       if (said || inSight) settles ??= setTimeout(settle, SETTLES);
@@ -154,7 +171,7 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
           send(input);
           return send(result(of));
         case "size":
-          if (!settled) setHeight(Math.round(Math.min(HIGHEST, Math.max(LOWEST, asked.height))));
+          if (!settled) still(() => setHeight(Math.round(Math.min(HIGHEST, Math.max(LOWEST, asked.height)))));
           setWanted(Math.ceil(asked.height));
           said = true;
           return next();
@@ -183,7 +200,14 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
       }
     };
     addEventListener("message", listen);
-    return () => { removeEventListener("message", listen); sight.disconnect(); clearTimeout(settles); };
+    return () => {
+      removeEventListener("message", listen);
+      removeEventListener("pointerdown", press, true);
+      for (const end of ends) removeEventListener(end, release, true);
+      sight.disconnect();
+      clearTimeout(settles);
+      clearTimeout(released);
+    };
   }, [send, close, tap, offer]);
 
   // Everything it shows can be old now.

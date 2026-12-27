@@ -205,7 +205,7 @@ test("a new run says in one line whether the same agent goes on, or why a new on
   phase.history = [{ ...first, ending: "stopped", endedAt: first.startedAt }];
   phase.run = { ...first, generation: 2, agent: "The same agent goes on." };
   mock.world.logs.set(phase.id, [says(1, "I looked at half of it"), says(2, "Now the other half", { run: 2 })]);
-  await orchard.open("tasks/t-pays");
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const log = page.getByRole("log");
   await expect(log.getByText("Now the other half")).toBeVisible();
   // Nobody was there before the first one.

@@ -123,6 +123,18 @@ impl Story {
         }
     }
 
+    /// The run whose agent goes on with this step, as the page can say it before the tap.
+    fn whose(&self, orchard: &Orchard, step: &str) -> Option<(String, i64)> {
+        let task = orchard.task(&self.task);
+        let same = &phase(&task, step)["sameAgent"];
+        let mut steps = task["phaseDetails"].as_array().unwrap().iter();
+        let of = steps.find(|one| one["id"] == same["phaseId"])?;
+        Some((
+            of["name"].as_str()?.into(),
+            same["generation"].as_i64().unwrap(),
+        ))
+    }
+
     fn generation(&self, orchard: &Orchard, step: &str) -> Option<i64> {
         phase(&orchard.task(&self.task), step)["run"]["generation"].as_i64()
     }
@@ -173,7 +185,9 @@ fn has_its_whole_brief(log: &str) -> bool {
 
 #[test]
 fn the_agent_of_a_phase_goes_on_with_its_next_step() {
+    let of = |step: &str, run| Some((step.to_owned(), run));
     let (story, orchard) = Story::new();
+    assert_eq!(story.whose(&orchard, FIRST), None);
     let (agent, log) = story.does(&orchard, FIRST);
     assert_eq!(agent, "");
     assert!(has_its_whole_brief(&log), "{log}");
@@ -181,6 +195,7 @@ fn the_agent_of_a_phase_goes_on_with_its_next_step() {
     // It goes on, but nothing starts without the right to it.
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(story.generation(&orchard, NEXT), None);
+    assert_eq!(story.whose(&orchard, NEXT), of(FIRST, 1));
 
     let (agent, log) = story.does(&orchard, NEXT);
     assert_eq!(agent, SAME);
@@ -204,6 +219,7 @@ fn the_agent_of_a_phase_goes_on_with_its_next_step() {
     body["note"] = "Also for the alarm.".into();
     orchard.tap(&path, &body);
     story.place.script("fix", LOST);
+    assert_eq!(story.whose(&orchard, NEXT), of(NEXT, 1));
     story.goes_on(&orchard, NEXT);
     let (agent, log) = story.after(&orchard, NEXT, "result");
     assert_eq!(agent, SAME);
@@ -217,6 +233,7 @@ fn the_agent_of_a_phase_goes_on_with_its_next_step() {
     assert!(again.contains("Reproduced by ringing"), "{again}");
     orchard.accept(&story.task, NEXT, true);
 
+    assert_eq!(story.whose(&orchard, OWN), None);
     let (agent, log) = story.does(&orchard, OWN);
     assert_eq!(agent, "", "it is the first of its own");
     assert!(log.contains("I remember: run 1\n"), "{log}");
@@ -292,6 +309,7 @@ fn a_step_that_is_opened_again_gets_a_new_agent_if_later_work_is_undone() {
     story.after(&orchard, NEXT, "result");
     orchard.accept(&story.task, NEXT, true);
     story.reopen(&orchard, FIRST);
+    assert_eq!(story.whose(&orchard, FIRST), None, "whoever starts it");
     story.goes_on(&orchard, FIRST);
     let (agent, log) = story.after(&orchard, FIRST, "result");
     assert_eq!(

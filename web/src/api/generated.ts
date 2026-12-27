@@ -2787,6 +2787,12 @@ export type Phase = {
   /** See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task. */
   partOf?: string,
   sharesAgent?: boolean,
+  /**
+   * The run whose agent goes on here, with the model that it had, unless the owner chooses another
+   * account or model. Its tool can still refuse, and then a new one takes over. Absent if a new one
+   * begins in any case.
+   */
+  sameAgent?: RunOfTask,
 };
 
 export type PhaseLine = {
@@ -3707,6 +3713,12 @@ export type RunChecks = {
   /** The newest save, and what every required check said about it. */
   commit: string,
   checks: Array<SeenCheck>,
+};
+
+/** A run of any step of the same task. */
+export type RunOfTask = {
+  phaseId: string,
+  generation: number,
 };
 
 /** Two tasks can have the same commit. Then it counts for both, and this names the first. */
@@ -5308,7 +5320,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PartKind: ["extension", "kind", "connector", "runner"],
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
-  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],

@@ -211,7 +211,7 @@ struct Watched {
     answers: HashMap<Tool, Reading<String>>,
     /// Its agent knows its assignment, so its brief has only what is new.
     only_news: bool,
-    /// Its tool shortened its conversation in this run, so whatever it knew from before can be gone.
+    /// Its tool said so. From then on only a whole brief counts.
     is_shortened: bool,
 }
 
@@ -589,7 +589,7 @@ struct Ready<'a> {
     assignment: Assignment,
     token: &'a str,
     talk: Option<&'a Talk>,
-    /// The model that the owner chose for it.
+    /// The model that somebody chose for this run.
     asked: Option<&'a str>,
 }
 
@@ -943,7 +943,8 @@ impl Orchard {
             return Ok(Started::Stopped);
         };
         fault::point("agent runs");
-        self.note_default(worker, account, kind, asked);
+        let had = talk.and_then(|talk| talk.model.clone());
+        self.note_default(worker, account, kind, (asked, had));
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Started::Ended(ended, recorded))
     }
@@ -1183,13 +1184,14 @@ impl Orchard {
     }
 
     /// Codex does not say which model works, unless the service takes another one. So this keeps the one
-    /// that it asks for by itself, before the next version has another. The agent does not wait for it.
+    /// that it asks for by itself, before the next version has another. Whoever goes on keeps the one that
+    /// it `had`. The agent does not wait for it.
     pub(super) fn note_default(
         &self,
         worker: &Worker,
         account: &str,
         kind: Kind,
-        asked: Option<&str>,
+        (asked, had): (Option<&str>, Option<String>),
     ) {
         if kind != Kind::Codex || asked.is_some() {
             return;
@@ -1197,13 +1199,15 @@ impl Orchard {
         let (worker, account) = (worker.clone(), account.to_owned());
         self.spawn(|orchard| async move {
             let tools = orchard.clone();
-            let found = blocking(move || tools.tools.default_model(&account)).await;
+            let found = blocking(move || had.or_else(|| tools.tools.default_model(&account)));
+            let found = found.await;
             if let Ok(Some(model)) = found {
                 orchard.keep_model(&worker, model, false).await;
             }
         });
     }
 
+    /// Losing it must not change anything else.
     async fn name_model(&self, worker: &Worker, answered: Answered) {
         let asked = answered.instead_of.map(|model| (model, false));
         for (model, answered) in asked.into_iter().chain([(answered.model, true)]) {

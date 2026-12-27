@@ -311,18 +311,21 @@ fn an_agent_that_began_to_work_is_never_started_a_second_time() {
 }
 
 /// Whatever Orchard was doing, one agent at most has the conversation afterwards, and the owner's next tap
-/// goes on with it or with a new one that says why.
+/// goes on with it or with a new one that says why. If there was a process, its tool can have shortened the
+/// conversation without anybody hearing of it, so the next one reads everything.
 #[test]
 fn a_dead_host_leaves_nobody_in_the_conversation() {
     let goes_on = [
-        "agent decided",
-        "guard waits",
-        "process recorded",
-        "agent runs",
+        ("agent decided", false),
+        ("guard waits", false),
+        ("process recorded", true),
+        ("agent runs", true),
     ];
-    for point in goes_on {
+    for (point, had_process) in goes_on {
         let (story, orchard) = Story::with_a_result();
         story.only_send_back(&orchard);
+        // A Host that goes before it is over does not know whether everything arrived.
+        until_it_is_over(&orchard, &story);
         orchard.stop();
         story
             .place
@@ -343,6 +346,12 @@ fn a_dead_host_leaves_nobody_in_the_conversation() {
             "{point}: {log}"
         );
         assert!(log.contains("run 3"), "{point}: {log}");
+        let third = log.rsplit_once("I remember").unwrap().1;
+        assert_eq!(
+            third.contains("Between 22"),
+            had_process,
+            "{point}: {third}"
+        );
         orchard.stop();
     }
 }
@@ -614,7 +623,9 @@ fn whoever_goes_on_hears_how_a_check_of_earlier_work_ended() {
     body["continues"] = goes_on(&orchard, &asks, "Verify");
     orchard.tap(&path, &body);
     let is_ready = |part: &Value| orchard.log_text(part).contains("Ready");
-    let shown = orchard.until(&task, "Verify", is_ready);
+    orchard.until(&task, "Verify", is_ready);
+    // Its log can be newer than the page that it was looked up from.
+    let shown = orchard.task(&task);
     let part = phase(&shown, "Verify");
     assert_eq!(part["run"]["agent"], SAME);
     let log = orchard.log_text(part);

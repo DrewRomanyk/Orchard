@@ -182,6 +182,7 @@ pub fn phase() -> Phase {
         handoff_blocked: None,
         part_of: None,
         shares_agent: None,
+        same_agent: None,
     }
 }
 
@@ -298,6 +299,10 @@ pub fn full_phase() -> Phase {
         }),
         part_of: Some(s("Build")),
         shares_agent: Some(true),
+        same_agent: Some(RunOfTask {
+            phase_id: s("p-0"),
+            generation: 2,
+        }),
         taken_up: vec![Message {
             id: s("m-0"),
             kind: MessageKind::Note,
