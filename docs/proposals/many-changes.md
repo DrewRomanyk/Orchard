@@ -22,7 +22,7 @@ The page groups the work of a task under three headings. They come from what is 
 
 | State | Who acts | Goes on when |
 |---|---|---|
-| Being built | The agent that builds it | It says that it is done, on a saved commit. Then the draft opens. |
+| Being built | The task's agent for building | It says that it is done, on a saved commit. Then the draft opens. |
 | Being checked | The project's checks and the pull request's own, and reviewing agents: does it fit the design, is it safe, fast and usable? | Nothing required is open |
 | Waits for your review | The person whom the step names, or nobody | Their yes, for exactly this commit |
 | Ready | Orchard takes "draft" away. Reviewers and the last checks of the repository look. | All that the repository asks for is there, and no comment blocks. One that is only a suggestion does not, but somebody looked at it, also if its writer approved. |
@@ -78,6 +78,18 @@ An action happens by itself only if the workflow allows it and no level holds it
 
 **Also a small change goes through a workflow,** the small one. The Lead proposes it and never builds.
 
+## Which agent does what
+
+The owner, on 2026-12-26: a workflow says for each step whether **the same agent** goes on or **a new one** begins. Orchard knows no roles such as "builder" or "reviewer". In this text these words only name whoever does it.
+
+- **Steps with the same agent form a group,** and the page shows them as one, with one conversation. In the default workflow the design is one, building is one, and each review begins with a new agent. What a group and the steps in it are called is open: the owner and the design thread choose the words.
+- **One agent makes all pull requests of a task.** It may use helpers of its own. It also gets the failed checks, the comments and a bug in the rollout. If that is too much for one agent, the task is too large: the agent says so, and the Lead proposes how to split it.
+- **The task never jumps back.** A flag that is turned back gets a new change from the same agent. If the design is wrong, the agent of the design writes a new version, and the owner approves what changed.
+- **An agent cannot always go on:** its conversation is too long, its plan is used up, or the owner wants another model. Then a new one takes over from the design, the saved work and a short record of what was decided and why. The conversation shows where that happened.
+- **Whoever made a change cannot give the independent review of it,** also if a workflow lets the same agent look again.
+
+Today each run starts fresh, also a repair. Going on with the same agent has to be built for each tool that can do it.
+
 ## What changes inside
 
 - **Today** a phase belongs to a task and leaves one commit, a chain of phases ends in one pull request, and flags are artifacts beside it that no step knows.
@@ -89,7 +101,7 @@ An action happens by itself only if the workflow allows it and no level holds it
 - **A right to start names each phase and counts once,** today. Trying again after a failed check needs a right with a number in it: this phase, three times.
 - **Nothing twice** counts for each: the tap or the right is written down before anything is sent, and a lost answer is looked up. Until a flag that was turned back is read again, the page says that nobody knows whether it is.
 - **Without numbers a rollout stands still.** Missing ones are no good ones.
-- **A limit:** how many lines of one project are at work at once is a setting: a number, or no limit. It begins with two, and what is closest to merging goes first. The limits of an account hold in any case.
+- **A limit:** how many tasks of one project are at work at once is a setting: a number, or no limit. It begins with two, and what is closest to merging goes first. Within a task one agent makes the changes, and decides itself what its helpers do side by side. The limits of an account hold in any case.
 
 ## Order
 
@@ -108,4 +120,4 @@ Later: work that small answers to reviewers do not need a new yes.
 
 On 2026-12-26, for the default workflow: agents may open draft pull requests, checking and reviewing agents start by themselves, and Orchard may answer reviewers by itself. Each as the workflow says, and only where the action is not held back.
 
-In the evening of the same day: a yes for each change, with one for all that are ready beside it. The yes also merges, and holds or "wait for all reviewers" can stop that, for example as labels. How many changes are built at once is a setting, also without a limit.
+In the evening of the same day: a yes for each change, with one for all that are ready beside it. The yes also merges, and holds or "wait for all reviewers" can stop that, for example as labels. How many changes are built at once is a setting, also without a limit. Late that evening: no roles, the workflow says "same agent" or "new agent", and one agent makes all pull requests of a task.
