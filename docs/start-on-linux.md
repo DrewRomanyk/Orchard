@@ -175,7 +175,17 @@ An older Orchard refuses data that a newer one has changed. So Orchard makes a c
 
 If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. If one of them went through a plugin that waits for your yes, first agree to that plugin on the Agents and plans page, because only it can end the agent. The older Orchard does not know these runs and would start a second agent beside each. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
 
-**What you took back since the copy counts again,** such as the access of a connected tool, an account, or the setting that a Lead starts by itself. Look there first. **Your yes to work that starts by itself does not:** each task whose work waited for that asks you once more.
+**Nothing that you allowed to happen by itself goes along,** because only the newer data knows what you took back since. The older Orchard asks you again for what it has of these:
+
+- work that starts by itself, with its next tries
+- the rules for what happens without asking you, and who accepts a result
+- a Lead that starts by itself
+- accounts that start work by themselves, and their budget
+- people whose comments go to an agent
+- kinds, with what you set differently there, and plugins with their accounts
+- connected tools: connect each of them again
+
+Checks that still waited do not run. Accepted work whose branch is not in your repository yet is open again, with the phases after it, if you opened it again, dropped it or put its project away since, or if the newer data cannot be read. **All else is as it was then.** A project that you paused or put away since is not, and an account that you removed since is there again. Look at these before you start work.
 
 **What you did with the newer Orchard is not there afterwards.** It is in a folder with a name like `newer-2026-12-24-213005` in `~/.local/share/orchard/private`, on a Mac in `~/Library/Application Support/Orchard/private`. Delete that once you are sure that you need nothing in it. What already reached your repository or GitHub stays there.
 
