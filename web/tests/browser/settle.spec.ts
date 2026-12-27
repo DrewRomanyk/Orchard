@@ -1,0 +1,300 @@
+import type { Page } from "@playwright/test";
+import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
+
+// The owner settles a thread or snoozes it. Both only take it out of sight.
+
+const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
+const group = async (page: Page, name: "Working" | "Snoozed" | "Settled") => (await sidebar(page)).getByRole("button", { name: new RegExp(`^${name} ?,`) });
+const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
+const tool = (page: Page, name: "Settle" | "Snooze" | "Snoozed" | "Take it back") => page.getByRole("button", { name, exact: true }).and(page.locator(":not([type=submit])"));
+const choices = (page: Page) => page.getByRole("dialog", { name: "Snooze" });
+const awayOf = (orchard: Orchard) => orchard.sent().filter(({ path }) => path.endsWith("/away")).map(({ body }) => body as { newest: number; away: boolean; until?: number });
+const SETTLED = "Settled. A message brings it back.";
+/** So long a message has to stand there before a tap is meant for it too. */
+const stood = (page: Page) => page.waitForTimeout(1100);
+const HOUR = 3_600_000;
+
+test("the owner settles a thread, finds it again, and takes it back", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  await tool(page, "Settle").click();
+  await expect(page.getByText(SETTLED)).toBeVisible();
+  await audit(page);
+  expect(awayOf(orchard)).toEqual([expect.objectContaining({ newest: 2, away: true })]);
+  expect(awayOf(orchard)[0]).not.toHaveProperty("until");
+  // What the owner just did themselves is no news to them, so they can change their mind right there.
+  await expect(page.getByText("Changed while you were here")).toHaveCount(0);
+  await tool(page, "Take it back").click();
+  await expect(page.getByText(SETTLED)).toHaveCount(0);
+  await tool(page, "Settle").click();
+  await expect(page.getByText(SETTLED)).toBeVisible();
+  expect(awayOf(orchard).map(({ away }) => away)).toEqual([true, false, true]);
+  // The group is folded, but the thread that is open stands in sight.
+  await expect(await group(page, "Settled")).toHaveAttribute("aria-expanded", "false");
+  await expect(await group(page, "Settled")).toHaveText(/1$/);
+  await expect(await row(page, "h1")).toHaveAttribute("aria-current", "page");
+  await closeDrawer(page);
+  await page.goto(`${orchard.url}#/settings`);
+  await expect(await row(page, "h2")).toBeVisible();
+  await expect(await row(page, "h1")).toHaveCount(0);
+  await (await group(page, "Settled")).click();
+  await audit(page);
+  await (await row(page, "h1")).click();
+  await tool(page, "Take it back").click();
+  await expect(page.getByText(SETTLED)).toHaveCount(0);
+  await expect(await group(page, "Settled")).toHaveCount(0);
+  await expect((await sidebar(page)).getByRole("list", { name: "Your turn" }).locator('[data-thread="h1"]')).toBeVisible();
+});
+
+test("a group stands there only if something is in it, folded, with its number", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  const nav = await sidebar(page);
+  await expect(nav.getByRole("list", { name: "Your turn" }).getByRole("link")).toHaveCount(2);
+  for (const name of ["Working", "Snoozed", "Settled"] as const) await expect(await group(page, name)).toHaveCount(0);
+  const { threads } = orchard.mock;
+  const one = threads.start({ text: "Think about it", accountId: "acc-codex" });
+  threads.put(orchard.mock.thread("h1"), { newest: 2, away: true });
+  threads.put(orchard.mock.thread("h2"), { newest: 4, away: true, until: Date.now() + HOUR });
+  orchard.mock.changed([], [], ["h1", "h2", one.id]);
+  await expect(nav.getByRole("list", { name: "Your turn" })).toHaveCount(0);
+  for (const [name, id] of [["Working", one.id], ["Snoozed", "h2"], ["Settled", "h1"]] as const) {
+    const fold = await group(page, name);
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect(fold).toHaveText(/1$/);
+    await expect(await row(page, id)).toHaveCount(0);
+    // With the keyboard alone.
+    await fold.focus();
+    await page.keyboard.press("Enter");
+    await expect(await row(page, id)).toBeVisible();
+    await expect(fold).toBeFocused();
+  }
+  // Nothing waits for something else to happen, so nothing says that it does.
+  await expect(nav.getByText("Waiting", { exact: true })).toHaveCount(0);
+  await audit(page);
+  // Once its agent is through, it is the owner's turn.
+  orchard.mock.agentReplies(one.id, "Fine.");
+  await expect(nav.getByRole("list", { name: "Your turn" }).locator(`[data-thread="${one.id}"]`)).toBeVisible();
+  await expect(await group(page, "Working")).toHaveCount(0);
+});
+
+test("the owner snoozes a thread until a usual time, and it comes back then by itself", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  await tool(page, "Snooze").click();
+  await expect(choices(page).getByRole("button", { name: /^Tomorrow morning/ })).toBeVisible();
+  await expect(choices(page).getByRole("button", { name: /^Next week/ })).toBeVisible();
+  await expect(choices(page).getByRole("button", { name: "Take it back now" })).toHaveCount(0);
+  await audit(page);
+  await choices(page).getByRole("button", { name: /^Tomorrow morning/ }).click();
+  await expect(choices(page)).toHaveCount(0);
+  await expect(page.getByText(/^Snoozed until .*\. A message brings it back before that\.$/)).toBeVisible();
+  const [tap] = awayOf(orchard);
+  const morning = await page.evaluate(() => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9).getTime(); });
+  expect(tap).toEqual(expect.objectContaining({ newest: 2, away: true, until: morning }));
+  await expect(await group(page, "Snoozed")).toHaveText(/1$/);
+  await expect(await row(page, "h1")).toHaveAccessibleName(/, back at /);
+  await closeDrawer(page);
+  // Another time in its place, and then no time at all.
+  await tool(page, "Snoozed").click();
+  await expect(choices(page).getByText(/^Snoozed until/)).toBeVisible();
+  await choices(page).getByRole("button", { name: /^Next week/ }).click();
+  await expect.poll(() => awayOf(orchard).length).toBe(2);
+  expect(awayOf(orchard)[1]!.until).toBeGreaterThan(morning);
+  await expect(choices(page)).toHaveCount(0);
+  await tool(page, "Snoozed").click();
+  await choices(page).getByRole("button", { name: "Take it back now" }).click();
+  await expect(page.getByText(/^Snoozed until .* before that\.$/)).toHaveCount(0);
+  await expect(tool(page, "Snooze")).toBeVisible();
+  expect(awayOf(orchard)[2]).toEqual(expect.objectContaining({ away: false }));
+  expect(awayOf(orchard)[2]).not.toHaveProperty("until");
+
+  orchard.mock.threads.put(orchard.mock.thread("h2"), { newest: 4, away: true, until: Date.now() + HOUR });
+  orchard.mock.changed([], [], ["h2"]);
+  await expect(await group(page, "Snoozed")).toBeVisible();
+  const generation = orchard.mock.thread("h2").run.generation;
+  orchard.mock.threads.wakes(orchard.mock.thread("h2"));
+  orchard.mock.changed([], [], ["h2"]);
+  await expect(await group(page, "Snoozed")).toHaveCount(0);
+  await expect((await sidebar(page)).getByRole("list", { name: "Your turn" }).locator('[data-thread="h2"]')).toBeVisible();
+  // It says so until a page showed it, on every device.
+  await expect(await row(page, "h2")).toHaveAccessibleName(/, (new answer|back from a snooze)/);
+  // Nothing starts because of it.
+  expect(orchard.mock.thread("h2").run.generation).toBe(generation);
+});
+
+test("a time of the owner's own is taken only if it is to come", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  await tool(page, "Snooze").click();
+  const field = choices(page).getByLabel("Or until");
+  const snooze = choices(page).getByRole("button", { name: "Snooze", exact: true });
+  await field.fill("2020-01-01T09:00");
+  await expect(choices(page).getByRole("alert")).toHaveCount(0);
+  await snooze.click();
+  await expect(choices(page).getByRole("alert")).toHaveText("This time is over already.");
+  await expect(field).toHaveAccessibleDescription("This time is over already.");
+  await audit(page);
+  await field.fill("");
+  await expect(choices(page).getByRole("alert")).toHaveText("Choose a day and a time.");
+  await field.fill("2099-01-01T09:00");
+  await expect(choices(page).getByRole("alert")).toHaveText("That is more than a year from now.");
+  expect(awayOf(orchard)).toEqual([]);
+  const [typed, at] = await page.evaluate(() => {
+    const then = new Date();
+    then.setDate(then.getDate() + 3);
+    then.setHours(16, 30, 0, 0);
+    const two = (n: number) => String(n).padStart(2, "0");
+    return [`${then.getFullYear()}-${two(then.getMonth() + 1)}-${two(then.getDate())}T16:30`, then.getTime()] as const;
+  });
+  await field.fill(typed);
+  await expect(choices(page).getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Snoozed until .* before that\.$/)).toBeVisible();
+  expect(awayOf(orchard)).toEqual([expect.objectContaining({ away: true, until: at })]);
+});
+
+test("the choice of a time opens and closes with the keyboard, and the focus goes back", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await tool(page, "Snooze").focus();
+  await page.keyboard.press("Enter");
+  await expect(choices(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(choices(page)).toHaveCount(0);
+  await expect(tool(page, "Snooze")).toBeFocused();
+  expect(awayOf(orchard)).toEqual([]);
+});
+
+test("a message without an answer asks for nothing while its thread is settled, and an agent at work keeps it here", async ({ page, orchard }) => {
+  const one = orchard.mock.threads.start({ text: "Think about it", accountId: "acc-codex" });
+  await orchard.open(`threads/${one.id}`);
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  for (const name of ["Settle", "Snooze"] as const) {
+    await expect(tool(page, name)).toHaveAttribute("aria-disabled", "true");
+    await expect(tool(page, name)).toHaveAccessibleDescription(/^Not while an agent is at work/);
+  }
+  await page.getByRole("button", { name: "More about this thread" }).click();
+  await expect(page.getByRole("menuitem", { name: "The log of its runs" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  orchard.mock.threads.ends(one, "lost", "Orchard ended while it ran.");
+  orchard.mock.changed([], [], [one.id]);
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");
+  await closeDrawer(page);
+  await stood(page);
+  await tool(page, "Settle").click();
+  await expect(page.getByText(SETTLED)).toBeVisible();
+  await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
+});
+
+for (const until of [undefined, HOUR]) {
+  test(`whatever is written later brings a ${until ? "snoozed" : "settled"} thread back at once`, async ({ page, orchard }) => {
+    await orchard.open("threads/h1");
+    orchard.mock.agentReplies("h1", "Or not at all.");
+    await expect(page.getByRole("log").getByText("Or not at all.")).toBeVisible();
+    await stood(page);
+    if (until) {
+      await tool(page, "Snooze").click();
+      await choices(page).getByRole("button", { name: /^Tomorrow morning/ }).click();
+    } else await tool(page, "Settle").click();
+    const away = await group(page, until ? "Snoozed" : "Settled");
+    await expect(away).toBeVisible();
+    // An answer that had come before the tap goes along with it.
+    expect(awayOf(orchard)).toEqual([expect.objectContaining({ newest: orchard.mock.thread("h1").talk.at(-1)!.n })]);
+    await closeDrawer(page);
+    await page.goto(`${orchard.url}#/settings`);
+    orchard.mock.agentReplies("h1", "One more thought.");
+    await expect(await group(page, until ? "Snoozed" : "Settled")).toHaveCount(0);
+    await expect(await row(page, "h1")).toHaveAccessibleName(/, new answer/);
+  });
+}
+
+test("an answer that comes right before the tap does not go out of sight with it", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  orchard.mock.agentReplies("h1", "Or not at all.");
+  await expect(page.getByRole("log").getByText("Or not at all.")).toBeVisible();
+  await tool(page, "Settle").click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByText(SETTLED)).toHaveCount(0);
+  expect(orchard.mock.thread("h1").away).toBeUndefined();
+  await expect(await group(page, "Settled")).toHaveCount(0);
+  await closeDrawer(page);
+  // Now it stood there for a while.
+  await stood(page);
+  await tool(page, "Settle").click();
+  await expect(page.getByText(SETTLED)).toBeVisible();
+});
+
+test("a thread that was read long ago comes back in sight, however many are newer", async ({ page, orchard }) => {
+  const { threads } = orchard.mock;
+  const h1 = orchard.mock.thread("h1");
+  threads.put(h1, { newest: 2, away: true, until: Date.now() + HOUR });
+  for (let i = 1; i <= 9; i++) orchard.mock.agentReplies(threads.start({ text: `Thought ${i}`, accountId: "acc-codex" }).id, "Fine.");
+  await orchard.open();
+  await expect(await group(page, "Snoozed")).toBeVisible();
+  await expect(await row(page, "h1")).toHaveCount(0);
+  threads.wakes(h1);
+  orchard.mock.changed([], [], ["h1"]);
+  const turn = (await sidebar(page)).getByRole("list", { name: "Your turn" });
+  await expect(turn.getByRole("link").first()).toHaveAccessibleName(/^Should a finished task still show its log\? ?, back from a snooze/);
+  // Newer answers go above it, and it stays in sight until a page showed it.
+  for (let i = 1; i <= 6; i++) orchard.mock.agentReplies(threads.start({ text: `Later ${i}`, accountId: "acc-codex" }).id, "Fine.");
+  orchard.mock.changed([], [], ["h1"]);
+  await expect(turn.getByRole("link").first()).toHaveAccessibleName(/^Later 6/);
+  await (await row(page, "h1")).click();
+  await expect.poll(() => orchard.mock.posts.filter(({ path }) => path.endsWith("/h1/seen")).length).toBe(1);
+  await expect(await row(page, "h1")).not.toHaveAccessibleName(/back from a snooze/);
+});
+
+test("a run that failed without a word is news to a tap as well", async ({ page, orchard }) => {
+  const one = orchard.mock.threads.start({ text: "Think about it", accountId: "acc-codex" });
+  orchard.mock.threads.ends(one, "lost", "Orchard ended while it ran.");
+  await orchard.open(`threads/${one.id}`);
+  await stood(page);
+  await tool(page, "Snooze").click();
+  await expect(choices(page)).toBeVisible();
+  // On another device they ask for one more try, and that fails too. No message says so.
+  const { generation } = one.run;
+  expect(orchard.mock.threads.write(one, { accountId: "acc-codex", generation, working: false, newest: one.talk.at(-1)!.n })).toBeUndefined();
+  orchard.mock.threads.ends(one, "failed", "It crashed.");
+  orchard.mock.changed([], [], [one.id]);
+  await expect(page.getByText(/It crashed\./)).toBeAttached();
+  await choices(page).getByRole("button", { name: /^Tomorrow morning/ }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(one.away).toBeUndefined();
+  await stood(page);
+  await tool(page, "Settle").click();
+  await expect(page.getByText(SETTLED)).toBeVisible();
+});
+
+test("many threads leave the projects in sight, and none that waits for the owner is behind the rest", async ({ page, orchard }) => {
+  const old = orchard.mock.threads.start({ text: "The oldest of them", accountId: "acc-codex" });
+  orchard.mock.threads.ends(old, "lost", "Orchard ended while it ran.");
+  for (let i = 1; i <= 12; i++) {
+    const { id } = orchard.mock.threads.start({ text: `Thought ${i}`, accountId: "acc-codex" });
+    orchard.mock.agentReplies(id, "Fine.");
+  }
+  await orchard.open("settings");
+  const nav = await sidebar(page);
+  const turn = nav.getByRole("list", { name: "Your turn" });
+  await expect(turn.getByRole("link")).toHaveCount(6);
+  await expect(turn.locator(`[data-thread="${old.id}"]`)).toBeVisible();
+  await expect(turn.getByRole("link").first()).toHaveText(/^Thought 12/);
+  const more = nav.getByRole("button", { name: /more threads/ });
+  await expect(more).toHaveAccessibleName(/^9 more threads ?, with a new answer$/);
+  await more.click();
+  await expect(turn.getByRole("link")).toHaveCount(15);
+  await audit(page);
+  // Only the list scrolls, and not the drawer around it.
+  const drawer = page.getByRole("dialog").filter({ has: nav });
+  if (test.info().project.name === "phone") expect(await drawer.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  await nav.getByRole("button", { name: "Show fewer" }).click();
+  await expect(turn.getByRole("link")).toHaveCount(6);
+});
+
+test("a sidebar without the threads says so, and still has the projects", async ({ page, orchard }) => {
+  await page.route("**/api/threads", (route) => route.fulfill({ status: 500, json: { error: "internal", message: "No." } }));
+  await orchard.open();
+  const nav = await sidebar(page);
+  await expect(nav.getByText("Your threads could not be read.")).toBeVisible();
+  await expect(nav.locator('[data-project="prj-orchard"]')).toBeVisible();
+});

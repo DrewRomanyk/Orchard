@@ -5,13 +5,14 @@ import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/typ
 import { Button } from "../components/button.tsx";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Folder, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
+import { Shortly } from "../ui/parts.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useKeepPlace, useRead, useWide } from "../ui/use.ts";
 import { count, stateWord, threadWord } from "../ui/words.ts";
 import { cn } from "cn";
 import { Demo } from "./Demo.tsx";
-import { Glyph, LeadSign, leadTitle, Logo, NeedsNumber, ThreadGlyph } from "./Glyph.tsx";
+import { Glyph, LeadSign, leadTitle, Logo, NeedsNumber, NewAnswer, ThreadGlyph } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
 import { PanelLink } from "./SidePanel.tsx";
@@ -26,7 +27,7 @@ export interface Here {
   thread?: string | undefined;
 }
 
-/** Which lists of quiet tasks are unfolded. It outlives the drawer, and ends with the session. */
+/** Which lists of quiet tasks and of threads are unfolded. It outlives the drawer, and ends with the session. */
 export type Folds = [open: ReadonlySet<string>, set: (key: string, open: boolean) => void];
 
 export function useFolds(): Folds {
@@ -45,8 +46,10 @@ export const WORK = [read.projects, read.allTasks, read.inbox, read.initiatives,
 /** What the frame and the lists of work rest on. Each part is there as soon as it is known, and `all` once everything is. */
 export function useWork() {
   const [projects, tasks, inbox, initiatives] = [useRead(read.projects), useRead(read.allTasks), useRead(read.inbox), useRead(read.initiatives)];
-  const threads = useRead(read.threads).value;
+  const talks = useRead(read.threads);
   return useMemo(() => {
+    // If they are refused, the projects still have their place.
+    const threads = talks.value ?? (talks.refusal && []);
     const states = tasks.value && inbox.value && statesOf(tasks.value, inbox.value.items);
     // If they are refused, each task stands under its project.
     const groups = initiatives.value ?? (initiatives.refusal && []);
@@ -57,7 +60,7 @@ export function useWork() {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
       /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks, a draft, a thread and a plugin that waits belong to no task. */
       needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.threads.length + inbox.value.plugins + inbox.value.kinds.length,
-      initiatives, threads,
+      initiatives, threads, noThreads: talks.value === undefined && talks.refusal !== undefined,
       of: (project: string) => byProject.get(project) ?? [],
       /** The place of each task in the sidebar, and what is listed at a place. */
       homes, at: (home: string) => listed?.get(home) ?? [],
@@ -69,7 +72,7 @@ export function useWork() {
         return of !== undefined && initiatives.value !== undefined && !initiatives.value.some((one) => one.id === of);
       },
     };
-  }, [projects, tasks, inbox, initiatives, threads]);
+  }, [projects, tasks, inbox, initiatives, talks]);
 }
 export type Work = ReturnType<typeof useWork>;
 
@@ -95,7 +98,6 @@ const Caption = ({ id, children }: { id: string; children: ReactNode }) => <p id
 const PLACES = [
   { name: "Home", to: NEEDS_YOU, icon: Home, pages: ["home"] },
   { name: "All work", to: href(["work"]), icon: List, pages: ["work"] },
-  { name: "Threads", to: href(["threads"]), icon: Talk, pages: ["threads", "new-thread"] },
 ];
 const SETTINGS = { name: "Settings", to: href(["settings"]), icon: Gear, pages: ["settings"] };
 
@@ -121,6 +123,7 @@ export function Rail({ work, here, onSearch, onFold }: { work: Work; here: Here;
       <Button variant="ghost" size="icon" onClick={onSearch} aria-label="Search" title={`Search (${SEARCH_KEYS})`} aria-keyshortcuts="Meta+K Control+K"><SearchIcon /></Button>
       <New target={newTaskIn(work, here)} look="ghost" side="right" />
       {PLACES.map(row)}
+      <Button variant="ghost" size="icon" aria-label="Threads" title="Threads" onClick={onFold} className={cn((here.thread !== undefined || here.page === "new-thread") && "border-border bg-background")}><Talk /></Button>
       <div className="mt-auto">{row(SETTINGS)}</div>
     </nav>
   );
@@ -164,13 +167,21 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
     box,
     (el) => {
       const task = el.getAttribute("data-task");
+      const thread = el.getAttribute("data-thread");
+      if (thread) return { thread };
       if (!task) return undefined;
       const row = work.tasks?.find((one) => one.id === task);
       return row && { task, project: row.projectId, initiative: row.initiativeId };
     },
-    ({ task, project, initiative }) => {
+    ({ task, project, initiative, thread }: { task?: string; project?: string; initiative?: string | undefined; thread?: string }) => {
       const list = box.current;
       if (!list) return undefined;
+      if (thread !== undefined) {
+        const place = work.threads?.find((one) => one.id === thread)?.place;
+        return [...list.querySelectorAll<HTMLElement>("a[data-thread]")].find((el) => el.dataset.thread === thread)
+          ?? [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.dataset.fold === `threads ${place}`);
+      }
+      if (task === undefined) return undefined;
       const row = [...list.querySelectorAll<HTMLElement>("a[data-task]")].find((el) => el.getAttribute("data-task") === task);
       if (row) return row;
       const place = homes?.get(task);
@@ -215,8 +226,10 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
         <New target={newTaskIn(work, here)} />
       </div>
       <div className="px-2 pb-2">{PLACES.map(row)}</div>
-      <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" data-slot="projects">
-        {projects !== undefined && projects.length > 0 && (
+      <div ref={box} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" data-slot="projects">
+        {/* Not before the threads, which would push them down. */}
+        {work.threads && <Threads all={work.threads} unread={work.noThreads} here={here} folds={folds} />}
+        {projects !== undefined && work.threads && projects.length > 0 && (
           <>
             <Caption id="in-projects">Projects</Caption>
             <ul aria-labelledby="in-projects" className="list-none">
@@ -234,8 +247,7 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
             </ul>
           </>
         )}
-        {projects?.length === 0 && <a href={href(["projects", "new"])} className={cn(ROW, "mt-3")}><Plus className="size-4 shrink-0" />Add a project</a>}
-        <Threads all={work.threads} here={here} />
+        {projects?.length === 0 && work.threads && <a href={href(["projects", "new"])} className={cn(ROW, "mt-3")}><Plus className="size-4 shrink-0" />Add a project</a>}
       </div>
       <div className="flex flex-wrap items-center border-t border-border p-2">
         <div className="min-w-max flex-1">{row(SETTINGS)}</div>
@@ -245,26 +257,86 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
   );
 }
 
-/** So many stand here. The others are one tap away, unless there is something new or something to do in them. */
-const RECENT = 5;
+/** Since when it is the owner's turn. */
+const since = ({ at, back }: Thread) => Math.max(Date.parse(at), back === undefined ? 0 : Date.parse(back));
 
-/** The last talks that belong to no project. A new answer is bold until the owner had it on screen. One that they put away only stands here while it is open. */
-function Threads({ all = [], here }: { all?: Thread[] | undefined; here: Here }) {
-  const shown = all.filter(({ away, id }) => away === undefined || id === here.thread).filter((one, i) => i < RECENT || one.id === here.thread || threadWord(one) !== undefined);
-  return shown.length > 0 && (
+/** So many stand in sight at once, or the projects below would be pushed out of it. */
+const RECENT = 5;
+/** So many of a group that the owner unfolds. */
+const FEW = 10;
+
+const GROUPS = [["working", "Working"], ["snoozed", "Snoozed"], ["settled", "Settled"]] as const;
+
+/**
+ * The talks that belong to no project. Where it is the owner's turn they stand first, without a heading. Of these the
+ * newest are in sight, and any whose message waits or that is back from a snooze. The rest says if there is something new in
+ * it. The others are folded under what they are at, and one that is open there stays in sight below its heading.
+ */
+function Threads({ all, unread, here, folds }: { all: Thread[]; unread: boolean; here: Here; folds: Folds }) {
+  const at = (place: Thread["place"]) => all.filter((one) => one.place === place);
+  const fresh = here.page === "new-thread";
+  return (
+    <section aria-labelledby="in-threads">
+      <div className="flex items-end justify-between">
+        <Caption id="in-threads">Threads</Caption>
+        {all.length > 0 && <a href={href(["threads", "new"])} aria-label="New thread" title="New thread" aria-current={fresh ? "page" : undefined} className={cn(ROW, "min-h-7 w-auto px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Plus className="size-4" /></a>}
+      </div>
+      {all.length === 0 && <a href={href(["threads", "new"])} aria-current={fresh ? "page" : undefined} className={ROW}><Plus className="size-4 shrink-0" />New thread</a>}
+      {unread && <p className="px-2 py-1 text-sm text-muted-foreground">Your threads could not be read.</p>}
+      <SomeThreads of="threads" all={at("yours").toSorted((a, b) => since(b) - since(a))} most={RECENT} here={here} folds={folds} />
+      {GROUPS.map(([place, name]) => <ThreadGroup key={place} place={place} name={name} all={at(place)} here={here} folds={folds} />)}
+    </section>
+  );
+}
+
+function ThreadGroup({ place, name, all, here, folds }: { place: Thread["place"]; name: string; all: Thread[]; here: Here; folds: Folds }) {
+  const [open, setOpen] = folds;
+  const key = `threads ${place}`;
+  const expanded = open.has(key);
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  // Whatever comes back first stands first.
+  const sorted = place === "snoozed" ? all.toSorted((a, b) => (a.until ?? "").localeCompare(b.until ?? "")) : all;
+  const fresh = place === "working" && all.some(({ unread }) => unread);
+  return all.length > 0 && (
     <>
-    <Caption id="in-threads">Recent threads</Caption>
-    <ul aria-labelledby="in-threads" className="list-none">
-      {shown.map((one) => (
-        <li key={one.id}>
-          <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
-            <ThreadGlyph thread={one} />
-            <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
-            {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
-          </a>
-        </li>
-      ))}
-    </ul>
+      <button type="button" data-fold={key} aria-expanded={expanded} onClick={() => setOpen(key, !expanded)} className={cn(ROW, "cursor-pointer text-sm text-muted-foreground")}>
+        <Chevron className="size-4 shrink-0" />{name}
+        {fresh && !expanded && <><NewAnswer /><span className="sr-only">, with a new answer</span></>}
+        <span className="ml-auto text-xs"><span className="sr-only">, </span>{all.length}</span>
+      </button>
+      <SomeThreads of={key} all={expanded ? sorted : sorted.filter(({ id }) => id === here.thread)} most={FEW} here={here} folds={folds} name={name} />
+    </>
+  );
+}
+
+function SomeThreads({ of, all, most, here, folds: [open, setOpen], name }: { of: string; all: Thread[]; most: number; here: Here; folds: Folds; name?: string }) {
+  const key = `${of} more`;
+  const expanded = open.has(key);
+  const first = all.filter((one, i) => i < most || one.id === here.thread || one.waits !== undefined || one.back !== undefined);
+  // A row that says "1 more thread" would take the place of the thread itself.
+  const shown = expanded || all.length === first.length + 1 ? all : first;
+  const rest = all.filter((one) => !shown.includes(one));
+  return all.length > 0 && (
+    <>
+      <ul aria-label={name ?? "Your turn"} className={cn("list-none", name !== undefined && "ml-4 border-l border-border pl-1")}>
+        {shown.map((one) => (
+          <li key={one.id}>
+            <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
+              <ThreadGlyph thread={one} />
+              <OneLine text={one.begins} className={cn("flex-1", (one.unread || one.back) && "font-bold")} />
+              {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
+              {one.until !== undefined && <span className="shrink-0 text-xs font-normal text-muted-foreground"><span className="sr-only">, back at </span><Shortly at={one.until} /></span>}
+            </a>
+          </li>
+        ))}
+      </ul>
+      {(rest.length > 0 || expanded && all.length > first.length + 1) && (
+        <button type="button" data-fold={key} aria-expanded={expanded} onClick={() => setOpen(key, !expanded)} className={cn(ROW, "cursor-pointer pl-8 text-xs text-muted-foreground")}>
+          {expanded ? "Show fewer" : count(rest.length, "more thread")}
+          {name === undefined && rest.some(({ unread }) => unread) && <><NewAnswer /><span className="sr-only">, with a new answer</span></>}
+          {name !== undefined && <span className="sr-only">, {name.toLowerCase()}</span>}
+        </button>
+      )}
     </>
   );
 }

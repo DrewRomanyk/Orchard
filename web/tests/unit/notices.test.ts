@@ -223,8 +223,8 @@ test("after signing out, or while the owner looks, nothing is left on show and n
 });
 
 test("a new answer makes itself heard with the owner's own words, and one that was read or put away does not", () => {
-  const thread = (more: object) => ({ id: "h1", begins: "Why is it slow?", newest: 4, unread: true, ...more }) as never;
-  const needs = answersIn([thread({}), thread({ unread: false }), thread({ away: "2026-12-25T10:00:00Z" })]);
+  const thread = (more: object) => ({ id: "h1", begins: "Why is it slow?", newest: 4, unread: true, place: "yours", ...more }) as never;
+  const needs = answersIn([thread({}), thread({ unread: false }), thread({ place: "snoozed" }), thread({ place: "settled" })]);
   assert.equal(needs.length, 1);
   assert.deepEqual(noticeOf(needs, "all"), { title: "New answer", body: "Why is it slow?", to: "#/threads/h1" });
   assert.equal(noticeOf(needs, "bare")!.body, "There is a new answer");

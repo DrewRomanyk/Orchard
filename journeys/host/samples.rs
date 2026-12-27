@@ -621,6 +621,10 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
             begins: s("Why is the export slow?"),
             newest: 4,
         }),
+        initiative: state.is_some().then(|| WishedIn {
+            initiative_id: s("i-1"),
+            name: s("Quiet nights"),
+        }),
         state,
     }
 }
@@ -1295,7 +1299,13 @@ pub fn thread(status: LeadStatus) -> Thread {
         at: s(AT),
         status,
         waits: stopped.then(|| s(AT)),
-        away: (status == LeadStatus::Idle).then(|| s(AT)),
+        place: match status {
+            LeadStatus::Idle => ThreadPlace::Snoozed,
+            LeadStatus::Working => ThreadPlace::Working,
+            LeadStatus::Stopped => ThreadPlace::Yours,
+        },
+        until: (status == LeadStatus::Idle).then(|| s(AT)),
+        back: stopped.then(|| s(AT)),
         is_ending: false,
         unread: !stopped,
         run: run(),
@@ -1585,7 +1595,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("SeeThread", json!({"requestId": "1", "newest": 4})),
         (
             "PutAway",
-            json!({"requestId": "1", "away": true, "newest": 4}),
+            json!({"requestId": "1", "away": true, "until": 1798560000000_i64,
+                "newest": 4, "generation": 2, "working": false}),
         ),
         (
             "AllowReader",
@@ -1675,7 +1686,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "NewTask",
             json!({"requestId": "1", "title": "t", "outcome": "o", "workflow": "w", "fingerprint": "f",
-            "design": "# d", "draft": 7, "thread": "h-1"}),
+            "design": "# d", "draft": 7, "thread": "h-1", "initiative": "i-1"}),
         ),
         (
             "StartReview",
@@ -1879,7 +1890,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
-            "thread": {"threadId": "h1", "newest": 2},
+            "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1",
             "generation": 2, "working": false, "newest": 4, "pause": 1}),
         ),
         (

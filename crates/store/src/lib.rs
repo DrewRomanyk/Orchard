@@ -113,13 +113,13 @@ pub use sendings::{
 pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{
-    Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, WithThread,
-    Word,
+    Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView, ThreadForLead, UpTo, WishedIn,
+    WithThread, Word,
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
 pub use threads::{
-    Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo, NewFolder,
-    ReadAt, ThreadView,
+    Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo,
+    NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
 };
 pub use tries::{TriesView, TryView};
 pub use waits::{Impossible, NewWait, Plan, Planned};
@@ -187,7 +187,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 57;
+pub const VERSION: i64 = 58;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -585,6 +585,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1))",
         ),
         ("artifacts", "place", "TEXT"),
+        ("threads_away", "until", "INTEGER"),
+        (
+            "threads_away",
+            "back",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (back IN (0, 1))",
+        ),
         ("artifacts", "place_before", "TEXT"),
         (
             "sendings",
@@ -662,6 +668,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 // A reading came after these long ago, so the next one says nothing about them.
                 tx.execute(
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
+                )
+                .await?;
+            }
+            if (table, column) == ("threads_away", "until") {
+                // A run that began after that can have failed without a word, and nobody would see it.
+                tx.execute(
+                    "DELETE FROM threads_away WHERE EXISTS (SELECT 1 FROM threads t
+                        JOIN runs r ON r.space=t.space AND r.phase=t.phase
+                        WHERE t.space=threads_away.space AND t.id=threads_away.id
+                        AND r.started_at>threads_away.at)",
                 )
                 .await?;
             }

@@ -871,19 +871,11 @@ async fn create(
         workflow: &workflow.name,
         snapshot: &workflow.snapshot,
         phases: &phases.collect::<Vec<_>>(),
+        initiative: line.initiative.as_deref(),
     };
     let made = insert(tx, space, &shown.account, new).await?;
     if let Some(thread) = &line.thread {
         became(tx, space, thread, &made.0).await?;
-    }
-    if let Some(initiative) = &line.initiative {
-        sqlx::query("INSERT INTO members(space,task,project,initiative) VALUES (?,?,?,?)")
-            .bind(space)
-            .bind(&made.0)
-            .bind(&shown.project)
-            .bind(initiative)
-            .execute(&mut *tx)
-            .await?;
     }
     let priority = line.priority.as_deref().and_then(Priority::named);
     if priority.is_some() {
