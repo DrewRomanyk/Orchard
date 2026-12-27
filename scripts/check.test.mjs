@@ -9,6 +9,8 @@ import { after as atEnd, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
+// These tests run inside a check themselves, whose settings are not theirs.
+const { ORCHARD_PAGES_ON: _1, ORCHARD_OTHERS_ON: _2, ORCHARD_PAGE_IS_BUILT: _3, RUST_TEST_THREADS: _4, ...own } = process.env;
 let root;
 const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" });
 
@@ -118,7 +120,7 @@ function runWith(more, ends, ...args) {
       return child;
     };
     syncBuiltinESMExports();`)}`;
-  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", preload, "scripts/check.mjs", "--browser", "--write", result, ...args], { cwd: root, encoding: "utf8", env: { ...process.env, ORCHARD_PAGES_ON: undefined, ORCHARD_OTHERS_ON: undefined, ...more } });
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", preload, "scripts/check.mjs", "--browser", "--write", result, ...args], { cwd: root, encoding: "utf8", env: { ...own, ...more } });
   assert(existsSync(result), stdout + stderr);
   const began = readFileSync(log, "utf8").trim().split("\n");
   rmSync(log);
