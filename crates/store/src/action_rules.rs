@@ -675,104 +675,188 @@ impl Store {
         now: i64,
     ) -> Result<Allowed> {
         let mut tx = self.write().await?;
-        if let Some(draft) = wanted.what.draft
-            && !may_act(&mut tx, draft.worker).await?
-        {
-            tx.commit().await?;
-            return Ok(Allowed::No(NotNow::Fenced));
-        }
-        let found = allowed(&mut tx, space, wanted, now).await?;
-        let found = found.and_then(|(rule, there, input)| {
-            let said = (wanted.words)(&input, &there.reading.version);
-            said.map(|said| (rule, there, said)).map_err(NotNow::Input)
-        });
-        let (rule, there, (input, words)) = match found {
+        let (rule, there, _, input, words) = match ready(&mut tx, space, wanted, now).await? {
             Ok(found) => found,
             Err(why) => {
-                if wanted.what.draft.is_none() && why.passes() {
-                    let place = (space, wanted.what.artifact, wanted.what.action);
-                    if let Some(one) = requests_outside::due(&mut tx, place, now).await? {
-                        let here = (space, wanted.what.artifact);
-                        requests_outside::cannot_ask(&mut tx, here, &one, Unmet::Passes, now)
-                            .await?;
-                    }
-                }
                 tx.commit().await?;
                 return Ok(Allowed::No(why));
             }
         };
-        let version = there.reading.version.clone();
-        let runs = (wanted.kind.acts.get(wanted.what.action)).map(|act| &act.runs);
-        let settings = values_json(&wanted.kind.settings);
-        let artifact = wanted.what.artifact;
-        sqlx::query("UPDATE artifacts SET in_a_row=in_a_row+1 WHERE space=? AND id=?")
-            .bind(space)
-            .bind(artifact)
-            .execute(&mut *tx)
-            .await?;
-        let id = match wanted.what.draft {
-            Some(Draft { id: draft, .. }) => {
-                sqlx::query(
-                    "UPDATE artifact_actions SET state='running', digest=?1, words=?2, operation=?3,
-                    decided_by=?4, rule=?5, decided_at=?6, input=?9, runs=?10, settings=?11
-                    WHERE space=?7 AND id=?8",
-                )
-                .bind(&wanted.kind.digest)
-                .bind(json(&words))
-                .bind(wanted.operation)
-                .bind(&rule.by)
-                .bind(&rule.says)
-                .bind(now)
-                .bind(space)
-                .bind(draft)
-                .bind(values_json(&input))
-                .bind(runs)
-                .bind(settings)
-                .execute(&mut *tx)
-                .await?;
-                draft.to_owned()
-            }
-            None => {
-                let id = new_id(&mut tx, "x").await?;
-                sqlx::query(
-                    "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
-                        words,operation,state,by,task,at,decided_by,rule,decided_at,runs,settings)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running',?10,?11,?12,?13,?14,?12,?15,?16)",
-                )
-                .bind(space)
-                .bind(&id)
-                .bind(artifact)
-                .bind(wanted.what.action)
-                .bind(values_json(&input))
-                .bind(&version)
-                .bind(&wanted.kind.digest)
-                .bind(json(&words))
-                .bind(wanted.operation)
-                .bind(ActionBy::Rule.name())
-                .bind(wanted.what.task)
-                .bind(now)
-                .bind(&rule.by)
-                .bind(&rule.says)
-                .bind(runs)
-                .bind(settings)
-                .execute(&mut *tx)
-                .await?;
-                let grounds = rule.choice.grounds(&wanted.kind.fields, &there.reading);
-                keep_grounds(&mut tx, space, &id, &grounds).await?;
-                id
-            }
-        };
-        if let Some(outcome) = wanted.kind.later(wanted.what.action) {
-            let here = (space, artifact, wanted.what.action);
-            let by_itself = match rule.choice.who {
-                Who::ByItself => Some(rule),
-                _ => rule_by_itself(&mut tx, here, wanted.kind).await?,
-            };
-            let bound = Bound::to(&mut tx, here, wanted.kind, by_itself.as_ref()).await?;
-            requests_outside::begin(&mut tx, space, &id, outcome, &bound, false).await?;
-        }
+        let started = save(&mut tx, space, wanted, now, rule, there, (input, words)).await?;
         tx.commit().await?;
-        Ok(Allowed::Now { id, version, input })
+        Ok(started)
+    }
+
+    /// Only actions held before a send. A draft still belongs to its run.
+    pub async fn stopped_actions(&self, space: &str, project: &str) -> Result<Vec<String>> {
+        sqlx::query_scalar(
+            "SELECT DISTINCT x.artifact FROM artifact_actions x
+            JOIN tasks t ON t.space=x.space AND t.id=x.task
+            JOIN artifact_links l ON l.space=x.space AND l.task=x.task AND l.artifact=x.artifact
+            WHERE x.space=? AND t.project=? AND x.by='rule' AND x.state='outdated'
+            AND l.ended IS NULL AND l.confirmed=1
+            AND NOT EXISTS (SELECT 1 FROM artifact_actions newer WHERE newer.space=x.space
+                AND newer.artifact=x.artifact AND newer.action=x.action AND newer.rowid>x.rowid)",
+        )
+        .bind(space)
+        .bind(project)
+        .fetch_all(&self.0)
+        .await
+    }
+
+    /// Preparation consumes no try. A change during a slow read can still stop this operation.
+    pub async fn prepare_action(
+        &self,
+        space: &str,
+        wanted: ByRule<'_>,
+        now: i64,
+    ) -> Result<Option<PreparedAction>> {
+        let mut tx = self.write().await?;
+        let Ok((rule, there, given, input, words)) = ready(&mut tx, space, wanted, now).await?
+        else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let version = there.reading.version;
+        let what = wanted.what;
+        let stamp = stamp(&mut tx, space, what, &rule.project).await?;
+        tx.commit().await?;
+        Ok(Some(PreparedAction {
+            artifact: what.artifact.into(),
+            action: what.action.into(),
+            task: what.task.into(),
+            draft: what
+                .draft
+                .map(|d| (d.id.to_owned(), d.asker, d.worker.clone())),
+            kind: wanted.kind.clone(),
+            look: wanted.look,
+            operation: wanted.operation.into(),
+            rule,
+            version,
+            input,
+            given,
+            words,
+            stamp,
+        }))
+    }
+
+    pub async fn account_changed(
+        &self,
+        space: &str,
+        plan: &PreparedAction,
+        now: i64,
+        why: &str,
+    ) -> Result<()> {
+        let mut tx = self.write().await?;
+        plan.stopped(&mut tx, space, now, why).await?;
+        tx.commit().await
+    }
+
+    pub async fn send_prepared(
+        &self,
+        space: &str,
+        plan: &PreparedAction,
+        now: i64,
+    ) -> Result<std::result::Result<String, &'static str>> {
+        self.before_request(async |tx| {
+            let what = plan.what();
+            let said = |_: &Values, _: &str| Ok((plan.input.clone(), plan.words.clone()));
+            let wanted = ByRule {
+                what,
+                kind: &plan.kind,
+                operation: &plan.operation,
+                look: plan.look,
+                words: &said,
+            };
+            let checked = allowed(tx, space, wanted, now).await?;
+            let reason = match checked {
+                Ok((rule, there, given))
+                    if rule == plan.rule
+                        && there.reading.version == plan.version
+                        && given == plan.given
+                        && stamp(tx, space, what, &rule.project).await? == plan.stamp
+                        && kind_allowed(tx, space, what.artifact, &plan.kind.digest).await? =>
+                {
+                    if let Some(d) = what.draft
+                        && !may_act(tx, d.worker).await?
+                    {
+                        "The run that asked for it ended."
+                    } else {
+                        let started = save(
+                            tx,
+                            space,
+                            wanted,
+                            now,
+                            rule,
+                            there,
+                            (plan.input.clone(), plan.words.clone()),
+                        )
+                        .await?;
+                        let Allowed::Now { id, .. } = started else {
+                            unreachable!()
+                        };
+                        return Ok(Ok(id));
+                    }
+                }
+                Err(NotNow::Rule(No::Paused)) => "The project is paused.",
+                Err(NotNow::TaskIsOver) => "The task or its initiative ended.",
+                Err(NotNow::Rule(No::NotConfirmed)) => "The link is no longer confirmed.",
+                Err(NotNow::Held(_)) => "Another request is in the way.",
+                _ => "The rule, approval or work changed before it could be sent.",
+            };
+            plan.stopped(tx, space, now, reason).await?;
+            Ok(Err(reason))
+        })
+        .await
+    }
+
+    /// A tap can still act in a paused project. It must be the same outstanding operation.
+    pub async fn send_tapped(
+        &self,
+        space: &str,
+        id: &str,
+        operation: &str,
+        kind: &OfKind,
+        now: i64,
+    ) -> Result<bool> {
+        self.before_request(async |tx| {
+            let row: Option<(String, String, String)> = sqlx::query_as(
+                "SELECT a.id,a.kind,x.action FROM artifact_actions x
+                JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+                WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running'
+                AND x.rule IS NULL AND x.digest=? AND x.version=a.version AND a.gone=0",
+            )
+            .bind(space)
+            .bind(id)
+            .bind(operation)
+            .bind(&kind.digest)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some((artifact, name, action)) = row else {
+                return Ok(false);
+            };
+            if !kind_allowed(tx, space, &artifact, &kind.digest).await?
+                || overrides::counts(tx, space, &name).await?.unwrap_or(0) != kind.over
+                || crate::artifact_actions::only_archived(&mut *tx, space, &artifact).await?
+            {
+                return Ok(false);
+            }
+            if let Some(outcome) = kind.later(&action)
+                && requests_outside::held(tx, space, &artifact, outcome)
+                    .await?
+                    .is_some()
+            {
+                return Ok(false);
+            }
+            sqlx::query("UPDATE artifact_actions SET decided_at=? WHERE space=? AND id=?")
+                .bind(now)
+                .bind(space)
+                .bind(id)
+                .execute(tx)
+                .await?;
+            Ok(true)
+        })
+        .await
     }
 
     /// Its next try is due, and this is in its way. That passes, or it is the end. Says whether
@@ -798,6 +882,216 @@ impl Store {
         tx.commit().await?;
         Ok(changed)
     }
+}
+
+pub struct PreparedAction {
+    artifact: String,
+    action: String,
+    task: String,
+    draft: Option<(String, Asker, Worker)>,
+    kind: OfKind,
+    look: i64,
+    operation: String,
+    rule: RuleView,
+    given: Values,
+    words: ActionWords,
+    stamp: (String, i64, i64, i64),
+    pub version: String,
+    pub input: Values,
+}
+
+impl PreparedAction {
+    fn what(&self) -> ToActFor<'_> {
+        ToActFor {
+            artifact: &self.artifact,
+            action: &self.action,
+            task: &self.task,
+            draft: self.draft.as_ref().map(|(id, asker, worker)| Draft {
+                id,
+                asker: *asker,
+                worker,
+            }),
+        }
+    }
+
+    async fn stopped(
+        &self,
+        tx: &mut SqliteConnection,
+        space: &str,
+        now: i64,
+        reason: &str,
+    ) -> Result<()> {
+        if let Some((id, _, _)) = &self.draft {
+            sqlx::query(
+                "UPDATE artifact_actions SET says=? WHERE space=? AND id=? AND state='asks'",
+            )
+            .bind(reason)
+            .bind(space)
+            .bind(id)
+            .execute(tx)
+            .await?;
+        } else {
+            let id = new_id(tx, "x").await?;
+            sqlx::query("INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,task,at,ended_at,says)
+                SELECT ?,?,?,?,?,?,?,?,'outdated','rule',?,?,?,? WHERE EXISTS(SELECT 1 FROM tasks WHERE space=? AND id=?)
+                AND EXISTS(SELECT 1 FROM artifacts WHERE space=? AND id=?)")
+                .bind(space).bind(id).bind(&self.artifact).bind(&self.action).bind(values_json(&self.input)).bind(&self.version)
+                .bind(&self.kind.digest).bind(json(&self.words)).bind(&self.task).bind(now).bind(now).bind(reason)
+                .bind(space).bind(&self.task).bind(space).bind(&self.artifact).execute(tx).await?;
+        }
+        Ok(())
+    }
+}
+
+async fn stamp(
+    tx: &mut SqliteConnection,
+    space: &str,
+    what: ToActFor<'_>,
+    project: &str,
+) -> Result<(String, i64, i64, i64)> {
+    sqlx::query_as("SELECT l.id,l.number,coalesce((SELECT max(number) FROM pauses WHERE space=?1 AND project=?4),0),
+        coalesce((SELECT number FROM kind_yes WHERE space=?1 AND kind=a.kind AND ended_at IS NULL),0)
+        FROM artifact_links l JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
+        WHERE l.space=?1 AND l.artifact=?2 AND l.task=?3 AND l.ended IS NULL")
+        .bind(space).bind(what.artifact).bind(what.task).bind(project).fetch_one(tx).await
+}
+
+async fn kind_allowed(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    digest: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM artifacts a JOIN kind_yes y USING(space,kind)
+        WHERE a.space=? AND a.id=? AND y.ended_at IS NULL AND y.digest=?)",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(digest)
+    .fetch_one(tx)
+    .await
+}
+
+type Ready = (RuleView, Now, Values, Values, ActionWords);
+
+async fn ready(
+    tx: &mut SqliteConnection,
+    space: &str,
+    wanted: ByRule<'_>,
+    now: i64,
+) -> Result<std::result::Result<Ready, NotNow>> {
+    if let Some(draft) = wanted.what.draft
+        && !may_act(tx, draft.worker).await?
+    {
+        return Ok(Err(NotNow::Fenced));
+    }
+    let found = allowed(tx, space, wanted, now)
+        .await?
+        .and_then(|(rule, there, given)| {
+            let (input, words) =
+                (wanted.words)(&given, &there.reading.version).map_err(NotNow::Input)?;
+            Ok((rule, there, given, input, words))
+        });
+    if let Err(why) = &found
+        && wanted.what.draft.is_none()
+        && why.passes()
+    {
+        let place = (space, wanted.what.artifact, wanted.what.action);
+        if let Some(one) = requests_outside::due(tx, place, now).await? {
+            requests_outside::cannot_ask(
+                tx,
+                (space, wanted.what.artifact),
+                &one,
+                Unmet::Passes,
+                now,
+            )
+            .await?;
+        }
+    }
+    Ok(found)
+}
+
+async fn save(
+    tx: &mut SqliteConnection,
+    space: &str,
+    wanted: ByRule<'_>,
+    now: i64,
+    rule: RuleView,
+    there: Now,
+    (input, words): (Values, ActionWords),
+) -> Result<Allowed> {
+    let version = there.reading.version.clone();
+    let runs = (wanted.kind.acts.get(wanted.what.action)).map(|act| &act.runs);
+    let settings = values_json(&wanted.kind.settings);
+    let artifact = wanted.what.artifact;
+    sqlx::query("UPDATE artifacts SET in_a_row=in_a_row+1 WHERE space=? AND id=?")
+        .bind(space)
+        .bind(artifact)
+        .execute(&mut *tx)
+        .await?;
+    let id = match wanted.what.draft {
+        Some(Draft { id: draft, .. }) => {
+            sqlx::query(
+                "UPDATE artifact_actions SET state='running', digest=?1, words=?2, operation=?3,
+                    decided_by=?4, rule=?5, decided_at=?6, input=?9, runs=?10, settings=?11
+                    WHERE space=?7 AND id=?8",
+            )
+            .bind(&wanted.kind.digest)
+            .bind(json(&words))
+            .bind(wanted.operation)
+            .bind(&rule.by)
+            .bind(&rule.says)
+            .bind(now)
+            .bind(space)
+            .bind(draft)
+            .bind(values_json(&input))
+            .bind(runs)
+            .bind(settings)
+            .execute(&mut *tx)
+            .await?;
+            draft.to_owned()
+        }
+        None => {
+            let id = new_id(tx, "x").await?;
+            sqlx::query(
+                "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
+                        words,operation,state,by,task,at,decided_by,rule,decided_at,runs,settings)
+                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running',?10,?11,?12,?13,?14,?12,?15,?16)",
+            )
+            .bind(space)
+            .bind(&id)
+            .bind(artifact)
+            .bind(wanted.what.action)
+            .bind(values_json(&input))
+            .bind(&version)
+            .bind(&wanted.kind.digest)
+            .bind(json(&words))
+            .bind(wanted.operation)
+            .bind(ActionBy::Rule.name())
+            .bind(wanted.what.task)
+            .bind(now)
+            .bind(&rule.by)
+            .bind(&rule.says)
+            .bind(runs)
+            .bind(settings)
+            .execute(&mut *tx)
+            .await?;
+            let grounds = rule.choice.grounds(&wanted.kind.fields, &there.reading);
+            keep_grounds(tx, space, &id, &grounds).await?;
+            id
+        }
+    };
+    if let Some(outcome) = wanted.kind.later(wanted.what.action) {
+        let here = (space, artifact, wanted.what.action);
+        let by_itself = match rule.choice.who {
+            Who::ByItself => Some(rule),
+            _ => rule_by_itself(tx, here, wanted.kind).await?,
+        };
+        let bound = Bound::to(tx, here, wanted.kind, by_itself.as_ref()).await?;
+        requests_outside::begin(tx, space, &id, outcome, &bound, false).await?;
+    }
+    Ok(Allowed::Now { id, version, input })
 }
 
 /// Every rule that lets this action happen here by itself, for any of the tasks.
@@ -954,7 +1248,11 @@ async fn allowed(
 /// task ends the right of the Lead and of the worker. What the owner lets happen by itself goes on,
 /// because a merge often can only happen then. It ends with a dropped task and a complete initiative.
 async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -> Result<bool> {
-    if Touches::Task(task).refused(tx, space).await?.is_some() {
+    if Touches::Task(task)
+        .stops_request(tx, space)
+        .await?
+        .is_some()
+    {
         return Ok(true);
     }
     if who == Who::ByItself {

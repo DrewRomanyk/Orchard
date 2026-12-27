@@ -39,7 +39,10 @@ struct Doors {
 
 impl Doors {
     fn demo() -> Self {
-        let host = Orchard::demo();
+        Self::with(Orchard::demo())
+    }
+
+    fn with(host: Orchard) -> Self {
         // The kinds are there once the demo linked its flag.
         let task = until("a full demo", || {
             let projects = host.get("/api/projects");
@@ -299,4 +302,109 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
         assert_eq!(can.any(|one| one["name"] == "run_ci"), is_there, "{now}");
     }
     assert!(doors.host.stop().success());
+}
+
+#[test]
+fn a_pause_or_a_new_choice_before_the_bot_comment_stops_it() {
+    for choice in ["pause", "owner", "lead"] {
+        let place = program::Place::new();
+        let (point, hold) = program::Hold::at(&place, "action asks");
+        let temp = tempfile::tempdir().unwrap();
+        let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+        let host = &doors.host;
+        let project = format!(
+            "/api/projects/{}",
+            text(&host.get("/api/projects")[0]["id"])
+        );
+        hold.on();
+        let at = doors.add(42);
+        hold.until_there();
+        let now = host.get(&at);
+        if choice == "pause" {
+            host.tap(&format!("{project}/pause"), &json!({"newest":0}));
+        } else {
+            let merge = now["can"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|one| one["name"] == "merge")
+                .unwrap();
+            let rule = json!({"kindId":"orchard/pull-request","action":"merge","artifactId":at.rsplit('/').next().unwrap(),
+                "who":choice,"conditions":[],"input":[],"shown":merge["shown"],"number":0});
+            host.tap(&format!("{project}/rules"), &rule);
+        }
+        hold.go_on();
+        let stopped = until("stopped before the comment", || {
+            let now = host.get(&at);
+            if now["actions"][0]["state"] == "outdated" {
+                Ok(now)
+            } else {
+                Err(now)
+            }
+        });
+        let why = text(&stopped["actions"][0]["says"]);
+        assert!(
+            why.contains(if choice == "pause" {
+                "paused"
+            } else {
+                "changed"
+            }),
+            "{why}"
+        );
+        assert!(!doors.file("bot.json").exists() || doors.orders(42).is_empty());
+        if choice == "pause" {
+            let on = json!({"pause":host.get("/api/projects")[0]["paused"]["number"],"starts":[]});
+            host.tap(&format!("{project}/go-on"), &on);
+            until("one comment after the pause", || {
+                if doors.file("bot.json").exists() && doors.orders(42) == ["/merge"] {
+                    Ok(())
+                } else {
+                    Err(host.get(&at))
+                }
+            });
+            assert_eq!(doors.orders(42), ["/merge"]);
+        }
+        doors.host.stop();
+    }
+}
+
+#[test]
+fn losing_the_host_after_the_receipt_before_the_yes_writes_nothing() {
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "a rule began");
+    let temp = tempfile::tempdir().unwrap();
+    let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    hold.on();
+    let at = doors.add(42);
+    hold.until_there();
+    let file = doors.file("bot.json");
+    let now = doors.host.get(&at);
+    assert_eq!(now["actions"][0]["state"], "running");
+    assert!(now["actions"][0]["decidedAt"].is_string(), "{now}");
+    // The program can still write after its Host is gone, so only its end counts.
+    let programs = |of: &dyn Fn(&str, &str) -> bool| -> Vec<String> {
+        let ps = std::process::Command::new("/bin/ps")
+            .args(["-A", "-o", "pid=,ppid=,command="])
+            .output();
+        let all = String::from_utf8_lossy(&ps.unwrap().stdout).into_owned();
+        let lines = all.lines().filter(|line| line.contains("main.mjs"));
+        let ids = lines.filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (id, parent) = (words.next()?, words.next()?);
+            of(id, parent).then(|| id.to_owned())
+        });
+        ids.collect()
+    };
+    let host = doors.host.id().to_string();
+    let waiting = programs(&|_, parent| parent == host);
+    assert!(!waiting.is_empty(), "nobody waits for the answer");
+    doors.host.stop_with("-KILL");
+    until("the end of the program", || {
+        let left = programs(&|id, _| waiting.iter().any(|one| one == id));
+        left.is_empty().then_some(()).ok_or(json!(left))
+    });
+    if file.exists() {
+        let outside: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        assert_eq!(outside["42"]["comments"], json!([]));
+    }
 }

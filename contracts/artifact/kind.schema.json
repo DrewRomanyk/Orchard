@@ -649,6 +649,7 @@
             "$ref": "#/$defs/text",
             "maxLength": 300
           },
+          "asksBefore": { "type": "boolean" },
           "didIt": {
             "description": "The program answers `did_it` for this action.",
             "type": "boolean"

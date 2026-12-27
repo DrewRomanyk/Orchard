@@ -29,6 +29,7 @@
           "body": {
             "data": {
               "viewer": {
+                "id": "user-sam",
                 "login": "sam"
               },
               "node": {
@@ -230,6 +231,7 @@
           "body": {
             "data": {
               "viewer": {
+                "id": "user-sam",
                 "login": "sam"
               },
               "node": {
@@ -473,6 +475,7 @@
               }
             ],
             "data": {
+              "account": "user-sam",
               "checks": [
                 {
                   "name": "build",
@@ -580,6 +583,7 @@
               }
             ],
             "data": {
+              "account": "user-sam",
               "checks": [
                 {
                   "name": "build",

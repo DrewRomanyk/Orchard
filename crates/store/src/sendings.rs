@@ -611,10 +611,8 @@ async fn what_stops(
     let Some((task, result, rule, wish)) = by else {
         return Ok(Some(Stops::Changed));
     };
-    match Touches::Accepted(&result).refused(tx, space).await? {
-        None => {}
-        Some(Refusal::Dropped) => return Ok(Some(Stops::Dropped)),
-        Some(_) => return Ok(Some(Stops::Changed)),
+    if let Some(why) = Touches::Accepted(&result).stops_request(tx, space).await? {
+        return Ok(Some(why));
     }
     if let Some(rule) = rule {
         let by = (rule, &*wish.unwrap_or_default());
@@ -877,10 +875,8 @@ impl Store {
         space: &str,
         shown: (&str, i64),
     ) -> Result<std::result::Result<(), Stops>> {
-        let mut tx = self.write().await?;
-        let may = still_goes(&mut tx, space, shown).await?;
-        tx.commit().await?;
-        Ok(may)
+        self.before_request(async |tx| still_goes(tx, space, shown).await)
+            .await
     }
 
     /// The same before Orchard asks for the pull request, after a push that can have taken minutes. From
@@ -890,17 +886,18 @@ impl Store {
         space: &str,
         shown: (&str, i64),
     ) -> Result<std::result::Result<(), Stops>> {
-        let mut tx = self.write().await?;
-        let may = still_goes(&mut tx, space, shown).await?;
-        if may.is_ok() {
-            sqlx::query("UPDATE sendings SET asked=1 WHERE space=? AND id=?")
-                .bind(space)
-                .bind(shown.0)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
-        Ok(may)
+        self.before_request(async |tx| {
+            let may = still_goes(tx, space, shown).await?;
+            if may.is_ok() {
+                sqlx::query("UPDATE sendings SET asked=1 WHERE space=? AND id=?")
+                    .bind(space)
+                    .bind(shown.0)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            Ok(may)
+        })
+        .await
     }
 
     /// Something speaks against going on with this one by the rule that sent it, so the owner decides.

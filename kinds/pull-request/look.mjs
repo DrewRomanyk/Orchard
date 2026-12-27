@@ -34,7 +34,7 @@ const LISTS = {
 const MOST_FILES = 300;
 
 const ALL = `query($id: ID!) {
-  viewer { login }
+  viewer { login id }
   node(id: $id) { ... on PullRequest {
     number title url body state isDraft createdAt headRefOid headRefName baseRefName isCrossRepository
     additions deletions changedFiles mergeable mergeStateStatus reviewDecision isInMergeQueue
@@ -232,6 +232,7 @@ async function followed(host, repository, follow) {
 /** `room` is how many bytes Orchard takes for this one. */
 export async function look(host, id, room, follow = []) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
+  if (!viewer?.id) throw new Error("GitHub did not identify the signed-in account.");
   /** What GitHub did not say is unknown, and never none. */
   const known = (name, value) => (hidden.has(name) ? null : value);
 
@@ -262,6 +263,7 @@ export async function look(host, id, room, follow = []) {
   const name = (one) => one?.login ?? one?.combinedSlug ?? "somebody who is not shown";
 
   const data = fit({
+    account: viewer.id,
     checks,
     files: files.map((file) => ({ path: file.path, change: file.changeType.toLowerCase(), added: file.additions, removed: file.deletions })),
     reviews: reviewsOf(pr, opinions),
