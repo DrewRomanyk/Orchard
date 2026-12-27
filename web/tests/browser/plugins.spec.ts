@@ -81,7 +81,7 @@ test("what an agent without a sandbox can reach stands before each start, also w
 
   await page.goto(`${orchard.url}#/tasks/t-guide?show=design`);
   const approve = page.getByRole("region", { name: /^Approve r/ });
-  await expect(approve.getByRole("button", { name: "Change" })).toHaveAttribute("aria-expanded", "false");
+  await expect(approve.getByRole("button", { name: "Change", exact: true })).toHaveAttribute("aria-expanded", "false");
   for (const words of [FULL, NOT_YET]) await expect(approve).toContainText(words);
 
   const list = mock.proposes();

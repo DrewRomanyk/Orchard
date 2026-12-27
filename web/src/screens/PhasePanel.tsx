@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import * as paths from "../api/paths.ts";
 import type { Project, Task } from "../api/types.ts";
 import { Outside } from "../components/icons.tsx";
@@ -12,6 +13,7 @@ import { useAccounts } from "./Limit.tsx";
 import { Result } from "./Result.tsx";
 import { PhaseBody, stepsOf, type TaskView } from "./Task.tsx";
 import { Head } from "./TaskHead.tsx";
+import { Tried } from "./Tries.tsx";
 
 /** What one phase of a task asks of the owner, beside the list it was opened from. `of` is "t12.p34", and with a question "t12.p34.q56". */
 export function PhasePanel({ of }: { of: string }) {
@@ -45,7 +47,7 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
         <Head beside task={task} accounts={accounts} steps={stepsOf(task, project, at)} />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           {!phase ? <p>This step is not here any more.</p>
-            : at === "ok" && phase.result ? <Result key={phase.id} result={phase.result} phase={phase} view={view} />
+            : at === "ok" && phase.result ? <Fragment key={phase.id}><Tried phase={phase} view={view} /><Result result={phase.result} phase={phase} view={view} /></Fragment>
             : <PhaseBody key={phase.id} phase={phase} view={view} log={false} question={named.question ?? null} correct={false} />}
         </div>
       </div>

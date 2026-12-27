@@ -1,0 +1,34 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/refunds.js
+say The bank sends money back for a year, so each payment has to know when it was paid.
+say After that the desk reads what it can do instead. A bare no helps nobody at a desk.
+apply refund-year
+run node --test tests/refund-year.test.js
+call save_progress {"note": "A refund ends a year after the payment.", "handled": "$ids"}
+call attach_evidence {"claim": "After a year the desk reads what it can do", "method": "node --test tests/refund-year.test.js", "observed": "“The desk can give a free class instead.”"}
+call finish_phase {"summary": "A payment can be refunded for a year. After that the desk reads that it can give a free class.", "gaps": ["I ran only the new tests, not the ones that were there before."]}
+finish
+
+== run 2
+say A check failed on what I handed in. I look at what it printed.
+call get_brief {}
+call take_messages {}
+say Two older tests refund a payment that has no time. I refused those, because no time counted as too old.
+say Such payments are real: the gyms took them before the time was written down.
+apply refund-year-before
+run node --test
+call save_progress {"note": "A payment without a time can be refunded too.", "handled": "$ids"}
+call attach_evidence {"claim": "Payments from before can still be refunded", "method": "node --test", "observed": "All 6 tests pass, the older ones too"}
+call finish_phase {"summary": "A payment without a time is from before we wrote that down, and it can be refunded as before. All others can be refunded for a year.", "gaps": []}
+finish
+
+== run 3
+say I read your note and look at what is there.
+call get_brief {}
+call take_messages {}
+run node --test
+call save_progress {"note": "Read the note. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "Nothing changed since the last result.", "gaps": ["I could not tell from the note what should be different. Say what the desk should read, or for how long a refund is possible."]}
+finish

@@ -70,7 +70,7 @@ Every tool sends what it reads to its provider, and runs with your own sign-in, 
 - An installer, and updates by itself. A newer Orchard brings older data up to date when it starts, but an older one refuses newer data.
 - Comments and checks from GitHub, and deploys. Sending an accepted result there as a pull request [works](docs/decisions/014-publishing.md). Orchard opened some of its own that way.
 - More than one person. Counting what an account costs that is paid by use
-- Starting a next worker by itself after a usage limit or a failure
+- Starting a next worker by itself after a usage limit or a crash
 
 ## Work on Orchard
 
