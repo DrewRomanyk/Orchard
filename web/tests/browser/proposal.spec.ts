@@ -509,7 +509,7 @@ test("declining creates nothing and leads to the Lead, and a lost answer changes
   mock.proposes();
   await orchard.open("projects/prj-orchard");
   await page.getByRole("main").getByRole("link", { name: "3 new tasks" }).click();
-  await expect(decide(page).getByRole("link", { name: "Ask the Lead for changes" })).toHaveAttribute("href", "#/projects/prj-orchard?panel=lead.prj-orchard");
+  await expect(decide(page).getByRole("link", { name: "Ask the Lead for changes" })).toHaveAttribute("href", "#/projects/prj-orchard/proposal?panel=lead.prj-orchard");
   const before = mock.world.tasks.length;
   mock.loseAnswers = true;
   await decide(page).getByRole("button", { name: "Decline", exact: true }).click();

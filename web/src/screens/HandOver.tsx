@@ -15,6 +15,7 @@ import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDemo, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
+import { leadPanel } from "./about.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { theLead, toLead } from "./LeadRun.tsx";
@@ -105,12 +106,12 @@ function Wish({ thread, talk, project, lead, said, accounts }: {
   const last = talk.at(-1);
   if (!last) return null;
   const newest = written.told?.thread?.newest ?? last.n;
-  const theirs = () => go(href(["projects", project.id], { panel: `lead.${project.id}` }));
+  const theirs = () => go(href(["projects", project.id], { panel: leadPanel(project.id) }));
   return (
     <>
       {since.length > 0 && (
         <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
-          <p>The Lead wrote meanwhile. The rest stands in <PanelLink className={LINK} panel={`lead.${project.id}`}>its conversation</PanelLink>.</p>
+          <p>The Lead wrote meanwhile. The rest stands in <a className={LINK} href={href(["projects", project.id], { panel: leadPanel(project.id) })}>its conversation</a>.</p>
           {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><Words text={one.text} /></Said>)}
         </section>
       )}
@@ -124,7 +125,7 @@ function Wish({ thread, talk, project, lead, said, accounts }: {
 
 /** What else a start gives to the Lead, where one does not see it. */
 export const Also = ({ project, talk }: { project: Project["id"]; talk: LeadMessage[] }) => talk.some(isWaiting) &&
-  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands in <PanelLink className={LINK} panel={`lead.${project}`}>its conversation</PanelLink>.</p>;
+  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands in <a className={LINK} href={href(["projects", project], { panel: leadPanel(project) })}>its conversation</a>.</p>;
 
 /** What the Lead gets, and what it does not. After a lost answer that is what was sent, and not what came since. */
 function Handed({ thread, upTo, talk, later, others, lead, accounts }: { thread: Thread; upTo: ThreadMessage | undefined; talk: ThreadMessage[]; later: boolean; others: boolean; lead: Lead; accounts: Account[] | undefined }) {
@@ -185,7 +186,7 @@ export function Became({ thread: { became, handedTo, newest } }: { thread: Threa
       {became.length > 0 && <p>Became {became.map(({ taskId, title }, i) => <span key={taskId}>{i > 0 && ", "}<a className={LINK} href={href(["tasks", taskId])}><Inert text={title} /></a></span>)}.</p>}
       {handedTo.map((to) => {
         const project = projects?.find((one) => one.id === to.projectId);
-        return <p key={to.projectId} className="text-muted-foreground">Handed to <PanelLink className={LINK} panel={`lead.${to.projectId}`}>the Lead of {project ? <Inert text={project.name} /> : "a project"}</PanelLink> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
+        return <p key={to.projectId} className="text-muted-foreground">Handed to <PanelLink className={LINK} panel={leadPanel(to.projectId)}>the Lead of {project ? <Inert text={project.name} /> : "a project"}</PanelLink> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
       })}
     </>
   );

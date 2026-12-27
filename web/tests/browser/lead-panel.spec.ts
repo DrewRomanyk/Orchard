@@ -24,7 +24,7 @@ const rests = ({ mock }: Orchard) => {
 };
 /** Opens the Lead from the task, as one does there. */
 async function fromTask(page: Page): Promise<void> {
-  if (!phone()) return page.locator("#main").getByRole("link", { name: /^Lead\b/ }).click();
+  if (!phone()) return page.locator("#bar-end").getByRole("link", { name: /^Lead\b/ }).click();
   await page.getByRole("button", { name: "More about this task" }).click();
   await tapRow(page.getByRole("menuitem", { name: "Ask the Lead" }));
 }
@@ -33,7 +33,8 @@ test("the Lead opens from a task with what it is about, and gets the very same w
   await orchard.open("tasks/t-late");
   await fromTask(page);
   await expect(page).toHaveURL(/#\/tasks\/t-late\?panel=lead\.prj-orchard\.task\.t-late$/);
-  await expect(field(page)).toBeFocused();
+  // On a phone the keys would hide the conversation.
+  await expect(phone() ? page.locator("h1").filter({ visible: true }) : field(page)).toBeFocused();
   await expect(chip(page)).toHaveText(`About ${LATE}`);
   await audit(page);
   await field(page).fill("Is this still needed?");
@@ -82,11 +83,10 @@ test("a question and a result lead to the Lead with their own words, and that de
   await expect(field(page)).toHaveValue("");
   expect(last(orchard).body).toMatchObject({ about: { kind: "question", taskId: "t-aside", id: "req-keep", says: `Question: ${question!.ask}` } });
   expect(mock.task("t-aside").requests.find(({ id }) => id === "req-keep")!.state).toBe(question!.state);
-  const task = mock.world.tasks.find((one) => one.projectId === "prj-orchard" && one.phaseDetails.some(({ result }) => result?.state === "awaiting_acceptance"))!;
-  const phase = task.phaseDetails.find(({ result }) => result?.state === "awaiting_acceptance")!;
-  await page.goto(`${orchard.url}#/tasks/${task.id}?panel=lead.prj-orchard.result.${phase.result!.id}`);
-  await page.goto(`${orchard.url}#/tasks/${task.id}?panel=lead.prj-orchard.result.${task.id}.${phase.result!.id}`);
-  await expect(chip(page)).toHaveText(`About Result of ${phase.name}: ${task.title}`);
+  await page.goto(`${orchard.url}#/tasks/t-late`);
+  await page.getByRole("link", { name: "Talk to the Lead about it" }).filter({ visible: true }).first().click();
+  await expect(page).toHaveURL(/panel=lead\.prj-orchard\.result\.t-late\.res-late$/);
+  await expect(chip(page)).toHaveText("About Result of Build: Refuse late saves from a stopped worker");
   expect(orchard.sent()).toHaveLength(1);
 });
 
@@ -130,7 +130,9 @@ test("a message that may have arrived goes out again with what it was about, wha
 test("nobody asks the Lead about what a review of somebody else's work says", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.task("t-aside");
-  task.review = { ...task.review, whose: "others_copy" } as typeof task.review;
+  task.review = {
+    host: "github.com", id: { scope: "sam/timer", name: "7" }, version: "a41f09c2be70", base: "77d0e1b4c9aa", link: "https://github.com/sam/timer/pull/7", readAt: new Date().toISOString(), whose: "others_copy", checks: [],
+  };
   await orchard.open("tasks/t-aside?question=req-keep");
   await expect(page.locator("h1")).toHaveText(task.title);
   await expect(page.getByRole("link", { name: "Talk to the Lead about it" })).toHaveCount(0);
@@ -259,7 +261,7 @@ test("on a phone the Lead takes the place of the task, and Back leads there agai
   test.skip(!phone(), "Elsewhere it stands beside the task.");
   await orchard.open("tasks/t-late");
   await fromTask(page);
-  await expect(page.locator("h1")).toHaveText("The Lead of Orchard");
+  await expect(page.locator("h1").filter({ visible: true })).toHaveText("The Lead of Orchard");
   await expect(panel(page)).toHaveCount(0);
   await field(page).fill("Later");
   await page.goBack();
@@ -272,7 +274,7 @@ test("on a phone the Lead takes the place of the task, and Back leads there agai
 test("opened from the sidebar it is beside the project, and closing gives the focus back", async ({ page, orchard }) => {
   test.skip(phone(), "The drawer is closed there.");
   await orchard.open("tasks/t-late");
-  const link = page.locator("#main").getByRole("link", { name: /^Lead\b/ });
+  const link = page.locator("#bar-end").getByRole("link", { name: /^Lead\b/ });
   await link.click();
   await expect(field(page)).toBeFocused();
   await page.keyboard.press("Escape");

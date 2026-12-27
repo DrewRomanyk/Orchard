@@ -136,7 +136,7 @@ export function LeadTool({ project, lead }: { project: Project; lead: Lead }) {
   return (
     <>
       <Tool account={account} of={nextAs(lead.asks, lead.run?.accountId === lead.accountId ? lead.run : undefined)} who="Lead"
-        {...(accounts && { form: { name: "Change the Lead", draw: (close) => <Settings project={project} accounts={accounts} close={() => { close(); focusOn("Change the Lead"); }} /> } })}>
+        {...(accounts && { form: { name: "Change the Lead", draw: (close) => <Settings heading="h3" project={project} accounts={accounts} close={() => { close(); focusOn("Change the Lead"); }} /> } })}>
         {account && <Starts account={account} />}
       </Tool>
       {project.paused && <Note of="pause">The project is paused.</Note>}

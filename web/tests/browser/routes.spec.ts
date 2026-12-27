@@ -88,7 +88,7 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
       await test.step(address || "no address", async () => {
         const opens = async () => {
           await expect(page.locator("h1").filter({ visible: true })).toHaveText(heading);
-          await expect((await sidebar(page)).locator("[aria-current]")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
+          await expect((await sidebar(page)).locator("[aria-current]:not([href*='panel='])")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
         if (address.includes("show=changes")) await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");

@@ -9,6 +9,9 @@ export const LONGEST_MESSAGE = 4000;
 /** A Lead gets no more characters of all threads together. The oldest messages are missing then. */
 export const LONGEST_FOR_LEAD = 60000;
 
+/** What the owner had before them when they wrote to a Lead. */
+export type AboutKind = "task" | "question" | "result" | "artifact";
+
 /** Who accepts the result of one phase. */
 export type AcceptBy = {
   phase: string,
@@ -2108,6 +2111,19 @@ export type Lead = {
   detail?: string,
 };
 
+/** Something that the owner did to the Lead between two messages. */
+export type LeadMark = {
+  /** Goes up with every line. A tap for the Lead sends back the last one below the last message. */
+  n: number,
+  at: string,
+  what: MarkKind,
+  /** Only for `changed`. Absent if the project had no Lead before, or has none after it. */
+  was?: Agent,
+  now?: Agent,
+  /** The generation of the run that this stopped. */
+  ended?: number,
+};
+
 /**
  * What the owner and the project's Lead wrote to each other. A Lead's message is a word and
  * decides nothing.
@@ -2119,6 +2135,8 @@ export type LeadMessage = {
   by: string,
   at: string,
   text: string,
+  /** The lines across the conversation right below this message, oldest first. */
+  marks: Array<LeadMark>,
   /**
    * Only for the owner's. It starts nothing by itself. If the Lead is not at work, what
    * `waits` needs a tap.
@@ -2126,13 +2144,9 @@ export type LeadMessage = {
   state?: TalkState,
   /** Only for the owner's: the thread that they handed over with it. */
   thread?: WithThread,
+  /** Only for the owner's. */
   about?: About,
-  marks: LeadMark[],
 };
-export type AboutKind = 'task' | 'question' | 'result' | 'artifact';
-export type About = { kind: AboutKind, taskId: string, id?: string, says: string };
-export type LeadMark = { n: number, at: string, what: 'refreshed' | 'changed', was?: Agent, now?: Agent, ended?: number };
-export type RefreshLead = { requestId: string, generation: number, working: boolean, newest: number, mark?: number };
 
 /** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
 export type LeadOffer = {
@@ -2304,6 +2318,13 @@ export type MadeBy = {
   /** How the action was called then. */
   action: string,
 };
+
+/**
+ * - `refreshed`: the Lead begins anew. No later run gets what stands above, except what still has
+ * no answer.
+ * - `changed`: the owner chose another Lead, or none.
+ */
+export type MarkKind = "refreshed" | "changed";
 
 /** Who may open a pull request of a project. The start is only the owner. */
 export type MayCreate = {
@@ -3255,6 +3276,19 @@ export type Reader = {
   drafts: number,
   /** Absent if it did not read since Orchard started. Nobody writes that down. */
   lastUsedAt?: string,
+};
+
+/**
+ * The Lead begins a fresh conversation. The messages stay for the owner. Nothing starts, and
+ * what has no answer waits for the next run.
+ */
+export type RefreshLead = {
+  requestId: string,
+  /** As in `WriteToLead`. If it is at work, this stops it. */
+  generation: number,
+  working: boolean,
+  newest: number,
+  mark?: number,
 };
 
 /**
@@ -4980,13 +5014,13 @@ export type WriteInThread = {
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
 export type WriteToLead = {
-  about?: About,
-  mark?: number,
   requestId: string,
   /** Left out, the tap only starts the Lead for the messages that have no answer. */
   text?: string,
   /** Hands over a thread with the text, which it then needs. The text is the wish. */
   thread?: UpTo,
+  /** Goes with the text, as it stood on screen. */
+  about?: About,
   /** The Lead's account, which this may start. */
   accountId: string,
   /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
@@ -4996,12 +5030,18 @@ export type WriteToLead = {
   working: boolean,
   /** The last message on screen, or 0. */
   newest: number,
+  /**
+   * The last `LeadMark.n` below that message. Absent if there is none. It says what the Lead
+   * still gets.
+   */
+  mark?: number,
   /** As in `AskLead`. */
   pause?: number,
 };
 
 /** The words of each state, and what holds one. For `known.ts`. */
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
+  AboutKind: ["task", "question", "result", "artifact"],
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
@@ -5109,7 +5149,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Kinds: { refused: "Refused", attached: "Kind" },
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
-  LeadMessage: { from: "With", state: "TalkState", thread: "WithThread" },
+  LeadMark: { what: "MarkKind", was: "Agent", now: "Agent" },
+  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", thread: "WithThread", about: "About" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -5120,6 +5161,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
+  MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
   Message: { kind: "MessageKind", check: "CheckNews" },
@@ -5255,5 +5297,5 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   WorkflowPhase: { accept: "SuggestedAccept" },
   WouldAct: { byItself: "ActsThen" },
   WriteInThread: { asks: "Asks" },
-  WriteToLead: { thread: "UpTo" },
+  WriteToLead: { thread: "UpTo", about: "About" },
 };

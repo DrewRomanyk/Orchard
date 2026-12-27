@@ -103,7 +103,7 @@ function Notes({ id }: { id: string }) {
 }
 
 /** Who the Lead is, for the whole project. It stands in the settings, and wherever one writes to the Lead. */
-export function Settings({ project, accounts, close }: { project: Project; accounts: Account[]; close: () => void }) {
+export function Settings({ project, accounts, close, heading: Heading = "h4" }: { project: Project; accounts: Account[]; close: () => void; heading?: "h3" | "h4" }) {
   const change = useChange("lead");
   const now = project.lead;
   const [chosen, setChosen] = useState(now?.accountId ?? "");
@@ -123,7 +123,7 @@ export function Settings({ project, accounts, close }: { project: Project; accou
   const asking = choosing.of(account?.id);
   return (
     <div className="panel">
-      <h4 className="font-semibold">Who sees questions first?</h4>
+      <Heading className="font-semibold">Who sees questions first?</Heading>
       <fieldset>
         <legend className="unseen">Account for the Lead</legend>
         <ul className="plain options">
