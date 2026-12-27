@@ -555,9 +555,11 @@ test("Back from the changes gives your place back", async ({ page, orchard }) =>
   await orchard.open("tasks/t-late");
   const link = result(page).getByRole("link", { name: /^Changes/ });
   await link.scrollIntoViewIfNeeded();
-  const before = await page.evaluate(() => scrollY);
-  expect(before).toBeGreaterThan(100);
+  // The tap itself can still bring the link out from behind the bar.
+  await link.evaluate((one) => one.addEventListener("click", () => Object.assign(window, { before: scrollY }), { capture: true }));
   await link.click();
+  const before = await page.evaluate(() => (window as unknown as { before: number }).before);
+  expect(before).toBeGreaterThan(100);
   await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");
   await expect(beside(page, "Changes").getByRole("heading", { name: /^Changes/ })).toBeInViewport({ ratio: 1 });
   await page.goBack();

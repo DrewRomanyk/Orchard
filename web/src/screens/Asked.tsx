@@ -67,7 +67,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
-      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" />Nothing needs you now.</p>}
+      {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" />{at === "pull-request" && !task.pullRequest && view.project?.upstream ? "It is accepted. You can open its pull request whenever you like." : "Nothing needs you now."}</p>}
       {named && at !== "design" && <Question key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
       {left.map((one) => {
         const its = task.phaseDetails.find(({ id }) => id === one.phaseId);

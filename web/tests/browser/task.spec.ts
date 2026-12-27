@@ -128,6 +128,18 @@ test("only the inbox says that a task needs the owner, also when it is late or r
   expect(await color()).toBe(quiet);
 });
 
+test("nothing on the page of a task moves once it is there, also if the inbox answers after the task", async ({ page, orchard }) => {
+  orchard.mock.artifacts.fill();
+  await page.route("**/api/inbox", async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
+  await orchard.open("tasks/t-pays");
+  const top = async () => (await part(page, "Changes").boundingBox())!.y;
+  await expect(part(page, "Changes")).toBeVisible();
+  const first = await top();
+  await expect(page.getByRole("button", { name: "Read and decide" }).first()).toBeVisible();
+  await page.waitForTimeout(400);
+  expect(await top()).toBe(first);
+});
+
 for (const twice of [false, true]) {
   test(`a workflow has as many phases as it wants, with any names${twice ? ", and with text twice as large" : ""}`, async ({ page, orchard }) => {
     if (twice) await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
