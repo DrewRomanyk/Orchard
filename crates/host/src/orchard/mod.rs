@@ -19,6 +19,7 @@ mod checks;
 mod demo;
 mod downloads;
 mod drafts;
+mod evidence;
 mod fault;
 mod first;
 mod fits;
@@ -158,6 +159,8 @@ pub struct Parts {
     checks: checks::Checks,
     /// Where the panels of the kinds are, as long as this Host runs.
     panels: Panels,
+    /// One at a time, so that a file which nothing shows in the end can be removed again.
+    attaching: tokio::sync::Mutex<()>,
     artifacts: artifacts::Looks,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
@@ -375,6 +378,7 @@ impl Orchard {
             tokens: Tokens::default(),
             said: Mutex::default(),
             panels: Panels::default(),
+            attaching: tokio::sync::Mutex::default(),
             artifacts: artifacts::Looks::default(),
             look_soon: Notify::new(),
             moments_soon: Notify::new(),

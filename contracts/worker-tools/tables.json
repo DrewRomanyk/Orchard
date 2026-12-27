@@ -1,0 +1,13 @@
+[
+  {"text": "run,ms\n1,420\n2,430\n", "rows": [["run", "ms"], ["1", "420"], ["2", "430"]]},
+  {"text": "\ufeffrun,ms\r\n1,420", "rows": [["run", "ms"], ["1", "420"]]},
+  {"text": "name,note\n\"a, b\",\"She said \"\"yes\"\"\nand left\"\n", "rows": [["name", "note"], ["a, b", "She said \"yes\"\nand left"]]},
+  {"text": "a,b\n,\n\n1,\n", "rows": [["a", "b"], ["", ""], ["1", ""]]},
+  {"text": "a\n1\n", "rows": [["a"], ["1"]]},
+  {"text": "a,b\n5\" disk,\"x\"y\n", "rows": [["a", "b"], ["5\" disk", "xy"]]},
+  {"text": "a,b\n1\r2,3\n", "rows": [["a", "b"], ["1\r2", "3"]]},
+  {"text": "a,b\n1,2,3\n"},
+  {"text": "a,b\n1,\"2\n"},
+  {"text": "a,b\n"},
+  {"text": "\n\n"}
+]

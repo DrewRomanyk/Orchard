@@ -41,6 +41,17 @@
         }
       }
     },
+    "howToTry": {
+      "description": "How the owner can use this result in their browser, if it has pages and your brief does not say `canBeTried`. It is only a proposal: they look at it before anything runs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "opens"],
+      "properties": {
+        "command": { "description": "The program and its arguments, one in each entry, as they work at the top of a fresh copy. It listens at 127.0.0.1 on the port that the variable PORT names, and stays in the foreground.", "type": "array", "items": { "type": "string", "pattern": "\\S", "maxLength": 500 }, "minItems": 1, "maxItems": 20 },
+        "opens": { "description": "The address to open there, from its first slash.", "type": "string", "pattern": "\\S", "maxLength": 500 },
+        "note": { "description": "One line for the owner, such as what this does not show.", "type": "string", "pattern": "\\S", "maxLength": 200 }
+      }
+    },
     "handled": {
       "description": "IDs of the messages from take_messages that this work dealt with.",
       "type": "array", "items": { "$ref": "#/$defs/ref" }, "maxItems": 200, "uniqueItems": true

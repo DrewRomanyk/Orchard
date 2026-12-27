@@ -78,7 +78,8 @@ async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (
     if (/Content Security Policy|React|Base UI|Warning/i.test(message.text())) wrong.push(message.text());
   });
   page.on("request", (request) => {
-    if (!request.url().startsWith(url)) wrong.push(`Asked for ${request.url()}`);
+    // A picture that the page has fetched already.
+    if (!request.url().replace(/^blob:/, "").startsWith(url)) wrong.push(`Asked for ${request.url()}`);
   });
   await use(url);
   server.closeAllConnections();

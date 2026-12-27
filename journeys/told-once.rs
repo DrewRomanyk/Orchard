@@ -287,7 +287,9 @@ async fn each_change_leaves_a_receipt_that_outlives_the_run() -> Result<()> {
     assert_eq!(again, Begun::Before(first));
 
     begin("2", "attach_evidence", "{}").await?;
-    desk.one.attach(&worker, "Loud", "Listened", "Yes").await?;
+    desk.one
+        .attach(&worker, NewEvidence::said("Loud", "Listened", "Yes"))
+        .await?;
     assert_eq!(desk.made(&worker, "2").await?.save.unwrap().1, "c1");
 
     // A call that failed leaves no receipt, and does not get the next one's.

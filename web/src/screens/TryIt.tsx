@@ -26,10 +26,12 @@ export function TryIt({ result, phase, view, waits }: { result: PhaseResult; pha
   // Whoever wrote what is reviewed would run their program with it, so the Host never starts one.
   if (task.review || !own && !(waits && project)) return null;
   if (!own && !project?.howToTry) {
+    const settings = <a className="text-primary" href={href(["projects", project!.id, "settings"])}>the settings of the project</a>;
+    if (project!.proposedToTry) return <p>A worker proposes how you can open this project’s page. You can agree in {settings}.</p>;
     return (
       <p className="text-sm text-muted-foreground">
         To open the page of this project as a result changes it, name the program that serves it
-        in <a className="text-primary" href={href(["projects", project!.id, "settings"])}>the settings of the project</a>.
+        in {settings}.
       </p>
     );
   }

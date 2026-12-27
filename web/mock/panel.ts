@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { pageAt } from "./proof.ts";
+import type { Mock } from "./server.ts";
 
 const host = (name: string) => readFileSync(new URL(`../../crates/host/src/panel/${name}`, import.meta.url), "utf8");
 const POLICY = host("policy.txt").trim().replaceAll("\n", " ");
@@ -26,6 +28,12 @@ export function asPanel(file: string): { headers: Record<string, string>; body: 
     },
     body: `<!doctype html><meta charset="utf-8"><script>${FIRST}</script>\n${file}`,
   };
+}
+
+/** The page of an entry's kind, or one that a worker attached. */
+export function panelAt({ artifacts }: Mock, address: string): ReturnType<typeof asPanel> | undefined {
+  const page = pageAt(address);
+  return page === undefined ? artifacts.panel(address) : asPanel(page);
 }
 
 /** What the page may frame, next to its own policy: panels of the same Host, and nothing else. */

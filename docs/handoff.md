@@ -19,7 +19,7 @@ At `9fdb5deb`, December 25, 2026. What was decided on the way is in [decided for
 | Who decides, pausing, initiatives, waits, lists of the Lead | Built, with their pages. Until the owner chooses otherwise, every result comes to them. |
 | Reviewing a stranger's pull request, connected tools, threads | Built. A review is copied by hand, nothing is sent. |
 | Paid by use | Works with the real tools against a stand-in gateway. A run is held to its gateway on Linux only. |
-| "Try it" | On a Mac and on Linux |
+| What a worker shows, and "Try it" | Pictures, videos, tables, charts, texts and pages with a result ([019](decisions/019-proof.md)). "Try it" on a Mac and on Linux |
 | Closed rooms and Omnigent | Linux only. One small run with a real model worked. |
 | Upgrades | The data has number 45. There is a copy before each upgrade, and `orchard go-back`. |
 | Checks | The whole check at `931b987c` on Linux: 3,313 passed, none failed. The Mac ran its part. |
