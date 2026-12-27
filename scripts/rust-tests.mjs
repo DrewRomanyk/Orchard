@@ -1,8 +1,11 @@
 // Runs the Rust tests in one queue, each in a process of its own, those that took the longest last time first and
 // those of the demo one after the other:
 //
-//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--verbose] -- <which, as for cargo test>
+//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--mac] [--only <what>]… [--times <n>] [--write <file>] [--verbose] -- <which, as for cargo test>
 //
+// --only takes the first file of a program, such as journeys/taps.rs, and maybe after a space a test in it, or all of a
+// module with module::*. --times runs each of them so often. --write puts down for each program which tests failed.
+// --mac takes only those with the mark that on-a-mac.mjs explains, and fails if a mark fits no test of this computer.
 // It names each test that failed with all it said, and each that says "Not tried: ". --verbose shows what the others
 // said too. The last line counts them in the words of cargo, which scripts/join.mjs reads. Whoever stops it, for
 // example because a test hangs, reads which ones still ran.
@@ -12,14 +15,24 @@ import { availableParallelism, homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { chosenOf } from "./on-a-mac.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { values: flags, positionals: which } = parseArgs({
   allowPositionals: true,
-  options: { "at-once": { type: "string" }, without: { type: "string", multiple: true, default: [] }, verbose: { type: "boolean" } },
+  options: { "at-once": { type: "string" }, only: { type: "string", multiple: true, default: [] }, times: { type: "string", default: "1" }, write: { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, verbose: { type: "boolean" } },
 });
 const atOnce = Number(flags["at-once"] ?? availableParallelism());
 if (!(atOnce >= 1)) throw new Error("--at-once needs a number.");
+const times = Number(flags.times);
+if (!(times >= 1)) throw new Error("--times needs a number.");
+/** The tests that somebody chose, by the first file of their program. An empty list has all of them. */
+const only = new Map();
+for (const one of flags.only) {
+  const [source, name] = one.split(" ");
+  only.set(source, name && only.get(source)?.length !== 0 ? [...only.get(source) ?? [], name] : []);
+}
+const fits = (name, chosen) => chosen.endsWith("*") ? name.startsWith(chosen.slice(0, -1)) : name === chosen;
 
 const ask = (command, args, stderr = "pipe") => execFileSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", stderr] });
 const built = ask("cargo", ["test", "--no-run", "--locked", "--message-format=json", ...which], "inherit")
@@ -70,17 +83,26 @@ const before = (() => {
   }
 })();
 
-const programs = built.filter(one => one.profile.test && !flags.without.includes(one.target.name)).map(({ executable, target, manifest_path }) => {
+const untried = [];
+const sourceOf = ({ target }) => relative(root, target.src_path);
+const programs = built.filter(one => one.profile.test && !flags.without.includes(one.target.name) && (only.size === 0 || only.has(sourceOf(one)))).map(({ executable, target, manifest_path }) => {
   const names = (...more) => ask(executable, ["--list", "--format", "terse", ...more]).split("\n")
     .filter(line => line.endsWith(": test")).map(line => line.slice(0, -": test".length));
   const ignored = new Set(names("--ignored"));
-  const tests = names().filter(name => !ignored.has(name));
-  return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size };
+  const all = names().filter(name => !ignored.has(name));
+  const marked = flags.mac && chosenOf(root, target.src_path);
+  const chosen = only.get(relative(root, target.src_path)) ?? [];
+  untried.push(...chosen.filter(one => !all.some(name => fits(name, one))).map(one => `${target.name} ${one}`));
+  const tests = all.filter(name => (!marked || marked.has(name)) && (chosen.length === 0 || chosen.some(one => fits(name, one))));
+  return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size, others: all.length - tests.length, missing: marked ? marked.missing(all) : [] };
 });
+for (const source of only.keys()) if (!programs.some(one => one.source === source)) throw new Error(`Cargo built no program of tests from ${source}.`);
+for (const name of untried) console.log(`Not tried: ${name} is no test that runs on this computer by itself.`);
+const missing = programs.flatMap(one => one.missing);
 // Those that somebody named, because one that is empty here would look like a pass.
-const empty = programs.filter(one => one.tests.length === 0 && which.includes(one.name));
+const empty = programs.filter(one => one.tests.length === 0 && which.includes(one.name) && !flags.mac);
 for (const { name } of empty) console.log(`Not tried: ${name} has no test that runs on this computer by itself.`);
-const tests = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}` })));
+const tests = programs.flatMap(program => program.tests.flatMap(name => Array.from({ length: times }, () => ({ program, name, is: `${program.name} ${name}` }))));
 // One that nobody has timed yet can be long.
 tests.sort((a, b) => (before[b.is] ?? Infinity) - (before[a.is] ?? Infinity) || 0);
 
@@ -164,9 +186,19 @@ const names = (some) => some.map(test => "    " + test.is).join("\n");
 const [cut, wrong] = [failed.filter(test => test.isCut), failed.filter(test => !test.isCut)];
 if (wrong.length > 0) console.log(`\nfailures:\n${names(wrong)}`);
 if (stopped) console.log(`\n${stopped} stopped this. ${tests.length - ran.length} never began. These still ran:\n${names(cut)}`);
-const isGood = !stopped && failed.length === 0 && tests.length + empty.length > 0;
-console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored} ignored; 0 measured; 0 filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
+if (missing.length > 0) console.log(`\nMarked for a Mac, but no test that runs on this computer by itself:\n${missing.map(one => "    " + one).join("\n")}`);
+const others = programs.reduce((all, one) => all + one.others, 0);
+const isGood = !stopped && missing.length === 0 && failed.length === 0 && tests.length + empty.length + untried.length > 0;
+console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored} ignored; 0 measured; ${others} filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
 process.exitCode = isGood ? 0 : 1;
+if (flags.write) {
+  const files = Object.fromEntries(programs.map(program => [program.source, {
+    ran: ran.filter(test => test.program === program).length,
+    failed: [...new Set(failed.filter(test => test.program === program).map(test => test.name))],
+  }]));
+  // Without `isWhole` nobody can say of those that did not fail that they passed.
+  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files }));
+}
 
 if (!stopped) {
   const took = Object.fromEntries(ran.map(test => [test.is, Number(test.took.toFixed(2))]));

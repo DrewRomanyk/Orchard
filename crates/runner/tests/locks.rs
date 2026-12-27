@@ -1,6 +1,7 @@
 //! Folders that a program locked with flags or access lists, on macOS. The sandbox for checks
 //! forbids both, so none of this can pass inside Orchard.
 #![cfg(target_os = "macos")]
+#![cfg_attr(on_a_mac_too, doc = "Only a Mac has these locks")]
 
 mod common;
 

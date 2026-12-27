@@ -1,6 +1,7 @@
 //! The Host dies with SIGKILL wherever its database, git and an agent's process can disagree.
 //! After each restart the owner repeats the same tap and goes on until the phase is accepted.
 //! Then every message, edit, action and process is accounted for.
+#![cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 
 mod program;
 

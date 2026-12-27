@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
@@ -162,17 +163,22 @@ function checkChoice() {
     [["crates/store/src/waits.rs"], some("host", "store"), []],
     [["crates/store/src/host.sql"], some("host", "store"), ["killed"]],
     [["crates/core/src/cases.rs"], some("core", "host", "packs", "store"), []],
-    [["crates/runner/src/run.rs", "journeys/taps.rs"], some("host", "runner", "store"), ["killed"]],
-    [["contracts/waits/cases.json"], all, ["contracts"]],
+    [["crates/runner/src/run.rs", "journeys/taps.rs"], some("host", "runner", "store"), ["contracts", "killed"]],
+    [["contracts/waits/cases.json"], all, ["contracts", "web"]],
+    [["docs/first-tasks/README.md"], [], ["web"]],
+    [["docs/orchard.service"], some("host"), []],
+    [["crates/host/demo/overrides/pull-request.json"], some("host"), ["contracts", "killed"]],
+    [["journeys/ticket/kind.json"], some("host", "store"), ["contracts", "killed"]],
+    [["web/tests/browser/artifacts.spec.ts"], [], ["web"], ["artifacts", "panel"]],
     [["scripts/callers.mjs"], [], ["callers"], []],
     [["scripts/join.test.mjs"], [], ["join"], []],
     [["scripts/tidy.test.mjs"], [], ["tidy"], []],
     [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
     [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
-    [["kinds/jira-ticket/words.mjs"], some("host", "packs"), ["contracts", "web"], ["artifacts"], ["jira-ticket"]],
-    [["kinds/pull-request/README.md", "kinds/jira-ticket/cases/find.json"], some("host", "packs"), ["contracts", "web"], ["artifacts"], ["jira-ticket", "pull-request"]],
-    [["kinds/flag-file/main.mjs", "kinds/gone/check.mjs", "kinds/README.md"], some("host", "packs"), ["contracts", "web"], ["artifacts"]],
+    [["kinds/jira-ticket/words.mjs"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket"]],
+    [["kinds/pull-request/README.md", "kinds/jira-ticket/cases/find.json"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket", "pull-request"]],
+    [["kinds/flag-file/main.mjs", "kinds/gone/check.mjs", "kinds/README.md"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC],
     [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
     [["web/src/frame/find.ts"], [], ["web"], EVERY_SPEC],
     [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
@@ -214,6 +220,21 @@ function checkChoice() {
   }
 }
 
+// A test without the mark runs only on Linux, so a wrong mark must not be ignored in silence.
+function checkMarks() {
+  const root = process.cwd();
+  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "crates", "journeys"], { encoding: "utf8" })
+    .split("\n").filter(file => file.endsWith(".rs") && existsSync(file));
+  assert.deepEqual(wrongMarks(root, packages, files), [], "scripts/on-a-mac.mjs says how a test is marked for a Mac");
+  assert(markedPrograms(root, packages).length > 0 && taggedRuns(root).length > 0, "Nothing is marked for a Mac");
+  // Whoever changes these has to try it on a Mac.
+  const why = (...files) => whatToCheck(files, {}, undefined, file => needsAMac(root, packages, file)).mac;
+  const mac = ["crates/runner/src/sandbox/mac.rs", "crates/runner/src/group.rs", "crates/host/src/data.rs", "journeys/run-through-a-plugin.rs",
+    "runners/t3-code/leftovers.mjs", "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
+  assert.deepEqual(why(...mac, "crates/runner/src/sandbox/linux.rs", "crates/runner/tests/way_in.rs", "crates/core/src/lib.rs", "README.md"), mac);
+  assert.deepEqual(why("Cargo.lock"), ["Cargo.lock"]);
+}
+
 // Whatever changed has to be seen, or the choice above is about too little.
 function checkChanged() {
   const folder = mkdtempSync(join(tmpdir(), "orchard-changed-"));
@@ -242,6 +263,7 @@ function checkChanged() {
 checkSkills();
 checkChoice();
 checkChanged();
+checkMarks();
 checkCommands();
 checkBoundaries();
 checkDocs();

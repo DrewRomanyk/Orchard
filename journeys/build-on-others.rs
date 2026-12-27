@@ -2745,6 +2745,10 @@ fn a_start_waits_while_the_repository_of_the_other_project_is_gone() {
 fn a_commit_that_is_gone_hides_no_other_merge() {
     let place = Place::new();
     scripts(&place);
+    // The same change in the same second would be the same commit, and then both are merged.
+    let own = "call take_messages {}\nappend chimes.txt x\n\
+               call finish_phase {\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+    place.script("chimes.implement", own);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     let [alarms, chimes] = ["Alarms", "Chimes"].map(|title| orchard.add_task(&project, title));

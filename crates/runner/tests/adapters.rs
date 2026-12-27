@@ -1,4 +1,5 @@
 //! Command lines and output of each tool. No tool is started here.
+#![cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 
 use std::{
     fs,

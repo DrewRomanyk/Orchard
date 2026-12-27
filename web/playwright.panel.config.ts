@@ -10,6 +10,8 @@ process.env.PLAYWRIGHT_BROWSERS_PATH ||= "0";
 export default defineConfig({
   ...base,
   testDir: "tests/panel",
+  // Elsewhere what Safari's engine needs can be missing.
+  tag: "@mac",
   use: { locale: "en-GB", trace: "off" },
   projects: [
     // Without Google Chrome the whole Chromium: its small one without a window gives a frame no process of its own.

@@ -1,5 +1,6 @@
 //! Real programs, most of them hostile.
 #![cfg(unix)]
+#![cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]
 
 use std::{
     fs,

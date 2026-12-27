@@ -1,5 +1,6 @@
 //! A model works through `orchard mcp`, a real process that speaks MCP, against a real Host.
 #![cfg(unix)]
+#![cfg_attr(on_a_mac_too, doc = "A port that somebody else takes")]
 
 mod host;
 #[path = "../crates/runner/tests/common/own_program.rs"]

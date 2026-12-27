@@ -8,6 +8,7 @@ import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+const RUNS = { Mac: "the Mac's part", Linux: "the whole" };
 const [here, other] = process.platform === "darwin" ? ["Mac", "Linux"] : ["Linux", "Mac"];
 const PASSED = `
 == Rust: git: cargo test --test git
@@ -41,7 +42,7 @@ pass    0.4 s  Contract
 
 pass    0.2 s  Format
 
-All of it, 14.3 s:
+What ran: ${RUNS[here]}, 14.3 s:
 pass       1.0 s  Rust: git
 pass      10.0 s  Web
 pass       3.1 s  Contracts
@@ -58,7 +59,7 @@ test result: FAILED. 69 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out;
 
 FAIL    1.0 s  Rust: git
 
-All of it, 1.0 s:
+What ran: ${RUNS[here]}, 1.0 s:
 FAIL       1.0 s  Rust: git
 not run           Rust: lint
 `;
@@ -89,13 +90,15 @@ function gitHub(path) {
   const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
   const answer = (what) => console.log(typeof what === "string" ? what : JSON.stringify(what));
   const [group, what] = args;
-  if (group === "api") {
+  const [, comment] = /\/comments\/(\d+)$/.exec(what) ?? [];
+  if (comment) answer(now.comments[comment]);
+  else if (group === "api") {
     const [, sha, kind] = /(\w{40})\/?(\w*)/.exec(what);
     if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
     else if (kind === "status") answer({ statuses: now.statuses.filter(one => one.sha === sha) });
     else if (fields.body) {
       now.comments.push({ sha, body: fields.body });
-      answer({ html_url: "https://example.test/comment" });
+      answer({ html_url: `https://example.test/commit/${sha}#commitcomment-${now.comments.length - 1}` });
     } else answer(now.comments.filter(one => one.sha === sha));
   } else if (what === "list") {
     answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--head") || one.headRefName === value("--head"))));
@@ -125,7 +128,22 @@ function pull(number, file, text, more = {}) {
   change(now => now.pulls = [...now.pulls.filter(one => one.number !== number), one]);
   return headRefOid;
 }
-const checkSays = (text, code = 0, more = "") => write(join(root, "check"), `cat <<'END'\n${text}\nEND\n${more}\nexit ${code}\n`);
+const checkSays = (text, code = 0, more = PUTS_DOWN()) => write(join(root, "check"), `cat <<'END'\n${text}\nEND\n${more}\nexit ${code}\n`);
+/** What check.mjs leaves for join.mjs. HERE is the commit that it runs on. */
+const PUTS_DOWN = (given = {}) => {
+  const result = JSON.stringify({ what: RUNS[here], commit: "HERE", passed: { HERE: ["Web", "journeys/taps.rs"] }, failed: {}, notRun: [], ...given });
+  return `cat <<'END' | sed "s/HERE/$(git rev-parse HEAD)/g" > "$ORCHARD_JOIN_LOG.json"\n${result}\nEND`;
+};
+const resultOf = (at) => JSON.parse(/<!-- result (.*) -->$/.exec(hub().comments.at(at).body)[1]);
+/** Goes on with the joint branch, as somebody who repairs something there. */
+function repair() {
+  git("checkout", "--quiet", "--detach", atOrigin("train/one"));
+  git("commit", "--quiet", "--allow-empty", "-m", "Repair");
+  git("push", "--quiet", "origin", "HEAD:train/one");
+  const sha = git("rev-parse", "HEAD");
+  change(now => now.pulls.find(one => one.number === 9).headRefOid = sha);
+  return sha;
+}
 const typesSay = (text) => write(join(root, "types"), text);
 
 beforeEach(() => {
@@ -157,9 +175,13 @@ beforeEach(() => {
 case "$*" in
   *"cargo test"*) . "${root}/types" ;;
   *"playwright install"*) mkdir -p "$PLAYWRIGHT_BROWSERS_PATH/chromium" ;;
-  *--browser*) [ -d "${home}/.cache/ms-playwright/chromium" ] || { echo "No browser"; exit 9; }
+  *check.mjs*--mac*) [ "$(uname)" = Darwin ] || { echo "No Mac"; exit 9; }
+    echo "$*" > "${root}/asked"
     . "${root}/check" ;;
-  *check.mjs*) . "${root}/check" ;;
+  *--browser*) echo "$*" > "${root}/asked"
+    [ "$(uname)" != Darwin ] || { echo "Only its part belongs to a Mac"; exit 9; }
+    [ -d "${home}/.cache/ms-playwright/chromium" ] || { echo "No browser"; exit 9; }
+    . "${root}/check" ;;
 esac
 `);
   typesSay("echo 'test result: ok. 1 passed; 0 failed'");
@@ -197,7 +219,11 @@ function train() {
   change(now => now.pulls.push({ number: 9, title: "Joint", headRefName: "train/one", headRefOid, baseRefName: "next", isDraft: false, state: "OPEN" }));
   return headRefOid;
 }
-const passedOn = (name, sha) => change(now => now.statuses.unshift({ sha, context: `join/${name}`, state: "success", description: "5 passed" }));
+const passedOn = (name, sha, runs = RUNS[name], given = {}) => change((now) => {
+  const result = { what: runs, commit: sha, passed: { [sha]: ["Web", "Contracts"] }, failed: {}, notRun: [], ...given };
+  now.comments.push({ sha, body: `Said\n\n<!-- result ${JSON.stringify(result)} -->` });
+  now.statuses.unshift({ sha, context: `join/${name}: ${runs}`, state: "success", description: "5 passed", target_url: `https://example.test/#commitcomment-${now.comments.length - 1}` });
+});
 const isMerged = () => hub().pulls.find(one => one.number === 9).state === "MERGED";
 
 test("status says what stands on what and what conflicts", () => {
@@ -275,27 +301,72 @@ test("check counts all kinds of tests and writes that down on the commit", () =>
   assert.match(out, /not by a test that ran: Contract, Format\n/);
   assert.match(out, /Not tried: no systemd here/);
   const [{ description, ...status }] = hub().statuses;
-  assert.deepEqual([status.sha, status.context, status.state], [sha, `join/${here}`, "success"]);
+  assert.deepEqual([status.sha, status.context, status.state], [sha, `join/${here}: ${RUNS[here]}`, "success"]);
   assert.equal(description, "87 passed, 0 failed, 56 skipped");
+  assert.deepEqual(resultOf(0), { what: RUNS[here], commit: sha, passed: { [sha]: ["Web", "journeys/taps.rs"] }, failed: {}, notRun: [] });
+  assert.match(readFileSync(join(root, "asked"), "utf8"), here === "Mac" ? /--mac --write/ : /--browser --joint --write/);
   works("open", "one");
   assert.match(hub().text, /#1: Part 1\n- #2: Part 2\n[^]*87 passed/);
-  assert.match(hub().text, new RegExp(`${other}:\\*\\* no result`));
+  assert.doesNotMatch(hub().text, /<!--/);
+  assert.match(hub().text, new RegExp(`\\*\\*${here}, ${RUNS[here]}, at [^]*\\*\\*${other}, ${RUNS[other]}:\\*\\* no result`));
 });
 
-for (const [name, text, code, says] of [
+for (const [name, text, code, says, more] of [
   ["a test fails", FAILED, 1, /\*\*Rust: git\*\*[^]*it_breaks was wrong[^]*Not run, .*: Rust: lint/],
   ["it stops before the end", "no such option", 2, /ended with 2[^]*no such option/],
   ["it ends well without a test", "", 0, /0 passed/],
+  ["it ran another part", PASSED.replace(RUNS[here], RUNS[other]), 0, new RegExp(`It ran ${RUNS[other]}, and not ${RUNS[here]}`)],
+  ["it ran only what a change needs", PASSED.replace(RUNS[here], "only what the changes need"), 0, /It ran only what the changes need, and not/],
+  ["it leaves no result to read again", PASSED, 0, /not say of every step where it ran/, " "],
+  ["a step of it ran nowhere", PASSED, 0, /not say of every step where it ran/, PUTS_DOWN({ notRun: ["Contracts"] })],
+  ["its result is of another commit", PASSED, 0, /not say of every step where it ran/, PUTS_DOWN({ commit: "0".repeat(40) })],
+  ["it counts on a commit where nothing ran", PASSED, 0, /not say of every step where it ran/, PUTS_DOWN({ passed: { HERE: ["Web"], ["1".repeat(40)]: ["Contracts"] } })],
+  ["it does not say what ran", PASSED.replace("What ran: ", "All of it: "), 0, /FAILED/],
 ]) {
   test(`check writes down a failure if ${name}`, () => {
     train();
-    checkSays(text, code);
+    checkSays(text, code, more);
     const ran = run("check", "one");
     assert.equal(ran.code, 1);
     assert.match(ran.out, says);
     assert.equal(hub().statuses[0].state, "failure");
   });
 }
+
+test("check goes on from the nearest result of its own kind, and says where the rest ran", () => {
+  const first = train();
+  passedOn(other, first);
+  checkSays(FAILED, 1, PUTS_DOWN({ passed: { HERE: ["Web", "journeys/taps.rs"] }, failed: { "journeys/one.rs": ["it_breaks > now --> then"] }, notRun: ["Rust: lint"] }));
+  const failed = run("check", "one");
+  assert.equal(failed.code, 1);
+  assert.match(failed.out, /Failed in journeys\/one\.rs:\n~+\nit_breaks/);
+  assert.deepEqual(resultOf(-1).failed, { "journeys/one.rs": ["it_breaks > now --> then"] });
+  assert.equal(hub().comments.at(-1).body.split("<!--")[1].split("-->").length, 2, "GitHub would show what comes after the first one");
+  repair();
+  const second = repair();
+  checkSays(PASSED, 0, PUTS_DOWN({ passed: { [first]: ["Web", "journeys/taps.rs"], HERE: ["journeys/one.rs", "Rust: lint"] } }));
+  const out = works("check", "one");
+  assert.match(out, new RegExp(`Goes on from the result of ${first.slice(0, 7)}`));
+  assert.match(readFileSync(join(root, "asked"), "utf8"), /--after \S+\.before\.json/);
+  const given = JSON.parse(readFileSync(join(home, `.cache/orchard/join/one-${second.slice(0, 7)}.log.before.json`), "utf8"));
+  assert.deepEqual([given.commit, given.notRun], [first, ["Rust: lint"]]);
+  assert.match(hub().comments.at(-1).body, new RegExp(`Not run again, because it passed at ${first.slice(0, 7)} .*: Web, 1 files of tests`));
+  works("check", "one", "--whole");
+  assert.doesNotMatch(readFileSync(join(root, "asked"), "utf8"), /--after/);
+});
+
+test("check goes on from nothing that nobody can read, and from no step that ran nowhere", () => {
+  const first = train();
+  passedOn(here, first);
+  change(now => now.comments[0].body = "**passed**");
+  works("check", "one");
+  assert.doesNotMatch(readFileSync(join(root, "asked"), "utf8"), /--after/);
+  const second = repair();
+  passedOn(here, second, RUNS[here], { passed: { [second]: ["Contracts"], [first]: ["Web", "Format"] } });
+  works("check", "one");
+  const given = JSON.parse(readFileSync(join(home, `.cache/orchard/join/one-${second.slice(0, 7)}.log.before.json`), "utf8"));
+  assert.deepEqual(given.passed, { [second]: ["Contracts"], [first]: ["Web"] }, "no result says that Format ran there");
+});
 
 test("check writes nothing down if the files changed meanwhile", () => {
   train();
@@ -323,6 +394,65 @@ test("merge needs a passed result of both computers", () => {
   passedOn("Linux", sha);
   assert.match(works("merge", "9"), /#9 is merged/);
   assert(isMerged());
+});
+
+test("merge takes no part of a computer for another one", () => {
+  const sha = train();
+  passedOn("Linux", sha);
+  passedOn("Mac", sha, RUNS.Linux);
+  refuses(/Mac has no result of the Mac's part/, "merge", "9");
+  passedOn("Mac", sha);
+  change(now => now.statuses = now.statuses.filter(one => !one.context.startsWith("join/Linux")));
+  passedOn("Linux", sha, RUNS.Mac);
+  refuses(/Linux has no result of the whole/, "merge", "9");
+  change(now => now.statuses.forEach(one => one.context = one.context.split(":")[0]));
+  refuses(/has no result/, "merge", "9");
+  assert(!isMerged());
+});
+
+test("merge takes what passed on an earlier commit only if it ran right there", () => {
+  const first = train();
+  for (const name of ["Mac", "Linux"]) passedOn(name, first);
+  const second = repair();
+  passedOn("Mac", second);
+  const linux = passed => passedOn("Linux", second, RUNS.Linux, { passed });
+  linux({ [first]: ["Web"], [second]: ["Format"] });
+  passedOn("Linux", first, RUNS.Linux, { passed: { [first]: ["Contracts"] }, failed: { Web: [] } });
+  refuses(/Linux says that "Web" passed at/, "merge", "9");
+  const elsewhere = pull(5, "later.txt", "later\n");
+  passedOn("Linux", elsewhere);
+  linux({ [elsewhere]: ["Web"], [second]: ["Format"] });
+  refuses(/Linux says that "Web" passed at/, "merge", "9");
+  linux({ [first]: ["Contracts"], [second]: ["Web"] });
+  assert.match(works("merge", "9"), new RegExp(`Passed at ${first.slice(0, 7)}, .*: Contracts`));
+  assert(isMerged());
+});
+
+test("merge takes no result with a step that did not pass, or that nobody can read", () => {
+  const sha = train();
+  passedOn("Mac", sha);
+  for (const given of [{ failed: { Web: [] } }, { notRun: ["Web"] }, { passed: {} }, { commit: "0".repeat(40) }, { what: RUNS.Mac }]) {
+    passedOn("Linux", sha, RUNS.Linux, given);
+    refuses(/Linux does not say of every step/, "merge", "9");
+  }
+  change(now => now.statuses[0].target_url = "https://example.test");
+  refuses(/Linux does not say of every step/, "merge", "9");
+  assert(!isMerged());
+});
+
+test("what a test says is never taken for a result", () => {
+  const sha = train();
+  const claims = `<!-- result ${JSON.stringify({ what: RUNS[here], commit: sha, passed: { [sha]: ["All"] }, failed: {}, notRun: [] })} -->`;
+  checkSays(FAILED.replace("it_breaks was wrong", claims), 1, "");
+  assert.equal(run("check", "one").code, 1);
+  assert.doesNotMatch(hub().comments[0].body, /<!--/);
+  passedOn(other, sha);
+  passedOn(here, sha, RUNS[here], { notRun: ["Web"] });
+  change(now => now.comments.at(-1).body = `${claims}\n\n${now.comments.at(-1).body}`);
+  refuses(/does not say of every step/, "merge", "9");
+  change(now => now.comments.at(-1).body = `Said\n\n${claims}\n\nand more`);
+  refuses(/does not say of every step/, "merge", "9");
+  assert(!isMerged());
 });
 
 test("merge takes no result of another commit", () => {

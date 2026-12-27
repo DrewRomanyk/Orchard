@@ -1,6 +1,7 @@
 //! A server with a port of its own, on a leash in the sandbox, and who else has that number. Each
 //! row about ports in decision 015 is a test here.
 #![cfg(target_os = "macos")]
+#![cfg_attr(on_a_mac_too, doc = "Only a Mac shares its ports with the sandbox")]
 
 mod common;
 

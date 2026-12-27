@@ -188,7 +188,8 @@ impl Orchard {
         let place = branch(of)?;
         let scripts = self.options.stand_in.as_deref();
         Ok(match scripts {
-            Some(scripts) => place.stand_in(&scripts.join("upstreams")),
+            Some(scripts) => (place.stand_in(&scripts.join("upstreams")))
+                .looked_at_again_after(|real| fault::limit("look again at github", real)),
             None => place,
         })
     }

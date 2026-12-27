@@ -1,15 +1,20 @@
 use std::{
+    env,
     ffi::OsStr,
+    fs::File,
     io::{Read, Write},
     os::unix::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::mpsc::{self, Receiver},
     thread,
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::{
+    fs::{Access, access},
+    process::{Pid, Signal, kill_process_group},
+};
 
 use crate::{
     error::{Result, failed, refused},
@@ -67,6 +72,32 @@ fn new_enough(version: &str) -> Result<()> {
     refused(format!(
         "Orchard needs git {major}.{minor} or newer, and this is {found:?}"
     ))
+}
+
+/// Where the system would find `name` on this `PATH`. If a program gets another `PATH`, Rust starts it by
+/// its name only with a fork of the whole Host, which takes many times as long as by its place:
+/// <https://github.com/rust-lang/rust/blob/1.95.0/library/std/src/sys/process/unix/unix.rs>. `None`
+/// leaves it to the system. That is so for a script, because the system looks on if its interpreter is
+/// missing and gives it to `sh` if it names none, and for a folder that depends on where the program starts.
+fn place_on(path: &OsStr, name: &str) -> Option<PathBuf> {
+    for folder in env::split_paths(path) {
+        if !folder.is_absolute() {
+            return None;
+        }
+        let place = folder.join(name);
+        if place.is_file() && access(&place, Access::EXEC_OK).is_ok() {
+            return is_native(&place).then_some(place);
+        }
+    }
+    None
+}
+
+/// Whether it is a program of Linux or of a Mac, and no script.
+fn is_native(program: &Path) -> bool {
+    let mut first = [0; 4];
+    let read = File::open(program).and_then(|mut file| file.read_exact(&mut first));
+    let mac = [[0xcf, 0xfa, 0xed, 0xfe], [0xca, 0xfe, 0xba, 0xbe]];
+    read.is_ok() && (first == *b"\x7fELF" || mac.contains(&first))
 }
 
 /// For what works on files Orchard has already, which ends by itself.
@@ -184,10 +215,12 @@ impl Git {
     /// `dir` is always a git directory Orchard made, or the owner's own.
     /// It is never the `.git` of a folder a worker has touched.
     pub fn at(dir: &Path) -> Self {
-        let mut command = Command::new("git");
+        let path = env::var_os("PATH").unwrap_or_default();
+        let mut command = Command::new(place_on(&path, "git").unwrap_or_else(|| "git".into()));
         command
+            .arg0("git")
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", path)
             .env("LC_ALL", "C")
             .env("GIT_DIR", dir)
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -307,6 +340,43 @@ mod tests {
         let said = said(long.as_bytes(), 300);
         assert!(said.starts_with('…') && said.ends_with("error: rejected"));
         assert!(!said.contains("WARNING"), "{said}");
+    }
+
+    #[test]
+    fn a_program_is_found_where_the_system_would_find_it() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        // One without `it`, a folder of that name, a file that nobody may run, two that fit, and a script.
+        for folder in ["none", "folder/it", "text", "first", "second", "script"] {
+            fs::create_dir_all(at(folder)).unwrap();
+        }
+        for (file, mode) in [
+            ("text/it", 0o644),
+            ("first/it", 0o755),
+            ("second/it", 0o755),
+            ("script/it", 0o755),
+        ] {
+            let says = if file == "script/it" {
+                "#!/gone\n"
+            } else {
+                "\x7fELF"
+            };
+            fs::write(at(file), says).unwrap();
+            fs::set_permissions(at(file), fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let on = |folders: &[PathBuf]| place_on(&env::join_paths(folders).unwrap(), "it");
+        let all = ["none", "folder", "text", "first", "second"].map(at);
+        assert_eq!(on(&all), Some(at("first/it")));
+        assert_eq!(on(&all[..3]), None);
+        assert_eq!(on(&[at("script"), at("first")]), None);
+        // The system would look below the folder that the program starts in.
+        assert_eq!(on(&["".into(), at("first")]), None);
+        assert_eq!(on(&["bin".into(), at("first")]), None);
+        assert_eq!(on(&[at("first"), "bin".into()]), Some(at("first/it")));
+
+        let git = Git::at(dir.path()).command();
+        assert!(Path::new(git.get_program()).is_absolute(), "{git:?}");
     }
 
     #[test]
