@@ -1,5 +1,6 @@
 //! Something outside of Orchard through the real Host: a folder with a kind that a stranger wrote, the
 //! owner's yes to its files, a link to a task, its news, and an action with one tap.
+#![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
 
 mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
@@ -851,17 +852,19 @@ fn a_moment_during_which_orchard_died_is_not_told_at_once_again() {
     host.stop();
 }
 
-fn assert_gone(place: &Place, name: &str) {
-    let pid = fs::read_to_string(place.path(name)).unwrap();
+fn runs(pid: &str) -> bool {
     let found = std::process::Command::new("/bin/ps")
-        .args(["-p", &pid, "-o", "stat="])
+        .args(["-p", pid, "-o", "stat="])
         .output()
         .unwrap();
     let state = String::from_utf8(found.stdout).unwrap();
-    assert!(
-        state.is_empty() || state.trim().starts_with('Z'),
-        "{pid} still runs ({state})"
-    );
+    !state.is_empty() && !state.trim().starts_with('Z')
+}
+
+fn assert_gone(place: &Place, name: &str) {
+    let pid = fs::read_to_string(place.path(name)).unwrap();
+    let pid = pid.trim();
+    assert!(!runs(pid), "{pid} still runs");
 }
 
 #[test]
@@ -997,5 +1000,70 @@ fn a_missing_program_did_not_start_the_action() {
     let done = host.tap(&at(&artifact, "/act"), &yes);
     assert_eq!(done["state"], "refused", "{done}");
     assert_eq!(outside.says("new-menu")["percent"], 10);
+    host.stop();
+}
+
+/// It answers and ends in good order, and nobody needs what it started any more.
+#[test]
+fn a_kind_that_has_answered_leaves_nothing() {
+    let outside = Outside::new();
+    let helpers = json!(outside.place.path("helpers"));
+    outside.rewrite("main.mjs", |text| {
+        text.replace(
+            "switch (asked.question) {",
+            &format!(
+                "const {{ spawn }} = await import(\"node:child_process\");\n\
+                 for (const detached of [false, true]) {{\n  \
+                 const one = spawn(\"sleep\", [\"60\"], {{ detached, stdio: \"ignore\" }});\n  \
+                 one.unref();\n  \
+                 writeFileSync({helpers}, `${{detached}} ${{one.pid}}\\n`, {{ flag: \"a\" }});\n}}\n\
+                 switch (asked.question) {{"
+            ),
+        )
+    });
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    link(&host, &outside, "new-menu", &task);
+    host.stop();
+    let started = fs::read_to_string(outside.place.path("helpers")).unwrap();
+    assert!(started.lines().count() >= 2, "{started}");
+    let mut left = vec![];
+    for line in started.lines() {
+        let (detached, pid) = line.split_once(' ').unwrap();
+        if runs(pid) {
+            let ended = std::process::Command::new("/bin/kill").arg(pid).status();
+            assert!(ended.unwrap().success());
+            // A Mac does not say any more whose it was.
+            if detached == "false" || cfg!(target_os = "linux") {
+                left.push(line);
+            }
+        }
+    }
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Git tidies up in a session of its own after it has ended. The rest of what it started ends with it.
+#[test]
+fn what_git_detached_goes_on_after_its_end() {
+    let place = Place::new();
+    let (pid, stays) = (place.path("tidies"), place.path("stays"));
+    place.before_git(&format!(
+        "if mkdir '{once}' 2>/dev/null; then\n\
+         /usr/bin/perl -MPOSIX -e 'setsid; open F, \">\", \"{pid}.new\"; print F $$; close F; \
+         rename \"{pid}.new\", \"{pid}\"; exec \"sleep\", \"60\"' </dev/null >/dev/null 2>&1 &\n\
+         sleep 60 </dev/null >/dev/null 2>&1 &\necho $! > '{stays}'\n\
+         while [ ! -e '{pid}' ]; do sleep 0.05; done\nfi",
+        once = place.path("once").display(),
+        pid = pid.display(),
+        stays = stays.display(),
+    ));
+    let host = Orchard::start(&place);
+    host.add_project(&place);
+    assert_gone(&place, "stays");
+    let pid = fs::read_to_string(pid).unwrap();
+    assert!(runs(&pid), "it was ended with Git");
+    let ended = std::process::Command::new("/bin/kill").arg(&pid).status();
+    assert!(ended.unwrap().success());
     host.stop();
 }

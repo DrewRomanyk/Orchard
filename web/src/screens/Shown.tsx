@@ -1,9 +1,12 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Check as Checked, Phase, Project, RunChecks, SeenCheck, StopCheck as Stop, Task } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
+import { cn } from "cn";
+import { buttonVariants } from "../components/button.tsx";
 import { Check, Failed } from "../components/icons.tsx";
+import { DockBeside, DockPlace } from "../frame/Bar.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
+import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -14,16 +17,57 @@ import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { useAccounts } from "./Limit.tsx";
-import type { TaskView } from "./Task.tsx";
+import { TalkOf } from "./TaskWork.tsx";
 
-// What a phase made, each on a page of its own: its changes, its checks and its log.
+// What an agent did and made, at the right beside the task: its conversation, its changes and its checks.
 
-const Which = ({ on, choose, children }: { on: boolean; choose: () => void; children: ReactNode }) => (
-  <Button variant="outline" aria-pressed={on} className="aria-pressed:bg-accent" onClick={choose}>{on && <Check />}{children}</Button>
+export type Made = "talk" | "changes" | "checks";
+
+/** For the address of the panel. `of` is an exact commit or a set-aside ref. With `since` it is only what one try changed, which stands there as Git writes a range. */
+export const panelOf = (what: Made, { taskId, id }: Pick<Phase, "taskId" | "id">, of?: string, since?: string): string => [what, taskId, id, ...(of === undefined ? [] : [since === undefined ? of : `${since}..${of}`])].join(".");
+
+/** Opens it beside the task. From what stands `beside` another page already, it opens the task with it. */
+export const ToMade = ({ what, phase, of, since, beside, ...props }: Omit<ComponentProps<"a">, "href"> & { what: Made; phase: Phase; of?: string | undefined; since?: string | undefined; beside?: true | undefined }) =>
+  (beside ? <a {...props} href={href(["tasks", phase.taskId], { panel: panelOf(what, phase, of, since) })} /> : <PanelLink {...props} panel={panelOf(what, phase, of, since)} />);
+
+const NAMES: Record<Made, string> = { talk: "Conversation", changes: "Changes", checks: "Checks" };
+
+/** `of` is "t12.p34", and for changes "t12.p34.a41f09c2be70". */
+export function MadePanel({ what, of }: { what: Made; of: string }) {
+  const [taskId = "", phaseId, ...rest] = of.split(".");
+  const [commit, since] = rest.join(".").split("..").reverse();
+  const loaded = useRead(paths.read.task(taskId));
+  const project = useRead(paths.read.projects).value?.find((one) => one.id === loaded.value?.projectId);
+  const accounts = useAccounts().value;
+  return (
+    <DockBeside>
+      <Wait of={loaded} what="the task">
+        {(task) => {
+          const phase = task.phaseDetails.find(({ id }) => id === phaseId);
+          return (
+            <div className="@container flex min-h-full flex-col [--gutter:1rem]">
+              <PanelTitle name={`${NAMES[what]}: ${task.title}`}>{NAMES[what]}{phase && <span className="font-normal text-muted-foreground"> of <Inert text={phase.name} /></span>}</PanelTitle>
+              <div className={`mx-auto grid w-full grid-cols-[minmax(0,1fr)] gap-4 px-(--gutter) pt-4 pb-10 ${what === "changes" ? "max-w-300" : "max-w-232"}`}>
+                {!phase ? <p>This step is not here any more.</p>
+                  : what === "talk" ? <TalkOf phase={phase} task={task} accounts={accounts} />
+                  : what === "changes" ? <ChangesPage phase={phase} task={task} of={commit || undefined} since={since} />
+                  : <ChecksPage phase={phase} task={task} project={project} />}
+              </div>
+              <DockPlace />
+            </div>
+          );
+        }}
+      </Wait>
+    </DockBeside>
+  );
+}
+
+const Which = ({ on, children, ...to }: { on: boolean; phase: Phase; of?: string; children: ReactNode }) => (
+  <ToMade {...to} what="changes" aria-current={on || undefined} className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}>{on && <Check />}{children}</ToMade>
 );
 
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
-export function ChangesPage({ phase, of, since, view: { task, show } }: { phase: Phase; of: string | undefined; since: string | undefined; view: TaskView }) {
+function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | undefined; since: string | undefined; task: Task }) {
   const reviewed = task.review !== undefined;
   const runs = [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [run] : []));
   const aside = runs.find((run) => run.setAside!.ref === of);
@@ -36,15 +80,15 @@ export function ChangesPage({ phase, of, since, view: { task, show } }: { phase:
     <>
       {runs.length > 0 && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Which changes">
-          <Which on={!aside} choose={() => show("changes")}>Saved work</Which>
-          {runs.map((run) => <Which key={run.generation} on={run === aside} choose={() => show("changes", { of: run.setAside!.ref })}>Set aside from worker {run.generation}</Which>)}
+          <Which on={!aside} phase={phase}>Saved work</Which>
+          {runs.map((run) => <Which key={run.generation} on={run === aside} phase={phase} of={run.setAside!.ref}>Set aside from worker {run.generation}</Which>)}
         </div>
       )}
       {aside && <p className="note">Unfinished edits from after the last save. They may be half done. They are not part of any save, result or check, and the next worker does not get them.</p>}
-      {since !== undefined && <p className="note" role="status">This is only what {tried ? `try ${tried.n} of ${tried.of}` : "one try"} changed. <button type="button" className="link" onClick={() => show("changes", { of })}>See all changes up to there</button></p>}
+      {since !== undefined && <p className="note" role="status">This is only what {tried ? `try ${tried.n} of ${tried.of}` : "one try"} changed. <ToMade what="changes" phase={phase} of={of} className="text-primary">See all changes up to there</ToMade></p>}
       {since === undefined && saved && newest && wanted !== newest.commit && (
         <p className="note" role="status">
-          This is not the newest save. <button type="button" className="link" onClick={() => show("changes")}>See save {newest.number}</button>
+          This is not the newest save. <ToMade what="changes" phase={phase} className="text-primary">See save {newest.number}</ToMade>
         </p>
       )}
       {wanted === undefined ? <p>Nothing is saved yet.</p> : (
@@ -96,7 +140,7 @@ export function WaitsForCheck({ phase, commit, project }: { phase: Phase; commit
 const PART = "grid grid-cols-[minmax(0,1fr)] gap-2.5";
 
 /** What Orchard ran itself, and what the worker only says. */
-export function ChecksPage({ phase, view: { task, project } }: { phase: Phase; view: TaskView }) {
+function ChecksPage({ phase, task, project }: { phase: Phase; task: Task; project: Project | undefined }) {
   const dropped = task.stage === "dropped";
   const commit = phase.save?.commit;
   const checks = commit ? checksFor(commit, phase) : [];
@@ -193,7 +237,7 @@ function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: strin
 /** What an agent with the owner's own logins did outside of Orchard stands in no log. */
 export const OWN_LOGINS = "It could use your own logins, so Orchard cannot know all that it did.";
 
-/** `named`: the page says already who its last worker is, on top or in the field. */
+/** `named`: the field below says already who its last worker is. */
 export function PhaseLog({ phase, named }: { phase: Phase; named: boolean }): ReactNode {
   return (
     <>

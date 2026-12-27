@@ -56,7 +56,7 @@ export function Question({ request: r, phase, view, focus = false, correcting, c
       {(!current || r.state !== "open") && (
         <p className="text-sm text-muted-foreground">
           {(r.state === "open" ? requestWord : askedWord)[r.kind]} <When at={r.askedAt} />, about design{" "}
-          <button type="button" className="link" onClick={() => view.show("design", { rev: r.revision })}>r{r.revision}</button>{!current && ", an earlier approval"}
+          <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>{!current && ", an earlier approval"}
         </p>
       )}
       {r.original && (
@@ -85,7 +85,7 @@ export function Question({ request: r, phase, view, focus = false, correcting, c
         : byLead && !correcting && r.state === "answered" && <Button variant="outline" className="justify-self-start" onClick={() => setCorrecting(true)}>Correct this</Button>}
       <More title="What it tried">{() => (
         <>
-          <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about design <button type="button" className="link" onClick={() => view.show("design", { rev: r.revision })}>r{r.revision}</button>.</p>
+          <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about design <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>.</p>
           <Said by="The worker’s goal"><Doc text={own.goal} top={5} /></Said>
           {own.attempts.length > 0 && <Said by="What the worker says it tried"><ul>{own.attempts.map((a, i) => <li key={i}><Prose text={a} /></li>)}</ul></Said>}
         </>
@@ -235,7 +235,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
           <legend className={replaces ? "font-semibold" : "sr-only"}>{replaces ? "Your answer instead" : "Your answer"}</legend>
           <Choices cards>
             {asked.options.map((o, i) => (
-              <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => set({ choice: i })} title={<><Inert text={o.label} />{i === suggested && <span className="ml-2 rounded-sm bg-accent px-1.75 py-0.5 text-sm text-primary">Suggested</span>}</>}><Inert text={o.consequence} /></Choice>
+              <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => set({ choice: i })} title={<><Inert text={o.label} />{i === suggested && <> <span className="rounded-sm bg-accent px-1.75 py-0.5 text-sm text-primary">Suggested</span></>}</>}><Inert text={o.consequence} /></Choice>
             ))}
             <Choice group={r.id} checked={words.choice === NONE} onChoose={() => set({ choice: NONE })} title="Something else" />
           </Choices>
@@ -344,7 +344,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
           working: was.working, waiting: was.waiting.map((m) => m.id), ...was.pause,
         }, {
-          say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: `phase-${r.phaseId}`,
+          say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: "title",
         })}>{starts && account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Ask the Lead"}</Act>
     </div>
   );

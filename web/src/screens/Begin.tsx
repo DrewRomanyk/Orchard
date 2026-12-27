@@ -16,7 +16,7 @@ import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
-import { CheckSign } from "./Shown.tsx";
+import { CheckSign, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
@@ -241,7 +241,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
             <p className="note">
               {count(aside.files, "file")} changed {phase.save ? "after that save" : `and ${aside.files === 1 ? "was" : "were"} not saved`}. {aside.files === 1 ? "It is" : "They are"} set aside
               as unfinished, and the next worker does not get {aside.files === 1 ? "it" : "them"}.{" "}
-              <button type="button" className="link" onClick={() => view.show("changes", { of: aside.ref })}>See what was set aside</button>
+              <ToMade what="changes" phase={phase} of={aside.ref} beside={view.beside} className="text-primary">See what was set aside</ToMade>
             </p>
           )}
           {last.kept && (
@@ -334,7 +334,7 @@ export function StopNow({ phase, task, cancel }: { phase: Phase; task: Task; can
       </p>
       <div className="btns">
         <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send(paths.phase(phase.id) + "/stop", { generation: was.run.generation }, {
-          say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: `phase-${phase.id}`,
+          say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: "title",
         })}>Stop now</Act>
         <Button variant="outline" onClick={cancel}>Keep working</Button>
       </div>

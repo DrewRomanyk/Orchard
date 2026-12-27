@@ -197,14 +197,9 @@ export function useChange(near = FRAME, keep = false): Change {
   const [busy, setBusy] = useState(false);
   const place = useId();
   const used = useRef(new Set<string>());
-  const mounted = useRef(true);
   useEffect(() => {
-    mounted.current = true;
     const all = used.current;
-    return () => {
-      mounted.current = false;
-      if (!keep) for (const at of all) host.forget(at);
-    };
+    return () => { if (!keep) for (const at of all) host.forget(at); };
   }, [host, keep]);
 
   const send: Change["send"] = async (path, body, then) => {
@@ -218,7 +213,8 @@ export function useChange(near = FRAME, keep = false): Change {
     const outcome = await host.change(path, body, then.shows, at, then.copies);
     const stayed = location.hash === from;
     const samePage = parse(location.hash).path.join("/") === parse(from).path.join("/");
-    if (mounted.current) setBusy(false);
+    // Also on a page that is unseen behind a panel now, because it comes back as it is.
+    setBusy(false);
     if (outcome.kind === "done") {
       say(typeof then.say === "string" ? then.say : then.say(outcome.value));
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);

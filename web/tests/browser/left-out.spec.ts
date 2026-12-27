@@ -49,17 +49,17 @@ test("the owner goes on without a review, and it is said wherever the task count
 
   await part.getByRole("button", { name: NAME }).click();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { rest: { publication: 1, resultId: task.phaseDetails[0]!.result!.id, phaseIds: ["t-index-review"] } } });
-  // Above the title, and at its step.
+  // Above the title, and at its step. The focus is at the top, where both stand.
   await expect(standing(page)).toContainText("Accepted, without Review");
-  await expect(step(page, "Review")).toHaveAccessibleName(/^Review ?, left out$/);
-  await expect(step(page, "Review")).toBeFocused();
+  await expect(step(page, "Review")).toHaveText(/, left out$/);
+  await expect(page.locator("#main h1")).toBeFocused();
   await audit(page);
 
   const back = await more(page, `${BACK}…`);
   await expect(back).toContainText("Whatever waits until this task is accepted waits again.");
   await back.getByRole("button", { name: "Bring it back" }).click();
   await expect(standing(page)).toContainText("Ready to continue");
-  await expect(step(page, "Review")).toHaveAccessibleName(/^Review ?, now$/);
+  await expect(step(page, "Review")).toHaveText(/, needs you$/);
 
   await (await more(page, `${NAME}…`)).getByRole("button", { name: NAME }).click();
   const card = page.getByRole("region", { name: "Pull request" });
@@ -76,7 +76,7 @@ test("the owner goes on without a review, and it is said wherever the task count
   await expect(card).toContainText("Opening on tide/timer…");
   orchard.mock.sent(task);
   // It went out like this, so nobody brings it back. That it was the owner's choice stands with the other facts.
-  await expect(step(page, "Checks and reviewers")).toHaveAttribute("aria-current", "page");
+  await expect(step(page, "Pull request")).toHaveAttribute("aria-current", "step");
   expect(await offered(page)).not.toContain(`${BACK}…`);
   await page.getByText("Details", { exact: true }).click();
   await expect(page.getByRole("definition").filter({ hasText: /^Review, / })).toBeVisible();
@@ -171,7 +171,7 @@ test("it is said where others waited for it, and nothing comes back after a merg
   // Nobody can read it now, and it stays merged.
   task.plan.words = [{ number: 7, by: "repository", point: "merged", reached: true, resultId, proof: "", at: "2026-12-21T09:00:00Z", readAt: "2026-12-21T09:00:00Z", fresh: false }];
   await orchard.open("tasks/t-index");
-  await expect(step(page, "Review")).toHaveAccessibleName(/^Review ?, left out$/);
+  await expect(step(page, "Review")).toHaveText(/, left out$/);
   expect(await offered(page), "it is merged like this").not.toContain(`${BACK}…`);
 });
 

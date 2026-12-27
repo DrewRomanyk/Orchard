@@ -50,7 +50,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await page.goto(`${orchard.url}#${task}`);
 
   const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
-  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Checks The one that must pass did" })).toBeVisible();
   // The check may have ended while the result was on screen. Then the page asks to read that first.
   const read = page.getByRole("button", { name: "I read what changed" });
   await expect(async () => {
@@ -58,9 +58,9 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
     await expect(accept).toBeEnabled({ timeout: 500 });
   }).toPass();
   await accept.click();
-  await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, done$/);
+  await expect(step(page, "Implement")).toHaveText(/, done$/);
   // The next phase started by itself, because the owner had said so.
-  await expect(step(page, "Verify")).toHaveAccessibleName(/^Verify ?, now$/);
+  await expect(step(page, "Verify")).toHaveText(/, now$/);
 
   const git = (...args: string[]) => execFileSync("git", args, { cwd: orchard.repo, encoding: "utf8" }).trim();
   const added = () => git("branch", "--list", "--format=%(refname:short)", "orchard/*");

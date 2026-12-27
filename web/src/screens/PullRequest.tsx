@@ -44,7 +44,7 @@ export function PullRequestPart({ task, project, quiet = false, next, ...open }:
   const may = task.stage === "on_its_way" && result !== undefined && !task.plan.merged.includes(result);
   const sent = task.pullRequest;
   const box = (inside: ReactNode) => (
-    <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-3">
+    <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-3 not-has-[>:not(h2,:empty)]:absolute">
       <h2 id={HEAD} tabIndex={-1} className="sr-only">Pull request</h2>
       {inside}
     </section>
@@ -211,20 +211,9 @@ function Stays({ number, says, address }: { number: number; says: { title: strin
 }
 
 /** What goes where, as whom, and who can read it there. */
-export const Goes = ({ of: { of: { sends }, title } }: { of: Ready }) => (
+const Goes = ({ of: { of: { sends }, title } }: { of: Ready }) => (
   <>{sends.onto ? <>A commit onto #{sends.onto}</> : <>“<Inert text={title} />”</>} goes to <Name of={sends.repository} /> as <Inert text={sends.author} />. {sends.public ? "Everybody can read it." : sends.internal ? "Everybody in the company that owns it can read it." : "It is private."}</>
 );
-
-/**
- * Whether that line says all there is to know before the tap. It names whatever `WhatGoes` says beside the line, so
- * something new there needs its place here.
- */
-export function goesPlainly(task: Task, { of, written, problem, title, text }: Ready): boolean {
-  const { sends, leaves } = of;
-  return !of.wish && !problem && !leaves.length && !sends.programs.length && !of.programsUnsure && !sends.notPassed.length && !of.mergedUnsure && of.conflicts?.length === 0
-    && !sends.becomes?.byItself.length && !of.create?.unsure && !(sends.onto && of.stays) && !written.old && !written.oldTitle && !withoutOf(task.phaseDetails) && !(of.instead && task.pullRequest?.state === "half")
-    && seen(title) === title && seen(text) === text && !text.includes("<!--");
-}
 
 /** What is usual needs no words: a private repository, the base that the project has for it, no program that comes along, and Orchard's own way to open it. See decision 014. */
 const isUsual = ({ sends, programsUnsure }: PullRequest, upstream: Project["upstream"]): boolean =>
@@ -409,7 +398,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
         <div className="flex flex-wrap items-center gap-2">
           {state && <PrBadge state={state} />}
           {link}
-          <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} />{sent.allowedBy && " · by rule"}</span>
+          <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} /></span>
         </div>
       )}
       {problem}
@@ -436,18 +425,23 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
         </Decide>
       )}
       {sent.state === "half" && may && <Finish task={task} sent={sent} own={own} anew={() => { look(anew(sent)); focusOn(HEAD); }} />}
-      <More title="What was sent">{() => (
-        <Facts rows={[
-          [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
-          ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
-          ["Commit", <code>{short(sent.commit)}</code>],
-          [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
-          ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
-        ]} />
-      )}</More>
+      {sent.state !== "opened" && <WhatWasSent sent={sent} />}
     </>
   );
 }
+
+/** Who let it go out, and what that was. */
+export const WhatWasSent = ({ sent }: { sent: SentPullRequest }) => (
+  <More title="What was sent">{() => (
+    <Facts rows={[
+      [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
+      ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
+      ["Commit", <code>{short(sent.commit)}</code>],
+      [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
+      ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
+    ]} />
+  )}</More>
+);
 
 /** What reopening leaves at GitHub, for the owner to read before that tap. */
 export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest }) {

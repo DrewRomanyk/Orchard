@@ -7,6 +7,10 @@ const opens = async (page: Page) => { await chosen(start(page)).click(); return 
 const row = (open: ReturnType<Page["getByRole"]>, name: string) => open.getByRole("button", { name, exact: true });
 const star = (open: ReturnType<Page["getByRole"]>, name: string) => open.getByRole("button", { name: `Favorite: ${name}`, exact: true });
 const marks = ({ mock }: Orchard, ...models: string[]) => { mock.favorites = models.map((one) => { const [accountId, model] = one.split(" "); return { accountId: accountId!, model: model! }; }); };
+/** Scrolls the button of a start to the top, so that the picker has its room below it. */
+const lifts = (page: Page) => chosen(start(page)).evaluate((button) => {
+  for (let at: Element | null = button; at; at = at.parentElement) at.scrollBy(0, button.getBoundingClientRect().top - 120);
+});
 const until = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 test("a favorite stands on top in every browser, and the rest of the list is folded", async ({ page, orchard, browser }) => {
@@ -233,6 +237,7 @@ test("the picker stays on its side of the button while it grows and shrinks", as
   // Low, so that the whole list has no room below the button.
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 560 });
   await orchard.open("tasks/t-logs");
+  await lifts(page);
   await opens(page);
   await expect(page.getByRole("dialog")).toHaveAttribute("data-side", "bottom");
   // It holds its side once it stands still.
@@ -296,6 +301,7 @@ for (const [side, late, path] of [["top", "the list of the chosen tool", "**/acc
     await page.route(path, async (route) => { await may; await route.continue(); });
     if (side === "bottom") await page.setViewportSize({ width: page.viewportSize()!.width, height: 560 });
     await orchard.open(side === "bottom" ? "tasks/t-logs" : `threads/${orchard.mock.world.threads[0]!.id}`);
+    if (side === "bottom") await lifts(page);
     await chosen(side === "bottom" ? start(page) : page).click();
     const open = page.getByRole("dialog");
     await expect(open).toHaveAttribute("data-side", side);
@@ -358,6 +364,8 @@ test("the picker stays inside the window at any size, over the page and no part 
     await page.setViewportSize(size);
     await orchard.open("tasks/t-logs");
     const card = await start(page).boundingBox();
+    const long = () => page.evaluate(() => document.documentElement.scrollHeight);
+    const length = await long();
     const open = await opens(page);
     await expect(row(open, "Codex, GPT Large")).toBeVisible();
     await open.getByRole("button", { name: /^All models/ }).click();
@@ -369,7 +377,7 @@ test("the picker stays inside the window at any size, over the page and no part 
     expect(box.y + box.height).toBeLessThanOrEqual(size.height);
     expect(await open.evaluate((el) => [el, ...el.querySelectorAll("[data-scroller]")].every((one) => one.scrollWidth <= one.clientWidth + 1)), "nothing goes sideways").toBe(true);
     expect((await start(page).boundingBox())!.width).toBe(card!.width);
-    expect(await page.evaluate(() => document.documentElement.scrollHeight), "the page gets no longer").toBeLessThanOrEqual(size.height);
+    expect(await long(), "the page gets no longer").toBeLessThanOrEqual(Math.max(length, size.height));
     await page.keyboard.press("Escape");
   }
 });

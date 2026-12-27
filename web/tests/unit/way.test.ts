@@ -12,8 +12,8 @@ const task = (phases: Phase[], more: object = {}) => ({
 const github = { upstream: { host: "github.com" } } as Project;
 const now = (of: Task, project?: Project) => keyOf(nowAt(of, project));
 const at = (of: Task, address: string, project?: Project) => {
-  const { at, tab, log, phase } = placeIn(of, project, new URLSearchParams(address));
-  return [keyOf(at), tab ?? (log ? "log" : ""), phase?.id];
+  const { at, named, leads, made } = placeIn(of, project, new URLSearchParams(address));
+  return [keyOf(at), made ? `${made.what} of ${made.phase.id}` : [leads, named?.id].filter(Boolean).join(" ")];
 };
 
 test("a task is at one step, from its design to its merge", () => {
@@ -45,16 +45,25 @@ test("the way has the task's own phases and only what follows them", () => {
 
 test("every address that a task ever had leads to its place", () => {
   const of = task([phase("build", "done"), phase("review", "result")], { requests: [{ id: "q", phaseId: "build" }] });
-  for (const [address, place] of [
-    ["", ["ok", "", "review"]], ["phase=build", ["phase-build", "", "build"]], ["phase=review", ["ok", "", "review"]], ["phase=gone", ["ok", "", "review"]],
-    ["question=q", ["phase-build", "", "build"]], ["phase=build&question=q&correct=1", ["phase-build", "", "build"]], ["question=gone", ["ok", "", "review"]],
+  for (const [address, leads] of [
+    ["", ""], ["phase=build", "changes build"], ["phase=review", "review"], ["phase=gone", ""], ["question=q", "build"], ["phase=build&question=q&correct=1", "build"], ["question=gone", ""],
     ...["show", "view", "beside"].flatMap((word) => [
-      [`${word}=design`, ["design", "", "review"]], [`${word}=changes`, ["ok", "changes", "review"]], [`${word}=checks&phase=build`, ["phase-build", "checks", "build"]],
-      [`${word}=log`, ["phase-review", "log", "review"]], [`${word}=overview`, ["ok", "", "review"]], [`${word}=nothing`, ["ok", "", "review"]],
+      [`${word}=design`, "design"], [`${word}=changes`, "changes of review"], [`${word}=checks&phase=build`, "checks of build"],
+      [`${word}=log`, "talk of review"], [`${word}=overview`, ""], [`${word}=nothing`, ""], [`${word}=constructor`, ""],
     ] as const),
-    ["show=ok", ["ok", "", "review"]], ["show=merged", ["merged", "", "review"]], ["send=one.1", ["pull-request", "", "review"]], ["text=1", ["ok", "", "review"]],
-  ] as const) assert.deepEqual(at(of, address, github), place, address);
-  assert.equal(at(task([phase("build", "done")], { pullRequest: { state: "opened", resultId: "res-build" } }), "send=one.1", github)[0], "reviewers");
+    ["show=ok", ""], ["show=merged", "changes"], ["show=pull-request", "changes"], ["show=build", "changes"], ["show=rollout", "rollout"], ["send=one.1", ""], ["text=1", ""],
+  ] as const) assert.deepEqual(at(of, address, github), ["ok", leads], address);
+});
+
+test("only the design that waits or that the owner edits takes the bar, whatever the address says", () => {
+  const edit = { design: { latest: { number: 2 }, publication: { revision: 1 }, edit: {} } };
+  const asks = [phase("build", "asks"), phase("review", "blocked")];
+  const place = (of: Task, address: string, edits = false) => { const { at, leads } = placeIn(of, github, new URLSearchParams(address), edits); return [keyOf(at), leads]; };
+  assert.deepEqual(place(task(asks), "show=design"), ["phase-build", "design"], "an approved one is only there to read");
+  assert.deepEqual(place(task(asks), "show=design", true), ["design", undefined]);
+  assert.deepEqual(place(task(asks, edit), "show=design"), ["design", undefined]);
+  assert.deepEqual(place(task(asks, edit), "show=design&rev=1"), ["design", "design"], "an older one is not what is asked");
+  assert.deepEqual(place(task(asks, { ...edit, stage: "dropped" }), "show=design", true), ["phase-build", "design"]);
 });
 
 test("a newer revision of the design comes first, unless the worker needs the owner", () => {
@@ -63,4 +72,7 @@ test("a newer revision of the design comes first, unless the worker needs the ow
     assert.equal(at(task([phase("build", status), phase("review", "blocked")], edit), "")[0], place, status);
   }
   assert.equal(at(task([phase("build", "working")], { ...edit, stage: "dropped" }), "")[0], "phase-build");
+  const done = task([phase("build", "done")], edit);
+  assert.deepEqual([at(done, "", github)[0], at(done, "send=one.1", github)[0]], ["design", "pull-request"], "whoever came to send it gets the form");
+  assert.equal(at(task([phase("build", "working")], edit), "send=one.1", github)[0], "design", "there is nothing to send");
 });

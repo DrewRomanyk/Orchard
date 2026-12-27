@@ -214,7 +214,7 @@ test("a start in a paused project lets that task go on, until the owner holds it
   await audit(page);
   await takes(start, /Codex/);
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
-  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /at work on/ })).toBeVisible();
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { pause: 1, pace: 0 } });
 
   const goes = page.getByRole("region", { name: "This task goes on" });
@@ -223,7 +223,7 @@ test("a start in a paused project lets that task go on, until the owner holds it
   await goes.getByRole("button", { name: "Hold it again" }).click();
   await expect(card(page).getByRole("heading")).toBeFocused();
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/tasks/t-logs/hold", body: { pause: 1, pace: 1 } });
-  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /at work on/ })).toBeVisible();
   await card(page).getByRole("button", { name: "Resume this task" }).click();
   await expect(goes.getByRole("heading")).toBeFocused();
   expect(orchard.sent()[2]).toMatchObject({ path: "/api/tasks/t-logs/go-on", body: { pause: 1, pace: 2 } });
@@ -290,7 +290,7 @@ test("an agent whose news came meanwhile stands beside the tap that lets it go o
   await expect(page.getByRole("region", { name: "This task goes on" })).toBeVisible();
   mock.startApproved(mock.task("t-logs"));
   mock.changed(["t-logs"]);
-  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /at work on/ })).toBeVisible();
   expect(mock.task("t-logs").phaseDetails[0]!.run!.generation).toBe(2);
 });
 
@@ -321,7 +321,7 @@ test("a page from before a pause starts nothing until its owner read about the p
   await expect(changed(dock(page))).toContainText("what you said about this task while its project is paused");
   await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await tap.click();
-  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /at work on/ })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ pause: 1, pace: 5 });
 });

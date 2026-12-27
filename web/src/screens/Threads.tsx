@@ -7,9 +7,10 @@ import type { Account, PutAway, SeeThread, StartThread, Thread, ThreadMessage } 
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { Dots, Plus } from "../components/icons.tsx";
+import { Dots, Outside, Plus } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { ThreadGlyph } from "../frame/Glyph.tsx";
+import { PanelTitle } from "../frame/SidePanel.tsx";
 import { CLEANS_UP, Composer, Field, Known, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
@@ -190,6 +191,25 @@ export function ThreadPage({ id }: { id: string }) {
           <Became thread={thread} />
           <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} foot={<Reply thread={thread} talk={talk} accounts={accounts} />} />
           <Seen key={`seen ${id}`} thread={thread} talk={talk} />
+        </div>
+      )}
+    </WaitPage>
+  );
+}
+
+/** The same conversation beside another page, such as the task that came out of it. */
+export function ThreadPanel({ id }: { id: string }) {
+  const [thread, talk] = [useRead(paths.read.thread(id)), useRead(paths.read.threadTalk(id))];
+  const accounts = useAccounts().value;
+  return (
+    <WaitPage of={together({ thread, talk })} name="thread">
+      {({ thread, talk }) => (
+        <div className="flex grow flex-col">
+          <PanelTitle name={thread.begins} end={<a href={href(["threads", id])} aria-label="Open thread" title="Open thread" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}><Inert text={thread.begins} /></PanelTitle>
+          <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3">
+            <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} foot={<Reply thread={thread} talk={talk} accounts={accounts} />} />
+            <Seen key={`seen ${id}`} thread={thread} talk={talk} />
+          </div>
         </div>
       )}
     </WaitPage>
