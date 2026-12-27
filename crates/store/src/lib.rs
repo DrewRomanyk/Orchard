@@ -68,7 +68,8 @@ pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use copy::{
-    NotStopped, copy_data, data_number, end_approvals, not_stopped, now_on_the_clock, on_the_clock,
+    NotStopped, copy_data, data_number, end_what_was_allowed, not_stopped, now_on_the_clock,
+    on_the_clock,
 };
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
