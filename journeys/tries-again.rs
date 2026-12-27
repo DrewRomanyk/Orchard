@@ -359,6 +359,25 @@ fn without_a_number_nothing_goes_back() {
     orchard.stop();
 }
 
+/// The agent never called Orchard, and nobody can read whether it did. That is no word about the work.
+#[test]
+fn a_read_that_fails_starts_no_try() {
+    let (world, orchard) = world();
+    runs(
+        &world.place,
+        &["say Bye.\nfinish\n".into(), hands_in("right")],
+    );
+    world.place.rows("ALTER TABLE reached RENAME TO away");
+    let task = begun(&orchard, &world, 3);
+    let ended = orchard.until_status(&task, "Implement", "stopped");
+    assert_eq!(phase(&ended, "Implement").get("tries"), None, "{ended}");
+    stays_with(&orchard, &world, &task, 1);
+    let run = &phase(&ended, "Implement")["run"];
+    let says = text(&run["detail"]);
+    assert!(says.contains("could not read whether"), "{run}");
+    orchard.stop();
+}
+
 /// None of these says anything about the work.
 #[test]
 fn a_stop_a_refusal_a_limit_or_a_crash_is_no_try() {
