@@ -217,7 +217,9 @@ impl NotYet {
             Self::Left(Left::Nothing) => return String::new(),
         };
         let way_out = match self.kind() {
-            "detached" => " You can accept that once for its account, on the Agents and plans page.",
+            "detached" => {
+                " You can accept that once for its account, on the Agents and plans page."
+            }
             _ => "",
         };
         let all = format!("{what} Orchard keeps asking. {nobody} meanwhile.{way_out} {why}");
