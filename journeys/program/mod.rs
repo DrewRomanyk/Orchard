@@ -371,7 +371,8 @@ impl Drop for Orchard {
     }
 }
 
-/// Holds the program at its points. The next one that comes to one of them waits.
+/// Holds the program at its points. The next one that comes to one of them waits, beside those that
+/// already do. [`Hold::go_on`] lets all of them go.
 pub struct Hold {
     file: PathBuf,
     here: PathBuf,
@@ -385,11 +386,7 @@ impl Hold {
     }
 
     pub fn on(&self) {
-        // In one step, so that nobody finds it empty. And never the same twice, or whoever was let go
-        // could take the next one for their own.
-        let new = self.file.with_extension("new");
-        fs::write(&new, new_id()).unwrap();
-        fs::rename(new, &self.file).unwrap();
+        fs::write(&self.file, "").unwrap();
     }
 
     pub fn until_there(&self) {
@@ -401,7 +398,7 @@ impl Hold {
     }
 
     pub fn is_there(&self) -> bool {
-        self.here.exists()
+        fs::read_dir(&self.here).is_ok_and(|mut all| all.next().is_some())
     }
 
     /// Nobody came since it was put on.
@@ -410,7 +407,11 @@ impl Hold {
     }
 
     pub fn go_on(&self) {
-        fs::remove_file(&self.here).unwrap();
+        assert!(self.is_there(), "nobody waits");
+        // All at once, and away before the next one comes.
+        let gone = self.file.with_extension("gone");
+        fs::rename(&self.here, &gone).unwrap();
+        fs::remove_dir_all(gone).unwrap();
     }
 }
 
