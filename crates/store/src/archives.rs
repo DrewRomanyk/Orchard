@@ -13,6 +13,7 @@ use crate::{
     Store, Worker,
     board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
+    conversations::{Conversation, left_of},
     identities::{self, Identity},
     leads::{Which, hand_up, hand_up_held},
     pauses,
@@ -36,6 +37,14 @@ pub struct Archiving {
     /// The tasks with a pull request of which only a part is outside. As long as there is one, the
     /// project cannot be archived.
     pub half_sent: Vec<(String, String)>,
+}
+
+/// A project that is gone, and what of it can still be there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Deleted {
+    pub project: String,
+    pub runs: Vec<Worker>,
+    pub conversations: Vec<Conversation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,11 +342,13 @@ impl Store {
             return Ok(Refusal::WaitedFor(one.title.clone()).into());
         }
         let runs: Vec<_> = runs.iter().map(|(id, n, ..)| (id, n)).collect();
+        let conversations = left_of(&mut tx, space, project).await?;
         forget(&mut tx, space, project).await?;
-        sqlx::query("INSERT INTO deletions(space,project,runs) VALUES (?,?,?)")
+        sqlx::query("INSERT INTO deletions(space,project,runs,conversations) VALUES (?,?,?,?)")
             .bind(space)
             .bind(project)
             .bind(json(&runs))
+            .bind(json(&conversations))
             .execute(&mut *tx)
             .await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
@@ -373,21 +384,36 @@ impl Store {
         Ok(runs.into_iter().map(run).collect())
     }
 
-    /// The deleted projects of which folders can still be there, each with its runs.
-    pub async fn deletions(&self, space: &str) -> Result<Vec<(String, Vec<Worker>)>> {
-        let all: Vec<(String, String)> =
-            sqlx::query_as("SELECT project, runs FROM deletions WHERE space=? ORDER BY rowid")
-                .bind(space)
-                .fetch_all(&self.0)
-                .await?;
+    /// The deleted projects of which something can still be there.
+    pub async fn deletions(&self, space: &str) -> Result<Vec<Deleted>> {
+        let all: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT project, runs, conversations FROM deletions WHERE space=? ORDER BY rowid",
+        )
+        .bind(space)
+        .fetch_all(&self.0)
+        .await?;
         let worker = |(phase, generation)| Worker {
             space: space.into(),
             phase,
             generation,
         };
-        let read = |(project, runs): (String, String)| {
+        let conversation = |(phase, began, account, session)| Conversation {
+            space: space.into(),
+            phase,
+            began,
+            account,
+            session,
+            has_brief: false,
+            model: None,
+        };
+        let read = |(project, runs, conversations): (String, String, String)| {
             let runs: Vec<(String, i64)> = from_json(&runs)?;
-            Ok((project, runs.into_iter().map(worker).collect()))
+            let kept: Vec<(String, i64, String, Option<String>)> = from_json(&conversations)?;
+            Ok(Deleted {
+                project,
+                runs: runs.into_iter().map(worker).collect(),
+                conversations: kept.into_iter().map(conversation).collect(),
+            })
         };
         all.into_iter().map(read).collect()
     }

@@ -138,7 +138,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 14] = [
+const ALLOWED: [Allowed; 15] = [
     // With its tries, and with an answer that lets a phase go on.
     Allowed {
         table: "beforehand",
@@ -222,6 +222,12 @@ const ALLOWED: [Allowed; 14] = [
         columns: &["allowed_by", "rule_ended"],
         ends: "UPDATE sendings SET rule_ended=1 WHERE allowed_by IS NOT NULL
             AND state IN ('half','sending')",
+    },
+    // Later runs of the newer data went on in them, and nobody can take that out again.
+    Allowed {
+        table: "conversations",
+        columns: &["state"],
+        ends: "UPDATE conversations SET state='leaves' WHERE state='kept'",
     },
 ];
 

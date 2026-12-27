@@ -28,6 +28,7 @@
     },
     "run": {
       "accountId": "codex",
+      "agent": "The same agent goes on.",
       "asks": {
         "effort": "high",
         "model": "big"
@@ -71,6 +72,7 @@
     },
     "run": {
       "accountId": "codex",
+      "agent": "The same agent goes on.",
       "asks": {
         "effort": "high",
         "model": "big"
@@ -96,6 +98,7 @@
     "newest": 4,
     "run": {
       "accountId": "codex",
+      "agent": "The same agent goes on.",
       "asks": {
         "effort": "high",
         "model": "big"

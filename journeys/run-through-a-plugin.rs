@@ -113,7 +113,11 @@ def go():
         if product["stuck"] == "refuses":
             return {"is": "refused", "why": "It has no room"}
         if product["stuck"] == "talks":
-            sys.stdout.write("x" * (17 << 20))
+            try:
+                sys.stdout.write("x" * (17 << 20))
+            except BrokenPipeError:
+                (PLACE / "ended by itself").touch()
+                sys.exit(1)
         time.sleep(600)
     note({**notes(), "agent": agent.pid})
     return {"is": "started"}
@@ -1739,12 +1743,16 @@ fn a_host_that_goes_leaves_no_agent_behind() {
 }
 
 /// The agent of a call to `go` that is not over yet. Only the program of that call knows it.
-fn begun_only(shop: &Workshop) -> String {
+fn begun_only(shop: &Workshop) -> Begun {
     let began = Instant::now();
     loop {
         if let Ok(agent) = fs::read_to_string(shop.place.path("begun")) {
             assert!(lives(&agent));
             assert!(shop.notes()["agent"].is_null());
+            let agent = Begun {
+                started: started(&agent),
+                agent,
+            };
             fs::write(shop.place.path("looked"), "").unwrap();
             return agent;
         }
@@ -1796,10 +1804,33 @@ fn a_start_breaks_off(how: &str) {
     let task = shop.begin();
     let agent = begun_only(&shop);
     shop.until_said(&task, "gave no clear answer to the start");
-    assert!(!lives(&agent), "it goes on after its start broke off");
+    let first_closed = shop.place.path("ended by itself").exists();
+    let goes_on = lives(&agent);
+    assert!(
+        !first_closed,
+        "it was cut off first, and its agent goes on: {goes_on}"
+    );
+    let can_be_lost = cfg!(target_os = "macos") && matches!(how, "fails" | "is silent");
+    if !can_be_lost {
+        assert!(!lives(&agent), "it goes on after its start broke off");
+    }
     // Some looks bring nothing, and the agent may have called Orchard before.
     shop.until_said(&task, "cannot see this agent now");
     behaves(&shop.place, &product(false));
+    if can_be_lost {
+        // #643: its status claims more than Orchard knows, so nothing here may rely on that.
+        let is_unclear = |part: &Value| {
+            let why = part["run"]["detail"].as_str();
+            why.is_some_and(|why| why.contains("Its start gave no clear answer"))
+        };
+        shop.host.until(&task, "Implement", is_unclear);
+        std::thread::sleep(Duration::from_secs(3));
+        let task = shop.host.task(&task);
+        assert_eq!(phase(&task, "Implement")["run"]["generation"], 1);
+        assert_eq!(shop.starts(), 1);
+        shop.host.stop();
+        return;
+    }
     let view = shop.host.until_status(&task, "Implement", "stopped");
     let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
     assert!(why.contains("Its start gave no clear answer"), "{why}");
@@ -1823,7 +1854,8 @@ fn an_agent_whose_start_says_nothing_ends_with_it() {
     a_start_breaks_off("is silent");
 }
 
-/// The plugin says that nothing was started, and that has to be so.
+/// The plugin says that nothing was started, and that has to be so. A Mac cannot see to it, so there the
+/// contract asks for it, and Orchard repeats what the plugin said.
 #[test]
 fn an_agent_whose_start_was_refused_ends_with_it() {
     let shop = Workshop::like(&json!({ "proves": "yes", "stuck": "refuses" }), "hang");
@@ -1831,8 +1863,11 @@ fn an_agent_whose_start_was_refused_ends_with_it() {
     let agent = begun_only(&shop);
     let view = shop.host.until_status(&task, "Implement", "stopped");
     let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
-    assert!(why.contains("did not start the agent"), "{why}");
-    assert!(!lives(&agent), "it goes on after its start was refused");
+    let says = "The plugin workshop did not start the agent. It says: It has no room.";
+    assert!(why.contains(says), "{why}");
+    if !cfg!(target_os = "macos") {
+        assert!(!lives(&agent), "it goes on after its start was refused");
+    }
     shop.until_clean();
     assert_eq!(shop.starts(), 1);
     shop.host.stop();
@@ -2249,7 +2284,14 @@ fn that_somebody_wrote_to_the_agent_stays_with_the_work() {
 /// Its first yes to something that it has not heard counts for nothing. The next one does.
 #[test]
 fn a_lead_hears_that_somebody_wrote_to_the_agent_before_its_yes_counts() {
-    let shop = Workshop::new("yes", HANDS_IN);
+    let mut shop = Workshop::new("yes", HANDS_IN);
+    // Once the agent ended, it is known that nobody wrote. So Orchard may not end it on its own here,
+    // however long a busy computer takes for the rest.
+    shop.host.stop();
+    let stays = ("ORCHARD_LIMITS", "look around=1000|last words=600000");
+    shop.host = Orchard::start_as(&shop.place, Some(stays));
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    plugin_when(&shop.host, "described", is_ready);
     shop.place.script("lead", "hang\n");
     let project = shop.host.add_project(&shop.place);
     shop.host.add_lead(&project);
@@ -2440,6 +2482,40 @@ fn nobody_goes_back_while_an_agent_of_the_newer_orchard_works() {
     let why = String::from_utf8(done.stderr).unwrap();
     assert!(done.status.success(), "{why}");
     assert_eq!(shop.place.rows(number), [older.to_string()]);
+}
+
+/// The agent of a start that broke off. It ends with the test, also with one that fails.
+struct Begun {
+    agent: String,
+    /// Another process can have its number later.
+    started: String,
+}
+
+impl std::ops::Deref for Begun {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.agent
+    }
+}
+
+impl Drop for Begun {
+    fn drop(&mut self) {
+        if !self.started.is_empty() && started(&self.agent) == self.started {
+            let kill = ["-KILL", &self.agent];
+            let _ = std::process::Command::new("kill").args(kill).status();
+        }
+    }
+}
+
+/// Nothing if it has ended, or if nobody can tell.
+fn started(process: &str) -> String {
+    let asked = std::process::Command::new("ps")
+        .args(["-o", "lstart=", "-p", process])
+        .output();
+    asked.map_or(String::new(), |said| {
+        String::from_utf8_lossy(&said.stdout).trim().into()
+    })
 }
 
 fn lives(process: &str) -> bool {

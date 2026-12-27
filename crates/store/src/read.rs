@@ -12,6 +12,7 @@ use orchard_core::{
     priority::{Ranked, Sorted},
     question::{Kind, State},
     review::Word,
+    same_agent::Agent as NextAgent,
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
@@ -19,6 +20,7 @@ use crate::{
     Named, PluginRun, Steered, Store, archives,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
+    conversations,
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
@@ -239,6 +241,8 @@ pub struct RunView {
     /// What the tool or the plugin named, in that order. Nothing if Orchard looked after the run
     /// itself and the tool named none.
     pub models: Option<Vec<Named>>,
+    /// Whether the same agent goes on. `None` if nobody decided that, as for a Lead.
+    pub agent: Option<NextAgent>,
 }
 
 /// The name of a phase, and what was chosen for it on an account.
@@ -1578,6 +1582,7 @@ impl RunView {
             own_logins: row.try_get("own_logins")?,
             asks: Asks::from(row)?,
             models: named(row.try_get("models")?)?,
+            agent: conversations::agent(row)?,
         })
     }
 }

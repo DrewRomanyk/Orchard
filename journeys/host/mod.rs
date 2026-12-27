@@ -550,10 +550,11 @@ impl WorkerDesk for Desk {
         Ok(AnswerPart { text, part, of: 1 })
     }
 
-    async fn brief(&self, worker: &Worker) -> Reply<Brief> {
+    async fn brief(&self, worker: &Worker, _: usize) -> Reply<Brief> {
         self.note(format!("brief {:?}", worker.role));
         Ok(Brief {
             returned: None,
+            goes_on: None,
             project: Some("Orchard".into()),
             task: None,
             phase: "Build".into(),

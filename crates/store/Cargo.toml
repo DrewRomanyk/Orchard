@@ -28,6 +28,10 @@ name = "survive-handoff"
 path = "../../journeys/survive-handoff.rs"
 
 [[test]]
+name = "one-conversation"
+path = "../../journeys/one-conversation.rs"
+
+[[test]]
 name = "follow-an-artifact"
 path = "../../journeys/follow-an-artifact.rs"
 

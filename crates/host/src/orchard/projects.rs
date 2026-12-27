@@ -12,7 +12,7 @@ use orchard_runner::{
     Branch, Chosen, Commit, Error, Project, Repository, move_away, remove_what_moved,
 };
 use orchard_store::{
-    self as store, Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker,
+    self as store, Deleted, Given, HowToTry, LogKind, Owed, ProjectView, UpstreamView, Worker,
 };
 
 use tokio::{
@@ -279,10 +279,20 @@ impl Orchard {
     /// The folders of deleted projects. What is left over is tried again at the next start.
     pub(super) async fn remove_deleted(&self) {
         let deleted = self.store.deletions(SPACE).await.unwrap_or_default();
-        for (project, runs) in deleted {
+        for Deleted {
+            project,
+            runs,
+            conversations,
+        } in deleted
+        {
             let removed = async {
                 if fault::fails("deleted folders removed") {
                     return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+                }
+                // One that cannot go, such as without its tool, keeps no folder here.
+                let mut forgotten = Ok(());
+                for one in &conversations {
+                    forgotten = forgotten.and(self.forget_one(one).await);
                 }
                 let folders = self.places.of_project(&project, &runs);
                 let mut open = self.copies.lock().await;
@@ -297,6 +307,7 @@ impl Orchard {
                     gone.into_iter().collect::<orchard_runner::Result<()>>()
                 });
                 gone.await??;
+                forgotten?;
                 self.store.deleted(SPACE, &project).await?;
                 Ok::<_, Refusal>(())
             };

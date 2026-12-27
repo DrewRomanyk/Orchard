@@ -1039,6 +1039,8 @@ const STILL: &[(&str, &str)] = &[
     ("begin_call", "needs a worker that is not cut off"),
     ("repeat_save", "needs a worker that is not cut off"),
     ("keep_feedback", "needs a worker that is not cut off"),
+    ("decide_agent", "needs a worker that is not cut off"),
+    ("begin_anew", "needs a worker that is not cut off"),
     ("record_process", "needs a worker that is not cut off"),
     ("record_plugin", "needs a worker that is not cut off"),
     ("record_go", "needs a worker that is not cut off"),
@@ -1054,6 +1056,38 @@ const STILL: &[(&str, &str)] = &[
     ("log_from_plugin", "how the last worker ended"),
     ("name_model", "how the last worker ended"),
     ("record_steered", "how the last worker ended"),
+    (
+        "name_conversation",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "conversation_asks_for",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "read_its_brief",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "brief_arrived",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "brief_may_be_gone",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "person_is_unknown",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "finished_conversations",
+        "only removes the last worker's conversation",
+    ),
+    (
+        "conversation_gone",
+        "only says that a conversation is removed",
+    ),
     ("reach", "how the last worker ended"),
     ("start_check", "a check that began before"),
     ("end_check", "a check that began before"),
