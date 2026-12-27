@@ -676,14 +676,14 @@ impl WorkerDesk for Orchard {
         Ok(())
     }
 
-    async fn reach(&self, worker: &Worker) -> Reply<()> {
+    async fn reach(&self, worker: &Worker, has_brief: Option<&str>) -> Reply<()> {
         let worker = holder(worker);
         // Also if the database does not take it, because then the call is refused and not missing.
-        let has_brief = self.live.called(&worker);
+        self.live.called(&worker);
         self.store.reach(&worker).await?;
-        if has_brief {
-            // Before this call the answer could have been lost with its agent.
+        if has_brief.is_some_and(|call| self.live.sent_brief_with(&worker, call)) {
             self.store.read_its_brief(&worker).await?;
+            self.live.sent_brief(&worker, None);
         }
         Ok(())
     }
@@ -706,6 +706,7 @@ impl WorkerDesk for Orchard {
     async fn part_of(
         &self,
         worker: &Worker,
+        call: &str,
         tool: Tool,
         text: Option<&str>,
         part: usize,
@@ -715,7 +716,7 @@ impl WorkerDesk for Orchard {
         let why = match self.live.answer(&holder, tool, text, part) {
             Answer::Part { text, of } => {
                 if tool == Tool::GetBrief && self.live.left(&holder, tool).is_empty() {
-                    self.live.sent_brief(&holder);
+                    self.live.sent_brief(&holder, Some(call.into()));
                 }
                 return Ok(AnswerPart { text, part, of });
             }

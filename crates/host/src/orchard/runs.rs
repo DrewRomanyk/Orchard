@@ -193,8 +193,8 @@ struct Watched {
     knows_tools: bool,
     /// Its agent called one of them, whatever came of it.
     called: bool,
-    /// Its whole brief went out, and nobody knows yet whether it arrived.
-    sent_brief: bool,
+    /// The call that got the last part of its brief, until its bridge says that the answer arrived.
+    sent_brief: Option<String>,
     /// When its tool last wrote anything, in Unix milliseconds.
     last_sign: Option<i64>,
     /// Until then the pages need not hear of it again.
@@ -270,7 +270,7 @@ impl Live {
             calls,
             knows_tools: false,
             called: false,
-            sent_brief: false,
+            sent_brief: None,
             last_sign: None,
             told_until: None,
             unseen: None,
@@ -355,21 +355,21 @@ impl Live {
         }
     }
 
-    /// Whether this shows for the first time that its whole brief arrived.
-    pub fn called(&self, worker: &Worker) -> bool {
-        match lock(&self.0).get_mut(&key(worker)) {
-            Some(one) => {
-                one.called = true;
-                std::mem::take(&mut one.sent_brief)
-            }
-            None => false,
+    pub fn called(&self, worker: &Worker) {
+        if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
+            one.called = true;
         }
     }
 
-    pub fn sent_brief(&self, worker: &Worker) {
+    pub fn sent_brief(&self, worker: &Worker, call: Option<String>) {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
-            one.sent_brief = true;
+            one.sent_brief = call;
         }
+    }
+
+    pub fn sent_brief_with(&self, worker: &Worker, call: &str) -> bool {
+        let live = lock(&self.0);
+        (live.get(&key(worker))).is_some_and(|one| one.sent_brief.as_deref() == Some(call))
     }
 
     /// How many parts this result has, if the run can read it already.

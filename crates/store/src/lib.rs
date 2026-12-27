@@ -206,6 +206,9 @@ const ARTIFACTS: i64 = 41;
 /// The version that brought the right to open something new.
 const CREATING: i64 = 45;
 
+/// The version in which one agent does several steps, and a brief counts as read once it arrived.
+const PHASES: i64 = 57;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
     pub space: &'a str,
@@ -641,7 +644,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "conversations",
             "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conversations))",
         ),
-        ("runs", "conversation_in", "TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase AND conversation > 0))"),
+        ("runs", "conversation_in", "TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase AND conversation IS NOT NULL AND conversation > 0))"),
         (
             "runs",
             "read_step",
@@ -714,6 +717,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
+    if version < PHASES {
+        // Until then a brief counted as read before the agent had it. Whoever handed something in had it.
+        tx.execute(
+            "UPDATE conversations SET read_brief=0 WHERE read_brief=1 AND NOT EXISTS (
+                SELECT 1 FROM runs r WHERE r.space=conversations.space AND r.phase=conversations.phase
+                AND r.conversation=conversations.began
+                AND (EXISTS (SELECT 1 FROM results e WHERE e.space=r.space AND e.phase=r.phase
+                        AND e.generation=r.generation)
+                    OR EXISTS (SELECT 1 FROM requests q WHERE q.space=r.space AND q.phase=r.phase
+                        AND q.generation=r.generation)))",
+        )
+        .await?;
+    }
     let number = format!("PRAGMA user_version = {VERSION}");
     tx.execute(&*number).await?;
     rebuild::step("upgraded");

@@ -72,8 +72,8 @@ impl Orchard {
         };
         let last = self.store.last_conversation(worker).await?;
         let last = last.filter(|last| keeps && last.account == account);
-        if last.is_some() {
-            self.until_last_is_over(worker, told).await?;
+        if last.is_some() && !self.until_last_is_over(worker, told).await? {
+            return Ok(None);
         }
         let had = match last {
             Some(last) => {
@@ -96,20 +96,21 @@ impl Orchard {
 
     /// The next step can begin right after the owner accepted a result, and its agent may still say its last
     /// words then. Two must never talk in one conversation, so this waits, but not for ever: later a new
-    /// agent begins.
+    /// agent begins. False if this run is to end meanwhile. Then nothing is decided about its agent, or
+    /// closing Orchard would take the conversation from a step that only waited.
     async fn until_last_is_over(
         &self,
         worker: &Worker,
         told: &mut watch::Receiver<Option<Told>>,
-    ) -> Reply<()> {
+    ) -> Reply<bool> {
         let until = Instant::now() + fault::limit("last run", LAST_RUN);
         while !self.store.last_is_over(worker).await? && Instant::now() < until {
             tokio::select! {
                 () = tokio::time::sleep(LOOK_AGAIN) => {}
-                _ = told.wait_for(Option::is_some) => return Ok(()),
+                _ = told.wait_for(Option::is_some) => return Ok(false),
             }
         }
-        Ok(())
+        Ok(told.borrow().is_none())
     }
 
     /// The same run with a new agent, if its tool could not go on and did nothing. `None` if that is not

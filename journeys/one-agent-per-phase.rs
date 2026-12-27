@@ -88,6 +88,28 @@ impl Story {
         (agent.into(), orchard.log_text(step))
     }
 
+    /// “Continue”, once nothing is left of the last run.
+    fn goes_on(&self, orchard: &Orchard, step: &str) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let (path, body) = resume(&orchard.task(&self.task), step);
+            let (status, said) = orchard.try_tap(&path, &body).unwrap();
+            if status == 200 {
+                return;
+            }
+            let said = said.to_string();
+            let soon = [
+                "not confirmed yet",
+                "still stopping",
+                "is still keeping",
+                "outdated",
+            ];
+            let waits = soon.iter().any(|words| said.contains(words));
+            assert!(waits && Instant::now() < deadline, "{said}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn generation(&self, orchard: &Orchard, step: &str) -> Option<i64> {
         phase(&orchard.task(&self.task), step)["run"]["generation"].as_i64()
     }
@@ -169,7 +191,7 @@ fn the_agent_of_a_phase_goes_on_with_its_next_step() {
     body["note"] = "Also for the alarm.".into();
     orchard.tap(&path, &body);
     story.place.script("fix", LOST);
-    orchard.resume(&story.task, NEXT);
+    story.goes_on(&orchard, NEXT);
     let (agent, log) = story.after(&orchard, NEXT, "result");
     assert_eq!(agent, SAME);
     let (_, second) = log.rsplit_once("I remember").unwrap();
@@ -204,7 +226,7 @@ fn another_model_gets_a_new_agent_that_hears_what_the_first_one_was_told() {
     let (path, mut body) = decide(&task, FIRST, "send_back");
     body["note"] = "The bells of the church stay.".into();
     orchard.tap(&path, &body);
-    orchard.resume(&story.task, FIRST);
+    story.goes_on(&orchard, FIRST);
     story.after(&orchard, FIRST, "result");
     orchard.accept(&story.task, FIRST, true);
 
@@ -237,7 +259,7 @@ fn a_step_that_is_opened_again_gets_a_new_agent_if_later_work_is_undone() {
     story.does(&orchard, NEXT);
     orchard.accept(&story.task, NEXT, true);
     story.reopen(&orchard, FIRST);
-    orchard.resume(&story.task, FIRST);
+    story.goes_on(&orchard, FIRST);
     let (agent, log) = story.after(&orchard, FIRST, "result");
     assert_eq!(
         agent,
@@ -245,7 +267,7 @@ fn a_step_that_is_opened_again_gets_a_new_agent_if_later_work_is_undone() {
     );
     assert!(log.contains("I remember: run 2\n"), "{log}");
     orchard.accept(&story.task, FIRST, true);
-    orchard.resume(&story.task, NEXT);
+    story.goes_on(&orchard, NEXT);
     let (agent, log) = story.after(&orchard, NEXT, "result");
     assert_eq!(agent, SAME, "with the new one of the step before");
     assert!(log.contains("I remember: run 2, the bells"), "{log}");
@@ -255,7 +277,7 @@ fn a_step_that_is_opened_again_gets_a_new_agent_if_later_work_is_undone() {
     // Nothing after it was done yet, so nothing that it believes is gone.
     let (story, orchard) = Story::with_the_first_step();
     story.reopen(&orchard, FIRST);
-    orchard.resume(&story.task, FIRST);
+    story.goes_on(&orchard, FIRST);
     let (agent, _) = story.after(&orchard, FIRST, "result");
     assert_eq!(agent, SAME);
     orchard.stop();
@@ -266,7 +288,7 @@ fn a_step_that_is_opened_again_gets_a_new_agent_if_later_work_is_undone() {
 #[test]
 fn the_next_step_waits_until_the_last_run_is_over() {
     for (limit, seconds, agent) in [
-        ("last run=20000", 2, SAME.to_owned()),
+        ("last run=60000", 6, SAME.to_owned()),
         // However slow this computer is, it still runs when the next one asks.
         (
             "last run=1",
@@ -314,7 +336,7 @@ fn a_host_that_dies_between_two_steps_runs_nothing_twice() {
         let orchard = Orchard::start(&story.place);
         orchard.until_status(&story.task, NEXT, "stopped");
         assert_eq!(story.generation(&orchard, NEXT), Some(1), "{point}");
-        orchard.resume(&story.task, NEXT);
+        story.goes_on(&orchard, NEXT);
         let (agent, log) = story.after(&orchard, NEXT, "result");
         assert_eq!(agent, SAME, "{point}");
         assert_eq!(story.generation(&orchard, NEXT), Some(2), "{point}");
@@ -323,6 +345,61 @@ fn a_host_that_dies_between_two_steps_runs_nothing_twice() {
         assert!(!has_its_whole_brief(&log), "{point}: {log}");
         orchard.stop();
     }
+}
+
+/// Killed right after its agent got the brief of the step, it cannot say whether that arrived. So the agent
+/// gets it again, unless a later call said so.
+#[test]
+fn a_brief_counts_as_read_once_a_later_call_says_that_it_arrived() {
+    for (calls, knows) in [("", false), ("call take_messages {}\n", true)] {
+        let (story, orchard) = Story::with_the_first_step();
+        let script = format!("call get_brief {{}}\n{calls}say I begin\nhang");
+        story.place.script("fix", &script);
+        orchard.start_phase(&story.task, NEXT);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !(orchard.log_text(phase(&orchard.task(&story.task), NEXT))).contains("I begin") {
+            assert!(Instant::now() < deadline, "it never begins");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        orchard.stop_with("-KILL");
+
+        story.place.script("fix", GOES_ON);
+        let orchard = Orchard::start(&story.place);
+        orchard.until_status(&story.task, NEXT, "stopped");
+        story.goes_on(&orchard, NEXT);
+        let (agent, log) = story.after(&orchard, NEXT, "result");
+        assert_eq!(agent, SAME);
+        let (_, log) = log.rsplit_once("I remember").unwrap();
+        assert_eq!(!log.contains("name: implement"), knows, "{log}");
+        orchard.stop();
+    }
+}
+
+/// Closing Orchard while a step waits decides nothing about its agent.
+#[test]
+fn a_step_that_waited_when_orchard_closed_still_has_its_agent() {
+    let (story, orchard) = Story::new();
+    orchard.stop();
+    let slow = WORKS.replace("finish\n", "wait 50\nfinish\n");
+    story.place.script("reproduce", &slow);
+    let limits = "last words=60000|last calls=1000";
+    let orchard = Orchard::start_as(&story.place, Some(("ORCHARD_LIMITS", limits)));
+    orchard.start_phase(&story.task, FIRST);
+    orchard.until(&story.task, FIRST, |step| step["status"] == "result");
+    orchard.accept(&story.task, FIRST, true);
+    orchard.start_phase(&story.task, NEXT);
+    std::thread::sleep(Duration::from_millis(500));
+    orchard.stop();
+    let new = "SELECT count(*) FROM runs WHERE conversation IS NOT NULL";
+    assert_eq!(story.place.number(new), Some(1));
+
+    let orchard = Orchard::start(&story.place);
+    orchard.until_status(&story.task, NEXT, "stopped");
+    story.goes_on(&orchard, NEXT);
+    let (agent, log) = story.after(&orchard, NEXT, "result");
+    assert_eq!(agent, SAME);
+    assert!(log.contains("run 1, the bells"), "{log}");
+    orchard.stop();
 }
 
 /// The one yes to all steps names each run. That one agent does several of them adds none, and each has

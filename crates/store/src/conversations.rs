@@ -65,8 +65,18 @@ const OF_RUN: &str = "(phase,began)=(SELECT coalesce(conversation_in,phase), con
     WHERE space=?1 AND phase=?2 AND generation=?3)";
 
 /// The run before this one that got as far as having an agent, of all whose agent this one could be. One
-/// that never did changed nothing. Runs of several steps are in the order of their start.
-const LAST: &str = "SELECT r.*, coalesce(r.conversation_in,r.phase) AS talk_phase,
+/// that never did changed nothing. Runs of several steps are in the order of their start. It stands alone,
+/// so that whoever only wants to know this does not measure the conversation of each.
+const LAST_RUN: &str = "(SELECT max(l.rowid) FROM runs l WHERE l.space=?1
+    AND l.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+    AND (l.phase<>?2 OR l.generation<?3) AND l.conversation IS NOT NULL)";
+
+/// Nothing is left of the run `r` of `w`, and what it did not save was put aside.
+const IS_OVER: &str = "w.stopped=1 AND (r.aside_files IS NOT NULL OR r.process_group IS NULL)";
+
+async fn last(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<SqliteRow>> {
+    let last = format!(
+        "SELECT r.*, coalesce(r.conversation_in,r.phase) AS talk_phase,
         c.person, c.state='kept' AND c.read_brief=1 AND c.session IS NOT NULL AS is_kept,
         c.session, r.phase=?2 AND p.redo_after>=r.generation AS begins_anew,
         EXISTS (SELECT 1 FROM runs o JOIN phases q ON q.space=o.space AND q.id=o.phase
@@ -74,13 +84,12 @@ const LAST: &str = "SELECT r.*, coalesce(r.conversation_in,r.phase) AS talk_phas
             AND coalesce(o.conversation_in,o.phase)=coalesce(r.conversation_in,r.phase)
             AND o.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
             AND q.redo_after>=o.generation) AS has_undone,
-        w.stopped=1
-            AND (r.aside_files IS NOT NULL OR r.process_group IS NULL) AS is_over,
+        {IS_OVER} AS is_over,
         r.ending='failed' AND (r.conversation_in IS NOT NULL OR r.conversation<>r.generation)
             AND coalesce(r.reason,'') NOT IN ('limit','signed_out','connection')
             AND NOT EXISTS (SELECT 1 FROM reached e WHERE e.space=r.space AND e.phase=r.phase
                 AND e.generation=r.generation) AS was_stuck,
-c.model AS had,
+        c.model AS had,
         (SELECT coalesce(sum(min(length(l.text),?4)+min(length(coalesce(l.whole,l.step,'')),?4)),0)
             FROM log_lines l JOIN runs o USING(space,phase,generation)
             WHERE o.space=r.space AND o.conversation=r.conversation
@@ -90,12 +99,9 @@ c.model AS had,
     JOIN phases p ON p.space=r.space AND p.id=r.phase
     LEFT JOIN conversations c ON c.space=r.space AND c.phase=coalesce(r.conversation_in,r.phase)
         AND c.began=r.conversation
-    WHERE r.space=?1 AND r.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
-    AND (r.phase<>?2 OR r.generation<?3) AND r.conversation IS NOT NULL
-    ORDER BY r.rowid DESC LIMIT 1";
-
-async fn last(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<SqliteRow>> {
-    let last = sqlx::query(LAST)
+    WHERE r.rowid={LAST_RUN}"
+    );
+    let last = sqlx::query(&last)
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
@@ -315,9 +321,13 @@ impl Store {
 
     /// Whether nothing is left of the run whose agent this one could be. True if there is none.
     pub async fn last_is_over(&self, worker: &Worker) -> Result<bool> {
-        let mut tx = self.0.begin().await?;
-        let last = last(&mut tx, worker).await?;
-        last.map_or(Ok(true), |last| last.try_get("is_over"))
+        let is_over = format!(
+            "SELECT {IS_OVER} FROM runs r JOIN workers w USING(space,phase,generation)
+            WHERE r.rowid={LAST_RUN}"
+        );
+        let is_over = sqlx::query_scalar(&is_over).bind(&worker.space);
+        let is_over = is_over.bind(&worker.phase).bind(worker.generation);
+        Ok(is_over.fetch_optional(&self.0).await?.unwrap_or(true))
     }
 
     /// The conversations that no run can go on with any more. From here on none does. Remove what is kept

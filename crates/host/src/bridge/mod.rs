@@ -25,10 +25,15 @@ use tokio::{
     time::{Instant, sleep, timeout, timeout_at},
 };
 
-use crate::{ReaderTool, reader::PERHAPS_LEFT, secret::hash};
-use link::Failure;
+use crate::{
+    ReaderTool,
+    reader::PERHAPS_LEFT,
+    secret::{hash, random},
+    tools::Tool,
+};
 pub(crate) use link::Link;
 pub use link::Speaks;
+use link::{Failure, Ids};
 
 const CURRENT: &str = "2026-07-28";
 /// Revisions with a handshake, newest first.
@@ -87,6 +92,7 @@ pub async fn run(speaks: Speaks) -> io::Result<()> {
         turn: tokio::sync::Mutex::new(()),
         open: Mutex::default(),
         received: AtomicU64::new(0),
+        brief: Mutex::default(),
     });
     let mut input = BufReader::new(stdin());
     tokio::pin!(writer);
@@ -159,6 +165,16 @@ struct Bridge {
     /// answer it. A client can use the ID of a cancelled request again while it still runs.
     open: Mutex<HashMap<String, u64>>,
     received: AtomicU64,
+    brief: Mutex<Brief>,
+}
+
+/// The Host has to know whether an answer with a brief arrived, and only whoever hands it on does.
+#[derive(Default)]
+struct Brief {
+    /// The number of the request that gets one, and the ID of its call.
+    leaves: Option<(u64, String)>,
+    /// The call with the last one that its tool got.
+    arrived: Option<String>,
 }
 
 impl Bridge {
@@ -336,9 +352,17 @@ impl Bridge {
             }
             Ok(_) => {
                 let session = session(params);
-                self.link
-                    .call(name, arguments, session.as_deref(), until)
-                    .await
+                let (call, has_brief) = (random::<16>(), self.brief().arrived.clone());
+                let ids = Ids {
+                    session: session.as_deref(),
+                    call: Some(&call),
+                    has_brief: has_brief.as_deref(),
+                };
+                let said = self.link.call(name, arguments, ids, until).await;
+                if said.is_ok() && name == Tool::GetBrief.name() {
+                    self.brief().leaves = Some((number, call));
+                }
+                said
             }
             Err(failure) => Err(failure),
         };
@@ -379,12 +403,20 @@ impl Bridge {
             if open.get(&key) == Some(&number) {
                 open.remove(&key);
                 bridge.reply(id, answer);
+                let mut brief = bridge.brief();
+                if let Some((_, call)) = brief.leaves.take_if(|(leaves, _)| *leaves == number) {
+                    brief.arrived = Some(call);
+                }
             }
         });
     }
 
     fn requests(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn brief(&self) -> std::sync::MutexGuard<'_, Brief> {
+        self.brief.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn idle(&self) {

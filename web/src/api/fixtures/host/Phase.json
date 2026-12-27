@@ -138,6 +138,7 @@
     ],
     "name": "Build",
     "newerBase": "c9",
+    "partOf": "Build",
     "proof": "The cases",
     "purpose": "Make it work",
     "readOnly": false,
@@ -192,6 +193,7 @@
       "note": "Half.",
       "number": 1
     },
+    "sharesAgent": true,
     "startsWithout": {
       "asksFirst": true,
       "says": "“Alarms” is merged, but Verify starts from the work of Implement, which does not have it yet."

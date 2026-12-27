@@ -1,7 +1,7 @@
 use axum::{
     Extension, Json,
     extract::{Path, State},
-    http::Method,
+    http::{HeaderMap, Method},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::{
     desk::{AnswerPart, ReadPart, Receipt, Reply, Role, Worker, WorkerDesk},
     guard::Sent,
+    proof::HAS_BRIEF,
     schema,
     server::{Access, App, Route},
     tools::Tool,
@@ -61,9 +62,11 @@ async fn call<D: WorkerDesk>(
     Extension(worker): Extension<Worker>,
     Path(name): Path<String>,
     Extension(call): Extension<RequestId>,
+    headers: HeaderMap,
     Sent(arguments): Sent<Value>,
 ) -> Reply<Json<Said>> {
-    app.desk.reach(&worker).await?;
+    let has_brief = headers.get(HAS_BRIEF).and_then(|call| call.to_str().ok());
+    app.desk.reach(&worker, has_brief).await?;
     let Some(tool) = Tool::named(&name, worker.role) else {
         return Err(Refusal::new(
             Problem::NotFound,
@@ -75,7 +78,7 @@ async fn call<D: WorkerDesk>(
         .map_err(|why| Refusal::new(Problem::Invalid, format!("{why}. Nothing was done.")))?;
     let desk = &*app.desk;
     if let Tool::GetBrief | Tool::TakeMessages | Tool::ReadPlan = tool {
-        return in_parts(desk, &worker, tool, read(arguments)?)
+        return in_parts(desk, &worker, call.as_str(), tool, read(arguments)?)
             .await
             .map(Json);
     }
@@ -88,6 +91,7 @@ async fn call<D: WorkerDesk>(
 async fn in_parts<D: WorkerDesk>(
     desk: &D,
     worker: &Worker,
+    call: &str,
     tool: Tool,
     wanted: ReadPart,
 ) -> Reply<Said> {
@@ -100,7 +104,8 @@ async fn in_parts<D: WorkerDesk>(
         Tool::ReadPlan => Some(tell(desk.read_plan(worker).await)?),
         _ => Some(tell(desk.take_messages(worker).await)?),
     };
-    let given = desk.part_of(worker, tool, whole.as_deref(), part).await?;
+    let given = desk.part_of(worker, call, tool, whole.as_deref(), part);
+    let given = given.await?;
     let AnswerPart { text, part, of } = given;
     if part == of {
         return Ok(said(text, tool, worker.role));
@@ -275,6 +280,7 @@ pub(crate) async fn refused_call(desk: crate::orchard::Orchard, worker: Worker) 
         Extension(worker),
         Path("save_progress".into()),
         Extension(RequestId::try_from(String::from("first")).unwrap()),
+        HeaderMap::new(),
         Sent(json!({"note": "x".repeat(1201)})),
     )
     .await

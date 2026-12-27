@@ -604,6 +604,37 @@ async fn a_cancelled_call_is_not_answered_and_still_completes() {
     assert!(!bridge.call("get_brief", json!({})).await.1);
 }
 
+/// The Host must not take a brief for read that the agent never got. So only whoever hands an answer to the
+/// tool says that it arrived.
+#[tokio::test]
+async fn only_a_brief_that_arrived_counts_as_read() {
+    let host = host();
+    let mut bridge = Bridge::greeted(&host.run_file(WORKER)).await;
+    let last_said = || host.desk.has_brief.lock().unwrap().last().cloned().unwrap();
+    let briefs = || host.desk.briefs.lock().unwrap().clone();
+    assert!(!bridge.call("get_brief", json!({})).await.1);
+    assert_eq!(last_said(), None, "it cannot know that yet");
+    bridge.call("take_messages", json!({})).await;
+    assert_eq!(last_said().as_ref(), briefs().first());
+
+    // The client gives up on the next one, and hears nothing of the answer.
+    *host.desk.slow_brief.lock().unwrap() = Duration::from_millis(500);
+    let params = json!({"name": "get_brief", "arguments": {}});
+    bridge
+        .send(json!({"jsonrpc": "2.0", "id": "gone", "method": "tools/call", "params": params}))
+        .await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while briefs().len() < 2 && Instant::now() < deadline {
+        sleep(Duration::from_millis(10)).await;
+    }
+    bridge
+        .send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "gone"}}))
+        .await;
+    bridge.call("take_messages", json!({})).await;
+    assert_eq!(briefs().len(), 2);
+    assert_eq!(last_said().as_ref(), briefs().first(), "not the second one");
+}
+
 /// The same state behind a Host at any port, as if it came back from the disk.
 fn start_at(port: u16, desk: &Arc<Desk>) -> Running {
     Running::start_at(port, Limits::default(), Path::new("/nowhere"), desk.clone())

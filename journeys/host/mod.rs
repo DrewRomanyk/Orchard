@@ -42,6 +42,11 @@ pub struct Desk {
     pub slow: Mutex<Duration>,
     /// While set, a change that happened waits this long before it answers.
     pub slow_reply: Mutex<Duration>,
+    /// The calls that got a brief, and what each call said about the last brief that arrived.
+    pub briefs: Mutex<Vec<String>>,
+    pub has_brief: Mutex<Vec<Option<String>>>,
+    /// While set, a brief waits this long before it is there.
+    pub slow_brief: Mutex<Duration>,
     /// So many calls find the Host too busy before one is taken.
     pub busy: Mutex<u32>,
     /// Counts the edits in the worker's folder.
@@ -511,7 +516,8 @@ impl WorkerDesk for Desk {
         Ok(())
     }
 
-    async fn reach(&self, _worker: &Worker) -> Reply<()> {
+    async fn reach(&self, _worker: &Worker, has_brief: Option<&str>) -> Reply<()> {
+        (self.has_brief.lock().unwrap()).push(has_brief.map(Into::into));
         let mut busy = self.busy.lock().unwrap();
         if *busy > 0 {
             *busy -= 1;
@@ -527,10 +533,16 @@ impl WorkerDesk for Desk {
     async fn part_of(
         &self,
         _: &Worker,
-        _: Tool,
+        call: &str,
+        tool: Tool,
         text: Option<&str>,
         part: usize,
     ) -> Reply<AnswerPart> {
+        if tool == Tool::GetBrief {
+            self.briefs.lock().unwrap().push(call.into());
+            let slow = *self.slow_brief.lock().unwrap();
+            tokio::time::sleep(slow).await;
+        }
         let text = text.unwrap_or_default().into();
         Ok(AnswerPart { text, part, of: 1 })
     }
@@ -553,6 +565,7 @@ impl WorkerDesk for Desk {
             newer_base: None,
             earlier: vec![],
             taken_up: vec![],
+            told_before: vec![],
             commands: None,
             project_files: None,
             skills: vec![],

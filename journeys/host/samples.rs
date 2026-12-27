@@ -179,6 +179,8 @@ pub fn phase() -> Phase {
         result: None,
         delivery: None,
         handoff_blocked: None,
+        part_of: None,
+        shares_agent: None,
     }
 }
 
@@ -287,6 +289,8 @@ pub fn full_phase() -> Phase {
                 output: s("1 failed"),
             }),
         }),
+        part_of: Some(s("Build")),
+        shares_agent: Some(true),
         taken_up: vec![Message {
             id: s("m-0"),
             kind: MessageKind::Note,
@@ -1421,6 +1425,8 @@ pub fn pack() -> Pack {
                 proof: s("The cases"),
                 read_only: false,
                 skills: vec![s("review")],
+                part_of: Some(s("Check")),
+                shares_agent: None,
                 review: Some(true),
                 accept: Some(SuggestedAccept {
                     by: SuggestedWho::LeadWhenSure,

@@ -778,7 +778,8 @@ CREATE TABLE IF NOT EXISTS runs (
     conversation INTEGER,
     -- The row of `phases` whose run that was, if it is not the one of this run. Then the agent of an
     -- earlier step goes on in this one.
-    conversation_in TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase AND conversation > 0)),
+    conversation_in TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase
+        AND conversation IS NOT NULL AND conversation > 0)),
     -- Such an agent got everything about this step. For the step with which a conversation began, the
     -- conversation says it.
     read_step INTEGER NOT NULL DEFAULT 0 CHECK (read_step IN (0, 1)),

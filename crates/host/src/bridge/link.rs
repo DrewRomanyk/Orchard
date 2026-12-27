@@ -13,7 +13,7 @@ use tokio::{
 
 use crate::{
     RunFile,
-    proof::{CALL, NONCE, PROOF, Question, SESSION},
+    proof::{CALL, HAS_BRIEF, NONCE, PROOF, Question, SESSION},
     secret::random,
 };
 
@@ -154,9 +154,15 @@ impl Times {
 /// Far more than any answer of the Host. It only stops a program that never ends.
 const LARGEST_ANSWER: usize = 16 * 1024 * 1024;
 
-/// Which session calls, and the ID of its call. Only a call has them.
-type Ids<'a> = (Option<&'a str>, Option<&'a str>);
-const NONE: Ids<'static> = (None, None);
+/// Only a call has them.
+#[derive(Clone, Copy, Default)]
+pub struct Ids<'a> {
+    pub session: Option<&'a str>,
+    /// The same on every attempt, so the Host can recognize a repeat.
+    pub call: Option<&'a str>,
+    /// See [`HAS_BRIEF`].
+    pub has_brief: Option<&'a str>,
+}
 
 /// The bridge's only way to the Host. It has one token and no other authority.
 pub struct Link {
@@ -187,7 +193,13 @@ impl Link {
 
     pub async fn tools(&self, until: Instant) -> Result<Vec<Value>, Failure> {
         let listed: Listed = self
-            .ask(Method::GET, "/worker/tools", NONE, String::new(), until)
+            .ask(
+                Method::GET,
+                "/worker/tools",
+                Ids::default(),
+                String::new(),
+                until,
+            )
             .await?;
         Ok(listed.tools)
     }
@@ -195,7 +207,13 @@ impl Link {
     /// For the tool itself, never for its model.
     pub async fn token(&self, until: Instant) -> Result<String, Failure> {
         let fresh: FreshToken = self
-            .ask(Method::GET, "/worker/token", NONE, String::new(), until)
+            .ask(
+                Method::GET,
+                "/worker/token",
+                Ids::default(),
+                String::new(),
+                until,
+            )
             .await?;
         Ok(fresh.token)
     }
@@ -204,14 +222,11 @@ impl Link {
         &self,
         tool: &str,
         arguments: &Value,
-        session: Option<&str>,
+        ids: Ids<'_>,
         until: Instant,
     ) -> Result<Said, Failure> {
-        // The same ID on every attempt, so the Host can recognize a repeat.
-        let call = random::<16>();
         let path = format!("{}/{tool}", self.speaks.tools());
         let body = arguments.to_string();
-        let ids = (session, Some(&*call));
         self.ask(Method::POST, &path, ids, body, until).await
     }
 
@@ -303,7 +318,7 @@ async fn exchange(
     stream: TcpStream,
     method: Method,
     path: &str,
-    (session, call): Ids<'_>,
+    ids: Ids<'_>,
     body: String,
 ) -> io::Result<(StatusCode, Bytes)> {
     let mut request = Request::builder()
@@ -315,7 +330,12 @@ async fn exchange(
         .header(header::CONTENT_TYPE, "application/json")
         .body(Full::new(Bytes::from(body)))
         .map_err(io::Error::other)?;
-    for (name, value) in [(SESSION, session), (CALL, call)] {
+    let own = [
+        (SESSION, ids.session),
+        (CALL, ids.call),
+        (HAS_BRIEF, ids.has_brief),
+    ];
+    for (name, value) in own {
         let Some(value) = value else { continue };
         let value = header::HeaderValue::from_str(value).map_err(io::Error::other)?;
         request.headers_mut().insert(name, value);

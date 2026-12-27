@@ -486,6 +486,14 @@ impl Hosts {
         Ok(hosts)
     }
 
+    /// Only such a step goes on without an accepted result, and those are not what these cases are about.
+    async fn without_a_step_before(&self) -> Result<()> {
+        let alone = "UPDATE phases SET position=3 WHERE id='build';
+            UPDATE phases SET position=1 WHERE id='fix'";
+        sqlx::raw_sql(alone).execute(&self.raw).await?;
+        Ok(())
+    }
+
     /// As the store does it at the owner's tap. What allows one is not what these cases are about.
     async fn begins_the_next_step(&self) -> Result<Worker> {
         for start in [
@@ -553,16 +561,39 @@ async fn a_step_is_known_once_its_agent_read_about_it() -> Result<()> {
             hosts.one.read_its_brief(&next).await?;
         }
         hosts.over(&next, Ending::Stopped).await?;
-        // Only whoever has no step before it goes on without an accepted result.
-        let alone = "UPDATE phases SET position=3 WHERE id='build';
-            UPDATE phases SET position=1 WHERE id='fix'";
-        sqlx::raw_sql(alone).execute(&hosts.raw).await?;
+        hosts.without_a_step_before().await?;
         let last = hosts.next(&next).await?;
         let decided = hosts.one.decide_agent(&last, ME).await?.unwrap();
         assert_eq!(decided.agent, Agent::Same);
         let known = hosts.one.known(&last).await?.unwrap();
         assert_eq!(known.this_step, reads);
         assert_eq!(known.skills.contains("implement"), reads);
+    }
+    Ok(())
+}
+
+/// Its tool could not go on with the conversation of the step before. One that did nothing makes room for a
+/// new one, in the same run or in the next.
+#[tokio::test]
+async fn a_step_that_could_not_go_on_gets_a_new_agent() -> Result<()> {
+    for at_once in [true, false] {
+        let hosts = Hosts::with_two_steps().await?;
+        let first = hosts.first().await?;
+        hosts.over(&first, Ending::Finished).await?;
+        let next = hosts.begins_the_next_step().await?;
+        let decided = hosts.one.decide_agent(&next, ME).await?.unwrap();
+        assert_eq!(decided.agent, Agent::Same);
+        if at_once {
+            let new = hosts.one.begin_anew(&next, Why::Stuck, ME).await?;
+            assert_eq!(new.clone().unwrap().conversation.unwrap().phase, "fix");
+            assert_eq!(why(new), Why::Stuck);
+            assert_eq!(hosts.one.begin_anew(&next, Why::Stuck, ME).await?, None);
+            continue;
+        }
+        hosts.over(&next, Ending::Failed).await?;
+        hosts.without_a_step_before().await?;
+        let last = hosts.next(&next).await?;
+        assert_eq!(why(hosts.one.decide_agent(&last, ME).await?), Why::Stuck);
     }
     Ok(())
 }
@@ -582,6 +613,11 @@ async fn a_review_shares_its_agent_with_nobody() -> Result<()> {
     let first = hosts.first().await?;
     hosts.over(&first, Ending::Finished).await?;
     let review = hosts.begins_the_next_step().await?;
+    let nowhere = "UPDATE runs SET conversation_in='build' WHERE phase='fix'";
+    assert!(
+        sqlx::query(nowhere).execute(&hosts.raw).await.is_err(),
+        "which one?"
+    );
     let decided = hosts.one.decide_agent(&review, ME).await?.unwrap();
     assert_eq!(decided.agent, Agent::First);
     assert_eq!(decided.conversation.unwrap().phase, "fix");
@@ -590,15 +626,29 @@ async fn a_review_shares_its_agent_with_nobody() -> Result<()> {
 }
 
 /// Data of number 56 knew no phases of several steps. A task from then keeps an agent for each, and a
-/// conversation that began then goes on.
+/// conversation that began then goes on. But a brief counted as read then before anybody had it, so only
+/// something that its agent handed in proves it.
 #[tokio::test]
 async fn data_of_number_56_keeps_its_agents() -> Result<()> {
+    comes_from_56(false).await?;
+    comes_from_56(true).await
+}
+
+async fn comes_from_56(handed_in: bool) -> Result<()> {
     let hosts = Hosts::open().await?;
     let (first, next) = hosts.second().await?;
     let before = "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN part_of; ALTER TABLE runs DROP COLUMN conversation_in;
         ALTER TABLE runs DROP COLUMN read_step; PRAGMA user_version = 56;";
     sqlx::raw_sql(before).execute(&hosts.raw).await?;
+    if handed_in {
+        let asked = "INSERT INTO requests(space,id,task,phase,generation,publication,kind,blocking,
+                content,state,with_lead)
+            SELECT p.space,'q1',p.task,r.phase,r.generation,r.publication,'question',1,'{}','answered',0
+            FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase WHERE r.generation=?";
+        let asked = sqlx::query(asked).bind(first.generation);
+        asked.execute(&hosts.raw).await?;
+    }
     let host = Host::open(&hosts.dir.path().join("orchard.db")).await?;
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&hosts.raw)
@@ -609,8 +659,12 @@ async fn data_of_number_56_keeps_its_agents() -> Result<()> {
             .fetch_one(&hosts.raw)
             .await?;
     assert_eq!(kept, (None, false));
-    let decided = host.decide_agent(&next, ME).await?.unwrap();
-    assert_eq!(decided.agent, Agent::Same);
+    let decided = host.decide_agent(&next, ME).await?;
+    if !handed_in {
+        assert_eq!(why(decided), Why::NotKept);
+        return Ok(());
+    }
+    assert_eq!(decided.unwrap().agent, Agent::Same);
     let known = host.known(&next).await?.unwrap();
     assert!(known.this_step);
     assert_eq!(known.runs, [(PHASE.into(), first.generation)].into());

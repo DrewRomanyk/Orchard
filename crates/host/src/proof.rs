@@ -18,6 +18,9 @@ pub const CALL: HeaderName = HeaderName::from_static("x-orchard-call");
 /// Which session of the product calls, as a hash of what it says itself. It has the form of a key.
 /// Missing if it says nothing.
 pub const SESSION: HeaderName = HeaderName::from_static("x-orchard-session");
+/// The call whose answer was the last part of a brief that this bridge handed to its tool. The Host cannot
+/// know that by itself: an answer can get lost, and the bridge drops that of a cancelled call.
+pub const HAS_BRIEF: HeaderName = HeaderName::from_static("x-orchard-has-brief");
 pub const PROOF: HeaderName = HeaderName::from_static("x-orchard-proof");
 
 /// The Host's own secret. It stays in the private data folder, so a Host that restarted can
