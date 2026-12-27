@@ -87,6 +87,8 @@ function useArrived(accounts: Account[], lists: Loaded<Models>[]): Account[] {
 }
 
 const LOOK = 30_000;
+/** A tool that takes longer than this may hang, so the page does not say any more that its answer is about to come. */
+const LATE = 5_000;
 
 /** What everything here goes by: what each tool says it has and what is left. One that hangs holds up only its own lines. */
 function useSaid(accounts: Account[]) {
@@ -134,12 +136,21 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
   const shut = folded ?? (favorites?.length !== 0);
   const full = Boolean(text) || !shut;
   const hold = useHold(scroller, favorites);
+  const unfolds = useRef<HTMLElement>(null);
+  // On a phone the favorites would leave no room for what the owner just asked for.
+  useLayoutEffect(() => { if (unfolds.current && scroller.current) scroller.current.scrollTop += unfolds.current.getBoundingClientRect().top - scroller.current.getBoundingClientRect().top; unfolds.current = null; }, [folded]);
   const draw = (one: Row, group: string, agent = taken(one, chosen?.asks)) => (
     <Line key={one.id} row={one} group={group} chosen={isChosen(one, chosen)} share={said.share(one)} twin={accounts.some((other) => other.id !== one.account.id && other.kind === one.account.kind)}
       favorite={one.mark !== undefined && Boolean(favorites?.some(({ accountId, model }) => accountId === one.account.id && model === one.mark))} hold={hold}
       onStar={() => fold(shut)} onPick={() => onPick(agent)} />
   );
   const pending = arrived.filter(said.isAsking);
+  // Whoever was there stays, with what came of asking its tool again.
+  const [there, add] = useState<string[]>([]);
+  const come = arrived.filter((one) => !said.isAsking(one) && !there.includes(one.id)).map((one) => one.id);
+  if (come.length) add([...there, ...come]);
+  const late = useLate(pending.length > 0);
+  const waits = (one: Account) => <p key={one.id} aria-busy="true" className="px-2 py-1.5 text-sm text-muted-foreground"><ToolSign kind={one.kind} /> {late ? <><Inert text={one.name} /> has not answered yet, so nobody knows which models it has. The others do not wait for it.</> : <>Asking <Inert text={one.name} /> which models it has…</>}</p>;
   return (
     <div className="contents" onKeyDown={moves}>
       <div className="grid shrink-0 grid-cols-[minmax(0,1fr)] gap-2 border-b border-border p-2.5">
@@ -149,11 +160,11 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
           onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); const [first] = found.filter((one) => one.off === undefined); if (first) onPick(taken(first, chosen?.asks)); } }} />
         <Effort chosen={chosen} accounts={accounts} list={said.list} asking={said.isAsking} onEffort={onEffort} />
       </div>
-      <div ref={scroller} data-scroller className={cn("min-h-0 overflow-y-auto overscroll-contain px-1.5 pb-1.5", full && "h-88")}>
+      <div ref={scroller} data-scroller className={cn("min-h-0 overflow-y-auto overscroll-contain px-1.5 pb-1.5", full && "max-h-88 in-data-[side=top]:h-88")}>
         {text ? (
           <>
             <p role="status" className="sr-only">{found.length === 1 ? "1 model fits" : `${found.length} models fit`}</p>
-            <Group name="Models">{found.map((one) => draw(one, "found"))}</Group>
+            <Group name="Models" side={found.length ? "Plan left" : undefined}>{found.map((one) => draw(one, "found"))}</Group>
             {found.length === 0 && <p className="px-2 py-2 text-sm text-muted-foreground">No model of the lists fits “<Inert text={text} />”.</p>}
             <Written key={text} text={text} near={found} accounts={accounts.filter((one) => one.kind !== "stand_in" && off(one) === undefined && !said.isAsking(one) && canWrite(alone, said.list(one).value))} chosen={chosen} onPick={onPick} />
           </>
@@ -163,14 +174,15 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
             {favorites?.length === 0 && <p className="px-2 pt-2 text-sm text-muted-foreground">No favorites yet. A star keeps a model here.</p>}
             {earlier.length > 0 && <Group name={before!.title}>{earlier.map(({ agent, row }) => draw(row, "before", agent))}</Group>}
             <h3 className="mt-1.5 flex">
-              <button type="button" aria-expanded={!shut} aria-controls={shut ? undefined : all} className={cn(heading, "flex min-h-7.5 w-full cursor-pointer items-center justify-between rounded-sm py-1 hover:bg-hover touch:min-h-touch")} onClick={() => fold(!shut)}>
-                <span>All models{pending.length === 0 ? ` (${rows.filter((one) => one.model !== undefined).length})` : <> · asking <Inert text={list(pending.map((one) => one.name))} />…</>}</span><span>{shut ? "Show" : "Hide"}</span>
+              <button type="button" aria-expanded={!shut} aria-controls={shut ? undefined : all} className={cn(heading, "flex min-h-7.5 w-full cursor-pointer items-center justify-between rounded-sm py-1 hover:bg-hover touch:min-h-touch")} onClick={(event) => { fold(!shut); if (shut) unfolds.current = event.currentTarget; }}>
+                <span>All models{pending.length === 0 ? ` (${rows.filter((one) => one.model !== undefined).length})` : <> · {!late && "asking "}<Inert text={list(pending.map((one) => one.name))} />{late ? pending.length === 1 ? " has not answered yet" : " have not answered yet" : "…"}</>}</span>
+                <span className="flex items-center gap-1">{shut ? "Show" : "Hide"}<ChevronDown className={shut ? undefined : "rotate-180"} /></span>
               </button>
             </h3>
-            {!shut && <div id={all}>{arrived.filter((one) => !said.isAsking(one)).map((one) => <Of key={one.id} account={one} why={whyNot(one)} list={said.list(one)}>{rows.filter((row) => row.account.id === one.id).map((row) => draw(row, "all"))}</Of>)}</div>}
+            {!shut && <div id={all}>{arrived.filter((one) => there.includes(one.id)).map((one) => <Of key={one.id} account={one} why={whyNot(one)} list={said.list(one)} asking={said.isAsking(one) && waits(one)}>{rows.filter((row) => row.account.id === one.id).map((row) => draw(row, "all"))}</Of>)}</div>}
           </>
         )}
-        {full && pending.map((one) => <p key={one.id} aria-busy="true" className="px-2 py-1.5 text-sm text-muted-foreground"><ToolSign kind={one.kind} /> Asking <Inert text={one.name} /> which models it has…</p>)}
+        {full && pending.filter((one) => text !== "" || !there.includes(one.id)).map(waits)}
         <Place id="picker" />
         {!text && others.length > 0 && <Group name="Or">{others.map((one) => (
           <li key={one.title}>
@@ -180,9 +192,21 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
           </li>
         ))}</Group>}
         {!text && children && <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border px-2 pt-2.5 text-sm">{children}</div>}
+        {/* Whether there is more below. */}
+        <div aria-hidden="true" className="pointer-events-none sticky -bottom-1.5 -mt-4 h-4 bg-linear-to-t from-popover" />
       </div>
     </div>
   );
+}
+
+function useLate(waits: boolean): boolean {
+  const [late, set] = useState(false);
+  useEffect(() => {
+    if (!waits) return undefined;
+    const timer = setTimeout(() => set(true), LATE);
+    return () => { clearTimeout(timer); set(false); };
+  }, [waits]);
+  return late;
 }
 
 /** A name that is in no list: only where the owner looks on, or where nobody knows them all. */
@@ -227,7 +251,7 @@ function moves(event: KeyboardEvent<HTMLElement>): void {
 
 const ROW = "flex min-h-8.5 min-w-0 cursor-pointer items-center gap-x-2 rounded-sm py-1 text-left text-base aria-[current]:font-semibold aria-disabled:cursor-not-allowed aria-disabled:text-muted-foreground touch:min-h-touch focus-visible:-outline-offset-2 forced-colors:aria-[current]:outline-2 forced-colors:aria-[current]:-outline-offset-2";
 
-const Group = ({ name, side, children }: { name: string; side?: string; children: ReactNode }) => {
+const Group = ({ name, side, children }: { name: string; side?: string | undefined; children: ReactNode }) => {
   const id = useId();
   return (
     <section aria-labelledby={id}>
@@ -238,7 +262,7 @@ const Group = ({ name, side, children }: { name: string; side?: string; children
 };
 
 /** All that one tool has, who pays for it, and why it does not work if so. */
-function Of({ account, why, list, children }: { account: Account; why: string | undefined; list: Loaded<Models>; children: ReactNode }) {
+function Of({ account, why, list, asking, children }: { account: Account; why: string | undefined; list: Loaded<Models>; asking: ReactNode; children: ReactNode }) {
   const id = useId();
   const host = useHost();
   const { value, refusal } = list;
@@ -251,6 +275,7 @@ function Of({ account, why, list, children }: { account: Account; why: string | 
       <div className="px-2"><AskAgain account={account} useful={!account.needsRestart && (Boolean(account.asking) || account.kept !== undefined || (!account.available && !account.limit))} /></div>
       {note !== undefined && <p className="px-2 pt-0.5 text-sm text-muted-foreground"><Inert text={note} />{refusal && <> <button type="button" className="link touch:min-h-touch" onClick={() => void host.again(paths.read.models(account.id))}>Ask again</button></>}</p>}
       {value?.cutBy !== undefined && <p className="px-2 pt-0.5 text-sm text-muted-foreground"><Inert text={value.cutBy} /> does not list all models. Search for the name of another one.</p>}
+      {asking}
       <ul className="list-none">{children}</ul>
     </section>
   );
@@ -280,10 +305,10 @@ function Line({ row, group, chosen, share, twin, favorite, hold, onStar, onPick 
         <span className="min-w-0 flex-1 wrap-anywhere">
           {account.kind !== "stand_in" && !says.startsWith(account.name) && <span className="sr-only"><Inert text={account.name} />, </span>}<Inert text={says} />
           {twin && !says.startsWith(account.name) && <span className="font-normal text-muted-foreground"> · <Inert text={account.name} /></span>}
-          {usual && <span className="text-sm font-normal text-muted-foreground"> · its usual one</span>}
+          {usual && <span className="text-sm font-normal text-muted-foreground"> · <span className="whitespace-nowrap">usual for <Inert text={account.name} /></span></span>}
         </span>
       </button>
-      <span id={id} className="max-w-2/5 shrink-0 py-1 pr-2 pl-2 text-right text-sm text-muted-foreground tabular-nums">{off ?? <Left share={share} />}</span>
+      <span id={id} className="max-w-1/2 shrink-0 sm:max-w-3/5 py-1 pr-2 pl-2 text-right text-sm text-muted-foreground tabular-nums">{off ?? <Left share={share} />}</span>
     </li>
   );
 }
@@ -303,6 +328,9 @@ function Left({ share }: { share: Share }): ReactNode {
 function Effort({ chosen, accounts, list, asking, onEffort }: { chosen: Agent | undefined; accounts: Account[]; list: (account: Account) => Loaded<Models>; asking: (account: Account) => boolean; onEffort: (next: Agent) => void }) {
   const account = accounts.find((one) => one.id === chosen?.accountId);
   const id = useId();
+  const none = useRef<HTMLParagraphElement>(null);
+  // The choice went with the tap on it, and nothing would have the focus.
+  useEffect(() => { if (document.activeElement === document.body) none.current?.focus({ preventScroll: true }); }, [chosen]);
   if (!account || account.kind === "stand_in") return null;
   const asks: Asks = chosen?.asks ?? {};
   const offered = list(account).value;
@@ -320,7 +348,7 @@ function Effort({ chosen, accounts, list, asking, onEffort }: { chosen: Agent | 
       <h3 id={id} className="text-xs font-semibold text-muted-foreground">Effort</h3>
       {gone && <p className="text-sm"><Inert text={account.name} /> does not list <Inert text={inFull(asks.model!, undefined)} /> now.</p>}
       {lost && !gone && <p className="text-sm"><Inert text={account.name} /> does not list the effort <Inert text={asks.effort!} /> for it now.</p>}
-      {efforts.length === 0 && !lost ? <p className="text-sm text-muted-foreground">This model has no choice of effort.</p> : (
+      {efforts.length === 0 && !lost ? <p ref={none} tabIndex={-1} className="text-sm text-muted-foreground outline-none">This model has no choice of effort.</p> : (
         <Segmented aria-label="Effort" className="w-full [&_label]:flex-auto [&_label]:justify-center [&_label]:px-1.5 [&_label]:whitespace-nowrap"
           // The first one is no word of a tool, because those have no space.
           options={Object.fromEntries([[" ", "Auto"], ...efforts.map((word) => [word, <Inert text={word} />])])} value={asks.effort ?? " "} onValueChange={(word) => set(word === " " ? undefined : word)} />
@@ -336,7 +364,7 @@ function Written({ text, near, accounts, chosen, onPick }: { text: string; near:
   const [open, setOpen] = useState(false);
   if (!accounts.length || near.some((one) => one.model === text || one.mark === text)) return null;
   if (!isModelName(text)) return near.length === 0 && <p className="px-2 text-sm text-muted-foreground">The name of a model has no spaces and no special letters.</p>;
-  if (!open && near.length > 0) return <button type="button" className="link px-2 py-1 text-sm touch:min-h-touch" onClick={() => setOpen(true)}>Take “<Inert text={text} />” as it is written</button>;
+  if (!open && near.length > 0) return <button type="button" className="link px-2 py-1 text-sm touch:min-h-touch" onClick={() => setOpen(true)}>Not in a list? Ask a tool for “<Inert text={text} />”</button>;
   return (
     <Group name="As it is written">
       {accounts.map((one) => {

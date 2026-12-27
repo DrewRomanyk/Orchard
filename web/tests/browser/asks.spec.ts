@@ -121,7 +121,7 @@ test("the next worker of a phase asks for the same, and an older choice is one t
   const card = start(page);
   await says(card, "Codex chooses the model");
   const earlier = (await picker(card)).getByRole("region", { name: "Chosen before" });
-  await earlier.getByRole("button", { name: "Claude Code, Opus 9 · max" }).click();
+  await earlier.locator("[data-row]").filter({ hasText: "Opus 9 · max" }).click();
   await says(card, "Claude Code, Opus 9 · max");
   await picker(card);
   await earlier.getByRole("button", { name: "Codex chooses the model · low" }).click();
@@ -149,7 +149,7 @@ test("a tap starts exactly the model that its button names, by its full name, al
   // The tool says which one it takes by itself, so nobody reads that it chooses.
   await says(card, "Codex, GPT Large");
   const open = await picker(card);
-  await expect(open.getByRole("button", { name: "Codex, GPT Large · its usual one" })).toHaveAttribute("aria-current", "true");
+  await expect(open.getByRole("button", { name: "Codex, GPT Large · usual for Codex" })).toHaveAttribute("aria-current", "true");
   await expect(open.getByRole("button", { name: "Codex chooses the model" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
@@ -194,7 +194,7 @@ test("what starts by itself is asked for exactly what the owner approved, or not
   const offer = await more(page, "Let phases start by themselves…");
   await says(offer, "Codex chooses the model");
   const open = await picker(offer);
-  await expect(open.getByRole("button", { name: "Codex, GPT Large" })).toBeVisible();
+  await expect(open.getByRole("button", { name: "Codex, GPT Large", exact: true })).toBeVisible();
   // A mistake in a name would only be noticed while nobody looks on.
   await open.getByRole("searchbox").fill("gpt-next");
   await expect(open).toContainText("No model of the lists fits “gpt-next”.");

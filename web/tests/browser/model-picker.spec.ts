@@ -35,7 +35,7 @@ test("a favorite stands on top in every browser, and the rest of the list is fol
   await other.goto(`${orchard.url}#/tasks/t-logs`);
   open = await opens(other);
   await expect(open.getByRole("region", { name: "Favorites" }).locator("[data-row]")).toHaveText(["Codex, GPT Small", "Claude Code, Opus 9"]);
-  await expect(all.or(open.getByRole("button", { name: /^All models \(4\)/ })).last()).toHaveAttribute("aria-expanded", "false");
+  await expect(open.getByRole("button", { name: /^All models \(4\)/ })).toHaveAttribute("aria-expanded", "false");
   await expect(row(open, "Codex, GPT Large")).toHaveCount(0);
   await row(open, "Claude Code, Opus 9").click();
   await expect(chosen(start(other))).toHaveAccessibleName("Agent and model: Claude Code, Opus 9");
@@ -161,6 +161,9 @@ test("a tool that hangs or is signed out holds up no other one", async ({ page, 
   await expect(open.getByRole("button", { name: /^All models/ })).toContainText("asking Claude Code…");
   await expect(open).toContainText("Asking Claude Code which models it has…");
   await expect(row(open, "Claude Code, Opus").first()).toHaveAccessibleDescription("Asking…");
+  // After a while its answer is not about to come any more.
+  await expect(open).toContainText("Claude Code has not answered yet, so nobody knows which models it has. The others do not wait for it.", { timeout: 8_000 });
+  await expect(open.getByRole("button", { name: /^All models/ })).toContainText("Claude Code has not answered yet");
   await expect(open.getByRole("region", { name: "Antigravity" })).toContainText("Signed out of Antigravity.");
   await audit(page);
   await open.getByRole("searchbox").fill("small");
@@ -204,6 +207,41 @@ test("everything works with the keyboard alone, and the focus returns to the but
   await page.keyboard.press("Escape");
   await expect(button).toHaveAccessibleName("Agent and model: Claude Code, Opus 9 · low");
   await expect(button).toBeFocused();
+});
+
+test("the picker stays on its side of the button while it grows and shrinks", async ({ page, orchard }) => {
+  marks(orchard, "acc-codex gpt-large");
+  orchard.mock.offers.set("acc-codex", Array.from({ length: 30 }, (_, i) => ({ name: i ? `gpt-n${i}` : "gpt-large", efforts: ["low"] })));
+  const field = page.getByRole("searchbox", { name: "Find a model" });
+  const at = async () => (await field.boundingBox())!.y;
+  // Low, so that the whole list has no room below the button.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 560 });
+  await orchard.open("tasks/t-logs");
+  await opens(page);
+  await expect(page.getByRole("dialog")).toHaveAttribute("data-side", "bottom");
+  // It holds its side once it stands still.
+  await page.waitForTimeout(300);
+  const before = await at();
+  await page.getByRole("button", { name: /^All models/ }).click();
+  await expect(page.getByText("gpt-n1", { exact: true })).toBeVisible();
+  expect(await at()).toBe(before);
+  await field.fill("n19");
+  await expect(page.getByRole("dialog").locator("[data-row]")).toHaveCount(1);
+  expect(await at()).toBe(before);
+  await page.keyboard.press("Escape");
+
+  // Above its button the field would move with each letter if the list did not keep its height.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 900 });
+  await page.goto(`${orchard.url}#/threads/${orchard.mock.world.threads[0]!.id}`);
+  await chosen(page).click();
+  await expect(page.getByRole("dialog")).toHaveAttribute("data-side", "top");
+  await field.fill("gpt");
+  await expect(page.getByRole("dialog").locator("[data-row]").nth(9)).toBeAttached();
+  await page.waitForTimeout(300);
+  const above = await at();
+  await field.fill("n19");
+  await expect(page.getByRole("dialog").locator("[data-row]")).toHaveCount(1);
+  expect(await at()).toBe(above);
 });
 
 test("the picker stays inside the window at any size, over the page and no part of it moves", async ({ page, orchard }) => {
