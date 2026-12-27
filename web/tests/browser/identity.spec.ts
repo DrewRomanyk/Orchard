@@ -164,6 +164,7 @@ test("the path above a task leaves its project a name, also on a narrow phone", 
 test("every list on Home and of the work calls a task by its name", async ({ page, orchard }) => {
   await orchard.open("home");
   await expect(page.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: /^ORC-\d+ / })).toHaveCount(2);
-  await page.goto(`${orchard.url}#/work?view=graph`);
+  await page.goto(`${orchard.url}#/work`);
+  await page.getByRole("radio", { name: "Dependencies" }).check();
   await expect(page.locator("#main [role=listitem]", { hasText: "Refuse late saves" }).locator("[data-task-name]").first()).toHaveText("ORC-2");
 });
