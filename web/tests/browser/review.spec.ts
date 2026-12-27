@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, more, pick, test, type Orchard } from "./orchard.ts";
+import { audit, beside, dock, expect, more, pick, test, type Orchard } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -297,7 +297,7 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
 
   // One zero byte is enough for git. The owner has to know that something is there that they do not see.
   await page.goto(`${orchard.url}#/tasks/${task.id}?show=changes`);
-  const files = page.getByRole("main");
+  const files = beside(page, "Changes");
   await expect(files).toContainText("schedule.binbinary, can be run nowGit takes this file for binary, so its content is not shown here. The reviewer’s git does show it.");
   await expect(files).toContainText("sounds.txt90000 added, 0 removedToo large to show here.");
 });

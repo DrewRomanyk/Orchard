@@ -13,9 +13,9 @@ use std::{
 
 use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
-    Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, OneCommit, Onto,
-    Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox, Upstream,
-    author, park, remove,
+    Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, NotRead, OneCommit,
+    Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
+    Upstream, author, park, read_file, remove,
 };
 
 /// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
@@ -567,6 +567,99 @@ fn links_are_stored_as_links_and_never_followed() {
         let id = line.split(' ').nth(1).unwrap();
         assert!(!git(&dir, &["cat-file", "-p", id]).contains("owner's secret"));
     }
+}
+
+/// A picture of the work, made after it was saved, has to leave the commit that it is of.
+#[test]
+fn what_is_only_there_to_be_looked_at_is_never_saved() {
+    let desk = Desk::new();
+    desk.write("a.txt", "new\n");
+    let save = |note| {
+        let written = desk.project.write_save(&desk.folder, &desk.base, note);
+        written.unwrap()
+    };
+    let commit = save("First").commit;
+    desk.write(".orchard-proof/now.webp", "a picture");
+    desk.write("sub/.orchard-proof/kept.txt", "of the project\n");
+    let next = save("First");
+    assert!(next.left_out.ignored.is_empty(), "{:?}", next.left_out);
+    let files = desk.files(&next.commit);
+    assert!(
+        files.contains(&"100644 sub/.orchard-proof/kept.txt".into()),
+        "{files:?}"
+    );
+    assert!(
+        !files.iter().any(|file| file.contains("now.webp")),
+        "{files:?}"
+    );
+    fs::remove_dir_all(desk.folder.join("sub")).unwrap();
+    assert_eq!(desk.files(&save("First").commit), desk.files(&commit));
+}
+
+#[test]
+fn only_a_plain_file_below_the_folder_is_read() {
+    let desk = Desk::new();
+    let secret = desk.root().join("secret.txt");
+    fs::write(&secret, "secret").unwrap();
+    desk.write("sub/a.txt", "words");
+    let inside = |name: &str| desk.folder.join(name);
+    symlink(&secret, inside("link.txt")).unwrap();
+    symlink(desk.root(), inside("out")).unwrap();
+    symlink("sub", inside("same")).unwrap();
+    fs::hard_link(&secret, inside("twice.txt")).unwrap();
+    let made = Command::new("mkfifo").arg(inside("pipe.txt")).status();
+    assert!(made.unwrap().success());
+
+    let read = |path: &str| read_file(&desk.folder, path, 5);
+    assert_eq!(read("sub/a.txt"), Ok(b"words".to_vec()));
+    assert_eq!(read("./sub/a.txt"), Ok(b"words".to_vec()));
+    let whole = secret.to_string_lossy();
+    for (path, why) in [
+        ("../secret.txt", NotRead::Elsewhere),
+        ("sub/../../secret.txt", NotRead::Elsewhere),
+        (&whole, NotRead::Elsewhere),
+        ("", NotRead::Elsewhere),
+        (".git", NotRead::Elsewhere),
+        ("sub/.GIT/config", NotRead::Elsewhere),
+        ("link.txt", NotRead::Link),
+        ("twice.txt", NotRead::Link),
+        ("out/secret.txt", NotRead::Missing),
+        ("same/a.txt", NotRead::Missing),
+        ("sub/a.txt/b", NotRead::Missing),
+        ("none.txt", NotRead::Missing),
+        ("sub", NotRead::NotAFile),
+        ("pipe.txt", NotRead::NotAFile),
+    ] {
+        assert_eq!(read(path), Err(why), "{path}");
+    }
+    assert_eq!(
+        read_file(&desk.folder, "sub/a.txt", 4),
+        Err(NotRead::TooLarge)
+    );
+}
+
+/// The worker takes its second name of a file elsewhere away, between the moment the file is opened
+/// and the moment its names are counted. Without the look after that, hundreds of these get through.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_second_name_that_goes_at_once_opens_nothing() {
+    let desk = Desk::new();
+    let secret = desk.root().join("secret.txt");
+    fs::write(&secret, "secret").unwrap();
+    let name = desk.folder.join("now.txt");
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|both| {
+        both.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                fs::hard_link(&secret, &name).unwrap();
+                fs::remove_file(&name).unwrap();
+            }
+        });
+        let read = (0..20_000).filter(|_| read_file(&desk.folder, "now.txt", 9).is_ok());
+        let read = read.count();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(read, 0);
+    });
 }
 
 #[test]

@@ -91,11 +91,37 @@
     "earlier": [],
     "evidence": [
       {
+        "before": {
+          "address": "/panels/a1b2",
+          "id": 1,
+          "name": ".orchard-proof/night.png",
+          "size": 2048,
+          "sort": "page"
+        },
+        "chart": {
+          "before": "before",
+          "kind": "bar",
+          "x": "run",
+          "y": [
+            "before",
+            "now"
+          ]
+        },
         "claim": "It works.",
         "commit": "c1",
         "current": true,
+        "file": {
+          "height": 900,
+          "id": 1,
+          "name": ".orchard-proof/night.png",
+          "size": 2048,
+          "sort": "picture",
+          "width": 1440
+        },
         "method": "cargo test",
-        "observed": "12 passed"
+        "observed": "12 passed",
+        "point": "At night nothing rings.",
+        "resultId": "r-1"
       }
     ],
     "goesOn": {
@@ -171,6 +197,7 @@
         "take": "git …"
       }
     },
+    "review": true,
     "run": {
       "accountId": "codex",
       "asks": {

@@ -137,6 +137,7 @@ struct Action {
     action: String,
     input: Json,
     operation: String,
+    account: Option<String>,
     settings: Option<Json>,
 }
 
@@ -354,7 +355,16 @@ impl<'a> Play<'a> {
         let mut env = self.env.clone();
         env.push(("ORCHARD_OUTSIDE".into(), outside.address()));
         let stop = AtomicBool::new(false);
-        let said = self.kind.ask(
+        let asks = ask["question"] == "act"
+            && ask["action"]
+                .as_str()
+                .is_some_and(|name| self.kind.asks_before.contains(name));
+        let mut granted = false;
+        let mut yes = || {
+            granted = true;
+            Ok(())
+        };
+        let said = self.kind.ask_with(
             Ask {
                 env: &env,
                 stop: &stop,
@@ -362,6 +372,7 @@ impl<'a> Play<'a> {
                 hide: &|text| text.into(),
             },
             &ask,
+            if asks { Some(&mut yes) } else { None },
         );
         // Often the reason for what the program says, so this comes first.
         let differs = outside.close();
@@ -375,6 +386,9 @@ impl<'a> Play<'a> {
         }
         let said = said.map_err(|problem| format!("{}{}", problem.why, log(&problem.log)))?;
         let lines: Vec<Json> = said.lines.iter().cloned().map(Json::Object).collect();
+        if asks && !granted && lines.iter().any(|line| line.get("did").is_some()) {
+            return Err("The action reported success without asking for permission.".into());
+        }
         if !same_lines(&expected, &lines) {
             return Err(differ("answers", &json!(expected), &json!(lines)) + &log(&said.log));
         }
@@ -452,6 +466,11 @@ impl<'a> Play<'a> {
                 ensure(can, || {
                     "kind.json does not say didIt for this action".into()
                 })?;
+                let hears_account = matches!(question, Question::Act(_))
+                    && self.kind.asks_before.contains(&act.action);
+                ensure(act.account.is_none() || hears_account, || {
+                    "only act hears of the account, and only if kind.json says asksBefore".into()
+                })?;
                 let input = values_of(&act.input)?;
                 check_input(&action.inputs, &input)?;
                 match question {
@@ -512,7 +531,7 @@ impl<'a> Play<'a> {
                         }
                         shown.did.insert(name)
                     }
-                    Acted::Refused(_) => shown.refused.insert(name),
+                    Acted::AccountChanged(_) | Acted::Refused(_) => shown.refused.insert(name),
                     Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
@@ -526,13 +545,15 @@ impl<'a> Play<'a> {
                     Acted::Did { .. } => shown.did_it.insert(name),
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
-                    Acted::Refused(_) => false,
+                    Acted::AccountChanged(_) | Acted::Refused(_) => false,
                 };
             }
             Question::Create { place, .. } => {
                 match self.kind.created(place, lines).map_err(refused)? {
                     Acted::Did { .. } => shown.did.insert(CREATE.into()),
-                    Acted::Refused(_) => shown.refused.insert(CREATE.into()),
+                    Acted::AccountChanged(_) | Acted::Refused(_) => {
+                        shown.refused.insert(CREATE.into())
+                    }
                     Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }

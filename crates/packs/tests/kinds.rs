@@ -108,6 +108,33 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
     assert!(tried > 10);
 }
 
+fn steps(kind: &str, now: Value) -> Vec<bool> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+    let kind = Kind::load(&folder.join(kind)).unwrap();
+    let now = now.as_object().unwrap().iter();
+    let now: Values = now
+        .map(|(name, value)| (name.clone(), value_of(value).unwrap()))
+        .collect();
+    kind.steps_at(&now).map(|(_, reached)| reached).collect()
+}
+
+#[test]
+fn each_step_stands_for_itself_until_the_last_one_is_reached() {
+    let pull = |now| steps("pull-request", now);
+    assert_eq!(pull(json!({})), [false; 4], "nobody knows anything yet");
+    let open = json!({"state": "open", "draft": true, "review": "approved"});
+    assert_eq!(pull(open), [false, false, true, false]);
+    let quiet = json!({"state": "open", "draft": false, "checks": "none", "review": "not_needed"});
+    assert_eq!(pull(quiet), [true, true, true, false]);
+    let red =
+        json!({"state": "open", "draft": false, "checks": "failed", "checks_ended_well": false});
+    assert_eq!(pull(red), [true, false, false, false]);
+    let merged = json!({"state": "merged", "checks": "failed", "checks_ended_well": false});
+    assert_eq!(pull(merged), [true; 4], "nothing is left to do before it");
+    let flag = |now| steps("flag-file", now);
+    assert_eq!(flag(json!({"state": "off", "percent": 100})), [false; 3]);
+}
+
 /// The Host makes an unknown of it, and `check-kind` tells the author.
 #[test]
 fn a_reading_that_the_contract_refuses_is_unknown_and_fails_its_case() {
@@ -467,6 +494,12 @@ fn a_kind_that_says_something_else_than_its_cases_does_not_fit() {
 
     let folder = example();
     change(&folder, "cases/act.json", |case| {
+        case["steps"][0]["ask"]["account"] = "kim".into()
+    });
+    assert!(why(&folder).contains("only act hears of the account"));
+
+    let folder = example();
+    change(&folder, "cases/act.json", |case| {
         case["steps"].as_array_mut().unwrap().truncate(3);
     });
     let why = why(&folder);
@@ -804,4 +837,55 @@ fn only_a_kind_that_has_settings_hears_of_them() {
         let holds = line.get("artifacts").map_or(&line, |all| &all[0]);
         assert_eq!(holds["settings"], json!({"column": "QA"}), "{line}");
     }
+}
+
+#[test]
+fn a_kind_cannot_report_success_without_asking() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        for action in kind["actions"].as_array_mut().unwrap() {
+            action["asksBefore"] = true.into();
+        }
+    });
+    fs::write(
+        folder.path().join("main.mjs"),
+        r#"console.log('{"did":{"says":"Sent."}}\n{"done":true}')"#,
+    )
+    .unwrap();
+    let kind = Kind::load(folder.path()).unwrap();
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &Values::new(),
+        operation: "op-1",
+        settings: &Values::new(),
+    };
+    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("never asked")));
+    assert!(matches!(acted,Acted::Refused(why) if why.contains("never asked")));
+}
+
+#[test]
+fn a_program_that_ends_before_it_asked_says_how_it_ended() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        for action in kind["actions"].as_array_mut().unwrap() {
+            action["asksBefore"] = true.into();
+        }
+    });
+    fs::write(folder.path().join("main.mjs"), "process.exit(3)").unwrap();
+    let kind = Kind::load(folder.path()).unwrap();
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &Values::new(),
+        operation: "op-1",
+        settings: &Values::new(),
+    };
+    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("it asked")));
+    let Acted::Refused(why) = acted else {
+        panic!("{acted:?}");
+    };
+    assert!(why.contains("exit status: 3"), "{why}");
 }

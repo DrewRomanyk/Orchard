@@ -59,7 +59,7 @@ const within = (part, all) => (part && typeof part === "object" && !Array.isArra
   ? all && typeof all === "object" && Object.entries(part).every(([name, value]) => within(value, all[name])) : JSON.stringify(part) === JSON.stringify(all));
 
 /** One question to the program in `folder`, with its answers. */
-async function play(step, folder = HERE) {
+async function play(step, folder = HERE, reply = { yes: true }) {
   const waits = [...(step.outside ?? [])];
   const wrong = [];
   const server = createServer(async (request, response) => {
@@ -88,7 +88,13 @@ async function play(step, folder = HERE) {
     cwd: folder,
     env: { PATH: `${join(folder, "cases/bin")}:/usr/bin:/bin`, HOME: home, ORCHARD_TOKEN: TOKENS["api.github.com"], ORCHARD_OUTSIDE: `http://127.0.0.1:${server.address().port}` },
   });
-  program.stdin.end(JSON.stringify({ format: 1, ...step.ask }));
+  program.stdin.write(JSON.stringify({ format: 1, ...step.ask }) + "\n");
+  let output = "";
+  program.stdout.on("data", (chunk) => {
+    output += chunk;
+    if (output === '{"mayI":true}\n') program.stdin.end(reply ? JSON.stringify(reply) + "\n" : "");
+  });
+  if (step.ask.question !== "act") program.stdin.end();
   const [said, log] = await Promise.all([program.stdout, program.stderr].map(async (stream) => Buffer.concat(await stream.toArray()).toString()));
   server.close();
   rmSync(home, { recursive: true });
@@ -96,6 +102,8 @@ async function play(step, folder = HERE) {
   assert.deepEqual(waits.map(({ url }) => url), [], "It did not send all that the case knows");
   for (const token of Object.values(TOKENS)) assert(!`${said}${log}`.includes(token), "It told a token");
   const lines = said.trim().split("\n").map((line) => JSON.parse(line));
+  if (lines[0]?.mayI) assert.deepEqual(lines.shift(), { mayI: true });
+  else if (step.ask.question === "act") assert(lines[0]?.refused || lines[0]?.accountChanged, "An action succeeded without asking.");
   assert.deepEqual(lines.pop(), { done: true }, log);
   return lines;
 }
@@ -256,6 +264,19 @@ async function fourAtOnce(all, run) {
 const { token } = JSON.parse(readFileSync(join(HERE, "kind.json"), "utf8"));
 assert.deepEqual(token.slice(-2), ["--hostname", "github.com"], "Without a name gh gives the token of its default server");
 await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith(".json")), (name) => playCase(name));
+for (const action of ["merge", "comment"]) {
+  const step = read(`${action}.json`).steps[0];
+  step.ask.account = "first";
+  step.outside = step.outside.slice(0, 1);
+  const data = step.outside[0].body.data;
+  data.viewer = { id: "other" };
+  assert.match((await play(step))[0].accountChanged, /account changed/);
+  data.viewer.id = "first";
+  for (const no of ["Paused.", "You said no.", "The rule changed."]) {
+    assert.deepEqual(await play(step, HERE, { no }), [{ refused: no }]);
+  }
+  assert.match((await play(step, HERE, null))[0].refused, /no answer/);
+}
 await fourAtOnce(FAULTS, withFault);
 await longLists();
 await strangers();

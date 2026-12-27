@@ -15,18 +15,20 @@ import { choose, useSettings } from "../ui/settings.ts";
 import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
 import { useHost, useRead, useStatus } from "../ui/use.ts";
 import { clock, stateWord, usualHours } from "../ui/words.ts";
+import { AccountsSection } from "./Accounts.tsx";
 import { ArchivedProjects } from "./Archived.tsx";
 import { ConnectedToolsSection } from "./ConnectedTools.tsx";
 import { KindsSection } from "./Kinds.tsx";
+import { PacksSection } from "./Packs.tsx";
 
-export type Section = "appearance" | "notifications" | "connected-tools" | "kinds" | "projects";
+export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "projects";
 
-const SECTIONS: { label: string; to: string; section?: Section }[] = [
+const SECTIONS: { label: string; to: string; section: Section }[] = [
   { label: "Appearance", to: href(["settings", "appearance"]), section: "appearance" },
   { label: "Notifications", to: href(["settings", "notifications"]), section: "notifications" },
-  { label: "Agents and plans", to: href(["accounts"]) },
+  { label: "Agents and plans", to: href(["accounts"]), section: "accounts" },
   { label: "Connected tools", to: href(["connected-tools"]), section: "connected-tools" },
-  { label: "Workflows", to: href(["packs"]) },
+  { label: "Workflows", to: href(["packs"]), section: "packs" },
   { label: "Artifact types", to: href(["kinds"]), section: "kinds" },
   { label: "Projects", to: href(["settings", "projects"]), section: "projects" },
 ];
@@ -244,15 +246,18 @@ function Projects() {
   );
 }
 
-const PAGES: Record<Section, [title: string, page: () => ReactNode]> = {
+const PAGES: Record<Section, [title: string, page: (of: { params: URLSearchParams }) => ReactNode]> = {
   appearance: ["Appearance", Appearance], notifications: ["Notifications", Notifications],
+  accounts: ["Agents and plans", AccountsSection], packs: ["Workflows", PacksSection],
   "connected-tools": ["Connected tools", ConnectedToolsSection], kinds: ["Artifact types", KindsSection], projects: ["Projects", Projects],
 };
 
 const HEADING = "font-sans text-xl font-bold tracking-tight";
 
+const NONE = new URLSearchParams();
+
 /** The list of sections beside the chosen one. On a phone each is a page of its own. */
-export function SettingsPage({ section }: { section?: Section }) {
+export function SettingsPage({ section, params = NONE }: { section?: Section; params?: URLSearchParams }) {
   const host = useHost();
   const { phase } = useStatus();
   const active = section ?? "appearance";
@@ -265,7 +270,7 @@ export function SettingsPage({ section }: { section?: Section }) {
           {SECTIONS.map(({ label, to, section: its }) => (
             <a key={label} href={to} aria-current={its === active ? "page" : undefined}
               className="flex min-h-touch items-center justify-between gap-2 px-4 font-medium text-foreground no-underline hover:bg-hover min-[56rem]:min-h-8.5 min-[56rem]:rounded-md min-[56rem]:px-2.5 min-[56rem]:text-sm min-[56rem]:text-muted-foreground min-[56rem]:aria-[current=page]:bg-hover min-[56rem]:aria-[current=page]:font-semibold min-[56rem]:aria-[current=page]:text-foreground touch:min-h-touch">
-              {label}<ChevronRight className={cn("size-4 shrink-0 text-muted-foreground", its && "min-[56rem]:hidden")} />
+              {label}<ChevronRight className={"size-4 shrink-0 text-muted-foreground min-[56rem]:hidden"} />
             </a>
           ))}
         </nav>
@@ -278,7 +283,7 @@ export function SettingsPage({ section }: { section?: Section }) {
         {section && <a href={href(["settings"])} className="inline-flex min-h-touch w-fit items-center gap-1 text-sm font-medium text-muted-foreground no-underline hover:text-foreground min-[56rem]:hidden"><ArrowLeft className="size-4" />Settings</a>}
         {/* A new one for each section, so that it takes the focus. */}
         {section ? <Title key={section} name={title} className={HEADING}>{title}</Title> : <h2 className={HEADING}>{title}</h2>}
-        <Page />
+        <Page params={params} />
       </div>
     </div>
   );

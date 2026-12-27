@@ -274,7 +274,7 @@ impl ActionView {
     }
 }
 
-async fn only_archived(
+pub(crate) async fn only_archived(
     db: impl Executor<'_, Database = Sqlite>,
     space: &str,
     artifact: &str,

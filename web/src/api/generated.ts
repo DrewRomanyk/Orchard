@@ -471,6 +471,11 @@ export type Artifact = {
    */
   reading: number,
   fields: Array<ArtifactField>,
+  /**
+   * Its way from the beginning to the end, as its kind says it. Empty for a kind that names none,
+   * and before the first reading.
+   */
+  steps: Array<ArtifactStep>,
   links: Array<ArtifactLink>,
   /** How many of its actions wait for the owner. */
   asks: number,
@@ -614,6 +619,13 @@ export type ArtifactNews = {
  */
 export type ArtifactState = "new" | "known" | "unknown" | "gone";
 
+export type ArtifactStep = {
+  title: string,
+  reached: boolean,
+  /** The name of the field that says more about it. */
+  shows?: string,
+};
+
 export type ArtifactSummary = {
   id: string,
   kindId: string,
@@ -627,6 +639,11 @@ export type ArtifactSummary = {
    */
   reading: number,
   fields: Array<ArtifactField>,
+  /**
+   * Its way from the beginning to the end, as its kind says it. Empty for a kind that names none,
+   * and before the first reading.
+   */
+  steps: Array<ArtifactStep>,
   links: Array<ArtifactLink>,
   /** How many of its actions wait for the owner. */
   asks: number,
@@ -923,6 +940,18 @@ export type Changes = {
   /** All others that changed, without what changed in them. */
   more: Array<ChangedName>,
 };
+
+/** How to draw a table. Each of these is the name of a column. */
+export type Chart = {
+  kind: ChartKind,
+  x: string,
+  /** All in the same unit. */
+  y: Array<string>,
+  /** The one of `y` that shows how it was before the change. */
+  before?: string,
+};
+
+export type ChartKind = "line" | "bar";
 
 export type Check = {
   name: string,
@@ -1280,8 +1309,10 @@ export type EndRules = {
 
 export type Ending = "finished" | "asked" | "stopped" | "failed" | "lost";
 
+/** What a worker says about its own work. Everything here is its claim, also what a file shows. */
 export type Evidence = {
   claim: string,
+  /** Empty if it only shows a file, and so can `observed` be. */
   method: string,
   observed: string,
   commit: string,
@@ -1290,7 +1321,37 @@ export type Evidence = {
    * overtaken.
    */
   current: boolean,
+  /** The result that it was made for. Absent until one is proposed. */
+  resultId?: string,
+  /** The acceptance case that it is about, in the words of the design it was made for. */
+  point?: string,
+  file?: EvidenceFile,
+  /** The same thing before the change. Both are pictures then. */
+  before?: EvidenceFile,
+  /** How to draw its table. */
+  chart?: Chart,
 };
+
+/**
+ * A file as it was when the worker attached it. `GET /api/evidence/{id}` has its bytes, but not
+ * those of a page.
+ */
+export type EvidenceFile = {
+  id: number,
+  /** Where it was in the worker's folder. */
+  name: string,
+  sort: EvidenceSort,
+  /** In bytes. */
+  size: number,
+  /** In pixels, only of a picture. */
+  width?: number,
+  height?: number,
+  /** Only of a page: where its closed frame is, as long as this Host runs. */
+  address?: string,
+};
+
+/** What evidence shows. `data` is JSON and `table` a CSV. */
+export type EvidenceSort = "picture" | "video" | "text" | "table" | "data" | "page";
 
 export type FailedCheck = {
   name: string,
@@ -2448,6 +2509,8 @@ export type OfferedModel = {
    * and empty if there is nothing to choose.
    */
   efforts?: Array<string>,
+  /** The tool takes this one if nobody asks for one. Absent if nobody knows. */
+  isDefault?: boolean,
 };
 
 export type OlderChecks = {
@@ -2663,6 +2726,8 @@ export type Phase = {
   /** Absent if Orchard never sent it back and does not consider that now. */
   tries?: Tries,
   run?: Run,
+  /** Present if it is the independent review of what earlier phases changed. */
+  review?: boolean,
   save?: Save,
   result?: PhaseResult,
   /**
@@ -2915,6 +2980,8 @@ export type Project = {
   upstream?: Upstream,
   /** Absent if the owner did not say how. */
   howToTry?: HowToTry,
+  /** Only if the owner did not say how, and a worker did. */
+  proposedToTry?: ProposedToTry,
   /** Absolute path of the folder whose downloads every check gets. It may not be there yet. */
   prepared?: string,
   /** Absent means every question goes to the owner. */
@@ -3045,6 +3112,13 @@ export type ProposalWorkflow = {
   phases: Array<WorkflowPhase>,
   /** Absent if the pack is not there any more. */
   packFrom?: PackFrom,
+};
+
+/** A worker's words about trying its result. Nothing runs it until the owner takes it over. */
+export type ProposedToTry = {
+  howToTry: HowToTry,
+  taskId: string,
+  title: string,
 };
 
 export type Publication = {
@@ -4942,13 +5016,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
-  ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   AskedNews: { state: "AskedState" },
   AskedOnce: { state: "AskedState", why: "AskedWhy" },
   AskedOutside: { state: "AskedState", tries: "AskedOnce", why: "AskedWhy", stopped: "AskedStop" },
@@ -4966,6 +5040,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
+  Chart: { kind: "ChartKind" },
+  ChartKind: ["line", "bar"],
   Check: { state: "CheckState" },
   CheckNews: { state: "CheckState" },
   CheckState: ["waiting", "running", "pass", "fail", "cancelled", "skipped", "unknown"],
@@ -4986,6 +5062,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Draft: { mentions: "Mentions" },
   DropTask: { stops: "SeenWorker" },
   Ending: ["finished", "asked", "stopped", "failed", "lost"],
+  Evidence: { file: "EvidenceFile", before: "EvidenceFile", chart: "Chart" },
+  EvidenceFile: { sort: "EvidenceSort" },
+  EvidenceSort: ["picture", "video", "text", "table", "data", "page"],
   FieldType: ["number", "choice", "time", "yes_no", "text", "long_text", "link"],
   FileChange: { becomes: "FileKind" },
   FileHolds: ["ordinary", "program", "link", "submodule"],
@@ -5067,11 +5146,12 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Priority: ["low", "normal", "high", "urgent"],
   PriorityFrom: ["own", "initiative", "project", "nobody"],
   Problem: ["signed_out", "forbidden", "not_found", "invalid", "outdated", "blocked", "busy", "failed"],
-  Project: { priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
+  Project: { priority: "Ranked", checks: "CheckCommand", upstream: "Upstream", howToTry: "HowToTry", proposedToTry: "ProposedToTry", lead: "Lead", agent: "Agent", olderChecks: "OlderChecks", paused: "Paused", runningCheck: "RunningCheck" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", message: "ListFor", decision: "ProposalDecision" },
   ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
+  ProposedToTry: { howToTry: "HowToTry" },
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
   Refusal: { error: "Problem" },

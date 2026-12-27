@@ -614,13 +614,27 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
          Now go back to the older Orchard, because this one would change the data again: `git \
          reflog` in its folder shows which commit you had. Check that one out, build it and start \
          it.\n\
-         What you took back since that copy counts again. So look at Connected tools, at Accounts \
-         and at each project's Lead as soon as it runs. Work that you had approved to start by \
-         itself asks you once more.",
+         {AGREE_AGAIN}",
         newer.display()
     );
     Ok(())
 }
+
+const AGREE_AGAIN: &str = "\
+Nothing that you allowed to happen by itself goes along, because only the newer data knows what you \
+took back since. The older Orchard asks you again, as far as it has these:
+  - work that starts by itself, with its next tries
+  - the rules for what happens without asking you, and who accepts a result
+  - a Lead that starts by itself
+  - accounts that start work by themselves, and their budget
+  - people whose comments go to an agent
+  - kinds, with what you set differently there, and plugins with their accounts
+  - connected tools: connect each of them again
+Checks that still waited do not run. Accepted work whose branch is not in your repository yet is \
+open again, with the phases after it, if you opened it again, dropped it or put its project away \
+since, or if the newer data cannot be read.
+All else is as it was then. A project that you paused or put away since is not, and an account that \
+you removed since is there again. Look at these before you start work.";
 
 /// Two agents would work on the same phase if one of the newer Orchard's still did.
 fn say_what_runs(
@@ -636,7 +650,7 @@ fn say_what_runs(
                 runs.join("\n  ")
             ),
             "Start the newer Orchard once, so that it ends them, and stop it again. If one went \
-             through a plugin that waits for your yes, first agree to that plugin on the Accounts \
+             through a plugin that waits for your yes, first agree to that plugin on the Agents and plans \
              page, because only it can end the agent. If the newer Orchard cannot do that any \
              more, end their agents yourself.",
         ),
@@ -666,9 +680,7 @@ fn which_copy(copies: &[Kept], number: Option<i64>) -> Result<Option<i64>, Stop>
     println!(
         "What you did after that goes into a folder of its own, and the older Orchard does not \
          know it.\n\
-         What you took back after that counts again: the access of a connected tool, an account, \
-         or the setting that a Lead starts by itself. Your yes to work that starts by itself does \
-         not, so each such task asks you once more."
+         {AGREE_AGAIN}"
     );
     let ask = |what: &str| {
         print!("{what}, or nothing to leave everything as it is: ");

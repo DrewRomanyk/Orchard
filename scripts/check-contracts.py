@@ -362,6 +362,17 @@ class ContractTests(unittest.TestCase):
             "workflow.json": (workflow, load("pack", recipe)),
         })
 
+    def test_last_question(self):
+        answer = validator("artifact", "answer.schema.json")
+        permission = validator("artifact", "permission.schema.json")
+        answer.validate({"mayI": True})
+        permission.validate({"yes": True})
+        permission.validate({"no": "The project is paused."})
+        for bad in [{}, {"yes": False}, {"yes": True, "no": "Wait"}, {"no": ""}]:
+            self.assertFalse(permission.is_valid(bad))
+        for bad in [{"mayI": False}, {"mayI": True, "done": True}]:
+            self.assertFalse(answer.is_valid(bad))
+
     def test_kinds_of_artifacts(self):
         kind = validator("artifact", "kind.schema.json")
         question = validator("artifact", "question.schema.json")

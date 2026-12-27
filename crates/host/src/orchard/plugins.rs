@@ -158,13 +158,13 @@ impl NotYet {
                 return format!(
                     "Only the plugin {plugin} can say whether something of this agent still \
                      runs, and it is not attached. Start Orchard again with `--runner` and its \
-                     folder, which the Accounts page names. {nobody} before that."
+                     folder, which the Agents and plans page names. {nobody} before that."
                 );
             }
             Self::NotStarted(why) if why == NOT_AGREED => {
                 return format!(
                     "The plugin {plugin} has changed, so it waits for your agreement on the \
-                     Accounts page. Before that Orchard does not run it and {cannot}. {nobody} \
+                     Agents and plans page. Before that Orchard does not run it and {cannot}. {nobody} \
                      meanwhile."
                 );
             }
@@ -217,7 +217,9 @@ impl NotYet {
             Self::Left(Left::Nothing) => return String::new(),
         };
         let way_out = match self.kind() {
-            "detached" => " You can accept that once for its account, on the Accounts page.",
+            "detached" => {
+                " You can accept that once for its account, on the Agents and plans page."
+            }
             _ => "",
         };
         let all = format!("{what} Orchard keeps asking. {nobody} meanwhile.{way_out} {why}");

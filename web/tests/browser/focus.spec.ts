@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { connected, drafted } from "../../mock/story.ts";
-import { audit, dock, expect, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, pick, sidebar, styled, test, type Orchard } from "./orchard.ts";
 
 // What comes by itself never takes the keyboard out of what the owner is in. Each test types on after it came.
 
@@ -8,7 +8,7 @@ import { audit, dock, expect, sidebar, test, type Orchard } from "./orchard.ts";
 test.use({ serviceWorkers: "block" });
 
 const phone = () => test.info().project.name === "phone";
-const title = (page: Page) => page.locator("#main h1");
+const title = (page: Page) => page.locator("#main h1").filter({ visible: true });
 const field = (page: Page) => page.getByRole("combobox", { name: "Search" });
 const LATE = "Refuse late saves from a stopped worker";
 
@@ -125,8 +125,8 @@ test("a page that arrives leaves the open sidebar its focus", async ({ page, orc
 test("the browser's Back closes the changes behind the open sidebar, which keeps its focus", async ({ page, orchard }) => {
   test.skip(!phone(), "Only a small screen has it in a drawer.");
   await orchard.open("tasks/t-late");
-  await page.getByRole("button", { name: /^Changes/ }).click();
-  await expect(title(page)).toHaveText("Changes");
+  await page.getByRole("link", { name: /^Changes/ }).click();
+  await expect(title(page)).toHaveText(/^Changes/);
   await expect(title(page)).toBeFocused();
   const link = (await sidebar(page)).getByRole("link", { name: "All work" });
   await link.focus();
@@ -261,12 +261,16 @@ test("a refusal leaves the panel its focus in which the owner writes by now", as
   artifacts.files.set("orchard/flag-file", `<!doctype html><input aria-label="Reason"><script>
     for (const method of ["ui/initialize", "ui/notifications/initialized"]) parent.postMessage({ jsonrpc: "2.0", method, params: {}, ...(method === "ui/initialize" && { id: 1 }) }, "*");
   </script>`);
+  const [review, task] = orchard.mock.phase("t-pays-review");
+  orchard.mock.finish(review, task);
   await orchard.open("tasks/t-pays?artifact=art-flag");
   const reason = page.frameLocator("iframe[data-shown]").getByLabel("Reason");
   await expect(reason).toBeVisible();
-  await dock(page).getByLabel("Tell the worker something").fill("Look at the flag first");
+  const back = dock(page).getByRole("button", { name: "Ask for changes" });
+  await back.click();
+  await dock(page).getByRole("textbox").fill("Look at the flag first");
   const refusal = await refuses(page, "The worker has just ended.");
-  await dock(page).getByRole("button", { name: "Send" }).click();
+  await back.click();
   await reason.click();
   refusal();
   await expect(page.getByRole("alert")).toContainText("The worker has just ended.");
@@ -358,4 +362,64 @@ test("a click gives the focus to its button also where the browser does not, as 
   await closeSearch(page);
   await expect(record).toBeFocused();
   refusal();
+});
+
+/**
+ * Holds the projects back that come after a tap has `changed` them, until the first returned function is called. News makes the page read once
+ * more after that, and this read never ends.
+ */
+async function slowProjects(page: Page, mock: Orchard["mock"], tap: () => Promise<void>, changed: () => boolean): Promise<() => void> {
+  let [arrives, reads] = [() => {}, 0];
+  const free = new Promise<void>((done) => (arrives = done));
+  await page.route("**/api/projects", async (route) => {
+    if (changed() && reads++ > 0) return;
+    if (reads) await free;
+    await route.continue();
+  });
+  // The news of the tap itself could come before its answer, and then the first read would not count.
+  mock.loseNews = true;
+  await tap();
+  await expect.poll(() => reads).toBe(1);
+  mock.loseNews = false;
+  mock.changed([], ["prj-pack"]);
+  return arrives;
+}
+
+test("the card of a pause gets the focus as soon as it is there, also after a slow menu has gone", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack");
+  await styled(page, "[role=menu] { transition-duration: 1s !important; }");
+  const arrives = await slowProjects(page, orchard.mock, () => pick(page, "Pause"), () => orchard.mock.project("prj-pack").paused !== undefined);
+  // The menu gives the focus back to its button, which is no step of the owner.
+  await expect(page.locator("[role=menu]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "More", exact: true })).toBeFocused();
+  await expect(page.locator("#paused")).toHaveCount(0);
+  arrives();
+  await expect(page.locator("#paused")).toBeFocused();
+});
+
+for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while the new Lead is on its way ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [wish, send] = [page.locator("#wish"), page.getByRole("button", { name: "Send", exact: true })];
+  mock.world.leadTalk.delete("prj-pack");
+  delete mock.project("prj-pack").lead;
+  await orchard.open("projects/prj-pack/new");
+  await page.getByRole("radio", { name: /^Codex/ }).check();
+  const arrives = await slowProjects(page, mock, () => page.getByRole("button", { name: "Make it the Lead" }).click(), () => mock.project("prj-pack").lead !== undefined);
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
+  // As the button of a phone that puts its keyboard away.
+  if (!stays) await wish.blur();
+  await expect(send).toHaveCount(0);
+  arrives();
+  await expect(send).toBeVisible();
+  if (stays) {
+    await expect(wish).toBeFocused();
+    await page.keyboard.type(" only");
+    await expect(wish).toHaveValue("Ring only by day");
+  } else {
+    // Nothing shows that something does not come.
+    await page.waitForTimeout(500);
+    await expect(wish).not.toBeFocused();
+  }
 });

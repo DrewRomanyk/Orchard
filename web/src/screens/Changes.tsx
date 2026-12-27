@@ -1,0 +1,139 @@
+import { useRef, useState, type ReactNode } from "react";
+import type { Phase, SentPullRequest, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { ChevronRight, Outside, PullRequest as Pull } from "../components/icons.tsx";
+import { ROWS } from "../components/row.tsx";
+import { Inert } from "../text/Text.tsx";
+import { isReviewer, pullsOf } from "../ui/phases.ts";
+import { More, Quote } from "../ui/parts.tsx";
+import { useHandsOver } from "../ui/use.ts";
+import { isLast } from "../ui/way.ts";
+import { count, isRunning, short } from "../ui/words.ts";
+import { FieldValue } from "./Artifact.tsx";
+import type { Opens } from "./Artifacts.tsx";
+import { Notes, Others } from "./Asked.tsx";
+import { delivered } from "./Drop.tsx";
+import { Merged } from "./Merged.tsx";
+import { OutsideCard } from "./OutsideCard.tsx";
+import { Part } from "./Part.tsx";
+import { addressOf, PullRequestPart, standsOf, WhatWasSent } from "./PullRequest.tsx";
+import { PrBadge } from "./PullState.tsx";
+import { ChangesRow, isOlder, MadeRows, Result } from "./Result.tsx";
+import { Reviews } from "./Review.tsx";
+import { StepBar } from "./StepBar.tsx";
+import type { TaskView } from "./Task.tsx";
+import { Details } from "./TaskFacts.tsx";
+import { Tried } from "./Tries.tsx";
+
+export const CHANGES = "changes";
+
+/**
+ * All that this task made, oldest first: what each step says about it, what Orchard ran on it and what a review found, and above
+ * that the pull request. `bar` is the result that the bar at the bottom is about, `merges` is once only its merge is left, `named` the
+ * step in the address, and `asked` the one whose questions stand above.
+ */
+export function Changes({ view, artifacts, bar, merges, named, asked }: { view: TaskView; artifacts: Opens; bar: Phase | undefined; merges: boolean; named: Phase | undefined; asked: Phase | undefined }) {
+  const { task } = view;
+  const { pullRequest } = task;
+  const sent = pullRequest?.state === "opened" ? pullRequest : undefined;
+  const made = task.phaseDetails.filter((phase) => phase.result || phase.save || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
+  const about = named ?? made.at(-1) ?? task.phaseDetails.find((phase) => phase.status !== "left_out");
+  return (
+    <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={made.length === 0 && "Nothing yet"}>
+      {task.review && <Reviews of={task.review} projectId={task.projectId} />}
+      {sent && <There sent={sent} view={view} artifacts={artifacts} />}
+      {/* While it is what the task is at, it stands above with the next tap. Later it only says what became of it. */}
+      {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet looking={undefined} look={() => undefined} next={undefined} />}
+      {pullsOf(task).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />)}
+      {merges && <MergedYet key={task.id} task={task} />}
+      {made.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : "Work begins after you approve the design."}</p>}
+      {made.length > 0 && (
+        <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
+          {made.map((phase) => {
+            // What waits for the owner is never folded, and neither is what they came for.
+            const open = phase === named || phase.result && !phase.result.decision || isLast(task, phase) || phase.review === true && !isOlder(task, phase) && phase.result?.review?.word === "findings";
+            return <li key={phase.id}><Step phase={phase} view={view} open={open} bar={phase === bar} above={phase === asked} /></li>;
+          })}
+        </ul>
+      )}
+      {about && task.design.publication && <Details phase={about} view={view} />}
+    </Part>
+  );
+}
+
+/** Once somebody said so, it is in the menu of the task. It stays where the owner just said it. */
+function MergedYet({ task }: { task: Task }) {
+  const [open] = useState(!task.plan.merged.includes(delivered(task) ?? ""));
+  return open && <Merged task={task} />;
+}
+
+function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView; open: boolean; bar: boolean; above: boolean }) {
+  const { result, save } = phase;
+  // The work can have gone on after the result was sent back.
+  const newer = save && save.commit !== result?.commit ? save : undefined;
+  const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
+  const body = () => (
+    <Made phase={phase}>
+      {newer && !result && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : "It did not get to a result."} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
+      {newer && <MadeRows phase={phase} commit={newer.commit} view={view} />}
+      {/* What it does now stands above, and with it what it tried before. */}
+      {(view.task.stage === "dropped" || ["result", "done", "left_out"].includes(phase.status)) && <Tried phase={phase} view={view} />}
+      {result && <Result result={result} phase={phase} view={view} bar={bar} />}
+      {!above && view.task.stage !== "dropped" && <Notes phase={phase} />}
+      {!above && <Others of={view.task.requests.filter(({ phaseId }) => phaseId === phase.id)} task={view.task} />}
+    </Made>
+  );
+  // It has the bar at the bottom, which would go away with it. So nobody can fold it before they decided.
+  if (bar) return <><div className="flex min-h-8 items-center text-base font-semibold *:flex-1 touch:min-h-touch">{title}</div><div className="pt-1 pb-3">{body()}</div></>;
+  return <More key={`${phase.id} ${open}`} open={open} title={title}>{body}</More>;
+}
+
+/** It folds once it is decided, also by a tap elsewhere. Its line then has the focus. */
+function Made({ phase, children }: { phase: Phase; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useHandsOver(box, `made-${phase.id}`);
+  return <div ref={box} className="grid w-full grid-cols-[minmax(0,1fr)] gap-5">{children}</div>;
+}
+
+/** How a step stands, in the line that opens it. */
+function Says({ phase, view: { task } }: { phase: Phase; view: TaskView }): ReactNode {
+  const { result, save } = phase;
+  if (!result) return save ? `Save ${save.number}` : phase.status === "left_out" && "Left out";
+  const found = result.findings?.length ?? 0;
+  if (result.review) return <>{isReviewer(task, phase) && isOlder(task, phase) ? "An earlier version" : result.review.word === "clear" ? "Clear" : found ? count(found, "open finding") : "Findings"}, <code>{short(result.commit)}</code></>;
+  const { decision } = result;
+  return <>{decision ? decision.kind === "accepted" ? `Accepted by ${decision.leadSaid === undefined ? "you" : "the Lead"}` : "Sent back" : result.offer?.with === "lead" ? "With the Lead" : "Not decided yet"}, <code>{short(result.commit)}</code></>;
+}
+
+/** Of so many fields only those that a kind has an opinion about. The rest stands with the artifact itself. */
+const MOST = 6;
+
+/** The pull request as GitHub has it. */
+function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; view: TaskView; artifacts: Opens }) {
+  const { task } = view;
+  const artifact = task.artifacts.find(({ artifact }) => artifact.id === sent.artifactId)?.artifact;
+  const phase = task.phaseDetails.find((one) => one.result?.id === sent.resultId);
+  const address = addressOf(sent);
+  const state = standsOf(task, sent);
+  // What a step of its bar says already is not said twice.
+  const fields = artifact?.fields.filter(({ name, tone, value }) => tone !== undefined && value !== undefined && !artifact.steps.some(({ shows }) => shows === name)).slice(0, MOST) ?? [];
+  return (
+    <section aria-labelledby="there" className="grid grid-cols-[minmax(0,1fr)] rounded-lg border border-border [&_li:last-child>a]:rounded-b-lg">
+      <div className="flex min-h-13 flex-wrap items-center gap-x-2.5 px-4 py-2">
+        <Pull className="size-4 shrink-0" />
+        <h3 id="there" className="min-w-0 flex-[1_1_14rem] truncate text-base font-semibold"><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></h3>
+        {state && <PrBadge state={state} />}
+        {address && <a href={address} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground no-underline hover:underline touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
+        {artifact && <Button variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(artifact.id)}><ChevronRight /></Button>}
+      </div>
+      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">Opened by rule</p>}
+      {artifact && <div className="px-4 pb-3"><StepBar of={artifact} /></div>}
+      <ul className={`${ROWS} border-b-0 [&_a]:px-4`}>
+        {fields.map((field) => <li key={field.name} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2"><span className="min-w-0"><Inert text={field.title} /></span><span className="min-w-0 text-sm"><FieldValue field={field} /></span></li>)}
+        {/* What was sent can be a commit that only GitHub has. */}
+        {phase?.result && <li><ChangesRow phase={phase} commit={phase.result.commit} view={view} /></li>}
+      </ul>
+      <div className="px-4"><WhatWasSent sent={sent} /></div>
+    </section>
+  );
+}

@@ -292,9 +292,15 @@ mod tests {
             .spawn()
             .unwrap();
         let mut input = child.stdin.take().unwrap();
-        input.write_all(question.to_string().as_bytes()).unwrap();
+        writeln!(input, "{question}").unwrap();
+        // Some kinds ask once more before they write. Here they always may.
+        let kind = std::fs::read_to_string(folder.join("kind.json")).unwrap_or_default();
+        if question["question"] == "act" && kind.contains("asksBefore") {
+            writeln!(input, "{}", json!({ "yes": true })).unwrap();
+        }
         drop(input);
         let said = child.wait_with_output().unwrap().stdout;
+        let said = said.strip_prefix(b"{\"mayI\":true}\n").unwrap_or(&said);
         let first = said.split(|byte| *byte == b'\n').next().unwrap();
         serde_json::from_slice(first).unwrap()
     }
@@ -337,6 +343,10 @@ mod tests {
                 .lines()
                 .filter(|line| line.contains("\"review\": \"clear\""));
             assert!(clear.all(|line| line.contains("\"gaps\": []")), "{name}");
+            for shown in text.lines().filter_map(|line| line.strip_prefix("bring ")) {
+                let (own, _) = shown.split_once(' ').unwrap();
+                assert!(has(&format!("agents/{own}")), "{name}: {own}");
+            }
             for patch in text.lines().filter_map(|line| line.strip_prefix("apply ")) {
                 for one in patch.split(' ') {
                     assert!(has(&format!("agents/{one}.patch")), "{name}: {one}");

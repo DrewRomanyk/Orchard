@@ -77,7 +77,8 @@ pub const WORKER: &str = concat!(
     the_tools!(),
     " Work only in this folder. If the design asks for a helper, start it after reading the \
      brief and give it the context it needs. Only files saved with \
-     Orchard and messages sent through it survive. Checkpoint with save_progress. End with \
+     Orchard and messages sent through it survive. Checkpoint with save_progress. Where your \
+     result can be seen or measured, show it to the owner with attach_evidence. End with \
      finish_phase for a result, request_help for a question or wait_for for an outside event. \
      After success end your turn."
 );
@@ -621,7 +622,8 @@ impl Orchard {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
         let standing = self.standing(worker).await?;
         let (task, phase, answer) = self.names(&standing, worker).await?;
-        let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref());
+        let asked = standing.asks.model.as_deref();
+        let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref(), asked);
         let adapter = adapter.ok_or_else(|| {
             let why = self.why_not(account).unwrap_or_default();
             Refusal::new(Problem::Blocked, why)
@@ -722,6 +724,7 @@ impl Orchard {
             return Ok(None);
         };
         fault::point("agent runs");
+        self.note_default(worker, account, kind, asked);
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Some((ended, recorded)))
     }
@@ -914,21 +917,44 @@ impl Orchard {
         ended
     }
 
-    /// Losing it must not change anything else.
+    /// Codex does not say which model works, unless the service takes another one. So this keeps the one
+    /// that it asks for by itself, before the next version has another. The agent does not wait for it.
+    pub(super) fn note_default(
+        &self,
+        worker: &Worker,
+        account: &str,
+        kind: Kind,
+        asked: Option<&str>,
+    ) {
+        if kind != Kind::Codex || asked.is_some() {
+            return;
+        }
+        let (worker, account) = (worker.clone(), account.to_owned());
+        self.spawn(|orchard| async move {
+            let tools = orchard.clone();
+            let found = blocking(move || tools.tools.default_model(&account)).await;
+            if let Ok(Some(model)) = found {
+                orchard.keep_model(&worker, model, false).await;
+            }
+        });
+    }
+
     async fn name_model(&self, worker: &Worker, answered: Answered) {
         let asked = answered.instead_of.map(|model| (model, false));
         for (model, answered) in asked.into_iter().chain([(answered.model, true)]) {
-            // A gateway could repeat a token here.
-            let model = self.tokens.hide(&model);
-            match self
-                .store
-                .name_model(worker, &Named { model, answered })
-                .await
-            {
-                Ok(true) => self.changed(),
-                Ok(false) => {}
-                Err(error) => eprintln!("The model of {} was lost: {error}", worker.phase),
-            }
+            self.keep_model(worker, model, answered).await;
+        }
+    }
+
+    /// Losing it must not change anything else.
+    async fn keep_model(&self, worker: &Worker, model: String, answered: bool) {
+        // A gateway could repeat a token here.
+        let model = self.tokens.hide(&model);
+        let named = Named { model, answered };
+        match self.store.name_model(worker, &named).await {
+            Ok(true) => self.changed(),
+            Ok(false) => {}
+            Err(error) => eprintln!("The model of {} was lost: {error}", worker.phase),
         }
     }
 
@@ -997,20 +1023,34 @@ impl Orchard {
             Some(why) => return End::told(why),
             None => {}
         }
-        let reached =
-            self.live.has_called(worker) || self.store.has_reached(worker).await.unwrap_or(true);
+        let reached = match self.live.has_called(worker) {
+            true => Ok(true),
+            false => self.store.has_reached(worker).await,
+        };
         match exit {
             Exit::Stopped => End::stopped(),
             // Without Orchard's tools an agent can still talk and end well.
-            Exit::Finished if !reached => {
-                End::new(Ending::Failed, "The agent never reached Orchard.")
-                    .because(Because::NotReached)
-            }
-            Exit::Finished => End::new(
-                Ending::Failed,
-                "It ended its turn without a result or a question.",
-            )
-            .because(Because::NoResult),
+            Exit::Finished => match reached {
+                Ok(true) => End::new(
+                    Ending::Failed,
+                    "It ended its turn without a result or a question.",
+                )
+                .because(Because::NoResult),
+                Ok(false) => End::new(Ending::Failed, "The agent never reached Orchard.")
+                    .because(Because::NotReached),
+                // Without a reason nothing starts because of it.
+                Err(error) => {
+                    eprintln!(
+                        "Whether {} reached Orchard is not known: {error}",
+                        worker.phase
+                    );
+                    End::new(
+                        Ending::Failed,
+                        "It ended its turn without a result or a question, and Orchard could not \
+                         read whether it ever reached Orchard.",
+                    )
+                }
+            },
             Exit::Failed {
                 failure,
                 sure,
@@ -1599,7 +1639,7 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
 #[cfg(test)]
 #[path = "../../../../journeys/older_store.rs"]
 #[allow(dead_code)]
-mod older_store;
+pub(super) mod older_store;
 
 #[test]
 fn the_pages_hear_of_signs_without_a_line_once_a_minute() {

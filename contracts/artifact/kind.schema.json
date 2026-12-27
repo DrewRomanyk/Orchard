@@ -487,6 +487,44 @@
         }
       }
     },
+    "steps": {
+      "description": "The way of one from its beginning to its end, which the page shows as a small bar.",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "reached"
+        ],
+        "properties": {
+          "title": {
+            "description": "What is so once it is reached, such as \"Merged\".",
+            "$ref": "#/$defs/text",
+            "maxLength": 30
+          },
+          "shows": {
+            "description": "The field that says more about it.",
+            "$ref": "#/$defs/name"
+          },
+          "reached": {
+            "description": "It is reached once every condition of one of these lists holds. Once the last step is reached, all of them count as reached.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": {
+                "$ref": "#/$defs/condition"
+              }
+            }
+          }
+        }
+      }
+    },
     "actions": {
       "type": "array",
       "maxItems": 16,
@@ -649,6 +687,7 @@
             "$ref": "#/$defs/text",
             "maxLength": 300
           },
+          "asksBefore": { "type": "boolean" },
           "didIt": {
             "description": "The program answers `did_it` for this action.",
             "type": "boolean"

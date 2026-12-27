@@ -28,6 +28,7 @@ switch-file/
 | `fields` | What a reading says, see [below](#fields) |
 | `entries` | Sorts of things that people write or do there, such as a comment or a review |
 | `events` | [Rules](#events) that Orchard applies to two readings |
+| `steps` | Optional. [Its way](#steps) from the beginning to the end, 8 at most |
 | `actions` | What can be changed outside, see [below](#actions) |
 | `creates` | Optional. It can open a new one, see [Create](#create). |
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
@@ -40,6 +41,12 @@ switch-file/
 ## The program
 
 Orchard starts it for one question, writes [one JSON line](question.schema.json) to its standard input and reads [one JSON line for each answer](answer.schema.json). The last line is `{"done":true}`.
+
+An action with `"asksBefore": true` keeps standard input open for **one more line**, only for `act`. Read the first line without waiting for the end of input. Finish all slow reads first. If the reading names a stable account ID in `data.account`, Orchard passes it back in `account`. Compare it with the account making this request and keep the same token throughout. The pull request kind uses GitHub’s viewer ID. If the account changed, report `{"accountChanged":"reason"}` before asking. A rule can then start over with a new look. An ordinary refusal counts for that version.
+
+Immediately before the first write, print `{"mayI":true}` on a line of its own and wait for [the answer](permission.schema.json). Only `{"yes":true}` lets it go ahead. On `{"no":"reason"}`, closed input, timeout or an invalid answer, send nothing and report `refused`. The answer can take over a minute while the database of Orchard is busy, so do not give up before 90 seconds. A program can refuse earlier. Success requires the question even if the work was already done. Other actions still get end of input after the first line.
+
+For a rule, Orchard checks again and saves the operation and decision time together before answering yes. A pause, a stop of Orchard or a fault of its own before that point consumes no try. After that point a lost answer can mean the action happened, so Orchard checks its outcome. A tap is already recorded and still counts during a project pause. Updating a kind requires the usual agreement to the files and the rules that depend on them.
 
 - It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else. With the last two its `gh` finds the same sign-in as the one that Orchard pushes with. If [a right of the owner](#who-may-open-one-without-the-owners-tap) opens something, `create` also gets the one token that Orchard checked and pushed with, as `GH_TOKEN` or for a company's own server as `GH_ENTERPRISE_TOKEN`, so its `gh` answers with that. `ORCHARD_TOKEN` is the same one then, or missing if `token` names another host.
 - Orchard compares the files with your yes before each start of the program; this is a look and no lock, so a start that is on its way can still run what changes right then, and a kind does not belong in a folder where an agent can write, such as `/tmp`.
@@ -146,6 +153,19 @@ The field `version` is always there. Each event says at most once per reading wh
 | `wake` | It also ends a wait |
 
 An entry that is about an older version than the present one does not end a wait.
+
+## Steps
+
+`steps` say where one is on its way, such as a pull request that is not merged yet. The page draws them as a small bar and knows nothing else about them. An agent does not get them, because the fields say the same.
+
+```json
+"steps":[{"title":"On","reached":[[{"field":"state","is":"on"}]]},
+ {"title":"For everyone","shows":"percent","reached":[[{"field":"state","is":"on"},{"field":"percent","atLeast":100}]]}]
+```
+
+- A step is **reached** once every condition of one of its lists holds. The conditions are those of a [rule](#who-may-trigger-it), so they are about closed fields. What nobody knows is not reached.
+- Each step stands for itself, and an earlier one can still be open. **Once the last one is reached, all are:** nobody waits for the checks of what is merged.
+- `shows` names a field whose value stands with the step.
 
 ## News for a task
 

@@ -628,8 +628,15 @@ impl Orchard {
     }
 
     pub fn demo_in(temporary: &Path) -> Self {
+        Self::demo_with(temporary, None)
+    }
+
+    pub fn demo_with(temporary: &Path, hold: Option<&str>) -> Self {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
-        let variables = [("TMPDIR", temporary.to_str().unwrap())];
+        let mut variables = vec![("TMPDIR", temporary.to_str().unwrap())];
+        if let Some(at) = hold {
+            variables.push(("ORCHARD_HOLD_AT", at));
+        }
         Self::started(Self::serve(
             &program,
             &["--demo".as_ref()],
@@ -730,6 +737,17 @@ impl Orchard {
 
     /// `None` if the Host died before it answered.
     fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Option<(u16, String, Value)> {
+        let (head, body) = self.send(method, path, body)?;
+        let status = head.split(' ').nth(1)?.parse().ok()?;
+        Some((status, head, serde_json::from_slice(&body).ok()?))
+    }
+
+    /// What is no JSON, such as a picture, with everything that stands above it.
+    pub fn bytes(&self, path: &str) -> (String, Vec<u8>) {
+        self.send("GET", path, None).expect("Orchard answers")
+    }
+
+    fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Option<(String, Vec<u8>)> {
         let body = body.map(Value::to_string).unwrap_or_default();
         let mut stream = TcpStream::connect(("127.0.0.1", self.port())).ok()?;
         // A Mac refuses this if the Host has died since the line above.
@@ -747,10 +765,9 @@ impl Orchard {
         stream.write_all(request.as_bytes()).ok()?;
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer).ok()?;
-        let answer = String::from_utf8(answer).unwrap();
-        let (head, body) = answer.split_once("\r\n\r\n")?;
-        let status = head.split(' ').nth(1)?.parse().ok()?;
-        Some((status, head.into(), serde_json::from_str(body).ok()?))
+        let end = answer.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
+        let body = answer.split_off(end);
+        Some((String::from_utf8(answer).unwrap(), body))
     }
 
     pub fn try_get(&self, path: &str) -> Option<(u16, Value)> {

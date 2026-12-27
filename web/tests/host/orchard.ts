@@ -105,7 +105,8 @@ export const test = base.extend<{ web: string; prepared: boolean; demo: boolean;
     const proxy = new Proxy(Number(new URL(real.url).port));
     const url = await proxy.listen();
     page.on("request", (request) => {
-      if (!request.url().startsWith(url)) wrong.push(`Asked for ${request.url()}`);
+      // A picture that the page has fetched already.
+      if (!request.url().replace(/^blob:/, "").startsWith(url)) wrong.push(`Asked for ${request.url()}`);
     });
     const link = async () => (await real.link()).replace(real.url, url);
     const open = async (address = "") => {

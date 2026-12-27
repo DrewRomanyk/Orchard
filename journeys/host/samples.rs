@@ -173,6 +173,7 @@ pub fn phase() -> Phase {
         goes_on: None,
         tries: None,
         run: None,
+        review: None,
         save: None,
         result: None,
         delivery: None,
@@ -263,6 +264,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
 
 pub fn full_phase() -> Phase {
     Phase {
+        review: Some(true),
         lead_accepts_if: Some(AcceptNeed::ALL.to_vec()),
         history: vec![ended(Ending::Stopped)],
         checks: checks(),
@@ -272,6 +274,11 @@ pub fn full_phase() -> Phase {
             observed: s("12 passed"),
             commit: s("c1"),
             current: true,
+            result_id: Some(s("r-1")),
+            point: Some(s("At night nothing rings.")),
+            file: Some(evidence_file(EvidenceSort::Picture)),
+            before: Some(evidence_file(EvidenceSort::Page)),
+            chart: Some(chart()),
         }],
         waiting: all(MessageKind::ALL, |kind| Message {
             id: s("m-1"),
@@ -665,6 +672,7 @@ pub fn project(lead: Option<Lead>) -> Project {
         running_check: lead.as_ref().map(|_| running_check()),
         upstream: lead.as_ref().map(|_| upstream()),
         how_to_try: lead.as_ref().map(|_| how_to_try()),
+        proposed_to_try: lead.as_ref().map(|_| proposed_to_try()),
         prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
         agent: lead.as_ref().map(|_| Agent {
             account_id: s("codex"),
@@ -829,6 +837,36 @@ pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
     WhoAccepts {
         settings: all(SinceSet::ALL, accept_setting),
         only_by_tap: Some(why),
+    }
+}
+
+pub fn evidence_file(sort: EvidenceSort) -> EvidenceFile {
+    let is = |other| (sort == other).then_some(());
+    EvidenceFile {
+        id: 1,
+        name: s(".orchard-proof/night.png"),
+        sort,
+        size: 2048,
+        width: is(EvidenceSort::Picture).map(|()| 1440),
+        height: is(EvidenceSort::Picture).map(|()| 900),
+        address: is(EvidenceSort::Page).map(|()| s("/panels/a1b2")),
+    }
+}
+
+pub fn chart() -> Chart {
+    Chart {
+        kind: ChartKind::Bar,
+        x: s("run"),
+        y: vec![s("before"), s("now")],
+        before: Some(s("before")),
+    }
+}
+
+pub fn proposed_to_try() -> ProposedToTry {
+    ProposedToTry {
+        how_to_try: how_to_try(),
+        task_id: s("t-1"),
+        title: s("Quiet hours"),
     }
 }
 
@@ -1159,6 +1197,7 @@ pub fn model() -> OfferedModel {
         title: Some(s("Big")),
         stands_for: Some(s("maker-big-2")),
         efforts: Some(vec![s("low"), s("high"), s("max")]),
+        is_default: Some(true),
     }
 }
 
@@ -1187,6 +1226,7 @@ pub fn only_a_name() -> OfferedModel {
         title: None,
         stands_for: None,
         efforts: None,
+        is_default: None,
     }
 }
 
@@ -2469,6 +2509,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
         state,
         reading: 3,
         fields: vec![artifact_field()],
+        steps: vec![artifact_step()],
         links: vec![artifact_link()],
         asks: 1,
         unseen: 2,
@@ -2490,6 +2531,14 @@ pub fn artifact_field() -> ArtifactField {
         value: Some(Scalar::Text(s("passed"))),
         value_title: Some(s("went well")),
         tone: Some(Tone::Good),
+    }
+}
+
+pub fn artifact_step() -> ArtifactStep {
+    ArtifactStep {
+        title: s("Tested"),
+        reached: true,
+        shows: Some(s("test")),
     }
 }
 

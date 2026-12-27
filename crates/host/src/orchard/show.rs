@@ -30,6 +30,7 @@ use super::{
 };
 use crate::{
     desk::{HandedThread, TalkLine},
+    panel::Panels,
     types::*,
 };
 
@@ -70,6 +71,8 @@ pub struct Around {
     pub without: BTreeMap<String, StartsWithout>,
     /// Why nobody knows how a pull request stands now, by the ID of the record.
     pub unasked: BTreeMap<String, String>,
+    /// Where the pages of evidence are.
+    pub panels: Panels,
     pub copied: Option<Copied>,
 }
 
@@ -756,6 +759,7 @@ fn phase(
         purpose: full.purpose.clone(),
         proof: full.proof.clone(),
         read_only: full.read_only,
+        review: full.review.then_some(true),
         status: status(line.status),
         blocked_by: match line.status {
             Status::Blocked(why) => Some(match why {
@@ -832,13 +836,7 @@ fn phase(
         evidence: full
             .evidence
             .iter()
-            .map(|evidence| Evidence {
-                claim: evidence.claim.clone(),
-                method: evidence.method.clone(),
-                observed: evidence.observed.clone(),
-                commit: evidence.commit.clone(),
-                current: evidence.current,
-            })
+            .map(|one| super::evidence::shown(one, &around.panels))
             .collect(),
         result: line.result.as_ref().map(|one| PhaseResult {
             test_it: (around.copied.as_ref())
@@ -1489,6 +1487,11 @@ pub fn project(
         upstream: project.upstream.as_ref().map(|of| upstream(of, asked)),
         checks: checks(&project.checks),
         how_to_try: project.how_to_try.as_ref().map(how_to_try),
+        proposed_to_try: (project.proposed_to_try.as_ref()).map(|one| ProposedToTry {
+            how_to_try: how_to_try(&one.how),
+            task_id: one.task.clone(),
+            title: one.title.clone(),
+        }),
         prepared: prepared.to_str().map(Into::into),
         open_tasks: project.open_tasks,
         older_checks: Some(older).filter(|older| !older.is_empty()),
@@ -1637,6 +1640,7 @@ pub fn model(model: orchard_runner::Model) -> OfferedModel {
         title,
         stands_for: model.stands_for,
         efforts: Some(model.efforts),
+        is_default: model.is_default.then_some(true),
     }
 }
 
@@ -1749,7 +1753,7 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
              before that is settled. The log of that phase says why. If nobody can prove that it \
-             has ended, you can accept that once for its account, on the Accounts page."
+             has ended, you can accept that once for its account, on the Agents and plans page."
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",

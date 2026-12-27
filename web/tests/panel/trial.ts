@@ -6,7 +6,7 @@ import { asPanel, framed } from "../../mock/panel.ts";
 
 /** Of the page, as the Host sends it. Its own script stands in the page here, only for the trial. */
 const page = (name: string) =>
-  `default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; ${framed(name)}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+  `default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; ${framed(name)}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 
 /** Somebody outside who notes whoever comes by. */
 export class Stranger {

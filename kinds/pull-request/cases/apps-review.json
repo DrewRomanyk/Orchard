@@ -11,7 +11,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",
@@ -148,6 +148,7 @@
               }
             ],
             "data": {
+              "account": "user-sam",
               "checks": [],
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
               "reviews": [
@@ -194,7 +195,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",
@@ -352,6 +353,7 @@
             ],
             "more": true,
             "data": {
+              "account": "user-sam",
               "checks": [],
               "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
               "reviews": [

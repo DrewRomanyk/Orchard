@@ -15,7 +15,7 @@ orchard account add claude --name Work \
   -- gateway-login token
 ```
 
-Orchard shows the account and asks you. Then it runs the command once, and saves if a token came. **Restart Orchard.** The account then stands under Accounts, and you can choose it for a phase.
+Orchard shows the account and asks you. Then it runs the command once, and saves if a token came. **Restart Orchard.** The account then stands under Agents and plans, and you can choose it for a phase.
 
 | Part | What to give |
 |---|---|
@@ -56,7 +56,7 @@ orchard account add claude --name Work \
 ## What to know before
 
 - **Orchard does not count what it costs,** and cannot stop at an amount. Your gateway may be able to.
-- **It asks you before each start** that you did not approve beforehand. Under Accounts you can let it start by itself. Then a worker's question may start the Lead of a project on it, if you also allow that in the project and allowed the account without a limit.
+- **It asks you before each start** that you did not approve beforehand. Under Agents and plans you can let it start by itself. Then a worker's question may start the Lead of a project on it, if you also allow that in the project and allowed the account without a limit.
 - **The token is in no log, no file and no argument.** Orchard runs your command each time the tool asks, so a run can take longer than a token lasts. The command has a minute, and nobody can sign in anywhere meanwhile. If it fails, run it in a terminal.
 - **Your own settings and your plan are left out,** but settings that your company manages still win. If they send the tool elsewhere or give it a token of their own, nothing starts, because another account would pay.
 - **On Linux Orchard keeps the tool from every other address during a run.** This needs bubblewrap, and on Ubuntu 24.04 [one more step](start-on-linux.md#one-sandbox-inside-another). If your computer cannot build it, or the address leads to another kind of place, nothing starts. The tool can still use other programs on this computer to send something, such as Docker or systemd, or change a file that another program runs later.

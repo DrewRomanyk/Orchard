@@ -119,6 +119,7 @@
         "question": {
           "const": "act"
         },
+        "account": { "type": "string", "minLength": 1 },
         "artifact": {
           "type": "object",
           "additionalProperties": false,

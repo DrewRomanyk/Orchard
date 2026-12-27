@@ -48,7 +48,7 @@ export function Pays({ group, accounts, payer: { payer, chosen, choosing, asking
   const [open, setOpen] = useState(false);
   const list = `accounts ${group}`;
   if (!accounts) return <p className="text-muted-foreground">The accounts have not loaded.</p>;
-  if (!accounts.length) return <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Accounts</a>.</p>;
+  if (!accounts.length) return <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</p>;
   return (
     <>
       {account && <Facts rows={[

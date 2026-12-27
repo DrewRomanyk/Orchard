@@ -425,6 +425,9 @@ sent! {
         /// an action was done here. 0 if there is none.
         reading: i64,
         fields: Vec<ArtifactField>,
+        /// Its way from the beginning to the end, as its kind says it. Empty for a kind that names none,
+        /// and before the first reading.
+        steps: Vec<ArtifactStep>,
         links: Vec<ArtifactLink>,
         /// How many of its actions wait for the owner.
         asks: i64,
@@ -489,6 +492,14 @@ sent! {
         /// What to show for the value, if the kind has its own words for it.
         value_title: String,
         tone: Tone,
+    }
+
+    struct ArtifactStep {
+        title: String,
+        reached: bool,
+        ;
+        /// The name of the field that says more about it.
+        shows: String,
     }
 
     /// What somebody wrote or did there. Never show it as words of Orchard.

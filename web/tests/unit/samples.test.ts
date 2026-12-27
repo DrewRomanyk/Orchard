@@ -27,7 +27,7 @@ async function draw(file: string, name: string, props: object, watched: string[]
   const { HostContext } = (await vite.ssrLoadModule("/src/ui/use.ts")) as typeof import("../../src/ui/use.ts");
   const host = new Host({
     tabs: tab(),
-    fetch: ((path: string, { signal }: RequestInit) => path === "/api/events" ? new Promise((_, lost) => signal?.addEventListener("abort", lost))
+    fetch: ((path: string, { signal }: RequestInit) => path === "/api/events" ? Promise.resolve(new Response(new ReadableStream({ start: (stream) => signal?.addEventListener("abort", () => stream.error(signal.reason)) })))
       : Promise.resolve(path in answers ? Response.json(answers[path]) : Response.json({ error: "not_found", message: `No sample for ${path}` }, { status: 404 }))) as typeof fetch,
   });
   await host.open();
@@ -47,9 +47,10 @@ for (const name of tasks) {
     const task = sample(name) as Task;
     for (const phase of task.phaseDetails) {
       const html = await draw("Task", "TaskPage", { id: task.id, params: new URLSearchParams({ phase: phase.id }) },
-        [paths.read.task(task.id), paths.read.projects, paths.read.accounts], { ...common, [paths.read.task(task.id)]: task });
+        [paths.read.task(task.id), paths.read.projects, paths.read.accounts, paths.read.inbox], { ...common, [paths.read.task(task.id)]: task });
       assert.match(html, /<h1/);
-      assert.match(html, /aria-current="page"/);
+      assert.match(html, /aria-label="The way of this task"/);
+      if (task.stage === "open") assert.match(html, /aria-current="step"/);
       assert.doesNotMatch(html, /undefined|NaN|\[object/);
       assert.doesNotMatch(html, /\bgeneration\b|\bpublication\b/i, "people do not know these words");
     }
@@ -60,12 +61,12 @@ for (const name of tasks) {
 const { items, proposals } = sample("inbox") as Inbox;
 const rows = [paths.read.artifacts, ...items.map(({ taskId }) => paths.read.task(taskId)), ...proposals.map(({ projectId }) => paths.read.proposals(projectId))];
 
-for (const [file, name, path] of [
-  ["Home", "HomePage", paths.read.inbox],
-  ["Accounts", "AccountsPage", paths.read.accounts], ["Packs", "PacksPage", paths.read.packs], ["Work", "WorkPage", paths.read.allTasks],
+for (const [file, name, path, section] of [
+  ["Home", "HomePage", paths.read.inbox, undefined],
+  ["Settings", "SettingsPage", paths.read.accounts, "accounts"], ["Settings", "SettingsPage", paths.read.packs, "packs"], ["Work", "WorkPage", paths.read.allTasks, undefined],
 ] as const) {
-  test(`${name} is drawn`, async () => {
-    const html = await draw(file, name, { params: new URLSearchParams() }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...rows], common);
+  test(`${name} ${section ?? ""} is drawn`, async () => {
+    const html = await draw(file, name, { params: new URLSearchParams(), section }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...rows], common);
     assert.match(html, /<h1/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });
@@ -88,7 +89,7 @@ test("a question is said to be the worker's own only while the Lead changed no w
   const [asked] = task.requests;
   const says = async (requests: HelpRequest[]) => {
     const html = await draw("Task", "TaskPage", { id: task.id, params: new URLSearchParams({ phase: asked!.phaseId }) },
-      [paths.read.task(task.id), paths.read.projects, paths.read.accounts], { ...common, [paths.read.task(task.id)]: { ...task, requests } });
+      [paths.read.task(task.id), paths.read.projects, paths.read.accounts, paths.read.inbox], { ...common, [paths.read.task(task.id)]: { ...task, requests } });
     assert.ok(html.includes(asked!.ask), "the question is there");
     return /The (Lead|worker) asks/.exec(html)?.[0];
   };

@@ -50,7 +50,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   const rows = main.getByRole("table", { name: "Needs you" }).getByRole("link");
   const first = await rows.allTextContents();
   await project(page, "ridgeline-web");
-  await expect(main.getByRole("region", { name: /^On its way/ }).getByRole("link", { name: "Sell day passes to guests" })).toBeVisible();
+  await expect(main.getByRole("region", { name: /^Working/ }).getByRole("link", { name: "Sell day passes to guests" })).toBeVisible();
   await expect(main.getByRole("region", { name: /^Waits/ }).getByRole("link", { name: "Show the day pass as a code for the door" })).toBeVisible();
   await go("needs-you");
   await needsYou(page, 10);
@@ -60,6 +60,20 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   await go("accounts");
   const codex = main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex" }) });
   await expect(codex).toContainText("Weekly 6% left");
+});
+
+test("the played agents, the Lead and the threads name the models that real ones have", async ({ page, start }) => {
+  const go = await open(page, start);
+  const main = page.getByRole("main");
+  const atWork = main.getByRole("table", { name: "Working" });
+  await expect(atWork.getByText(/(Opus|Sonnet|GPT-|Gemini) ?\d/).first()).toBeAttached();
+  await expect(atWork.getByText("Default model")).toHaveCount(0);
+  await task(page, "ridgeline-web", "Sell day passes to guests");
+  await expect(main).toContainText(/GPT-6\.\d/);
+  await go("needs-you");
+  await project(page, "ridgeline-web");
+  await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
+  await expect(page.getByRole("complementary", { name: "The Lead" })).toContainText("GPT-6.2 Sol · high");
 });
 
 test("the Lead answers, and its list becomes two tasks", async ({ page, start }) => {
@@ -114,6 +128,9 @@ test("a pull request goes out and is merged, and what waited for it has a page t
   test.setTimeout(240_000);
   await open(page, start);
   const main = page.getByRole("main");
+  // Numbers that a worker measured stand there as a chart, before the checks.
+  await task(page, "ridgeline-web", "Say what to bring to a class");
+  await expect(main.getByRole("region", { name: "What the worker shows" }).getByRole("img", { name: "signs by class" })).toBeVisible();
   await task(page, "ridgeline-web", "Sell day passes to guests");
   await tap(page, "Open pull request");
   await expect(main.getByRole("heading", { name: /#213$/ })).toBeVisible();

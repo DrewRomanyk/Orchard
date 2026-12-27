@@ -7,7 +7,8 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "merge",
         "input": { "method": "squash", "base": "main" },
-        "operation": "op-7"
+        "operation": "op-7",
+        "account": "user-sam"
       },
       "outside": [
         {
@@ -17,6 +18,7 @@
           "status": 200,
           "body": {
             "data": {
+              "viewer": { "id": "user-sam" },
               "node": {
                 "id": "PR_kwDOAAAB2s4AAAAM",
                 "number": 12,
@@ -419,7 +421,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",
@@ -569,7 +571,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",
@@ -726,7 +728,7 @@
           "status": 200,
           "body": {
             "data": {
-              "viewer": { "login": "sam" },
+              "viewer": { "login": "sam", "id": "user-sam" },
               "node": {
                 "number": 12,
                 "title": "New menu",

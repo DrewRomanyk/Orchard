@@ -417,7 +417,7 @@ mod tests {
         let (data, private) = opened(&place);
         assert!(why().contains("too old"), "{}", why());
         // Left behind by one that was killed. No process has this number.
-        replace(&serving(&private), &format!("{} 4801 x\n", i32::MAX)).unwrap();
+        replace(&serving(&private), format!("{} 4801 x\n", i32::MAX)).unwrap();
         assert!(why().contains("too old"), "{}", why());
         Links::announce(&private, 4801).unwrap();
         end(data);
