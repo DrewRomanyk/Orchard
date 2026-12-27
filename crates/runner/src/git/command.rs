@@ -3,7 +3,6 @@ use std::{
     ffi::OsStr,
     fs::File,
     io::{Read, Write},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::mpsc::{self, Receiver},
@@ -11,10 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::{
-    fs::{Access, access},
-    process::{Pid, Signal, kill_process_group},
-};
+use rustix::fs::{Access, access};
 
 use crate::{
     error::{Result, failed, refused},
@@ -154,8 +150,7 @@ fn output_while(
     may_go_on: &dyn Fn() -> Result<()>,
 ) -> Result<Output> {
     let until = Instant::now() + limit;
-    command
-        .process_group(0)
+    crate::guard::own::separate(&mut command)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -181,7 +176,7 @@ fn output_while(
         }
     };
     // Its status is not collected yet, so the number is still ours.
-    let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
+    crate::guard::own::force(&child);
     let status = child.wait()?;
     went_on?;
     if !in_time {
@@ -216,9 +211,13 @@ impl Git {
     /// It is never the `.git` of a folder a worker has touched.
     pub fn at(dir: &Path) -> Self {
         let path = env::var_os("PATH").unwrap_or_default();
-        let mut command = Command::new(place_on(&path, "git").unwrap_or_else(|| "git".into()));
+        let mut command = crate::guard::own::named(
+            place_on(&path, "git")
+                .as_deref()
+                .map_or("git".as_ref(), Path::as_os_str),
+            "git".as_ref(),
+        );
         command
-            .arg0("git")
             .env_clear()
             .env("PATH", path)
             .env("LC_ALL", "C")
@@ -236,6 +235,7 @@ impl Git {
             .env("GIT_COMMITTER_NAME", "Orchard")
             .env("GIT_COMMITTER_EMAIL", "orchard@localhost")
             .current_dir("/");
+        crate::guard::own::group_only(&mut command);
         let settings = SETTINGS
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))

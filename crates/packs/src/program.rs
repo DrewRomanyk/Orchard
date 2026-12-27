@@ -70,6 +70,7 @@ impl fmt::Display for Why {
 pub(crate) struct Call<'a> {
     /// Program and arguments.
     pub program: Vec<OsString>,
+    pub wrapped: bool,
     pub folder: &'a Path,
     /// What it reads.
     pub input: String,
@@ -153,7 +154,7 @@ impl Call<'_> {
         let (_, path) = path.ok_or("the run sets no PATH")?;
         let path = search_path(path)?;
         let mut group = Group::start(
-            by_place(&path, &program[0])
+            by_place(&path, &program[0], self.wrapped)
                 .args(&program[1..])
                 .current_dir(self.folder)
                 .env_clear()
@@ -163,6 +164,7 @@ impl Call<'_> {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
             self.patience,
+            self.wrapped,
         )
         .map_err(|error| format!("{}: {error}", program[0].to_string_lossy()))?;
 

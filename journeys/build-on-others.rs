@@ -2494,7 +2494,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
 #[test]
 fn a_pull_request_that_arrives_after_a_stop_is_found_and_no_second_one_is_sent() {
     let place = Place::new();
-    let (_, github) = made_up_github(&place);
+    let (there, github) = made_up_github(&place);
     let (orchard, hold) = Orchard::start_and_hold_at(&place, "send asked");
     let (_, task) = finished_task(&orchard, &place);
     let path = format!("/api/tasks/{task}/pull-request");
@@ -2514,13 +2514,16 @@ fn a_pull_request_that_arrives_after_a_stop_is_found_and_no_second_one_is_sent()
         let (code, said) = slower.join().unwrap();
         assert_eq!(code, 200, "{said}");
     });
-    until("it is being opened", || github.join("posted").exists());
+    let posted = || -> Option<Value> {
+        serde_json::from_slice(&std::fs::read(github.join("posted")).ok()?).ok()
+    };
+    until("it is being opened", || posted().is_some());
     let sending = orchard.task(&task)["pullRequest"].clone();
     assert_eq!(sending["state"], "sending");
     let finish = json!({ "shown": sending["shown"] });
     assert_eq!(orchard.refused(&format!("{path}/finish"), &finish).0, 409);
 
-    // Orchard is killed, and what it asked of GitHub goes on without it.
+    // Orchard is killed, and its `gh` with it. But GitHub has the request.
     orchard.stop_with("-KILL");
     let orchard = Orchard::start(&place);
     let half = ended(&orchard, &task, 1);
@@ -2534,9 +2537,21 @@ fn a_pull_request_that_arrives_after_a_stop_is_found_and_no_second_one_is_sent()
     let why = refused();
     assert!(why.contains("in 10 minutes"), "{why}");
     std::fs::remove_file(github.join("slow")).unwrap();
-    until("it was opened", || {
-        std::fs::read_to_string(github.join("all")).unwrap() != "[]"
-    });
+    // A `gh` that went on would open it now.
+    std::thread::sleep(Duration::from_millis(500));
+    let all = github.join("all");
+    assert_eq!(std::fs::read_to_string(&all).unwrap(), "[]");
+    let posted = posted().unwrap();
+    let head = format!("refs/heads/{}", text(&posted["head"]));
+    let there = format!("--git-dir={}", there.display());
+    let sha = place.git(&[&there, "rev-parse", &head]);
+    let opened = json!([{
+        "number": 7, "title": posted["title"], "body": posted["body"],
+        "user": { "login": "kim" }, "state": "open", "draft": false, "merged_at": null,
+        "head": { "sha": sha.trim(), "repo": { "full_name": "tide/timer" } },
+        "base": { "ref": "main", "repo": { "full_name": "tide/timer" } },
+    }]);
+    std::fs::write(&all, opened.to_string()).unwrap();
     let why = refused();
     assert!(why.contains("#7 was opened"), "{why}");
     let opened = ended(&orchard, &task, 1);
