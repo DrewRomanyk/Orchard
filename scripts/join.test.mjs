@@ -91,7 +91,13 @@ function gitHub(path) {
   const answer = (what) => console.log(typeof what === "string" ? what : JSON.stringify(what));
   const [group, what] = args;
   const [, comment] = /\/comments\/(\d+)$/.exec(what) ?? [];
+  const [, check] = /\/check-runs\/(\d+)$/.exec(what) ?? [];
   if (comment) answer(now.comments[comment]);
+  else if (check) answer(now.checks[check]);
+  else if (what.endsWith("/check-runs")) {
+    now.checks.push({ sha: fields.head_sha, name: fields.name, conclusion: fields.conclusion, output: { title: fields["output[title]"], text: fields["output[text]"] } });
+    answer({ id: now.checks.length - 1 });
+  }
   else if (group === "api") {
     const [, sha, kind] = /(\w{40})\/?(\w*)/.exec(what);
     if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
@@ -164,13 +170,13 @@ beforeEach(() => {
   write(join(repo, "shared.txt"), "first\n");
   write(join(repo, "types.txt"), "types\n");
   mkdirSync(join(repo, "scripts"));
-  for (const name of ["join.mjs", "lane.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
+  for (const name of ["join.mjs", "lane.mjs", "what-ran.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
   git("push", "--quiet", "origin", "next");
   git("fetch", "--quiet", "origin");
 
-  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [] }));
+  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [], checks: [] }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
   for (const name of ["lockf", "flock"]) {
     program(name, `#!/bin/sh\ncase "$1" in -k|-o) shift ;; esac\nshift\necho $PPID > "${root}/asked-by"\nexec "$@"\n`);
@@ -195,7 +201,7 @@ esac
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function run(...args) {
-  const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: join(root, "shared"), PLAYWRIGHT_BROWSERS_PATH: undefined, PATH: [join(root, "bin"), process.env.PATH].join(delimiter) };
+  const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: join(root, "shared"), PLAYWRIGHT_BROWSERS_PATH: undefined, GITHUB_SERVER_URL: "https://example.test", GITHUB_REPOSITORY: "a/b", PATH: [join(root, "bin"), process.env.PATH].join(delimiter) };
   const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/join.mjs", ...args], { cwd: repo, env, encoding: "utf8" });
   return { code: status, out: stdout, error: stderr };
 }
@@ -245,6 +251,17 @@ test("status says what stands on what and what conflicts", () => {
   assert.match(lines[3], /^#2 .* conflicts .* #1 +Part 2$/);
   assert.match(lines[5], /^#3 .* joins .* draft .* #2 +Part 3$/);
   assert(!lines.some(line => line.startsWith("#4")), "it goes into main");
+});
+
+test("it asks GitHub over HTTPS, also in a copy that was made over SSH", () => {
+  for (const url of ["git@github.com:somebody/some.git", "ssh://git@github.com/somebody/some.git"]) {
+    git("config", "remote.origin.url", url);
+    // Nobody listens there, so nothing leaves this computer.
+    git("config", "http.proxy", "http://127.0.0.1:9");
+    git("config", "core.sshCommand", `touch "${root}/ssh"; false`);
+    refuses(/https:\/\/github\.com\/somebody\/some\.git/, "check", "one");
+    assert(!existsSync(join(root, "ssh")));
+  }
 });
 
 test("make joins the present heads in their order, with the types that belong to all of them", () => {
@@ -424,6 +441,46 @@ test("a check of a branch that moved on meanwhile does not begin", () => {
   program("gh", `#!/bin/sh\ncd "${repo}" && [ "$(git ls-remote origin refs/heads/train/one | cut -f1)" = ${now} ] && git push --quiet --force origin origin/next:train/one\nexec "${root}/bin/gh-real" "$@"\n`);
   refuses(/moved on/, "check", "one");
   assert.deepEqual(hub().statuses, []);
+});
+
+test("GitHub checks in its own copy, and only the commit that the branch has now", { skip: here === "Mac" && "GitHub starts nothing on a Mac" }, () => {
+  const sha = train();
+  refusesWith(76, /this copy is not/, "check", "one", "--here");
+  assert.deepEqual(hub().statuses, []);
+  git("checkout", "--quiet", "--detach", sha);
+  rmSync(join(home, ".cache/orchard/join/one"), { recursive: true });
+  write(join(repo, ".git/info/exclude"), "target\n");
+  works("check", "one", "--here");
+  const [{ context, state, target_url }] = hub().statuses, [{ name, conclusion }] = hub().checks;
+  assert.deepEqual([context, state, target_url, name, conclusion], ["join/Linux: the whole", "success", "https://example.test/a/b/runs/0", "Details of join/Linux: the whole", "success"]);
+  assert.deepEqual(hub().comments, []);
+  assert(!existsSync(join(home, ".cache/orchard/join/one")));
+
+  // The text and the merge take it like a comment, and only if it says all that a comment has to.
+  works("open", "one");
+  assert.match(hub().text, /\*\*Linux, the whole, at \w+: passed\.\*\*/);
+  passedOn(other, sha);
+  const { text } = hub().checks[0].output, changed = (from, to) => change(now => now.checks[0].output.text = text.replace(from, to));
+  for (const [from, to] of [[/<!-- result .*$/s, ""], [`"commit":"${sha}"`, `"commit":"${"1".repeat(40)}"`], ['"notRun":[]', '"notRun":["Web"]'], ['"what":"the whole"', '"what":"only what the changes need"']]) {
+    assert(text.replace(from, to) !== text);
+    changed(from, to);
+    refuses(/does not say of every step/, "merge", "9");
+  }
+  assert(!isMerged());
+  changed("", "");
+  works("merge", "9");
+  assert(isMerged());
+});
+
+test("the text of a joint pull request has a failure that GitHub found after somebody's own check passed", { skip: here === "Mac" && "GitHub starts nothing on a Mac" }, () => {
+  const sha = train();
+  works("check", "one");
+  git("checkout", "--quiet", "--detach", sha);
+  write(join(repo, ".git/info/exclude"), "target\n");
+  checkSays(FAILED, 1, PUTS_DOWN({ passed: {}, failed: { "Rust: git": [] }, notRun: ["Rust: lint"] }));
+  assert.equal(run("check", "one", "--here").code, 1);
+  works("open", "one");
+  assert.match(hub().text, /\*\*Linux, the whole, at \w+: passed\.[\s\S]*\*\*Linux, the whole, at \w+: FAILED\./);
 });
 
 test("merge needs a passed result of both computers", () => {

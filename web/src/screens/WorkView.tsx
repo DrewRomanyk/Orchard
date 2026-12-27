@@ -305,7 +305,7 @@ export function Dots({ one, className }: { one: Shown; className?: string }) {
   const { all, label } = stepsOf(one);
   return (
     <span role="img" aria-label={label} className={cn("flex h-5 items-center gap-0.75 forced-color-adjust-none", className)}>
-      {all.map(({ key, dot }) => <span key={key} className={`${DOT} ${dot}`} />)}
+      {all.map(({ key, dot }) => <span key={key} className={cn(DOT, dot)} />)}
     </span>
   );
 }

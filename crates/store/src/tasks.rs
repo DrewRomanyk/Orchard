@@ -11,6 +11,7 @@ use crate::{
     drafts::{End, end},
     events::HostEvent,
     identities,
+    initiatives::takes_no_more,
     left_out::{ends, is_left_out},
     threads::became,
     values::{json, new_id},
@@ -28,6 +29,8 @@ pub struct NewTask<'a> {
     pub snapshot: &'a str,
     /// What that workflow says to do, in order.
     pub phases: &'a [NewPhase<'a>],
+    /// An open one of its project.
+    pub initiative: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -104,6 +107,10 @@ impl Store {
             Some(Began::Draft(draft)) => json(&(sent, draft)),
             Some(Began::Thread(thread)) => json(&(sent, thread)),
         };
+        let what = match new.initiative {
+            None => what,
+            Some(initiative) => json(&(what, "in", initiative)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Project(new.project))
@@ -119,6 +126,11 @@ impl Store {
                 .await?;
         if !project || new.phases.is_empty() {
             return Ok(Refusal::Missing.into());
+        }
+        if let Some(initiative) = new.initiative
+            && let Some(not) = takes_no_more(&mut tx, space, new.project, initiative).await?
+        {
+            return Ok(not.into());
         }
         let (id, _) = insert(&mut tx, space, tap.owner, new).await?;
         match began {
@@ -344,6 +356,15 @@ pub(crate) async fn insert(
         .bind(&id)
         .execute(&mut *tx)
         .await?;
+    if let Some(initiative) = new.initiative {
+        sqlx::query("INSERT INTO members(space,task,project,initiative) VALUES (?,?,?,?)")
+            .bind(space)
+            .bind(&id)
+            .bind(new.project)
+            .bind(initiative)
+            .execute(&mut *tx)
+            .await?;
+    }
     let mut phases = Vec::new();
     for (position, phase) in (1..).zip(new.phases) {
         let phase_id = new_id(tx, "p").await?;

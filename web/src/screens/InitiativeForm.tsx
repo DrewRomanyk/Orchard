@@ -80,7 +80,14 @@ export function NewInitiativePage({ projectId }: { projectId: string }) {
   );
 }
 
-function Create({ project }: { project: Project }) {
+const Create = ({ project }: { project: Project }) => (
+  <Page to={href(["projects", project.id])} back={<ProjectName of={project} />} name="New initiative" title="New initiative">
+    <NewInitiativeForm project={project} next={({ id }) => go(href(["initiatives", id]))} />
+  </Page>
+);
+
+/** Wherever the owner makes one. What they write is the same everywhere, until it is sent. */
+export function NewInitiativeForm({ project, next }: { project: Project; next: (made: Initiative) => void }) {
   const key = `new-initiative ${project.id}`;
   const path = paths.project(project.id) + "/initiatives";
   const [aim = EMPTY, keep] = useDraft<Aim>(key);
@@ -92,14 +99,14 @@ function Create({ project }: { project: Project }) {
     keep(same(next, EMPTY) ? undefined : next);
   };
   return (
-    <Page to={href(["projects", project.id])} back={<ProjectName of={project} />} name="New initiative" title="New initiative">
+    <>
       <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
       <Fields change={change} unsure={unsure}><AimFields aim={aim} set={set} half={setHalf} /></Fields>
       {unsure && <Unsure at={path} what="initiative" where="the project" />}
       <Act look="go" change={change} shown={useNothingShown()} off={missing(trimmed(aim), half)} onAct={() => void change.send<Initiative, NewInitiative>(path, sent(trimmed(aim)), {
-        say: "Initiative created. Nothing has started.", sent: key, next: ({ id }) => go(href(["initiatives", id])),
+        say: "Initiative created. Nothing has started.", sent: key, next,
       })}>Create initiative</Act>
-    </Page>
+    </>
   );
 }
 

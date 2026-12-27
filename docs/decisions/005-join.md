@@ -50,12 +50,12 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/hold` | `pause` `pace` | |
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
 | `POST /api/projects/:id/trials/stop` | `trialId` | |
-| `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design`, and `draft` or `thread` if they began with one. A draft still has to wait then, and a thread stays. |
+| `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design`, `initiative` if it belongs to one, which has to be an open one of this project, and `draft` or `thread` if they began with one. A draft still has to wait then, and a thread stays. |
 | `POST /api/projects/:id/reviews` | `look` `id` `version` `design` `signedIn` `pause` | `checks`, of those that the look offered, `accountId` `asks` |
 | `POST /api/projects/:id/agent` | `was` | `agent` |
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text`, `thread` with the last message of it on screen, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text`, `thread` with the last message of it on screen, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` | `tries`, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
@@ -107,7 +107,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/stop` | `generation` | |
 | `POST /api/threads/:id/seen` | | `newest`, which only ever goes up |
-| `POST /api/threads/:id/away` | `newest` | `away` |
+| `POST /api/threads/:id/away` | `generation` `working` `newest` | `away`, and `until` if it shall come back by itself |
 | `POST /api/readers` | | `name` |
 | `POST /api/readers/:id/take-back` | | |
 | `POST /api/readers/:id/drafts` | `choice` | `allow` |
@@ -196,6 +196,22 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **The kernel holds the lock and systemd knows what belongs to a check.** So one that is killed leaves neither behind, and the lane never stops anything by its name.
 - **The page is built once before both sides start,** because a Host reads the built page while it starts, and a second build empties that folder.
 - **The price:** the page tests and the Rust tests run at the same time, so a check needs a computer with 16 processors to be fast.
+
+## GitHub starts the checks
+
+**A push starts its check, and an agent wakes only for the result.** Agents that started checks and waited for them cost a lot of usage (2026-12). The owner agreed to a runner of GitHub on Athena, their computer. [First tasks](../first-tasks/README.md#github-starts-the-checks) says how to use it.
+
+- **Only what somebody pushed to this private repository runs there,** as the owner's user. So whoever may push can run anything on that computer, as every agent there already can. Today that is only the owner.
+- **It is no sandbox.** What runs there can read what the owner can read, also their sign-ins, like a check that an agent starts there. Hiding those needs a user namespace, and then a check no longer sees the computer as Orchard does: a test of what the owner may start at once failed (2026-12-27). A second user or a virtual machine would be a wall, and needs root.
+- **[`before-job.sh`](../../scripts/github/before-job.sh) looks before any code of the repository is fetched or run.** It refuses a public repository, a fork, another repository, another event and a full disk, and also when it cannot tell. If the repository is public, the runner stops for good. Of a workflow that names actions from elsewhere, GitHub's runner has downloaded those by then, and started none. A copy of it stands beside the runner, so no branch changes it by itself.
+- **A refusal ends the process that would run the steps,** because GitHub runs a step with `if: always()` even after the look failed.
+- **[The workflow](../../.github/workflows/check.yml) reads the contents and writes statuses and checks,** and nothing else. It has no secret and no action from elsewhere. The name of a branch is only ever one argument of a program. The lane takes the job's token out of the environment of the check.
+- **The status `Linux` at the commit is what counts:** success, failure, or error for no result. GitHub counts a job that was skipped as good, so none is skipped, and a draft that nobody checked gets a status that stays open. A job that was refused, cancelled in the line or cut with the runner cannot write one. Then the job is failed or cancelled, and the status stays open or as an earlier check of the same commit left it.
+- **It checks the commit that was pushed,** compared with where that left `next`, and not GitHub's own merge of both.
+- **For a joint pull request it runs `join.mjs check`,** so a merge asks for exactly what it asked for before. Its details are the text of a check, because a job may write a comment only if it may also push.
+- **The runner renews itself,** because GitHub gives an old one no more work. Only its first version was compared with a sum written down here.
+
+**To stop it:** `systemctl --user disable --now orchard-checks`. That also ends a check that runs. To go on: `systemctl --user enable --now orchard-checks`. If the computer loses power during a check, GitHub gives the runner no work until it takes that job for lost, which took about ten minutes. **To remove it:** `scripts/github/runner.sh remove`, which also signs it off at GitHub. If the computer is gone, remove it in the repository's settings under Actions, Runners.
 
 ## Left open
 

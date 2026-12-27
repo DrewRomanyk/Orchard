@@ -197,12 +197,8 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         for id in [was, to].into_iter().flatten() {
-            let found = Found::read(&mut tx, space, id).await?;
-            let Some(found) = found.filter(|found| found.project == project) else {
-                return Ok(Refusal::Missing.into());
-            };
-            if found.confirmed {
-                return Ok(Refusal::InitiativeComplete(found.name).into());
+            if let Some(not) = takes_no_more(&mut tx, space, &project, id).await? {
+                return Ok(not.into());
             }
         }
         sqlx::query("DELETE FROM members WHERE space=? AND task=?")
@@ -497,6 +493,21 @@ impl Found {
             confirmed,
         }))
     }
+}
+
+/// Why this project's work cannot go into the initiative: it has no such one, or that is complete.
+pub(crate) async fn takes_no_more(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    id: &str,
+) -> Result<Option<Refusal>> {
+    let found = Found::read(tx, space, id).await?;
+    Ok(match found.filter(|found| found.project == project) {
+        None => Some(Refusal::Missing),
+        Some(found) if found.confirmed => Some(Refusal::InitiativeComplete(found.name)),
+        Some(_) => None,
+    })
 }
 
 async fn open(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {

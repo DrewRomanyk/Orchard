@@ -178,11 +178,15 @@ test("a tool that never says what is left gets its answer in the row too, once t
   await expect(question).toBeVisible();
   await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => name.endsWith("/accounts/acc-codex/left")))).toBe(true);
   await expect(question.getByRole("button")).toHaveCount(0);
-  mock.left.delete("acc-codex");
-  // It says who is signed in, so the row does not leave that open.
+  // It says who is signed in, so the row does not leave that open. The page knows that before what is left, because a row
+  // whose facts change once it has buttons asks for another look.
   const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
   delete codex.runsAs;
   codex.signedIn = mock.phase("t-replay-build")[0].run!.signedIn = "somebody-1";
+  const known = ["/api/accounts", "/api/tasks/t-replay"].map((path) => page.waitForResponse((one) => one.url().endsWith(path)));
+  mock.changed(["t-replay"], ["prj-orchard"]);
+  await Promise.all(known);
+  mock.left.delete("acc-codex");
   mock.changed(["t-replay"], ["prj-orchard"]);
   await expect(question.getByRole("button")).toHaveCount(2);
   await expect(question).toContainText("Then Build goes on with Codex, Default model, on your ChatGPT plan.");

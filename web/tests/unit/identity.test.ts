@@ -8,6 +8,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 test("the page and the Host offer the same colors, and none of them means something else", () => {
   const rust = /COLORS: \[&str; \d+\] = \[([^\]]*)\]/.exec(read("../../../crates/core/src/identity.rs"))![1]!;
   assert.deepEqual([...rust.matchAll(/"(#\w+)"/g)].map(([, color]) => color), Object.keys(COLORS));
+  for (const color of Object.keys(COLORS)) assert.ok(contrast(rgb(color), rgb("#ffffff")) >= ENOUGH, `the mark on ${color}`);
   const meaning = [...read("../../src/theme.css").matchAll(/--color-(?:needs|working|done|destructive)[\w-]*: ([^;]*);/g)].flatMap(([, value]) => value!.match(/#\w{6}/g) ?? []);
   assert.ok(meaning.length > 10);
   assert.deepEqual(Object.keys(COLORS).filter((color) => meaning.includes(color)), []);

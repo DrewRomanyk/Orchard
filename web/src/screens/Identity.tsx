@@ -82,9 +82,10 @@ export function IdentityPart({ project }: { project: Project }) {
   );
 }
 
+/** White can be seen on each of these colors, whatever the theme is. */
 const Swatch = ({ color, on }: { color: string; on: boolean }) => (
   <span className="pointer-events-none grid size-7 place-items-center [&>*]:col-start-1 [&>*]:row-start-1">
     <svg viewBox="0 0 24 24" aria-hidden="true" className="size-7"><circle cx="12" cy="12" r="11" fill={color} /></svg>
-    {on && <Check className="size-4 text-[#fff]" strokeWidth="2.4" />}
+    {on && <Check stroke="#ffffff" className="size-4" strokeWidth="2.4" />}
   </span>
 );

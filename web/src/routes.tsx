@@ -5,7 +5,7 @@ import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AnswersPage } from "./screens/Answers.tsx";
 import { NewTaskPage } from "./screens/Ask.tsx";
-import { HandOverPage } from "./screens/HandOver.tsx";
+import { ToTurn, TurnPanel } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
 import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
@@ -22,7 +22,7 @@ import { SettingsPage } from "./screens/Settings.tsx";
 import { MadePanel } from "./screens/Shown.tsx";
 import { KeepsTask, NamedTask, TaskPage } from "./screens/Task.tsx";
 import { TaskPanel } from "./screens/TaskFacts.tsx";
-import { NewThreadPage, ThreadPage, ThreadPanel, ThreadsPage } from "./screens/Threads.tsx";
+import { NewThreadPage, ThreadPage, ThreadPanel } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
 import { taskName } from "./ui/identity.ts";
@@ -45,10 +45,10 @@ const ROUTES = [
   route("answers", () => <AnswersPage />),
   route("work", (_, query) => <WorkPage params={query} />),
   route("projects", () => <SettingsPage section="projects" />),
-  route("projects/new", (_, query) => <NewProjectPage thread={query.get("thread") || undefined} />),
+  route("projects/new", (_, query) => (query.get("thread") ? <ToTurn thread={query.get("thread")!} adds="project" /> : <NewProjectPage />)),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
-  route("projects/:project/new", ({ project }, query) => (query.get("draft") === null && !query.get("thread") ? <NewTaskPage projectId={project} />
-    : <WriteTaskPage key={`${query.get("draft")} ${query.get("thread")}`} projectId={project} draft={query.get("draft")} thread={query.get("thread") || undefined} />)),
+  route("projects/:project/new", ({ project }, query) => (query.get("draft") !== null ? <WriteTaskPage key={query.get("draft")} projectId={project} draft={query.get("draft")} />
+    : query.get("thread") ? <ToTurn thread={query.get("thread")!} project={project} self /> : <NewTaskPage projectId={project} />)),
   route("projects/:project/write", ({ project }) => <WriteTaskPage projectId={project} draft={null} />),
   route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
@@ -59,9 +59,10 @@ const ROUTES = [
   route("tasks/:task", ({ task }, query) => (taskName(task) ? <NamedTask key={task} name={task} params={query} /> : <TaskPage key={task} id={task} params={query} />)),
   route("initiatives/:initiative", ({ initiative }) => <InitiativePage key={initiative} id={initiative} />),
   route("initiatives/:initiative/change", ({ initiative }) => <ChangeInitiativePage key={initiative} id={initiative} />),
-  route("threads", () => <ThreadsPage />),
+  // All threads stand in the sidebar.
+  route("threads", () => <NewThreadPage />),
   route("threads/new", () => <NewThreadPage />),
-  route("threads/:thread/task", ({ thread }, query) => <HandOverPage key={thread} id={thread} chosen={query.get("project") ?? undefined} />),
+  route("threads/:thread/task", ({ thread }, query) => <ToTurn key={thread} thread={thread} self={false} {...(query.get("project") && { project: query.get("project")! })} />),
   route("threads/:thread", ({ thread }) => <ThreadPage key={thread} id={thread} />),
   route("accounts", () => <SettingsPage section="accounts" />),
   route("connected-tools", () => <SettingsPage section="connected-tools" />),
@@ -81,6 +82,7 @@ const PANELS: Record<string, { name: string; fills?: true; draw: (of: string) =>
   lead: { name: "The Lead", fills: true, draw: (project) => <LeadPanel key={project} id={project} /> },
   task: { name: "This task", draw: (task) => <TaskPanel key={task} id={task} /> },
   action: { name: "Action", draw: (of) => <KindActionPanel key={of} of={of} /> },
+  turn: { name: "Turn into a task", draw: (thread) => <TurnPanel key={thread} id={thread} /> },
   phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
   talk: { name: "Conversation", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
   changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },

@@ -6,17 +6,14 @@ import type { Draft, NewTask, Pack, Project, Task, Workflow } from "../api/types
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive, isUnheard, writesElsewhere } from "../ui/focus.ts";
-import { Act, Field, Missing, More, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
+import { Act, Field, Missing, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
 import { ProjectChoice } from "./Choices.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, useWide, VoiceContext } from "../ui/use.ts";
-import { Conversation } from "../talk/Conversation.tsx";
+import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, VoiceContext } from "../ui/use.ts";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
-import { useAccounts } from "./Limit.tsx";
-import { theAgent } from "./Threads.tsx";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
 
 interface Words {
@@ -49,11 +46,10 @@ export function beginForm(host: ReturnType<typeof useHost>, projectId: string, o
 }
 
 /**
- * The form for whoever writes the task and its design themselves. `draft` is the number of what a connected tool wrote down. The form then begins with its words. A `thread` stands beside
- * the form, and nothing of it goes into the task by itself.
+ * The form for whoever writes the task and its design themselves. `draft` is the number of what a connected tool wrote down. The form then begins with its words.
  */
-export function WriteTaskPage({ projectId, draft, thread }: { projectId: string; draft: string | null; thread?: string | undefined }) {
-  return draft === null ? <Empty projectId={projectId} thread={thread} /> : <Drafted projectId={projectId} number={Number(draft)} />;
+export function WriteTaskPage({ projectId, draft }: { projectId: string; draft: string | null }) {
+  return draft === null ? <Empty projectId={projectId} /> : <Drafted projectId={projectId} number={Number(draft)} />;
 }
 
 function Drafted({ projectId, number }: { projectId: string; number: number }) {
@@ -119,9 +115,7 @@ function Lost({ at, projectId, project }: { at: string; projectId: string; proje
   );
 }
 
-function Empty({ projectId, thread }: { projectId: string; thread: string | undefined }) {
-  // In the size of the letters, as the column is, so that large ones never leave the form without room.
-  const wide = useWide("(min-width: 67.5rem)");
+function Empty({ projectId }: { projectId: string }) {
   const packs = useRead(paths.read.packs);
   // The one just picked in the form. The focus then stays there. Any other way here is a new page.
   const picked = useRef<string>(undefined);
@@ -131,26 +125,13 @@ function Empty({ projectId, thread }: { projectId: string; thread: string | unde
       {(projects) => {
         const project = projects.find((p) => p.id === projectId);
         if (!project) return <Missing title="This project does not exist" />;
-        const form = (
+        return (
           <div className="page form">
             <Title key={projectId} focus={picked.current !== projectId} name="New task">Write a task</Title>
-            <p className="lede">Say what should be true at the end. No agent sees it until you approve the design and start the work.</p>
-            {thread !== undefined && !wide && <More title="The thread that it comes from">{() => <Beside id={thread} />}</More>}
+            <p className="lede">{UNSEEN}</p>
             <Wait of={packs} what="workflows">
-              {(all) => <Form projectId={projectId} projects={projects} packs={all} thread={thread} onPick={(to) => (picked.current = to)} />}
+              {(all) => <Form projectId={projectId} projects={projects} packs={all} onPick={(to) => (picked.current = to)} />}
             </Wait>
-          </div>
-        );
-        // The same element on every screen, so that a turned phone loses nothing.
-        return (
-          <div className={thread !== undefined && wide ? "grid grid-cols-[minmax(24rem,1fr)_clamp(20rem,40%,26rem)]" : undefined}>
-            {form}
-            {thread !== undefined && wide && (
-              <aside aria-labelledby="beside" className="sticky top-(--over,0px) h-[calc(100dvh-var(--over,0px))] min-w-0 overflow-y-auto border-l border-border bg-popover px-5 pt-7 pb-16 font-sans text-base">
-                <h2 id="beside" className="mb-3 text-lg font-semibold">The thread that it comes from</h2>
-                <Beside id={thread} />
-              </aside>
-            )}
           </div>
         );
       }}
@@ -158,11 +139,34 @@ function Empty({ projectId, thread }: { projectId: string; thread: string | unde
   );
 }
 
-/** What the owner thought over before, to read while they write. */
-function Beside({ id }: { id: string }) {
-  const [thread, talk] = [useRead(paths.read.thread(id)), useRead(paths.read.threadTalk(id))];
-  const accounts = useAccounts().value;
-  return <Wait of={together({ thread, talk })} what="the thread">{({ thread, talk }) => <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} fromTop />}</Wait>;
+const UNSEEN = "Say what should be true at the end. No agent sees it until you approve the design and start the work.";
+
+/** Beside a thread that the owner makes a task of. They chose the project and the initiative there. Nothing of the thread goes into the task by itself. */
+export function TaskOfThread({ thread, project, initiative, off }: { thread: string; project: Project; initiative: string | undefined; off?: string | undefined }) {
+  return (
+    <div className="form grid grid-cols-[minmax(0,1fr)] gap-4">
+      <p>{UNSEEN}</p>
+      <Wait of={useRead(paths.read.packs)} what="workflows">
+        {(all) => <Form key={project.id} projectId={project.id} projects={[project]} packs={all} thread={thread} initiative={initiative} off={off} onPick={() => {}} />}
+      </Wait>
+    </div>
+  );
+}
+
+/** Whether nobody knows yet what became of such a task. Until then it has to stay what it was. */
+export function useTaskSent(projectId: string, thread: string): boolean {
+  const at = sentFrom(projectId, undefined, thread);
+  const [unsure, sending] = [useUnsure(at), useSending(at)];
+  return unsure || sending;
+}
+
+/** What is written for one project goes along to another one, unless something else is already written there. */
+export function moveWords(host: ReturnType<typeof useHost>, from: string, to: string, thread?: string): void {
+  const [here, there] = [formOf(from, undefined, thread), formOf(to, undefined, thread)];
+  const words = host.draft<Words>(here);
+  if (words === undefined || hasWords(host.draft<Words>(there))) return;
+  host.setDraft(there, words);
+  host.setDraft(here, undefined);
 }
 
 /** Whether the owner wrote anything that would be a loss. */
@@ -173,8 +177,8 @@ const written = ({ title, outcome, design }: Draft): Words => ({ title, outcome,
 /** Lines enough for all of a text, also on a phone, in a browser that cannot fit a field to its text. */
 const linesOf = (text: string) => text.split("\n").reduce((sum, line) => sum + 1 + Math.floor(line.length / 30), 0);
 
-function Form({ projectId, projects, packs, begun, thread, onPick }: {
-  projectId: string; projects: Project[]; packs: Pack[]; begun?: { draft: Draft; gone: boolean }; thread?: string | undefined; onPick: (project: string) => void;
+function Form({ projectId, projects, packs, begun, thread, initiative, off, onPick }: {
+  projectId: string; projects: Project[]; packs: Pack[]; begun?: { draft: Draft; gone: boolean }; thread?: string | undefined; initiative?: string | undefined; off?: string | undefined; onPick: (project: string) => void;
 }) {
   const key = formOf(projectId, begun?.draft.number, thread);
   const [kept, keep] = useDraft<Words>(key);
@@ -220,22 +224,17 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
     void change.send<Task, NewTask>(tasksOf(projectId), {
       title: draft.title.trim(), outcome: draft.outcome.trim(), workflow: chosen.id, design,
       fingerprint: was.workflows.find((w) => w.id === chosen.id)?.fingerprint ?? "",
-      ...(begun && { draft: begun.draft.number }), ...(thread !== undefined && { thread }),
+      ...(begun && { draft: begun.draft.number }), ...(thread !== undefined && { thread }), ...(initiative !== undefined && { initiative }),
     }, {
       say: "Task created. Nothing has started.", sent: key, at,
       next: (task) => go(href(["tasks", task.id], { show: "design" })),
     });
   };
-  /** What is written goes along, unless something else is already written there. */
   const move = (to: string) => {
     if (begun) return go(href(["projects", to, "new"], { draft: String(begun.draft.number) }), { replace: true });
-    const there = formOf(to, undefined, thread);
-    if (!hasWords(host.draft<Words>(there)) && host.draft(key) !== undefined) {
-      host.setDraft(there, draft);
-      keep(undefined);
-    }
+    moveWords(host, projectId, to);
     onPick(to);
-    go(thread === undefined ? href(["projects", to, "write"]) : href(["projects", to, "new"], { thread }), { replace: true });
+    go(href(["projects", to, "write"]), { replace: true });
   };
   if (!workflows.length) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
   // Whatever a tool wrote is all in sight, so nothing of it waits below the edge of a field.
@@ -305,7 +304,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
         <>
           {unsure && <Unsure at={at} what="task" where="the project" />}
           {begun?.gone && !change.busy && <p className="note" role="status">This draft is not here any more, so no task can be made of it. What you see is only on this page. You used it or threw it away somewhere else, or you disconnected its tool.</p>}
-          <Act look="go" change={change} shown={shown} off={begun?.gone ? "The draft is not here any more." : long} onAct={save}>Create task</Act>
+          <Act look="go" change={change} shown={shown} off={begun?.gone ? "The draft is not here any more." : off ?? long} onAct={save}>Create task</Act>
           <p className="quiet">This starts nothing. You approve the design next.</p>
         </>
       )}

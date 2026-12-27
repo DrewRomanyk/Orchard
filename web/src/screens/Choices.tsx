@@ -1,8 +1,8 @@
 import { cn } from "cn";
 import type { Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { ChevronDown } from "../components/icons.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { ChevronDown, Plus } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { OneLine } from "../text/Text.tsx";
 import { ProjectLine } from "../ui/project.tsx";
@@ -51,16 +51,17 @@ const Shown = ({ name, project, detail }: { name: string; project?: Project; det
 );
 
 /** Chooses one project of several. Without `value` nothing is chosen yet. */
-export function ProjectChoice({ id, projects, value, disabled = false, onChange, className }: { id?: string; projects: Project[]; value: Project | undefined; disabled?: boolean; onChange: (id: string) => void; className?: string }) {
+export function ProjectChoice({ id, describedBy, projects, value, none = "Pick a project", disabled = false, onChange, onNew, className }: { id?: string; describedBy?: string | undefined; projects: Project[]; value: Project | undefined; /** Said while there is none. */ none?: string; disabled?: boolean; onChange: (id: string) => void; /** For a place where one can add a project too. */ onNew?: (() => void) | undefined; className?: string }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger id={id} disabled={disabled} aria-label={value ? `Project: ${plain(value.name)}` : "Project: none yet"} render={<Button variant="ghost" className={cn("max-w-full min-w-0 shrink text-muted-foreground", className)} />}>
-        {value ? <ProjectLine of={value} /> : "Pick a project"}<ChevronDown />
+      <DropdownMenuTrigger id={id} aria-describedby={describedBy} disabled={disabled} aria-label={value ? `Project: ${plain(value.name)}` : `Project: ${none}`} render={<Button variant="ghost" className={cn("max-w-full min-w-0 shrink text-muted-foreground", className)} />}>
+        {value ? <ProjectLine of={value} /> : none}<ChevronDown />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="max-w-[min(24rem,calc(100vw-1rem))]">
         <DropdownMenuRadioGroup value={value?.id ?? null} onValueChange={(next: string | null) => { if (next !== null) onChange(next); }}>
           {projects.map((one) => <DropdownMenuRadioItem key={one.id} value={one.id}><ProjectLine of={one} /></DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
+        {onNew && <DropdownMenuItem onClick={onNew}><Plus />New project…</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -48,6 +48,9 @@ export const Square = (props: Props) => <Icon {...props}><rect x="4" y="4" width
 export const Terminal = (props: Props) => <Icon {...props}><rect x="1.8" y="3" width="12.4" height="10" rx="1.5" /><path d="m4.5 6 2 2-2 2M8.2 10.2h3" /></Icon>;
 export const Again = (props: Props) => <Icon {...props}><path d="M12.8 8a4.8 4.8 0 1 1-1.5-3.5M12.9 2.6v2.7h-2.7" /></Icon>;
 export const Pause = (props: Props) => <Icon {...props}><path d="M6 4v8M10 4v8" /></Icon>;
+export const Snoozed = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="5.8" /><path d="M8 4.8V8l2.2 1.6" /></Icon>;
+export const Settled = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="5.8" /><path d="m5.5 8.2 1.8 1.8 3.3-3.7" /></Icon>;
+export const ToTask = (props: Props) => <Icon {...props}><path d="M7.5 13.5H4v-11h5l3 3v2M11.3 9.3v4.4M9.1 11.5h4.4" /></Icon>;
 export const Archive = (props: Props) => <Icon {...props}><path d="M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9.2h3" /></Icon>;
 export const Rocket = (props: Props) => <Icon {...props}><path d="M8 1.8c2.2 1.6 3.2 3.8 3.2 6.4L10 10.8H6L4.8 8.2C4.8 5.6 5.8 3.4 8 1.8zM4.8 8.2l-2 2.3v2.3L6 10.8M11.2 8.2l2 2.3v2.3L10 10.8M8 12.6v1.6" /><circle cx="8" cy="6.4" r=".9" /></Icon>;
 export const Globe = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="5.8" /><path d="M2.2 8h11.6M8 2.2c2 1.7 2.8 3.6 2.8 5.8S10 12.1 8 13.8C6 12.1 5.2 10.2 5.2 8S6 3.9 8 2.2z" /></Icon>;

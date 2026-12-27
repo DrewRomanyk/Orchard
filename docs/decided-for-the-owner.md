@@ -206,7 +206,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 | 147 | Several threads wait for one Lead | The one that waits longest comes first | The newest |
 | 148 | What does the Lead get of a thread? | Its number. It reads the text as material, never as an order. | All of it as a message |
 | 149 | What is chosen when the owner hands a thread over? | No project, and a new Lead starts only by a tap. The page says which company reads it. | The last project, at once |
-| 150 | May a thread with an unanswered message be put away? | Yes, the next message brings it back | No |
+| 150 | May a thread with an unanswered message be settled or snoozed? | Yes, the next message brings it back | No |
 
 ## Private extensions
 

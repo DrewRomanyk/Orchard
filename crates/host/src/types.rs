@@ -132,6 +132,14 @@ words! {
         Box, Rocket, Globe, Bolt, Shield, Mountain, Card, Flask, Leaf, Book, Wrench, Chart, Star, Compass,
         Terminal, Heart, Camera, Music, Home, Folder,
     }
+    /// Whose turn it is in a thread, and its place in a list.
+    ///
+    /// - `yours`: the agent answered, asks something or failed, and the owner put it away neither for a
+    ///   while nor for good.
+    /// - `working`: an agent is at work.
+    /// - `snoozed`: away until `Thread.until`.
+    /// - `settled`: away until the owner takes it back.
+    enum ThreadPlace { Yours, Working, Snoozed, Settled, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
     /// What evidence shows. `data` is JSON and `table` a CSV.
     enum EvidenceSort { Picture, Video, Text, Table, Data, Page, }
@@ -1039,7 +1047,11 @@ sent! {
         state: TalkState,
         /// Only for the owner's: the thread that they handed over with it.
         thread: WithThread,
+        /// Only for the owner's: where they want what they ask for.
+        initiative: WishedIn,
     }
+
+    struct WishedIn { initiative_id: Id, name: String, }
 
     /// The owner handed the thread over up to its message `newest`, for the Lead to read and not as an
     /// instruction.
@@ -1618,6 +1630,7 @@ sent! {
         at: String,
         /// `stopped` says that the last run did not end normally, also if the owner stopped it.
         status: LeadStatus,
+        place: ThreadPlace,
         /// Orchard still cleans up after the last run, so no other one can start yet. That takes a
         /// moment. If it takes long, the log says why.
         is_ending: bool,
@@ -1634,10 +1647,15 @@ sent! {
         ;
         /// A message of the owner has no answer, no agent is at work and nothing of the last run is
         /// left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-        /// for it. This is when the owner wrote the oldest of them. Absent while it is away.
+        /// for it. This is when the owner wrote the oldest of them. Absent while it is
+        /// snoozed or settled.
         waits: String,
-        /// When the owner put it away. The next message in it brings it back.
-        away: String,
+        /// When it comes back by itself, only while it is snoozed. The next message in it brings it back
+        /// before that.
+        until: String,
+        /// The time until which it was snoozed, once that came. Absent again as soon as a page showed it,
+        /// see `POST /api/threads/:id/seen`.
+        back: String,
         /// The folder that it reads for good. Absent if it reads none.
         reads: FolderRead,
     }
@@ -2959,6 +2977,8 @@ received! {
         /// The thread that they had beside it. It stays, and the task says that it came from there.
         /// Not together with a draft.
         thread: Option<Id>,
+        /// An open one of the project, to which it then belongs.
+        initiative: Option<Id>,
     }
 
     struct NewRevision {
@@ -3436,6 +3456,8 @@ received! {
         text: Option<String>,
         /// Hands over a thread with the text, which it then needs. The text is the wish.
         thread: Option<UpTo>,
+        /// With a text: the open initiative of the project in which the owner wants it.
+        initiative: Option<Id>,
         /// The Lead's account, which this may start.
         account_id: Id,
         /// `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts.
@@ -3533,12 +3555,20 @@ received! {
         newest: i64,
     }
 
-    /// The owner puts a thread away, or takes it back. It starts, stops and deletes nothing.
+    /// The owner settles a thread, snoozes it or takes it back. It starts, stops and deletes nothing, and
+    /// nothing starts once the time is over.
     struct PutAway {
         request_id: RequestId,
         away: bool,
-        /// `Thread.newest` on screen. A later message brings a thread back by itself.
+        /// Only with `away`: it comes back then, in milliseconds since 1970. That is at most a year from
+        /// now. Without it the thread is settled.
+        until: Option<i64>,
+        /// What was on screen: `Thread.newest`, the generation of its newest run, and whether that was at
+        /// work. A run can end without a message, so the last message alone does not say it. A later
+        /// message brings a thread back by itself.
         newest: i64,
+        generation: i64,
+        working: bool,
     }
 
     struct AllowReader {
