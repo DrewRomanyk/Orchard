@@ -11,6 +11,7 @@ import { PanelLink } from "../frame/SidePanel.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { GROUPS } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
+import { namedBy } from "../talk/models.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
@@ -68,12 +69,18 @@ function useWhole({ inbox, tasks }: Work): boolean {
   const decided = inbox?.items.filter(({ section, kind }) => section === "needs_you" && (kind === "question" || kind === "result")) ?? [];
   // An answer lets the agent of the task go on, so its row says something of what is left there.
   const goOn = decided.flatMap(({ kind, taskId }) => (kind === "question" ? accounts?.find(({ id }) => id === tasks?.find((task) => task.id === taskId)?.agent) ?? [] : []));
-  const read = useAnswered(whole || !inbox ? [] : [
+  const read = useAnswered((said) => (whole || !inbox ? [] : [
     // The ticket before a title can make its row higher.
     paths.read.artifacts,
     ...inbox.proposals.map(({ projectId }) => paths.read.proposals(projectId)), ...decided.map(({ taskId }) => paths.read.task(taskId)),
     ...(decided.length ? [paths.read.accounts, paths.read.allTasks] : []), ...goOn.filter(hasLimits).map(({ id }) => paths.read.left(id)),
-  ]);
+    ...decided.flatMap(({ taskId, phaseId, requestId }) => {
+      const task = said(paths.read.task(taskId));
+      const asked = task?.requests.find(({ id }) => id === requestId);
+      const run = asked && inRow(asked, task!) ? task!.phaseDetails.find(({ id }) => id === phaseId)?.run : undefined;
+      return run ? namedBy(accounts?.find(({ id }) => id === run.accountId), run.asks) : [];
+    }),
+  ]));
   const here = inbox !== undefined;
   if (!whole && here && read) setWhole(true);
   useEffect(() => {
