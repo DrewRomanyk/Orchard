@@ -777,6 +777,9 @@ CREATE TABLE IF NOT EXISTS conversations (
     person TEXT,
     -- The tool's own ID for it, as soon as the tool said it.
     session TEXT,
+    -- The model that the tool said it asks for, when the conversation began. Not one that only answered
+    -- for once, or beside it.
+    model TEXT,
     -- Its agent got every part of its assignment there.
     read_brief INTEGER NOT NULL DEFAULT 0 CHECK (read_brief IN (0, 1)),
     -- Nothing goes on with one that `leaves`: Orchard removes what is kept of it, also after a crash.

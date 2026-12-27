@@ -1044,6 +1044,11 @@ impl Orchard {
                         eprintln!("The name of a conversation was lost: {error}");
                     }
                 }
+                Event::AsksFor(model) => {
+                    if let Err(error) = self.store.conversation_asks_for(worker, &model).await {
+                        eprintln!("The model of a conversation was lost: {error}");
+                    }
+                }
                 Event::Ended(end) => ended = Some(end),
             }
         }

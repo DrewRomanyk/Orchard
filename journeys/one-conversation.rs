@@ -69,7 +69,7 @@ impl Hosts {
         // The first name holds, so nobody can lead a later run to another conversation.
         self.one.name_conversation(worker, "another").await?;
         self.one.read_its_brief(worker).await?;
-        self.one.name_model(worker, &named("big")).await?;
+        self.one.conversation_asks_for(worker, "big").await?;
         Ok(())
     }
 
@@ -105,7 +105,7 @@ impl Hosts {
     }
 }
 
-fn named(model: &str) -> Named {
+fn answers(model: &str) -> Named {
     Named {
         model: model.into(),
         answered: true,
@@ -263,7 +263,7 @@ async fn only_whoever_worked_goes_on() -> Result<()> {
     let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
     hosts.one.decide_agent(&first, ME).await?.unwrap();
     hosts.one.name_conversation(&first, "talk-1").await?;
-    hosts.one.name_model(&first, &named("big")).await?;
+    hosts.one.conversation_asks_for(&first, "big").await?;
     hosts.over(&first, Ending::Failed).await?;
     let second = hosts.next(&first).await?;
     let decided = hosts.one.decide_agent(&second, ME).await?;
@@ -301,7 +301,7 @@ async fn a_conversation_without_an_id_or_a_person_is_left() -> Result<()> {
             hosts.one.person_is_unknown(&first).await?;
         }
         hosts.one.read_its_brief(&first).await?;
-        hosts.one.name_model(&first, &named("big")).await?;
+        hosts.one.conversation_asks_for(&first, "big").await?;
         hosts.over(&first, Ending::Stopped).await?;
         let next = hosts.next(&first).await?;
         let decided = hosts.one.decide_agent(&next, ME).await?;
@@ -310,26 +310,25 @@ async fn a_conversation_without_an_id_or_a_person_is_left() -> Result<()> {
     Ok(())
 }
 
-/// What answers can be another one for once, or have a name that only its maker knows.
+/// One that answers for once, or beside it, is not the one to ask for later.
 #[tokio::test]
 async fn the_model_that_was_asked_for_goes_on() -> Result<()> {
     let hosts = Hosts::open().await?;
     let first = hosts.first().await?;
-    for (model, answered) in [("asked", false), ("stands in", true)] {
-        let model = model.into();
-        hosts
-            .one
-            .name_model(&first, &Named { model, answered })
-            .await?;
-    }
+    hosts.one.name_model(&first, &answers("helper")).await?;
+    hosts.one.conversation_asks_for(&first, "helper").await?;
     hosts.over(&first, Ending::Stopped).await?;
     let next = hosts.next(&first).await?;
     let decided = hosts.one.decide_agent(&next, ME).await?.unwrap();
     assert_eq!(decided.agent, Agent::Same);
-    assert_eq!(
-        decided.conversation.unwrap().model.as_deref(),
-        Some("asked")
-    );
+    assert_eq!(decided.conversation.unwrap().model.as_deref(), Some("big"));
+    // Nobody goes on without knowing it.
+    hosts.over(&next, Ending::Stopped).await?;
+    let third = hosts.next(&next).await?;
+    let unknown = "UPDATE conversations SET model=NULL";
+    sqlx::query(unknown).execute(&hosts.raw).await?;
+    let decided = hosts.one.decide_agent(&third, ME).await?;
+    assert_eq!(why(decided), Why::UnknownModel);
     Ok(())
 }
 
@@ -439,7 +438,7 @@ async fn data_of_number_54_gets_conversations() -> Result<()> {
     assert_eq!(why(decided), Why::NotKept);
     host.name_conversation(&next, "talk-1").await?;
     host.read_its_brief(&next).await?;
-    host.name_model(&next, &named("big")).await?;
+    host.conversation_asks_for(&next, "big").await?;
     hosts.over(&next, Ending::Stopped).await?;
     let third = hosts.next(&next).await?;
     let decided = host.decide_agent(&third, ME).await?.unwrap();

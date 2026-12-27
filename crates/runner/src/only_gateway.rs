@@ -125,6 +125,10 @@ impl Reader for Both {
         self.reader.conversation()
     }
 
+    fn asks_for(&mut self) -> Option<String> {
+        self.reader.asks_for()
+    }
+
     fn did_nothing(&self) -> bool {
         self.reader.did_nothing()
     }

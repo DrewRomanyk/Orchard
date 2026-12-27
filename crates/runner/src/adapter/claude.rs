@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Conversation, Ending, Exit, Failure, Kind,
     LineKind, LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, answer_in, at, called, check,
-    environment, failure, gateway, has, installed, instructions_stay_inside, is_an_id, models,
-    probe, remove_named, spellings, steers, takes_any_case, text, whole,
+    environment, failure, gateway, has, installed, instructions_stay_inside, is_a_model, is_an_id,
+    models, probe, remove_named, spellings, steers, takes_any_case, text, whole,
 };
 use crate::{
     claude_names::STEERS,
@@ -511,6 +511,7 @@ struct ClaudeReader {
     model: Option<Answered>,
     is_news: bool,
     words: Words,
+    asks_for: Option<String>,
     did_something: bool,
     /// Its tools at work, by their ID, with what stands on their line.
     at_work: HashMap<String, LogLine>,
@@ -530,6 +531,7 @@ impl Reader for ClaudeReader {
         match (at(&event, "/type"), at(&event, "/subtype")) {
             ("system", "init") => {
                 self.asked = at(&event, "/model").into();
+                self.asks_for = is_a_model(&self.asked).then(|| self.asked.clone());
                 strangers(&event)
             }
             ("system", "api_retry") => vec![LogLine::new(
@@ -586,6 +588,10 @@ impl Reader for ClaudeReader {
     fn answered(&mut self) -> Option<Answered> {
         let news = std::mem::take(&mut self.is_news);
         self.model.clone().filter(|_| news)
+    }
+
+    fn asks_for(&mut self) -> Option<String> {
+        self.asks_for.take()
     }
 
     fn did_nothing(&self) -> bool {

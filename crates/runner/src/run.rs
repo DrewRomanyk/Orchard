@@ -83,6 +83,8 @@ pub enum Event {
     Answered(Answered),
     /// The tool keeps what this agent says and hears under this ID.
     Conversation(String),
+    /// The model that the tool asks for, as it said itself.
+    AsksFor(String),
     /// Always the last event, and always sent.
     Ended(Ended),
 }
@@ -597,6 +599,9 @@ impl Log {
         }
         if let Some(id) = self.reader.conversation() {
             self.send(Event::Conversation(id));
+        }
+        if let Some(model) = self.reader.asks_for() {
+            self.send(Event::AsksFor(model));
         }
         self.take(lines);
     }

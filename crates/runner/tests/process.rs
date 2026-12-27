@@ -124,7 +124,7 @@ fn rest(events: &Receiver<Event>) -> (Vec<(LineKind, String)>, Ended) {
     loop {
         match events.recv_timeout(20 * SECOND).expect("No ending arrived") {
             Event::Line(line) => lines.push((line.kind, line.text)),
-            Event::Sign | Event::Answered(_) | Event::Conversation(_) => {}
+            Event::Sign | Event::Answered(_) | Event::Conversation(_) | Event::AsksFor(_) => {}
             Event::Ended(ended) => return (lines, ended),
         }
     }
@@ -137,7 +137,11 @@ fn until(events: &Receiver<Event>, text: &str) {
             .expect("The line did not arrive")
         {
             Event::Line(line) if line.text.contains(text) => return,
-            Event::Line(_) | Event::Sign | Event::Answered(_) | Event::Conversation(_) => {}
+            Event::Line(_)
+            | Event::Sign
+            | Event::Answered(_)
+            | Event::Conversation(_)
+            | Event::AsksFor(_) => {}
             Event::Ended(ended) => panic!("Ended early: {ended:?}"),
         }
     }

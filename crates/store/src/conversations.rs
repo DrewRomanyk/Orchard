@@ -22,7 +22,7 @@ pub struct Conversation {
     pub account: String,
     /// The tool's own ID for it. `None` as long as the tool did not say it.
     pub session: Option<String>,
-    /// The model that its tool asked for. If it named only one that answered, it asked for that one.
+    /// The model that its tool asks for, if the tool said it.
     pub model: Option<String>,
 }
 
@@ -52,9 +52,7 @@ const LAST: &str = "SELECT r.*, c.person, c.state='kept' AND c.read_brief=1
         r.ending='failed' AND r.limited_until IS NULL AND r.conversation<>r.generation
             AND NOT EXISTS (SELECT 1 FROM reached e WHERE e.space=r.space AND e.phase=r.phase
                 AND e.generation=r.generation) AS was_stuck,
-        (SELECT m.model FROM run_models m JOIN runs o USING(space,phase,generation)
-            WHERE o.space=r.space AND o.phase=r.phase AND o.conversation=r.conversation
-            ORDER BY m.answered, m.generation DESC, m.rowid DESC LIMIT 1) AS had,
+c.model AS had,
         (SELECT coalesce(sum(min(length(l.text),?4)+min(length(coalesce(l.whole,l.step,'')),?4)),0)
             FROM log_lines l JOIN runs o USING(space,phase,generation)
             WHERE o.space=r.space AND o.phase=r.phase AND o.conversation=r.conversation) AS length
@@ -197,7 +195,7 @@ impl Store {
         Ok(Some(decided))
     }
 
-    /// Whoever was asked for when this conversation began may be another one by now. So nobody goes on
+    /// Whoever was signed in when this conversation began may be another one by now. So nobody goes on
     /// with it later.
     pub async fn person_is_unknown(&self, worker: &Worker) -> Result<()> {
         let forget = sqlx::query(
@@ -216,6 +214,18 @@ impl Store {
             AND began=(SELECT conversation FROM runs WHERE space=?2 AND phase=?3 AND generation=?4)",
         );
         let name = name.bind(session).bind(&worker.space).bind(&worker.phase);
+        self.change(name.bind(worker.generation)).await?;
+        Ok(())
+    }
+
+    /// The tool said which model it asks for in the conversation of this run. The first one holds,
+    /// because another one gets another conversation.
+    pub async fn conversation_asks_for(&self, worker: &Worker, model: &str) -> Result<()> {
+        let name = sqlx::query(
+            "UPDATE conversations SET model=?1 WHERE space=?2 AND phase=?3 AND model IS NULL
+            AND began=(SELECT conversation FROM runs WHERE space=?2 AND phase=?3 AND generation=?4)",
+        );
+        let name = name.bind(model).bind(&worker.space).bind(&worker.phase);
         self.change(name.bind(worker.generation)).await?;
         Ok(())
     }

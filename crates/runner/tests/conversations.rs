@@ -264,6 +264,24 @@ fn did_nothing(tool: &dyn Adapter, lines: &[Value]) -> bool {
     reader.did_nothing()
 }
 
+/// Whichever answers first, or beside it, a later run asks for the one that this one asked for.
+#[test]
+fn claude_says_which_model_it_asks_for() {
+    let begins =
+        |model: &str| json!({ "type": "system", "subtype": "init", "model": model }).to_string();
+    let small = json!({ "type": "assistant", "message": { "model": "claude-haiku-5-5",
+        "content": [] } });
+    let mut reader = claude(None).reader();
+    let mut hears = |line: String| {
+        reader.line(Stream::Out, line.as_bytes());
+        reader.asks_for()
+    };
+    let long = "claude-opus-5-6[1m]";
+    assert_eq!(hears(begins(long)).as_deref(), Some(long));
+    assert_eq!(hears(small.to_string()), None);
+    assert_eq!(hears(begins("--last")), None);
+}
+
 /// Only then may another agent start in the same run.
 #[test]
 fn whatever_an_agent_said_or_did_counts() {

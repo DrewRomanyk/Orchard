@@ -402,6 +402,11 @@ pub trait Reader: Send {
     fn conversation(&mut self) -> Option<String> {
         None
     }
+    /// The model that the tool says it asks for, in its own words, if that is news. Whichever answers is
+    /// in [`Reader::answered`].
+    fn asks_for(&mut self) -> Option<String> {
+        None
+    }
     /// Whether it is certain that no answer of a model came: nothing was said, and nothing done. A
     /// reader that cannot tell says no.
     fn did_nothing(&self) -> bool {
