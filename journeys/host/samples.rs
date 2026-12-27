@@ -302,6 +302,7 @@ pub fn full_phase() -> Phase {
         same_agent: Some(RunOfTask {
             phase_id: s("p-0"),
             generation: 2,
+            model: Some(s("claude-opus-5-6")),
         }),
         taken_up: vec![Message {
             id: s("m-0"),

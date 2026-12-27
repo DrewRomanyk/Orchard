@@ -136,6 +136,7 @@ export function Starting({ id, task, accounts, held, goesOn = false, of: { chose
 export function StartsItself({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
   const now = task.startsItself;
   if (!now?.holds) return null;
+  const goesOn = task.phaseDetails.some((step) => now.phaseIds.includes(step.id) && (step.sharesAgent || step.sameAgent));
   return (
     <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now.stuck && <p className="note"><b>It could not start yet:</b> <Inert text={now.stuck} /> Orchard tries again.</p>}
@@ -146,7 +147,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
           ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
           // Only the stand-in has no model.
           ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
-            ? [["Asks for", <InWords asks={now.asks ?? {}} />] as [string, ReactNode]] : []),
+            ? [["Asks for", <><InWords asks={now.asks ?? {}} />{now.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),
           ["Approved", <>by you, <When at={now.at} /></>],
         ]} />
       )}</More>

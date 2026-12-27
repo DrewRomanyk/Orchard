@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Account, Agent, Asks, Id, Phase, Project, Run } from "../api/types.ts";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Agent as Is } from "../talk/Agent.tsx";
-import { defaultOf, goesOnAs, inFull, isSameAgent, modelOf, nextAs, type Knows } from "../talk/models.ts";
+import { defaultOf, goesOnAs, inFull, isSameAgent, modelOf, nextAs, type Knows, type LastRun } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
@@ -32,13 +32,13 @@ export function AgentWords({ account, of = {} }: { account: Account; of?: Knows 
  * Who does the next run, in the same words as `AgentWords`. `goesOn` is the last run of the agent that would go on, see
  * `lastOfAgent`, and without one `last` is what this account did before.
  */
-export function NextAgent({ account, asks, goesOn, last }: { account: Account; asks: Asks | undefined; goesOn: Run | undefined; last?: Run | undefined }) {
+export function NextAgent({ account, asks, goesOn, last }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined; last?: Run | undefined }) {
   const same = goesOn && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
   return <AgentWords account={account} of={same ? goesOnAs(asks, same) : nextAs(asks, last?.accountId === account.id ? last : undefined)} />;
 }
 
 /** Its tool can still refuse to go on. Then a new agent begins in the same run, and that can have another model if nobody chose one. */
-export function IfNew({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: Run | undefined }) {
+export function IfNew({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined }) {
   const same = goesOn && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : undefined;
   const list = useRead(same && account.kind !== "stand_in" && account.plugin === undefined ? paths.read.models(account.id) : undefined).value?.models;
   const usual = defaultOf(list);
@@ -163,7 +163,7 @@ export function AgentLine({ id, accounts, of, whyNot, phase, goesOn, alone = fal
   /** Where the owner chose before. */
   phase?: Phase | undefined;
   /** The last run of the agent that would go on here, see `lastOfAgent`. */
-  goesOn?: Run | undefined;
+  goesOn?: LastRun | undefined;
   /** See `ChooseAsks` and `BeforeStart`. */
   alone?: boolean;
 }) {

@@ -1184,8 +1184,8 @@ sent! {
         part_of: String,
         shares_agent: bool,
         /// The run whose agent goes on here, with the model that it had, unless the owner chooses another
-        /// account or model. Its tool can still refuse, and then a new one takes over. Absent if a new one
-        /// begins in any case.
+        /// account or model. Its tool can still refuse, and then a new one takes over. Also there while the
+        /// step has to wait for the one before. Absent if a new one begins in any case, and once it is done.
         same_agent: RunOfTask,
     }
 
@@ -1193,6 +1193,9 @@ sent! {
     struct RunOfTask {
         phase_id: Id,
         generation: i64,
+        ;
+        /// The model that this agent keeps, also if another one stepped in. Absent if nobody knows it.
+        model: String,
     }
 
     struct Run {

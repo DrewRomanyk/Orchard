@@ -2743,8 +2743,8 @@ export type Phase = {
   sharesAgent?: boolean,
   /**
    * The run whose agent goes on here, with the model that it had, unless the owner chooses another
-   * account or model. Its tool can still refuse, and then a new one takes over. Absent if a new one
-   * begins in any case.
+   * account or model. Its tool can still refuse, and then a new one takes over. Also there while the
+   * step has to wait for the one before. Absent if a new one begins in any case, and once it is done.
    */
   sameAgent?: RunOfTask,
 };
@@ -3570,6 +3570,8 @@ export type RunChecks = {
 export type RunOfTask = {
   phaseId: string,
   generation: number,
+  /** The model that this agent keeps, also if another one stepped in. Absent if nobody knows it. */
+  model?: string,
 };
 
 /** Two tasks can have the same commit. Then it counts for both, and this names the first. */

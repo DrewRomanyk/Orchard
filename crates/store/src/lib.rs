@@ -68,7 +68,7 @@ pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsVi
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
-pub use conversations::{Conversation, Known, Now, WhoGoesOn};
+pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
 pub use copy::{
     NotStopped, copy_data, data_number, end_what_was_allowed, not_stopped, now_on_the_clock,
     on_the_clock,

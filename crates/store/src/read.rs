@@ -20,7 +20,7 @@ use crate::{
     Named, PluginRun, Steered, Store, archives,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
-    conversations::{self, could_go_on},
+    conversations::{self, SameAgent, could_go_on},
     home::{self, Priorities, Step},
     initiatives::{asking, members},
     leads::Lead,
@@ -460,9 +460,9 @@ pub struct PhaseView {
     /// See [`crate::NewPhase`].
     pub part_of: Option<String>,
     pub shares_agent: bool,
-    /// The run whose agent goes on here, by step and generation, if its tool can and nobody chooses another
-    /// one. `None` also while no run can follow.
-    pub same_agent: Option<(String, i64)>,
+    /// Whose agent goes on here, if its tool can and nobody chooses another one. `None` also once the step is
+    /// done.
+    pub same_agent: Option<SameAgent>,
     pub skills: Vec<String>,
     /// Where the work that counts started. For a phase that did not start, where it will, if
     /// the phase before it decides that.
@@ -2164,8 +2164,8 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             Status::Waits,
         ]
         .contains(&facts.status);
-        // An answer or the word about a result can start one too.
-        if may_start || matches!(facts.status, Status::Asks | Status::Result) {
+        // Also for one that has to wait, because the owner can let it start by itself before.
+        if !matches!(facts.status, Status::Done | Status::LeftOut) {
             can_follow.push((id.clone(), row.try_get("publication")?));
         }
         let other_runs = may_start && row.try_get("other_runs")?;

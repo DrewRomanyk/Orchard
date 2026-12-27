@@ -17,7 +17,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Asks, Conversation, Ending, LogKind, Named, Now, Order, Process, Reach::HostOnly, Reason,
-    Replaced, Store, Tap, WhoGoesOn, Worker,
+    Replaced, SameAgent, Store, Tap, WhoGoesOn, Worker,
 };
 use sqlx::Result;
 
@@ -108,6 +108,14 @@ impl Hosts {
         Ok((first, next))
     }
 
+    async fn whose(&self) -> Result<Option<SameAgent>> {
+        let task = sqlx::query_scalar("SELECT task FROM phases WHERE space='home' AND id=?");
+        let task: String = task.bind(PHASE).fetch_one(&self.raw).await?;
+        let task = self.one.task("home", &task).await?.unwrap();
+        let mut steps = task.phases.into_iter();
+        Ok(steps.find(|step| step.id == PHASE).unwrap().same_agent)
+    }
+
     async fn finished(&self) -> Result<Vec<i64>> {
         let all = self.two.finished_conversations("home").await?;
         Ok(all.into_iter().map(|one| one.began).collect())
@@ -161,6 +169,47 @@ async fn one_run_at_a_time_has_a_conversation() -> Result<()> {
     }
     // One that is over decides nothing.
     assert_eq!(hosts.one.decide_agent(&next, ME, STAYS).await?, None);
+    Ok(())
+}
+
+/// The page says it beside Start, by the same rule.
+#[tokio::test]
+async fn whose_agent_goes_on_is_known_before_the_start() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
+    assert_eq!(hosts.whose().await?, None, "nobody is there yet");
+    let same = |model: Option<&str>| {
+        Some(SameAgent {
+            phase: PHASE.into(),
+            generation: 1,
+            model: model.map(Into::into),
+        })
+    };
+    hosts.one.decide_agent(&first, ME, STAYS).await?.unwrap();
+    assert_eq!(hosts.whose().await?, same(None), "it is at work");
+    // Without a word of the tool about what it asks for, only the answers tell, as long as they agree.
+    hosts.one.name_model(&first, &answers("one")).await?;
+    assert_eq!(hosts.whose().await?, same(Some("one")));
+    hosts.one.name_model(&first, &answers("two")).await?;
+    assert_eq!(hosts.whose().await?, same(None));
+    let asked = Named {
+        answered: false,
+        ..answers("asked")
+    };
+    hosts.one.name_model(&first, &asked).await?;
+    assert_eq!(hosts.whose().await?, same(Some("asked")));
+    hosts.works(&first).await?;
+    hosts.over(&first, Ending::Stopped).await?;
+    assert_eq!(hosts.whose().await?, same(Some("big")));
+    hosts.one.person_is_unknown(&first).await?;
+    assert_eq!(hosts.whose().await?, None, "nobody can say who that was");
+
+    // It ended before it read its brief.
+    let hosts = Hosts::open().await?;
+    let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
+    hosts.one.decide_agent(&first, ME, STAYS).await?.unwrap();
+    hosts.over(&first, Ending::Stopped).await?;
+    assert_eq!(hosts.whose().await?, None);
     Ok(())
 }
 
