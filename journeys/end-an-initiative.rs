@@ -1035,6 +1035,10 @@ const STILL: &[(&str, &str)] = &[
     ("save", "needs a worker that is not cut off"),
     ("lease", "needs a worker that is not cut off"),
     ("admit", "needs a worker that is not cut off"),
+    (
+        "begins_now",
+        "refused, because the drop cut its worker off, see below",
+    ),
     ("begin_call", "needs a worker that is not cut off"),
     ("repeat_save", "needs a worker that is not cut off"),
     ("keep_feedback", "needs a worker that is not cut off"),
@@ -1654,6 +1658,26 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     assert_eq!(store.wish("home", &of.task).await?, None);
     desk.take_up(&of.task).await?;
     assert!(store.wait_for_owner("home", &of, None, why, 5).await?);
+    Ok(())
+}
+
+/// A run waits for room on the disk before anything of it is made, and the owner drops its task. Its time
+/// does not begin anew, nothing of it starts, and taking the task up again does not bring this run back.
+#[tokio::test]
+async fn a_run_that_waited_for_room_does_not_begin_once_its_task_is_dropped() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let task = desk.ready("Alarms").await?;
+    let waits = done(desk.start(&task, 0).await?).worker;
+    assert!(store.begins_now(&waits).await?);
+    desk.drop(&task).await?;
+    let dropped = desk.rows().await?;
+    assert!(!store.begins_now(&waits).await?);
+    assert!(!store.admit(&waits, "token").await?);
+    assert_eq!(desk.rows().await?, dropped);
+    desk.take_up(&task).await?;
+    assert!(!store.begins_now(&waits).await?);
+    assert!(!store.admit(&waits, "token").await?);
     Ok(())
 }
 

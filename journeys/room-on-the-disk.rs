@@ -321,6 +321,27 @@ fn a_stop_ends_the_wait_and_nothing_of_it_starts() {
     host.until_status(&task, BUILD, "result");
 }
 
+/// Neither room nor another Orchard brings back what the owner dropped.
+#[test]
+fn work_of_a_task_that_is_dropped_while_it_waits_never_starts() {
+    let mut world = World::new(LITTLE);
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("it waits", || waits(&host.task(&task)).is_some());
+    let shown = host.task(&task);
+    host.tap(&format!("/api/tasks/{task}/drop"), &dropping(&shown));
+    until("it does not wait any more", || {
+        waits(&host.task(&task)).is_none()
+    });
+    world.free(PLENTY);
+    let nothing = |world: &World| world.made().is_empty() && world.runs() == 1;
+    stays("nothing of it starts", || nothing(&world));
+    world.stop();
+    world.start(&[]);
+    stays("nor in the next Orchard", || nothing(&world));
+}
+
 /// Closing Orchard or its death is no reason to end what has not begun.
 #[test]
 fn what_waits_goes_on_waiting_after_a_restart_and_after_a_crash() {
