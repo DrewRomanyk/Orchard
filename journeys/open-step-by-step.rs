@@ -963,3 +963,33 @@ async fn others_hear_how_far_the_flag_of_a_task_is() -> Result<()> {
     assert!(!on(&menu, Point::FlagSome).await?);
     Ok(())
 }
+
+/// The older data has a design with a schedule that somebody approved, and that gives no right.
+#[tokio::test]
+async fn older_data_moves_nothing_until_the_owner_says_so() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, false).await?);
+    menu.merge().await?;
+    for older in [
+        "DROP TABLE rollout_moves",
+        "DROP TABLE rollouts",
+        "PRAGMA user_version = 59",
+    ] {
+        sqlx::query(older).execute(&menu.desk.raw).await?;
+    }
+    menu.desk.restart().await?;
+    let number: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&menu.desk.raw)
+        .await?;
+    assert_eq!(number, orchard_store::VERSION);
+    let store = &menu.desk.store;
+    assert!(store.rollouts("home").await?.is_empty());
+    let schedule = block(STEPS);
+    let rights = [menu.may_move(&schedule)];
+    done(store.let_move(tap(), &menu.task, (1, 1), &rights).await?);
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}

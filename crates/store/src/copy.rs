@@ -409,7 +409,7 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 14] = [
+    const COUNTS: [(&str, &str); 15] = [
         (
             "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
             VALUES ('s','t',1,'Drew','a',1,1,0)",
@@ -420,6 +420,12 @@ mod tests {
                 set_at)
             VALUES ('s','p',1,'k','merge','by_itself','{}','','','Drew',1)",
             "SELECT count(*) FROM action_rules WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO rollouts(space,id,task,publication,newest,artifact,numbers,schedule,says,
+                digest,set_by,set_at,share,since,read_to,asked_at)
+            VALUES ('s','o','t',1,1,'f','[]','','','','Drew',1,10,1,1,1)",
+            "SELECT count(*) FROM rollouts WHERE ended IS NULL",
         ),
         (
             "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
