@@ -150,6 +150,28 @@ Decided and built on 2026-12-25. [The contract](../../contracts/artifact/README.
 
 Room is left for a ticket or a message, which need no commit, and for other places such as GitLab. Such a place also has to say which commit was merged and how to fetch somebody else's. That is not designed.
 
+## A draft that the approved design allows
+
+Agreed with the owner on 2026-12-26 for [one task, many changes](../proposals/many-changes.md), and built on 2026-12-27.
+
+**Approving a design can give one more right:** Orchard opens a draft pull request for this task by itself, as soon as the agent says that the change is done. The page shows it as one sentence beside the tap, which names the repository and who can read it, and the owner can leave it out there. It is [the same way](#a-right-that-the-owner-can-give) as the right of a project: the same comparison before the push and before the opening, one token, nothing twice.
+
+| | Right of a project | Right of an approved design |
+|---|---|---|
+| For | All tasks, one pull request each | This task and this version of its design |
+| When | The owner accepted all of the work | The last phase that changes files handed in a result |
+| What it opens | As the owner chose it | Always a draft |
+| Later commits | Need a tap | Go onto it, while it is open, still a draft, and has nothing from somebody else |
+| Checks | Have to be passed | Are still running, so its text says that nobody accepted it yet |
+| What the owner allowed to happen by itself there | Counts at once | **Counts for nothing.** The link waits for the owner's confirmation, or a rule could make it ready and merge what nobody accepted. |
+
+- **It gives nothing else:** no start of an agent, no acceptance, not "ready", no answer and no merge.
+- **It ends** with a new version of the design, also one that nobody approved yet, with a pause, and with a word of the owner. What is open stays open. A yes from before, or from an old page, never has it.
+- **A no to a pull request of this task counts here too.** So does one that somebody closed or merged at GitHub: Orchard opens no second one by itself.
+- **What was begun goes to its end,** also if a check fails meanwhile and the work goes back. The next result goes on top of it. Otherwise a branch would stay there without its pull request.
+- **When all of the work is accepted with the same files,** the open pull request counts as the one of the accepted work. So Orchard finds its merge, and nothing is sent again.
+- **If something speaks against it,** nothing is opened. The task says why, and once the work is accepted the owner decides with their own tap, as before.
+
 ## A part of Orchard, or a kind of artifact?
 
 **A part of Orchard, behind a border of four calls:** look at the place, send the commit, open the pull request, say how it stands. A [kind](018-artifacts.md) can do the third, and gets no code. Publishing sends the accepted commit out of Orchard's own copy, and only then there is a pull request to follow. Another place for work is later a second one behind the same border. GitHub Enterprise already works, because `gh` knows its host.
