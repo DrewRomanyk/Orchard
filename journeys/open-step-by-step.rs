@@ -22,9 +22,9 @@ use orchard_core::{
     rollout::{Ask, Hold, Next, Why},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Approve, AtPlace, FlagMove, Kept, Looked, MayMove,
-    NewLink, NewPhase, NewTask, OfKind, Refusal, RolloutEnd, RolloutTap, RolloutView, Running,
-    Seen, Tapped, Way,
+    About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, FlagMove, Kept,
+    Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal, RolloutEnd, RolloutTap,
+    RolloutView, Running, Seen, Tapped, ToActFor, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -831,6 +831,32 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
         "it is over"
     );
     assert_eq!(menu.view().await?.ended.unwrap().0, RolloutEnd::Left);
+    Ok(())
+}
+
+/// Neither a rule of the owner nor an agent with one, for as long as Orchard moves it.
+#[tokio::test]
+async fn nobody_else_moves_a_flag_with_a_schedule() -> Result<()> {
+    let menu = Menu::at_ten().await?;
+    let by_rule = async || {
+        let wanted = ByRule {
+            look: menu.look_at_flag().await?,
+            what: ToActFor {
+                artifact: &menu.flag,
+                action: "roll_out",
+                task: &menu.task,
+                draft: None,
+            },
+            kind: &flags(),
+            operation: &outside::request(),
+            words: &|given, _| Ok((given.clone(), words())),
+        };
+        let store = &menu.desk.store;
+        store.begin_by_rule("home", wanted, menu.now).await
+    };
+    assert_eq!(by_rule().await?, Allowed::No(NotNow::HasSchedule));
+    done(menu.taps(RolloutTap::Leave).await?);
+    assert_ne!(by_rule().await?, Allowed::No(NotNow::HasSchedule));
     Ok(())
 }
 
