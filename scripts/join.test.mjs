@@ -1,8 +1,8 @@
 // node --test scripts/join.test.mjs
-// What join.mjs does with a repository of its own, and stand-ins for GitHub, the lock and the checks.
+// What join.mjs does with a repository of its own, and stand-ins for GitHub, the lock and the checks. On Linux the lane is the real one.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -144,6 +144,11 @@ function repair() {
   change(now => now.pulls.find(one => one.number === 9).headRefOid = sha);
   return sha;
 }
+const logOf = (sha, more) => {
+  const folder = join(home, ".cache/orchard/join");
+  const its = readdirSync(folder).filter(name => name.startsWith(`one-${sha.slice(0, 7)}-`) && name.endsWith(`.log${more}`));
+  return readFileSync(join(folder, its.at(-1)), "utf8");
+};
 const typesSay = (text) => write(join(root, "types"), text);
 
 beforeEach(() => {
@@ -159,7 +164,7 @@ beforeEach(() => {
   write(join(repo, "shared.txt"), "first\n");
   write(join(repo, "types.txt"), "types\n");
   mkdirSync(join(repo, "scripts"));
-  copyFileSync(fileURLToPath(new URL("join.mjs", import.meta.url)), join(repo, "scripts/join.mjs"));
+  for (const name of ["join.mjs", "lane.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
   git("push", "--quiet", "origin", "next");
@@ -168,7 +173,7 @@ beforeEach(() => {
   write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [] }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
   for (const name of ["lockf", "flock"]) {
-    program(name, `#!/bin/sh\n[ "$1" = -k ] && shift\nshift\necho $PPID > "${root}/asked-by"\nexec "$@"\n`);
+    program(name, `#!/bin/sh\ncase "$1" in -k|-o) shift ;; esac\nshift\necho $PPID > "${root}/asked-by"\nexec "$@"\n`);
   }
   program("mise", `#!/bin/sh
 [ "$CARGO_TARGET_DIR" = "$PWD/target" ] || { echo "It shares a build folder"; exit 9; }
@@ -199,9 +204,10 @@ function works(...args) {
   assert.equal(ran.code, 0, ran.out + ran.error);
   return ran.out;
 }
-function refuses(pattern, ...args) {
+const refuses = (pattern, ...args) => refusesWith(1, pattern, ...args);
+function refusesWith(code, pattern, ...args) {
   const ran = run(...args);
-  assert.equal(ran.code, 1, ran.out);
+  assert.equal(ran.code, code, ran.out);
   assert.match(ran.error, pattern);
 }
 const atOrigin = (branch) => git("ls-remote", "origin", `refs/heads/${branch}`).split("\t")[0];
@@ -308,7 +314,8 @@ test("check counts all kinds of tests and writes that down on the commit", () =>
   works("open", "one");
   assert.match(hub().text, /#1: Part 1\n- #2: Part 2\n[^]*87 passed/);
   assert.doesNotMatch(hub().text, /<!--/);
-  assert.match(hub().text, new RegExp(`\\*\\*${here}, ${RUNS[here]}, at [^]*\\*\\*${other}, ${RUNS[other]}:\\*\\* no result`));
+  assert.match(hub().text, new RegExp(`\\*\\*${here}, ${RUNS[here]}, at `));
+  assert.match(hub().text, new RegExp(`\\*\\*${other}, ${RUNS[other]}:\\*\\* no result`));
 });
 
 for (const [name, text, code, says, more] of [
@@ -348,7 +355,7 @@ test("check goes on from the nearest result of its own kind, and says where the 
   const out = works("check", "one");
   assert.match(out, new RegExp(`Goes on from the result of ${first.slice(0, 7)}`));
   assert.match(readFileSync(join(root, "asked"), "utf8"), /--after \S+\.before\.json/);
-  const given = JSON.parse(readFileSync(join(home, `.cache/orchard/join/one-${second.slice(0, 7)}.log.before.json`), "utf8"));
+  const given = JSON.parse(logOf(second, ".before.json"));
   assert.deepEqual([given.commit, given.notRun], [first, ["Rust: lint"]]);
   assert.match(hub().comments.at(-1).body, new RegExp(`Not run again, because it passed at ${first.slice(0, 7)} .*: Web, 1 files of tests`));
   works("check", "one", "--whole");
@@ -364,7 +371,7 @@ test("check goes on from nothing that nobody can read, and from no step that ran
   const second = repair();
   passedOn(here, second, RUNS[here], { passed: { [second]: ["Contracts"], [first]: ["Web", "Format"] } });
   works("check", "one");
-  const given = JSON.parse(readFileSync(join(home, `.cache/orchard/join/one-${second.slice(0, 7)}.log.before.json`), "utf8"));
+  const given = JSON.parse(logOf(second, ".before.json"));
   assert.deepEqual(given.passed, { [second]: ["Contracts"], [first]: ["Web"] }, "no result says that Format ran there");
 });
 
@@ -378,9 +385,45 @@ test("check writes nothing down if the files changed meanwhile", () => {
 
 test("check writes nothing down if somebody stops it", () => {
   train();
-  write(join(root, "check"), `kill -TERM "$(cat "${root}/asked-by")"\nsleep 30\n`);
-  refuses(/Stopped before the end/, "check", "one");
+  // On Linux the lane asked for the lock, and join.mjs for the lane.
+  const above = here === "Linux" ? `pid=$(ps -o ppid= -p $pid)\n` : "";
+  write(join(root, "check"), `pid=$(cat "${root}/asked-by")\n${above}kill -TERM $pid\nsleep 30\n`);
+  refusesWith(76, /Stopped before the end/, "check", "one");
   assert.deepEqual([hub().statuses, hub().comments], [[], []]);
+});
+
+test("a check that a newer one replaces, or that something cuts, writes nothing down", { skip: here === "Mac" && "A Mac has no lane" }, () => {
+  const sha = train();
+  const claim = "$HOME/.cache/orchard/lane/branch-*.json";
+  checkSays(PASSED, 0, `${PUTS_DOWN()}\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls ${claim})"\nsleep 30`);
+  refusesWith(75, /took its place/, "check", "one");
+  assert.deepEqual([hub().statuses, hub().comments], [[], []]);
+  checkSays(PASSED, 0, `${PUTS_DOWN()}\nkill -KILL $$`);
+  refusesWith(76, /no result/, "check", "one");
+  assert.deepEqual([hub().statuses, hub().comments], [[], []]);
+  checkSays(PASSED);
+  works("check", "one");
+  assert.equal(resultOf(0).commit, sha);
+});
+
+test("a pass counts also if another check of the same commit begins before it was read", () => {
+  const sha = train();
+  // An older join.mjs emptied files of this name in its turn, as soon as the lane let this one go.
+  checkSays(PASSED, 0, `${PUTS_DOWN()}\nfor one in "$HOME"/.cache/orchard/join/one-${sha.slice(0, 7)}.log*; do : > "$one"; done`);
+  works("check", "one");
+  assert.equal(hub().statuses[0].state, "success");
+});
+
+test("a check of a branch that moved on meanwhile does not begin", () => {
+  train();
+  const now = atOrigin("train/one");
+  // The push comes while GitHub is asked for the last result.
+  const real = readFileSync(join(root, "bin/gh"), "utf8");
+  write(join(root, "bin/gh-real"), real);
+  chmodSync(join(root, "bin/gh-real"), 0o755);
+  program("gh", `#!/bin/sh\ncd "${repo}" && [ "$(git ls-remote origin refs/heads/train/one | cut -f1)" = ${now} ] && git push --quiet --force origin origin/next:train/one\nexec "${root}/bin/gh-real" "$@"\n`);
+  refuses(/moved on/, "check", "one");
+  assert.deepEqual(hub().statuses, []);
 });
 
 test("merge needs a passed result of both computers", () => {
