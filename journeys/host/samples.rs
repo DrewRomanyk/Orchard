@@ -294,6 +294,7 @@ pub fn full_phase() -> Phase {
                 output: s("1 failed"),
             }),
             fate: (kind == MessageKind::Note).then(|| fate(FateState::Waits)),
+            first: (kind == MessageKind::Note).then(|| s("m-2")),
         }),
         taken_up: vec![Message {
             id: s("m-0"),
@@ -302,6 +303,7 @@ pub fn full_phase() -> Phase {
             at: s(AT),
             check: None,
             fate: Some(fate(FateState::Read)),
+            first: None,
         }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
@@ -1104,6 +1106,7 @@ pub fn lead(status: LeadStatus) -> Lead {
             at: s(AT),
             check: None,
             fate: None,
+            first: None,
         }],
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),

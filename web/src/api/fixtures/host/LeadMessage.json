@@ -9,6 +9,11 @@
   {
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
+    "fate": {
+      "mayChange": true,
+      "mayTakeBack": true,
+      "state": "waits"
+    },
     "from": "owner",
     "n": 2,
     "state": "waits",
@@ -22,6 +27,12 @@
   {
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
+    "fate": {
+      "at": "2026-12-21T22:20:00Z",
+      "mayChange": false,
+      "mayTakeBack": false,
+      "state": "got"
+    },
     "from": "owner",
     "n": 2,
     "state": "with_lead",
@@ -35,6 +46,12 @@
   {
     "at": "2026-12-21T22:20:00Z",
     "by": "Drew",
+    "fate": {
+      "at": "2026-12-21T22:20:00Z",
+      "mayChange": false,
+      "mayTakeBack": false,
+      "state": "read"
+    },
     "from": "owner",
     "n": 2,
     "state": "answered",

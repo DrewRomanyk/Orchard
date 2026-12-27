@@ -7,6 +7,10 @@
         "mark": "m2",
         "number": 3
       },
+      "cannot": {
+        "interrupt": "Orchard cannot do this yet.",
+        "steer": "It takes no words while it works."
+      },
       "confirmedAt": "2026-12-21T22:20:00Z",
       "id": "codex",
       "kept": {
