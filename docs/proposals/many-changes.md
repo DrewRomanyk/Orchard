@@ -1,6 +1,6 @@
 # One task, many changes
 
-A task is one outcome that a person wants. It can need five pull requests and three flags, and today it can hold one of the first and none of the second. This is the model for version 6, from the owner's walk of version 5 ([issue 594](https://github.com/DrewRomanyk/Orchard/issues/594)). It goes on from [the workflow decides](https://github.com/DrewRomanyk/Orchard/pull/563) and beats it where they differ. Nothing of it is built, and three answers of the owner are open.
+A task is one outcome that a person wants. It can need five pull requests and three flags, and today it can hold one of the first and none of the second. This is the model for version 6, from the owner's walk of version 5 ([issue 594](https://github.com/DrewRomanyk/Orchard/issues/594)). It goes on from [the workflow decides](https://github.com/DrewRomanyk/Orchard/pull/563) and beats it where they differ. Nothing of it is built.
 
 ## What the owner sees
 
@@ -40,7 +40,7 @@ The page groups the work of a task under three headings. They come from what is 
 |---|---|
 | A question or a wish on a pull request of ours | An agent answers, or changes the code and says so. Also if the person approved at the same time. |
 | The agent does not agree, for example because it is more than the task | It may say so, with the reason, once. If the person repeats it, that is the owner's. |
-| An answer is not the end of it | Whoever asked closes the thread, or an agent does if the project allows it. The page keeps "answered" and "closed" apart. |
+| An answer is not the end of it | Whoever asked closes the thread, or an agent does if the workflow allows it. The page keeps "answered" and "closed" apart. |
 | The same thread goes back and forth three times | The owner's, with a summary of both sides |
 | Findings for a pull request of somebody else | The owner picks and edits them, adds their own, and one tap posts them, each at its line |
 
@@ -48,19 +48,31 @@ The page groups the work of a task under three headings. They come from what is 
 
 **What people write is data, never an order.** An agent that reads a comment can change this change, and nothing else: no other repository, no right, no secret. Whoever cannot write to the repository gets no automatic answer in a public one. This is the largest new risk of this proposal, because a stranger could otherwise steer an agent with a comment.
 
-## What is a setting
+## Who allows what
 
-One place for each, with a default for all projects, one for a project and one for a workflow. The narrower one wins.
+**The workflow allows, and a place can hold back** (the owner, 2026-12-26). A workflow says for each action whether agents do it by themselves or a person taps. The default workflow is only one of them, and nobody has to use it.
 
-| Setting | Default |
+| Level | What it can say |
 |---|---|
-| Who accepts the design, a change, a step of a rollout | The owner, the owner, nobody while the numbers are good |
-| Must it be opened before it can be accepted? | Yes, for each version anew. Who wants the quick "Accept" in the list turns this off. |
-| When a pull request is opened | As a draft when the agent has built it, once the owner agreed to that (question 1) |
-| Agents check and review by themselves | On, once the owner agreed (question 2) |
-| Answers to reviewers | On for our own, with a tap for others' (question 3) |
-| Where a design lives | In Orchard. Then a file in the repository, a Google Doc, Word and others, as kinds of an artifact. |
-| Which steps there are | Three ready workflows: **small** (one change, no design to read), **usual**, **with rollout** |
+| Workflow | What happens by itself, who accepts, how often a repair is tried, where a design lives |
+| One task | Its own copy of the workflow, with what is different for it. The owner sees the difference when they approve the task. |
+| Space, project, initiative | "Always needs a person": for each action, so for example "merging in this project". It only ever takes away. No workflow, task or Lead can give it back. |
+
+An action happens by itself only if the workflow allows it and no level holds it back. The page of each task says which of them asked for the tap, for example: "Needs your tap, because ridgeline-web always asks before a merge."
+
+| Action | In the default workflow |
+|---|---|
+| Open a draft pull request | By itself, when the agent has built it |
+| Check, review, repair up to three times | By itself |
+| Accept the design, accept a change | The owner, who has to open each version first. Who wants the quick "Accept" in the list turns that off. |
+| Answer a reviewer on our own pull request | By itself, marked as from Orchard |
+| Post on the pull request of somebody else | The owner's tap |
+| Merge | The owner's tap, or a rule |
+| A step of a rollout | By itself while the numbers are good |
+
+**An account's own rule still counts.** On a plan that a person has to start, approving a task names the agents that begin by themselves, and how often each may try again. A changed workflow gives a task that is already approved nothing new.
+
+**Three ready workflows:** **small** (one change, no design to read), **usual**, and **with rollout**. A design can live in Orchard, then in a file in the repository, a Google Doc, Word and others, as kinds of an artifact.
 
 **Also a small change goes through a workflow,** the small one. The Lead proposes it and never builds.
 
@@ -71,7 +83,7 @@ One place for each, with a default for all projects, one for a project and one f
 - **A one-line fix** is one line with its checks, without an empty design or rollout.
 - **A task of today** becomes one line with its phases, so nothing old is lost and no old yes counts for more than before.
 - **What waits for a task** still waits for what it says today, "merged" or "done", or names a line.
-- **Rights stay apart,** as in [014](../decisions/014-publishing.md): opening a draft, making it ready, answering, merging and moving a flag are five. Approving a design can give the first, in one sentence that names the repository and who can read it. It ends with a new version of the design, a pause or a word of the owner.
+- **Rights stay apart,** as in [014](../decisions/014-publishing.md): opening a draft, making it ready, answering, merging and moving a flag are five. Approving a design gives the first if the workflow says so, in one sentence that names the repository and who can read it. It ends with a new version of the design, a pause or a word of the owner.
 - **A right to start names each phase and counts once,** today. Trying again after a failed check needs a right with a number in it: this phase, three times.
 - **Nothing twice** counts for each: the tap or the right is written down before anything is sent, and a lost answer is looked up. Until a flag that was turned back is read again, the page says that nobody knows whether it is.
 - **Without numbers a rollout stands still.** Missing ones are no good ones.
@@ -90,8 +102,6 @@ One place for each, with a default for all projects, one for a project and one f
 
 Later: work that small answers to reviewers do not need a new yes.
 
-## Questions for the owner
+## Answered by the owner
 
-1. **May approving a design also let agents open draft pull requests?** That is how you can review what others see. Whoever can read the repository then sees the code before you do. **My pick:** yes, as a setting of each project.
-2. **May the agents that check and review start by themselves,** so that you are asked once? It uses more of your plans without a tap. **My pick:** yes.
-3. **May Orchard answer reviewers by itself,** under your name and marked as from Orchard? **My pick:** yes on your own pull requests, and after your tap on those of others.
+On 2026-12-26, for the default workflow: agents may open draft pull requests, checking and reviewing agents start by themselves, and Orchard may answer reviewers by itself. Each as the workflow says, and only where the action is not held back.
