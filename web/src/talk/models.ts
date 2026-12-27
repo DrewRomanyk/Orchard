@@ -1,5 +1,4 @@
 import type { Asks, Id, OfferedModel, Run } from "../api/types.ts";
-import { same } from "../ui/shown.ts";
 
 const big = (words: string) => words.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
@@ -42,12 +41,8 @@ export const defaultOf = (list: OfferedModel[] | undefined): string | undefined 
   return usual && modelName(usual.standsFor ?? usual.name);
 };
 
-/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in does not count. Without a choice the tool takes its default, and that can be another one by now. */
-export function nextAs(asks: Asks | undefined, last: Run | undefined): Knows {
-  const models = last && asks?.model !== undefined && same(asks ?? {}, last.asks ?? {}) ? last.models : undefined;
-  const model = models?.find(({ answered }) => !answered) ?? models?.[0];
-  return { next: true, ...(asks && { asks }), ...(model && { models: [model] }) };
-}
+/** The next run of a new agent. A short name such as "opus" can stand for another model than in the last run, so only the choice counts. */
+export const nextAs = (asks: Asks | undefined): Knows => ({ next: true, ...(asks && { asks }) });
 
 /** Whether the agent of `run` goes on if this is chosen. Another account or model gets a new one, another effort does not. */
 export const isSameAgent = (run: Pick<Run, "accountId" | "asks">, accountId: Id | undefined, asks: Asks | undefined): boolean =>
@@ -56,6 +51,6 @@ export const isSameAgent = (run: Pick<Run, "accountId" | "asks">, accountId: Id 
 /** The last run of an agent that goes on, and the `model` that it keeps, if the Host knows it. */
 export type LastRun = Run & { model?: string | undefined };
 
-/** The same for that agent. It keeps the model that it had, also one that its tool took by itself. */
+/** The same for that agent. A chosen model is asked for again by the same name. Without one it keeps the model that it had, also one that its tool took by itself. */
 export const goesOnAs = (asks: Asks | undefined, { model }: LastRun): Knows =>
-  ({ next: true, ...(asks && { asks }), ...(model !== undefined ? { models: [{ name: model, answered: false }] } : asks?.model === undefined && { keeps: true }) });
+  asks?.model !== undefined ? nextAs(asks) : { ...nextAs(asks), ...(model !== undefined ? { models: [{ name: model, answered: false }] } : { keeps: true }) };

@@ -1185,7 +1185,8 @@ sent! {
         shares_agent: bool,
         /// The run whose agent goes on here, with the model that it had, unless the owner chooses another
         /// account or model. Its tool can still refuse, and then a new one takes over. Also there while the
-        /// step has to wait for the one before. Absent if a new one begins in any case, and once it is done.
+        /// step has to wait for the one before. Absent once it is done, and if a new one surely begins. Only
+        /// that its conversation is too long shows at the start, because measuring that reads all of it.
         same_agent: RunOfTask,
     }
 

@@ -8,7 +8,8 @@ import { useShown } from "../ui/shown.ts";
 import { lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { accountName, lastToChange } from "../ui/words.ts";
-import { AgentLine, useAgent } from "./AgentLine.tsx";
+import { isSameAgent } from "../talk/models.ts";
+import { AgentLine, NextAgent, useAgent } from "./AgentLine.tsx";
 import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
@@ -119,10 +120,21 @@ export function Starting({ id, task, accounts, held, goesOn = false, of: { chose
   goesOn?: boolean;
 }) {
   const change = lastToChange(task.phaseDetails);
-  const first = task.phaseDetails.find((p) => p.id === chosen.phaseIds[0]);
+  const steps = task.phaseDetails.filter(({ id }) => chosen.phaseIds.includes(id));
+  const first = steps[0];
+  const { asks } = agent.choosing.of(agent.accountId);
+  const account = accounts?.find(({ id }) => id === agent.accountId);
+  /** The model that the agent of this step keeps, or that it is a new one. */
+  const keeps = (step: Phase) => {
+    const same = goesOn && asks?.model === undefined ? lastOfAgent(task, step) : undefined;
+    return same && isSameAgent(same, agent.accountId, asks) ? `keeps ${same.model ?? ""}` : "new";
+  };
   return (
     <>
       <AgentLine alone id={id} accounts={accounts} of={agent} phase={first} goesOn={goesOn && first ? lastOfAgent(task, first) : undefined} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
+      {account && steps.filter((step) => keeps(step) !== keeps(first!)).map((step) => (
+        <p key={step.id} className="text-muted-foreground"><Inert text={step.name} /> starts with <NextAgent account={account} asks={asks} goesOn={lastOfAgent(task, step)} />.</p>
+      ))}
       {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={chosen.phaseIds.length + chosen.tries} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
       {held && <p className="note">Nothing starts before the project goes on.</p>}
       {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
