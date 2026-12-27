@@ -1183,6 +1183,16 @@ sent! {
         /// See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task.
         part_of: String,
         shares_agent: bool,
+        /// The run whose agent goes on here, with the model that it had, unless the owner chooses another
+        /// account or model. Its tool can still refuse, and then a new one takes over. Absent if a new one
+        /// begins in any case.
+        same_agent: RunOfTask,
+    }
+
+    /// A run of any step of the same task.
+    struct RunOfTask {
+        phase_id: Id,
+        generation: i64,
     }
 
     struct Run {

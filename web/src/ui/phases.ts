@@ -42,9 +42,11 @@ const lastBegun = (steps: Phase[]): Phase | undefined => steps
 const talkOf = (task: Task, steps: Phase[]): Phase | undefined =>
   lastBegun(steps.some(({ sharesAgent }) => sharesAgent) ? steps.filter(({ sharesAgent }) => sharesAgent) : steps.filter((step) => !isReviewer(task, step)));
 
-/** The last run of the agent that would go on with this step. Whether it can is for the Host to say. A review never goes on with anybody. */
-export const lastOfAgent = (task: Task, step: Phase): Run | undefined =>
-  step.review ? undefined : (step.sharesAgent ? lastBegun(task.phaseDetails.filter(({ partOf, sharesAgent }) => sharesAgent && partOf === step.partOf)) : step)?.run;
+/** The last run of the agent that goes on with this step, unless the owner takes another one. Only the Host knows whose that is. */
+export function lastOfAgent(task: Task, { sameAgent }: Phase): Run | undefined {
+  const step = sameAgent && task.phaseDetails.find(({ id }) => id === sameAgent.phaseId);
+  return step && [...(step.run ? [step.run] : []), ...step.history].find(({ generation }) => generation === sameAgent!.generation);
+}
 
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one

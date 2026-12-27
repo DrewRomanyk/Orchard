@@ -31,8 +31,10 @@ const SAYS: Record<At["is"], string> = { past: "done", now: "now", later: "later
 function wordOf(steps: { at: At; step?: PhaseStep }[]): string | undefined {
   const all = steps.map(({ at }) => at);
   if (all.some(({ is }) => is === "needs")) return "Needs you";
-  // The owner can go on without a step of the workflow. Without the last one, or with a flag that is gone, nothing ended well.
-  if (all.at(-1)?.is === "past" && steps.every(({ at: { is }, step }) => is === "past" || is === "left" && step?.phase)) return "Done";
+  // The owner can go on without steps of the workflow, also the last ones of a phase. Without what ends the work, or with a
+  // flag that is gone, nothing ended well.
+  const isOver = ({ step }: { step?: PhaseStep }) => step?.is === "past" || step?.is === "left" && step.phase !== undefined;
+  if (steps.every(isOver) && steps.some(({ step }) => step?.is === "past")) return "Done";
   if (all.some(({ state }) => state === "working")) return "Working";
   return all.some(({ is }) => is === "now") ? "Waiting" : undefined;
 }

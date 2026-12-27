@@ -1,10 +1,12 @@
 import { type ReactNode, useId, useState } from "react";
-import type { Account, Agent, Id, Phase, Project, Run } from "../api/types.ts";
+import * as paths from "../api/paths.ts";
+import type { Account, Agent, Asks, Id, Phase, Project, Run } from "../api/types.ts";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Agent as Is } from "../talk/Agent.tsx";
-import { nextAs, type Knows } from "../talk/models.ts";
+import { defaultOf, goesOnAs, inFull, isSameAgent, modelOf, nextAs, type Knows } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
+import { useRead } from "../ui/use.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { type Choosing, ChooseAsks, useAsks } from "./Asks.tsx";
 import { LeftOn } from "./Left.tsx";
@@ -24,6 +26,25 @@ export function AgentWords({ account, of = {} }: { account: Account; of?: Knows 
         : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
     </>
   );
+}
+
+/**
+ * Who does the next run, in the same words as `AgentWords`. `goesOn` is the last run of the agent that would go on, see
+ * `lastOfAgent`, and without one `last` is what this account did before.
+ */
+export function NextAgent({ account, asks, goesOn, last }: { account: Account; asks: Asks | undefined; goesOn: Run | undefined; last?: Run | undefined }) {
+  const same = goesOn && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
+  return <AgentWords account={account} of={same ? goesOnAs(asks, same) : nextAs(asks, last?.accountId === account.id ? last : undefined)} />;
+}
+
+/** Its tool can still refuse to go on. Then a new agent begins in the same run, and that can have another model if nobody chose one. */
+export function IfNew({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: Run | undefined }) {
+  const same = goesOn && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : undefined;
+  const list = useRead(same && account.kind !== "stand_in" && account.plugin === undefined ? paths.read.models(account.id) : undefined).value?.models;
+  const usual = defaultOf(list);
+  const had = same && modelOf(same);
+  if (usual === undefined || (had !== undefined && inFull(had, list) === usual)) return null;
+  return <p className="text-muted-foreground">If it cannot go on, a new agent takes over with <Inert text={usual} />.</p>;
 }
 
 /**
@@ -162,8 +183,9 @@ export function AgentLine({ id, accounts, of, whyNot, phase, goesOn, alone = fal
   if (!account && !of.sure) return <p className="text-muted-foreground">The agent has not loaded.</p>;
   return (
     <>
-      <Changeable open={open} setOpen={setOpen} choices={choices}>{account && <AgentWords account={account} of={nextAs(choosing.of(account.id).asks, phase?.run?.accountId === account.id ? phase.run : undefined)} />}</Changeable>
-      {account && goesOn && (goesOn.accountId !== account.id || goesOn.asks?.model !== choosing.of(account.id).asks.model) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
+      <Changeable open={open} setOpen={setOpen} choices={choices}>{account && <NextAgent account={account} asks={choosing.of(account.id).asks} goesOn={goesOn} last={phase?.run} />}</Changeable>
+      {account && <IfNew account={account} asks={choosing.of(account.id).asks} goesOn={goesOn} />}
+      {account && goesOn && !isSameAgent(goesOn, account.id, choosing.of(account.id).asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {account && <BeforeStart account={account} who="worker" alone={alone} />}
     </>
   );

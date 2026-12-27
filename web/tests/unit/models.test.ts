@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { defaultOf, inFull, modelName, modelOf, nextAs, takesDefault } from "../../src/talk/models.ts";
+import type { Run } from "../../src/api/types.ts";
+import { defaultOf, goesOnAs, inFull, isSameAgent, modelName, modelOf, nextAs, takesDefault } from "../../src/talk/models.ts";
 import { clock } from "../../src/ui/words.ts";
 
 test("a model has the name that people read, and one that nobody knows stays as it is", () => {
@@ -35,6 +36,15 @@ test("the model that answered counts, then the one that was asked for, and witho
   const fell = { asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
   assert.equal(modelOf(fell!), "claude-sonnet-5-6");
   assert.equal(modelOf(nextAs(asks, fell)), "claude-opus-5-6");
+});
+
+test("the agent that goes on keeps its model, and only another model or account ends that", () => {
+  const run = { accountId: "a", models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] } as Run;
+  assert.equal(modelOf(goesOnAs(undefined, run)), "claude-opus-5-6", "also one that its tool took by itself");
+  assert.equal(modelOf(goesOnAs({ effort: "low" }, run)), "claude-opus-5-6");
+  const unknown = goesOnAs(undefined, { ...run, models: [] });
+  assert.deepEqual([modelOf(unknown), unknown.keeps, takesDefault(unknown)], [undefined, true, false], "nobody may call that the default");
+  assert.deepEqual([isSameAgent(run, "a", undefined), isSameAgent(run, "a", { effort: "low" }), isSameAgent(run, "a", { model: "opus" }), isSameAgent(run, "b", undefined)], [true, true, false, false]);
 });
 
 test("the default has the name that the tool's list gives it, and only a run that takes it now is told so", () => {

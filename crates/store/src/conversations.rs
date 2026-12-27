@@ -453,6 +453,42 @@ impl Store {
     }
 }
 
+/// The run whose agent goes on with the next run of this step, as far as that can be known before anybody
+/// chooses who starts: whatever is still open, such as the account, is taken as the same. `None` if a new
+/// agent begins whoever it is.
+pub(crate) async fn could_go_on(
+    tx: &mut SqliteConnection,
+    (space, phase): (&str, &str),
+    publication: i64,
+) -> Result<Option<(String, i64)>> {
+    let next = Worker {
+        space: space.into(),
+        phase: phase.into(),
+        generation: i64::MAX,
+    };
+    let Some(last) = last(tx, &next).await? else {
+        return Ok(None);
+    };
+    let agent = same_agent::next(Some(Facts {
+        begins_anew: last.try_get("begins_anew")?,
+        has_undone: last.try_get("has_undone")?,
+        same_design: last.try_get::<i64, _>("publication")? == publication,
+        same_account: true,
+        people: (Some(""), Some("")),
+        chosen: (None, None),
+        had: Some(""),
+        tool_can: true,
+        is_kept: last.try_get::<Option<bool>, _>("is_kept")? == Some(true),
+        is_over: true,
+        was_stuck: last.try_get::<Option<bool>, _>("was_stuck")? == Some(true),
+        length: last.try_get("length")?,
+    }));
+    match agent {
+        Agent::Same => Ok(Some((last.try_get("phase")?, last.try_get("generation")?))),
+        _ => Ok(None),
+    }
+}
+
 fn is_same<'r, T>(one: &'r SqliteRow, other: &'r SqliteRow, column: &str) -> Result<bool>
 where
     T: PartialEq + sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite>,

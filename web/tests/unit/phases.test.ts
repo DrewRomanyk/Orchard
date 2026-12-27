@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { InboxItem, Phase, Project, Task } from "../../src/api/types.ts";
+import type { InboxItem, Phase, Project, Run, Task } from "../../src/api/types.ts";
 import { asksAt, isReviewer, lastOfAgent, phasesOf } from "../../src/ui/phases.ts";
 
 const run = (startedAt: string) => ({ generation: 1, accountId: "a", startedAt });
@@ -71,12 +71,17 @@ test("a phase has the conversation of its agent, and only the steps of that agen
   ];
   const of = task(work);
   assert.deepEqual(phasesOf(of, undefined).map(({ talk }) => talk?.id), [undefined, "fix", undefined]);
-  const last = (id: string) => lastOfAgent(of, work.find((one) => one.id === id)!)?.startedAt;
-  assert.equal(last("tidy"), "2026-12-21T10:00:00Z", "the agent of the phase, and not whoever worked last");
-  assert.equal(last("verify"), "2026-12-21T11:00:00Z");
-  assert.equal(last("write"), undefined, "another phase has another agent");
-  const review = phase("review", "stopped", { review: true, partOf: "Build", run: run("2026-12-21T12:00:00Z") });
+});
   assert.equal(lastOfAgent(task([...work, review]), review), undefined);
+});
+
+test("the run whose agent goes on is the one that the Host names, also an older one of another step", () => {
+  const [first, second] = [{ ...run("2026-12-21T09:00:00Z"), generation: 1 }, { ...run("2026-12-21T10:00:00Z"), generation: 2 }] as [Run, Run];
+  const work = [phase("reproduce", "done", { ...build, run: second, history: [first] }), phase("fix", "stopped", { ...build, run: run("2026-12-21T11:00:00Z") })];
+  const last = (sameAgent?: Phase["sameAgent"]) => lastOfAgent(task(work), { ...work[1]!, ...(sameAgent && { sameAgent }) });
+  assert.equal(last({ phaseId: "reproduce", generation: 1 }), first);
+  assert.equal(last({ phaseId: "reproduce", generation: 2 }), second);
+  assert.equal(last(), undefined, "a new one begins, whoever worked before");
 });
 
 test("what the inbox names is one step of the timeline", () => {

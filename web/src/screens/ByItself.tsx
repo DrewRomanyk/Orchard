@@ -33,9 +33,12 @@ const unfinished = (task: Task) => task.phaseDetails.filter((p) => p.status !== 
 interface Without extends WithoutMerge { id: Id }
 const without = (task: Task): Without[] => task.phaseDetails.flatMap(({ id, startsWithout }) => (startsWithout ? [{ id, ...startsWithout }] : []));
 
-/** The agent that stands beside a start: the one that would go on with this phase, the one that this task had last, or else the project's. */
+/** The agent that stands beside a start: the one that goes on with this phase or was chosen for it since, the one that this task had last, or else the project's. */
 export function usualAgent(task: Task, project: Project | undefined, phase?: Phase): Agent | undefined {
-  const last = (phase && (lastOfAgent(task, phase) ?? phase.run)) ?? task.startsItself ?? task.phaseDetails.flatMap(({ run }) => run ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1) ?? project?.agent;
+  const goesOn = phase && lastOfAgent(task, phase);
+  // One that the owner chose here may never have come so far that it was an agent.
+  const here = goesOn && !(phase.run && phase.run.startedAt > goesOn.startedAt) ? goesOn : phase?.run;
+  const last = here ?? task.startsItself ?? task.phaseDetails.flatMap(({ run }) => run ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1) ?? project?.agent;
   return last && { accountId: last.accountId, ...(last.asks && { asks: last.asks }) };
 }
 
