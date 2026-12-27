@@ -73,7 +73,7 @@ test("a check has its processors, says which are for the pages, and weighs more 
   assert.equal(await one.ends, 0, one.said);
   const parts = split();
   assert.deepEqual(one.said.split("\n").slice(1, 4), [parts?.lane ?? `0-${cpus().length - 1}`, `${parts?.pages ?? ""} ${parts?.others ?? ""}`, "10000"]);
-  assert.deepEqual([split(8), split(16)], [undefined, { pages: "0-5", others: "6-11", lane: "0-11", free: "12-15" }]);
+  assert.deepEqual([split(8), split(16)], [undefined, { pages: "0-5", others: "6-13", lane: "0-13", free: "14,15" }]);
 });
 
 test("checks of different branches run one after the other, in their order", async () => {

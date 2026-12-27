@@ -10,7 +10,7 @@
 //
 // Checks of other branches wait in line. A newer one of the same branch stops the older one, also while that waits.
 //
-// The lane has three quarters of the processors, and the last quarter stays free for everybody else. On its own ones
+// The lane has all but the last two processors, which stay free for everybody else. On its own ones
 // others only get what it leaves, because it runs in a systemd scope with a thousand times the weight of what T3 Code
 // starts for agents. None of that needs rights. Everything the command starts stays in the scope, whatever group or
 // session it makes for itself, so the end finds all of it.
@@ -32,8 +32,9 @@ export const REPLACED = 75, NO_RESULT = 76;
  * A small computer has too few for that, so there the lane only has its weight.
  */
 export function split(count = cpus().length) {
-  const each = 2 * Math.floor(count * 3 / 16);
-  return count < 16 ? undefined : { pages: `0-${each - 1}`, others: `${each}-${2 * each - 1}`, lane: `0-${2 * each - 1}`, free: `${2 * each}-${count - 1}` };
+  // Measured with 16: the page tests fill four to five, and the rest needs all it can get.
+  const pages = 2 * Math.floor(count * 3 / 16), lane = count - 2;
+  return count < 16 ? undefined : { pages: `0-${pages - 1}`, others: `${pages}-${lane - 1}`, lane: `0-${lane - 1}`, free: `${lane},${count - 1}` };
 }
 
 const read = (file) => {

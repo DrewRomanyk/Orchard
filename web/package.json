@@ -10,7 +10,7 @@
     "typecheck": "node scripts/typecheck.mjs",
     "test": "node --test \"tests/unit/*.test.ts\"",
     "build": "vite build",
-    "built": "[ -n \"$ORCHARD_PAGE_IS_BUILT\" ] || vite build && vite build --mode components",
+    "built": "[ -n \"$ORCHARD_PAGE_IS_BUILT\" ] || { vite build && vite build --mode components; }",
     "test:browser": "pnpm built && playwright test",
     "test:panel": "node scripts/try-panel.ts",
     "test:host": "cargo build --locked -p orchard-host --bins --examples && pnpm built && playwright test --config playwright.host.config.ts"

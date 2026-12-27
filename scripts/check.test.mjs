@@ -33,7 +33,7 @@ atEnd(() => rmSync(root, { recursive: true }));
 
 function list(system, ...args) {
   const as = `data:text/javascript,Object.defineProperty(process, "platform", { value: "${system}" })`;
-  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", as, "scripts/check.mjs", "--list", ...args], { cwd: root, encoding: "utf8" });
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", as, "scripts/check.mjs", "--list", ...args], { cwd: root, encoding: "utf8", env: own });
   const [steps, leftOut = ""] = stdout.split("\nLeft out, so this is not the whole suite:\n");
   return { status, stderr, said: stdout, leftOut, steps: Object.fromEntries([...steps.matchAll(/^would run {2}(.+?): (?=\S*(?:node|cargo|uv|env|pnpm) )(.+)$/gm)].map(([, name, command]) => [name, command])) };
 }
@@ -176,18 +176,21 @@ test("a step whose tests cannot be told apart failed with all of them", () => {
   }
 });
 
-const LANE = { ORCHARD_PAGES_ON: "0-5", ORCHARD_OTHERS_ON: "6-11" };
-const isOfPages = line => /test:|web\/scripts\/check/.test(line);
+const LANE = { ORCHARD_PAGES_ON: "0-5", ORCHARD_OTHERS_ON: "6-13" };
+const isOfPages = line => /test:(browser|panel)|web\/scripts\/check/.test(line);
 test("in the lane the page tests run beside the Rust tests, on processors of their own and one after the other", () => {
   // The Rust tests end only once the last of the page tests began.
   const began = runWith(LANE, [["rust-tests.mjs --at-once", "test:panel"]]).began.filter(line => !line.startsWith("ended: "));
-  for (const line of began) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-11"} `), line);
+  for (const line of began) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
   assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 6 /);
-  assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:host", "test:panel"]);
-  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4 \[built\]$/);
+  assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:panel"]);
+  // The last one of its side, in a folder of its own, because Playwright empties that.
+  const others = began.filter(line => !isOfPages(line));
+  assert.match(others.at(-1), / test:host .* --output test-results\/host \[built\]$/);
+  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4( --output \S+)? \[built\]$/);
   // While one of them reads the page, no other one may build it.
-  assert.match(began[0], / vite build /);
-  const { notRun } = runWith(LANE, [["vite build", 1]]);
+  assert.match(began[0], / env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built /);
+  const { notRun } = runWith(LANE, [["web built", 1]]);
   for (const name of ["journeys/one-tap.rs", "Browser: test:host", "Web"]) assert(notRun.includes(name), name);
 });
 
