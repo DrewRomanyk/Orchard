@@ -291,6 +291,7 @@ test("each initiative stands under its project with its tasks, and leaves the si
   // Its page is still open, so the project it belongs to is marked.
   await expect(nav.locator("[aria-current]")).toHaveText("Orchard");
   if (phone()) await page.keyboard.press("Escape");
+  await page.getByRole("main").getByRole("button", { name: "1 done, 2 dropped" }).click();
   await page.getByRole("main").getByRole("link", { name: /^List every journey/ }).click();
   await expect((await sidebar(page)).locator("[aria-current]")).toHaveText("Orchard");
 });

@@ -51,7 +51,7 @@ function Steps({ walk: { all: began, at }, brief }: { walk: Walking; brief: bool
   if (ends && !taken) return null;
   const what = ends ? "That was the last one. Back to Home" : nextWords(waiting.filter((key) => key !== at).length);
   return (
-    <Button variant={taken ? "default" : "outline"} size="sm" className="gap-1.5 touch:min-h-touch" title={`${what} (J)`} aria-keyshortcuts="J" aria-label={what} onClick={on}>
+    <Button variant={taken ? "default" : "outline"} size="sm" className={`touch:min-h-touch ${brief ? "gap-1 px-1.75" : "gap-1.5"}`} title={`${what} (J)`} aria-keyshortcuts="J" aria-label={what} onClick={on}>
       {ends ? <>Home<ChevronRight /></> : <NextWords more={waiting.filter((key) => key !== at).length} brief={brief} />}
     </Button>
   );

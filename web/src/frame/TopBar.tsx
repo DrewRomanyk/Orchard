@@ -71,6 +71,7 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
           }}
         >
           <DialogTitle className="sr-only">Orchard</DialogTitle>
+          <Demo className="absolute top-2 right-14 hidden max-[17rem]:flex" />
           {children}
         </DialogContent>
       </Dialog>
@@ -79,7 +80,8 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
           {steps.map((step, i) => <Fragment key={step.to}>{i > 0 && <span aria-hidden="true" className="text-muted-foreground">/</span>}<Up step={step} /></Fragment>)}
         </nav>
       ) : <p title={here && plain(here.name)} className="min-w-0 flex-1 px-1.5 font-semibold">{here && (here.own ? <span className="line-clamp-2 leading-tight">{here.name}</span> : <Name of={here} />)}</p>}
-      <Demo />
+      {/* Beside very large text there is no room for it here, so the drawer has it. */}
+      <Demo className="max-[17rem]:hidden" />
       <BarEndPlace />
       {/* Both are in the sidebar too. */}
       {!FILLS.test(place) && <div className="flex gap-1"><Button variant="ghost" size="icon" aria-label="Search" aria-keyshortcuts="Meta+K Control+K" onClick={onSearch}><Search /></Button><New target={target} look="ghost" /></div>}

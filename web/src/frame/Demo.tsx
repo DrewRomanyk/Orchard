@@ -7,9 +7,9 @@ const IS = "This is a demo";
 const SAYS = "No model is asked. Everything here is gone when Orchard stops.";
 
 /** Says in the bar on top that nothing here is real work, and the rest to whoever asks. */
-export const Demo = () => useDemo() && (
+export const Demo = ({ className }: { className?: string }) => useDemo() && (
   <Popover.Root>
-    <Popover.Trigger title={`${IS}. ${SAYS}`} className="ml-2 flex min-h-6 shrink-0 cursor-pointer items-center rounded-full border border-border bg-muted px-2 text-xs font-medium text-muted-foreground hover:text-foreground touch:min-h-touch">Demo</Popover.Trigger>
+    <Popover.Trigger title={`${IS}. ${SAYS}`} className={cn("ml-2 flex min-h-6 shrink-0 cursor-pointer items-center rounded-full border border-border bg-muted px-2 text-xs font-medium text-muted-foreground hover:text-foreground touch:min-h-touch", className)}>Demo</Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner sideOffset={6} align="start" collisionPadding={8} className="isolate z-50">
         <Popover.Popup className={cn(popup, "max-w-72 px-3.5 py-2.5")}>
