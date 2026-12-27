@@ -725,15 +725,31 @@ fn a_rule_rests_in_a_pause_and_after_changed_files_and_one_tap_ends_all() {
     desk.host.stop();
 }
 
-#[test]
-fn an_early_refusal_is_visible_and_counts_once() {
+/// The same kind, whose program can hear the answer to its last question. `act` is what it does then.
+fn with_a_last_question(act: &str) -> Outside {
     let outside = Outside::new();
     outside.rewrite("kind.json", |text| {
         text.replace("\"didIt\": true", "\"didIt\": true, \"asksBefore\": true")
     });
-    outside.rewrite("main.mjs",|text|text.replace("readFileSync(0, \"utf8\")",r#"(await (await import("node:readline")).createInterface({input:process.stdin})[Symbol.asyncIterator]().next()).value"#)
-       .replace("say(act(asked));",r#"say({refused:"The check failed."});"#)
-       .replace("say({ done: true });","say({ done: true }); process.stdin.destroy();"));
+    outside.rewrite("main.mjs", |text| {
+        text.replace(
+            "const asked = JSON.parse(readFileSync(0, \"utf8\"));",
+            "const { createInterface } = await import(\"node:readline\");\n\
+             const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();\n\
+             const asked = JSON.parse((await lines.next()).value);",
+        )
+        .replace("say(act(asked));", act)
+        .replace(
+            "say({ done: true });",
+            "say({ done: true });\nprocess.stdin.destroy();",
+        )
+    });
+    outside
+}
+
+#[test]
+fn an_early_refusal_is_visible_and_counts_once() {
+    let outside = with_a_last_question("say({ refused: \"The check failed.\" });");
     let desk = Desk::open(outside, Orchard::start);
     let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
     desk.passes(&artifact);
@@ -744,6 +760,57 @@ fn an_early_refusal_is_visible_and_counts_once() {
     for _ in 0..2 {
         look(&desk.host, &artifact);
     }
+    assert_eq!(desk.acts(), 1);
+    desk.host.stop();
+}
+
+#[test]
+fn stopping_orchard_before_the_last_question_is_no_refusal() {
+    // The first program reads until somebody ends it. The one after the start asks at once.
+    let outside = with_a_last_question(
+        "if (!readFileSync(ASKED, \"utf8\").includes(\"again\")) {\n\
+           writeFileSync(ASKED, \"reads\\n\", { flag: \"a\" });\n\
+           await new Promise(() => setInterval(() => {}, 1000));\n\
+         }\n\
+         say({ mayI: true });\n\
+         const answer = JSON.parse((await lines.next()).value);\n\
+         say(answer.yes ? act(asked) : { refused: answer.no });",
+    );
+    let desk = Desk::open(outside, Orchard::start);
+    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    desk.passes(&artifact);
+    desk.let_act("by_itself", if_passed(50));
+    until("read before the last question", || {
+        desk.outside.asked().contains(&"reads".into()).then_some(())
+    });
+    let Desk {
+        host,
+        outside,
+        project,
+        task,
+    } = desk;
+    assert!(host.stop().success());
+    assert_eq!(outside.says("new-menu")["percent"], 10);
+
+    fs::write(outside.place.path("asked.txt"), "again\n").unwrap();
+    let desk = Desk {
+        host: Orchard::start(&outside.place),
+        outside,
+        project,
+        task,
+    };
+    let there = desk.host.get(&at(&artifact, ""));
+    let refused = |now: &Value| {
+        let mut all = now["actions"].as_array().unwrap().iter();
+        all.any(|one| one["state"] == "refused")
+    };
+    assert!(!refused(&there), "{there}");
+    look(&desk.host, &artifact);
+    let shown = desk.until_acted(&artifact, 1);
+    assert_eq!(shown["actions"][0]["state"], "did", "{shown}");
+    assert_eq!(desk.outside.says("new-menu")["percent"], 50);
+    look(&desk.host, &artifact);
+    desk.until_acted(&artifact, 1);
     assert_eq!(desk.acts(), 1);
     desk.host.stop();
 }

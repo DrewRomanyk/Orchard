@@ -282,6 +282,11 @@ impl Orchard {
             .await
             .unwrap_or_else(|why| (old, Acted::Refused(why), false));
         if !answered && let Some(plan) = pending {
+            // Stopping also ends its program. That says nothing about the action, so the rule is
+            // free to do it after the next start.
+            if self.is_closing() {
+                return Ok(Finished::Stopped);
+            }
             if let Acted::AccountChanged(why) = &acted {
                 self.store.account_changed(SPACE, &plan, now(), why).await?;
                 return Ok(Finished::Stopped);
