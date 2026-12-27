@@ -29,6 +29,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  *                                                      Also the checks and the way to try a result that fit to what is there. It runs nothing
  * GET    /api/folders?at=x                 Folders     Those in this folder, to choose one from. Without `at`, where the owner has others
  * GET    /api/projects/:id/tasks           TaskSummary[]
+ * GET    /api/evidence/:id                 The bytes of an `EvidenceFile`, but not those of a page. Any text comes as plain text
  * POST   /api/projects/:id/tasks NewTask → Task
  * POST   /api/projects/:id/reviews StartReview → Task  Makes the task for the pull request that was read last, approves its design and starts it
  * POST   /api/projects/:id/settings ChangeProject → Project

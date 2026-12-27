@@ -23,7 +23,7 @@ const FIRST: &str = include_str!("panel/first.js");
 
 /// Makes the addresses of panels, and knows its own again. Only the signed-in page is told one, and
 /// they end with the Host. A closed frame has no sign-in that it could show instead.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Panels(HostKey);
 
 impl Panels {

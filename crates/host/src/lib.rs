@@ -10,6 +10,7 @@ mod crowd;
 pub mod data;
 pub mod desk;
 mod door;
+mod evidence_file;
 mod feed;
 mod files;
 mod guard;
