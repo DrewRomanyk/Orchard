@@ -375,7 +375,7 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     // The link comes once everything stands where it is meant to, so the first page moves no more.
     let inbox = orchard.get("/api/inbox");
     let lines = inbox["lines"].as_array().unwrap();
-    assert_eq!(lines.len(), 8, "{lines:#?}");
+    assert_eq!(lines.len(), 10, "{lines:#?}");
     let project = orchard.get("/api/projects")[0].clone();
     let repo = PathBuf::from(text(&project["repo"]));
     assert_eq!(orchard.get("/api/session")["demo"], true);

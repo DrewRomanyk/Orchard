@@ -331,6 +331,7 @@ fn without_a_number_nothing_goes_back() {
 #[test]
 fn a_stop_a_refusal_a_limit_or_a_crash_is_no_try() {
     let (world, orchard) = world();
+    let mut last = String::new();
     for (script, reason) in [
         ("crash 3\n", "crashed"),
         ("call get_brief {}\nhang\n", "stop"),
@@ -346,11 +347,30 @@ fn a_stop_a_refusal_a_limit_or_a_crash_is_no_try() {
         let ended = orchard.until_status(&task, "Implement", "stopped");
         assert_eq!(phase(&ended, "Implement").get("tries"), None, "{reason}");
         stays_with(&orchard, &world, &task, 1);
+        last = task;
     }
     let reasons = world
         .place
         .rows("SELECT coalesce(reason,'none') FROM runs ORDER BY rowid");
     assert_eq!(reasons, ["crashed", "none"]);
+    // What the stand-in cannot do itself. Only the end without a result is about the work.
+    for reason in [
+        "limit",
+        "refused",
+        "not_allowed",
+        "signed_out",
+        "connection",
+        "not_started",
+        "not_reached",
+        "closed",
+        "lost",
+    ] {
+        let set = format!("UPDATE runs SET reason='{reason}', ending='failed'");
+        world.place.sql(&set);
+        let shown = orchard.task(&last);
+        assert_eq!(phase(&shown, "Implement").get("tries"), None, "{reason}");
+    }
+    stays_with(&orchard, &world, &last, 1);
     // Closing Orchard is none either, also in the middle of a try. It goes on within the same one.
     runs(
         &world.place,
@@ -559,5 +579,42 @@ fn somebody_else_who_signed_in_ends_the_yes() {
     assert_eq!(phase(&shown, "Implement")["result"]["summary"], "Wrote one");
     stays_with(&orchard, &world, &task, 1);
     assert_eq!(needs_you(&orchard, &task).last().unwrap()["kind"], "result");
+    orchard.stop();
+}
+
+/// Data of the version before this one. A yes from then never said a number, so it has none.
+#[test]
+fn a_yes_from_before_has_no_tries() {
+    let (world, orchard) = world();
+    runs(&world.place, &[hands_in("one"), hands_in("right")]);
+    let task = new_task(&orchard, &world.project);
+    let (path, body) = approve(&orchard, &task, &ALL, None);
+    orchard.tap(&path, &body);
+    let id = text(&task["id"]);
+    orchard.until_checked(id, "Implement");
+    orchard.stop();
+    for back in [
+        "DROP TABLE went_on",
+        "ALTER TABLE beforehand DROP COLUMN tries",
+        "ALTER TABLE runs DROP COLUMN reason",
+        "PRAGMA user_version = 54",
+    ] {
+        world.place.rows(back);
+    }
+    let orchard = Orchard::start(&world.place);
+    let after = orchard.task(id);
+    let starts = &after["startsItself"];
+    assert_eq!(
+        (&starts["holds"], &starts["tries"]),
+        (&json!(true), &json!(0))
+    );
+    assert_eq!(phase(&after, "Implement").get("tries"), None);
+    stays_with(&orchard, &world, id, 1);
+    // Sending the same tap again changes nothing.
+    let again = orchard.tap(&path, &body);
+    assert_eq!(again["startsItself"]["number"], starts["number"]);
+    let mut other = body.clone();
+    other["startsItself"]["tries"] = json!(2);
+    assert_eq!(orchard.refused(&path, &other).0, 400, "it is another yes");
     orchard.stop();
 }
