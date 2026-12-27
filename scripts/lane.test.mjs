@@ -42,7 +42,15 @@ async function until(what, why) {
   for (const end = performance.now() + 20_000; !what(); await pause(20)) assert(performance.now() < end, `It never came: ${why}`);
 }
 const there = (name) => until(() => says(name), name);
-const lives = (pid) => existsSync(`/proc/${pid}`) && !/^State:\tZ/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+/** It can end at any moment, also between two looks. So this takes only one. */
+function lives(pid) {
+  try {
+    return !/^State:\tZ/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+  } catch (error) {
+    if (["ENOENT", "ESRCH"].includes(error.code)) return false;
+    throw error;
+  }
+}
 const lastLine = (one) => one.said.trim().split("\n").at(-1);
 
 test("one command says once how it ended, in words and by its code", async () => {
