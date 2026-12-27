@@ -186,7 +186,8 @@ mod tests {
     fn the_same_agent_goes_on_only_if_nothing_speaks_against_it() {
         assert_eq!(next(None), Agent::First);
         assert_eq!(next(Some(GOOD)), Agent::Same);
-        let changed: [(&dyn Fn(&mut Facts<'static>), Why); 14] = [
+        type Change<'a> = &'a dyn Fn(&mut Facts<'static>);
+        let changed: [(Change<'_>, Why); 14] = [
             (&|f| f.begins_anew = true, Why::BeginsAnew),
             (&|f| f.same_design = false, Why::NewDesign),
             (&|f| f.same_account = false, Why::OtherAccount),
