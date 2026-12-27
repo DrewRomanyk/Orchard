@@ -44,7 +44,7 @@ What Orchard keeps in its data folder:
 
 - **A copy notes which folders its data means,** by their number on the disk and when they were made, because a run after going back gets the same name as another one had. The folders themselves are not copied: they can be large, and the disk may be full. So going back needs no room for them.
 - **They all go away with the newer data first, and those of the copy come back then,** from whichever `newer-` folder has them. So nothing lands on something that is there, and a crash leaves each of them in one place, with the list beside it.
-- **What cannot be told is named and not guessed:** a copy without the list whose name fits several folders, a folder that is gone, and edits that the newer Orchard saved into its own Git copy.
+- **What cannot be told is named and not guessed:** a copy without the list whose name fits several folders, a folder that is gone, and edits that an Orchard saved into a Git copy which the older data does not know. Only a folder with the noted number, or the only one that fits, comes with the command that puts it back.
 
 **A case that has to fail.** A thread read a branch, and the owner deleted it since. Its copy is over every limit and stays, because it may have the last of those commits.
 

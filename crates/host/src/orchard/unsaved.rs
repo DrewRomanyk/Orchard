@@ -34,9 +34,16 @@ struct Folder {
     run: String,
     /// `None` if it was not there.
     id: Option<Id>,
-    /// Nobody noted which one the data means, and another one had this name too or none was there.
+    /// Nobody noted which one the data means, and this one can be another.
     is_unsure: bool,
+    /// The data itself says that this folder was kept.
+    is_said: bool,
+    /// The data says what became of the edits of this run.
+    is_settled: bool,
 }
+
+/// What one looked for a folder finds, and whether that is unsure.
+type Found = (Option<Id>, bool);
 
 pub(super) struct Folders(Vec<Folder>);
 
@@ -44,42 +51,44 @@ pub(super) struct Folders(Vec<Folder>);
 pub struct Astray {
     run: String,
     place: PathBuf,
+    is_said: bool,
     is_there: bool,
-    lies: Lies,
-}
-
-enum Lies {
-    /// Surely this one.
-    In(PathBuf),
-    /// By their names.
-    Perhaps(Vec<PathBuf>),
-    /// The newer Orchard saved it, in these copies and under this name.
-    Saved(Vec<PathBuf>, String),
+    /// It is surely the first of `folders`.
+    is_sure: bool,
+    /// One of these can be put in its place.
+    fits: bool,
+    folders: Vec<PathBuf>,
+    /// Orchard's Git copies that have edits of such a run, under `name`.
+    saved: Vec<PathBuf>,
+    name: String,
 }
 
 impl Folders {
     /// What this data means, while all of it is still in its place.
     pub(super) fn of(runs: &[RunThere], root: &Path) -> io::Result<Self> {
-        Self::found(runs, |place, run| {
-            Ok((id_of(&at(root, place, run))?, false))
+        Self::found(runs, |place, one| {
+            let run = places::run_name(&one.worker);
+            Ok((id_of(&at(root, place, &run))?, false))
         })
     }
 
-    /// The same for a copy that has no such list. What is in its place now can only be from another run
-    /// if this data went back before. `newer` is where some of it can be already.
+    /// The same for a copy that has no such list. What is in its place now can be from another run if
+    /// this data went back before. `newer` is where some of it can be already.
     pub(super) fn guessed(
         runs: &[RunThere],
         root: &Path,
         newer: Option<&Path>,
     ) -> io::Result<Self> {
         let private = root.join("private");
-        Self::found(runs, |place, run| {
-            let moved = newer.into_iter().flat_map(|newer| named(newer, run));
+        Self::found(runs, |place, one| {
+            let run = places::run_name(&one.worker);
+            let moved = newer.into_iter().flat_map(|newer| named(newer, &run));
             let moved = moved.filter(|folder| is_of(folder, place));
-            for folder in [at(root, place, run)].into_iter().chain(moved) {
+            for folder in [at(root, place, &run)].into_iter().chain(moved) {
                 if let Some(id) = id_of(&folder)? {
-                    let mut others = everywhere(&private, run).into_iter();
-                    let is_unsure = others.any(|other| other != folder);
+                    let is_expected = !one.settled || one.kept && place == KEPT;
+                    let mut others = everywhere(&private, &run).into_iter();
+                    let is_unsure = !is_expected || others.any(|other| other != folder);
                     return Ok((Some(id), is_unsure));
                 }
             }
@@ -87,32 +96,31 @@ impl Folders {
         })
     }
 
-    /// Only what the data says itself.
-    fn only_kept(runs: &[RunThere]) -> Self {
-        let kept = runs.iter().filter(|run| run.kept).map(|run| Folder {
-            place: KEPT.into(),
-            run: places::run_name(&run.worker),
-            id: None,
-            is_unsure: false,
-        });
-        Self(kept.collect())
+    /// What the data says itself, wherever that is now.
+    fn said(runs: &[RunThere]) -> Self {
+        let all = Self::found(runs, |place, one| Ok((None, place == WORK && !one.settled)));
+        Self(all.map_or(vec![], |all| all.0))
     }
 
     fn found(
         runs: &[RunThere],
-        look: impl Fn(&str, &str) -> io::Result<(Option<Id>, bool)>,
+        look: impl Fn(&str, &RunThere) -> io::Result<Found>,
     ) -> io::Result<Self> {
         let mut all = Vec::new();
         for one in runs {
-            let run = places::run_name(&one.worker);
             for place in [WORK, KEPT] {
-                let (id, is_unsure) = look(place, &run)?;
-                if id.is_some() || one.kept && place == KEPT {
+                let (id, is_unsure) = look(place, one)?;
+                let is_said = one.kept && place == KEPT;
+                // Edits that nobody had looked at can be somewhere else by now.
+                let is_open = place == WORK && is_unsure && !one.settled;
+                if id.is_some() || is_said || is_open {
                     all.push(Folder {
                         place: place.into(),
-                        run: run.clone(),
+                        run: places::run_name(&one.worker),
                         id,
                         is_unsure,
+                        is_said,
+                        is_settled: one.settled,
                     });
                 }
             }
@@ -122,12 +130,19 @@ impl Folders {
 
     pub(super) fn to_text(&self) -> String {
         let line = |one: &Folder| {
-            let id = match one.id {
-                Some(id) => format!("{} {}", id.number, id.made),
-                None => "none".into(),
-            };
-            let unsure = if one.is_unsure { " unsure" } else { "" };
-            format!("{} {} {id}{unsure}\n", one.place, one.run)
+            let (number, made) = one.id.map_or((0, 0), |id| (id.number, id.made));
+            let mut line = format!("{} {} {number} {made}", one.place, one.run);
+            for (word, holds) in [
+                ("gone", one.id.is_none()),
+                ("unsure", one.is_unsure),
+                ("said", one.is_said),
+                ("settled", one.is_settled),
+            ] {
+                if holds {
+                    line = format!("{line} {word}");
+                }
+            }
+            line + "\n"
         };
         self.0.iter().map(line).collect()
     }
@@ -136,26 +151,21 @@ impl Folders {
     pub(super) fn from_text(text: &str) -> Option<Self> {
         let folder = |line: &str| {
             let words: Vec<_> = line.split(' ').collect();
-            let (&[place, run], rest) = words.split_first_chunk()?;
-            let (id, is_unsure) = match *rest {
-                ["none"] => (None, false),
-                ["none", "unsure"] => (None, true),
-                [number, made] => (Some((number, made)), false),
-                [number, made, "unsure"] => (Some((number, made)), true),
-                _ => return None,
+            let (&[place, run, number, made], rest) = words.split_first_chunk()?;
+            let id = Id {
+                number: number.parse().ok()?,
+                made: made.parse().ok()?,
             };
-            let id = match id {
-                Some((number, made)) => Some(Id {
-                    number: number.parse().ok()?,
-                    made: made.parse().ok()?,
-                }),
-                None => None,
-            };
-            [WORK, KEPT].contains(&place).then(|| Folder {
+            let known = ["gone", "unsure", "said", "settled"];
+            let is_list = [WORK, KEPT].contains(&place) && rest.iter().all(|w| known.contains(w));
+            let has = |word| rest.contains(&word);
+            is_list.then(|| Folder {
                 place: place.into(),
                 run: run.into(),
-                id,
-                is_unsure,
+                id: (!has("gone")).then_some(id),
+                is_unsure: has("unsure"),
+                is_said: has("said"),
+                is_settled: has("settled"),
             })
         };
         text.lines().map(folder).collect::<Option<_>>().map(Self)
@@ -197,39 +207,47 @@ impl Folder {
         let (place, private) = (at(root, &self.place, &self.run), root.join("private"));
         // What nobody can look at counts as gone.
         let there = id_of(&place).ok().flatten();
-        let is_it = there.is_some() && self.id == there;
-        // Somebody can have put it back.
-        let is_back = there.is_some() && self.id.is_none();
-        let named = everywhere(&private, &self.run);
-        // It was gone already when nobody had gone back yet, so the owner took it.
-        let is_theirs = self.id.is_none() && !self.is_unsure && named.is_empty();
-        if is_it && !self.is_unsure || is_back || is_theirs {
+        // Without a number, somebody put it back or it never went.
+        let is_it = there.is_some() && (self.id.is_none() || self.id == there);
+        if is_it && (self.id.is_none() || !self.is_unsure) {
             return None;
         }
-        let lies = match self.away(root, &place) {
-            Some(found) => Lies::In(found),
-            // Its edits were saved when it went, or there were none.
-            None if self.place == WORK && named.is_empty() => {
-                let (copies, name) = saved_in_git(&private, &self.run);
-                if copies.is_empty() {
-                    return None;
-                }
-                Lies::Saved(copies, name)
-            }
-            None => Lies::Perhaps(named),
+        let away = self.away(root, &place);
+        let is_sure = away.is_some();
+        let folders = match away {
+            Some(folder) => vec![folder],
+            None => everywhere(&private, &self.run),
         };
+        let name = reference(&self.run);
+        let saved = match is_sure || is_it {
+            true => vec![],
+            false => saved_in_git(&private, &name, self.is_settled),
+        };
+        // It can be right that nothing is left: its edits were saved in time, or there were none. Of one
+        // that was kept that is only sure if it was gone before anybody went back.
+        let may_be_over = !self.is_said || self.id.is_none() && !self.is_unsure;
+        if there.is_none() && folders.is_empty() && saved.is_empty() && may_be_over {
+            return None;
+        }
+        let is_only = folders.len() == 1 && saved.is_empty();
         Some(Astray {
             run: self.run.clone(),
             place,
+            is_said: self.is_said,
             is_there: there.is_some(),
-            lies,
+            is_sure,
+            // The number tells that any other one is not it.
+            fits: there.is_none() && (is_sure || self.is_said && self.id.is_none() && is_only),
+            folders,
+            saved,
+            name,
         })
     }
 }
 
-/// What this data says that it kept, and that is not there.
+/// What this data says that it has, and that is not there.
 pub(super) fn missing(runs: &[RunThere], root: &Path) -> Vec<Astray> {
-    Folders::only_kept(runs).astray(root)
+    Folders::said(runs).astray(root)
 }
 
 fn at(root: &Path, place: &str, run: &str) -> PathBuf {
@@ -255,9 +273,14 @@ fn id_of(folder: &Path) -> io::Result<Option<Id>> {
     }))
 }
 
-/// Every folder of a run with this name that went away with newer data, in the order of their names.
+/// Every folder of newer data, in the order of their names.
+fn all_newer(private: &Path) -> Vec<PathBuf> {
+    entries(private, |name| name.starts_with("newer-"))
+}
+
+/// Every folder of a run with this name that went away with newer data.
 fn everywhere(private: &Path, run: &str) -> Vec<PathBuf> {
-    let newer = entries(private, |name| name.starts_with("newer-"));
+    let newer = all_newer(private);
     newer.iter().flat_map(|one| named(one, run)).collect()
 }
 
@@ -290,80 +313,82 @@ fn entries(folder: &Path, is_one: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     all
 }
 
-/// Where newer data has edits of this run that the data of now has not, and their name there.
-fn saved_in_git(private: &Path, run: &str) -> (Vec<PathBuf>, String) {
+/// Where Orchard's Git copies have what this run had not saved.
+fn reference(run: &str) -> String {
     let (phase, generation) = run.rsplit_once('-').unwrap_or((run, ""));
-    let name = format!("refs/orchard/aside/{phase}/{generation}");
-    let has = |copy: &Path| {
-        let packed = fs::read_to_string(copy.join("packed-refs")).unwrap_or_default();
-        let mut packed = packed.lines().filter_map(|line| line.split_once(' '));
-        copy.join(&name).is_file() || packed.any(|(_, one)| one == name)
-    };
-    let copies = |of: &Path| {
-        let all = ["projects", "notes"].map(|kind| of.join(kind));
-        let all = all.iter().flat_map(|kind| entries(kind, |_| true));
-        let mut all: Vec<_> = all.chain([of.join("threads.git")]).collect();
-        all.retain(|copy| has(copy));
-        all
-    };
-    let found = match copies(private).is_empty() {
-        true => {
-            let newer = entries(private, |name| name.starts_with("newer-"));
-            let newer = newer.iter().map(|one| one.join("private"));
-            newer.flat_map(|one| copies(&one)).collect()
+    format!("refs/orchard/aside/{phase}/{generation}")
+}
+
+/// The Git copies with such edits that the data of now does not know. A task shows those that it knows.
+fn saved_in_git(private: &Path, name: &str, is_settled: bool) -> Vec<PathBuf> {
+    let now = saved_there(private, name);
+    let mut newer: Vec<_> = all_newer(private)
+        .iter()
+        .flat_map(|one| saved_there(&one.join("private"), name))
+        .collect();
+    newer.retain(|(_, commit)| !now.iter().any(|(_, known)| known == commit));
+    let now = now.into_iter().filter(|_| !is_settled);
+    now.chain(newer).map(|(copy, _)| copy).collect()
+}
+
+/// Each Git copy in this private folder that has the name, and its commit there.
+fn saved_there(private: &Path, name: &str) -> Vec<(PathBuf, String)> {
+    let all = ["projects", "notes"].map(|kind| private.join(kind));
+    let all = all.iter().flat_map(|kind| entries(kind, |_| true));
+    let all = all.chain([private.join("threads.git")]);
+    let commit = |copy: &Path| {
+        // Git writes the newest one here, and may later move it into the list.
+        if let Ok(commit) = fs::read_to_string(copy.join(name)) {
+            return Some(commit.trim().to_owned());
         }
-        false => vec![],
+        let packed = fs::read_to_string(copy.join("packed-refs")).ok()?;
+        let mut packed = packed.lines().filter_map(|line| line.split_once(' '));
+        packed.find_map(|(commit, one)| (one == name).then(|| commit.to_owned()))
     };
-    (found, name)
+    all.filter_map(|copy| commit(&copy).map(|commit| (copy, commit)))
+        .collect()
 }
 
 impl fmt::Display for Astray {
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (run, place) = (&self.run, self.place.display());
-        if let Lies::Saved(copies, name) = &self.lies {
-            write!(
+        match (self.is_there, self.is_said) {
+            (true, _) => write!(
                 to,
-                "Run {run} had not saved everything when that copy was made. The newer Orchard saved the \
-                 rest, and the older one does not know that. You can read it like this:"
-            )?;
-            return copies.iter().try_for_each(|copy| {
-                let copy = quoted(copy.as_os_str());
-                write!(to, "\n  git -C {copy} show {name}")
-            });
-        }
-        match self.is_there {
-            true => write!(
-                to,
-                "The data says that unfinished work of run {run} is in {place}. What is there may be from \
-                 another run with the same name."
+                "In {place} is unfinished work of run {run}, or of another run with the same name."
             )?,
-            false => write!(
+            (false, true) => write!(
                 to,
                 "The data says that unfinished work of run {run} is in {place}, and it is not there."
             )?,
+            (false, false) => write!(
+                to,
+                "Run {run} can have left unfinished work that no task shows."
+            )?,
         }
-        let all: &[PathBuf] = match &self.lies {
-            Lies::In(one) => {
-                write!(to, " It is here:")?;
-                std::slice::from_ref(one)
-            }
-            Lies::Perhaps(all) if all.is_empty() => {
-                return write!(
+        if self.folders.is_empty() && self.saved.is_empty() {
+            return match self.is_there {
+                true => Ok(()),
+                false => write!(
                     to,
                     " It is in no folder of newer data either. If you deleted its project since, it \
                      went with that."
-                );
-            }
-            Lies::Perhaps(all) => {
-                write!(to, " Look whether this is it:")?;
-                all
-            }
-            Lies::Saved(..) => &[],
-        };
-        for one in all {
+                ),
+            };
+        }
+        match (self.is_sure, self.is_there) {
+            (true, _) => write!(to, " It is here:")?,
+            (false, true) => write!(to, " This has that name too:")?,
+            (false, false) => write!(to, " Look whether this is it:")?,
+        }
+        for one in &self.folders {
             write!(to, "\n  {}", one.display())?;
         }
-        if let ([one], false) = (all, self.is_there) {
+        for copy in &self.saved {
+            let copy = quoted(copy.as_os_str());
+            write!(to, "\n  git -C {copy} show {}", self.name)?;
+        }
+        if let ([one], true) = (&*self.folders, self.fits) {
             let above = self.place.parent().map_or(OsStr::new("."), Path::as_os_str);
             write!(
                 to,

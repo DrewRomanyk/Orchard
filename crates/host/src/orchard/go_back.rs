@@ -37,6 +37,9 @@ const OF_DATABASE: [&str; 4] = [
     "orchard.db-journal",
 ];
 
+/// Says in a folder of newer data which unfinished work of the older data was not in its place.
+const UNFINISHED: &str = "unfinished-work.txt";
+
 /// The data of an Orchard that does not run, held for as long as this value lives.
 pub struct GoBack {
     places: Places,
@@ -177,7 +180,7 @@ impl GoBack {
 
     /// Ends one that was decided, and says where everything of the newer data is now, and which
     /// unfinished work is not where the older data says. Every step is a new name for something, so it
-    /// can break off after any of them.
+    /// can break off after any of them. [`GoBack::end`] has to follow once the owner has heard that.
     pub async fn finish(&self) -> Reply<(PathBuf, Vec<Astray>)> {
         let (root, private) = (self.places.root().to_owned(), self.places.private());
         let list = going(&private).join(FOLDERS);
@@ -240,10 +243,22 @@ impl GoBack {
             }
             rustix::fs::sync();
             let astray = folders.astray(&root);
-            orchard_runner::remove(&going)?;
+            // For whoever wants to clean up later.
+            if !astray.is_empty() {
+                let words = astray.iter().map(|one| format!("{one}\n"));
+                write_private(&newer.join(UNFINISHED), &words.collect::<String>())?;
+            }
             Ok((newer, astray))
         })
         .await?
+    }
+
+    /// Until this is done, running it again says once more what [`GoBack::finish`] found.
+    pub async fn end(&self) -> Reply<()> {
+        fault::point("going back told");
+        let going = going(&self.places.private());
+        blocking(move || orchard_runner::remove(&going)).await??;
+        Ok(())
     }
 }
 

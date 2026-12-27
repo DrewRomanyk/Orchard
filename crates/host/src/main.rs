@@ -608,8 +608,8 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
         };
         runtime.block_on(there.decide(number)).map_err(not_back)?;
     }
-    let newer = runtime.block_on(there.finish());
-    let (newer, astray) = newer.map_err(|refusal| Stop::HalfBack(refusal.message, again))?;
+    let half = |refusal: Refusal| Stop::HalfBack(refusal.message, again.clone());
+    let (newer, astray) = runtime.block_on(there.finish()).map_err(half)?;
     println!("Your data is as it was before that upgrade.");
     say_what_is_astray(&astray);
     println!(
@@ -621,6 +621,8 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
          {AGREE_AGAIN}",
         newer.display()
     );
+    io::stdout().flush()?;
+    runtime.block_on(there.end()).map_err(half)?;
     Ok(())
 }
 

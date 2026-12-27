@@ -283,7 +283,7 @@ fn work_that_was_set_aside_before_the_upgrade_is_where_the_older_task_says() {
     has(&newer.join("kept/p3-2"), "Newer.txt");
 
     let orchard = Orchard::start(&place);
-    assert_eq!(kept_by(&orchard, &task), [older.clone()]);
+    assert_eq!(kept_by(&orchard, &task), std::slice::from_ref(&older));
     has(&older, "Older.txt");
     let again = keeps(&orchard, &place, &task, 2, "Again.txt");
     assert_eq!(again, same);
@@ -326,7 +326,7 @@ fn going_back_to_another_copy_brings_the_work_that_this_one_means() {
     let second = went_back(&place, &[], &format!("{older}\n"));
     has(&second.join("kept/p3-1"), "Second.txt");
     let orchard = Orchard::start(&place);
-    assert_eq!(kept_by(&orchard, &task), [kept.clone()]);
+    assert_eq!(kept_by(&orchard, &task), std::slice::from_ref(&kept));
     has(&kept, "First.txt");
     orchard.stop();
 }
@@ -371,7 +371,7 @@ fn a_crash_while_going_back_loses_no_unfinished_work() {
 /// Nobody had looked at the folder of this run yet when the copy was made.
 #[test]
 fn what_a_run_left_without_an_end_is_found_after_going_back() {
-    for since in ["nothing", "moved", "saved"] {
+    for since in ["nothing", "moved", "saved", "saved, no list"] {
         let place = Place::new();
         place.script("implement", "write Unsaved.txt Unsaved.txt\nhang\n");
         let orchard = Orchard::start(&place);
@@ -397,18 +397,24 @@ fn what_a_run_left_without_an_end_is_found_after_going_back() {
         }
         assert_eq!(work.exists(), since == "nothing");
         let _ = fs::remove_file(&lock);
-        let words = [&*number.to_string(), "--runs-may-go-on"];
-        let done = go_back(&place, &words, "", "");
-        assert!(done.status.success());
-        let said = String::from_utf8(done.stdout).unwrap();
-        if since == "saved" {
-            let line = said.lines().find(|line| line.contains("  git -C "));
-            let show = line.unwrap_or_else(|| panic!("{said}"));
-            assert!(shell(show).contains("+Unsaved.txt"), "{said}");
-            assert!(said.find(show) < said.find("What came after it"), "{said}");
+        if since == "saved, no list" {
+            without_a_list(&place, number);
+        }
+        if since.starts_with("saved") {
+            // Whoever did not read it to the end hears it again.
+            let words = [&*number.to_string(), "--runs-may-go-on"];
+            let told = go_back(&place, &words, "", "going back told");
+            assert!(!told.status.success());
+            is_saved(&String::from_utf8(told.stdout).unwrap(), "Unsaved.txt");
+            let again = String::from_utf8(go_back(&place, &[], "", "").stdout).unwrap();
+            is_saved(&again, "Unsaved.txt");
+            let newest = newer(&place).pop_last().unwrap();
+            let there = fs::read_to_string(newest.join("unfinished-work.txt")).unwrap();
+            assert!(again.contains(&there), "{again}{there}");
             continue;
         }
-        assert!(!said.contains("unfinished work of run"), "{since}: {said}");
+        let said = says_going_back(&place, number);
+        assert!(!said.contains("unfinished work"), "{since}: {said}");
         has(&work, "Unsaved.txt");
         // The older Orchard looks at it now, and keeps it for the owner.
         let orchard = Orchard::start(&place);
@@ -423,6 +429,143 @@ fn what_a_run_left_without_an_end_is_found_after_going_back() {
     }
 }
 
+/// As an Orchard from before 2026-12-27 left this copy.
+fn without_a_list(place: &Place, number: i64) {
+    let copy = before(place).join(format!("data-{number}"));
+    fs::remove_file(copy.join("folders")).unwrap();
+    let parts = fs::read_to_string(copy.join("parts")).unwrap();
+    assert!(
+        parts.contains("folders\n"),
+        "nobody would see that it is gone"
+    );
+    fs::write(copy.join("parts"), parts.replace("folders\n", "")).unwrap();
+}
+
+fn says_going_back(place: &Place, number: i64) -> String {
+    let words = [&*number.to_string(), "--runs-may-go-on"];
+    let done = go_back(place, &words, "", "");
+    assert!(done.status.success());
+    String::from_utf8(done.stdout).unwrap()
+}
+
+/// The command says how to read edits that Git has, before anything about cleaning up.
+fn is_saved(said: &str, file: &str) {
+    let shows = said.lines().filter(|line| line.contains("  git -C "));
+    let shows: Vec<_> = shows.collect();
+    let [show] = *shows else { panic!("{said}") };
+    assert!(shell(show).contains(&format!("+{file}")), "{said}");
+    assert!(said.find(show) < said.find("What came after it"), "{said}");
+}
+
+/// The Host dies while the first run of this phase works, and nobody has looked at its folder.
+fn killed_at_work(orchard: Orchard, place: &Place, task: &str, file: &str) {
+    place.script("implement", &format!("write {file} {file}\nhang\n"));
+    orchard.start_phase(task, PART);
+    let work = place.data().join("work/p3-1");
+    orchard.until(task, PART, |_| work.join(file).exists());
+    orchard.signal("-KILL");
+    orchard.died();
+}
+
+/// Another run has the same name in data from before. That must not hide where the right work is.
+#[test]
+fn edits_that_the_newer_orchard_saved_are_named_beside_a_folder_with_the_same_name() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let number = make_older(&place);
+    let orchard = Orchard::start(&place);
+    keeps(&orchard, &place, &task, 1, "Other.txt");
+    orchard.stop();
+    let first = went_back(&place, &[], &format!("{number}\n"));
+
+    killed_at_work(Orchard::start(&place), &place, &task, "Mine.txt");
+    make_older(&place);
+    Orchard::start(&place).stop();
+    let said = says_going_back(&place, number);
+    is_saved(&said, "Mine.txt");
+    let other = first.join("kept/p3-1");
+    assert!(said.contains(other.to_str().unwrap()), "{said}");
+    assert!(!said.contains(" && mv "), "that is another run's: {said}");
+}
+
+/// The older of two copies had the folder at work, and the Orchard of that one saved it into Git.
+#[test]
+fn work_that_one_copy_kept_and_another_one_saved_is_named() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    lock_edits(&place, phase(&orchard.task(&task), PART), 1);
+    killed_at_work(orchard, &place, &task, "Mine.txt");
+    make_older(&place);
+    let oldest = make_older(&place);
+    Orchard::start(&place).stop();
+    has(&place.data().join("kept/p3-1"), "Mine.txt");
+    let older = make_older(&place);
+    Orchard::start(&place).stop();
+    says_going_back(&place, oldest);
+    has(&place.data().join("work/p3-1"), "Mine.txt");
+
+    let copy = fs::read_dir(place.data().join("private/projects")).unwrap();
+    let copy = copy.map(|one| one.unwrap().path()).next().unwrap();
+    fs::remove_file(copy.join("refs/orchard/aside/p3/1.lock")).unwrap();
+    let orchard = Orchard::start(&place);
+    orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
+    orchard.stop();
+    let said = says_going_back(&place, older);
+    is_saved(&said, "Mine.txt");
+    assert!(!said.contains("in no folder of newer data"), "{said}");
+}
+
+/// Git had the edits already, and the Host died before the data said so.
+#[test]
+fn edits_that_git_has_and_the_older_data_does_not_know_are_named() {
+    let place = Place::new();
+    place.script("implement", "write Mine.txt Mine.txt\ncrash 3\n");
+    let orchard = Orchard::start_and_die_at(&place, Some("aside kept"));
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, PART);
+    orchard.died();
+    let number = make_older(&place);
+    Orchard::start(&place).stop();
+    is_saved(&says_going_back(&place, number), "Mine.txt");
+}
+
+/// This copy has no list, and its run left nothing. What is there now is from a later run of that name.
+#[test]
+fn work_of_another_run_in_the_place_of_a_copy_without_a_list_is_named() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    make_older(&place);
+    let oldest = make_older(&place);
+    let orchard = Orchard::start(&place);
+    place.script("implement", "crash 3\n");
+    orchard.start_phase(&task, PART);
+    orchard.until_status(&task, PART, "stopped");
+    orchard.stop();
+    let older = make_older(&place);
+    Orchard::start(&place).stop();
+    without_a_list(&place, older);
+    let said = says_going_back(&place, oldest);
+    assert!(!said.contains("unfinished work"), "{said}");
+    let orchard = Orchard::start(&place);
+    let kept = keeps(&orchard, &place, &task, 1, "Other.txt");
+    orchard.stop();
+    let said = says_going_back(&place, older);
+    assert!(
+        said.contains("or of another run with the same name"),
+        "{said}"
+    );
+    assert!(said.contains(kept.to_str().unwrap()), "{said}");
+}
+
 /// Copies from before 2026-12-27 do not say which folders they mean, and going back took all away.
 #[test]
 fn the_command_names_work_that_an_earlier_way_back_took_away() {
@@ -433,28 +576,14 @@ fn the_command_names_work_that_an_earlier_way_back_took_away() {
     let kept = keeps(&orchard, &place, &task, 1, "Older.txt");
     orchard.stop();
     let number = make_older(&place);
-    let without_a_list = || {
-        let copy = before(&place).join(format!("data-{number}"));
-        fs::remove_file(copy.join("folders")).unwrap();
-        let parts = fs::read_to_string(copy.join("parts")).unwrap();
-        assert!(
-            parts.contains("folders\n"),
-            "nobody would see that it is gone"
-        );
-        fs::write(copy.join("parts"), parts.replace("folders\n", "")).unwrap();
-    };
-    let words = number.to_string();
-    let back = || {
-        let done = go_back(&place, &[&words], "", "");
-        assert!(done.status.success());
-        String::from_utf8(done.stdout).unwrap()
-    };
+    let without_a_list = || without_a_list(&place, number);
+    let back = || says_going_back(&place, number);
 
     // It is there, and no other one has its name.
     Orchard::start(&place).stop();
     without_a_list();
     let said = back();
-    assert!(!said.contains("unfinished work of run"), "{said}");
+    assert!(!said.contains("unfinished work"), "{said}");
     has(&kept, "Older.txt");
 
     // Now it is away, as the older program left it.
@@ -496,13 +625,13 @@ fn the_command_names_work_that_an_earlier_way_back_took_away() {
     without_a_list();
     fs::create_dir_all(&away).unwrap();
     let said = back();
-    assert!(said.contains("may be from another run"), "{said}");
+    assert!(said.contains("or of another run with"), "{said}");
     has(&kept, "Older.txt");
 
     // The list says it surely.
     Orchard::start(&place).stop();
     let said = back();
-    assert!(!said.contains("may be from another run"), "{said}");
+    assert!(!said.contains("unfinished work"), "{said}");
     has(&kept, "Older.txt");
 
     // It is nowhere.
