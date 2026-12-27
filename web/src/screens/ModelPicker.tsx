@@ -160,7 +160,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
           onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); const [first] = found.filter((one) => one.off === undefined); if (first) onPick(taken(first, chosen?.asks)); } }} />
         <Effort chosen={chosen} accounts={accounts} list={said.list} asking={said.isAsking} onEffort={onEffort} />
       </div>
-      <div ref={scroller} data-scroller className={cn("min-h-0 overflow-y-auto overscroll-contain px-1.5 pb-1.5", full && "max-h-88 in-data-[side=top]:h-88")}>
+      <div ref={scroller} data-scroller className={cn("relative min-h-0 overflow-y-auto overscroll-contain px-1.5 pb-1.5", full && "max-h-88 in-data-[side=top]:h-88")}>
         {text ? (
           <>
             <p role="status" className="sr-only">{found.length === 1 ? "1 model fits" : `${found.length} models fit`}</p>
@@ -176,7 +176,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
             <h3 className="mt-1.5 flex">
               <button type="button" aria-expanded={!shut} aria-controls={shut ? undefined : all} className={cn(heading, "flex min-h-7.5 w-full cursor-pointer items-center justify-between rounded-sm py-1 hover:bg-hover touch:min-h-touch")} onClick={(event) => { fold(!shut); if (shut) unfolds.current = event.currentTarget; }}>
                 <span>All models{pending.length === 0 ? ` (${rows.filter((one) => one.model !== undefined).length})` : <> · {!late && "asking "}<Inert text={list(pending.map((one) => one.name))} />{late ? pending.length === 1 ? " has not answered yet" : " have not answered yet" : "…"}</>}</span>
-                <span className="flex items-center gap-1">{shut ? "Show" : "Hide"}<ChevronDown className={shut ? undefined : "rotate-180"} /></span>
+                <span className="flex items-center gap-1">{shut ? "Show" : "Hide"}<ChevronDown className={cn("size-3.5", !shut && "rotate-180")} /></span>
               </button>
             </h3>
             {!shut && <div id={all}>{arrived.filter((one) => there.includes(one.id)).map((one) => <Of key={one.id} account={one} why={whyNot(one)} list={said.list(one)} asking={said.isAsking(one) && waits(one)}>{rows.filter((row) => row.account.id === one.id).map((row) => draw(row, "all"))}</Of>)}</div>}

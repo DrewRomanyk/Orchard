@@ -262,6 +262,7 @@ test("the picker stays inside the window at any size, over the page and no part 
     expect(box.y + box.height).toBeLessThanOrEqual(size.height);
     expect(await open.evaluate((el) => [el, ...el.querySelectorAll("[data-scroller]")].every((one) => one.scrollWidth <= one.clientWidth + 1)), "nothing goes sideways").toBe(true);
     expect((await start(page).boundingBox())!.width).toBe(card!.width);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight), "the page gets no longer").toBeLessThanOrEqual(size.height);
     await page.keyboard.press("Escape");
   }
 });
