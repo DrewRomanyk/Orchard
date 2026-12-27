@@ -42,6 +42,22 @@ test("a favorite stands on top in every browser, and the rest of the list is fol
   await other.context().close();
 });
 
+test("favorites that come late do not turn round what the owner is about to tap", async ({ page, orchard }) => {
+  let come = () => {};
+  const may = new Promise<void>((done) => (come = done));
+  await page.route("**/api/favorites", async (route) => { await may; await route.continue(); });
+  await orchard.open("tasks/t-logs");
+  const open = await opens(page);
+  const all = open.getByRole("button", { name: /^All models/ });
+  await expect(all).toHaveAttribute("aria-expanded", "false");
+  come();
+  // There are none, and a list that is opened then stands open.
+  await expect(open).toContainText("No favorites yet.");
+  await expect(all).toHaveAttribute("aria-expanded", "false");
+  await all.click();
+  await expect(row(open, "Codex, GPT Large")).toBeVisible();
+});
+
 test("a star moves nothing under the finger, and taken away it leaves the focus in the list", async ({ page, orchard }) => {
   orchard.mock.offers.set("acc-codex", Array.from({ length: 30 }, (_, i) => ({ name: `gpt-n${i}`, title: `Number ${i}` })));
   await orchard.open("tasks/t-logs");
