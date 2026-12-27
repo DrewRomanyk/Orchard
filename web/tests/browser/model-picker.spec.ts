@@ -289,6 +289,26 @@ test("a picker above its button stays there when its list is folded, although it
   await expect(open).toHaveAttribute("data-side", "top");
 });
 
+test("what takes the focus in the picker never scrolls the page there", async ({ page, orchard }) => {
+  // Whether the page really jumps is a matter of milliseconds, because the picker gets its place at about the same time.
+  await page.addInitScript(() => {
+    const focus = HTMLElement.prototype.focus, seen: boolean[] = [];
+    Object.assign(window, { seen });
+    HTMLElement.prototype.focus = function (options) { if (this.closest("[role=dialog]")) seen.push(options?.preventScroll === true); focus.call(this, options); };
+  });
+  await orchard.open("tasks/t-logs");
+  for (const opened of [() => chosen(start(page)).click(), () => chosen(start(page)).press("Enter")]) {
+    await page.evaluate(() => { (window as unknown as { seen: boolean[] }).seen.length = 0; });
+    await opened();
+    await expect(page.getByRole("dialog", { name: "Agent and model" }).locator(":focus").or(page.locator("[role=dialog]:focus"))).toBeVisible();
+    const seen = await page.evaluate(() => (window as unknown as { seen: boolean[] }).seen);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen).not.toContain(false);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
+});
+
 test("a list that comes late pushes nothing away that is no model", async ({ page, orchard }) => {
   let come = () => {};
   const may = new Promise<void>((done) => (come = done));
