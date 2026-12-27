@@ -119,6 +119,8 @@ pub struct Kind {
     pub entries: Vec<(String, String)>,
     pub events: Vec<KindEvent>,
     pub parts: Option<Parts>,
+    /// The way of one from its beginning to its end.
+    pub steps: Vec<KindStep>,
     pub actions: Vec<KindAction>,
     pub asks_before: BTreeSet<String>,
     /// Opens a new one from a commit. It is not among the actions, because those need an artifact.
@@ -150,6 +152,23 @@ pub struct Parts {
     /// How one can end, with the words for it.
     #[serde(default)]
     pub outcomes: ValueTitles,
+}
+
+/// One step on the way of an artifact, such as that a pull request is merged.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KindStep {
+    pub title: String,
+    /// The field that says more about it.
+    pub shows: Option<String>,
+    /// It is reached once every condition of one of these holds.
+    reached: Vec<Vec<Condition>>,
+}
+
+impl KindStep {
+    fn holds(&self, now: &Values) -> bool {
+        let all = |of: &Vec<Condition>| of.iter().all(|one| one.holds(now) == Some(true));
+        self.reached.iter().any(all)
+    }
 }
 
 /// A part that the program should look for.
@@ -325,6 +344,8 @@ struct KindFile {
     events: Vec<EventFile>,
     parts: Option<Parts>,
     #[serde(default)]
+    steps: Vec<StepFile>,
+    #[serde(default)]
     actions: Vec<ActionFile>,
     creates: Option<CreatesFile>,
     place: Option<PlaceOfKind>,
@@ -393,6 +414,14 @@ struct EventFile {
     says: String,
     when: WhenFile,
     suggests: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StepFile {
+    title: String,
+    shows: Option<String>,
+    reached: Vec<Vec<ConditionFile>>,
 }
 
 #[derive(Deserialize)]
@@ -651,6 +680,9 @@ impl Kind {
                 check_line("outcomes", words, 60)?;
             }
         }
+        count("steps", file.steps.len(), 0, 8)?;
+        let steps = file.steps.into_iter().map(|one| step(one, &fields));
+        let steps = steps.collect::<Result<_, _>>()?;
         count("actions", file.actions.len(), 0, 16)?;
         check_names("actions", file.actions.iter().map(|one| &one.name))?;
         let asks_before = file
@@ -702,6 +734,7 @@ impl Kind {
             entries,
             events,
             parts: file.parts,
+            steps,
             asks_before,
             actions,
             creates,
@@ -748,6 +781,13 @@ impl Kind {
         panel
             .map(|(_, bytes)| &**bytes)
             .filter(|bytes| bytes.len() <= LARGEST_PANEL)
+    }
+
+    /// Each step with whether it is reached. Nothing is left to do before the last one once that is.
+    pub fn steps_at<'a>(&'a self, now: &'a Values) -> impl Iterator<Item = (&'a KindStep, bool)> {
+        let over = self.steps.last().is_some_and(|last| last.holds(now));
+        let steps = self.steps.iter();
+        steps.map(move |one| (one, over || one.holds(now)))
     }
 
     pub fn action(&self, name: &str) -> Option<&KindAction> {
@@ -1842,6 +1882,24 @@ fn setting(file: SettingFile) -> Result<(Input, Value), String> {
     let value = value_of(&file.value).filter(|value| input.takes(value));
     let value = value.ok_or("the value of a setting is none that it can have")?;
     Ok((input, value))
+}
+
+fn step(file: StepFile, fields: &[Titled]) -> Result<KindStep, String> {
+    check_line("title", &file.title, 30)?;
+    if let Some(shows) = &file.shows {
+        let known = fields.iter().any(|one| one.field.name == *shows);
+        ensure(known, || "shows names a field that is not there".into())?;
+    }
+    count("reached", file.reached.len(), 1, 4)?;
+    let reached = file.reached.into_iter().map(|all| {
+        ensure(!all.is_empty(), || "reached has an empty list".into())?;
+        conditions("reached", all, fields)
+    });
+    Ok(KindStep {
+        title: file.title,
+        shows: file.shows,
+        reached: reached.collect::<Result<_, _>>()?,
+    })
 }
 
 fn conditions(

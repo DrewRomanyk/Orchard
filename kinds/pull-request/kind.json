@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/pull-request",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "title": "Pull request",
   "icon": "pull_request",
   "description": "A pull request on github.com or on the GitHub of a company: its checks, reviews, conversations and what it builds on.",
@@ -83,6 +83,12 @@
     { "name": "labels_changed", "says": "Its labels changed", "when": { "field": "labels", "changes": true }, "suggests": "observe" },
     { "name": "queued", "says": "It waits in line to be merged", "when": { "field": "in_queue", "becomes": true }, "suggests": "observe" },
     { "name": "auto_merge_on", "says": "GitHub will merge it by itself", "when": { "field": "auto_merge", "becomes": true }, "suggests": "observe" }
+  ],
+  "steps": [
+    { "title": "Ready for review", "reached": [[{ "field": "draft", "is": false }]] },
+    { "title": "Checks", "shows": "checks", "reached": [[{ "field": "checks_ended_well", "is": true }], [{ "field": "checks", "is": "none" }]] },
+    { "title": "Reviews", "shows": "review", "reached": [[{ "field": "review", "is": "approved" }], [{ "field": "review", "is": "not_needed" }]] },
+    { "title": "Merged", "reached": [[{ "field": "state", "is": "merged" }]] }
   ],
   "actions": [
     {

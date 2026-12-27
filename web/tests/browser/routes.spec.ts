@@ -1,8 +1,8 @@
-import { expect, needsYou, sidebar, step, test } from "./orchard.ts";
+import { beside, expect, needsYou, part, sidebar, step, test } from "./orchard.ts";
 
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
 // A panel has the place of the page on a phone, and then its heading stands there.
-type Address = [address: string, heading: string, place: string | undefined, panel?: string];
+type Address = [address: string, heading: string | RegExp, place: string | undefined, panel?: string];
 const THREAD = "Why do people leave the first run?";
 /** In the sidebar it is a sign without a word. */
 const NEW_THREAD = "$";
@@ -67,6 +67,10 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/nowhere", "There is nothing at this address", undefined],
     ["#/tasks", "There is nothing at this address", undefined],
   ],
+  "from before the changes stood beside the task": [
+    // Where there is no room they stand in its place.
+    ["#/tasks/t-late?phase=t-late-build&show=changes", /^(Refuse late saves from a stopped worker|Changes of Build)$/, "Refuse late saves"],
+  ],
   "from before the page had a router": [
     ["", "Home", "Home"],
     ["#/", "Home", "Home"],
@@ -75,7 +79,6 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/projects/", "Projects", "Settings"],
     ["#/projects/new", "Which repository?", undefined],
     ["#/projects/prj-orchard/new", "New task", undefined],
-    ["#/tasks/t-late?phase=t-late-build&show=changes", "Changes", "Refuse late saves"],
     ["#/accounts", "Agents and plans", "Settings"],
     ["#/packs", "Workflows", "Settings"],
   ],
@@ -87,11 +90,12 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
     for (const [address, heading, place, panel] of addresses) {
       await test.step(address || "no address", async () => {
         const opens = async () => {
-          await expect(page.locator("h1")).toHaveText(test.info().project.name === "phone" ? panel ?? heading : heading);
+          await expect(page.locator("h1").filter({ visible: true })).toHaveText(test.info().project.name === "phone" ? panel ?? heading : heading);
           if (panel) await expect(page.getByRole("heading", { name: panel })).toBeVisible();
           await expect((await sidebar(page)).locator("[aria-current]")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
+        if (address.includes("show=changes")) await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");
         await opens();
         await page.reload();
         await opens();
@@ -170,28 +174,33 @@ test("a code opened later is gone from the address before the page is drawn for 
 
 test("after loading the page again, Back still leads from the changes to the result", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
-  const title = page.locator("h1");
-  await page.getByRole("button", { name: /^Changes/ }).click();
-  await expect(title).toHaveText("Changes");
+  const changes = beside(page, "Changes");
+  await page.getByRole("link", { name: /^Changes/ }).click();
+  await expect(changes).toBeVisible();
   const steps = await page.evaluate(() => history.length);
   await page.reload();
-  await expect(title).toHaveText("Changes");
+  await expect(changes).toBeVisible();
   await page.goBack();
-  await expect(title).toHaveText("Refuse late saves from a stopped worker");
+  await expect(changes).toHaveCount(0);
+  await expect(page.locator("h1")).toHaveText("Refuse late saves from a stopped worker");
   await page.goForward();
-  await expect(title).toHaveText("Changes");
+  await expect(changes).toBeVisible();
   expect(await page.evaluate(() => history.length)).toBe(steps);
 });
 
-test("the changes of a phase lead back to that phase, and its step to the phase itself", async ({ page, orchard }) => {
+test("the changes of a phase lead back to that phase, also from its own address", async ({ page, orchard }) => {
+  // It is no step that waits, so without its name in the address it is folded.
   await orchard.open("tasks/t-pays");
-  await step(page, "Build").click();
-  await expect(step(page, "Build")).toHaveAttribute("aria-current", "page");
-  await page.getByRole("button", { name: /^Changes/ }).click();
-  await expect(page.locator("h1")).toHaveText("Changes");
-  expect(page.url()).toContain("phase=t-pays-build");
+  const result = page.getByRole("region", { name: "Result of Build" });
+  await expect(step(page, "Build")).toBeVisible();
+  await expect(result).toHaveCount(0);
+  await page.goto(`${orchard.url}#/tasks/t-pays?phase=t-pays-build`);
+  await result.getByRole("link", { name: /^Changes/ }).click();
+  await expect(beside(page, "Changes")).toBeVisible();
+  expect(page.url()).toContain("changes.t-pays.t-pays-build");
   await page.goBack();
-  await expect(page.getByRole("region", { name: "Result of Build" })).toBeVisible();
+  await expect(beside(page, "Changes")).toHaveCount(0);
+  await expect(result).toBeVisible();
 });
 
 test("a query before the # changes nothing", async ({ page, orchard }) => {
@@ -202,10 +211,12 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   const asked: string[] = [];
   page.on("request", (request) => { if (/changes|design/.test(request.url())) asked.push(request.url().slice(orchard.url.length - 1)); });
   const changes = "#/tasks/t-late?show=changes&of=a41f09c2be70";
+  // An address from before goes on as the one of today.
+  const now = "#/tasks/t-late?panel=changes.t-late.t-late-build.a41f09c2be70";
   const rightChanges = async () => {
-    await expect(page.getByRole("main")).toContainText("crates/store/src/saves.rs");
+    await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");
     expect(new Set(asked.splice(0))).toEqual(new Set(["/api/phases/t-late-build/changes?of=a41f09c2be70"]));
-    expect(page.url()).toBe(orchard.url + changes);
+    expect(page.url().replace("?via=test", "")).toBe(orchard.url + now);
   };
   await page.goto(`${orchard.url}?via=test${changes}`);
   await rightChanges();
@@ -217,9 +228,10 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   await rightChanges();
 
   await page.goto(`${orchard.url}?via=test#/tasks/t-late?show=design`);
-  await expect(step(page, "Design")).toHaveAttribute("aria-current", "page");
+  const design = part(page, "Design").locator("details").first();
+  await expect(design).toHaveAttribute("open");
   await page.reload();
-  await expect(step(page, "Design")).toHaveAttribute("aria-current", "page");
+  await expect(design).toHaveAttribute("open");
 });
 
 for (const [where, address, heading] of [
@@ -247,11 +259,12 @@ for (const [where, address, heading] of [
 
     // The page still changes the address by itself in the new session, and Back works.
     await page.goto(`${orchard.url}#/tasks/t-pays`);
-    await step(page, "Build").click();
-    await expect(step(page, "Build")).toHaveAttribute("aria-current", "page");
-    expect(page.url()).toContain("phase=t-pays-build");
+    await page.getByRole("link", { name: /Conversation$/ }).first().click();
+    await expect(beside(page, "Conversation")).toBeVisible();
+    expect(page.url()).toContain("panel=talk.");
     await page.goBack();
-    await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
+    await expect(beside(page, "Conversation")).toHaveCount(0);
+    await expect(step(page, "Review")).toHaveAttribute("aria-current", "step");
     await page.goBack();
     await expect(title).toHaveText(heading);
   });

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Button } from "../components/button.tsx";
 import { Close, Narrow, Widen } from "../components/icons.tsx";
-import { instead, isField, onTop } from "../ui/focus.ts";
+import { instead, isField, onTop, title } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
 import { closePanel, fillWithPanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
@@ -125,11 +125,14 @@ export function usePanelFocus(panel: string | undefined, page: string, room: boo
       document.querySelector<HTMLElement>("[data-panel]")?.focus({ preventScroll: true });
       return;
     }
-    // Whoever went on elsewhere on the page stays there.
-    if (document.activeElement !== document.body) return;
     const from = opener.current;
+    // Whoever went on elsewhere on the page stays there. After it loaded again the title had the focus, and nobody put it there.
+    const now = document.activeElement;
+    if (now !== document.body && (from || now !== title())) return;
     // Safari gives a link that one taps no focus.
-    const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === from?.at);
+    // After the page loaded again nobody knows what opened it, but what leads to it is there.
+    const at = from?.at ?? withPanel(hash, was.panel);
+    const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === at);
     const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : link ?? instead();
     back?.focus({ preventScroll: true });
   }, [panel, page, room, hash]);

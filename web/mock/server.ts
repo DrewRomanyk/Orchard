@@ -1977,7 +1977,7 @@ export class Mock {
       id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...structuredClone(alone),
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
-        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, status: "blocked", baseMoved: false, wentAhead: false,
+        id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, ...(p.review && { review: true }), status: "blocked", baseMoved: false, wentAhead: false,
         blockedBy: i === 0 ? "The design is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
         history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
       })),
@@ -2032,7 +2032,7 @@ export class Mock {
     };
     task.design = { ...task.design, id: `${task.id}-design`, title: task.title };
     task.phaseDetails = [{
-      id: `${task.id}-0`, taskId: task.id, name: "Review", purpose: "Look for what is wrong with it.", proof: "One word, and every finding.", readOnly: true, status: "ready", baseCommit: version, baseMoved: false,
+      id: `${task.id}-0`, taskId: task.id, name: "Review", purpose: "Look for what is wrong with it.", proof: "One word, and every finding.", readOnly: true, review: true, status: "ready", baseCommit: version, baseMoved: false,
       wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
     }];
     this.#looks.delete(projectId);
@@ -2168,6 +2168,7 @@ export class Mock {
     else {
       const { asks } = run;
       phase.history.unshift(run);
+      this.#keepWhoWrote(phase);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       this.#begin(phase, task, account);
       if (asks) phase.run!.asks = asks;

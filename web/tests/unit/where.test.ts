@@ -6,7 +6,7 @@ const work = {
   projects: [{ id: "p", name: "Tide" }], tasks: [{ id: "t", title: "Ring twice", projectId: "p", initiativeId: "i" }, { id: "alone", title: "Rest", projectId: "p" }],
   threads: [{ id: "h", begins: "Why?" }], initiatives: { value: [{ id: "i", name: "Bells", projectId: "p" }] },
 } as never;
-const names = (path: string, of = work, kinds?: { id: string; title: string }[]) => whereIs(path.split("/"), of, undefined, kinds as never).map(({ name }) => name).join(" / ");
+const names = (path: string, of = work, kinds?: { id: string; title: string }[]) => whereIs(path.split("/"), of, kinds as never).map(({ name }) => name).join(" / ");
 
 test("the bar on top names the way to each page, and only somebody's own words are drawn as such", () => {
   for (const [path, way] of [
@@ -17,19 +17,17 @@ test("the bar on top names the way to each page, and only somebody's own words a
     ["tasks", ""], ["tasks/gone", ""], ["projects/gone/lead", ""], ["projects/p/constructor", "Tide"], ["constructor", ""], ["nowhere", ""],
   ] as const) assert.equal(names(path), way, path);
   assert.equal(names("tasks/t", { initiatives: {} } as never), "");
-  // A task says itself what it is, right below. Its changes are a page of their own.
-  const of = (show: string) => whereIs(["tasks", "t"], work, show).map(({ name }) => name).join(" / ");
-  assert.deepEqual([of("changes"), of("checks"), of("log"), of("constructor")], ["Tide / Bells / Ring twice / Changes", "Tide / Bells / Ring twice / Checks", "Tide / Bells", "Tide / Bells"]);
+  // A task says itself what it is, right below.
+  assert.deepEqual(whereIs(["tasks", "t"], work).map(({ above }) => above), [true, true]);
   assert.deepEqual(whereIs(["projects", "p", "new"], work).map(({ own }) => own ?? false), [false, true]);
-  const kindSteps = whereIs(["kinds", "orchard/pull-request"], work, undefined, [{ id: "orchard/pull-request", title: "Pull request" }] as never);
+  const kindSteps = whereIs(["kinds", "orchard/pull-request"], work, [{ id: "orchard/pull-request", title: "Pull request" }] as never);
   assert.equal(kindSteps.map(({ name }) => name).join(" / "), "Settings / Artifact types / Pull request");
   assert.deepEqual(kindSteps.map(({ own }) => own ?? false), [true, true, false]);
 });
 
 test("a way that is still loading is awaited, and one that nobody will name is not", () => {
   const none = { initiatives: {} } as never;
-  assert.deepEqual([undefined, "log", "changes", "checks"].map((show) => wayComes(["tasks", "t"], none, show)), [false, false, true, true]);
-  assert.equal(wayComes(["tasks", "t"], work, "changes"), false);
+  assert.equal(wayComes(["tasks", "t"], none), false, "a task says itself what it is");
   for (const path of ["initiatives/i", "projects/p", "projects/p/write", "threads/h"]) {
     assert.equal(wayComes(path.split("/"), none), true, path);
     assert.equal(wayComes(path.split("/"), work), false, path);

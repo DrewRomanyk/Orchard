@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, standing, step, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, part, standing, tapRow, test, type Orchard } from "./orchard.ts";
 
 /** A finished task that is not merged, in a project whose work goes to GitHub. */
 function accepted({ mock }: Orchard) {
@@ -213,13 +213,13 @@ test("one that left without a tap says so, and what allowed it", async ({ page, 
   await orchard.open("tasks/t-index");
   await send(page).click();
   mock.sent(task);
-  await step(page, "Pull request").click();
-  await expect(card(page)).not.toContainText("by rule");
+  await expect(part(page, "Changes")).toContainText("What was sent");
+  await expect(part(page, "Changes")).not.toContainText("by rule");
   task.pullRequest!.allowedBy = "Orchard opens a pull request by itself.";
   mock.changed([task.id], [task.projectId]);
-  await expect(card(page)).toContainText("by rule");
-  await card(page).getByText("What was sent").click();
-  await expect(card(page)).toContainText("RuleOrchard opens a pull request by itself.");
+  await expect(part(page, "Changes")).toContainText("Opened by rule");
+  await part(page, "Changes").getByText("What was sent").click();
+  await expect(part(page, "Changes")).toContainText("RuleOrchard opens a pull request by itself.");
   await audit(page);
 });
 
