@@ -26,7 +26,7 @@ export function AtWork({ phase, view: { task, accounts } }: { phase: Phase; view
   const name = accountName(accounts, run.accountId);
   return (
     <section aria-labelledby={`work-${phase.id}`} className="grid grid-cols-[minmax(0,1fr)] gap-1">
-      <h2 id={`work-${phase.id}`} tabIndex={-1} className="font-normal">
+      <h2 id={`work-${phase.id}`} tabIndex={-1} className="text-base font-normal">
         <Inert text={account && !account.plugin ? toolWord[account.kind] : name} /> at work on <Inert text={phase.name} /> since <When at={run.startedAt} />
       </h2>
       <Unseen phase={phase} task={task} />

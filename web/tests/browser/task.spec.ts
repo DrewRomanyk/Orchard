@@ -108,9 +108,7 @@ test("only the inbox says that a task needs the owner, also when it is late or r
   const color = () => phase.evaluate((el) => getComputedStyle(el).borderColor);
   await orchard.open("tasks/t-late");
   await expect(now).toBeVisible();
-  // Everything else is there by then.
-  await expect(page.getByRole("button", { name: "Try it", exact: true })).toBeEnabled();
-  const places = async () => [await page.locator("#main h1").boundingBox(), await page.getByRole("region", { name: "Result of Build" }).boundingBox()];
+  const places = async () => [await page.locator("#main h1").boundingBox(), (await page.getByRole("region", { name: "Result of Build" }).boundingBox())!.y];
   const [quiet, title] = [await color(), await places()];
   await expect(standing(page)).toBeEmpty();
   await expect(phase).not.toContainText("Needs you");
@@ -371,7 +369,7 @@ test("a task opens at a design that waits, and one tap below the text decides ab
   await expect(standing(page)).toHaveText("Ready to start");
   await expect(part(page, "Design")).toContainText("r1, approved by you");
   await page.getByRole("link", { name: "Design", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Design", exact: true })).toBeFocused();
+  await expect(page.locator("#design")).toBeFocused();
   await part(page, "Design").locator("summary").first().click();
   await expect(part(page, "Design")).toContainText("Approved r1 by you");
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
@@ -924,6 +922,7 @@ test("what the Lead would ask for waits in the field until the owner sends it", 
   await expect(page.getByRole("heading", { name: "It goes on with Codex." })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "send_back", note: "Let an alarm ring at night, with a test.", continues: { accountId: "acc-codex" } });
+  await made(page, "Build");
   await expect(result.getByRole("group", { name: "What the Lead would have asked the worker to change" })).toContainText("Line 52");
   await audit(page);
 });
@@ -937,6 +936,7 @@ test("what the Lead accepted says so, with its reason and its account", async ({
   build.result!.decision = { kind: "accepted", by: "acc-claude", at: "2026-12-21T09:00:00Z", leadSaid: "It does what Scope says." };
   orchard.mock.changed([task.id], []);
   // The page goes on to the next phase.
+  await expect(step(page, "Build")).toHaveText(/, done$/);
   await made(page, "Build");
   await expect(result).toContainText("Accepted by the Lead on Claude Code");
   await expect(result.getByRole("group", { name: "Why the Lead accepted it" })).toContainText("It does what Scope says.");

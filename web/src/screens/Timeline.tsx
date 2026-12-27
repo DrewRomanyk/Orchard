@@ -98,7 +98,7 @@ function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undef
   const account = accounts?.find(({ id }) => id === run.accountId);
   return (
     <PanelLink panel={panelOf("talk", phase)} className={STRIP}>
-      <span className="min-w-0 flex-1 basis-1/3 truncate font-semibold">{account ? <Agent account={account} of={run} /> : <Inert text={accountName(accounts, run.accountId)} />}</span>
+      <span className="min-w-0 flex-1 basis-1/3 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={accountName(accounts, run.accountId)} />}</span>
       {isRunning(phase) && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-working" />}
       <End>Conversation</End>
     </PanelLink>
@@ -111,7 +111,7 @@ function FromThread({ task, accounts }: { task: Task; accounts: Account[] | unde
   const account = accounts?.find(({ id }) => id === run?.accountId);
   return (
     <PanelLink panel={`thread.${threadId}`} title={begins} className={STRIP}>
-      <span className="min-w-0 flex-1 basis-1/3 truncate font-semibold">{account ? <Agent account={account} of={run} /> : <Inert text={begins} />}</span>
+      <span className="min-w-0 flex-1 basis-1/3 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={begins} />}</span>
       <End>Thread</End>
     </PanelLink>
   );

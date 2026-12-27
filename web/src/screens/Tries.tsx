@@ -27,9 +27,8 @@ export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: 
   );
 }
 
-/** What failed has the color for that, wherever it stands. */
-const Named = ({ of: { n, of, because, failed } }: { of: Try }) =>
-  <>Try {n} of {of}: <span className={failed.length > 0 ? "text-destructive" : ""}><Inert text={because} /></span></>;
+/** Without a color, because Orchard sent it back by itself and nobody has to do anything about it. */
+const Named = ({ of: { n, of, because } }: { of: Try }) => <>Try {n} of {of}: <Inert text={because} /></>;
 
 /** What Orchard sent back by itself in this phase, and what comes next. Every try stays to be read. */
 export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
