@@ -74,7 +74,7 @@ function Accepts({ project, accepts, packs, accounts, open }: Facts & { packs: P
 function NoneByItself({ why, project, account }: { why: OnlyByTap; project: string; account: string }) {
   const name = <Inert text={account} />;
   const lead = <a className={LINK} href={href(["projects", project, "settings"])}>Change the Lead</a>;
-  const accounts = <a className={LINK} href={href(["accounts"])}>Go to Accounts</a>;
+  const accounts = <a className={LINK} href={href(["accounts"])}>Go to Agents and plans</a>;
   const [says, then]: [ReactNode, ReactNode] = {
     plan: [<>This Lead is on a Claude plan, so Orchard never starts it by itself.</>, lead] as const,
     plugin: [<>A plugin starts this Lead, so Orchard never starts it by itself.</>, lead] as const,

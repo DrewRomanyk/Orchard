@@ -646,11 +646,16 @@ impl Store {
         Ok(recorded.rows_affected() == 1)
     }
 
-    /// Keeps a model that was named for this run. Returns whether that is news.
+    /// Keeps a model that was named for this run. One that answers again after another one moves to
+    /// the end, so the last one that answered is the one at work. Returns whether that is news.
     pub async fn name_model(&self, worker: &Worker, named: &Named) -> Result<bool> {
+        let or = if named.answered { "REPLACE" } else { "IGNORE" };
         let sql = format!(
-            "INSERT OR IGNORE INTO run_models(space,phase,generation,model,answered)
-            SELECT ?1,?2,?3,?4,?5 WHERE (SELECT count(*) FROM run_models WHERE {OF}) < ?6"
+            "INSERT OR {or} INTO run_models(space,phase,generation,model,answered)
+            SELECT ?1,?2,?3,?4,?5 WHERE ((SELECT count(*) FROM run_models WHERE {OF}) < ?6
+                OR EXISTS (SELECT 1 FROM run_models WHERE {OF} AND model=?4 AND answered=?5))
+            AND (?4,?5) IS NOT (SELECT model,answered FROM run_models WHERE {OF}
+                ORDER BY rowid DESC LIMIT 1)"
         );
         let add = sqlx::query(&sql)
             .bind(&worker.space)

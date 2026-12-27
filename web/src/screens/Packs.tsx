@@ -4,13 +4,13 @@ import * as paths from "../api/paths.ts";
 import type { Bundle, BundlePart, Bundles, Pack, Refused, Skill, Workflow } from "../api/types.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/collapsible.tsx";
 import { Inert, Said } from "../text/Text.tsx";
-import { Quote, Title, Wait } from "../ui/parts.tsx";
+import { Quote, Wait } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { count, packFrom, suggestionWords } from "../ui/words.ts";
 
 /** What is unfolded stands in the address, so that Back and a bookmark find it again. */
-export function PacksPage({ params }: { params: URLSearchParams }) {
+export function PacksSection({ params }: { params: URLSearchParams }) {
   const all = together({ packs: useRead(paths.read.packs), bundles: useRead(paths.read.bundles) });
   const open = new Set(params.get("open")?.split(" "));
   const fold: Fold = {
@@ -21,11 +21,8 @@ export function PacksPage({ params }: { params: URLSearchParams }) {
     },
   };
   return (
-    <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
-      <div className="grid gap-1">
-        <Title name="Workflows" className="font-sans text-xl font-bold tracking-normal">Workflows</Title>
-        <p className="text-muted-foreground">Workflows and skills are read from disk. A skill is a text for agents. You accept each phase unless you let the Lead do it.</p>
-      </div>
+    <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
+      <p className="text-muted-foreground">Workflows and skills are read from disk. A skill is a text for agents. You accept each phase unless you let the Lead do it.</p>
       <Wait of={all} what="workflows">
         {({ packs, bundles }) => (
           <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-border">

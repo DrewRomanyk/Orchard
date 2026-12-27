@@ -151,7 +151,7 @@ export function NoLead({ project, accounts }: { project: Project; accounts: Acco
       <h2 id="no-lead" className="text-lg font-semibold"><Inert text={project.name} /> has no Lead yet</h2>
       <p>The Lead is an agent that reads the project and proposes tasks. Choose the account for it.</p>
       {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
-        : !accounts.length ? <p>No agent tool was found. Look at <a className={LINK} href={href(["accounts"])}>Accounts</a>.</p> : (
+        : !accounts.length ? <p>No agent tool was found. Look at <a className={LINK} href={href(["accounts"])}>Agents and plans</a>.</p> : (
           <fieldset disabled={change.busy} className="grid w-full grid-cols-[minmax(0,1fr)] gap-2">
             <legend className="mb-2 font-semibold">Which account?</legend>
             <Choices>

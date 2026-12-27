@@ -8,15 +8,18 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-use orchard_core::artifact::{Event, Field, GONE, Known, Values, check_entries, check_input};
+use orchard_core::artifact::{
+    ARRIVED, Contained, Contains, Event, Field, GONE, Known, LEFT, Values, check_entries,
+    check_input,
+};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
 use crate::{
     Invalid, ensure,
     kind::{
-        Acted, Ask, CREATE, Find, Follow, Kind, Line, MOST_ASKED, MOST_FOLLOWED, Moment, Seen,
-        ToLook, values_of,
+        Acted, Ask, CREATE, Find, Follow, Kind, Line, MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED,
+        Moment, Seen, ToLook, values_of,
     },
     outside::{Exchange, Outside},
     program::inert,
@@ -101,6 +104,8 @@ struct Asked {
     settings: Option<Json>,
     #[serde(default)]
     follow: Vec<Followed>,
+    #[serde(default)]
+    contains: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -233,6 +238,7 @@ struct Shown {
     unknown: bool,
     events: BTreeSet<String>,
     parts: bool,
+    contains: BTreeSet<&'static str>,
     did: BTreeSet<String>,
     asked: BTreeSet<String>,
     refused: BTreeSet<String>,
@@ -258,6 +264,15 @@ impl Shown {
         }
         if kind.parts.is_some() {
             need(self.parts, "a part that it was asked about".into());
+        }
+        if kind.contains {
+            for is in Contains::ALL.map(Contains::name) {
+                let what = format!("a change with the answer {is} in `contains`");
+                need(self.contains.contains(is), what);
+            }
+            for name in [ARRIVED, LEFT] {
+                need(self.events.contains(name), format!("the event {name}"));
+            }
         }
         for action in &kind.actions {
             let name = &action.name;
@@ -298,6 +313,8 @@ struct Play<'a> {
     events: Vec<Event>,
     /// Of each artifact, and whether it is gone.
     known: BTreeMap<String, (Option<Known>, bool)>,
+    /// What each was said to contain in the last reading.
+    contains: BTreeMap<String, Vec<Contained>>,
     /// The entries of each artifact that were read and are not known to be gone, with their sorts.
     entries: BTreeMap<String, BTreeMap<String, String>>,
 }
@@ -327,6 +344,7 @@ impl<'a> Play<'a> {
             fields: kind.fields.iter().map(|one| one.field.clone()).collect(),
             events: kind.events.iter().map(|one| one.event.clone()).collect(),
             known: BTreeMap::new(),
+            contains: BTreeMap::new(),
             entries: BTreeMap::new(),
         })
     }
@@ -456,7 +474,17 @@ impl<'a> Play<'a> {
                 let can = self.kind.parts.is_some() || most == Some(0);
                 ensure(can && most <= Some(MOST_FOLLOWED), || {
                     format!("follow needs parts in kind.json, and has {MOST_FOLLOWED} at most")
-                })
+                })?;
+                for one in artifacts.iter().filter(|one| !one.contains.is_empty()) {
+                    let different: BTreeSet<_> = one.contains.iter().collect();
+                    let count = one.contains.len();
+                    let fits = different.len() == count && count <= MOST_CHANGES;
+                    ensure(self.kind.contains && fits, || {
+                        let most = format!("{MOST_CHANGES} different ones at most");
+                        format!("contains needs contains in kind.json, and has {most}")
+                    })?;
+                }
+                Ok(())
             }
             Question::Act(act) | Question::DidIt(act) => {
                 self.has_settings(act.settings.as_ref())?;
@@ -592,6 +620,7 @@ impl<'a> Play<'a> {
                         own: part.own,
                     })
                     .collect(),
+                contains: one.contains.clone(),
             })
             .collect();
         // The Host makes an unknown of an answer that it cannot use. Here that is a mistake.
@@ -603,7 +632,18 @@ impl<'a> Play<'a> {
         for (id, seen) in seen {
             let (known, gone) = self.known.entry(id.clone()).or_default();
             match seen {
-                Seen::Reading(look) => {
+                Seen::Reading(mut look) => {
+                    let mut contains = look.contains.take().unwrap_or_default();
+                    shown
+                        .contains
+                        .extend(contains.iter().map(|one| one.is.name()));
+                    let before = self.contains.entry(id.clone()).or_default();
+                    let turned = Contained::turned(before, &mut contains);
+                    *before = contains;
+                    // The first reading is the state.
+                    if known.is_some() {
+                        events.extend(turned.into_iter().map(|one| one.event));
+                    }
                     let there = self.entries.entry(id).or_default();
                     if !look.reading.more {
                         there.clear();

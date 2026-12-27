@@ -198,6 +198,7 @@
         "take": "git …"
       }
     },
+    "review": true,
     "run": {
       "accountId": "codex",
       "agent": "The same agent goes on.",

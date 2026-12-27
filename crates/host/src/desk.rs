@@ -532,6 +532,9 @@ told! {
         #[serde(skip_serializing_if = "Option::is_none")]
         read_at: Option<String>,
         facts: Vec<Fact>,
+        /// Whether it contains what these tasks merged. `cannot_tell` is no yes.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        contains: Vec<ContainsChange>,
         /// Tasks that it is linked to, as far as this run may know them.
         linked: Vec<LinkedTo>,
         events: Vec<EventToExpect>,
@@ -541,6 +544,8 @@ told! {
         earlier: Vec<ActionProposed>,
         said_by_others: SaidByOthers,
     }
+
+    struct ContainsChange { task: Id, version: String, is: ContainsIt, }
 
     struct Fact { name: String, title: String, value: Scalar, }
 

@@ -19,6 +19,10 @@
   { "why": "a moment that Orchard does not have", "file": "kind.json", "change": { "moments": ["approved"] } },
   { "why": "an action that allows itself", "file": "kind.json", "change": { "actions": [{ "name": "go", "title": "Go", "says": "Goes.", "input": [], "changes": "It went.", "protects": "Nothing.", "seenByOthers": false, "canBeUndone": false, "who": "by_itself" }] } },
   { "why": "asking for a permission", "file": "kind.json", "change": { "mayApprove": true } },
+  { "why": "a step that nobody can reach", "file": "kind.json", "change": { "steps": [{ "title": "Done", "reached": [] }] } },
+  { "why": "a step that is reached by itself", "file": "kind.json", "change": { "steps": [{ "title": "Done", "reached": [[]] }] } },
+  { "why": "a step by words of others", "file": "kind.json", "content": true, "change": { "steps": [{ "title": "Done", "reached": [[{ "field": "owner", "is": "Kim" }]] }] } },
+  { "why": "a step that shows a field that is not there", "file": "kind.json", "content": true, "change": { "steps": [{ "title": "Done", "shows": "gone", "reached": [[{ "field": "state", "is": "on" }]] }] } },
   { "why": "a title that reads backwards", "file": "kind.json", "change": { "title": "Switch \u202ein a file" } },
   { "why": "no version", "file": "reading", "change": { "version": null } },
   { "why": "events of its own", "file": "reading", "change": { "events": [{ "name": "approved" }] } },
@@ -57,5 +61,9 @@
   { "why": "an outcome that is a sentence", "file": "kind.json", "change": { "parts": { "title": "Job", "outcomes": { "It failed": "failed" } } } },
   { "why": "a part that is missing, which only its absence says", "file": "reading", "change": { "parts": [{ "name": "e2e", "version": "1", "run": "1", "state": "missing" }] } },
   { "why": "a part that nobody asked about", "file": "reading", "content": true, "change": { "parts": [{ "name": "e2e", "version": "1", "run": "1", "state": "passed" }] } },
+  { "why": "whether it contains something, as a list in kind.json", "file": "kind.json", "change": { "contains": ["9c1d"] } },
+  { "why": "a change that is perhaps there", "file": "reading", "change": { "contains": [{ "version": "9c1d", "is": "perhaps", "says": "It is new." }] } },
+  { "why": "a yes without what it rests on", "file": "reading", "change": { "contains": [{ "version": "9c1d", "is": "yes" }] } },
+  { "why": "an answer about a change that nobody asked about", "file": "reading", "content": true, "change": { "contains": [{ "version": "9c1d", "is": "yes", "says": "It is there." }] } },
   { "why": "that it may have asked", "file": "did", "change": { "did": { "says": "It is asked for.", "asked": false } } }
 ]

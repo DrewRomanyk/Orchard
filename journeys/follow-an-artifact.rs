@@ -11,14 +11,14 @@ mod outside;
 use older_store::{Host, done, order};
 use orchard_core::{
     Budget, ExecutionRoute, RoutePolicy, Subscription,
-    artifact::{GAP, GONE, How},
+    artifact::{ARRIVED, Contained, Contains, GAP, GONE, How, LEFT},
     effective::Where,
     handoff::{Asker, Blocked},
     phase::Status,
 };
 use orchard_store::{
     About, Kept, LinkIds, Linked, PauseShown, Progress, Reach::HostOnly, Refusal, Replaced,
-    Running, Saving, Seen, Tapped, Waiting, WaitsFor, Worker,
+    Running, Saving, Seen, SendingState, Stood, Tapped, Waiting, WaitsFor, Worker,
 };
 use outside::{Letter, Remark, followed, letter, letters, link, see, tap, task_of};
 use sqlx::Result;
@@ -160,6 +160,55 @@ fn signed() -> Letter {
         signed: true,
         ..first()
     }
+}
+
+fn with(is: Contains) -> Letter {
+    Letter {
+        contains: Some(vec![("c1", is)]),
+        ..first()
+    }
+}
+
+/// The work of the task `write` was merged as this commit, and a letter that nobody asked about it is
+/// linked to that task.
+async fn merged(commit: &str) -> Result<(Desk, sqlx::SqlitePool, LinkIds)> {
+    let desk = Desk::open().await?;
+    let (_, ids) = desk.working("write").await?;
+    let task = task_of(&desk, "home", "write").await?;
+    let file = desk.dir.path().join("orchard.db");
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(file);
+    let raw = sqlx::SqlitePool::connect_with(options.foreign_keys(false)).await?;
+    sent(&raw, &task, "s1", 1).await?;
+    merge(&desk, "s1", 1, commit).await?;
+    Ok((desk, raw, ids))
+}
+
+/// The work of this task was sent. Only its first one counts for the task.
+async fn sent(raw: &sqlx::SqlitePool, task: &str, id: &str, number: i64) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+            files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,later)
+        VALUES('home',?2,?1,'r1','github','github.com','cafe/shop',0,'main','b','p',
+            '[]','Kim','New menu','','',1,'Drew','w1','opened','yes',?3,'open',iif(?3=1,NULL,'s1'))",
+    )
+    .bind(task)
+    .bind(id)
+    .bind(number)
+    .execute(raw)
+    .await?;
+    Ok(())
+}
+
+async fn merge(desk: &Desk, id: &str, number: i64, commit: &str) -> Result<()> {
+    let merged = SendingState::Opened {
+        number,
+        as_sent: true,
+        stood: Stood::Merged,
+        merged_as: Some(commit.into()),
+        draft: false,
+        by_us: true,
+    };
+    desk.stands("home", id, &merged).await
 }
 
 /// Drop the work after it has paused `pauses` times, as a crash would.
@@ -1195,6 +1244,22 @@ async fn data_from_41_keeps_what_was_done_outside() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn data_from_56_learns_what_an_artifact_contains() -> Result<()> {
+    let (desk, raw, ids) = merged("c1").await?;
+    let old = "ALTER TABLE artifacts DROP COLUMN contains;
+        ALTER TABLE sendings DROP COLUMN merge; PRAGMA user_version = 56";
+    sqlx::raw_sql(old).execute(&raw).await?;
+    let host = Host::open(&desk.dir.path().join("orchard.db")).await?;
+    let there = host.artifact("home", &ids.artifact).await?.unwrap();
+    assert_eq!(there.artifact.contains, None);
+    let look = with(Contains::No);
+    assert_eq!(see(&host, "home", &ids.artifact, 2, &look).await?, 0);
+    let look = with(Contains::Yes);
+    assert_eq!(see(&host, "home", &ids.artifact, 3, &look).await?, 1);
+    Ok(())
+}
+
 /// No Orchard ever wrote one of these rows. If there is one all the same, nothing of it gets lost.
 #[tokio::test]
 async fn data_from_before_that_nobody_knows_stops_the_upgrade_and_stays() -> Result<()> {
@@ -1524,5 +1589,144 @@ async fn an_entry_is_there_until_a_whole_reading_leaves_it_out() -> Result<()> {
     desk.see(&ids, 4, &busy).await?;
     let there = desk.entries_there("home", &ids.artifact).await?;
     assert_eq!((there.len(), there.get("old")), (201, None));
+    Ok(())
+}
+
+/// Two tasks have the same letter, and only the change of one of them came into it.
+#[tokio::test]
+async fn only_the_task_that_made_a_change_hears_that_it_is_there() -> Result<()> {
+    let (desk, _raw, ids) = merged("c1").await?;
+    desk.start("home", "read", HostOnly).await?.unwrap();
+    let other = task_of(&desk, "home", "read").await?;
+    let theirs = desk.artifact("home", &ids.artifact).await?.unwrap();
+    let theirs = theirs.artifact.theirs;
+    let again = link(&desk, "home", letter(&theirs, &other)).await?;
+    assert_eq!(again.artifact, ids.artifact);
+    let changes = desk.changes_for("home", &ids.artifact).await?;
+    let task = task_of(&desk, "home", "write").await?;
+    assert_eq!(changes.len(), 1);
+    assert_eq!((&changes[0].task, &*changes[0].version), (&task, "c1"));
+
+    assert_eq!(desk.see(&ids, 2, &with(Contains::No)).await?, 0);
+    let mut waiting = 0;
+    for (now, is, event) in [
+        (3, Contains::Yes, Some(ARRIVED)),
+        (4, Contains::CannotTell, None),
+        (5, Contains::Yes, None),
+        (6, Contains::No, Some(LEFT)),
+    ] {
+        let news = desk.see(&ids, now, &with(is)).await?;
+        assert_eq!(news, usize::from(event.is_some()), "{is:?}");
+        waiting += news;
+        assert_eq!(desk.queues("write").await?, (waiting, 0));
+        assert_eq!(desk.queues("read").await?, (0, 0));
+        let there = desk.artifact("home", &ids.artifact).await?.unwrap();
+        if let Some(event) = event {
+            assert_eq!(there.news[0].event, event);
+        }
+        assert_eq!(there.artifact.contains.unwrap()[0].is, is);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_yes_counts_no_more_once_nobody_can_read_it() -> Result<()> {
+    let (desk, _raw, ids) = merged("c1").await?;
+    desk.see(&ids, 2, &with(Contains::Yes)).await?;
+    let kind = letters("files");
+    for (now, seen) in [
+        (3, Seen::Unknown("No answer.", None)),
+        (4, Seen::Gone("Burned.")),
+    ] {
+        let look = desk.begin_look("home", &ids.artifact, now).await?.unwrap();
+        let kept = desk.keep_look("home", &ids.artifact, look, &kind, seen, now);
+        kept.await?;
+        let there = desk.artifact("home", &ids.artifact).await?.unwrap();
+        let contains: Vec<Contained> = there.artifact.contains.unwrap();
+        assert_eq!(contains[0].is, Contains::CannotTell);
+        assert!(contains[0].says.contains("The last answer was yes."));
+    }
+    // It is there again, as before.
+    assert_eq!(desk.see(&ids, 5, &with(Contains::Yes)).await?, 0);
+    assert_eq!(desk.see(&ids, 6, &with(Contains::No)).await?, 1);
+    Ok(())
+}
+
+/// A look asks about a few changes, and the newest merges come first.
+#[tokio::test]
+async fn a_change_that_a_look_left_out_keeps_its_last_answer() -> Result<()> {
+    let (desk, raw, ids) = merged("c1").await?;
+    let task = task_of(&desk, "home", "write").await?;
+    for (id, number) in [("s2", 2), ("s3", 3)] {
+        sent(&raw, &task, id, number).await?;
+    }
+    // The one that was sent last was merged first.
+    merge(&desk, "s3", 3, "c3").await?;
+    merge(&desk, "s2", 2, "c2").await?;
+    let order = async || {
+        let all = desk.changes_for("home", &ids.artifact).await?;
+        let all: Vec<String> = all.into_iter().map(|one| one.version).collect();
+        Ok::<_, sqlx::Error>(all)
+    };
+    assert_eq!(order().await?, ["c2", "c3", "c1"]);
+    // To see the same merge again makes it no newer one.
+    merge(&desk, "s3", 3, "c3").await?;
+    assert_eq!(order().await?, ["c2", "c3", "c1"]);
+
+    desk.see(&ids, 2, &with(Contains::No)).await?;
+    assert_eq!(desk.see(&ids, 3, &with(Contains::Yes)).await?, 1);
+    let others = Letter {
+        contains: Some(vec![("c2", Contains::No), ("c3", Contains::No)]),
+        ..first()
+    };
+    assert_eq!(desk.see(&ids, 4, &others).await?, 0);
+    let there = desk.artifact("home", &ids.artifact).await?.unwrap();
+    let contains = there.artifact.contains.unwrap();
+    let all: Vec<_> = contains.iter().map(|one| (&*one.version, one.is)).collect();
+    let left_out = ("c1", Contains::CannotTell);
+    assert_eq!(all, [("c2", Contains::No), ("c3", Contains::No), left_out]);
+    assert_eq!(contains[2].says, "The last look did not ask about it.");
+
+    assert_eq!(desk.see(&ids, 5, &with(Contains::Yes)).await?, 0, "no news");
+    desk.see(&ids, 6, &others).await?;
+    let news = desk.see(&ids, 7, &with(Contains::No)).await?;
+    assert_eq!(news, 1, "it went away meanwhile");
+    Ok(())
+}
+
+/// Merged is not live, so somebody looks on after the task is done.
+#[tokio::test]
+async fn a_finished_task_is_looked_at_until_its_change_is_there() -> Result<()> {
+    let (desk, raw, ids) = merged("c1").await?;
+    let finish = "UPDATE plans SET done=1 WHERE task=(SELECT task FROM sendings)";
+    sqlx::query(finish).execute(&raw).await?;
+    let looks = async |now| Ok::<_, sqlx::Error>(desk.to_look("home", now).await?.len());
+    assert_eq!(looks(90 * DAY).await?, 0, "a letter that cannot tell it");
+    // The first look failed, so nobody knows yet whether it can.
+    let unread = "UPDATE artifacts SET digest='', why='No answer.', why_since=1";
+    sqlx::query(unread).execute(&raw).await?;
+    assert_eq!(looks(90 * DAY).await?, 1);
+    desk.see(&ids, 2, &with(Contains::No)).await?;
+    assert_eq!(looks(90 * DAY).await?, 1);
+    desk.see(&ids, 90 * DAY, &with(Contains::CannotTell))
+        .await?;
+    assert_eq!(looks(180 * DAY).await?, 1);
+    desk.see(&ids, 180 * DAY, &with(Contains::Yes)).await?;
+    assert_eq!(looks(181 * DAY).await?, 1, "it can still be taken back");
+    assert_eq!(looks(188 * DAY).await?, 0);
+    // Nobody can read the yes any more, so nobody says it.
+    let kind = letters("files");
+    let look = desk.begin_look("home", &ids.artifact, 188 * DAY).await?;
+    let failed = Seen::Unknown("No answer.", None);
+    let kept = desk.keep_look(
+        "home",
+        &ids.artifact,
+        look.unwrap(),
+        &kind,
+        failed,
+        188 * DAY,
+    );
+    kept.await?;
+    assert_eq!(looks(400 * DAY).await?, 1);
     Ok(())
 }

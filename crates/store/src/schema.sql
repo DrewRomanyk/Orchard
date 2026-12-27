@@ -348,7 +348,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- owner had on screen. `in_a_row` counts what rules allowed here since the owner did something about
 -- it. `none_of_more` is 1 if that reading had no entry and said that there are more. `place` is what
 -- that reading said, and `place_before` another one that counted, until the owner confirms the new one.
--- `parts` is there if that reading said something about named parts. All times are Unix milliseconds.
+-- `parts` is there if that reading said something about named parts, and `contains` if its kind can say
+-- whether it has the change of a task in it, with an answer for each that was asked. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -380,6 +381,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     place TEXT,
     place_before TEXT,
     parts TEXT CHECK (json_valid(parts)),
+    contains TEXT CHECK (json_valid(contains)),
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -1979,6 +1981,7 @@ CREATE TABLE IF NOT EXISTS members (
 -- number of the action rule that sent it without a tap, and `sent_by` then who set that rule. Orchard
 -- goes on with such a one once by itself, and after `rule_ended` only the owner does. `stopped` is how many
 -- of the `tries` ended because of what the owner did meanwhile, such as a pause. They are not that once.
+-- `merge` counts up with each merge that Orchard notices, because the one sent last is not the one merged last.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -2031,6 +2034,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     wish TEXT,
     asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1)),
     stopped INTEGER NOT NULL DEFAULT 0,
+    merge INTEGER,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
