@@ -40,6 +40,72 @@ fn program(path: &Path, script: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
+/// Only then may Orchard throw its copy away. Anything else could be the last place of a commit.
+#[test]
+fn a_copy_can_go_only_if_the_owner_has_every_commit_of_it() {
+    let desk = Desk::new();
+    let is_all_in = || desk.project.is_all_in(&*desk.owner);
+    assert!(is_all_in().unwrap());
+
+    // One that the owner took back, and that git threw away since.
+    fs::write(desk.owner.join("b.txt"), "More").unwrap();
+    git(&desk.owner, &["add", "b.txt"]);
+    git(&desk.owner, &["commit", "-qm", "more"]);
+    desk.project.fetch_base(&desk.owner, "main").unwrap();
+    git(&desk.owner, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert!(
+        is_all_in().unwrap(),
+        "it is still in there, without a branch"
+    );
+    git(&desk.owner, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&desk.owner, &["prune", "--expire=now"]);
+    assert!(!is_all_in().unwrap());
+
+    // Another repository at the same place, one that is gone, and one that lost its history.
+    let place = desk.root().join("elsewhere");
+    fs::rename(&desk.owner, &place).unwrap();
+    assert!(is_all_in().is_err());
+    git(&desk.root(), &["init", "-q", "-b", "main", "owner"]);
+    git(
+        &desk.owner,
+        &["commit", "-q", "--allow-empty", "-m", "another"],
+    );
+    assert!(!is_all_in().unwrap());
+}
+
+#[test]
+fn a_copy_with_more_history_than_the_owner_has_now_stays() {
+    let desk = Desk::new();
+    git(
+        &desk.owner,
+        &["commit", "-q", "--allow-empty", "-m", "second"],
+    );
+    desk.project.fetch_base(&desk.owner, "main").unwrap();
+    assert!(desk.project.is_all_in(&*desk.owner).unwrap());
+    // As if the owner had cloned it again with only its newest commit. Even if every ID was there, its
+    // files need not be.
+    let newest = git(&desk.owner, &["rev-parse", "HEAD"]);
+    fs::write(desk.owner.join(".git/shallow"), newest).unwrap();
+    assert!(!desk.project.is_all_in(&*desk.owner).unwrap());
+}
+
+#[test]
+fn a_full_disk_is_told_from_edits_that_cannot_be_saved() {
+    let desk = Desk::new();
+    desk.write("b.txt", "New");
+    let objects = desk.root().join("private/project.git/objects");
+    let shut = |mode| fs::set_permissions(&objects, fs::Permissions::from_mode(mode)).unwrap();
+    shut(0o500);
+    let refused = desk
+        .project
+        .set_aside(&desk.folder, &desk.base, &phase(), 1);
+    shut(0o700);
+    assert!(
+        !matches!(refused, Err(Error::NoRoom(_)) | Ok(_)),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_save_holds_new_changed_and_removed_files() {
     let desk = Desk::with(|owner| fs::write(owner.join("old.txt"), "old").unwrap());

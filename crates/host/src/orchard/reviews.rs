@@ -2,8 +2,9 @@
 //! exactly what the last look showed, and only then its commit stays in Orchard's copy. See decision
 //! 016.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use orchard_core::room::{Kept, LOOKS};
 use orchard_packs::Pack;
 use orchard_runner::incoming::Held;
 use orchard_store::{
@@ -15,9 +16,10 @@ use serde_json::json;
 use super::{
     Orchard, Reply, SPACE,
     asks::{self, For},
-    brief, lock, nothing_here,
+    blocking, brief, lock, nothing_here,
     owner::{Did, did, new_phase, outdated, pause_shown, tap},
     runner,
+    runs::now,
     show::moment,
 };
 use crate::types::{
@@ -26,9 +28,6 @@ use crate::types::{
 
 /// In Orchard's own pack, so that nobody can start it without a pull request.
 const WORKFLOW: &str = "orchard/review-a-pull-request";
-/// A look can hold 200 MB on the disk, and nobody has to start anything from it.
-const KEPT: Duration = Duration::from_secs(60 * 60);
-
 /// What the owner looked at, until they look at another one.
 pub(super) struct Offered {
     shown: Incoming,
@@ -37,6 +36,22 @@ pub(super) struct Offered {
     /// Those behind the names in `shown.checks`.
     checks: Vec<store::ProjectCheck>,
     held: Held,
+    /// What that takes of the disk.
+    bytes: u64,
+}
+
+/// Those that go so that all of them together stay within their limit. The newest look stays, because
+/// the owner is about to read it.
+fn over(offered: &HashMap<String, Arc<Offered>>, newest: &str) -> Vec<String> {
+    let now = now();
+    let all: Vec<_> = offered.iter().collect();
+    let kept = all.iter().map(|(project, one)| Kept {
+        bytes: one.bytes,
+        unused: Duration::from_millis(u64::try_from(now - one.read_at).unwrap_or(0)),
+        stays: *project == newest,
+    });
+    let over = LOOKS.over(&kept.collect::<Vec<_>>()).into_iter();
+    over.map(|at| all[at].0.clone()).collect()
 }
 
 impl Orchard {
@@ -65,7 +80,10 @@ impl Orchard {
         let usual = workflow.ok_or_else(|| nothing_here("workflow for a review"))?;
         shown.design = design(&usual.design_template, &shown);
 
+        let (bytes, held) =
+            blocking(move || (held.size().map_or(0, |size| size.bytes), held)).await?;
         let one = Arc::new(Offered {
+            bytes,
             shown: shown.clone(),
             read_at,
             checks: runs,
@@ -73,12 +91,18 @@ impl Orchard {
         });
         // Its folder goes as soon as nobody needs it, and not only when this has waited.
         let held = Arc::downgrade(&one);
-        lock(&self.offered).insert(project.id.clone(), one);
+        {
+            let mut offered = lock(&self.offered);
+            offered.insert(project.id.clone(), one);
+            for gone in over(&offered, &project.id) {
+                offered.remove(&gone);
+            }
+        }
         let project = project.id.clone();
         self.spawn(|orchard| async move {
             let mut closing = orchard.closing.subscribe();
             tokio::select! {
-                () = tokio::time::sleep(KEPT) => {}
+                () = tokio::time::sleep(LOOKS.age) => {}
                 _ = closing.wait_for(|closing| *closing) => {}
             }
             if let Some(one) = held.upgrade() {

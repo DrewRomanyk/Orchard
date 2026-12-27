@@ -5,12 +5,25 @@
 //! The owner's command also notes the ID that git gives the lock file. So a check that fails later
 //! can say that the downloads are for another one. Orchard only reads these notes.
 
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::Path,
+    sync::{PoisonError, RwLock},
+    time::{Duration, SystemTime},
+};
 
-use orchard_runner::{Commit, Project, small_file};
+use orchard_core::room::{Kept, Limit};
+use orchard_runner::{Commit, Project, Size, move_away, small_file};
 use orchard_store::ProjectView;
 
-use super::{Orchard, Reply, attached::quoted, runner};
+use super::{
+    Orchard, Reply,
+    attached::quoted,
+    disk_room::{ago, is_folder},
+    places::Places,
+    runner,
+};
 use crate::types::{Downloads, Preparing, Problem, Refusal};
 
 /// A project with many packages can have a lock file in each.
@@ -18,6 +31,9 @@ const SHOWN: usize = 6;
 
 /// The notes stand in here, inside of a project's prepared downloads, each at the path of its file.
 const NOTES: &str = "orchard";
+
+/// Beside the notes, and left there when Orchard cleared the downloads.
+const CLEARED: &str = "cleared";
 
 /// Of the lock files that changed, a check names so many, and none with a longer path.
 const NAMED: usize = 3;
@@ -136,6 +152,13 @@ pub(super) fn changed_since(
     if !notes.is_dir() {
         return Ok(None);
     }
+    if notes.join(CLEARED).is_file() && !has_notes(prepared) {
+        return Ok(Some(
+            "Orchard cleared the downloads of this project, because no check had used them for \
+             long. That can be why. The command is in the project's settings."
+                .into(),
+        ));
+    }
     let known = |name: &str| Tool::of(name).is_some_and(Tool::is_lock);
     let files = copy.files_named(commit, known)?.into_iter();
     let changed = files.filter(|file| {
@@ -145,6 +168,68 @@ pub(super) fn changed_since(
         note.len() == file.id.len() && Commit::parse(note).is_ok() && note != file.id
     });
     Ok(say_changed(changed.map(|file| file.path).collect()))
+}
+
+/// Whether the owner prepared these with a command of Orchard's, so that the settings say how to do
+/// it again. How anything else came here nobody knows.
+fn has_notes(prepared: &Path) -> bool {
+    let notes = prepared.join(NOTES);
+    let entries = fs::read_dir(notes).into_iter().flatten().flatten();
+    entries
+        .map(|entry| entry.file_name())
+        .any(|name| name != CLEARED)
+}
+
+/// A check is about to use them. Losing this only makes them look older.
+pub(super) fn used(prepared: &Path) {
+    let folder = fs::File::open(prepared);
+    _ = folder.and_then(|folder| folder.set_modified(SystemTime::now()));
+}
+
+/// Removes the downloads that went over their limit. `held` is the one that a check holds while it
+/// copies some. Blocks.
+pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: SystemTime) {
+    let all = places.prepared("any");
+    let root = all.parent().unwrap_or(&all);
+    if !is_folder(root) {
+        return;
+    }
+    let entries = fs::read_dir(root).into_iter().flatten().flatten();
+    let found = entries.filter(|entry| {
+        let is_half = entry.file_name().to_string_lossy().starts_with('.');
+        !is_half && is_folder(&entry.path())
+    });
+    let found: Vec<_> = found
+        .map(|entry| {
+            let size = Size::of(&entry.path()).ok();
+            let kept = Kept {
+                bytes: size.map_or(0, |size| size.bytes),
+                unused: size.map_or(Duration::ZERO, |size| ago(size.touched, now)),
+                stays: size.is_none() || !has_notes(&entry.path()),
+            };
+            (entry.path(), size, kept)
+        })
+        .collect();
+    let kept: Vec<_> = found.iter().map(|(.., kept)| *kept).collect();
+    for at in limit.over(&kept) {
+        let (folder, size, _) = &found[at];
+        let alone = held.write().unwrap_or_else(PoisonError::into_inner);
+        // A check or the owner can have used it since.
+        if Size::of(folder).ok() != *size {
+            continue;
+        }
+        let old = move_away(folder);
+        super::fault::point("downloads moved away");
+        if matches!(old, Ok(Some(_))) {
+            let notes = folder.join(NOTES);
+            _ = fs::create_dir_all(&notes).and_then(|()| fs::write(notes.join(CLEARED), ""));
+        }
+        drop(alone);
+        let gone = old.and_then(|old| old.map_or(Ok(()), |old| orchard_runner::remove(&old)));
+        if let Err(error) = gone {
+            eprintln!("Old downloads of a project are still there: {error}");
+        }
+    }
 }
 
 fn say_changed(mut files: Vec<String>) -> Option<String> {

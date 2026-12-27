@@ -1,0 +1,241 @@
+//! What takes room on the disk and is needed by nobody any more, and how one finds that out.
+
+use std::{
+    fs, io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use super::{Chosen, Commit, Git, Project, owner::Repository};
+use crate::error::Result;
+
+/// What a folder holds. No link in it is followed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    /// What it takes of the disk. Blocks that a copy shares count each time.
+    pub bytes: u64,
+    /// When anything in it was last written, renamed or removed.
+    pub touched: SystemTime,
+}
+
+impl Size {
+    /// Fails if a part cannot be read, because then nobody knows how old it is.
+    pub fn of(folder: &Path) -> io::Result<Self> {
+        let top = fs::symlink_metadata(folder)?;
+        let mut size = Self {
+            bytes: 0,
+            touched: UNIX_EPOCH,
+        };
+        size.add(&top);
+        let mut open = Vec::from_iter(top.is_dir().then(|| folder.to_owned()));
+        while let Some(folder) = open.pop() {
+            let entries = match fs::read_dir(&folder) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                entries => entries?,
+            };
+            for entry in entries {
+                let entry = entry?;
+                // Of the link itself, not of what it leads to.
+                let found = match entry.metadata() {
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    found => found?,
+                };
+                size.add(&found);
+                if found.is_dir() {
+                    open.push(entry.path());
+                }
+            }
+        }
+        Ok(size)
+    }
+
+    fn add(&mut self, one: &fs::Metadata) {
+        self.bytes = self.bytes.saturating_add(one.blocks().saturating_mul(512));
+        // Nobody can set this time, but the modified one can also be later than it.
+        let changed = u64::try_from(one.ctime()).unwrap_or(0);
+        let changed = UNIX_EPOCH + Duration::from_secs(changed);
+        let written = one.modified().unwrap_or(changed);
+        self.touched = self.touched.max(changed).max(written);
+    }
+}
+
+/// Folders right in here that a crash left half made or half removed, by exactly the names that
+/// [`Project::copy`] and [`super::remove`] give. Nothing, if `parent` is a link.
+pub fn halves(parent: &Path) -> Vec<Half> {
+    if !is_folder(parent) {
+        return vec![];
+    }
+    let entries = fs::read_dir(parent).into_iter().flatten().flatten();
+    let halves = entries.filter_map(|entry| {
+        let name = entry.file_name();
+        let name = name.to_str()?.strip_prefix('.')?;
+        let (rest, end) = name.rsplit_once('.')?;
+        let removed = match end {
+            "old" => true,
+            "new" => false,
+            _ => return None,
+        };
+        let (of, number) = rest.rsplit_once('.')?;
+        let (maker, count) = number.split_once('-')?;
+        let is_number =
+            |text: &str| !text.is_empty() && text.bytes().all(|one| one.is_ascii_digit());
+        (!of.is_empty() && is_number(maker) && is_number(count)).then(|| Half {
+            place: entry.path(),
+            removed,
+        })
+    });
+    halves.collect()
+}
+
+pub struct Half {
+    pub place: PathBuf,
+    /// It was moved away to be removed, so nobody uses it, whoever did that. The others may still be
+    /// in the making.
+    pub removed: bool,
+}
+
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
+}
+
+/// Removes what a git that was ended by force left in a folder of Orchard's: files for objects that
+/// never got their names. No object of the project is in there, or git would have named it. `older`
+/// has to be longer than any git works. Returns how many went.
+pub fn sweep_unnamed(bare: &Path, older: Duration) -> usize {
+    let objects = bare.join("objects");
+    if !is_folder(&objects) {
+        return 0;
+    }
+    let entries = fs::read_dir(&objects).into_iter().flatten().flatten();
+    let folders = entries.filter(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let is_part = name.len() == 2 && name.bytes().all(|one| one.is_ascii_hexdigit());
+        (name == "pack" || is_part) && is_folder(&entry.path())
+    });
+    let files = folders.flat_map(|folder| fs::read_dir(folder.path()).into_iter().flatten());
+    let unnamed = files.flatten().filter(|entry| {
+        let is_unnamed = entry.file_name().to_string_lossy().starts_with("tmp_");
+        let is_old = |found: fs::Metadata| {
+            let written = found.modified().ok().and_then(|at| at.elapsed().ok());
+            found.is_file() && written.is_some_and(|ago| ago >= older)
+        };
+        is_unnamed && entry.metadata().is_ok_and(is_old)
+    });
+    unnamed
+        .filter(|entry| fs::remove_file(entry.path()).is_ok())
+        .count()
+}
+
+impl Project {
+    /// Whether the owner's repository has every commit that is here, so that this copy can be made
+    /// again without loss. False if nobody can tell. Reads only.
+    pub fn is_all_in<'a>(&self, owner: impl Into<Chosen<'a>>) -> Result<bool> {
+        let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
+        let all = self
+            .git()
+            .args(["cat-file", "--batch-all-objects", "--unordered"])
+            .arg("--batch-check=%(objecttype) %(objectname)")
+            .run(b"")?;
+        let all = String::from_utf8_lossy(&all).into_owned();
+        let commits = all.lines().filter_map(|line| line.strip_prefix("commit "));
+        let commits: Vec<Commit> = commits.map(Commit::parse).collect::<Result<_>>()?;
+        let asked: String = commits.iter().map(|one| format!("{one}\n")).collect();
+        self.beside(&owner, |window| {
+            // A history that was cut off since has fewer files than its commits say.
+            if window.join("shallow").exists() && !self.is_cut_off() {
+                return Ok(false);
+            }
+            let there = Git::at(window)
+                .args(["cat-file", "--batch-check=%(objecttype)"])
+                .run(asked.as_bytes())?;
+            let there = String::from_utf8_lossy(&there).into_owned();
+            let found = there.lines().filter(|line| *line == "commit").count();
+            Ok(found == commits.len())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn only_exact_names_are_halves_and_no_link_is_one_place_further() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join("work").join(name);
+        for name in [
+            ".p1-1.12-0.old",
+            ".p1-2.12-3.new",
+            "p1-1",
+            ".p1-1.old",
+            ".notes.new",
+            ".p1-1.x-3.old",
+            "..12-3.old",
+            ".p1-1.12-3.older",
+        ] {
+            fs::create_dir_all(at(name)).unwrap();
+        }
+        let mut found = halves(&dir.path().join("work"));
+        found.sort_by(|a, b| a.place.cmp(&b.place));
+        let found: Vec<_> = found.iter().map(|one| (&*one.place, one.removed)).collect();
+        assert_eq!(
+            found,
+            [
+                (&*at(".p1-1.12-0.old"), true),
+                (&*at(".p1-2.12-3.new"), false)
+            ]
+        );
+        symlink(dir.path().join("work"), dir.path().join("linked")).unwrap();
+        assert!(halves(&dir.path().join("linked")).is_empty());
+    }
+
+    #[test]
+    fn a_size_follows_no_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, other) = (dir.path().join("own"), dir.path().join("other"));
+        fs::create_dir_all(own.join("deep")).unwrap();
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("large"), vec![1; 1024 * 1024]).unwrap();
+        fs::write(own.join("deep/small"), vec![1; 10_000]).unwrap();
+        symlink(&other, own.join("link")).unwrap();
+        let size = Size::of(&own).unwrap();
+        assert!((10_000..200_000).contains(&size.bytes), "{size:?}");
+        assert!(size.touched.elapsed().unwrap_or_default() < Duration::from_secs(60));
+        assert!(Size::of(&dir.path().join("gone")).is_err());
+    }
+
+    #[test]
+    fn only_old_files_that_git_never_named_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let objects = dir.path().join("objects");
+        fs::create_dir_all(objects.join("pack")).unwrap();
+        fs::create_dir_all(objects.join("ab")).unwrap();
+        let long_ago = SystemTime::now() - Duration::from_secs(1000);
+        let write = |name: &str, old: bool| {
+            let file = fs::File::create(objects.join(name)).unwrap();
+            if old {
+                file.set_modified(long_ago).unwrap();
+            }
+        };
+        write("pack/tmp_pack_a", true);
+        write("ab/tmp_obj_b", true);
+        write("pack/tmp_pack_new", false);
+        write("pack/pack-1.pack", true);
+        write("ab/cdef", true);
+        // One that is linked is not in here.
+        let other = dir.path().join("other");
+        fs::create_dir(&other).unwrap();
+        fs::rename(objects.join("ab/tmp_obj_b"), other.join("tmp_obj_b")).unwrap();
+        symlink(&other, objects.join("cd")).unwrap();
+        assert_eq!(sweep_unnamed(dir.path(), Duration::from_secs(500)), 1);
+        assert!(!objects.join("pack/tmp_pack_a").exists());
+        for stays in ["pack/tmp_pack_new", "pack/pack-1.pack", "ab/cdef"] {
+            assert!(objects.join(stays).exists(), "{stays}");
+        }
+        assert!(other.join("tmp_obj_b").exists());
+    }
+}

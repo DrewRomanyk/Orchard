@@ -5,11 +5,13 @@
 
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use orchard_runner::Name;
 use orchard_store::Worker;
+
+use crate::types::{Problem, Refusal};
 
 #[derive(Clone, Debug)]
 pub struct Places {
@@ -108,6 +110,41 @@ impl Places {
         self.private().join("plugins").join(id)
     }
 
+    /// That this run waits for room on the disk, and nothing of it was made.
+    pub fn waits(&self, worker: &Worker) -> PathBuf {
+        self.private().join("waits").join(run_name(worker))
+    }
+
+    /// Whether every folder above this one is a real one in the data folder. If one of them was
+    /// replaced by a link, what is there is not Orchard's to remove.
+    pub fn is_inside(&self, path: &Path) -> bool {
+        let Ok(inside) = path.strip_prefix(&self.root) else {
+            return false;
+        };
+        let mut at = self.root.clone();
+        let mut above = inside.parent().into_iter().flat_map(Path::components);
+        above.all(|part| {
+            at.push(part);
+            match fs::symlink_metadata(&at) {
+                Ok(found) => matches!(part, Component::Normal(_)) && found.is_dir(),
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            }
+        })
+    }
+
+    /// The same for something that is about to be removed.
+    pub fn only_inside(&self, path: &Path) -> Result<(), Refusal> {
+        if self.is_inside(path) {
+            return Ok(());
+        }
+        let why = format!(
+            "{} is behind a link, so Orchard removes nothing there. Put a real folder in the place \
+             of the link.",
+            path.display()
+        );
+        Err(Refusal::new(Problem::Blocked, why))
+    }
+
     /// The worker's own folder.
     pub fn work(&self, worker: &Worker) -> PathBuf {
         self.root.join("work").join(run_name(worker))
@@ -154,6 +191,7 @@ impl Places {
                 self.runs().join(&name),
                 self.plugin_notes().join(&name),
                 self.tool_logs().join(format!("{name}.log")),
+                self.waits(worker),
             ]
         };
         own.into_iter()
@@ -161,10 +199,12 @@ impl Places {
             .collect()
     }
 
-    /// Copies for trials that a dead Host left, and folders it had half made or half removed.
+    /// Copies for trials that a dead Host left, and what it had half made or half removed.
     pub fn unused(&self) -> Vec<PathBuf> {
         let inside = |folder: PathBuf| {
-            let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+            let is_ours = self.is_inside(&folder.join("any"));
+            let entries = is_ours.then(|| fs::read_dir(folder)).into_iter().flatten();
+            let entries = entries.flatten().flatten();
             entries.map(|entry| entry.path()).collect::<Vec<_>>()
         };
         let projects = inside(self.private().join("projects")).into_iter();
@@ -172,12 +212,14 @@ impl Places {
             let name = copy.file_name().unwrap_or_default();
             name.to_string_lossy().starts_with("trial-")
         });
-        let folders = ["work", "readable"].map(|name| inside(self.root.join(name)));
-        let halves = folders.into_iter().flatten().filter(|folder| {
-            let name = folder.file_name().unwrap_or_default().to_string_lossy();
-            name.starts_with('.') && (name.ends_with(".new") || name.ends_with(".old"))
+        // Evidence has the hash of its bytes for a name.
+        let evidence = inside(self.evidence()).into_iter().filter(|file| {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            let hash = name.strip_suffix(".new").unwrap_or_default();
+            hash.len() == 64 && hash.bytes().all(|one| one.is_ascii_hexdigit())
         });
-        trials.chain(halves).collect()
+        let halves = self.halves().into_iter().map(|half| half.place);
+        trials.chain(evidence).chain(halves).collect()
     }
 
     /// Every run that left a folder of any kind.
@@ -186,6 +228,7 @@ impl Places {
         let mut found: Vec<(String, i64)> = folders
             .iter()
             .chain([&self.runs(), &self.plugin_notes()])
+            .filter(|folder| self.is_inside(&folder.join("any")))
             .filter_map(|folder| fs::read_dir(folder).ok())
             .flat_map(|entries| entries.flatten())
             .filter_map(|entry| {

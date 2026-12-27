@@ -201,6 +201,7 @@ impl Orchard {
             RunFor::Thread => "Thread".into(),
         };
         let mut assignment = self.assignment(worker, &standing).await?;
+        self.live.is_laid_out(worker);
         fault::point("copied");
         if standing.is_for.task().is_some() {
             let (orchard, folder) = (self.clone(), assignment.folder.clone());
@@ -215,6 +216,7 @@ impl Orchard {
                 false => self.programs.tell_outside(worker, &product, &tools),
             }
         }
+        self.live.begins(worker);
         let token = secret::random::<32>();
         if patience.told.borrow().is_some() || !self.store.admit(worker, &hash(&token)).await? {
             return Ok(None);

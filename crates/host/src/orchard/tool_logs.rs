@@ -13,16 +13,16 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::SystemTime,
 };
 
+use orchard_core::room::{Kept, TOOL_LOGS};
 use orchard_runner::tool_log_says_why;
 use orchard_store::{LogKind, Worker};
 use rustix::fs::OFlags;
 
-use super::{Orchard, Reply, blocking, places};
+use super::{Orchard, Reply, blocking, disk_room::ago, places};
 
-const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How the tool was set up is at the start, and what went wrong at the end.
 const START: usize = 128 * 1024;
 const END: usize = 384 * 1024;
@@ -58,7 +58,7 @@ impl Orchard {
             Ok(true) => {
                 // Said first: after a crash in between it is said again, but never not at all.
                 let line = format!(
-                    "What the tool's own log says about this is kept for 7 days in {}.",
+                    "What the tool's own log says about this is kept for up to 7 days in {}.",
                     to.display()
                 );
                 self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
@@ -237,12 +237,21 @@ fn forget_older(folder: &Path, worker: &Worker) {
 }
 
 fn forget_since(folder: &Path, now: SystemTime) {
-    for (log, ..) in logs(folder) {
-        let written = fs::symlink_metadata(&log).and_then(|about| about.modified());
-        let age = written.ok().and_then(|at| now.duration_since(at).ok());
-        if age.is_some_and(|age| age >= KEPT) {
-            forget(&log);
-        }
+    let all: Vec<_> = logs(folder)
+        .into_iter()
+        .filter_map(|(log, ..)| {
+            let about = fs::symlink_metadata(&log).ok()?;
+            let kept = Kept {
+                bytes: about.len(),
+                unused: ago(about.modified().ok()?, now),
+                stays: false,
+            };
+            Some((log, kept))
+        })
+        .collect();
+    let kept: Vec<_> = all.iter().map(|(_, kept)| *kept).collect();
+    for at in TOOL_LOGS.over(&kept) {
+        forget(&all[at].0);
     }
 }
 
@@ -254,7 +263,10 @@ fn forget(log: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::{
+        os::unix::fs::{PermissionsExt, symlink},
+        time::Duration,
+    };
 
     use super::*;
 
@@ -355,5 +367,15 @@ mod tests {
         assert_eq!(there().len(), 3, "a link leads nowhere");
         forget_since(&folder, SystemTime::now() + 7 * day);
         assert_eq!(there(), ["p1-1.txt"]);
+
+        // Together they take no more than their limit, and the oldest go first.
+        let large = TOOL_LOGS.bytes / 2;
+        for (name, days) in [("p2-1.log", 2), ("p2-2.log", 3), ("p2-3.log", 1)] {
+            let log = File::create(folder.join(name)).unwrap();
+            log.set_len(large).unwrap();
+            log.set_modified(SystemTime::now() - days * day).unwrap();
+        }
+        forget_since(&folder, SystemTime::now());
+        assert_eq!(there(), ["p1-1.txt", "p2-1.log", "p2-3.log"]);
     }
 }

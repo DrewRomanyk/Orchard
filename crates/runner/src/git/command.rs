@@ -13,7 +13,7 @@ use std::{
 use rustix::fs::{Access, access};
 
 use crate::{
-    error::{Result, failed, refused},
+    error::{Error, Result, failed, refused},
     group::{ends, spawning},
     text::plain,
 };
@@ -126,6 +126,16 @@ pub(super) fn said(stderr: &[u8], limit: usize) -> String {
     let kept: String = all.chars().skip(before).collect();
     let cut = if before > 0 { "…" } else { "" };
     format!("{cut}{}", plain(kept.as_bytes(), limit))
+}
+
+/// Whether git says that the disk is full. It always speaks English here. A name from a project
+/// stands in quotes, so none ends a line like this.
+fn is_for_room(stderr: &[u8]) -> bool {
+    let ends = |line: &str| {
+        let line = line.trim_end();
+        line.ends_with("No space left on device") || line.ends_with("Disk quota exceeded")
+    };
+    String::from_utf8_lossy(stderr).lines().any(ends)
 }
 
 /// In a group of its own. Nothing of the group is left afterwards, and nothing that left the group
@@ -321,7 +331,11 @@ impl Git {
         if output.status.success() {
             return Ok(output.stdout);
         }
-        failed(format!("git: {}", said(&output.stderr, 500)))
+        let why = format!("git: {}", said(&output.stderr, 500));
+        match is_for_room(&output.stderr) {
+            true => Err(Error::NoRoom(why)),
+            false => failed(why),
+        }
     }
 
     pub fn word(self, input: &[u8]) -> Result<String> {
@@ -340,6 +354,18 @@ mod tests {
         let said = said(long.as_bytes(), 300);
         assert!(said.starts_with('…') && said.ends_with("error: rejected"));
         assert!(!said.contains("WARNING"), "{said}");
+    }
+
+    #[test]
+    fn a_full_disk_is_told_from_a_file_with_such_a_name() {
+        for full in [
+            "fatal: write error: No space left on device\n",
+            "error: unable to write file x: Disk quota exceeded\nfatal: it failed",
+        ] {
+            assert!(is_for_room(full.as_bytes()), "{full}");
+        }
+        let named = b"error: invalid path 'No space left on device'\nfatal: it failed";
+        assert!(!is_for_room(named));
     }
 
     #[test]

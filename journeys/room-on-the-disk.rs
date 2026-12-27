@@ -1,0 +1,880 @@
+//! Orchard never fills the owner's disk, and never ends work badly because there is no room. The real
+//! `orchard` program with real processes. Only the disk is played: a file says how much of it is free.
+#![cfg(unix)]
+#![cfg_attr(
+    on_a_mac_too,
+    doc = "Another sandbox for checks, and files are removed in another way"
+)]
+
+mod program;
+
+use std::{
+    cell::Cell,
+    fs,
+    os::unix::fs::symlink,
+    path::{Path, PathBuf},
+    process::Command,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+const BUILD: &str = "Implement";
+/// How much is free of a disk with 500 GB, in millions of bytes.
+const PLENTY: u64 = 200_000;
+/// Too little for a start, and enough for what runs.
+const LITTLE: u64 = 5_000;
+/// Too little for anything.
+const NOTHING: u64 = 400;
+
+const FINISH: &str = "call take_messages {}\nwrite quiet.txt Nothing rings.\n\
+    call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+
+struct World {
+    place: Place,
+    host: Option<Orchard>,
+    /// How much is free, see [`World::free`].
+    now: Cell<u64>,
+}
+
+impl World {
+    fn new(free: u64) -> Self {
+        let world = Self::with(free, &[]);
+        world.host().allow_spending();
+        world
+    }
+
+    fn with(free: u64, more: &[(&str, &str)]) -> Self {
+        let place = Place::new();
+        place.script("implement", FINISH);
+        let until = "while [ ! -e \"$1\" ]; do sleep 0.1; done\n";
+        fs::write(place.path("until.sh"), until).unwrap();
+        let mut world = Self {
+            place,
+            host: None,
+            now: Cell::new(free),
+        };
+        world.free(free);
+        world.start(more);
+        world
+    }
+
+    /// Replaced at once, because Orchard can read it at any moment.
+    fn free(&self, millions: u64) {
+        self.now.set(millions);
+        let new = self.place.path("disk.new");
+        fs::write(&new, format!("{millions} 500000")).unwrap();
+        fs::rename(new, self.place.path("disk")).unwrap();
+    }
+
+    fn start(&mut self, more: &[(&str, &str)]) {
+        self.host = Some(self.another(more));
+    }
+
+    fn another(&self, more: &[(&str, &str)]) -> Orchard {
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        let disk = self.place.path("disk");
+        let limits = format!("{LIMITS}|look for room=100|sweep=500");
+        let mut all = vec![
+            ("ORCHARD_DISK", disk.to_str().unwrap()),
+            ("ORCHARD_LIMITS", &limits),
+        ];
+        // The last one with a name counts.
+        all.extend(more);
+        Orchard::start_with(&program, &self.place, &all)
+    }
+
+    fn host(&self) -> &Orchard {
+        self.host.as_ref().unwrap()
+    }
+
+    fn stop(&mut self) {
+        assert!(self.host.take().unwrap().stop().success());
+    }
+
+    fn kill(&mut self) {
+        let host = self.host.take().unwrap();
+        host.signal("-KILL");
+        host.died();
+    }
+
+    fn data(&self, name: &str) -> PathBuf {
+        self.place.data().join(name)
+    }
+
+    /// Its first copy needs room too.
+    fn project(&self) -> String {
+        let now = self.now.get();
+        self.free(PLENTY);
+        let project = self.host().add_project_with(&self.place, &json!([]));
+        self.free(now);
+        project
+    }
+
+    /// What stands in these folders that runs use.
+    fn made(&self) -> Vec<PathBuf> {
+        let folders = ["work", "scratch", "readable", "private/runs"];
+        folders
+            .iter()
+            .flat_map(|name| all(&self.data(name)))
+            .collect()
+    }
+
+    /// A step of a script that ends once [`World::go`] was called.
+    fn until_go(&self) -> String {
+        let (until, go) = (self.place.path("until.sh"), self.place.path("go"));
+        format!("run sh {} {}\n", until.display(), go.display())
+    }
+
+    fn go(&self) {
+        fs::write(self.place.path("go"), "").unwrap();
+    }
+
+    fn runs(&self) -> i64 {
+        self.place.number("SELECT count(*) FROM runs").unwrap()
+    }
+}
+
+fn all(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten();
+    entries.flatten().map(|entry| entry.path()).collect()
+}
+
+/// Whether a file with this name is anywhere in this folder.
+fn has(folder: &Path, name: &str) -> bool {
+    all(folder).iter().any(|one| {
+        let is_folder = fs::symlink_metadata(one).is_ok_and(|found| found.is_dir());
+        one.ends_with(name) || is_folder && has(one, name)
+    })
+}
+
+fn until(what: &str, is: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !is() {
+        assert!(began.elapsed().as_secs() < 30, "never: {what}");
+        sleep(Duration::from_millis(40));
+    }
+}
+
+/// Why this phase waits, where every list of tasks says it.
+fn waits(task: &Value) -> Option<&str> {
+    let phases = task["phases"].as_array().unwrap().iter();
+    let mut found = phases.filter_map(|phase| phase["noRoom"].as_str());
+    found.next()
+}
+
+/// The state of a check, with all of it among the output of a test that fails.
+fn state(check: &Value) -> &str {
+    eprintln!("{check}");
+    check["state"].as_str().unwrap_or_default()
+}
+
+/// Asked again a few times, because what must not happen would come within one look.
+fn stays(what: &str, is: impl Fn() -> bool) {
+    for _ in 0..8 {
+        assert!(is(), "{what}");
+        sleep(Duration::from_millis(80));
+    }
+}
+
+const SAYS: &str =
+    "The disk has 5 GB free, and this needs 10.1 GB, so it starts by itself once there is room.";
+
+#[test]
+fn a_tap_waits_for_room_and_starts_by_itself() {
+    let world = World::new(LITTLE);
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let shown = host.until(&task, BUILD, |phase| phase["status"] == "working");
+    until("it says why", || waits(&host.task(&task)) == Some(SAYS));
+    assert_eq!(
+        world.made(),
+        [""; 0].map(PathBuf::from),
+        "nothing is made yet"
+    );
+
+    // The inbox and the log say it too, and the log once.
+    let inbox = host.get("/api/inbox");
+    assert_eq!(inbox["items"][0]["detail"], SAYS, "{inbox:#}");
+    world.free(LITTLE - 1000);
+    until("the numbers are those of now", || {
+        waits(&host.task(&task)).is_some_and(|says| says.starts_with("The disk has 4 GB free"))
+    });
+    let log = host.log_text(phase(&shown, BUILD));
+    assert_eq!(
+        log.matches("starts by itself once there is room").count(),
+        1,
+        "{log}"
+    );
+
+    world.free(PLENTY);
+    let done = host.until_status(&task, BUILD, "result");
+    assert_eq!(
+        phase(&done, BUILD)["run"]["generation"],
+        1,
+        "it cost no try"
+    );
+    assert_eq!((waits(&done), world.runs()), (None, 1));
+    assert!(all(&world.data("private/waits")).is_empty());
+}
+
+/// The owner need not wait for it, and one that was stopped never starts.
+#[test]
+fn a_stop_ends_the_wait_and_nothing_of_it_starts() {
+    let world = World::new(LITTLE);
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("it waits", || waits(&host.task(&task)).is_some());
+    let shown = host.task(&task);
+    let one = phase(&shown, BUILD);
+    let stop = json!({ "generation": one["run"]["generation"] });
+    host.tap(&format!("/api/phases/{}/stop", text(&one["id"])), &stop);
+    let stopped = host.until_status(&task, BUILD, "stopped");
+    assert_eq!(waits(&stopped), None);
+    world.free(PLENTY);
+    stays("it stays stopped", || {
+        phase(&host.task(&task), BUILD)["status"] == "stopped" && world.made().is_empty()
+    });
+    host.resume(&task, BUILD);
+    host.until_status(&task, BUILD, "result");
+}
+
+/// Closing Orchard or its death is no reason to end what has not begun.
+#[test]
+fn what_waits_goes_on_waiting_after_a_restart_and_after_a_crash() {
+    let mut world = World::new(LITTLE);
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("it waits", || waits(&host.task(&task)).is_some());
+    for is_crash in [false, true] {
+        match is_crash {
+            true => world.kill(),
+            false => world.stop(),
+        }
+        world.start(&[]);
+        until("it waits again", || {
+            waits(&world.host().task(&task)) == Some(SAYS)
+        });
+        assert!(world.made().is_empty());
+    }
+    // Also if the room comes while no Orchard runs.
+    world.stop();
+    world.free(PLENTY);
+    world.start(&[]);
+    let done = world.host().until_status(&task, BUILD, "result");
+    assert_eq!(phase(&done, BUILD)["run"]["generation"], 1);
+    let log = world.host().log_text(phase(&done, BUILD));
+    assert_eq!(log.matches("once there is room").count(), 1, "{log}");
+}
+
+/// Wherever it dies between the wait and the start, the owner can go on, and nothing runs twice.
+#[test]
+fn a_crash_at_the_door_leaves_nothing_half() {
+    for point in ["waits for room", "room found", "copied"] {
+        let mut world = World::new(PLENTY);
+        let task = world.host().add_task(&world.project(), "Quiet hours");
+        world.stop();
+        world.free(LITTLE);
+        world.start(&[("ORCHARD_DIE_AT", point)]);
+        let shown = world.host().task(&task);
+        let (path, body) = start(&shown, BUILD);
+        let _ = world.host().try_tap(&path, &body);
+        if point != "waits for room" {
+            until("it waits", || all(&world.data("private/waits")).len() == 1);
+            world.free(PLENTY);
+        }
+        until("it dies", || world.host().try_get("/api/inbox").is_none());
+        world.host.take().unwrap().died();
+        world.free(PLENTY);
+        world.start(&[]);
+        let settled = |phase: &Value| {
+            ["result", "stopped"].contains(&text(&phase["status"]))
+                && phase.get("handoffBlocked").is_none()
+        };
+        let now = world.host().until(&task, BUILD, settled);
+        if phase(&now, BUILD)["status"] == "stopped" {
+            assert_ne!(point, "waits for room", "it only waited");
+            world.host().resume(&task, BUILD);
+            world.host().until_status(&task, BUILD, "result");
+        }
+        assert!(world.runs() <= 2, "{point}");
+        until("its folders go", || world.made().is_empty());
+        assert!(all(&world.data("private/waits")).is_empty(), "{point}");
+    }
+}
+
+/// It keeps its yes, and is no run until it can be one.
+#[test]
+fn what_was_approved_waits_for_room_and_starts_once() {
+    let mut world = World::new(LITTLE);
+    let task = world.host().add_task(&world.project(), "Quiet hours");
+    let shown = world.host().task(&task);
+    let (path, body) = by_itself(world.host(), &shown, STAND_IN, &[BUILD]);
+    world.host().tap(&path, &body);
+    let stuck = |world: &World| {
+        let task = world.host().task(&task);
+        task["startsItself"]["stuck"].as_str().map(str::to_owned)
+    };
+    let says = "The disk has 5 GB free, and this needs 10.1 GB.";
+    until("the owner reads why", || {
+        stuck(&world).is_some_and(|why| why.contains(says))
+    });
+    world.stop();
+    world.start(&[]);
+    until("and after a restart", || {
+        stuck(&world).is_some_and(|why| why.contains(says))
+    });
+    assert_eq!(world.runs(), 0, "nothing is used up");
+    assert_eq!(world.host().task(&task)["startsItself"]["holds"], true);
+
+    world.free(PLENTY);
+    let done = world.host().until_status(&task, BUILD, "result");
+    assert_eq!(phase(&done, BUILD)["run"]["generation"], 1);
+    stays("one start", || world.runs() == 1);
+}
+
+/// A thread has half an hour. The wait is no part of it.
+#[test]
+fn a_thread_waits_without_losing_its_time() {
+    let world = World::new(LITTLE);
+    let host = world.host();
+    world
+        .place
+        .script("thread", "call take_messages {}\nhang\n");
+    let begin = json!({ "text": "Why?", "accountId": STAND_IN, "signedIn": STAND_IN });
+    let thread = host.tap("/api/threads", &begin);
+    let path = format!("/api/threads/{}", text(&thread["id"]));
+    let log = || host.get(&format!("{path}/log")).to_string();
+    until("it says why", || log().contains("The disk has 5 GB free"));
+    assert_eq!(host.get(&path)["status"], "working");
+    // As if it had waited for some minutes.
+    let ago = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-8 minutes')";
+    world
+        .place
+        .sql(&format!("UPDATE runs SET started_at={ago}"));
+    assert!(world.made().is_empty());
+    world.free(PLENTY);
+    until("its agent runs", || {
+        !all(&world.data("private/runs")).is_empty()
+    });
+    let took = "SELECT unixepoch()-unixepoch(started_at) FROM runs";
+    assert!(world.place.number(took).unwrap() < 60);
+    host.tap(&format!("{path}/stop"), &json!({ "generation": 1 }));
+}
+
+#[test]
+fn a_lead_that_starts_itself_comes_once_there_is_room() {
+    let world = World::with(PLENTY, &[]);
+    let host = world.host();
+    let asks = "call request_help {\"kind\": \"clarification\", \"goal\": \"Test it\", \
+        \"situation\": \"One file.\", \"ask\": \"Where?\", \"blocking\": true, \"safeDefault\": \
+        \"Wait.\"}\nfinish\n";
+    world.place.script("implement", &(world.until_go() + asks));
+    world.place.script("lead", "call get_brief {}\nhang\n");
+    let project = world.project();
+    host.add_lead(&project);
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("the worker runs", || !all(&world.data("work")).is_empty());
+    world.free(LITTLE);
+    world.go();
+    host.until_status(&task, BUILD, "asks");
+    let lead = || host.get("/api/projects")[0]["lead"].clone();
+    stays("no Lead starts", || lead()["run"].is_null());
+    assert_eq!(world.runs(), 1);
+    world.free(PLENTY);
+    until("it starts", || lead()["status"] == "working");
+    assert_eq!(world.runs(), 2);
+}
+
+/// Passes once a file is there. Of what is outside, a check sees only prepared downloads.
+fn until_passes() -> Value {
+    let script =
+        "touch \"$TMPDIR/began\"; while [ ! -e \"$XDG_CACHE_HOME/passes\" ]; do sleep 0.1; done";
+    json!([{ "name": "Slow", "command": ["sh", "-c", script] }])
+}
+
+/// The one check of a task whose worker has handed something in.
+fn with_check(world: &World) -> (String, impl Fn() -> Value) {
+    let host = world.host();
+    let project = host.add_project_with(&world.place, &until_passes());
+    let prepared = world.data("prepared").join(&project);
+    fs::create_dir_all(prepared).unwrap();
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let of = task.clone();
+    let check = move || phase(&host.task(&of), BUILD)["checks"][0].clone();
+    (project, check)
+}
+
+#[test]
+fn a_check_waits_for_room_and_costs_no_attempt() {
+    let world = World::new(PLENTY);
+    world
+        .place
+        .script("implement", &(world.until_go() + FINISH));
+    let (project, check) = with_check(&world);
+    until("the worker runs", || !all(&world.data("work")).is_empty());
+    world.free(LITTLE);
+    world.go();
+    let says =
+        "The disk has 5 GB free, and this needs 10.1 GB, so it runs by itself once there is room.";
+    until("it says why", || check()["output"] == says);
+    assert_eq!(check()["state"], "waiting");
+    assert!(all(&world.data("checks")).is_empty());
+    fs::write(world.data("prepared").join(project).join("passes"), "").unwrap();
+    world.free(PLENTY);
+    until("it runs by itself", || check()["state"] == "pass");
+    assert_eq!(check()["attempt"], 1);
+}
+
+/// What the disk did says nothing about the work. The second time the owner has to know.
+#[test]
+fn a_check_that_the_disk_ended_runs_again_and_never_fails_for_that() {
+    let world = World::new(PLENTY);
+    let (_, check) = with_check(&world);
+    // One that is stopped before its guard listens says that nobody knows what is left of it.
+    let runs = || state(&check()) == "running" && has(&world.data("checks"), "began");
+    until("it runs", runs);
+    world.free(NOTHING);
+    until("it ends and waits", || {
+        state(&check()) == "waiting" && all(&world.data("checks")).is_empty()
+    });
+    assert!(text(&check()["output"]).starts_with("The disk has 0.4 GB free"));
+    world.free(PLENTY);
+    until("it runs again", runs);
+    world.free(NOTHING);
+    until("the owner has it", || state(&check()) == "unknown");
+    let told = check()["output"].clone();
+    assert!(
+        text(&told).contains("That says nothing about the work. It ran twice"),
+        "{told}"
+    );
+    until("its folders go", || all(&world.data("checks")).is_empty());
+}
+
+#[test]
+fn a_trial_waits_and_a_stop_ends_that_too() {
+    let world = World::new(LITTLE);
+    let host = world.host();
+    let path = format!("/api/projects/{}/trials", world.project());
+    let check = json!({ "name": "Trial", "command": ["sh", "-c", "echo Fine"] });
+    let newest = || host.get(&path)[0].clone();
+    let tap = |before: Option<Value>| {
+        let mut body = json!({ "check": check, "base": "main" });
+        if let Some(before) = before {
+            body["newest"] = before["id"].clone();
+        }
+        host.tap(&path, &body);
+    };
+    let waits = || {
+        newest()["output"]
+            .as_str()
+            .is_some_and(|says| says.contains("runs by itself"))
+    };
+    tap(None);
+    until("it says why", waits);
+    host.tap(
+        &format!("{path}/stop"),
+        &json!({ "trialId": newest()["id"] }),
+    );
+    until("it ends", || newest()["state"] != "running");
+    tap(Some(newest()));
+    until("it waits", waits);
+    world.free(PLENTY);
+    until("it passes", || newest()["state"] == "pass");
+}
+
+/// The agent could not work, and nobody says that it was the agent's fault. What it had saved is there.
+#[test]
+fn a_full_disk_while_an_agent_works_loses_no_save_and_says_what_happened() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let saves = "call take_messages {}\nwrite quiet.txt Saved.\n\
+        call save_progress {\"note\": \"Half of it\"}\n";
+    let script = format!(
+        "== run 1\n{saves}{}crash 3\n== run 2\n{FINISH}",
+        world.until_go()
+    );
+    world.place.script("implement", &script);
+    let project = world.project();
+    let task = host.tap(
+        &format!("/api/projects/{project}/tasks"),
+        &json!({
+            "title": "Quiet hours", "outcome": "At night nothing rings.",
+            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "design": DESIGN,
+        }),
+    );
+    // Orchard may try again by itself twice, but not for this.
+    let mut yes = approval(&task);
+    yes["startsItself"] = json!({
+        "accountId": STAND_IN, "signedIn": STAND_IN, "phases": seen_phases(&task, &[BUILD]),
+        "startsFrom": host.starts_from(&task), "before": before(&task), "tries": 2,
+    });
+    let id = text(&task["id"]).to_owned();
+    host.tap(&format!("/api/tasks/{id}/approve"), &yes);
+    host.until(&id, BUILD, |phase| phase["save"]["number"] == 1);
+    world.free(NOTHING);
+    world.go();
+    let ended = host.until_status(&id, BUILD, "stopped");
+    let run = phase(&ended, BUILD)["run"].clone();
+    let why = text(&run["detail"]);
+    let says = "The disk had only 0.4 GB free when it ended, so it may not have been able to work or \
+        to save. What it had saved is kept. Make room, and then continue it.";
+    assert!(why.starts_with(says), "{why}");
+    assert_eq!(phase(&ended, BUILD)["save"]["number"], 1);
+    world.free(PLENTY);
+    stays("nothing tries again by itself", || world.runs() == 1);
+    host.resume(&id, BUILD);
+    host.until_status(&id, BUILD, "result");
+}
+
+/// Git says that the disk is full when the edits of a run should be kept. They wait in their folder,
+/// and are not moved to where the owner has to look after them.
+#[test]
+fn edits_that_find_no_room_are_kept_a_little_later() {
+    let world = World::new(PLENTY);
+    let full = world.place.path("full");
+    world.place.before_git(&format!(
+        "if [ -e '{}' ]; then for one in \"$@\"; do case $one in add|hash-object|write-tree|\
+         commit-tree) echo 'fatal: write error: No space left on device' >&2; exit 128;; esac; \
+         done; fi",
+        full.display()
+    ));
+    let host = world.host();
+    world.place.script(
+        "implement",
+        "call get_brief {}\nwrite only-here.txt Valuable.\nfinish\n",
+    );
+    let task = host.add_task(&world.project(), "Quiet hours");
+    fs::write(&full, "").unwrap();
+    host.start_phase(&task, BUILD);
+    let one = || phase(&host.task(&task), BUILD).clone();
+    until("the log says so", || {
+        host.log_text(&one()).contains("nearly full")
+    });
+    sleep(Duration::from_secs(2));
+    let log = host.log_text(&one());
+    assert_eq!(log.matches("nearly full").count(), 1, "{log}");
+    let work = all(&world.data("work"));
+    assert!(work[0].join("only-here.txt").is_file());
+    assert!(all(&world.data("kept")).is_empty());
+
+    fs::remove_file(&full).unwrap();
+    until("they are kept", || one()["run"]["setAside"]["files"] == 1);
+    until("the folder goes", || world.made().is_empty());
+    assert!(all(&world.data("kept")).is_empty());
+}
+
+/// A folder that could not go is tried again and does not wait for the next start of Orchard.
+#[test]
+fn folders_that_could_not_go_are_removed_later() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let shut = "call take_messages {}\nrun mkdir -p build/shut/in\nrun chmod 500 build/shut\n";
+    world.place.script("implement", &format!("{shut}{FINISH}"));
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    host.until_status(&task, BUILD, "result");
+    until("nothing is left", || world.made().is_empty());
+}
+
+/// Ages count at once, so that everything goes that may.
+const AT_ONCE: &str = "downloads=0|read copies=0|just asked=0|half packs=0|clean up=300";
+
+fn at_once() -> String {
+    format!("{LIMITS}|sweep=500|look for room=100|{AT_ONCE}")
+}
+
+/// So often that it certainly came by.
+fn cleaned() {
+    sleep(Duration::from_millis(1500));
+}
+
+fn read_a_folder(world: &World) -> Value {
+    let commit = world.place.git(&["rev-parse", "HEAD"]);
+    let repo = world.place.repo();
+    let begin = json!({
+        "text": "What is this?", "accountId": STAND_IN, "signedIn": STAND_IN, "folder": repo,
+        "git": repo.join(".git"), "commit": commit.trim(),
+    });
+    let thread = world.host().tap("/api/threads", &begin);
+    let path = format!("/api/threads/{}", text(&thread["id"]));
+    until("its agent ends", || {
+        let now = world.host().get(&path);
+        now["status"] != "working" && now["isEnding"] == false
+    });
+    thread
+}
+
+const ANSWERS: &str = "call take_messages {}\n\
+    call reply_to_owner {\"answers\": 1, \"text\": \"Bells.\"}\n\
+    call finish {\"note\": \"Said it\"}\nfinish\n";
+
+#[test]
+fn what_only_makes_orchard_faster_goes_and_comes_back() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let thread = read_a_folder(&world);
+    let project = world.project();
+    let copies = world.data("private/folders");
+    assert_eq!(all(&copies).len(), 1);
+    let prepared = world.data("prepared").join(&project);
+    let prepare = || {
+        fs::create_dir_all(prepared.join("orchard")).unwrap();
+        fs::write(prepared.join("orchard/bun.lock"), "0".repeat(40)).unwrap();
+        fs::write(prepared.join("large"), "Downloads").unwrap();
+    };
+    prepare();
+    // Within their limits everything stays.
+    world.stop();
+    world.start(&[]);
+    cleaned();
+    assert_eq!(
+        (all(&copies).len(), prepared.join("large").exists()),
+        (1, true)
+    );
+
+    // A crash right after they were moved away, and the next Orchard finishes that.
+    for (point, folder) in [
+        ("downloads moved away", world.data("prepared")),
+        ("read copy moved away", copies.clone()),
+    ] {
+        world.stop();
+        let own = [("ORCHARD_LIMITS", &*at_once()), ("ORCHARD_DIE_AT", point)];
+        world.start(&own);
+        until("it dies", || world.host().try_get("/api/inbox").is_none());
+        world.host.take().unwrap().died();
+        let halves = all(&folder).into_iter();
+        let halves = halves.filter(|one| one.extension().is_some_and(|end| end == "old"));
+        assert_eq!(halves.count(), 1, "{point}");
+        world.start(&[]);
+        until("the rest goes", || {
+            all(&folder)
+                .iter()
+                .all(|one| one.extension().is_none_or(|end| end != "old"))
+        });
+    }
+    assert!(all(&copies).is_empty(), "{:?}", all(&copies));
+    assert!(!prepared.join("large").exists());
+
+    // The thread gets its copy again, and a check says why it may miss something.
+    let path = format!("/api/threads/{}", text(&thread["id"]));
+    let now = world.host().get(&path);
+    let asks = json!({
+        "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 1, "working": false,
+        "newest": now["newest"], "text": "And now?",
+    });
+    world.host().tap(&format!("{path}/messages"), &asks);
+    until("it answers", || {
+        world.host().get(&path)["status"] != "working"
+    });
+    assert_eq!(all(&copies).len(), 1);
+    world.stop();
+    prepare();
+    let limits = at_once();
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    until("they are cleared", || !prepared.join("large").exists());
+    let trials = format!("/api/projects/{project}/trials");
+    let check = json!({ "name": "Trial", "command": ["sh", "-c", "exit 1"] });
+    world
+        .host()
+        .tap(&trials, &json!({ "check": check, "base": "main" }));
+    let trial = || world.host().get(&trials)[0].clone();
+    until("it fails", || trial()["state"] == "fail");
+    let says = trial()["output"].clone();
+    assert!(
+        text(&says).contains("Orchard cleared the downloads of this project"),
+        "{says}"
+    );
+}
+
+/// Everything here stands in a project that did real work. All limits are over, and it all stays.
+#[test]
+fn nothing_goes_that_could_be_the_only_copy() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let project = world.project();
+    // A kept folder: git cannot save another repository in it.
+    let holds = "call get_brief {}\nrun git init --quiet inner\nwrite inner/only-here.txt Valuable.\n\
+        write aside.txt Unsaved.\nfinish\n";
+    world.place.script("implement", holds);
+    let host = world.host();
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, BUILD);
+    host.until_status(&task, BUILD, "stopped");
+    until("it is kept", || !all(&world.data("kept")).is_empty());
+    // A commit that the owner took out of their repository since is only in the copy that threads read.
+    world
+        .place
+        .git(&["commit", "--quiet", "--no-verify", "--message=Lost"]);
+    read_a_folder(&world);
+    world.place.git(&["reset", "--quiet", "--soft", "HEAD~1"]);
+    world
+        .place
+        .git(&["reflog", "expire", "--expire=now", "--all"]);
+    world.place.git(&["prune", "--expire=now"]);
+    world.stop();
+
+    // Downloads without a note of Orchard's command: nobody knows how they came here.
+    let own = world.data("prepared").join(&project);
+    fs::create_dir_all(&own).unwrap();
+    // And what no part of this version writes in this test.
+    let mut stays_there = vec![
+        own.join("large"),
+        world.data("private/before/55/orchard.db"),
+        world.data("private/before/55/projects/p1.git/HEAD"),
+        world.data("private/notes/p1.git/notes.md"),
+        world.data("private/plugins/fake/sign-in"),
+        world.data("private/evidence").join("a".repeat(64)),
+        world.data("kept/p99-1/only-here.txt"),
+        world.data("kept/.p99-2.12-0.old/only-here.txt"),
+        world.data("private/projects/.p9.git.12-0.old/HEAD"),
+        world.data("something/of-the-owner.txt"),
+        world.data("work/notes-of-the-owner"),
+    ];
+    for file in &stays_there {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "Valuable").unwrap();
+    }
+    stays_there.extend(all(&world.data("kept")));
+    stays_there.extend(all(&world.data("private/projects")));
+    stays_there.extend(all(&world.data("private/folders")));
+    stays_there.push(world.data("private/threads.git/HEAD"));
+    stays_there.push(world.data("private/orchard.db"));
+    let limits = at_once();
+    for _ in 0..2 {
+        world.start(&[("ORCHARD_LIMITS", &limits)]);
+        cleaned();
+        world.stop();
+    }
+    for one in &stays_there {
+        assert!(one.exists(), "{} is gone", one.display());
+    }
+    let copy = world
+        .data("private/projects")
+        .join(format!("{project}.git"));
+    let refs = git(&copy, &["for-each-ref", "--format=%(refname)"]);
+    assert!(refs.contains("refs/orchard/"), "{refs}");
+    git(&copy, &["fsck", "--full", "--strict"]);
+}
+
+/// While a thread uses its copy, and while its worker works in its folder, neither goes.
+#[test]
+fn nothing_goes_that_is_in_use() {
+    let limits = at_once();
+    let world = World::with(PLENTY, &[("ORCHARD_LIMITS", &limits)]);
+    let host = world.host();
+    host.allow_spending();
+    world
+        .place
+        .script("thread", "call take_messages {}\nhang\n");
+    world.place.script(
+        "implement",
+        "call take_messages {}\nwrite unsaved.txt Work.\nhang\n",
+    );
+    let commit = world.place.git(&["rev-parse", "HEAD"]);
+    let repo = world.place.repo();
+    let begin = json!({
+        "text": "What is this?", "accountId": STAND_IN, "signedIn": STAND_IN, "folder": repo,
+        "git": repo.join(".git"), "commit": commit.trim(),
+    });
+    host.tap("/api/threads", &begin);
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("both work", || {
+        let work = all(&world.data("work"));
+        work.len() == 2 && work.iter().any(|one| one.join("unsaved.txt").is_file())
+    });
+    let before = (world.made(), all(&world.data("private/folders")));
+    assert_eq!(before.1.len(), 1);
+    cleaned();
+    assert_eq!((world.made(), all(&world.data("private/folders"))), before);
+}
+
+/// Leftovers have exact names, and only the data folder itself counts, whatever a link says.
+#[test]
+fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
+    let mut world = World::new(PLENTY);
+    let project = world.project();
+    world.stop();
+    let mut goes: Vec<_> = [
+        "work",
+        "scratch",
+        "readable",
+        "checks",
+        "prepared",
+        "private/runs",
+        "private/plugin-notes",
+        "private/folders",
+    ]
+    .iter()
+    .flat_map(|name| [".p7-1.12-0.old", ".p7-2.12-3.new"].map(|half| world.data(name).join(half)))
+    .collect();
+    goes.push(world.data("private/projects/trial-7.git"));
+    goes.push(world.data("private/projects/.trial-7.git.12-0.old"));
+    for folder in &goes {
+        fs::create_dir_all(folder.join("inside")).unwrap();
+        fs::write(folder.join("inside/file"), "Half").unwrap();
+    }
+    let evidence = world
+        .data("private/evidence")
+        .join(format!("{}.new", "a".repeat(64)));
+    fs::write(&evidence, "Half").unwrap();
+    goes.push(evidence);
+    let copy = world
+        .data("private/projects")
+        .join(format!("{project}.git"));
+    let half = copy.join("objects/pack/tmp_pack_abc");
+    fs::create_dir_all(half.parent().unwrap()).unwrap();
+    fs::write(&half, "Half").unwrap();
+    let old = Command::new("touch")
+        .args(["-t", "202601010000"])
+        .arg(&half)
+        .status();
+    assert!(old.unwrap().success());
+    goes.push(half);
+
+    // Another Orchard, and folders of the owner that a link here leads to.
+    let outside = world.place.path("outside");
+    let other = [
+        "work/p1-1",
+        "work/.p1-1.12-0.old",
+        "checks/p1-1",
+        "scratch/.p1-1.12-0.new",
+    ];
+    for one in other {
+        fs::create_dir_all(outside.join(one)).unwrap();
+        fs::write(outside.join(one).join("file"), "Not yours").unwrap();
+    }
+    symlink(outside.join("work"), world.data("work/p8-1")).unwrap();
+    symlink(outside.join("work"), world.data("scratch/.p8-1.12-0.old")).unwrap();
+    world.start(&[]);
+    until("all of it is gone", || {
+        goes.iter().all(|one| fs::symlink_metadata(one).is_err())
+    });
+    let whole = |outside: &Path| {
+        other
+            .iter()
+            .all(|one| outside.join(one).join("file").is_file())
+    };
+    assert!(whole(&outside));
+
+    // A whole folder of Orchard's own can be a link too. Then nothing behind it is Orchard's.
+    world.stop();
+    for name in ["work", "scratch"] {
+        fs::rename(world.data(name), world.place.path(&format!("own-{name}"))).unwrap();
+        symlink(outside.join(name), world.data(name)).unwrap();
+    }
+    let limits = at_once();
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    cleaned();
+    assert!(whole(&outside));
+    world.stop();
+}

@@ -33,7 +33,9 @@ use tokio::{
 use super::{
     Orchard, Reply, SPACE,
     accounts::Tools,
-    blocking, fault,
+    blocking,
+    disk_room::{Door, Taken},
+    fault,
     held_room::HeldRoom,
     lock, places,
     reading::{PART, Reading},
@@ -173,6 +175,12 @@ struct Watched {
     told_until: Option<Deadline>,
     /// Only through a plugin, while Orchard cannot see its agent.
     unseen: Option<OutOfSight>,
+    /// Why nothing of it is made yet: there is no room on the disk.
+    waits: Option<String>,
+    /// Room on the disk that is kept for it until its folder is there.
+    taken: Option<Taken>,
+    /// Something of it may run.
+    began: bool,
     /// Only for a Lead: the results that it can read, by their IDs.
     reading: HashMap<String, Reading>,
     /// How many bytes its agent gets whole in one answer.
@@ -243,6 +251,9 @@ impl Live {
             last_sign: None,
             told_until: None,
             unseen: None,
+            waits: None,
+            taken: None,
+            began: false,
             reading: HashMap::new(),
             longest: PART,
             answers: HashMap::new(),
@@ -315,6 +326,51 @@ impl Live {
         unseen
             .filter_map(|(key, one)| Some((key.clone(), one.unseen.clone()?)))
             .collect()
+    }
+
+    /// Why it waits for room on the disk, or that it does not. Returns whether that is news.
+    pub fn waits(&self, worker: &Worker, why: Option<String>) -> bool {
+        let mut live = lock(&self.0);
+        let Some(one) = live.get_mut(&key(worker)) else {
+            return false;
+        };
+        let is_news = one.waits != why;
+        one.waits = why;
+        is_news
+    }
+
+    /// By phase, for those that wait now. A phase has one run at a time.
+    pub fn waiting(&self) -> BTreeMap<String, String> {
+        let live = lock(&self.0);
+        let waiting = live.iter();
+        waiting
+            .filter_map(|((phase, _), one)| Some((phase.clone(), one.waits.clone()?)))
+            .collect()
+    }
+
+    pub fn holds(&self, worker: &Worker, taken: Taken) {
+        if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
+            one.taken = Some(taken);
+        }
+    }
+
+    /// Its folder is there, so the disk itself says what that takes.
+    pub fn is_laid_out(&self, worker: &Worker) {
+        if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
+            one.taken = None;
+        }
+    }
+
+    /// From here on something of it may run.
+    pub fn begins(&self, worker: &Worker) {
+        if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
+            one.began = true;
+        }
+    }
+
+    fn has_begun(&self, worker: &Worker) -> bool {
+        let live = lock(&self.0);
+        live.get(&key(worker)).is_none_or(|one| one.began)
     }
 
     pub fn asked_for_tools(&self, worker: &Worker) {
@@ -490,6 +546,7 @@ fn is_work(event: &Event) -> bool {
 }
 
 /// How a run ended, for the store.
+#[derive(Clone, Debug)]
 pub struct End {
     pub ending: Ending,
     /// Only [`Because::NoResult`] lets anything start again.
@@ -532,13 +589,24 @@ impl Orchard {
     /// Runs a worker that the store has just made. `who` was signed in to the tool when the store
     /// was asked, see [`super::accounts::Tools::who`]. Returns at once.
     pub(super) fn launch(&self, worker: Worker, account: String, who: Option<String>) {
+        self.launch_with(worker, account, who, None);
+    }
+
+    /// The same for one for which somebody has looked for room already. Any other run waits for it.
+    pub(super) fn launch_with(
+        &self,
+        worker: Worker,
+        account: String,
+        who: Option<String>,
+        room: Option<Taken>,
+    ) {
         fault::point("start recorded");
         let told = self.live.add(&worker);
         if self.is_closing() {
             self.live.end(&worker, Why::Closing);
         }
         self.changed();
-        self.spawn(|orchard| orchard.look_after_run(worker, account, who, told));
+        self.spawn(|orchard| orchard.look_after_run(worker, account, who, room, told));
     }
 
     /// Ends a run that the store has fenced. What is left to do happens in the background.
@@ -558,6 +626,7 @@ impl Orchard {
         worker: Worker,
         account: String,
         who: Option<String>,
+        mut room: Option<Taken>,
         mut told: watch::Receiver<Option<Why>>,
     ) {
         let known = self.of_plugin(&account);
@@ -568,17 +637,51 @@ impl Orchard {
             // An answer to it then asks for a tap more.
             eprintln!("Whom a run works for could not be recorded: {error}");
         }
-        let (end, remains) = match known {
-            Some(known) => self.run_through_plugin(&worker, &known, &mut told).await,
-            None => self.run_itself(&worker, &account, who, &mut told).await,
+        let (end, remains) = loop {
+            if let Some(room) = room.take() {
+                self.live.holds(&worker, room);
+            } else {
+                let door = self.wait_for_room(&worker, &account, who.as_ref(), &mut told);
+                match door.await {
+                    Door::Open => {}
+                    Door::Shut(why) => break (End::told(why), None),
+                    Door::Later => {
+                        self.live.remove(&worker);
+                        return;
+                    }
+                }
+            }
+            let (end, remains) = match &known {
+                Some(known) => self.run_through_plugin(&worker, known, &mut told).await,
+                None => (self.run_itself(&worker, &account, who.clone(), &mut told)).await,
+            };
+            self.live.is_laid_out(&worker);
+            // The disk can fill up while its folder is made. Nothing of it ran, so it waits after all.
+            let could_not = end.reason == Some(Because::NotStarted) && remains.is_none();
+            if could_not && !self.live.has_begun(&worker) && self.lacks_room(&worker).await {
+                continue;
+            }
+            break (end, remains);
         };
-        if let Err(refusal) = self.settle(&worker, end, remains).await {
-            self.not_finished(&worker, &refusal).await;
-        }
+        self.settle_or_again(&worker, end, remains).await;
         self.live.remove(&worker);
         self.programs.forget(&worker);
         self.changed();
         self.after_run(&worker).await;
+    }
+
+    /// If it does not work, [`super::repair`] tries it again a minute later, with the same end.
+    pub(super) async fn settle_or_again(
+        &self,
+        worker: &Worker,
+        end: End,
+        remains: Option<Remains>,
+    ) {
+        self.remember_end(worker, end.clone());
+        match self.settle(worker, end, remains).await {
+            Ok(()) => self.forget_end(worker),
+            Err(refusal) => self.not_finished(worker, &refusal).await,
+        }
     }
 
     async fn run_itself(
@@ -636,6 +739,7 @@ impl Orchard {
             };
         }
         let mut assignment = self.assignment(worker, &standing).await?;
+        self.live.is_laid_out(worker);
         fault::point("copied");
         if let RunFor::Task { project, .. } = &standing.is_for {
             let project = self.project_view(project).await?;
@@ -653,6 +757,7 @@ impl Orchard {
         if stopped(told) {
             return Ok(None);
         }
+        self.live.begins(worker);
         let token = secret::random::<32>();
         if !self.store.admit(worker, &hash(&token)).await? {
             return Ok(None);
@@ -1015,6 +1120,10 @@ impl Orchard {
 
     /// What the end of a process says about the run.
     pub(super) async fn meaning(&self, worker: &Worker, exit: Exit, why: Option<Why>) -> End {
+        self.with_the_disk(self.what_it_means(worker, exit, why).await)
+    }
+
+    async fn what_it_means(&self, worker: &Worker, exit: Exit, why: Option<Why>) -> End {
         match why {
             Some(Why::NoTools) => {
                 let end = End::new(Ending::Failed, Why::NoTools.words());
@@ -1143,7 +1252,12 @@ impl Orchard {
         self.store.confirm_stopped(worker).await?;
         fault::point("run stopped");
         self.keep_edits(worker).await?;
-        self.tidy(worker).await
+        // Its edits are safe, so from here on nothing but its folders is left to do.
+        let tidied = self.tidy(worker).await;
+        if tidied.is_err() {
+            self.untidy(worker);
+        }
+        tidied
     }
 
     /// Tries until nothing of a run is left. What an earlier try saw counts too, because it may
@@ -1240,6 +1354,8 @@ impl Orchard {
         if fault::fails("edits kept") {
             return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
         }
+        self.places.only_inside(&self.places.work(worker))?;
+        self.places.only_inside(&self.places.kept(worker))?;
         let standing = self.standing(worker).await?;
         let copy = self.copy_for(&standing).await?;
         let (folder, keep) = (self.places.work(worker), self.places.kept(worker));
@@ -1267,6 +1383,15 @@ impl Orchard {
                         left_out: left_out(&aside.left_out),
                         unreadable: None,
                     })
+                }
+                // The folder can be read, so it is no loss, only later. This frees the room of all that
+                // was built in there, which the folder would keep for good if it was moved.
+                Err(orchard_runner::Error::NoRoom(_)) => {
+                    // The same words each time, so that the log has them once.
+                    let why = "The disk of this computer is nearly full. What it left unsaved stays \
+                               in its folder until there is room, and Orchard tries again every \
+                               minute";
+                    Err(orchard_runner::Error::NoRoom(why.into()))
                 }
                 // Nobody can read or save it, so it stays exactly as it is, somewhere else.
                 Err(error) => {
@@ -1385,6 +1510,7 @@ impl Orchard {
     /// written down instead.
     async fn put_away(&self, worker: &Worker) -> Reply<()> {
         let folder = self.places.work(worker);
+        self.places.only_inside(&folder)?;
         if folder.exists() {
             let standing = self.standing(worker).await?;
             let copy = self.copy_for(&standing).await?;
@@ -1411,6 +1537,9 @@ impl Orchard {
             self.places.runs().join(places::run_name(worker)),
             self.places.plugin_notes().join(places::run_name(worker)),
         ];
+        for folder in &used {
+            self.places.only_inside(folder)?;
+        }
         blocking(move || {
             used.iter()
                 .try_for_each(|folder| orchard_runner::remove(folder))

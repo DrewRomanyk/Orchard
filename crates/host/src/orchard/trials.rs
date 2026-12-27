@@ -8,12 +8,19 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 use orchard_store::{ProjectCheck, ProjectView};
 
 use super::{
-    Orchard, Reply, checks::Outcome, lock, nothing_here, owner::outdated, owner::sent_before, show,
+    Orchard, Reply,
+    checks::{LOOK_FOR_ROOM, Outcome},
+    disk_room::{Taken, for_a_check},
+    fault, lock, nothing_here,
+    owner::outdated,
+    owner::sent_before,
+    show,
 };
 use crate::types::{CheckState, Problem, Refusal, Trial, TryCheck};
 
@@ -133,13 +140,49 @@ impl Orchard {
         let commit = self.newest_of(&view, base).await?;
         self.set_trial(project, id, |trial| trial.commit = Some(commit.clone()));
         let mut closing = self.closing.subscribe();
-        let running = self.run_check(project, &commit, check, stop.clone());
+        let Some(room) = self.room_for_trial(project, id, &stop).await else {
+            return Ok(match self.is_closing() {
+                true => Outcome::LeftOver,
+                false => Outcome::Stopped(String::new()),
+            });
+        };
+        let running = self.run_check(project, &commit, check, stop.clone(), room);
         tokio::pin!(running);
         tokio::select! {
             ended = &mut running => return ended,
             _ = closing.wait_for(|closing| *closing) => stop.store(true, Ordering::SeqCst),
         }
         running.await
+    }
+
+    /// Waits until there is room for it. `None` if it is not wanted any more.
+    async fn room_for_trial(&self, project: &str, id: &str, stop: &AtomicBool) -> Option<Taken> {
+        let mut said = None;
+        let mut looked: Option<Instant> = None;
+        loop {
+            if stop.load(Ordering::SeqCst) || self.is_closing() {
+                return None;
+            }
+            let again = fault::limit("look for room", LOOK_FOR_ROOM);
+            if looked.is_none_or(|at| at.elapsed() >= again) {
+                looked = Some(Instant::now());
+                let line = match self.room_for_check(project).await {
+                    Ok(room) => {
+                        if said.is_some() {
+                            self.set_trial(project, id, |trial| trial.output = None);
+                        }
+                        return Some(room);
+                    }
+                    Err(lack) => Some(for_a_check(lack)),
+                };
+                if said != line {
+                    said.clone_from(&line);
+                    self.set_trial(project, id, |trial| trial.output = line);
+                }
+            }
+            // The owner can stop it, and does not wait long for that.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 
     fn set_trial(&self, project: &str, id: &str, set: impl FnOnce(&mut Trial)) {

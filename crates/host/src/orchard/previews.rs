@@ -18,7 +18,10 @@ use orchard_runner::{Attempt, Commit, GuardCommand, Network, Project, Sandbox, S
 use tokio::runtime::Handle;
 
 use super::{
-    Orchard, Reply, SPACE, blocking, checks, fault, lock, nothing_here,
+    Orchard, Reply, SPACE, blocking,
+    checks::{self, LOOK_FOR_ROOM},
+    disk_room::{Taken, for_a_check},
+    fault, lock, nothing_here,
     owner::{outdated, sent_before},
     show,
 };
@@ -50,6 +53,8 @@ const PATIENCE: Duration = Duration::from_secs(2 * 60);
 const LONGEST: Duration = Duration::from_secs(60 * 60);
 
 const BY_OWNER: &str = "You stopped it.";
+const NO_ROOM: &str = "Orchard stopped it, because the disk of this computer was full. Make room, and \
+    then try it again.";
 const TOO_LONG: &str = "It ran for an hour.";
 const DECIDED: &str = "This result is decided, or there is a newer one.";
 const NO_ANSWER: &str = "Nothing answered within two minutes. The program has to listen on the \
@@ -224,6 +229,10 @@ impl Orchard {
         if let Err(why) = self.still_wanted(wanted, here) {
             return Ok((why, String::new()));
         }
+        let Some(taken) = self.room_for_preview(wanted, here) else {
+            let why = self.still_wanted(wanted, here).err();
+            return Ok((why.unwrap_or_else(|| BY_OWNER.into()), String::new()));
+        };
         let sandbox = Sandbox::try_out(&self.places.private())?;
         let Some(way) = system::Way::free()? else {
             let (first, last) = (PREVIEW_PORTS.start(), PREVIEW_PORTS.end());
@@ -236,7 +245,9 @@ impl Orchard {
         let run = || {
             let network = Network::Port(port);
             let (project, commit) = (&wanted.project, &wanted.commit);
-            let mut room = self.room_for(project, copy, commit, &attempt, sandbox, network)?;
+            let laid_out = self.room_for(project, copy, commit, &attempt, sandbox, network);
+            drop(taken);
+            let mut room = laid_out?;
             let own = [
                 ("PORT", port.to_string()),
                 // The page shows plain text.
@@ -272,6 +283,30 @@ impl Orchard {
             true => (why, printed),
             false => (format!("{why} {NOBODY_KNOWS}"), printed),
         })
+    }
+
+    /// Waits until there is room for it. `None` if it is not wanted any more.
+    fn room_for_preview(&self, wanted: &Wanted, here: &Handle) -> Option<Taken> {
+        let mut said = false;
+        loop {
+            let lack = match here.block_on(self.room_for_check(&wanted.project)) {
+                Ok(room) => {
+                    if said {
+                        self.set_preview(&wanted.id, &wanted.project, |one, _| one.output = None);
+                    }
+                    return Some(room);
+                }
+                Err(lack) => for_a_check(lack),
+            };
+            said = true;
+            self.set_preview(&wanted.id, &wanted.project, |one, _| {
+                one.output = Some(lack);
+            });
+            self.pause(fault::limit("look for room", LOOK_FOR_ROOM), &wanted.stop);
+            if self.still_wanted(wanted, here).is_err() {
+                return None;
+            }
+        }
     }
 
     /// Shows the link as long as only this program answers there. Returns why it has to end.
@@ -348,6 +383,9 @@ impl Orchard {
     async fn not_wanted(&self, wanted: &Wanted) -> Option<Look> {
         if self.is_called_off(&wanted.stop) {
             return Some(Look::Over(BY_OWNER.into()));
+        }
+        if self.is_crowded() {
+            return Some(Look::Over(NO_ROOM.into()));
         }
         let waits = (self.store).waits_for_owner(SPACE, &wanted.result, wanted.commit.as_str());
         match waits.await {

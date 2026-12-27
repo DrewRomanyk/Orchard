@@ -50,6 +50,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `go-back` | The same |
 | `killed-host` | The same, and `ps` |
 | `held-checks` | The same, and `ps` |
+| `room-on-the-disk` | The same |
 | `plugin-runs` | The same |
 | `run-through-a-plugin` | The same |
 | `project-settings` | The same |

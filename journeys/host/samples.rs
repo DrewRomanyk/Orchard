@@ -424,7 +424,8 @@ pub fn summary() -> TaskSummary {
         title: s("Quiet hours"),
         workflow: s("Build a change"),
         updated_at: s(AT),
-        phases: all(PhaseStatus::ALL, |status| PhaseLine {
+        phases: all(PhaseStatus::ALL, |status| {
+            PhaseLine {
             id: s("p-1"),
             name: s("Build"),
             status,
@@ -432,6 +433,11 @@ pub fn summary() -> TaskSummary {
                 since: s(AT),
                 why: s("The plugin t3-code cannot see this agent now."),
             }),
+            no_room: (status == PhaseStatus::Working).then(|| {
+                s("The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there \
+                   is room.")
+            }),
+        }
         }),
         stage: TaskStage::Open,
         waits: vec![WaitLine {
