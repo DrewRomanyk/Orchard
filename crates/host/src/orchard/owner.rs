@@ -10,7 +10,7 @@ use std::{
     time::Instant,
 };
 
-use orchard_core::{Budget as Spending, RunFor, pace, phase::Blocker, question::Refused};
+use orchard_core::{Budget as Spending, RunFor, phase::Blocker, question::Refused};
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -21,7 +21,7 @@ use orchard_store::{
 
 use super::{
     Orchard, Reply, SPACE,
-    accounts::Ask,
+    accounts::{Ask, pace_at},
     asks::{self, For},
     beforehand::may_use,
     blocking, brief, bundles, fault,
@@ -1191,12 +1191,7 @@ impl OwnerDesk for Orchard {
             Ok(found) => {
                 shown.more = found.more;
                 for one in found.limits {
-                    let limit = pace::Limit {
-                        left: one.left,
-                        lasts: one.lasts.map(|minutes| i64::from(minutes) * 60),
-                        resets: one.resets,
-                    };
-                    let pace = pace::pace(limit, read.read, super::runs::now() / 1000);
+                    let pace = pace_at(&one, read.read, super::runs::now() / 1000);
                     let moment = async |at: Option<i64>| match at {
                         Some(at) => self.store.moment(at).await,
                         None => Ok(None),

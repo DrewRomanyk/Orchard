@@ -11,7 +11,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_core::{AccountKind as Plan, Budget as Spending, RoutePolicy, beforehand::runs_as};
+use orchard_core::{
+    AccountKind as Plan, Budget as Spending, RoutePolicy,
+    beforehand::runs_as,
+    pace::{self, Pace},
+};
 use orchard_runner::{
     Adapter, Antigravity, Claude, Codex, Goal, GuardCommand, Launch, OnlyGateway, Reader, Route,
     RunFolder, StandIn, WhyNot,
@@ -788,7 +792,13 @@ impl Tools {
             }
             _ => return Err(silent()),
         }
-        let by = tool.by().ok_or_else(silent)?;
+        // Held until it is decided, or the tool could say meanwhile that it is signed out.
+        let known = lock(&tool.answer);
+        let definite = known.definite.as_ref().ok_or_else(silent)?;
+        if let Some(why) = &definite.why_not {
+            return Err(why.clone());
+        }
+        let by = (definite.version.clone(), definite.who.clone());
         let mut left = lock(&tool.left);
         let last = left.last.clone().filter(|read| read.by == by);
         let counts = last.as_ref().is_some_and(|read| !read.counts.passed());
@@ -1240,6 +1250,17 @@ fn played(models: &[OfferedModel], asked: Option<&str>) -> Option<String> {
     let listed = models.iter().find(|one| one.name == asked);
     let full = listed.and_then(|one| one.stands_for.clone());
     Some(full.unwrap_or_else(|| asked.into()))
+}
+
+/// Both in seconds since 1970. What was used until `read` is compared with the time until then, not
+/// until now.
+pub fn pace_at(limit: &orchard_runner::LeftOf, read: i64, now: i64) -> Option<Pace> {
+    let limit = pace::Limit {
+        left: limit.left,
+        lasts: limit.lasts.map(|minutes| i64::from(minutes) * 60),
+        resets: limit.resets,
+    };
+    pace::pace(limit, read, now)
 }
 
 /// Since 1970, as a tool says when a limit starts again.
@@ -1713,6 +1734,34 @@ mod tests {
         *lock(&tool.who) = Some("another".into());
         tools.ask("codex", Ask::Now, AT);
         assert_eq!(left(&tools, "another").unwrap(), "another");
+    }
+
+    #[test]
+    fn the_pace_is_that_of_the_reading_and_not_of_now() {
+        let (tools, tool) = told();
+        tools.ask("codex", Ask::Now, AT);
+        *lock(&tool.left) = Some(Ok(weekly(11)));
+        let before = seconds();
+        left(&tools, "first");
+        let read = tools.left("codex", AT).unwrap().last.unwrap().read;
+        assert!((before..=seconds()).contains(&read));
+
+        // 100 of its 300 minutes are gone, and 39 of a hundred used.
+        let limit = orchard_runner::LeftOf {
+            left: 61,
+            lasts: Some(300),
+            resets: Some(read + 200 * 60),
+            ..weekly(0).limits[0].clone()
+        };
+        let is = |read, now| pace_at(&limit, read, now).map(|pace| pace.is);
+        let later = read + 9 * 60;
+        assert_eq!(is(read, later), Some(pace::Is::Over));
+        assert_eq!(
+            is(later, later),
+            Some(pace::Is::On),
+            "the same use, but read later"
+        );
+        assert_eq!(is(read, read + 10 * 60), None);
     }
 
     /// Issue 483. The owner signed in again in a terminal and tapped nothing here.
