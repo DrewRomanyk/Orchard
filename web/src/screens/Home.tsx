@@ -9,6 +9,7 @@ import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { beginWalk, keepPlaces, useLines, type Waiting } from "../frame/lines.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
+import { GROUPS } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
@@ -20,7 +21,7 @@ import { cn } from "cn";
 import { checksChanged, onlyPassed, useAccept } from "./Accept.tsx";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
 import { approved, BRANCHES_CHANGED, designChanged, olderOf, steeredChanged } from "./facts.ts";
-import { COVERS, Long, Now, saysOf, useList } from "./InShort.tsx";
+import { COVERS, Long, Now, OnItsWay, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
@@ -29,6 +30,7 @@ import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainLis
 import { FoundAt } from "./ReviewText.tsx";
 import { checksFor } from "./Shown.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
+import { Wrong } from "./Wrong.tsx";
 
 // What needs the owner, then what is being worked on. See docs/proposals/calm-pages.md.
 
@@ -283,14 +285,14 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   }
   if (ready) {
     const next = phase?.tries?.next;
-    const few = [checksInShort(checks), ...speaks.flatMap(({ few }) => few ?? [])];
-    const fails = checks.some(({ state }) => state === "fail");
-    const fine = few.length === 1 && checks.length > 0 && checks.every(({ state }) => state === "pass");
+    const [ended, ...few] = [checksInShort(checks), ...speaks.flatMap(({ few }) => few ?? [])];
+    const failed = checks.some(({ state }) => state === "fail");
+    const fine = few.length === 0 && checks.length > 0 && checks.every(({ state }) => state === "pass");
     return draw(
       <>
         {next?.is === "owner" && <p><Inert text={next.says} /></p>}
         {!(yes.asked && isCut(ready)) && <p className={isCut(ready) ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>}
-        {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : fails ? "text-destructive" : "text-foreground")}><Inert text={few.join(" · ")} /></p>}
+        {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : "text-foreground")}>{failed ? <Wrong>{ended}</Wrong> : ended}{few.length > 0 && <Inert text={` · ${few.join(" · ")}`} />}</p>}
       </>,
       <Above>
         <div className="flex max-w-full flex-wrap items-end gap-1.5 @xl:justify-end">
@@ -339,20 +341,24 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
 /** Stands above the link that covers the row, so that its own buttons can be used. */
 const Above = ({ children }: { children: ReactNode }) => <div className="relative z-1 inline-grid max-w-full text-left @xl:justify-items-end @xl:[&_.act>div]:justify-end">{children}</div>;
 
-const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] px-1.5 py-2.75 @xl:min-h-10.5 @xl:py-2.25 @xl:grid-cols-[1rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @4xl:grid-cols-[1rem_minmax(0,34fr)_minmax(0,42fr)_9rem_4rem]";
+const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] px-1.5 py-2.75 @xl:min-h-10.5 @xl:py-2.25 @xl:grid-cols-[1rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @4xl:grid-cols-[1rem_minmax(0,34fr)_minmax(0,42fr)_12rem_4rem]";
 
-/** Everything that somebody does right now, also a question or a result that the Lead looks at. */
-function AtWork({ work: { inbox, tasks }, artifacts }: { work: Work; artifacts: ArtifactSummary[] | undefined }) {
+/** Everything that somebody does right now, also a question or a result that the Lead looks at, and what was accepted and is not finished yet. */
+function AtWork({ work: { inbox, tasks, states }, artifacts }: { work: Work; artifacts: ArtifactSummary[] | undefined }) {
   const items = inbox?.items.filter(({ section, kind }) => section === "working" || section === "waiting" && (kind === "question" || kind === "result")) ?? [];
-  if (!items.length) return null;
+  const accepted = tasks?.filter(({ id }) => states?.get(id) === "on_its_way" && !items.some(({ taskId }) => taskId === id)) ?? [];
+  if (!items.length && !accepted.length) return null;
   return (
     <section aria-labelledby="at-work" className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      <div className="flex min-h-8 items-center gap-2"><h2 id="at-work" className={HEADING}>Being worked on</h2><span className="text-sm text-muted-foreground">{items.length}</span></div>
-      <Table name="Being worked on" heads={["State", "Task", "What happens now", "Who", "Since"]}>
+      <div className="flex min-h-8 items-center gap-2"><h2 id="at-work" className={HEADING}>{GROUPS.working}</h2><span className="text-sm text-muted-foreground">{items.length + accepted.length}</span></div>
+      <Table name={GROUPS.working} heads={["State", "Task", "What happens now", "Who", "Since"]}>
         {items.map((item) => {
           const task = tasks?.find((one) => one.id === item.taskId);
           return <Running key={item.id} item={item} title={task?.title ?? item.title} agent={task?.agent} ticket={ticketOf(item.taskId, artifacts)} />;
         })}
+        {accepted.map((task) => (
+          <AtWorkRow key={task.id} to={href(["tasks", task.id])} ticket={ticketOf(task.id, artifacts)} title={task.title} since={task.updatedAt} now={<OnItsWay task={task} artifacts={artifacts} />} />
+        ))}
       </Table>
     </section>
   );
@@ -363,16 +369,19 @@ function Running({ item, title, agent, ticket }: { item: InboxItem; title: strin
   const phase = useRead(lead ? undefined : paths.read.task(item.taskId)).value?.phaseDetails.find(({ id }) => id === item.phaseId);
   const account = useRead(lead ? undefined : paths.read.accounts).value?.find((one) => one.id === (phase?.run?.accountId ?? agent));
   return (
+    <AtWorkRow to={href(["tasks", item.taskId], { phase: item.phaseId })} ticket={ticket} title={title} since={item.at} now={<Now item={item} />}
+      who={!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.startsWith("On ") ? item.detail.slice(3) : ""} />)} />
+  );
+}
+
+function AtWorkRow({ to, ticket, title, now, who, since }: { to: string; ticket: string | undefined; title: string; now: ReactNode; who?: ReactNode; since: string }) {
+  return (
     <tr role="row" className={cn(ROW, RUNS)}>
       <td role="cell" className="flex p-0"><Glyph state="working" /></td>
-      <td role="cell" className="p-0"><a href={href(["tasks", item.taskId], { phase: item.phaseId })} className={COVERS}><Ticket name={ticket} /><Inert text={title} /></a></td>
-      <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">
-        <Now item={item} />
-      </p></td>
-      <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">
-        {!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.startsWith("On ") ? item.detail.slice(3) : ""} />)}
-      </td>
-      <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={item.at} /></td>
+      <td role="cell" className="p-0"><a href={to} className={COVERS}><Ticket name={ticket} /><Inert text={title} /></a></td>
+      <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">{now}</p></td>
+      <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">{who}</td>
+      <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={since} /></td>
     </tr>
   );
 }

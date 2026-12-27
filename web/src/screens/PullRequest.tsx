@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Becomes, FinishPullRequest, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -14,12 +14,13 @@ import { heard } from "../ui/points.ts";
 import { same, useShown, type Names } from "../ui/shown.ts";
 import { fromWord } from "../ui/kinds.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { actsMore, actsThen, checkWord, count, list, short, withoutOf } from "../ui/words.ts";
+import { actsMore, actsThen, checkWord, count, short, withoutOf } from "../ui/words.ts";
 import { delivered } from "./Drop.tsx";
 import { prState, type PrState } from "./pullRequestView.ts";
 import { PrBadge } from "./PullState.tsx";
 import { Files } from "./Files.tsx";
 import { Asked, Decline, Theirs } from "./Wish.tsx";
+import { Wrong } from "./Wrong.tsx";
 
 const HEAD = "pull-request";
 const Name = ({ of }: { of: string }) => <code><Inert text={of} /></code>;
@@ -319,7 +320,7 @@ export function WhatGoes({ task, project, one, busy, folded = false }: { task: T
       )}
       {/* The sign above the title says it once it is accepted. */}
       {without && (folded || untold) && <p className="note"><b>Accepted<Inert text={without} />.</b>{untold && " Not noted in the text."}</p>}
-      {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed at acceptance:</b> <Inert text={list(sends.notPassed.map((c) => `${c.name} (${checkWord[c.state].toLowerCase()})`))} />.</p>}
+      {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed at acceptance:</b> {sends.notPassed.map((c, i, all) => <Fragment key={c.name}>{i > 0 && (i === all.length - 1 ? " and " : ", ")}<Inert text={c.name} /> ({c.state === "fail" ? <Wrong>{checkWord.fail.toLowerCase()}</Wrong> : checkWord[c.state].toLowerCase()})</Fragment>)}.</p>}
       {of.mergedUnsure && <p className="note"><b>Base branch <Name of={sends.base} /> changed lines merged earlier.</b></p>}
       <Conflicts of={of} />
       <AutoRules of={becomes} />

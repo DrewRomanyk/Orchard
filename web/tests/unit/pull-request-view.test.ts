@@ -296,12 +296,17 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
     links: [link("t1")],
     fields: fields.map((one) => ({ ...one, title: one.name, type: "text" as const })),
   });
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), "Checks running");
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "failed" }])]), "A check failed");
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "review", value: "needed" }])]), "Waiting for approval");
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }])]), "Not ready for review yet");
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }])]), "Checks passed, not merged");
-  assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }])]), "Open pull request");
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), { says: "Checks running" });
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "failed" }])]), { says: "A check failed", wrong: true });
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "review", value: "needed" }])]), { says: "Waiting for approval" });
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }])]), { says: "Not ready for review yet" });
+  // Red only stands beside words that name what failed.
+  const failed = { name: "checks", value: "failed" };
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }, failed])]), { says: "Not ready for review yet" });
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "in_queue", value: true }, failed])]), { says: "In merge queue" });
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "conflicts", value: true }, failed])]), { says: "Has merge conflicts" });
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }])]), { says: "Checks passed, not merged" });
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }])]), { says: "Open pull request" });
   assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }], "unknown")]), undefined);
   assert.equal(onItsWay("t2", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }])]), undefined);
   const flag: ArtifactSummary = {
@@ -313,20 +318,20 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
       { name: "percent", title: "Percent", type: "number", value: 25 },
     ],
   };
-  assert.equal(onItsWay("t1", [flag]), "25% live");
+  assert.deepEqual(onItsWay("t1", [flag]), { says: "25% live" });
 
   // A link that nobody confirmed says nothing about the task.
   const open: Fields = [{ name: "state", value: "open" }, { name: "checks", value: "failed" }];
   const offered = { ...pr(open), links: [{ ...link("t1"), confirmed: false }] };
   assert.equal(onItsWay("t1", [offered]), undefined);
-  assert.equal(onItsWay("t1", [offered, flag]), "25% live");
+  assert.deepEqual(onItsWay("t1", [offered, flag]), { says: "25% live" });
   // With several, none of them speaks for the task, in whatever order they come.
   const closed = pr([{ name: "state", value: "closed" }]);
   assert.equal(onItsWay("t1", [pr(open), closed]), undefined);
   assert.equal(onItsWay("t1", [closed, pr(open), flag]), undefined);
   assert.equal(onItsWay("t1", [flag, { ...flag, id: "a3" }]), undefined);
   // What is live says nothing while the work is not in, or nobody knows whether it is.
-  assert.equal(onItsWay("t1", [flag, closed]), "Closed without merging");
+  assert.deepEqual(onItsWay("t1", [flag, closed]), { says: "Closed without merging" });
   assert.equal(onItsWay("t1", [flag, pr(open, "unknown")]), undefined);
-  assert.equal(onItsWay("t1", [flag, pr([{ name: "state", value: "merged" }])]), "25% live");
+  assert.deepEqual(onItsWay("t1", [flag, pr([{ name: "state", value: "merged" }])]), { says: "25% live" });
 });

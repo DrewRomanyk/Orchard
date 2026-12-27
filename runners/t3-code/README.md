@@ -52,7 +52,7 @@ It is Node 22.13 or newer without packages, like the [extensions](../../extensio
 Tried step by step with a second T3 Code 0.1.17 on a Mac, never with the owner's.
 
 1. **Start T3 Code** and sign in to Codex, Antigravity or Claude there.
-2. **Start Orchard with the plugin,** `orchard serve --runner runners/t3-code`. On the Accounts page, look at what it runs and gets, and agree to it. Before that Orchard does not run it, not even to ask what it offers. After each update of the plugin it asks once again, as with version 0.3.0, which says whether somebody wrote to the agent. The account stays confirmed. Take the plugin and Orchard always from the same build, also when you go back to an older one: an Orchard refuses the answers of a plugin that is newer than itself. Then start the sign-in. `<folder>` is the plugin's own folder, `private/plugins/t3-code` in Orchard's data folder. The Accounts page shows the whole command.
+2. **Start Orchard with the plugin,** `orchard serve --runner runners/t3-code`. On the Agents and plans page, look at what it runs and gets, and agree to it. Before that Orchard does not run it, not even to ask what it offers. After each update of the plugin it asks once again, as with version 0.3.0, which says whether somebody wrote to the agent. The account stays confirmed. Take the plugin and Orchard always from the same build, also when you go back to an older one: an Orchard refuses the answers of a plugin that is newer than itself. Then start the sign-in. `<folder>` is the plugin's own folder, `private/plugins/t3-code` in Orchard's data folder. The Agents and plans page shows the whole command.
 
    ```sh
    ORCHARD_PLUGIN_DATA=<folder> node --disable-warning=ExperimentalWarning runners/t3-code/sign-in.mjs
@@ -72,11 +72,11 @@ Tried step by step with a second T3 Code 0.1.17 on a Mac, never with the owner's
    - Press **Approve Full access**.
 5. **Look for "Orchard is signed in."** The browser says it, and the first window adds for how many days. If you chose less than Full access, both say that Orchard is not signed in, and nothing is kept. Then start again at step 2.
 6. **Confirm the account in Orchard.** The agent has full access to the computer. T3 Code has no weaker mode in which a run could go on without its app.
-7. **Decide once about the end of a run.** T3 Code closes the agent's thread, but can't prove that every program it started has ended. Without your yes nothing else starts in that task, also not after a run that went well. With it the next worker may start, and the record says that you accepted it. The Accounts page has a button for this. You can take it back there, which holds for runs that start after that.
+7. **Decide once about the end of a run.** T3 Code closes the agent's thread, but can't prove that every program it started has ended. Without your yes nothing else starts in that task, also not after a run that went well. With it the next worker may start, and the record says that you accepted it. The Agents and plans page has a button for this. You can take it back there, which holds for runs that start after that.
 
 **What you allow:** the sign-in reaches every project and thread in T3 Code, and can change its settings. It lasts 30 days. After that, or whenever you like, do the same steps again. A new sign-in harms no run that is under way.
 
-**How to take it back:** list the sessions, find the one with `client: Orchard`, and end it by the long name above it. Orchard then says "T3 Code no longer accepts Orchard's sign-in" and can start and stop nothing there. So stop its runs first. **To only take back your yes in Orchard,** use the button on the Accounts page. It ends the runs there, and the sign-in stays.
+**How to take it back:** list the sessions, find the one with `client: Orchard`, and end it by the long name above it. Orchard then says "T3 Code no longer accepts Orchard's sign-in" and can start and stop nothing there. So stop its runs first. **To only take back your yes in Orchard,** use the button on the Agents and plans page. It ends the runs there, and the sign-in stays.
 
 ```sh
 ~/.t3/bin/t3 auth session list

@@ -43,6 +43,7 @@ export function AtWork({ phase, view: { task, accounts } }: { phase: Phase; view
 export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; accounts: Account[] | undefined }) {
   const working = isRunning(phase) && task.stage !== "dropped";
   const others = task.phaseDetails.filter((one) => one.run && !isReviewer(task, one));
+  const account = accounts?.find(({ id }) => id === phase.run?.accountId);
   return (
     <>
       <h2 id="talk" tabIndex={-1} className="sr-only">What the worker did</h2>
@@ -51,8 +52,8 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
           {others.map((one) => <ToMade key={one.id} what="talk" phase={one} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}><Inert text={one.name} /></ToMade>)}
         </nav>
       )}
-      {phase.run ? <PhaseLog phase={phase} /> : <p>Nobody has worked on this yet.</p>}
-      {working && <Decide><Tell phase={phase} task={task} account={accounts?.find(({ id }) => id === phase.run!.accountId)} /></Decide>}
+      {phase.run ? <PhaseLog phase={phase} named={working && account !== undefined} /> : <p>Nobody has worked on this yet.</p>}
+      {working && <Decide><Tell phase={phase} task={task} account={account} /></Decide>}
     </>
   );
 }

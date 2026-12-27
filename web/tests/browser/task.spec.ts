@@ -9,6 +9,7 @@ const wide = () => test.info().project.name === "desktop";
 
 for (const [address, at, by] of [
   ["t-late", "Result ready", "Codex"], ["t-pays", "Working", "Codex"],
+  ["t-names", "The Lead is looking at a question", "Codex"],
   ["t-guide", "Design to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
 ] as const) {
   test(`the head of ${address} says what it is at, and its phase who worked on it last`, async ({ page, orchard }) => {
@@ -1036,7 +1037,7 @@ test("a result that is with the Lead asks for nothing, and the owner can still h
   build.checks.forEach((c) => (c.state = "pass"));
   build.result!.offer = { with: "lead" };
   await orchard.open("needs-you");
-  const its = page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: task.title });
+  const its = page.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: task.title });
   await expect(its).toContainText("The Lead looks at its result");
   await audit(page);
   await its.getByRole("link").click();

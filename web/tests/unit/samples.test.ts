@@ -61,12 +61,12 @@ for (const name of tasks) {
 const { items, proposals } = sample("inbox") as Inbox;
 const rows = [paths.read.artifacts, ...items.map(({ taskId }) => paths.read.task(taskId)), ...proposals.map(({ projectId }) => paths.read.proposals(projectId))];
 
-for (const [file, name, path] of [
-  ["Home", "HomePage", paths.read.inbox],
-  ["Accounts", "AccountsPage", paths.read.accounts], ["Packs", "PacksPage", paths.read.packs], ["Work", "WorkPage", paths.read.allTasks],
+for (const [file, name, path, section] of [
+  ["Home", "HomePage", paths.read.inbox, undefined],
+  ["Settings", "SettingsPage", paths.read.accounts, "accounts"], ["Settings", "SettingsPage", paths.read.packs, "packs"], ["Work", "WorkPage", paths.read.allTasks, undefined],
 ] as const) {
-  test(`${name} is drawn`, async () => {
-    const html = await draw(file, name, { params: new URLSearchParams() }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...rows], common);
+  test(`${name} ${section ?? ""} is drawn`, async () => {
+    const html = await draw(file, name, { params: new URLSearchParams(), section }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...rows], common);
     assert.match(html, /<h1/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });

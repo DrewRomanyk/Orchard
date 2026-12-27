@@ -2509,6 +2509,8 @@ export type OfferedModel = {
    * and empty if there is nothing to choose.
    */
   efforts?: Array<string>,
+  /** The tool takes this one if nobody asks for one. Absent if nobody knows. */
+  isDefault?: boolean,
 };
 
 export type OlderChecks = {

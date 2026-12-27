@@ -237,11 +237,12 @@ function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: strin
 /** What an agent with the owner's own logins did outside of Orchard stands in no log. */
 export const OWN_LOGINS = "It could use your own logins, so Orchard cannot know all that it did.";
 
-export function PhaseLog({ phase }: { phase: Phase }): ReactNode {
+/** `named`: the field below says already who its last worker is. */
+export function PhaseLog({ phase, named }: { phase: Phase; named: boolean }): ReactNode {
   return (
     <>
       {phase.run?.ownLogins && <p className="text-sm text-muted-foreground">{OWN_LOGINS}</p>}
-      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run, before: phase.history }} accounts={useAccounts().value} fromTop />
+      <Conversation to={{ is: "worker", log: paths.read.log(phase.id), atWork: isRunning(phase), run: phase.run, before: phase.history, namedElsewhere: named ? phase.run?.generation : undefined }} accounts={useAccounts().value} fromTop />
     </>
   );
 }

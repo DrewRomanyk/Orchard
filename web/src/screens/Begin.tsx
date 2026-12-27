@@ -17,6 +17,7 @@ import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import { CheckSign, ToMade } from "./Shown.tsx";
+import { Wrong } from "./Wrong.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
 import { WaitList } from "./Waits.tsx";
@@ -72,7 +73,7 @@ const Messages = ({ all, of }: { all: Message[]; of: Phase }) => (
 /** How a check ended, and why. Which commit it was stands under the details, unless it was another one than theirs. */
 const Ended = ({ check: { name, state, commit, output }, of: { result, save } }: { check: CheckNews; of: Phase }) => (
   <>
-    <p className="flex items-baseline gap-2"><span className="self-center"><CheckSign state={state} /></span><span><b><Inert text={name} /></b>: {checkWord[state].toLowerCase()}{commit !== (result ?? save)?.commit && ", on an older version"}</span></p>
+    <p className="flex items-baseline gap-2"><span className="self-center"><CheckSign state={state} /></span><span><b><Inert text={name} /></b>: <span className={state === "fail" ? "text-destructive" : undefined}>{checkWord[state].toLowerCase()}</span>{commit !== (result ?? save)?.commit && ", on an older version"}</span></p>
     {output && <div className="pl-6"><Output text={output} state={state} /></div>}
   </>
 );
@@ -221,7 +222,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   }
   return (
     <section className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3" aria-label={`${verb} ${phase.name}`}>
-      <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{last ? <>The last worker {howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
+      <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{last ? <>The last worker {last.ending === "failed" ? <Wrong>{howItEnded(last)}</Wrong> : howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
       {phase.handoffBlocked && phase.handoffBlocked !== tries && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <StartsItself task={task} accounts={accounts} />}

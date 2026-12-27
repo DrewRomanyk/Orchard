@@ -95,7 +95,7 @@ test("an answer is refused when the design was approved elsewhere, and the refus
 
 test("a question the Lead answers can be read and corrected", async ({ page, orchard }) => {
   await orchard.open();
-  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: "Name branches the same way" })).toContainText("The Lead looks at its question");
+  await expect(page.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: "Name branches the same way" })).toContainText("The Lead looks at its question");
   orchard.mock.leadAnswers("req-cut", "cut-2", "Design r1, Acceptance 2: “at most 60 characters”.");
   await page.getByRole("link", { name: /^The Lead answered/ }).click();
   await page.getByRole("link", { name: "Open task" }).click();
@@ -174,7 +174,7 @@ test("the worker's own words stand open under a warning, and can be answered ins
 
 test("take a question from the Lead, or hand one to a Lead that waits", async ({ page, orchard }) => {
   await orchard.open();
-  await page.getByRole("table", { name: "Being worked on" }).getByRole("link", { name: /^Name branches/ }).click();
+  await page.getByRole("table", { name: "Working" }).getByRole("link", { name: /^Name branches/ }).click();
   await page.getByRole("button", { name: "Answer it myself" }).click();
   await expect(dock(page).getByRole("button", { name: "Answer and continue" })).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-council`);

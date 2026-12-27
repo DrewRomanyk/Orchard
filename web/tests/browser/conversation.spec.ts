@@ -172,12 +172,13 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const in_ = (box: Locator) => box.locator('span[title="Claude Code"]').first();
   const field = page.locator("[data-slot=decide]");
-  for (const box of [field, page.getByRole("log")]) {
-    // The name is for a screen reader and the tooltip.
-    await expect(in_(box)).toHaveText("Claude Code, Opus 5.6 · high");
-    await expect(in_(box).locator(".sr-only")).toHaveText("Claude Code,");
-    await expect(in_(box).locator("svg")).toBeVisible();
-  }
+  // The name is for a screen reader and the tooltip.
+  await expect(in_(field)).toHaveText("Claude Code, Opus 5.6 · high");
+  await expect(in_(field).locator(".sr-only")).toHaveText("Claude Code,");
+  await expect(in_(field).locator("svg")).toBeVisible();
+  // The field names it, so neither the top nor the log does.
+  await expect(page.getByRole("log")).toContainText(/\w/);
+  for (const elsewhere of [page.getByRole("log"), page.locator("#main header")]) await expect(elsewhere.locator('span[title="Claude Code"]')).toHaveCount(0);
   // It cannot be another one in the middle of its work, and says why.
   await expect(field.getByRole("button")).toHaveCount(1);
   await expect(field.getByTitle("To take another agent, stop this one first.")).toBeVisible();
@@ -191,6 +192,10 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   await page.reload();
   await expect(in_(field)).toHaveText("Claude Code · Default model");
   await expect(in_(field).locator(".sr-only")).toHaveCount(0);
+  // The tool says which one it takes when nobody chose.
+  mock.offers.get("acc-claude")!.find(({ name }) => name === "opus")!.isDefault = true;
+  await page.reload();
+  await expect(in_(field)).toHaveText("Claude Code · Opus 9");
 });
 
 test("Home and the work name the model of whoever is at work", async ({ page, orchard }) => {
@@ -199,7 +204,7 @@ test("Home and the work name the model of whoever is at work", async ({ page, or
   const { mock } = orchard;
   Object.assign(mock.phase("t-pays-review")[0].run!, { asks: { effort: "high" }, models: [{ name: "claude-opus-5-6", answered: true }] });
   await orchard.open("");
-  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: "Show who pays" }).getByTitle("Claude Code")).toHaveText("Claude Code, Opus 5.6 · high");
+  await expect(page.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: "Show who pays" }).getByTitle("Claude Code")).toHaveText("Claude Code, Opus 5.6 · high");
   await page.goto(`${orchard.url}#/work`);
   const row = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title });
   await expect(row("Show who pays").getByTitle("Claude Code", { exact: true })).toHaveText("Claude Code, Opus 5.6 · high");
@@ -389,4 +394,15 @@ test("a short conversation fills the window below the bar, which says that it is
     // The field stands at the end of the window all the same.
     expect(page.viewportSize()!.height - y - height, address).toBeLessThan(110);
   }
+});
+
+test("the words of a second worker stand below its own name, also if the field names it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-pays-review");
+  const now = { ...phase.run!, generation: 2 };
+  Object.assign(phase, { run: now, history: [{ ...now, generation: 1, accountId: "acc-codex", endedAt: now.startedAt, ending: "lost" }] });
+  mock.world.logs.set(phase.id, [{ ...says(1, "The first one."), run: 1 }, { ...says(2, "The second one."), run: 2 }]);
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+  const log = page.getByRole("log");
+  await expect(log).toContainText(/Codex.*The first one\..*Claude Code.*The second one\./s);
 });

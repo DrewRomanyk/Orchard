@@ -78,7 +78,7 @@ export function Result({ result, phase, view, bar = true }: {
         </div>
       )}
       <div>
-        <MadeRows phase={phase} commit={result.commit} view={view} />
+        <MadeRows phase={phase} commit={result.commit} view={view} waits={open} />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1 pt-2 text-sm text-muted-foreground empty:hidden">
           {checks.length === 0 && <p>This task has no checks, so nothing but the worker’s word supports this result.</p>}
           {task.stage !== "dropped" && <WaitsForCheck phase={phase} commit={result.commit} project={view.project} />}
@@ -101,12 +101,13 @@ export function ChangesRow({ phase, commit, view }: { phase: Phase; commit: stri
 }
 
 /** What changed and what Orchard ran on it, each in one line. */
-export function MadeRows({ phase, commit, view }: { phase: Phase; commit: string; view: TaskView }) {
+/** `waits`: somebody decides about it now, so what failed stands out. Orchard handles the rest by itself. */
+export function MadeRows({ phase, commit, view, waits = false }: { phase: Phase; commit: string; view: TaskView; waits?: boolean }) {
   const checks = checksFor(commit, phase);
   return (
     <ul className={ROWS}>
       <li><ChangesRow phase={phase} commit={commit} view={view} /></li>
-      <li><ToMade what="checks" phase={phase} beside={view.beside} className={ROW}><Opens icon={<CheckSign state={worst(checks)} />} title="Checks" end={<Inert text={checksSay(checks)} />} /></ToMade></li>
+      <li><ToMade what="checks" phase={phase} beside={view.beside} className={ROW}><Opens icon={<CheckSign state={worst(checks)} />} title="Checks" end={<span className={waits && worst(checks) === "fail" ? "text-destructive" : undefined}><Inert text={checksSay(checks)} /></span>} /></ToMade></li>
     </ul>
   );
 }

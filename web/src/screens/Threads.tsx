@@ -161,7 +161,7 @@ function Begin({ last }: { last: Thread | undefined }) {
 
 /** Who answers in a thread. The owner can choose another account, model or effort for each message. */
 function ThreadTool({ group, accounts, payer, last, disabled, pick }: { group: string; accounts: Account[] | undefined; payer: ReturnType<typeof usePayer>; last?: Run; disabled: boolean; pick: (account: string) => void }) {
-  if (accounts && !accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Accounts</a>.</span>;
+  if (accounts && !accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</span>;
   return <Tool account={payer.payer.account} of={nextAs(payer.asking.asks, last?.accountId === payer.payer.account?.id ? last : undefined)} who="thread" disabled={disabled}><Pays group={group} accounts={accounts} payer={payer} pick={pick} /></Tool>;
 }
 

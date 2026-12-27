@@ -1640,6 +1640,7 @@ pub fn model(model: orchard_runner::Model) -> OfferedModel {
         title,
         stands_for: model.stands_for,
         efforts: Some(model.efforts),
+        is_default: model.is_default.then_some(true),
     }
 }
 
@@ -1752,7 +1753,7 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
              before that is settled. The log of that phase says why. If nobody can prove that it \
-             has ended, you can accept that once for its account, on the Accounts page."
+             has ended, you can accept that once for its account, on the Agents and plans page."
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",

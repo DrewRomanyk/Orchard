@@ -77,7 +77,7 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   expect(words).toMatchObject({ title: "One index for all journeys", text: "My own words" });
 
   mock.sent(task);
-  await expect(standing(page)).toContainText("Accepted, on its way");
+  await expect(standing(page)).toContainText("Accepted, not finished yet");
   await expect(step(page, "Pull request")).toHaveAttribute("aria-current", "step");
   const link = part.getByRole("link", { name: "GitHub" });
   await expect(link).toHaveAttribute("href", "https://github.com/tide/timer/pull/7");
