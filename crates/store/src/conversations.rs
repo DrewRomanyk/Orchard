@@ -28,7 +28,7 @@ pub struct Conversation {
     pub session: Option<String>,
     /// The model that its tool asks for, if the tool said it.
     pub model: Option<String>,
-    /// It is certain that its agent has its whole assignment there.
+    /// Its agent got its whole assignment there, and its tool did not say that it left out any of it since.
     pub has_brief: bool,
 }
 
@@ -245,10 +245,16 @@ impl Store {
         Ok(())
     }
 
-    /// It is certain that all of it is in this conversation, so the next run can leave out what its agent
-    /// knows.
+    /// All of it came into this conversation, so the next run can leave out what its agent knows. Codex does
+    /// not say if it shortened the conversation since. Then its agent has to ask again.
     pub async fn brief_arrived(&self, worker: &Worker) -> Result<()> {
         self.change(brief_is(worker, "arrived", "given")).await?;
+        Ok(())
+    }
+
+    /// The tool replaced a part of the conversation with a summary.
+    pub async fn brief_may_be_gone(&self, worker: &Worker) -> Result<()> {
+        self.change(brief_is(worker, "given", "arrived")).await?;
         Ok(())
     }
 

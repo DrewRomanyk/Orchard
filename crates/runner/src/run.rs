@@ -87,6 +87,8 @@ pub enum Event {
     AsksFor(String),
     /// Orchard's own tools gave the agent this, and its tool printed it.
     Heard(Heard),
+    /// The tool made room in the conversation, so the agent may have lost anything of it.
+    Shortened,
     /// Always the last event, and always sent.
     Ended(Ended),
 }
@@ -624,6 +626,9 @@ impl Log {
         }
         for heard in lines.iter().filter_map(|line| self.reader.heard(line)) {
             self.send(Event::Heard(heard));
+        }
+        if self.reader.shortened() {
+            self.send(Event::Shortened);
         }
         self.take(lines);
     }

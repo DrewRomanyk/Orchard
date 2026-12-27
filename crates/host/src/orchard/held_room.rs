@@ -188,7 +188,8 @@ impl Orchard {
                         | Event::Answered(_)
                         | Event::Conversation(_)
                         | Event::AsksFor(_)
-                        | Event::Heard(_) => {}
+                        | Event::Heard(_)
+                        | Event::Shortened => {}
                     }
                 }
                 orchard.write_steps(&worker, lines).await;

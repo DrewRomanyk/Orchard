@@ -476,6 +476,13 @@ impl Live {
         }
     }
 
+    /// Whatever arrived counts only if it arrives again.
+    fn is_shortened(&self, worker: &Worker) {
+        let mut live = lock(&self.0);
+        let answers = live.get_mut(&key(worker)).map(|run| &mut run.answers);
+        (answers.into_iter().flatten()).for_each(|(_, reading)| reading.is_shortened());
+    }
+
     /// Whether every part of the last answer of this tool arrived.
     fn is_here(&self, worker: &Worker, tool: Tool) -> bool {
         let live = lock(&self.0);
@@ -1095,6 +1102,12 @@ impl Orchard {
                     }
                 }
                 Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
+                Event::Shortened => {
+                    self.live.is_shortened(worker);
+                    if let Err(error) = self.store.brief_may_be_gone(worker).await {
+                        eprintln!("That a conversation was shortened was lost: {error}");
+                    }
+                }
                 Event::Ended(end) => {
                     // Its last request had everything that came before, and its tool kept that. After any
                     // other end nobody knows.

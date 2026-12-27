@@ -185,7 +185,8 @@ fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
             | Event::Answered(_)
             | Event::Conversation(_)
             | Event::AsksFor(_)
-            | Event::Heard(_) => {}
+            | Event::Heard(_)
+            | Event::Shortened => {}
             Event::Ended(ended) => return (lines, ended),
         }
     }

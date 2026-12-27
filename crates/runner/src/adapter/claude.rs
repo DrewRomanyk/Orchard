@@ -513,6 +513,7 @@ struct ClaudeReader {
     words: Words,
     asks_for: Option<String>,
     may_have_asked: bool,
+    shortened: bool,
     /// Its tools at work, by their ID, with what stands on their line.
     at_work: HashMap<String, LogLine>,
 }
@@ -567,6 +568,10 @@ impl Reader for ClaudeReader {
                     _ => Vec::new(),
                 }
             }
+            ("system", "compact_boundary") => {
+                self.shortened = true;
+                Vec::new()
+            }
             ("system", "task_notification") => self.ended_behind(&event).into_iter().collect(),
             ("rate_limit_event", _) => {
                 let info = &event["rate_limit_info"];
@@ -591,6 +596,10 @@ impl Reader for ClaudeReader {
 
     fn asks_for(&mut self) -> Option<String> {
         self.asks_for.take()
+    }
+
+    fn shortened(&mut self) -> bool {
+        std::mem::take(&mut self.shortened)
     }
 
     fn did_nothing(&self) -> bool {

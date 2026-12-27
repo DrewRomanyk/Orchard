@@ -339,6 +339,13 @@ async fn only_a_brief_that_surely_arrived_is_known_there() -> Result<()> {
             let decided = decided.unwrap();
             assert_eq!(decided.agent, Agent::Same);
             assert_eq!(decided.conversation.unwrap().has_brief, arrived);
+            // Its tool shortens it in this run, and the next one gets all of it.
+            hosts.one.brief_may_be_gone(&next).await?;
+            hosts.over(&next, Ending::Stopped).await?;
+            let third = hosts.next(&next).await?;
+            let decided = hosts.one.decide_agent(&third, ME).await?.unwrap();
+            assert_eq!(decided.agent, Agent::Same);
+            assert!(!decided.conversation.unwrap().has_brief);
         } else {
             assert_eq!(why(decided), Why::NotKept);
         }

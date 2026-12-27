@@ -33,6 +33,7 @@
 //! | `garbage BYTES` | Prints bytes that are not text, without a line break |
 //! | `ignore-signals` | From here on, only a forced stop works |
 //! | `remember TEXT` | Keeps this in its conversation, if Orchard has one kept |
+//! | `shorten` | Says that its tool replaced a part of the conversation with a summary |
 //! | `recall` | Says what its conversation holds, one line for each run and for each `remember` |
 //! | `resumed STEP` | Does the step only if it goes on with an earlier conversation |
 //! | `crash CODE` | Ends at once with that code |
@@ -295,6 +296,7 @@ impl Actor<'_> {
                 let all = self.recall()?;
                 tell("said", &format!("I remember: {all}"))?;
             }
+            "shorten" => tell("shortened", "")?,
             "resumed" => {
                 if self.goes_on {
                     return self.act(rest);

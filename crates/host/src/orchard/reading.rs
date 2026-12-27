@@ -94,6 +94,10 @@ impl Reading<String> {
         self.arrived.extend(arrived);
     }
 
+    pub fn is_shortened(&mut self) {
+        self.arrived.clear();
+    }
+
     pub fn is_here(&self) -> bool {
         self.arrived.len() == self.parts.len()
     }
