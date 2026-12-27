@@ -155,7 +155,10 @@ export function ThreadPage({ id }: { id: string }) {
 
 /** On a small screen, and beside a panel, only its sign. */
 const WORDS = "@max-3xl/bar:sr-only";
-const IN_BAR = "min-h-8 border-border text-foreground no-underline @max-3xl/bar:w-8 @max-3xl/bar:px-0 touch:min-w-touch";
+const SIZE = "min-h-8 no-underline @max-3xl/bar:w-8 @max-3xl/bar:px-0 touch:min-w-touch";
+const IN_BAR = `${SIZE} border-border text-foreground`;
+/** While its panel is open, it is not what comes next any more. */
+const TURN = "aria-[current]:border-border aria-[current]:bg-hover aria-[current]:text-foreground";
 /** With very large letters the title needs the room of these signs, and the menu has them. */
 const ROOM = "max-[20rem]:hidden";
 const IN_MENU = "hidden max-[20rem]:flex";
@@ -172,6 +175,7 @@ function Tools({ thread, newest, accounts }: { thread: Thread; newest: number; a
   const works = status === "working";
   const settled = place === "settled";
   const settle = settled ? "Take it back" : "Settle";
+  const snoozes = place === "snoozed" ? "Snoozed" : "Snooze";
   const why = works ? { "aria-describedby": RESTS_NOT, title: "Not while an agent is at work" } : {};
   const turn = `turn.${id}`;
   return (
@@ -179,17 +183,17 @@ function Tools({ thread, newest, accounts }: { thread: Thread; newest: number; a
       <BarEnd>
         {works && <span id={RESTS_NOT} hidden>Not while an agent is at work: its answer would bring the thread back.</span>}
         <Popover open={snoozing} onOpenChange={(open) => snooze(open)}>
-          <PopoverTrigger ref={sign} render={<Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} />}><Snoozed /><span className={WORDS}>Snooze</span></PopoverTrigger>
+          <PopoverTrigger ref={sign} render={<Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} />}><Snoozed /><span className={WORDS}>{snoozes}</span></PopoverTrigger>
           <PopoverContent align="end" anchor={() => (sign.current?.checkVisibility() ? sign : menu).current} finalFocus={() => (sign.current?.checkVisibility() ? sign : menu).current} aria-label="Snooze" className="w-72 p-1.5">
             <Until place={place} until={thread.until} put={(until) => { snooze(false); put(until !== undefined, until); }} />
           </PopoverContent>
         </Popover>
         <Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} onClick={() => put(!settled)}>{settled ? <Again /> : <Settled />}<span className={WORDS}>{settle}</span></Button>
-        <PanelLink panel={turn} className={cn(buttonVariants({ variant: "outline" }), IN_BAR, ROOM, "aria-[current]:bg-hover")}><ToTask /><span className={WORDS}>Turn into a task</span></PanelLink>
+        <PanelLink panel={turn} className={cn(buttonVariants(), SIZE, TURN, ROOM)}><ToTask /><span className={WORDS}>Turn into a task</span></PanelLink>
         <DropdownMenu>
           <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => snooze(true)}>Snooze…</DropdownMenuItem>
+            <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => snooze(true)}>{snoozes}…</DropdownMenuItem>
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => put(!settled)}>{settle}</DropdownMenuItem>
             <DropdownMenuItem className={IN_MENU} onClick={() => openPanel(turn)}>Turn into a task</DropdownMenuItem>
             <DropdownMenuItem onClick={() => open(true)}>The log of its runs</DropdownMenuItem>

@@ -325,7 +325,7 @@ function SomeThreads({ of, all, most, here, folds: [open, setOpen], name }: { of
               <ThreadGlyph thread={one} />
               <OneLine text={one.begins} className={cn("flex-1", (one.unread || one.back) && "font-bold")} />
               {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
-              <span className="shrink-0 text-xs font-normal text-muted-foreground"><span className="sr-only">, {one.until === undefined ? "" : "back at "}</span><Shortly at={one.until ?? one.at} /></span>
+              {one.until !== undefined && <span className="shrink-0 text-xs font-normal text-muted-foreground"><span className="sr-only">, back at </span><Shortly at={one.until} /></span>}
             </a>
           </li>
         ))}

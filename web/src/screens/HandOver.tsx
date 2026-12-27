@@ -115,7 +115,7 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
   const lead = project?.lead;
   return (
     <>
-      <p className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-1.5"><Talk className="size-4 shrink-0 text-muted-foreground" /><span className="sr-only">From the thread </span><a className="flex min-h-7 min-w-0 flex-1 items-center text-foreground touch:min-h-touch" href={href(["threads", thread.id])}><OneLine text={thread.begins} /></a></p>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5"><p className="text-sm font-semibold">Linked thread</p><p className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-1.5"><Talk className="size-4 shrink-0 text-muted-foreground" /><a className="flex min-h-7 min-w-0 flex-1 items-center text-foreground touch:min-h-touch" href={href(["threads", thread.id])}><OneLine text={thread.begins} /></a></p></div>
       {!beside && <More title="Read the thread here">{() => <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} fromTop />}</More>}
       <fieldset disabled={locked} className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <div className="field">

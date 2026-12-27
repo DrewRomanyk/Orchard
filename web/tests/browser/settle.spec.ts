@@ -6,7 +6,7 @@ import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const group = async (page: Page, name: "Working" | "Snoozed" | "Settled") => (await sidebar(page)).getByRole("button", { name: new RegExp(`^${name} ?,`) });
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
-const tool = (page: Page, name: "Settle" | "Snooze" | "Take it back") => page.getByRole("button", { name, exact: true }).and(page.locator(":not([type=submit])"));
+const tool = (page: Page, name: "Settle" | "Snooze" | "Snoozed" | "Take it back") => page.getByRole("button", { name, exact: true }).and(page.locator(":not([type=submit])"));
 const choices = (page: Page) => page.getByRole("dialog", { name: "Snooze" });
 const awayOf = (orchard: Orchard) => orchard.sent().filter(({ path }) => path.endsWith("/away")).map(({ body }) => body as { newest: number; away: boolean; until?: number });
 const SETTLED = "Settled. A message brings it back.";
@@ -95,15 +95,16 @@ test("the owner snoozes a thread until a usual time, and it comes back then by i
   await expect(await row(page, "h1")).toHaveAccessibleName(/, back at /);
   await closeDrawer(page);
   // Another time in its place, and then no time at all.
-  await tool(page, "Snooze").click();
+  await tool(page, "Snoozed").click();
   await expect(choices(page).getByText(/^Snoozed until/)).toBeVisible();
   await choices(page).getByRole("button", { name: /^Next week/ }).click();
   await expect.poll(() => awayOf(orchard).length).toBe(2);
   expect(awayOf(orchard)[1]!.until).toBeGreaterThan(morning);
   await expect(choices(page)).toHaveCount(0);
-  await tool(page, "Snooze").click();
+  await tool(page, "Snoozed").click();
   await choices(page).getByRole("button", { name: "Take it back now" }).click();
   await expect(page.getByText(/^Snoozed until .* before that\.$/)).toHaveCount(0);
+  await expect(tool(page, "Snooze")).toBeVisible();
   expect(awayOf(orchard)[2]).toEqual(expect.objectContaining({ away: false }));
   expect(awayOf(orchard)[2]).not.toHaveProperty("until");
 

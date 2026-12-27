@@ -41,6 +41,8 @@ test("the owner begins a thread, sees who pays, and reads the answer", async ({ 
   await send(page).click();
   await expect(page.locator("h1")).toHaveText("Is one list enough?");
   await works(page);
+  // What it works on stands above that it works.
+  await expect(page.getByRole("log")).toContainText(/I doubt it\..*Working for/s);
   expect(sentTo(orchard, "/threads")).toEqual([expect.objectContaining({ text: "Is one list enough?\nI doubt it.", accountId: "acc-claude" })]);
   orchard.mock.agentReplies("h3", "One is enough for the start.");
   await expect(page.getByRole("log").getByText("One is enough for the start.")).toBeVisible();
@@ -49,11 +51,11 @@ test("the owner begins a thread, sees who pays, and reads the answer", async ({ 
 
 test("an answer is bold and has a dot until a page showed it, on every device", async ({ page, orchard }) => {
   await orchard.open();
-  await expect(await row(page, "h2")).toHaveAccessibleName(/^Why do people leave the first run\? ?, new answer ?,/);
+  await expect(await row(page, "h2")).toHaveAccessibleName(/^Why do people leave the first run\? ?, new answer$/);
   await expect((await row(page, "h2")).getByText("Why do people")).toHaveCSS("font-weight", "700");
   await expect((await row(page, "h2")).locator("[data-unread]")).toBeVisible();
   await expect((await row(page, "h1")).locator("[data-unread]")).toHaveCount(0);
-  await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\? ?, (?!new)/);
+  await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\?$/);
   // It is an answer and no question, so nothing needs the owner.
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
   await (await row(page, "h2")).click();
@@ -65,7 +67,7 @@ test("an answer is bold and has a dot until a page showed it, on every device", 
   await page.goto(`${orchard.url}#/settings`);
   orchard.mock.threads.start({ text: "Another one", accountId: "acc-codex" });
   orchard.mock.agentReplies("h3", "Fine.");
-  await expect(await row(page, "h3")).toHaveAccessibleName(/^Another one ?, new answer ?,/);
+  await expect(await row(page, "h3")).toHaveAccessibleName(/^Another one ?, new answer$/);
   orchard.mock.threads.see(orchard.mock.thread("h3"), 6);
   orchard.mock.changed([], [], ["h3"]);
   await expect(await row(page, "h3")).not.toHaveAccessibleName(/new answer/);
@@ -118,7 +120,7 @@ test("a message to an agent at work starts nothing, and one that it left starts 
   died(orchard, "h1");
   await expect(page.getByText("Not read yet")).toHaveCount(2);
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");
-  await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\? ?, your message waits ?,/);
+  await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\? ?, your message waits$/);
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/needs-you`);
   await page.getByRole("main").getByRole("link", { name: "Thread: Should a finished task still show its log?" }).click();

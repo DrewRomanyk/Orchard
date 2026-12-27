@@ -89,6 +89,9 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   }, [said.all, all, from, run, atWork]);
   const turned = useMemo(() => turnsIn(list), [list]);
   const waiting = said.all.filter(isWaiting);
+  // The very first message is what the agent works on, although it has not said so yet.
+  const begun = said.all.length > waiting.length;
+  const inLine = waiting.map((one) => <Owner key={one.n} message={one} waits={atWork ? "Waits in line" : "Not read yet"} />);
   const last = list.at(-1);
   const lastWho = list.findLast(({ kind }) => kind === "who");
 
@@ -111,6 +114,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
             {from !== undefined && <Older key={`${lines[0]?.n} ${said.all[0]?.n}`} load={older} byItself={lines.length < BY_ITSELF} />}
             {loaded.refusal && <p className="note"><Inert text={loaded.refusal.message} /></p>}
             <div role="log" aria-label={to.is === "worker" ? "What the worker did" : `What you and the ${to.is} wrote`}>
+              {!begun && inLine}
               <Stays begins={`${lines[0]?.n} ${said.all[0]?.n}`} box={box} opensAt={fromTop && !to.talk ? "beginning" : "end"}>
                 <Chunks all={list} keyOf={keyOf} tall="h-[150rem]">
                   {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} newest={row === lastWho} before={turned.get(row.key)} />}
@@ -118,7 +122,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
               </Stays>
               {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
               {!list.length && !atWork && !waiting.length && <p className="text-muted-foreground">Nothing yet.</p>}
-              {waiting.map((one) => <Owner key={one.n} message={one} waits={atWork ? "Waits in line" : "Not read yet"} />)}
+              {begun && inLine}
             </div>
             {room.length > 0 && (
               <Fold open={run?.ending === "failed" || run?.ending === "lost"} title={`What the program in the closed room printed (${allLines ? "" : "the last "}${count(room.length, "line")})`}>

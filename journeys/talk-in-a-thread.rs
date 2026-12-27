@@ -822,7 +822,11 @@ async fn a_snoozed_thread_comes_back_in_time_or_with_the_next_word() -> Result<(
     assert!(store.wake_threads("home", 100).await?);
     assert!(!store.wake_threads("home", 100).await?, "only once");
     let changes = store.changes("home", Some(cursor)).await?;
-    assert_eq!(changes.threads, [id.clone()], "open pages hear of it");
+    assert_eq!(
+        changes.threads,
+        std::slice::from_ref(&id),
+        "open pages hear of it"
+    );
     // Somebody sets the clock back. It has been back already.
     assert_eq!(place(5).await?, ThreadPlace::Yours);
     let view = desk.thread(&id).await?;
