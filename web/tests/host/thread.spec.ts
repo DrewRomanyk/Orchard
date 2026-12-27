@@ -19,10 +19,13 @@ test("the owner asks something without any project, reads the answer and asks on
   await expect(talk.getByText("The cache is missing.")).toBeVisible();
   await expect(talk.getByText(/^Working/)).toHaveCount(0);
 
+  // Whoever leaves before the page has told Orchard may still see "New answer" (#516).
+  const told = page.waitForResponse((one) => one.url().endsWith("/seen") && one.ok() && one.request().postDataJSON().newest === 4);
   await page.getByRole("textbox", { name: "Write back" }).fill("How much is it?");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(talk.getByText("One line is enough.")).toBeVisible();
   await expect(talk.getByText(/^Worked/)).toHaveCount(2);
+  await told;
 
   // The page showed both answers, so none of them is new.
   await page.goto(`${orchard.url}#/threads`);
