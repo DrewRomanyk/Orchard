@@ -186,6 +186,16 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A program counts only if its report names it.** A good exit code is not enough, and if nobody can tell which tests failed, all of that step did.
 - **The price:** the table of what a file can reach has to be right, where before a hole in it only made `--changed` weaker. The whole run on a Mac each night finds one that is wrong, after the merge.
 
+## One check at a time
+
+**On Linux one whole check runs at a time, and builders share what it leaves.** A joint check took 22 to 27 minutes there, and agents that built beside it made tests come too late (2026-12-26). [First tasks](../first-tasks/README.md#the-lane) says how to use it.
+
+- **A fixed part of the processors stays free.** With only a higher weight for the check, builders had nothing left while it ran.
+- **A newer check of the same branch replaces the older one,** and that is neither a pass nor a failure. `join.mjs` writes nothing down then.
+- **The kernel holds the lock and systemd knows what belongs to a check.** So one that is killed leaves neither behind, and the lane never stops anything by its name.
+- **The page is built once before both sides start,** because a Host reads the built page while it starts, and a second build empties that folder.
+- **The price:** the page tests and the Rust tests run at the same time, so a check needs a computer with 16 processors to be fast.
+
 ## Left open
 
 - Checks have no network. On a Mac a test that opens a port needs [the owner's choice for that check](011-changing-checks.md#this-computers-own-network). A project's checks should be separate commands, so that one that cannot run here hides no other.

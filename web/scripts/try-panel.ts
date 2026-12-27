@@ -38,7 +38,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     run(playwright, "install", "webkit", ...(chrome ? [] : ["chromium"]));
     const { webkit } = await import("@playwright/test");
     const { args, leftOut } = await here(process.platform, () => webkit.launch());
-    run("node_modules/vite/bin/vite.js", "build");
+    if (!process.env.ORCHARD_PAGE_IS_BUILT) run("node_modules/vite/bin/vite.js", "build");
     try {
       run(playwright, "test", "--config", "playwright.panel.config.ts", ...args, ...process.argv.slice(2));
     } finally {

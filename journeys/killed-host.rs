@@ -8,7 +8,7 @@ mod program;
 use std::{
     collections::{BTreeSet, VecDeque},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
@@ -1082,10 +1082,10 @@ fn what_no_save_can_hold_is_counted_before_a_project_is_deleted() {
         let run = format!("{}-1", text(&phase(&shown, "Implement")["id"]));
         let folder = |of: &str| {
             let mut all = folders_of(&place, &run).into_iter();
-            // With `.new` at the end it is still being made, and gets another name after that.
-            all.find(|one| {
-                one.parent().unwrap().ends_with(of) && one.extension() != Some("new".as_ref())
-            })
+            // With a dot it is still being made, and gets its name at the end.
+            let is_whole =
+                |one: &Path| !one.file_name().unwrap().to_string_lossy().starts_with('.');
+            all.find(|one| one.parent().unwrap().ends_with(of) && is_whole(one))
         };
         until("its folder", || folder("work").is_some());
         // It leaves nothing else, or that would be counted already.
