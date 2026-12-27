@@ -90,5 +90,77 @@
   ] } },
   { "why": "a review that is none", "file": "workflow.json", "change": { "phases": [
     { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "review": false }
+  ] } },
+  { "why": "a step beside a phase that has steps", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
+    ] },
+    { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read." }
+  ] } },
+  { "why": "a phase without steps", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [] }
+  ] } },
+  { "why": "a phase whose steps are null", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": null }
+  ] } },
+  { "why": "a phase that also says what to do", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "purpose": "Build it.", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
+    ] }
+  ] } },
+  { "why": "a phase that names a role, which Orchard does not know", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "role": "builder", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
+    ] }
+  ] } },
+  { "why": "a phase inside a phase", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Inner", "steps": [{ "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }] }
+    ] }
+  ] } },
+  { "why": "a step that says itself where it belongs", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "phase": "Build" }
+  ] } },
+  { "why": "a step inside a phase that says itself where it belongs", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "phase": "Other" }
+    ] }
+  ] } },
+  { "why": "an own agent in a flat list, where each step has one", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },
+    { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "ownAgent": true }
+  ] } },
+  { "why": "an own agent for the first step, which begins the agent of the phase", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "ownAgent": true },
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
+    ] }
+  ] } },
+  { "why": "an own agent that is none", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },
+      { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "ownAgent": false }
+    ] }
+  ] } },
+  { "why": "an own agent that is named", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },
+      { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "ownAgent": "claude" }
+    ] }
+  ] } },
+  { "why": "an own agent for a review, which always has one", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },
+      { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "review": true, "ownAgent": true }
+    ] }
+  ] } },
+  { "why": "a review that a later step of its phase would go on from", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
+    ] },
+    { "name": "Review", "steps": [
+      { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "review": true },
+      { "name": "Sum up", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read." }
+    ] }
   ] } }
 ]

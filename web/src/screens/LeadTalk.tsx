@@ -137,7 +137,7 @@ export function LeadTool({ project, lead }: { project: Project; lead: Lead }) {
   const account = accounts?.find((one) => one.id === lead.accountId);
   return (
     <>
-      <Tool account={account} of={nextAs(lead.asks, lead.run?.accountId === lead.accountId ? lead.run : undefined)} who="Lead"
+      <Tool account={account} of={nextAs(lead.asks)} who="Lead"
         {...(accounts && { form: { name: "Change the Lead", draw: (close) => <Settings heading="h3" project={project} accounts={accounts} close={() => { close(); focusOn("Change the Lead"); }} /> } })}>
         {account && <Starts account={account} />}
       </Tool>

@@ -20,7 +20,7 @@ export function Agent({ account, of, bare = false }: { account: Account; of?: Kn
   const twin = accounts?.some(({ id, kind }) => id !== account.id && kind === account.kind) ?? false;
   const named = twin || simple || (!of && !bare);
   const effort = of?.asks?.effort;
-  const says = [...(model !== undefined ? [inFull(model, list?.models)] : of && !simple ? [(asks && defaultOf(list?.models)) || "Default model"] : []), ...(effort ? [effort] : [])].join(" · ");
+  const says = [...(model !== undefined ? [inFull(model, list?.models)] : of && !simple ? [of.keeps ? "Same model" : (asks && defaultOf(list?.models)) || "Default model"] : []), ...(effort ? [effort] : [])].join(" · ");
   return (
     <span title={account.name}>
       <ToolSign kind={account.kind} />{" "}

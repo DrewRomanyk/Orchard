@@ -89,7 +89,7 @@ The owner, on 2026-12-26: a workflow says for each step whether **the same agent
 - **An agent cannot always go on:** its conversation is too long, its plan is used up, or the owner wants another model. Then a new one takes over from the design, the saved work and a short record of what was decided and why. The conversation shows where that happened.
 - **Whoever made a change cannot give the independent review of it,** also if a workflow lets the same agent look again.
 
-**Built since 2026-12-26:** within a step the same agent goes on after a repair, an answer or a stop, with Codex and Claude Code ([decision 003](../decisions/003-dispatch.md#the-same-agent-goes-on)). A workflow cannot say it yet, and no agent goes on from one step to the next.
+**Built since 2026-12-26:** within a step the same agent goes on after a repair, an answer or a stop, with Codex and Claude Code ([decision 003](../decisions/003-dispatch.md#the-same-agent-goes-on)). Since 2026-12-27 a [workflow](../../contracts/pack/README.md) has phases with steps, and the agent of a phase goes on from one step to the next. Working out the design is no phase of a workflow yet, and several pull requests for one task are not built.
 
 ## Optional phases and steps
 

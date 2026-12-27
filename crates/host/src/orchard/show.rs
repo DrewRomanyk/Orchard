@@ -948,6 +948,13 @@ fn phase(
             .map(waiting)
             .collect(),
         taken_up: full.taken_up.iter().map(message).collect(),
+        part_of: full.part_of.clone(),
+        shares_agent: full.shares_agent.then_some(true),
+        same_agent: full.same_agent.clone().map(|one| RunOfTask {
+            phase_id: one.phase,
+            generation: one.generation,
+            model: one.model,
+        }),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }
@@ -1808,13 +1815,15 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
             .expect("the pack has its own workflows")
             .fingerprint,
         design_template: workflow.design_template.clone(),
-        phases: (workflow.phases.iter())
+        phases: (workflow.steps.iter())
             .map(|phase| WorkflowPhase {
                 name: phase.name.clone(),
                 purpose: phase.purpose.clone(),
                 proof: phase.proof.clone(),
                 read_only: phase.read_only,
                 skills: phase.skills.clone(),
+                part_of: phase.phase.clone(),
+                shares_agent: phase.shares_agent().then_some(true),
                 review: phase.review,
                 accept: phase.accept.as_ref().and_then(suggested),
             })
@@ -2645,7 +2654,7 @@ mod tests {
     fn a_workflow_says_whom_it_suggests_only_if_that_is_not_the_owner() {
         let example = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/pack/example");
         let mut example = packs::Pack::load(Path::new(example)).unwrap();
-        example.workflows[0].phases[1]
+        example.workflows[0].steps[1]
             .accept
             .as_mut()
             .unwrap()

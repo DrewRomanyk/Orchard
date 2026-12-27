@@ -84,9 +84,9 @@ fn planned(task: TaskSummary, flag: Option<String>) -> PlannedTask {
 }
 
 fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
-    let phases = workflow.phases.into_iter().map(|phase| OfferedPhase {
-        name: phase.name,
-        purpose: phase.purpose,
+    let phases = workflow.steps.into_iter().map(|step| OfferedPhase {
+        name: step.name,
+        purpose: step.purpose,
     });
     OfferedWorkflow {
         id: workflow.id,

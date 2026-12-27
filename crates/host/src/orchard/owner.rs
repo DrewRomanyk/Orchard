@@ -326,14 +326,16 @@ fn opens(shown: &Option<SeenInitiative>) -> Option<(&str, i64)> {
     shown.as_ref().map(|one| (&*one.id, one.version))
 }
 
-pub(super) fn new_phase(phase: &orchard_packs::Phase) -> NewPhase<'_> {
+pub(super) fn new_phase(step: &orchard_packs::Step) -> NewPhase<'_> {
     NewPhase {
-        name: &phase.name,
-        purpose: &phase.purpose,
-        proof: &phase.proof,
-        read_only: phase.read_only,
-        review: phase.review == Some(true),
-        skills: &phase.skills,
+        name: &step.name,
+        part_of: step.phase.as_deref(),
+        shares_agent: step.shares_agent(),
+        purpose: &step.purpose,
+        proof: &step.proof,
+        read_only: step.read_only,
+        review: step.is_review(),
+        skills: &step.skills,
     }
 }
 
@@ -1972,7 +1974,7 @@ impl OwnerDesk for Orchard {
             return Err(outdated("The pack of this workflow has changed."));
         }
         let workflow = &kept.workflow;
-        let phases: Vec<_> = (workflow.phases.iter()).map(new_phase).collect();
+        let phases: Vec<_> = (workflow.steps.iter()).map(new_phase).collect();
         let task = store::NewTask {
             project,
             title: new.title.trim(),

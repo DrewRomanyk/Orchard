@@ -1,13 +1,15 @@
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByItself, Task, Whose, WithoutMerge } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
+import { lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { accountName, lastToChange } from "../ui/words.ts";
-import { AgentLine, useAgent } from "./AgentLine.tsx";
+import { isSameAgent } from "../talk/models.ts";
+import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
 import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
@@ -32,9 +34,12 @@ const unfinished = (task: Task) => task.phaseDetails.filter((p) => p.status !== 
 interface Without extends WithoutMerge { id: Id }
 const without = (task: Task): Without[] => task.phaseDetails.flatMap(({ id, startsWithout }) => (startsWithout ? [{ id, ...startsWithout }] : []));
 
-/** The agent that stands beside a start: the one that this phase or this task had last, or else the project's. */
+/** The agent that stands beside a start: the one that goes on with this phase or was chosen for it since, the one that this task had last, or else the project's. */
 export function usualAgent(task: Task, project: Project | undefined, phase?: Phase): Agent | undefined {
-  const last = phase?.run ?? task.startsItself ?? task.phaseDetails.flatMap(({ run }) => run ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1) ?? project?.agent;
+  const goesOn = phase && lastOfAgent(task, phase);
+  // One that the owner chose here may never have come so far that it was an agent.
+  const here = goesOn && !(phase.run && phase.run.startedAt > goesOn.startedAt) ? goesOn : phase?.run;
+  const last = here ?? task.startsItself ?? task.phaseDetails.flatMap(({ run }) => run ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1) ?? project?.agent;
   return last && { accountId: last.accountId, ...(last.asks && { asks: last.asks }) };
 }
 
@@ -95,10 +100,10 @@ export function whyNotStarting(task: Task, project: Project | undefined, chosen:
     : !account ? "Choose an agent first." : whyNotItself(account, task.review?.whose) ?? notNamed(choosing.of(account.id));
 }
 
-/** The owner's choice of who starts, over what usually does. `phaseIds` are all that can. */
-export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task)) {
+/** The owner's choice of who starts, over what usually does. `phaseIds` are all that can. Without a new design, the agent of the `first` of them can go on. */
+export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task), first?: Phase) {
   const { task, project } = view;
-  const known = useUsual(view, (a) => whyNotItself(a, task.review?.whose));
+  const known = useUsual(view, (a) => whyNotItself(a, task.review?.whose), first);
   const agent = useAgent(`itself ${task.id}`, known, project);
   const [not, leaveOut] = useState<Id[]>([]);
   const [tries, setTries] = useState(MOST);
@@ -109,13 +114,30 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
 
 /** Who starts these phases by themselves, and what else the owner has to know before the tap. */
-export function Starting({ id, task, accounts, held, of: { chosen, agent, setTries } }: {
+export function Starting({ id, task, accounts, held, goesOn = false, of: { chosen, agent, setTries } }: {
   id: string; task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
+  /** The design stays, so an agent that worked on it can go on. */
+  goesOn?: boolean;
 }) {
   const change = lastToChange(task.phaseDetails);
+  const steps = task.phaseDetails.filter(({ id }) => chosen.phaseIds.includes(id));
+  const first = steps[0];
+  const { asks } = agent.choosing.of(agent.accountId);
+  const account = accounts?.find(({ id }) => id === agent.accountId);
+  /** The model that the agent of this step keeps, or that it is a new one. */
+  const keeps = (step: Phase) => {
+    const same = goesOn && asks?.model === undefined ? lastOfAgent(task, step) : undefined;
+    return same && isSameAgent(same, agent.accountId, asks) ? `keeps ${same.model ?? ""}` : "new";
+  };
   return (
     <>
-      <AgentLine alone id={id} accounts={accounts} of={agent} phase={task.phaseDetails.find((p) => p.id === chosen.phaseIds[0])} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
+      <AgentLine alone id={id} accounts={accounts} of={agent} phase={first} goesOn={goesOn && first ? lastOfAgent(task, first) : undefined} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
+      {account && steps.filter((step) => keeps(step) !== keeps(first!)).map((step) => (
+        <Fragment key={step.id}>
+          <p className="text-muted-foreground"><Inert text={step.name} /> starts with <NextAgent account={account} asks={asks} goesOn={lastOfAgent(task, step)} />.</p>
+          <IfNew account={account} asks={asks} goesOn={lastOfAgent(task, step)} />
+        </Fragment>
+      ))}
       {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={chosen.phaseIds.length + chosen.tries} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
       {held && <p className="note">Nothing starts before the project goes on.</p>}
       {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
@@ -129,6 +151,7 @@ export function Starting({ id, task, accounts, held, of: { chosen, agent, setTri
 export function StartsItself({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
   const now = task.startsItself;
   if (!now?.holds) return null;
+  const goesOn = task.phaseDetails.some((step) => now.phaseIds.includes(step.id) && (step.sharesAgent || step.sameAgent));
   return (
     <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now.stuck && <p className="note"><b>It could not start yet:</b> <Inert text={now.stuck} /> Orchard tries again.</p>}
@@ -139,7 +162,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
           ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
           // Only the stand-in has no model.
           ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
-            ? [["Asks for", <InWords asks={now.asks ?? {}} />] as [string, ReactNode]] : []),
+            ? [["Asks for", <><InWords asks={now.asks ?? {}} />{now.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),
           ["Approved", <>by you, <When at={now.at} /></>],
         ]} />
       )}</More>
@@ -163,7 +186,7 @@ export function Arrange({ view }: { view: TaskView }) {
   const { task, project, projectUnread, accounts } = view;
   const change = useChange();
   const phases = unstarted(task);
-  const itself = useStarting(view, phases);
+  const itself = useStarting(view, phases, task.phaseDetails.find((p) => p.id === phases[0]?.id));
   const { chosen, agent: { choosing, picked, keeps, receipt }, usual, sure, not, leaveOut } = itself;
   const shown = useShown(accounts && sure && (project || projectUnread) ? { ...startingFacts(task, project, accounts, usual, phases), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
     ...startingNames(chosen, picked), design: designChanged, newest: "the newest revision", plan: "what this task waits for",
@@ -178,7 +201,7 @@ export function Arrange({ view }: { view: TaskView }) {
           ))}
         </fieldset>
       )}
-      <Starting id={task.id} task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />
+      <Starting id={task.id} task={task} accounts={accounts} held={isHeld(task, project)} goesOn of={itself} />
       <Plan task={task} />
       {projectUnread && <Unread />}
       <Act look="go" change={change} shown={shown} off={whyNotStarting(task, project, chosen, accounts, choosing)} onAct={(was) => {
