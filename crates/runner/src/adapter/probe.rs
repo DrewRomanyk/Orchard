@@ -93,8 +93,8 @@ pub fn run_to_end(
     run_up_to(command, limit, stop, 256 * 1024, None)
 }
 
-/// What is left of the command's group ends with it. Only what moved to a group of its own goes on,
-/// so also pass the switches that keep a tool from starting a server. A command that is too slow is
+/// What the command leaves behind ends with it. On a Mac what moved to a group of its own goes on all
+/// the same, so also pass the switches that keep a tool from starting a server. A command that is too slow is
 /// told to end first, and has a second to end such a part of it by itself.
 pub fn answer_alone(
     command: Command,

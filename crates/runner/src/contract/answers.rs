@@ -26,6 +26,18 @@ pub enum Answer {
     Models(Listed),
 }
 
+impl Answer {
+    /// It says that nothing was made ready or started.
+    pub(super) fn is_refused(&self) -> bool {
+        matches!(
+            self,
+            Self::Prepare(Prepared::Refused { .. })
+                | Self::Go(Started::Refused { .. })
+                | Self::Room(Planned::Refused { .. })
+        )
+    }
+}
+
 impl End {
     /// The end, or the reason for it, is not known.
     pub(super) fn is_vague(&self) -> bool {
