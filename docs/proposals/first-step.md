@@ -6,25 +6,25 @@ Step 1 of [one task, many changes](https://github.com/DrewRomanyk/Orchard/blob/d
 
 ## What the owner sees
 
-A small task with "Build a change", which is Implement, Verify and Review:
+A small task with "Build a change", which is Implement, Verify and Review. A decision can take two taps, because merging and asking for changes open a second step.
 
-| | Taps today | Taps after |
+| | Decisions of the owner today | After |
 |---|---|---|
 | All goes well | **5:** Approve and start, accept Implement, accept Verify, "Accept and open the pull request" at Review, merge | **3:** Approve and start, "Accept and open the pull request", merge |
 | A check fails twice, each time differently | **7:** also "Ask for changes" twice, with words | **3.** The page says "Try 2 of 3: *Unit tests* failed" and keeps each try. |
 | The plan runs out in the middle | **6:** also Continue, once somebody notices | **3.** "Goes on at 14:00" |
 | The third try fails | **4** by then, and the owner still decides | **1** by then. "Needs you" shows what failed each time, what was changed, and the Lead's advice. The owner asks for changes, accepts anyway or changes the design. |
 
-Beside "Approve and start" stands: "Codex builds, verifies and reviews. After a no it tries again, 3 times at most, so up to 12 runs. The Lead looks once if that is not enough." The number can be changed there, also to 0, which is today's way.
+Beside "Approve and start" stands: "Codex builds, verifies and reviews. After a no it tries again, 3 times at most, so up to 12 runs. A run that was interrupted goes on, 10 times at most in all. The Lead looks once if the tries are not enough." The number can be changed there, also to 0, which is today's way.
 
 ## What is there today
 
-- **The Lead wakes only for decisions already:** a worker's question, a result that it may accept, or the owner's tap ([`leads.rs`](../../crates/store/src/leads.rs)). News never starts it, and nothing is held back to be bundled. Each time is a new session with its skill (6.6 KB), its notes, at most 30 news, the last 20 messages and a copy of the project. The plan, if it asks, has up to 100 open tasks. Orchard counts no tokens, so nobody knows the price.
+- **The Lead wakes only for decisions already:** a worker's question, a result that it may accept, or the owner's tap ([`leads.rs`](../../crates/store/src/leads.rs)). News never starts it, and nothing is held back to be bundled. Each time is a new session with its skill (6.6 KB), its notes, at most 30 news, the last 20 messages and a copy of the project. The plan, if it asks, has up to 100 open tasks. Orchard counts no tokens.
 - **What the Lead lacks:** used-up tries never wake it. It gets nothing from "Approve and start", because such a run counts as one that began by itself (`may_take_from`). On a Claude plan it never wakes without a tap.
-- **Nothing goes on after a limit, a refusal, a crash or a lost run** until the owner taps. Only a sentence and the time of a limit are stored. Closing Orchard counts as "stopped", as if somebody had stopped it.
+- **Nothing goes on after a limit, a refusal, a crash or a lost run** until the owner taps. The stored ending is only "failed" for a limit, a refusal and a crash alike, with a sentence and the time of a limit. Closing Orchard is stored as "stopped", with only a sentence that says why.
 - **A worker has no time limit.** Only a Lead and a thread have one.
-- **A failed check only changes which button is filled.** One that ends after the run waits for the next worker.
-- **A right to start** is a row in `beforehand`, once for each phase. The next worker uses it up, in the step that stores that worker.
+- **A failed check starts nothing.** The owner has to accept despite it, or ask for changes. What failed after the run waits for the next worker.
+- **A right to start** is one row in `beforehand` with one start for each phase that it names. The next worker of a phase uses that start up, in the step that stores that worker.
 - **The next phase needs an accepted result,** so Verify and Review wait for a tap although they may start.
 
 ## Rules
@@ -43,14 +43,14 @@ Beside "Approve and start" stands: "Codex builds, verifies and reviews. After a 
 | The model refused, or an action was not allowed | No | The owner at once. Never other words or another account. | A tap |
 | A check was stopped or skipped, or has no result | No | The owner | A tap |
 
-- **Three interruptions in a row without a new save** go to the owner, so nothing starts for ever.
+- **Three interruptions in a row without a new save, or ten under one yes,** go to the owner. So the yes names every run that it can lead to.
 - **"The same words"** leaves out numbers and paths. A repeat that this misses costs one more try.
 - **Only the last phase that changes files is repaired.** "Fix a bug" saves a failing test in Reproduce on purpose, so that phase stays the owner's.
 - **The Lead advises and starts nothing.** After 15 minutes the owner has it in any case. A conflict or a finished stage wakes it only once later steps bring them.
 
 ## Data and rights
 
-- **The yes gets a number of tries,** and later a second account with its person. A new table, `went_on`, has a row for each run that Orchard started after another: the yes, the run before, the reason, and whether it is a try. `runs` gets the kind of its ending.
+- **The yes gets a number of tries,** and later a second account with its person. A new table, `went_on`, has a row for each run that Orchard started after another: the yes, the run before, the reason, and whether it is a try. `runs` keeps its ending and gets the reason beside it, such as a limit, a refusal or a closed Orchard.
 - **"Tried" and "started" are one step.** That a repair is due follows from the checks, the yes and the rows. One transaction compares them again, puts the result aside, writes the row and makes the worker.
 - **The yes has to outlive its phases.** Today `end_because` passes over a yes whose phases all began, `ask_first` refuses to take it back while the last one works, and `started_on` ends it when another account starts.
 - **What Orchard sends back is no word of the owner,** and a finding is a reviewer's claim. The brief says whose it is.
@@ -72,8 +72,8 @@ Each part is tried through the page, with a real Host and played agents.
 
 | | What is visible | Mostly touches | Size | Journey |
 |---|---|---|---|---|
-| 1 | **A failed check goes back.** The number beside "Approve and start", also in the Lead's list. "Try 2 of 3" with what failed. The owner still accepts each phase. | `beforehand` in core, store and Host, `workers.rs`, `schema.sql`, `brief.rs`, `Approve.tsx`, `Proposal.tsx`, `PhasePanel.tsx` | Large | New `tries-again`, with each case above, and a crash point in `killed-host` |
-| 2 | **An interrupted run goes on.** "Goes on at 14:00", a second account, and an end to circles | `runs.rs` in store and Host, `through.rs`, `beforehand`, `handoff.rs`, `Approve.tsx` | Large | New `goes-on`: limit, second account, restart, crash loop, circles, refusal |
+| 1 | **A failed check goes back.** The number beside "Approve and start", also in the Lead's list. "Try 2 of 3". The owner still accepts each phase. | `beforehand` in core, store and Host, `workers.rs`, `schema.sql`, `brief.rs`, `Approve.tsx`, `Proposal.tsx`, `PhasePanel.tsx` | Large | New `tries-again`, with each case above, and a crash point in `killed-host` |
+| 2 | **An interrupted run goes on.** "Goes on at 14:00", a second account, and an end to circles | `runs.rs` in store and Host, `through.rs`, `beforehand`, `handoff.rs`, `Approve.tsx` | Large | New `goes-on`: limit, second account, restart, crash loop, the tenth restart, circles, refusal |
 | 3 | **The owner is asked once.** Implement and Verify go on without a tap. Findings go back, and both look again. | `accept.rs`, `who_accepts.rs`, `results.rs`, `wishes.rs`, the workflow, `Result.tsx` | Large | `one-tap`: from one approval to the pull request, with findings in between |
 | 4 | **The proof stands beside that question:** pictures, numbers, a page to try | What `results/proof` has | Medium | Its `show-proof` |
 | 5 | **The Lead looks before the owner,** also at questions of approved runs. Until then both go to the owner. | `lead.rs`, `leads.rs`, the Lead's skill, `Lead.tsx` | Medium | New cases in `lead-accepts`, also on a Claude plan |
