@@ -10,6 +10,8 @@ mod program;
 mod sending;
 
 use std::fs;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use opening::*;
 use program::*;
@@ -89,10 +91,17 @@ fn again(orchard: &Orchard, task: &str, note: &str) -> Value {
 
 /// This result is there as a draft that nobody accepted yet.
 fn has(desk: &Desk, orchard: &Orchard, task: &str, result: &Value) -> Value {
-    until("the draft has it", || {
-        let sent = &orchard.task(task)["pullRequest"];
-        sent["state"] == "opened" && sent["work"] == result["commit"]
-    });
+    let began = Instant::now();
+    loop {
+        let now = orchard.task(task);
+        let (sent, wish) = (&now["pullRequest"], &now["wish"]);
+        if sent["state"] == "opened" && sent["work"] == result["commit"] {
+            break;
+        }
+        let late = began.elapsed() > Duration::from_secs(60);
+        assert!(!late, "the draft has it: {sent:#}\n{wish:#}");
+        sleep(Duration::from_millis(40));
+    }
     let sent = desk.is_there_once(orchard, task);
     assert_eq!(
         (&sent["beforeYes"], &sent["draft"], &sent["resultId"]),
@@ -113,7 +122,7 @@ fn waits(orchard: &Orchard, task: &str, why: &str) {
 
 /// What its pull request has did not change, however long somebody waits.
 fn keeps(desk: &Desk, orchard: &Orchard, task: &str, was: &Value) {
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    sleep(Duration::from_millis(1500));
     assert_eq!(desk.head(text(&was["branch"])), was["commit"]);
     assert_eq!(desk.asked("create").len(), 1);
     let now = orchard.task(task)["pullRequest"].clone();
@@ -208,7 +217,7 @@ fn an_approved_design_opens_one_draft_and_every_repair_goes_onto_it() {
     keeps(&desk, &orchard, &task, &second);
     assert_eq!(desk.merges(), 0, "it is not confirmed yet");
     let (status, why) = orchard.try_get(&pull_request(&task)).unwrap();
-    assert_eq!(status, 409, "{why}");
+    assert_eq!(status, 422, "it is there already: {why}");
 
     // Somebody merges it at GitHub, and the task is done by that.
     let mine = desk.place.path("mine");
@@ -242,7 +251,7 @@ fn a_choice_that_acts_by_itself_waits_until_the_work_is_accepted() {
     orchard.tap(&format!("/api/links/{}", text(&linked["id"])), &confirm);
     let look = format!("/api/artifacts/{}/look", text(&sent["artifactId"]));
     orchard.tap(&look, &json!({}));
-    std::thread::sleep(std::time::Duration::from_millis(1500));
+    sleep(Duration::from_millis(1500));
     assert_eq!(desk.merges(), 0, "nobody accepted it");
     orchard.accept(&task, "Implement", true);
     orchard.accept_all(&task);
@@ -350,13 +359,14 @@ fn a_newer_design_a_pause_and_a_word_of_the_owner_end_it() {
 /// The owner decides while Orchard sends the draft. Until it asks for the pull request that still counts.
 #[test]
 fn what_the_owner_decides_on_the_way_stops_it() {
-    std::thread::scope(|all| {
-        for point in [
-            "create chosen",
-            "create held",
-            "create pushes",
-            "create opens",
-        ] {
+    // All at once are more programs than a busy computer starts in time.
+    for point in [
+        "create chosen",
+        "create held",
+        "create pushes",
+        "create opens",
+    ] {
+        std::thread::scope(|all| {
             for how in [
                 Some(Ends::Design),
                 Some(Ends::AskFirst),
@@ -365,8 +375,8 @@ fn what_the_owner_decides_on_the_way_stops_it() {
             ] {
                 all.spawn(move || on_the_way(point, how));
             }
-        }
-    });
+        });
+    }
 }
 
 /// `None` is a no.
@@ -581,7 +591,7 @@ fn accepting_while_it_leaves_sends_nothing_else() {
     let now = orchard.task(&task);
     assert_eq!(now["pullRequest"]["beforeYes"], false, "{now:#}");
     let path = pull_request(&task);
-    assert_eq!(orchard.try_get(&path).unwrap().0, 409, "it is being sent");
+    assert_eq!(orchard.try_get(&path).unwrap().0, 422, "it is being sent");
     hold.go_on();
     until("it is open", || {
         orchard.task(&task)["pullRequest"]["state"] == "opened"

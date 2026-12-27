@@ -839,11 +839,13 @@ impl Orchard {
             return Ok((Some(same), own_turn().await));
         }
         let project = self.project_view(project).await?;
+        let other = "What Orchard would open by itself has changed since. Look at it again.";
+        if project.upstream.is_none() {
+            return Err(outdated(other));
+        }
         let (drafts, turn) = self.drafts_there(&project, task).await?;
         if (&drafts.says, &drafts.shown) != (&yes.says, &yes.shown) {
-            return Err(outdated(
-                "What Orchard would open by itself has changed since. Look at it again.",
-            ));
+            return Err(outdated(other));
         }
         Ok((Some(drafts), turn))
     }

@@ -1637,6 +1637,7 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             json!({ "accountId": STAND_IN, "plan": 99, "newest": 99, "startsFrom": "b99" })
         }
         "instead" => json!({ "id": "s99", "tries": 1 }),
+        "drafts" => json!({ "says": "It opens a draft.", "shown": "another" }),
         // Leaving it out says that nothing starts with the usual agent.
         "usual" => return vec![json!({ "agent": { "accountId": "a99" } })],
         // Only the last result of a task can be sent with its yes, see `accept_and_send_another`.
@@ -1960,6 +1961,20 @@ fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
         (&said["wish"], &said["saidNo"]),
         (&Value::Null, &Value::Null)
     );
+
+    // The same with the approval of a design, for a draft.
+    let id = project.trim_start_matches("/api/projects/");
+    let task = orchard.draft_task(id, "Chimes", BUILD_A_CHANGE, DESIGN);
+    let may = orchard.get(&format!("/api/tasks/{task}/may-draft"));
+    let mut yes = approval(&orchard.task(&task));
+    yes["drafts"] = json!({ "says": may["says"], "shown": may["shown"] });
+    let said = orchard.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    let said = taps.tap(
+        "POST /api/tasks/:id/end-drafts",
+        &format!("/api/tasks/{task}/end-drafts"),
+        &json!({ "number": said["drafts"]["number"] }),
+    );
+    assert_eq!(said["drafts"], Value::Null);
 
     // After a no the right counts for the task only once the owner lets it.
     let task = orchard.add_task(project.trim_start_matches("/api/projects/"), "Bells");

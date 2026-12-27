@@ -2190,10 +2190,13 @@ impl Orchard {
     ) -> Reply<()> {
         let now = self.view_once(&view.summary.id, of).await?;
         let place = self.project_view(&project.id).await?;
+        let is_draft = matches!(of, Of::Draft(_));
         let task = |view: &TaskView| {
             let phases = view.summary.phases.iter().zip(&view.phases);
+            // A draft leaves while the checks run, so what they say changes nothing about it.
+            let checks = |all: &[_]| if is_draft { vec![] } else { all.to_vec() };
             let phases = phases
-                .map(|(phase, full)| (phase.status, phase.result.clone(), full.checks.clone()));
+                .map(|(phase, full)| (phase.status, phase.result.clone(), checks(&full.checks)));
             let title = view.summary.title.clone();
             (title, view.summary.plan.stage, phases.collect::<Vec<_>>())
         };
