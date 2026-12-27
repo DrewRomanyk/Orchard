@@ -1,7 +1,7 @@
 // node scripts/tidy.mjs [--clear <worktree> ... [--go]]
 import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 const { values: { clear, go }, positionals } = parseArgs({
@@ -36,8 +36,9 @@ function keepReason(root, name, markers) {
   const path = join(root, name);
   // A Mac's disk takes Target for target. Only the native call says how the disk itself spells a path.
   if (realpathSync.native(path) !== join(realpathSync.native(root), name) || !stat(path).isDirectory()) return "link or non-directory";
-  if (run(root, "find", path, "-name", ".git", "-print", "-quit")) return "holds a checkout";
+  if (run(root, "find", path, "-iname", ".git", "-print", "-quit")) return "holds a checkout";
   if (!markers.every(file => stat(join(path, file))?.isFile())) return "missing cache markers";
+  if (git(dirname(path), "rev-parse", "--show-toplevel").slice(0, -1) !== root) return "part of another repository";
   // In capitals, because such a disk also takes an old long s for an s, which Git's own icase does not.
   const inside = file => (file + "/").toUpperCase().startsWith((name + "/").toUpperCase());
   if (git(root, "ls-files", "-z", "--with-tree=HEAD").split("\0").some(inside)) return "tracked files";

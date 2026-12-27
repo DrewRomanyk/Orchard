@@ -123,8 +123,26 @@ test("a checkout of another repository in a cache stays", t => {
   git(other, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "first");
   git(other, "worktree", "add", "-q", "--detach", join(target, "deep/inner"));
   git(dir, "clone", "-q", other, join(modules, "copy"));
+  renameSync(join(modules, "copy/.git"), join(modules, "copy/.GIT"));
   tidy("--clear", tree, "--go");
-  assert(existsSync(join(target, "deep/inner/.git")) && existsSync(join(modules, "copy/.git")));
+  assert(existsSync(join(target, "deep/inner/.git")) && existsSync(join(modules, "copy/.GIT")));
+});
+
+test("a cache in a folder that is a repository of its own stays", t => {
+  const { tree, modules, git, tidy } = setup(t);
+  git(tree, "init", "-q", "web");
+  assert.match(tidy("--clear", tree, "--go"), /Keep web\/node_modules part of another repository/);
+  assert(existsSync(modules));
+});
+
+test("a file that only the last commit has keeps its cache", t => {
+  const { tree, target, git, tidy } = setup(t);
+  put(join(target, "own"));
+  git(tree, "add", "-f", "target/own");
+  git(tree, "commit", "-qm", "own");
+  git(tree, "rm", "-q", "--cached", "target/own");
+  assert.match(tidy("--clear", tree, "--go"), /Keep target tracked files/);
+  assert(existsSync(join(target, "own")));
 });
 
 test("a disk with less than nothing free still gets a number", t => {
