@@ -260,6 +260,32 @@ test("the picker stays on its side of the button while it grows and shrinks", as
   expect(await at()).toBe(above);
 });
 
+test("a picker above its button stays there when its list is folded, although it would fit below by then", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/settings");
+  await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
+  const { height } = page.viewportSize()!;
+  await chosen(page).evaluate((button, y) => {
+    button.scrollIntoView({ block: "start" });
+    for (let at: Element | null = button; at; at = at.parentElement) at.scrollBy(0, button.getBoundingClientRect().top - y);
+  }, height * 0.62);
+  await chosen(page).click();
+  const open = page.getByRole("dialog", { name: "Agent for new tasks" });
+  const all = open.getByRole("button", { name: /^All models/ });
+  await expect(all).toHaveAttribute("aria-expanded", "true");
+  await expect(open).toHaveAttribute("data-side", "top");
+  // It holds its side once it stands still.
+  await page.waitForTimeout(300);
+  const high = (await open.boundingBox())!.height;
+  await all.click();
+  await expect(all).toHaveAttribute("aria-expanded", "false");
+  await page.waitForTimeout(300);
+  const box = (await open.boundingBox())!;
+  expect(box.height).toBeLessThan(high);
+  // There would be room for it below.
+  expect(box.height).toBeLessThan(height * 0.3);
+  await expect(open).toHaveAttribute("data-side", "top");
+});
+
 test("the picker stays inside the window at any size, over the page and no part of it moves", async ({ page, orchard }) => {
   marks(orchard, "acc-codex gpt-large");
   orchard.mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", efforts: ["low", "medium", "high", "xhigh"] }, ...Array.from({ length: 40 }, (_, i) => ({ name: `gpt-with-a-very-long-name-that-has-no-space-at-all-${i}` }))]);

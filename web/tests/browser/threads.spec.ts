@@ -298,15 +298,16 @@ test("what went out without a model is not called one that the list names by now
   const { mock } = orchard;
   Object.assign(mock.thread("h2").run, { accountId: "acc-codex", asks: undefined, models: undefined });
   mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true }]);
-  mock.keepsQuiet.add("acc-codex");
+  let come = () => {};
+  const may = new Promise<void>((done) => (come = done));
+  await page.route("**/acc-codex/models", async (route) => { await may; await route.continue(); });
   await orchard.open("threads/h2");
   await field(page).fill("The folder.");
   // It never arrives.
-  await page.route("**/h2/messages", (route) => route.abort());
+  await page.route("**/h2/messages", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
   await send(page).click();
-  await expect(page.getByText("It is not known whether")).toBeVisible();
-  mock.keepsQuiet.delete("acc-codex");
-  await page.reload();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  come();
   const now = "Who answers: Codex chooses the model (now GPT Large)";
   await expect(chosen(page)).toHaveAccessibleName(now);
   await page.unroute("**/h2/messages");
