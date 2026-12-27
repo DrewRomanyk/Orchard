@@ -91,13 +91,13 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 
 | When | Who | What |
 |---|---|---|
-| A pull request | Its author | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. Who changes the page or its tests adds `--browser`. |
+| A pull request | [GitHub starts it](#github-starts-the-checks). Its author by hand only while working | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. Who changes the page or its tests adds `--browser`. |
 | A stack | Its author | `mise exec -- node scripts/check.mjs`, once, on its top |
 | What differs on a Mac | Its author, on a Mac | `mise exec -- node scripts/check.mjs --mac`. On a Mac `--changed` runs that part by itself where the change needs it, and on Linux it says so. |
 | Finished pull requests, joined | The Lead | [`node scripts/join.mjs`](../../scripts/join.mjs), whose top says how. For the joint commit `check` runs everything once on Linux, and once the Mac's part on a Mac. `merge` wants both and takes neither for the other. |
 | A repair of a joint commit | The Lead | Push it to the joint branch, then `check` again on both. It runs [only what the repair can affect](#after-a-repair). |
 | Everything on a Mac, once a night | The Lead | `mise exec -- node scripts/check.mjs` |
-| `next`, from time to time | The Lead | `mise exec -- node scripts/check.mjs --browser` |
+| `next`, after each merge | [GitHub starts it](#github-starts-the-checks) | `mise exec -- node scripts/check.mjs --browser` |
 | The `main` branch | The Lead | Only gets a commit of `next` that passed all of that |
 
 - **A test runs on Linux only, unless it says that a Mac has to run it too.** Decide by what it reaches: the sandbox, processes, ports, locks, files, git or Safari. When in doubt, mark it. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) shows the three marks. The repository check refuses one that nobody would heed, and tests without one beside code that differs by system.
@@ -151,6 +151,31 @@ mise exec -- node scripts/lane.mjs --branch <name> --commit "$(git rev-parse HEA
 - **Builders** start a small job with [`scripts/light`](../../scripts/light), which keeps to the free processors while a check runs, and a heavy one behind `heavy.lock`. Six small ones run at once, three while a check runs or less than 7 GB of memory is available, and one below 5 GB. The lane waits for neither.
 - **What the check leaves running** is named in its output and stopped. That changes no result.
 - **Not enforced, because it would need rights:** who starts something in another way can still use the lane's processors. T3 Code's agents then get what the lane leaves there, but a program from outside of your systemd shares them evenly. Nobody divides memory or the disk.
+
+### GitHub starts the checks
+
+Do not start a check to hand off, and do not wait for one in a shell. Push, then watch the pull request, in T3 Code with `watch_pull_request`, and end your turn.
+
+| What | Gets on Linux |
+|---|---|
+| A push to a pull request into `next` | `check.mjs --changed --browser`. A newer push stops the older check. |
+| A push to a draft | Nothing, and the status `Linux` stays open. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Then it gets no second check once it is ready. |
+| A push to a joint pull request | What [`join.mjs check`](../../scripts/join.mjs) does there |
+| A merge into `next` | `check.mjs --browser`. Of those that wait, only the newest runs. |
+
+| The status `Linux` | Which means |
+|---|---|
+| success | Passed. It names whether a Mac still has to run its part, which never runs there. |
+| failure | Failed. `gh run view <run> --log-failed` shows which steps and tests, with the end of each. |
+| error | No result: replaced or stopped. Neither a pass nor a failure. |
+| open, or none | Nobody checked it yet, or the runner refused it, was stopped, or lost it. The job `Check` says which. `gh pr checks` ends with 0 if a job was cancelled before it began, so go by the status. |
+
+- One check runs at a time, also with those that somebody starts by hand in the lane.
+- To check again, take the label `check` off and put it on again, or start the run again at GitHub.
+- **Nothing starts if the branch conflicts with `next`,** or goes into another branch than `next`. That is GitHub's rule for the first. For a pull request that goes into `next` only later, set the label.
+- A branch without `scripts/github` has to take in `next` first.
+- The whole output of the last check is in `~/.local/share/orchard-checks/work/last-check.log`, until the next one begins.
+- `workflow_dispatch` would need the workflow on `main`, so the label is the way to ask.
 
 ### New tests run several times
 
