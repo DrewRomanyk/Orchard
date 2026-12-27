@@ -140,12 +140,7 @@ fn an_agent_reads_only_what_is_there_of_its_own_task() {
     let place = link_place(&orchard, at, &mine);
     link_place(&orchard, at, &other);
     for (task, commit) in [(&mine, "c1"), (&other, "c2")] {
-        desk.place.sql(&format!(
-            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
-                files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as)
-            VALUES((SELECT space FROM tasks LIMIT 1),'{commit}','{task}','r','github','github.com','cafe/shop',0,'main',
-                'b','p','[]','Kim','A','','',1,'Kim','w','opened','yes',1,'merged','{commit}')"
-        ));
+        desk.place.merged(task, commit);
     }
     desk.place.script("implement", "hang\n");
     let run = orchard.start_phase(&mine, "Implement");

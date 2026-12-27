@@ -158,12 +158,7 @@ impl Shop {
 
     /// Its change is merged, and this is the commit of that.
     fn merged(&self, task: &str) {
-        self.place.sql(&format!(
-            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
-                files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as)
-            VALUES((SELECT space FROM tasks LIMIT 1),'s1','{task}','r','github','github.com','cafe/shop',0,
-                'main','b','p','[]','Kim','A','','',1,'Kim','w','opened','yes',1,'merged','c1')"
-        ));
+        self.place.merged(task, "c1");
         self.runs(&["c1"]);
     }
 
