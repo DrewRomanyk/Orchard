@@ -5,9 +5,10 @@ import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
-import { Glyph } from "../frame/Glyph.tsx";
+import { Glyph, NeedsNumber } from "../frame/Glyph.tsx";
+import { isQuiet, type State } from "../frame/state.ts";
 import { useWork } from "../frame/Sidebar.tsx";
-import { Inert } from "../text/Text.tsx";
+import { Inert, OneLine } from "../text/Text.tsx";
 import { Summary, Title, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
@@ -33,21 +34,61 @@ const SECTIONS: { label: string; to: string; section?: Section }[] = [
 const SCHEMES = { system: "System", light: "Light", dark: "Dark" };
 const TEXT_SIZES = { small: "Small", default: "Default", large: "Large" };
 const MOTIONS = { system: "System", reduce: "Reduce" };
-const THEMES = [["orchard", "Orchard"], ["lake", "Lake"], ["stone", "Stone"]] as const;
+const THEMES = [
+  ["orchard", "Orchard"],
+  ["lake", "Lake"],
+  ["stone", "Stone"],
+  ["paper", "Paper"],
+  ["ink", "Ink"],
+  ["dusk", "Dusk"],
+  ["plum", "Plum"],
+] as const;
 
-/** One row of the owner's own work in the colors of a theme, so that the themes can be compared side by side. */
-function Sample({ theme }: { theme: string }) {
-  const { projects, tasks, states } = useWork();
-  const task = tasks?.find(({ id }) => ["question", "result"].includes(states?.get(id) ?? "")) ?? tasks?.[0];
-  const state = (task && states?.get(task.id)) ?? "result";
+/** One miniature page of Orchard in a theme and scheme, drawn from the same tokens as the pages. */
+function Preview({ scheme, title, project, state, needs }: {
+  scheme: "light" | "dark"; title: string; project: string; state: State; needs: number;
+}) {
   return (
-    <span data-theme={theme} aria-hidden="true" className="mt-1.5 flex items-center gap-3 rounded-md border border-border bg-background px-3 py-2 text-foreground">
-      <Glyph state={state} />
-      <span className="min-w-0 flex-1">
-        <span className="block font-semibold">{task ? <Inert text={task.title} /> : "A task of yours"}</span>
-        <span className="block text-xs text-muted-foreground">{task && <><Inert text={projects?.find(({ id }) => id === task.projectId)?.name ?? ""} /> · </>}{stateWord[state]}</span>
+    <span data-scheme={scheme} className="grid min-w-0 grid-cols-[6.25rem_minmax(0,1fr)] overflow-hidden rounded-md border border-border bg-background text-xs text-foreground sm:grid-cols-[6.75rem_minmax(0,1fr)]">
+      <span className="flex min-w-0 flex-col gap-1 border-r border-border bg-muted p-1.5">
+        <span className="flex items-center justify-between gap-1 rounded-sm border border-border bg-background px-1.5 py-0.5 font-semibold text-primary">
+          <span className="truncate">Home</span>
+          <NeedsNumber n={needs} />
+        </span>
+        <span className="truncate px-1.5 text-muted-foreground">All work</span>
+        <OneLine text={project} className="block px-1.5 text-muted-foreground" />
       </span>
-      <span className="shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground">Open</span>
+      <span className="flex min-w-0 flex-col divide-y divide-border bg-background">
+        <span className="flex items-center gap-2 px-2.5 py-2">
+          <Glyph state={state} />
+          <span className="min-w-0 flex-1">
+            <OneLine text={title} className="block font-semibold text-foreground" />
+            <span className="block truncate text-muted-foreground">{stateWord[state]}</span>
+          </span>
+          <span className="shrink-0 rounded-sm bg-primary px-2 py-0.5 font-semibold text-primary-foreground">Open</span>
+        </span>
+        <span className="flex flex-col gap-1 px-2.5 py-1.5">
+          <span className="max-w-[85%] self-end truncate rounded-md rounded-br-sm bg-muted px-2 py-0.5 text-foreground">Ready to ship?</span>
+          <span className="truncate text-foreground">Tests pass. Ready for you.</span>
+        </span>
+      </span>
+    </span>
+  );
+}
+
+/** A theme in light and in dark, using the owner's own work so themes can be compared side by side. */
+function Sample({ theme }: { theme: string }) {
+  const { projects, tasks, states, needs } = useWork();
+  // Always one that needs the owner, because that has to be seen best in each theme.
+  const task = tasks?.find(({ id }) => { const state = states?.get(id); return state !== undefined && !isQuiet(state); });
+  const state = (task && states?.get(task.id)) ?? "result";
+  const title = task?.title ?? "A task of yours";
+  const project = (task && projects?.find(({ id }) => id === task.projectId)?.name) || "Orchard";
+  const count = needs || 2;
+  return (
+    <span data-theme={theme} aria-hidden="true" className="grid min-w-0 grid-cols-1 gap-2 @2xl:grid-cols-2">
+      <Preview scheme="light" title={title} project={project} state={state} needs={count} />
+      <Preview scheme="dark" title={title} project={project} state={state} needs={count} />
     </span>
   );
 }
@@ -79,11 +120,20 @@ function Appearance() {
       <Setting name="Theme">
         {(names) => (
           <div role="radiogroup" {...names} className="w-full">
-            <Choices>
+            <ul className="@container grid w-full list-none gap-2.5">
               {THEMES.map(([key, label]) => (
-                <Choice key={key} group={group} title={label} checked={theme === key} onChoose={() => choose({ theme: key === "orchard" ? undefined : key })}><Sample theme={key} /></Choice>
+                <li key={key}>
+                  <label className="grid min-h-touch cursor-pointer gap-2 rounded-lg border border-border bg-background p-3 font-normal hover:bg-hover has-checked:border-primary has-checked:bg-accent has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-ring">
+                    <span className="flex items-center gap-2.5">
+                      <input type="radio" name={group} checked={theme === key} onChange={() => choose({ theme: key === "orchard" ? undefined : key })}
+                        className="m-0 grid size-4.5 shrink-0 cursor-[inherit] appearance-none place-content-center rounded-full border-[1.5px] border-foreground bg-background before:hidden before:size-2.5 before:rounded-full before:bg-foreground before:content-[''] checked:before:block focus-visible:outline-none forced-colors:before:bg-[SelectedItem]" />
+                      <span className="font-semibold text-foreground">{label}</span>
+                    </span>
+                    <Sample theme={key} />
+                  </label>
+                </li>
               ))}
-            </Choices>
+            </ul>
           </div>
         )}
       </Setting>

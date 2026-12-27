@@ -23,7 +23,7 @@
   :root { --gutter: 2rem; }
 }
 /* The other themes tint these screens too. theme.css has the values. */
-:root:is([data-theme="lake"], [data-theme="stone"]) {
+:root[data-theme]:not([data-theme="orchard"]) {
   --ink: var(--foreground); --sub: var(--muted-foreground); --line: var(--border); --edge: var(--input);
   --green: var(--primary); --wash: var(--accent); --paper: var(--popover); --ground: var(--background);
 }
