@@ -12,7 +12,7 @@ import { LeadFace } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, openPanel, opensElsewhere, usePlace } from "../ui/route.ts";
-import { useChange, useHost, useRead, type Change } from "../ui/use.ts";
+import { useChange, useHandsOver, useHost, useRead, type Change } from "../ui/use.ts";
 import { Also, NoLead, WISH } from "./HandOver.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
 import { LeadTool } from "./LeadTalk.tsx";
@@ -87,11 +87,18 @@ function ToTheLead({ project, label, without, written, change, quiet, next, tool
     </>
   );
   return (
-    <section aria-label="Write to the Lead" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+    <BeforeTheLead>
       <Field {...field} busy={false} tap={nothing} tools={tools}>{null}</Field>
       {lead ? <Wait of={said} what="what you and the Lead wrote">{() => null}</Wait> : !quiet && <NoLead key={id} project={project} accounts={accounts} />}
-    </section>
+    </BeforeTheLead>
   );
+}
+
+/** Once the Lead is there, its field takes the place of the one in here, and the owner can be writing in that. */
+function BeforeTheLead({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLElement>(null);
+  useHandsOver(box, WISH);
+  return <section ref={box} aria-label="Write to the Lead" className="grid grid-cols-[minmax(0,1fr)] gap-4">{children}</section>;
 }
 
 /** At the bottom of a page of work. What one writes here is the same as in the panel of the Lead, so it goes while that is open. */

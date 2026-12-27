@@ -611,8 +611,7 @@ fn a_try_is_neither_lost_nor_doubled() {
     assert_eq!((tries(), runs()), (0, 1));
 
     // The next one does it once, and dies when that is stored.
-    let host = Orchard::start_and_die_at(&place, Some("tried again"));
-    host.died();
+    Orchard::dies_at(&place, "tried again");
     assert_eq!((tries(), runs()), (1, 2));
 
     // Its run is lost. That is no second try, and nothing starts before the owner continues it.
