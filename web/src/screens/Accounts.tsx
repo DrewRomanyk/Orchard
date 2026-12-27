@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, SetBudget, SetStarts } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, Facts, More, Title, Wait } from "../ui/parts.tsx";
+import { Act, Facts, More, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { budgetWord } from "../ui/words.ts";
@@ -15,10 +15,9 @@ import { FullAccess, Plugins, RiskOf } from "./Plugins.tsx";
 import { TakeBack } from "./TakeBack.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
-export function AccountsPage() {
+export function AccountsSection() {
   return (
-    <div className="page">
-      <Title name="Accounts">Accounts</Title>
+    <div className="page max-w-none p-0">
       <p className="lede">Agents run with tools you already signed in to. Orchard never reads their passwords or keys.</p>
       <Wait of={useAccounts()} what="accounts">
         {(accounts) => accounts.length

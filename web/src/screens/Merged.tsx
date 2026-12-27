@@ -71,9 +71,10 @@ function Accepted({ task, resultId, bare }: { task: Task; resultId: string; bare
   // What the owner just said is no news to them, so the form begins again after it.
   const [taps, setTaps] = useState(0);
   const { words, flag } = task.plan;
+  const Heading = bare ? "h2" : "h3";
   return (
     <section ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby={id}>
-      <h2 id={id} tabIndex={-1} className={bare ? "sr-only" : "text-title font-semibold"}>{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h2>
+      <Heading id={id} tabIndex={-1} className={bare ? "sr-only" : "text-base font-semibold"}>{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</Heading>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <dl className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {outside(flag).map((point) => (

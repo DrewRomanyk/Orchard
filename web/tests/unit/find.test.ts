@@ -35,7 +35,7 @@ test("every word has to fit, in any order, by the project too, and accents make 
   assert.deepEqual(names("変更"), { Tasks: ["予定の変更を知らせる"] });
   assert.deepEqual(names("orchard settings"), { "Settings of projects": ["Settings of Orchard"] });
   assert.deepEqual(names("cafe checks"), { "Settings of projects": ["Settings of Café Kalender"] });
-  assert.deepEqual(names("budget"), { Settings: ["Accounts"] });
+  assert.deepEqual(names("budget"), { Settings: ["Agents and plans"] });
   assert.deepEqual(names("new task"), { Start: ["New task"] });
   assert.deepEqual(names(".*"), {});
 });

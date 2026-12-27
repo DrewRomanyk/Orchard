@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/flag-file",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "title": "Local flagd flag",
   "icon": "flag",
   "description": "Read and edit one feature flag in a flagd file on this computer.",
@@ -25,6 +25,11 @@
     { "name": "split_changed", "says": "The share for the first variant changed", "when": { "field": "percent", "changes": true }, "suggests": "observe" },
     { "name": "full", "says": "The rule now gives everyone the first variant when the flag is on", "when": { "field": "percent", "risesTo": 100 }, "suggests": "wake" },
     { "name": "complex", "says": "A simple percentage can no longer describe who gets what", "when": { "field": "targeting", "becomes": "more_complex" }, "suggests": "wake" }
+  ],
+  "steps": [
+    { "title": "On", "shows": "state", "reached": [[{ "field": "state", "is": "on" }]] },
+    { "title": "By share", "shows": "percent", "reached": [[{ "field": "state", "is": "on" }, { "field": "percent", "atLeast": 1 }]] },
+    { "title": "Same for everyone", "reached": [[{ "field": "state", "is": "on" }, { "field": "percent", "atLeast": 100 }], [{ "field": "state", "is": "on" }, { "field": "targeting", "is": "static" }]] }
   ],
   "actions": [
     {

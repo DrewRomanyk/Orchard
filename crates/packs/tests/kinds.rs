@@ -108,6 +108,33 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
     assert!(tried > 10);
 }
 
+fn steps(kind: &str, now: Value) -> Vec<bool> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+    let kind = Kind::load(&folder.join(kind)).unwrap();
+    let now = now.as_object().unwrap().iter();
+    let now: Values = now
+        .map(|(name, value)| (name.clone(), value_of(value).unwrap()))
+        .collect();
+    kind.steps_at(&now).map(|(_, reached)| reached).collect()
+}
+
+#[test]
+fn each_step_stands_for_itself_until_the_last_one_is_reached() {
+    let pull = |now| steps("pull-request", now);
+    assert_eq!(pull(json!({})), [false; 4], "nobody knows anything yet");
+    let open = json!({"state": "open", "draft": true, "review": "approved"});
+    assert_eq!(pull(open), [false, false, true, false]);
+    let quiet = json!({"state": "open", "draft": false, "checks": "none", "review": "not_needed"});
+    assert_eq!(pull(quiet), [true, true, true, false]);
+    let red =
+        json!({"state": "open", "draft": false, "checks": "failed", "checks_ended_well": false});
+    assert_eq!(pull(red), [true, false, false, false]);
+    let merged = json!({"state": "merged", "checks": "failed", "checks_ended_well": false});
+    assert_eq!(pull(merged), [true; 4], "nothing is left to do before it");
+    let flag = |now| steps("flag-file", now);
+    assert_eq!(flag(json!({"state": "off", "percent": 100})), [false; 3]);
+}
+
 /// The Host makes an unknown of it, and `check-kind` tells the author.
 #[test]
 fn a_reading_that_the_contract_refuses_is_unknown_and_fails_its_case() {

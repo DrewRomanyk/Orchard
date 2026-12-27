@@ -83,7 +83,11 @@ impl Reading<String> {
     }
 
     pub fn is_of(&self, text: &str) -> bool {
-        self.parts.concat() == text
+        self.whole() == text
+    }
+
+    pub fn whole(&self) -> String {
+        self.parts.concat()
     }
 
     /// The tool showed this answer.

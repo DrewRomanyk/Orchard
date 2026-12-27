@@ -190,6 +190,7 @@ mod tests {
             name: name.into(),
             title: None,
             stands_for: None,
+            is_default: None,
             efforts: efforts.map(|all| all.iter().map(|word| (*word).to_owned()).collect()),
         };
         let offered = [

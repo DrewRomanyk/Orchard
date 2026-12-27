@@ -551,8 +551,11 @@ impl Reader for ClaudeReader {
                     self.resets = None;
                     self.trouble.went_on();
                 }
-                self.name(at(&event, "/message/model"));
                 let within = event["parent_tool_use_id"].as_str();
+                // A helper can have a smaller one, and the run is not made by that.
+                if within.is_none() {
+                    self.name(at(&event, "/message/model"));
+                }
                 blocks(&event)
                     .flat_map(|block| self.did(block, within))
                     .collect()

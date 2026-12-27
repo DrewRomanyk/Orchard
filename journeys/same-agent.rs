@@ -311,18 +311,21 @@ fn an_agent_that_began_to_work_is_never_started_a_second_time() {
 }
 
 /// Whatever Orchard was doing, one agent at most has the conversation afterwards, and the owner's next tap
-/// goes on with it or with a new one that says why.
+/// goes on with it or with a new one that says why. If there was a process, its tool can have shortened the
+/// conversation without anybody hearing of it, so the next one reads everything.
 #[test]
 fn a_dead_host_leaves_nobody_in_the_conversation() {
     let goes_on = [
-        "agent decided",
-        "guard waits",
-        "process recorded",
-        "agent runs",
+        ("agent decided", false),
+        ("guard waits", false),
+        ("process recorded", true),
+        ("agent runs", true),
     ];
-    for point in goes_on {
+    for (point, had_process) in goes_on {
         let (story, orchard) = Story::with_a_result();
         story.only_send_back(&orchard);
+        // A Host that goes before it is over does not know whether everything arrived.
+        until_it_is_over(&orchard, &story);
         orchard.stop();
         story
             .place
@@ -343,6 +346,12 @@ fn a_dead_host_leaves_nobody_in_the_conversation() {
             "{point}: {log}"
         );
         assert!(log.contains("run 3"), "{point}: {log}");
+        let third = log.rsplit_once("I remember").unwrap().1;
+        assert_eq!(
+            third.contains("Between 22"),
+            had_process,
+            "{point}: {third}"
+        );
         orchard.stop();
     }
 }
@@ -423,6 +432,41 @@ fn whoever_goes_on_after_its_conversation_was_shortened_reads_all_of_it_again() 
         let its = log.rsplit_once("I remember").unwrap().1;
         assert!(its.contains(&format!("run {run}")), "{its}");
         assert_eq!(its.contains("Between 22"), has_all, "run {run}: {its}");
+    }
+    orchard.stop();
+}
+
+/// The database refuses for a while to take down that the conversation was shortened.
+#[test]
+fn that_a_conversation_was_shortened_is_said_again_at_its_end() {
+    let work = |shortens: &str| {
+        format!(
+            "recall\ncall get_brief {{}}\ncall take_messages {{}}\n{shortens}\
+             call finish_phase {{\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}}\nfinish\n"
+        )
+    };
+    let (story, orchard) = Story::new(&format!(
+        "{}== run 2\n{}== run 3\n{}",
+        work(""),
+        work("shorten\nsay It is short now.\nwait 1\n"),
+        work("")
+    ));
+    orchard.start_phase(&story.task, PART);
+    let arrived = "SELECT count(*) FROM conversations WHERE brief='arrived'";
+    orchard.until(&story.task, PART, |part| {
+        part["status"] == "result" && story.place.number(arrived) == Some(1)
+    });
+    story.place.rows(
+        "CREATE TRIGGER refuses BEFORE UPDATE OF brief ON conversations
+        WHEN NOT EXISTS (SELECT 1 FROM log_lines WHERE text LIKE '%It is short now%')
+        BEGIN SELECT raise(ABORT, 'not now'); END",
+    );
+    for has_all in [false, true] {
+        story.send_back(&orchard);
+        let (agent, log) = story.after(&orchard, "result");
+        assert_eq!(agent, SAME);
+        let its = log.rsplit_once("I remember").unwrap().1;
+        assert_eq!(its.contains("Between 22"), has_all, "{its}");
     }
     orchard.stop();
 }
@@ -579,7 +623,9 @@ fn whoever_goes_on_hears_how_a_check_of_earlier_work_ended() {
     body["continues"] = goes_on(&orchard, &asks, "Verify");
     orchard.tap(&path, &body);
     let is_ready = |part: &Value| orchard.log_text(part).contains("Ready");
-    let shown = orchard.until(&task, "Verify", is_ready);
+    orchard.until(&task, "Verify", is_ready);
+    // Its log can be newer than the page that it was looked up from.
+    let shown = orchard.task(&task);
     let part = phase(&shown, "Verify");
     assert_eq!(part["run"]["agent"], SAME);
     let log = orchard.log_text(part);

@@ -4,6 +4,11 @@
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod older_store;
 
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
 use older_store::{Host, done, order};
 use orchard_core::{
     AccountKind, Budget, RoutePolicy,
@@ -22,6 +27,9 @@ const ME: Now<'_> = Now {
     person: Some("me"),
     had: None,
 };
+
+/// The run is not to end meanwhile.
+const STAYS: fn() -> bool = || false;
 
 struct Hosts {
     one: Host,
@@ -291,6 +299,30 @@ async fn only_whoever_worked_goes_on() -> Result<()> {
     Ok(())
 }
 
+/// Another program can keep the data for itself for a while, and Orchard is closed meanwhile.
+#[tokio::test]
+async fn nobody_takes_the_place_of_another_in_a_run_that_is_to_end() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (_, next) = hosts.second().await?;
+    hosts.one.decide_agent(&next, ME).await?.unwrap();
+    let held = hosts.raw.begin_with("BEGIN IMMEDIATE").await?;
+    let closes = AtomicBool::new(false);
+    let is_to_end = || closes.load(Ordering::SeqCst);
+    let anew = hosts.one.begin_anew(&next, Why::Stuck, ME, is_to_end);
+    let ends = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        closes.store(true, Ordering::SeqCst);
+        held.rollback().await
+    };
+    let (anew, ended) = tokio::join!(anew, ends);
+    ended?;
+    assert_eq!(anew?, None);
+    assert_eq!(hosts.finished().await?, [0; 0]);
+    let anew = hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?;
+    assert_eq!(why(anew), Why::Stuck);
+    Ok(())
+}
+
 /// Without the ID nobody could name it to the tool. And if it is not certain who began it, it is nobody's.
 #[tokio::test]
 async fn a_conversation_without_an_id_or_a_person_is_left() -> Result<()> {
@@ -333,6 +365,8 @@ async fn only_a_brief_that_surely_arrived_is_known_there() -> Result<()> {
             hosts.one.read_its_brief(&first).await?;
         }
         hosts.over(&first, Ending::Stopped).await?;
+        // A sweep that read this run before its end was proven comes too late.
+        hosts.two.brief_may_be_gone(&first).await?;
         let next = hosts.next(&first).await?;
         let decided = hosts.one.decide_agent(&next, ME).await?;
         if given {
@@ -406,9 +440,12 @@ async fn whoever_had_no_connection_can_still_go_on() -> Result<()> {
 async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Result<()> {
     let hosts = Hosts::open().await?;
     let (first, next) = hosts.second().await?;
-    assert_eq!(hosts.one.begin_anew(&first, Why::Stuck, ME).await?, None);
     assert_eq!(
-        hosts.one.begin_anew(&next, Why::Stuck, ME).await?,
+        hosts.one.begin_anew(&first, Why::Stuck, ME, STAYS).await?,
+        None
+    );
+    assert_eq!(
+        hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?,
         None,
         "undecided"
     );
@@ -419,8 +456,8 @@ async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Resul
     };
     assert!(hosts.one.record_process(&next, &process(7)).await?);
     let (a, b) = tokio::try_join!(
-        hosts.one.begin_anew(&next, Why::Stuck, ME),
-        hosts.two.begin_anew(&next, Why::Stuck, ME)
+        hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS),
+        hosts.two.begin_anew(&next, Why::Stuck, ME, STAYS)
     )?;
     assert!(a.is_some() != b.is_some(), "{a:?} {b:?}");
     let new = a.or(b);
@@ -453,7 +490,7 @@ async fn whoever_reached_orchard_or_may_still_run_is_never_replaced() -> Result<
             _ => assert!(hosts.one.end_run(&next, Ending::Stopped, "", None).await?),
         }
         assert_eq!(
-            hosts.one.begin_anew(&next, Why::Stuck, ME).await?,
+            hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?,
             None,
             "{before}"
         );

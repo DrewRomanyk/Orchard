@@ -7,7 +7,9 @@ use orchard_core::same_agent::{Agent, Why};
 use orchard_runner::{Adapter, Conversation, Ended, Ending as Exit, Failure, Person as Said};
 use orchard_store::{Conversation as Kept, Now, WhoGoesOn, Worker};
 
-use super::{Orchard, Reply, SPACE, blocking, runner};
+use tokio::sync::watch;
+
+use super::{Orchard, Reply, SPACE, blocking, runner, runs::Why as Told};
 use crate::secret::{hash, random};
 
 /// What one start of an agent has to know about it.
@@ -89,8 +91,8 @@ impl Orchard {
         &self,
         worker: &Worker,
         adapter: &Arc<dyn Adapter>,
-        talk: &Talk,
-        ended: &Ended,
+        (talk, ended): (&Talk, &Ended),
+        told: &watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
         // A limit, a sign-in or a connection has nothing to do with the conversation.
         let because_of_it = matches!(
@@ -109,7 +111,7 @@ impl Orchard {
             person: talk.person.as_deref(),
             had: None,
         };
-        self.anew(worker, adapter, Why::Stuck, now).await
+        self.anew(worker, adapter, (Why::Stuck, now), told).await
     }
 
     /// The same for one that did not start, because nobody can say any more who is signed in.
@@ -117,23 +119,27 @@ impl Orchard {
         &self,
         worker: &Worker,
         adapter: &Arc<dyn Adapter>,
+        told: &watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
         let now = Now {
             keeps: true,
             person: None,
             had: None,
         };
-        self.anew(worker, adapter, Why::UnknownPerson, now).await
+        self.anew(worker, adapter, (Why::UnknownPerson, now), told)
+            .await
     }
 
     async fn anew(
         &self,
         worker: &Worker,
         adapter: &Arc<dyn Adapter>,
-        why: Why,
-        now: Now<'_>,
+        (why, now): (Why, Now<'_>),
+        told: &watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
-        let Some(decided) = self.store.begin_anew(worker, why, now).await? else {
+        let is_to_end = || told.borrow().is_some();
+        let decided = self.store.begin_anew(worker, why, now, is_to_end);
+        let Some(decided) = decided.await? else {
             return Ok(None);
         };
         let person = now.person.map(Into::into);
@@ -242,7 +248,7 @@ impl Orchard {
         // Without its tool, such as after an update that moved it, this has to wait. An account that is
         // paid by use has all of it in Orchard's folder.
         let by_use = self.tools.by_use(&one.account).is_some() || !self.tools.knows(&one.account);
-        let adapter = self.tools.adapter(&one.account, "", "", None);
+        let adapter = self.tools.adapter(&one.account, "", "", None, None);
         if adapter.is_none() && !by_use {
             let why = self.tools.why_not(&one.account);
             return Err(crate::types::Refusal::new(

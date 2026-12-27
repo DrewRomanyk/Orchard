@@ -163,14 +163,19 @@ impl Store {
 
     /// The tool could not go on, and it is certain that its agent did nothing and that nothing of it is
     /// left. So a new one starts in the same run, by the same right. That happens once, because the
-    /// run then has a conversation of its own. `None` if anything of this is not so.
+    /// run then has a conversation of its own. `None` if anything of this is not so, or if it `is_to_end`.
+    /// That is asked once it is its turn to write, because the line can be long.
     pub async fn begin_anew(
         &self,
         worker: &Worker,
         why: Why,
         now: Now<'_>,
+        is_to_end: impl Fn() -> bool + Send,
     ) -> Result<Option<WhoGoesOn>> {
         let mut tx = self.write().await?;
+        if is_to_end() {
+            return Ok(None);
+        }
         let may: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM runs r JOIN workers w USING(space,phase,generation)
                 WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3 AND w.state='active'
@@ -252,9 +257,16 @@ impl Store {
         Ok(())
     }
 
-    /// The tool replaced a part of the conversation with a summary.
+    /// The tool replaced a part of the conversation with a summary. Whoever only fears it for a run whose
+    /// end is proven by now is too late, because its Host heard everything.
     pub async fn brief_may_be_gone(&self, worker: &Worker) -> Result<()> {
-        self.change(brief_is(worker, "given", "arrived")).await?;
+        let gone = sqlx::query(
+            "UPDATE conversations SET brief='given' WHERE space=?1 AND phase=?2 AND brief='arrived'
+            AND began=(SELECT conversation FROM runs JOIN workers USING(space,phase,generation)
+                WHERE space=?1 AND phase=?2 AND generation=?3 AND stopped=0)",
+        );
+        let gone = gone.bind(&worker.space).bind(&worker.phase);
+        self.change(gone.bind(worker.generation)).await?;
         Ok(())
     }
 

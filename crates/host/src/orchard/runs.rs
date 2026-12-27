@@ -34,6 +34,7 @@ use super::{
     Orchard, Reply, SPACE,
     accounts::Tools,
     blocking,
+    brief::has_only_news,
     conversations::{Person, Talk},
     fault,
     held_room::HeldRoom,
@@ -197,6 +198,8 @@ struct Watched {
     answers: HashMap<Tool, Reading<String>>,
     /// Its agent knows its assignment, so its brief has only what is new.
     only_news: bool,
+    /// Its tool said so. From then on only a whole brief counts.
+    is_shortened: bool,
 }
 
 /// Its agent may still be working, but nobody can tell.
@@ -265,6 +268,7 @@ impl Live {
             longest: PART,
             answers: HashMap::new(),
             only_news: false,
+            is_shortened: false,
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -402,14 +406,16 @@ impl Live {
     }
 
     /// Whether the brief that begins with this part, or goes on with it, has only what is new. Whoever
-    /// asks again after all of that lost the rest, and gets everything from then on.
+    /// asks again after all of that lost the rest, and gets everything from then on. So does whoever asks
+    /// after its conversation was shortened.
     pub fn gets_only_news(&self, worker: &Worker, part: usize) -> bool {
         let mut live = lock(&self.0);
         let Some(run) = live.get_mut(&key(worker)) else {
             return false;
         };
         let had_it = |reading: &Reading<String>| reading.missing().is_empty();
-        if part == 1 && run.answers.get(&Tool::GetBrief).is_some_and(had_it) {
+        let had_it = run.answers.get(&Tool::GetBrief).is_some_and(had_it);
+        if part == 1 && (had_it || run.is_shortened) {
             run.only_news = false;
         }
         run.only_news
@@ -479,16 +485,29 @@ impl Live {
     /// Whatever arrived counts only if it arrives again.
     fn is_shortened(&self, worker: &Worker) {
         let mut live = lock(&self.0);
-        let answers = live.get_mut(&key(worker)).map(|run| &mut run.answers);
-        (answers.into_iter().flatten()).for_each(|(_, reading)| reading.is_shortened());
+        let Some(run) = live.get_mut(&key(worker)) else {
+            return;
+        };
+        run.is_shortened = true;
+        (run.answers.values_mut()).for_each(Reading::is_shortened);
     }
 
-    /// Whether every part of the last answer of this tool arrived.
-    fn is_here(&self, worker: &Worker, tool: Tool) -> bool {
+    /// Whether every part of the last brief arrived. One with only what is new says nothing about the rest, if
+    /// that can be gone. Its own text says so, because the agent can have asked for another one since.
+    fn has_brief(&self, worker: &Worker) -> bool {
         let live = lock(&self.0);
-        let run = live.get(&key(worker));
-        run.and_then(|run| run.answers.get(&tool))
-            .is_some_and(Reading::is_here)
+        let Some(run) = live.get(&key(worker)) else {
+            return false;
+        };
+        let brief = run.answers.get(&Tool::GetBrief);
+        brief.is_some_and(|brief| {
+            brief.is_here() && !(run.is_shortened && has_only_news(&brief.whole()))
+        })
+    }
+
+    fn was_shortened(&self, worker: &Worker) -> bool {
+        let live = lock(&self.0);
+        live.get(&key(worker)).is_some_and(|run| run.is_shortened)
     }
 
     /// Whether this run never asked this tool for its answer. What is not here is for the store to
@@ -557,6 +576,8 @@ struct Ready<'a> {
     assignment: Assignment,
     token: &'a str,
     talk: Option<&'a Talk>,
+    /// The model that somebody chose for this run.
+    asked: Option<&'a str>,
 }
 
 /// What became of it.
@@ -720,7 +741,8 @@ impl Orchard {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
         let standing = self.standing(worker).await?;
         let (task, phase, answer) = self.names(&standing, worker).await?;
-        let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref());
+        let asked = standing.asks.model.as_deref();
+        let adapter = (self.tools).adapter(account, &task, &phase, answer.as_deref(), asked);
         let adapter = adapter.ok_or_else(|| {
             let why = self.why_not(account).unwrap_or_default();
             Refusal::new(Problem::Blocked, why)
@@ -788,12 +810,15 @@ impl Orchard {
                 },
                 token: &token,
                 talk: talk.as_ref(),
+                asked,
             };
             let (ended, recorded) = match self.start_agent(worker, ready, told).await? {
                 Started::Ended(ended, recorded) => (ended, recorded),
                 Started::Stopped => return Ok(None),
                 Started::NobodyKnown => {
-                    talk = self.new_agent_for_nobody_known(worker, &adapter).await?;
+                    talk = self
+                        .new_agent_for_nobody_known(worker, &adapter, told)
+                        .await?;
                     if talk.is_none() {
                         return Ok(None);
                     }
@@ -802,7 +827,8 @@ impl Orchard {
                 }
             };
             if let Some(tried) = talk.as_ref().filter(|_| !stopped(told))
-                && let Some(new) = (self.new_agent_instead(worker, &adapter, tried, &ended)).await?
+                && let Some(new) =
+                    (self.new_agent_instead(worker, &adapter, (tried, &ended), told)).await?
             {
                 fault::point("new agent instead");
                 talk = Some(new);
@@ -828,6 +854,7 @@ impl Orchard {
             assignment,
             token,
             talk,
+            asked,
         } = ready;
         let outside = self.outside.get().ok_or_else(not_listening)?;
         let guard = GuardCommand {
@@ -898,6 +925,8 @@ impl Orchard {
             return Ok(Started::Stopped);
         };
         fault::point("agent runs");
+        let had = talk.and_then(|talk| talk.model.clone());
+        self.note_default(worker, account, kind, (asked, had));
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Started::Ended(ended, recorded))
     }
@@ -1104,15 +1133,17 @@ impl Orchard {
                 Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
                 Event::Shortened => {
                     self.live.is_shortened(worker);
-                    if let Err(error) = self.store.brief_may_be_gone(worker).await {
-                        eprintln!("That a conversation was shortened was lost: {error}");
-                    }
+                    self.brief_may_be_gone(worker).await;
                 }
                 Event::Ended(end) => {
+                    // The database can have refused it before.
+                    if self.live.was_shortened(worker) {
+                        self.brief_may_be_gone(worker).await;
+                    }
                     // Its last request had everything that came before, and its tool kept that. After any
                     // other end nobody knows.
                     if end.ending == Exit::Finished
-                        && self.live.is_here(worker, Tool::GetBrief)
+                        && self.live.has_brief(worker)
                         && let Err(error) = self.store.brief_arrived(worker).await
                     {
                         eprintln!("That a brief arrived was lost: {error}");
@@ -1128,21 +1159,52 @@ impl Orchard {
         ended
     }
 
-    /// Losing it must not change anything else.
+    async fn brief_may_be_gone(&self, worker: &Worker) {
+        if let Err(error) = self.store.brief_may_be_gone(worker).await {
+            eprintln!("That a conversation was shortened was lost: {error}");
+        }
+    }
+
+    /// Codex does not say which model works, unless the service takes another one. So this keeps the one
+    /// that it asks for by itself, before the next version has another. Whoever goes on keeps the one that
+    /// it `had`. The agent does not wait for it.
+    pub(super) fn note_default(
+        &self,
+        worker: &Worker,
+        account: &str,
+        kind: Kind,
+        (asked, had): (Option<&str>, Option<String>),
+    ) {
+        if kind != Kind::Codex || asked.is_some() {
+            return;
+        }
+        let (worker, account) = (worker.clone(), account.to_owned());
+        self.spawn(|orchard| async move {
+            let tools = orchard.clone();
+            let found = blocking(move || had.or_else(|| tools.tools.default_model(&account)));
+            let found = found.await;
+            if let Ok(Some(model)) = found {
+                orchard.keep_model(&worker, model, false).await;
+            }
+        });
+    }
+
     async fn name_model(&self, worker: &Worker, answered: Answered) {
         let asked = answered.instead_of.map(|model| (model, false));
         for (model, answered) in asked.into_iter().chain([(answered.model, true)]) {
-            // A gateway could repeat a token here.
-            let model = self.tokens.hide(&model);
-            match self
-                .store
-                .name_model(worker, &Named { model, answered })
-                .await
-            {
-                Ok(true) => self.changed(),
-                Ok(false) => {}
-                Err(error) => eprintln!("The model of {} was lost: {error}", worker.phase),
-            }
+            self.keep_model(worker, model, answered).await;
+        }
+    }
+
+    /// Losing it must not change anything else.
+    async fn keep_model(&self, worker: &Worker, model: String, answered: bool) {
+        // A gateway could repeat a token here.
+        let model = self.tokens.hide(&model);
+        let named = Named { model, answered };
+        match self.store.name_model(worker, &named).await {
+            Ok(true) => self.changed(),
+            Ok(false) => {}
+            Err(error) => eprintln!("The model of {} was lost: {error}", worker.phase),
         }
     }
 
@@ -1211,20 +1273,34 @@ impl Orchard {
             Some(why) => return End::told(why),
             None => {}
         }
-        let reached =
-            self.live.has_called(worker) || self.store.has_reached(worker).await.unwrap_or(true);
+        let reached = match self.live.has_called(worker) {
+            true => Ok(true),
+            false => self.store.has_reached(worker).await,
+        };
         match exit {
             Exit::Stopped => End::stopped(),
             // Without Orchard's tools an agent can still talk and end well.
-            Exit::Finished if !reached => {
-                End::new(Ending::Failed, "The agent never reached Orchard.")
-                    .because(Because::NotReached)
-            }
-            Exit::Finished => End::new(
-                Ending::Failed,
-                "It ended its turn without a result or a question.",
-            )
-            .because(Because::NoResult),
+            Exit::Finished => match reached {
+                Ok(true) => End::new(
+                    Ending::Failed,
+                    "It ended its turn without a result or a question.",
+                )
+                .because(Because::NoResult),
+                Ok(false) => End::new(Ending::Failed, "The agent never reached Orchard.")
+                    .because(Because::NotReached),
+                // Without a reason nothing starts because of it.
+                Err(error) => {
+                    eprintln!(
+                        "Whether {} reached Orchard is not known: {error}",
+                        worker.phase
+                    );
+                    End::new(
+                        Ending::Failed,
+                        "It ended its turn without a result or a question, and Orchard could not \
+                         read whether it ever reached Orchard.",
+                    )
+                }
+            },
             Exit::Failed {
                 failure,
                 sure,
@@ -1813,7 +1889,41 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
 #[cfg(test)]
 #[path = "../../../../journeys/older_store.rs"]
 #[allow(dead_code)]
-mod older_store;
+pub(super) mod older_store;
+
+/// A tool can shorten a long conversation before its agent asks for anything, or while the brief is on its way.
+#[test]
+fn a_brief_with_only_news_says_nothing_about_what_was_shortened() {
+    let news = super::brief::A_SHORT_ONE;
+    let (live, worker) = (Live::default(), run_of("p1"));
+    let _told = live.add(&worker);
+    let gives = |text: &str| live.answer(&worker, Tool::GetBrief, Some(text), 1);
+    let arrives = |text: &str| {
+        let shown = format!("{text}\n\nNext: call take_messages.");
+        live.answer_arrives(&worker, Tool::GetBrief.name(), &shown);
+        live.has_brief(&worker)
+    };
+    live.goes_on(&worker, true);
+    assert!(live.gets_only_news(&worker, 1));
+    gives(news);
+    assert!(arrives(news));
+    live.is_shortened(&worker);
+    assert!(!live.has_brief(&worker));
+    assert!(!arrives(news), "it was on its way");
+    assert!(!live.gets_only_news(&worker, 1));
+    assert!(!live.has_brief(&worker), "it only asked for the whole one");
+    gives("everything");
+    assert!(arrives("everything"));
+    // Two calls at once can end in any order.
+    gives(news);
+    assert!(!arrives(news));
+
+    let (live, worker) = (Live::default(), run_of("p2"));
+    let _told = live.add(&worker);
+    live.goes_on(&worker, true);
+    live.is_shortened(&worker);
+    assert!(!live.gets_only_news(&worker, 1), "nothing was asked before");
+}
 
 #[test]
 fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
