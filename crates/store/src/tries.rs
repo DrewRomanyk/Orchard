@@ -128,7 +128,7 @@ async fn next_of(
         return Ok(Next::Nothing);
     }
     let row = sqlx::query(
-        "SELECT f.generation, f.files, n.reason, n.signed_in, p.read_only,
+        "SELECT f.files, n.reason, n.signed_in, p.read_only, f.generation<=f.redo_after AS undone,
         p.read_only=0 AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space
             AND l.task=p.task AND l.position>p.position AND l.read_only=0) AS last_to_change,
         (SELECT r.files FROM results r WHERE r.space=f.space AND r.phase=f.phase
@@ -142,8 +142,9 @@ async fn next_of(
     .bind(phase)
     .fetch_one(&mut *tx)
     .await?;
-    // It ran for somebody else than the yes names, or nobody knows for whom.
-    if row.try_get::<Option<String>, _>("signed_in")? != one.signed_in {
+    // The owner opened earlier work again since. Or it ran for somebody else than the yes names, or
+    // nobody knows for whom.
+    if row.try_get("undone")? || row.try_get::<Option<String>, _>("signed_in")? != one.signed_in {
         return Ok(Next::Nothing);
     }
     let files: Option<String> = row.try_get("files")?;
@@ -162,7 +163,8 @@ async fn next_of(
         "SELECT g.because, g.failed, n.base, (SELECT coalesce(sum(o.aside_files),0) FROM runs o
             WHERE o.space=g.space AND o.phase=g.phase AND o.generation>=g.generation) AS aside
         FROM went_on g JOIN runs n USING(space,phase,generation)
-        WHERE g.space=? AND g.phase=? AND g.number=? AND g.n IS NOT NULL ORDER BY g.generation",
+        JOIN phase_facts f USING(space,phase) WHERE g.space=? AND g.phase=? AND g.number=?
+            AND g.n IS NOT NULL AND g.generation>f.redo_after ORDER BY g.generation",
     )
     .bind(space)
     .bind(phase)

@@ -48,7 +48,8 @@ pub struct Standing<'a> {
     pub ended: &'a Ended,
     /// No later phase changes files. An earlier one can save a failing test on purpose.
     pub last_to_change: bool,
-    /// What the tries of this phase under this yes were for, oldest first.
+    /// What the tries of this phase under this yes were for, oldest first. Those that the owner undid,
+    /// because they opened earlier work again, only count as used.
     pub before: &'a [No],
     /// The last of them changed a file, or the phase only reads.
     pub changed: bool,

@@ -1083,7 +1083,9 @@ fn what_no_save_can_hold_is_counted_before_a_project_is_deleted() {
         let folder = |of: &str| {
             let mut all = folders_of(&place, &run).into_iter();
             // With `.new` at the end it is still being made, and gets another name after that.
-            all.find(|one| one.parent().unwrap().ends_with(of) && one.extension() != Some("new".as_ref()))
+            all.find(|one| {
+                one.parent().unwrap().ends_with(of) && one.extension() != Some("new".as_ref())
+            })
         };
         until("its folder", || folder("work").is_some());
         // It leaves nothing else, or that would be counted already.

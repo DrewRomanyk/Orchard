@@ -38,9 +38,13 @@ fn hands_in(words: &str) -> String {
 
 /// The first run does the first one, and so on. The last one also counts for all later ones.
 fn runs(place: &Place, all: &[String]) {
+    runs_of(place, "implement", all);
+}
+
+fn runs_of(place: &Place, phase: &str, all: &[String]) {
     let steps = all.iter().enumerate();
     let steps = steps.map(|(at, one)| format!("== run {}\n{one}", at + 1));
-    place.script("implement", &steps.collect::<String>());
+    place.script(phase, &steps.collect::<String>());
 }
 
 struct World {
@@ -109,6 +113,22 @@ fn ran(orchard: &Orchard, task: &str) -> i64 {
     let task = orchard.task(task);
     let run = &phase(&task, "Implement")["run"];
     run["generation"].as_i64().unwrap_or(0)
+}
+
+/// The owner opens the first phase again, which undoes what the later ones did.
+fn opens_again(orchard: &Orchard, task: &Value) -> Value {
+    let (first, later) = (task["phaseDetails"].as_array().unwrap())
+        .split_first()
+        .unwrap();
+    let saves = later.iter().filter(|phase| phase["save"].is_object());
+    let saves = saves
+        .map(|phase| json!({ "phaseId": phase["id"], "number": phase["save"]["number"] }))
+        .collect::<Vec<_>>();
+    let body = json!({
+        "resultId": first["result"]["id"], "publication": 1, "undoes": [], "closes": [],
+        "saves": saves, "note": "Once more.",
+    });
+    orchard.tap(&format!("/api/phases/{}/reopen", text(&first["id"])), &body)
 }
 
 /// Orchard looks at every change for what may start. One of these would do it.
@@ -675,16 +695,7 @@ fn a_yes_that_ended_while_its_phase_was_accepted_stays_ended() {
         let set = json!({ "budget": now, "was": was });
         orchard.tap("/api/accounts/stand-in/budget", &set);
     }
-    let implement = phase(&done, "Implement");
-    // The later phases have no save yet.
-    let reopen = json!({
-        "resultId": implement["result"]["id"], "publication": 1, "undoes": [], "closes": [],
-        "saves": [], "note": "Once more.",
-    });
-    let reopened = orchard.tap(
-        &format!("/api/phases/{}/reopen", text(&implement["id"])),
-        &reopen,
-    );
+    let reopened = opens_again(&orchard, &done);
     assert_ne!(reopened["startsItself"]["holds"], true);
     orchard.resume(id, "Implement");
     orchard.until(id, "Implement", |phase| {
@@ -710,5 +721,85 @@ fn a_check_that_another_command_took_the_place_of_is_for_the_owner() {
     let needs = needs_you(&orchard, &task);
     assert_eq!(needs[0]["kind"], "result", "{needs:?}");
     stays_with(&orchard, &world, &task, 1);
+    orchard.stop();
+}
+
+/// Verify ended without a result while the project was paused, so a try waited. Then the owner opened
+/// Implement again. What Verify did is undone by that, and there is nothing to try again.
+#[test]
+fn what_the_owner_undid_starts_no_try() {
+    let (world, orchard) = world();
+    runs(&world.place, &[hands_in("right"), hands_in("right again")]);
+    (world.place).script("verify", "call get_brief {}\nwait 2\nfinish\n");
+    let id = begun(&orchard, &world, 3);
+    orchard.until_checked(&id, "Implement");
+    orchard.accept(&id, "Implement", false);
+    orchard.until_status(&id, "Verify", "working");
+    let pause = format!("/api/projects/{}/pause", world.project);
+    let paused = orchard.tap(&pause, &json!({ "newest": 0 }));
+    let ended = orchard.until(&id, "Verify", |phase| {
+        phase["run"]["ending"] == "failed" && phase.get("handoffBlocked").is_none()
+    });
+    assert_eq!(next(phase(&ended, "Verify")).0, "again");
+
+    opens_again(&orchard, &ended);
+    let now = orchard.task(&id);
+    let (path, mut body) = resume(&now, "Implement");
+    body["pause"] = paused["paused"]["number"].clone();
+    body["pace"] = now["pace"].clone();
+    orchard.tap(&path, &body);
+    orchard.until(&id, "Implement", |phase| {
+        phase["run"]["generation"] == 2 && phase["status"] == "result"
+    });
+    let after = orchard.accept(&id, "Implement", false);
+    assert_eq!(phase(&after, "Verify").get("tries"), None);
+    stays_with(&orchard, &world, &id, 2);
+    let after = orchard.task(&id);
+    assert_eq!(phase(&after, "Verify")["run"]["generation"], 1);
+    orchard.stop();
+}
+
+/// A try from before the owner opened earlier work again says nothing about the run after it. It only
+/// counts as used.
+#[test]
+fn a_try_that_the_owner_undid_is_not_the_last_one() {
+    let (world, orchard) = world();
+    (world.place).script("reproduce", &hands_in("zero"));
+    let ends = "call get_brief {}\ncall take_messages {}\nfinish\n";
+    let steps = [
+        hands_in("one"),
+        hands_in("right"),
+        ends.into(),
+        hands_in("right"),
+    ];
+    runs_of(&world.place, "fix", &steps);
+    let bug = "engineering/fix-a-bug";
+    let task = json!({
+        "title": "Quiet hours", "outcome": "At night nothing rings.", "workflow": bug,
+        "fingerprint": orchard.fingerprint(bug), "design": DESIGN,
+    });
+    let task = orchard.tap(&format!("/api/projects/{}/tasks", world.project), &task);
+    let (path, body) = approve(&orchard, &task, &["Reproduce", "Fix"], Some(3));
+    orchard.tap(&path, &body);
+    let id = text(&task["id"]);
+    let hands = |name: &str, run: i64| {
+        orchard.until(id, name, |phase| {
+            phase["run"]["generation"] == run && phase["status"] == "result" && checks_ended(phase)
+        })
+    };
+    hands("Reproduce", 1);
+    orchard.accept(id, "Reproduce", true);
+    let tried = hands("Fix", 2);
+
+    opens_again(&orchard, &tried);
+    orchard.resume(id, "Reproduce");
+    hands("Reproduce", 2);
+    orchard.accept(id, "Reproduce", true);
+    orchard.until_status(id, "Fix", "continue");
+    orchard.resume(id, "Fix");
+    let after = hands("Fix", 4);
+    let tries = tries(phase(&after, "Fix"));
+    let counted: Vec<_> = tries.iter().map(|one| &one["n"]).collect();
+    assert_eq!(counted, [1, 2]);
     orchard.stop();
 }

@@ -95,6 +95,7 @@ The rule is in [`core`](../../crates/core/src/beforehand.rs).
 - **A run that was interrupted belongs to its try.** Whoever continues it uses up no other one.
 - **“Ask for changes” is no try,** and gives one more run after the last one.
 - **What Orchard sends back is no word of the owner.** The brief says that nobody read it, and what a check printed stands there as data.
+- **What the owner undid is no reason for a try.** If they open earlier work again, a run or a try of a later phase from before that says nothing any more. It only still counts as used.
 - **A yes from before, and a tap of an old page, have 0 tries.**
 
 The rule is in [`core`](../../crates/core/src/tries.rs), with a [journey](../../journeys/tries-again.rs).
