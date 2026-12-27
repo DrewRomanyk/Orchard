@@ -65,7 +65,7 @@ function Current({ project, lead, accounts, accepts, may }: { project: Project; 
         <>
           <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot decide a design or give permission.</p>
           <Facts rows={[
-            ...(lead.asks ? [["Asks for", <InWords asks={lead.asks} name={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
+            ...(lead.asks ? [["Model", <InWords asks={lead.asks} name={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
             ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
             ...(lead.had ? [["Since your last tap here", `It got ${count(lead.had, "question")}${may.length ? ` or ${lead.had === 1 ? "result" : "results"}` : ""}.`] as [string, ReactNode]] : []),
             ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : may.length ? "Only for older tasks. " : "None. ")}<a className="text-primary" href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],

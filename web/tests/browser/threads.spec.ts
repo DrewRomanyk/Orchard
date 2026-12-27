@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, takes } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
@@ -8,12 +8,10 @@ const send = (page: Page) => page.getByRole("button", { name: "Send", exact: tru
 /** The button turns into this one while the agent works and nothing is written. */
 const stop = (page: Page) => page.getByRole("button", { name: "Stop", exact: true });
 /** The line below the field that says who answers. */
-const who = (page: Page, account: string) => page.getByRole("button", { name: new RegExp(`^${account}`) });
+const who = (page: Page, account: string) => page.getByRole("button", { name: new RegExp(`^Who answers: ${account}`) });
 const choose = async (page: Page, from: string, to: string) => {
-  await who(page, from).click();
-  await page.getByRole("button", { name: "Choose another account" }).click();
-  await page.getByRole("radio", { name: new RegExp(`^${to}`) }).check();
-  await page.keyboard.press("Escape");
+  await expect(who(page, from)).toBeVisible();
+  await takes(page, new RegExp(`^${to}`));
   await expect(who(page, to)).toBeVisible();
 };
 const works = (page: Page) => expect(page.getByRole("log").getByText(/^Working/)).toBeVisible();
@@ -334,9 +332,7 @@ test("the first thread has no account before it, so the owner chooses one", asyn
   await page.getByRole("main").getByRole("link", { name: "New thread" }).click();
   await page.getByLabel("What do you want to think over?").fill("One");
   await expect(page.getByText("Choose who answers first.")).toBeVisible();
-  await page.getByRole("button", { name: "Choose who answers" }).click();
-  await page.getByRole("radio", { name: /^Codex/ }).check();
-  await page.keyboard.press("Escape");
+  await takes(page, /^Codex/);
   await send(page).click();
   await expect(page.locator("h1")).toHaveText("One");
 });

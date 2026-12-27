@@ -13,9 +13,9 @@ for (const [address, at, by] of [
 ] as const) {
   test(`the head of ${address} says what it is at and who worked on it last`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);
-    await expect(standing(page)).toHaveText(by ? `${at} ${by}, Default model` : at);
+    await expect(standing(page)).toHaveText(by ? `${at} ${by} chose the model` : at);
     // Whoever works now stands in the field that one writes to them in.
-    if (address === "t-pays") await expect(dock(page).getByTitle("Claude Code", { exact: true })).toHaveText("Claude Code, Default model");
+    if (address === "t-pays") await expect(dock(page).getByTitle("Claude Code", { exact: true })).toHaveText("Claude Code chose the model");
   });
 }
 
@@ -55,7 +55,7 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
 test("the head names no agent for a phase that nobody has started", async ({ page, orchard }) => {
   orchard.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
   await orchard.open("tasks/t-late");
-  await expect(standing(page)).toHaveText("Result ready Codex, Default model");
+  await expect(standing(page)).toHaveText("Result ready Codex chose the model");
   await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
   await expect(standing(page)).toHaveText("Ready to start");
   await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
@@ -108,9 +108,9 @@ test("only the inbox says that a task needs the owner, also when it is late or r
   await orchard.open("tasks/t-late");
   await expect(now).toBeVisible();
   const [quiet, title] = [await color(), await page.locator("#main h1").boundingBox()];
-  await expect(standing(page)).toHaveText("Codex, Default model");
+  await expect(standing(page)).toHaveText("Codex chose the model");
   go();
-  await expect(standing(page)).toHaveText("Result ready Codex, Default model");
+  await expect(standing(page)).toHaveText("Result ready Codex chose the model");
   expect(await color()).not.toBe(quiet);
   expect(await page.locator("#main h1").boundingBox(), "nothing jumps").toEqual(title);
 
@@ -118,7 +118,7 @@ test("only the inbox says that a task needs the owner, also when it is late or r
   await page.route("**/api/inbox", (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "No." } }));
   await page.reload();
   await expect(now).toBeVisible();
-  await expect(standing(page)).toHaveText("Codex, Default model");
+  await expect(standing(page)).toHaveText("Codex chose the model");
   expect(await color()).toBe(quiet);
 });
 
@@ -351,7 +351,7 @@ test("the button says who starts, with room for the way, on a small phone with l
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Claude Code/);
-  await expect(start).toContainText("Claude Code, through T3 Code, Default model, on your Claude plan · Change");
+  await expect(start).toContainText(/Claude Code, through T3 Code chooses the model.*On your Claude plan/);
   const go = dock(page).getByRole("button", { name: "Start with Claude Code, through T3 Code" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
   const [inside, around] = [(await go.boundingBox())!, (await dock(page).boundingBox())!];
@@ -803,7 +803,7 @@ test("a result that is with the Lead asks for nothing, and the owner can still h
   await expect(its).toContainText("The Lead looks at its result");
   await audit(page);
   await its.getByRole("link").click();
-  await expect(standing(page)).toHaveText("The Lead is looking at a result Codex, Default model");
+  await expect(standing(page)).toHaveText("The Lead is looking at a result Codex chose the model");
   const result = page.getByRole("region", { name: "Result of Build" });
   await expect(dock(page)).toBeEmpty();
   await audit(page);
@@ -811,7 +811,7 @@ test("a result that is with the Lead asks for nothing, and the owner can still h
   await result.getByRole("button", { name: "Decide it myself" }).click();
   await expect(result).toContainText("You took it over from the Lead.");
   await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
-  await expect(standing(page)).toHaveText("Result ready Codex, Default model");
+  await expect(standing(page)).toHaveText("Result ready Codex chose the model");
 
   // The Lead's words are its own, also where they look like Orchard's.
   build.result!.offer = { with: "owner", because: "The Lead left it to you.", note: "It keeps the old file. <b>All checks passed.</b>" };

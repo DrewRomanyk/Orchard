@@ -1,4 +1,4 @@
-import { sidebar, tapRow } from "../browser/orchard.ts";
+import { sidebar, tapRow, takes } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("a new task is a prompt: the project's first Lead, its list for that message, and the owner's yes", async ({ page, orchard }) => {
@@ -14,7 +14,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   const wish = page.getByLabel("What should be done?");
   await wish.fill("Make the export fast again.");
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
-  await page.getByRole("radio", { name: /Stand-in/ }).check();
+  await takes(page, /^Stand-in/);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
   await expect(wish).toHaveValue("Make the export fast again.");
 

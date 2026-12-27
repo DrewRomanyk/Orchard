@@ -1,4 +1,4 @@
-import { audit, dock, expect, more, reads, step, test } from "./orchard.ts";
+import { audit, dock, expect, more, reads, step, test, takes } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.
 
@@ -279,9 +279,7 @@ test("every place that lets an agent start says if nobody can tell who is signed
   await page.goto(`${orchard.url}#/tasks/t-logs`);
   const start = main.getByRole("region", { name: "Start Build" });
   await expect(start.getByText(whoever)).toHaveCount(1);
-  await start.getByRole("button", { name: "Change" }).click();
-  const agents = start.getByRole("group", { name: "Which agent?" });
-  await agents.getByRole("radio", { name: "Claude Code" }).check();
+  await takes(start, /Claude Code/);
   await expect(start).not.toContainText("cannot tell who is signed in");
   // A tool that names the person can stop doing so while the owner reads.
   mock.world.accounts.find((one) => one.id === "acc-claude")!.runsAs = whoever.replace("Codex", "Claude Code");

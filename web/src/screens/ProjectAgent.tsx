@@ -25,7 +25,7 @@ export function ProjectAgentPart({ project }: { project: Project }) {
   const name = agent && accountName(accounts, agent.accountId);
   return (
     <Fold id="agent" name="Agent for new tasks" called="the agent for new tasks" written={accounts !== undefined && !same(next, agent)}
-      says={agent && name !== undefined ? <><Inert text={name} />{agent.asks && <>, <InWords asks={agent.asks} name={name} /></>}. Chosen already for all new tasks.</> : "You choose at each start"}>{() => (
+      says={agent && name !== undefined ? <>{agent.asks?.model !== undefined || !agent.asks ? <Inert text={name} /> : null}{agent.asks?.model !== undefined && ", "}{agent.asks && <InWords asks={agent.asks} name={name} />}. Chosen already for all new tasks.</> : "You choose at each start"}>{() => (
       <>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

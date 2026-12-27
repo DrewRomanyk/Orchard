@@ -72,10 +72,10 @@ test("an account shows which models its tool offers, and nobody asks before that
   await expect(claude.getByText("Models")).toBeVisible();
   expect(orchard.mock.askedForModels).toBe(0);
   await claude.getByText("Models").click();
-  await expect(claude).toContainText("OpusEffort: low");
+  await expect(claude).toContainText("Opus 9Effort: low");
   await expect(claude).not.toContainText("claude-opus-9");
   await expect(claude).toContainText("Effort: low, medium, high, max");
-  await expect(claude).toContainText("claude-haiku-9No choice of effort");
+  await expect(claude).toContainText("Haiku 9No choice of effort");
   await audit(page);
   // A script asks no model, and a tool that is signed out has nothing to say.
   await expect(row("Stand-in").getByText("Models")).toHaveCount(0);

@@ -189,7 +189,7 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   mock.world.accounts.push({ ...mock.world.accounts.find(({ id }) => id === "acc-claude")!, id: "acc-work", name: "Claude at work" });
   mock.changed(["t-pays"]);
   await page.reload();
-  await expect(in_(field)).toHaveText("Claude Code · Default model");
+  await expect(in_(field)).toHaveText("Claude Code chose the model");
   await expect(in_(field).locator(".sr-only")).toHaveCount(0);
 });
 

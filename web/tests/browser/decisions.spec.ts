@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, step, tapRow, test, takes } from "./orchard.ts";
+import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, step, tapRow, test, takes, chosen, picker } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -302,7 +302,7 @@ const CASES: Record<string, Case> = {
   "turn a Lead off, when it begins to work": {
     at: "projects/prj-pack/settings", ready: async (page) => {
       await page.getByRole("button", { name: "Change the Lead" }).click();
-      await page.getByRole("radio", { name: /^Nobody/ }).check();
+      await takes(page, /^Nobody/);
     },
     button: "Save without a Lead",
     change: (o) => {
@@ -314,7 +314,7 @@ const CASES: Record<string, Case> = {
   "choose a Lead": {
     at: "projects/prj-pack/settings", ready: async (page) => {
       await page.getByRole("button", { name: "Change the Lead" }).click();
-      await page.getByRole("group", { name: "Account for the Lead" }).getByRole("radio", { name: /Codex/ }).check();
+      await takes(page, /^Codex/);
     },
     button: "Save this Lead", change: (o) => (o.mock.world.accounts[0]!.pays = "Your own card."), says: /Codex/, sends: { accountId: "acc-codex" },
   },
@@ -523,11 +523,13 @@ test("a change that was undone again still has to be read", async ({ page, orcha
   await takes(page, /Codex/);
   const account = orchard.mock.world.accounts[0]!;
   const before = account.pays;
+  const open = await picker(page);
   for (const pays of ["Your own card.", before]) {
     account.pays = pays;
     orchard.mock.changed();
-    await expect(page.getByRole("group", { name: "Which agent?" })).toContainText(pays);
+    await expect(open).toContainText(`Who pays: ${pays}`);
   }
+  await open.press("Escape");
   await expect(page.getByRole("group", { name: "What changed" })).toContainText("Codex");
   await page.getByRole("button", { name: "Start with Codex" }).click({ force: true });
   expect(orchard.sent()).toEqual([]);
@@ -547,7 +549,7 @@ for (const [name, { at, button, last, next = { available: false, why: "Signed ou
     await orchard.open(at);
     if (at.startsWith("projects")) {
       await page.getByRole("button", { name: "Change the Lead" }).click();
-      await page.getByRole("radio", { name: /Nobody/ }).check();
+      await takes(page, /^Nobody/);
     }
     if (button === "Ask the Lead") await askLead(page);
     let act = page.getByRole("button", { name: button }).first();
@@ -561,7 +563,7 @@ for (const [name, { at, button, last, next = { available: false, why: "Signed ou
     await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
 
     if (at.startsWith("projects")) {
-      await page.getByRole("group", { name: "Account for the Lead" }).getByRole("radio", { name: /Codex/ }).check();
+      await takes(page, /^Codex/);
       act = page.getByRole("button", { name: "Save this Lead" });
       await expect(act).toHaveAttribute("aria-disabled", "false");
     }
@@ -620,17 +622,22 @@ test("a tool that was only slow can be asked again where the owner needs it, and
   Object.assign(codex!, { available: false, asking: true, why: "Codex could not list its models. Orchard asks again by itself." });
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  const codexRadio = card.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ });
-  await card.getByRole("button", { name: "Change", exact: true }).click();
-  await expect(codexRadio).toBeDisabled();
-  // Signed out is a definite answer, so asking again is no help here.
-  await expect(card.getByRole("button", { name: /^Ask .* again$/ })).toHaveText(["Ask Codex again"]);
+  const start = dock(page).getByRole("button", { name: "Start with Codex" });
+  await expect(start).toHaveAttribute("aria-disabled", "true");
+  const open = await picker(card);
+  const row = open.locator("[data-row]").filter({ hasText: "Codex chooses the model" });
+  await expect(row).toHaveAttribute("aria-disabled", "true");
+  // It can be read there and not taken.
+  await row.click({ force: true });
+  await expect(open).toContainText("Codex could not list its models. Orchard asks again by itself.");
   await audit(page);
+  await open.press("Escape");
+  await expect(card.getByRole("button", { name: /^Ask .* again$/ })).toHaveText(["Ask Codex again"]);
   mock.slow = 400;
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
   await card.getByRole("button", { name: "Ask Codex again" }).click();
   await expect(card.getByText("Asking Codex. This can take half a minute.")).toBeVisible();
-  await expect(codexRadio).toBeEnabled();
+  await expect(start).toHaveAttribute("aria-disabled", "false");
   await expect(card.getByRole("button", { name: /^Ask/ })).toHaveCount(0);
   await expect(card.getByText(/^Asked at .*: Codex is ready\.$/)).toBeFocused();
   await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
@@ -672,7 +679,6 @@ test("what came of asking stands on the page, and leaves an owner alone who went
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
   const ask = card.getByRole("button", { name: "Ask Codex again" });
-  await card.getByRole("button", { name: "Change", exact: true }).click();
   await ask.click();
   await expect(card.getByText(`: ${why}`)).toContainText("Asked at");
   await expect(ask).toBeFocused();
@@ -685,15 +691,15 @@ test("what came of asking stands on the page, and leaves an owner alone who went
   mock.slow = 600;
   mock.toolSays = { asking: undefined, why: "Signed out." } as object;
   await ask.click();
-  const other = card.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Claude Code/ });
-  await other.check();
-  await expect(card.getByText(/^Asked at .*: Signed out\.$/)).toBeVisible();
+  await takes(card, /Claude Code/);
   await expect(ask).toHaveCount(0);
-  await expect(other).toBeFocused();
+  await expect.poll(() => codex!.why).toBe("Signed out.");
+  await expect(chosen(card)).toBeFocused();
   // Neither that nor a third one that changes says anything about the one that is chosen.
   Object.assign(antigravity!, { available: false, asking: true, why: "Slow." });
   mock.changed();
-  await expect(card.getByText("Slow.")).toBeVisible();
+  await expect(await picker(card)).toContainText("Slow.");
+  await page.keyboard.press("Escape");
   await expect(page.getByText("Changed while you were here:")).toHaveCount(0);
   await expect(dock(page).getByRole("button", { name: "Start with Claude Code" })).toHaveAttribute("aria-disabled", "false");
 });
@@ -761,8 +767,7 @@ test("nothing can be tried on an account that is off for another reason", async 
   await orchard.open("tasks/t-drafts");
   const card = page.getByRole("region", { name: "Continue Build" });
   await expect(dock(page).getByRole("button", { name: "Continue with Codex" })).toHaveAccessibleDescription("Signed out.");
-  await card.getByRole("button", { name: "Change", exact: true }).click();
-  await expect(card.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ })).toBeDisabled();
+  await expect((await picker(card)).locator("[data-row]").filter({ hasText: "Codex chooses the model" })).toHaveAttribute("aria-disabled", "true");
   await expect(page.getByRole("button", { name: /Try anyway/ })).toHaveCount(0);
 });
 
@@ -779,7 +784,7 @@ test("a Lead at its usage limit can be asked anyway, chosen, and is no missing t
 
   await page.goto(`${orchard.url}#/projects/prj-pack/settings`);
   await page.getByRole("button", { name: "Change the Lead" }).click();
-  await page.getByRole("radio", { name: /Codex/ }).check();
+  await takes(page, /^Codex/);
   await expect(page.getByText("Codex is at its usage limit, probably until")).toBeVisible();
   await page.getByRole("button", { name: "Save this Lead" }).click();
   await expect.poll(() => orchard.sent().length).toBe(2);
@@ -871,10 +876,10 @@ test.describe("while the accounts load", () => {
     await page.goto(`${orchard.url}#/tasks/t-logs`);
     const card = page.getByRole("region", { name: "Start Build" });
     await expect(card).toContainText("The agent has not loaded.");
-    await expect(card.getByRole("radio")).toHaveCount(0);
+    await expect(chosen(card)).toHaveCount(0);
     await expect(dock(page).getByRole("button", { name: "Start" })).toHaveAttribute("aria-disabled", "true");
     free();
-    await expect(card).toContainText("Codex, Default model, on your ChatGPT plan · Change");
+    await expect(card).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
     await expect(dock(page).getByRole("button", { name: "Start with Codex" })).toHaveAttribute("aria-disabled", "false");
   });
 
@@ -1634,12 +1639,12 @@ test("one tap approves a design and lets its phases start, with the agent that s
   const approve = page.getByRole("region", { name: /^Approve r/ });
   const tap = dock(page).getByRole("button", { name: "Approve and start" });
   // The one that worked last in the project stands there, and the tap names it. Nothing was asked for, so the project keeps nothing.
-  await expect(approve.getByRole("group", { name: "Which agent?" })).toHaveCount(0);
+  await expect(chosen(approve)).toHaveAccessibleName("Agent and model: Codex chooses the model");
   await expect(tap).toHaveText("Approve and start with Codex");
   await expect(tap).toHaveAttribute("aria-disabled", "false");
   await expect(dock(page).getByRole("button", { name: "Other ways" })).toBeEnabled();
   await takes(approve, /Claude Code/);
-  await expect(approve).toContainText("Claude Code, Default model, on your Claude plan · Change");
+  await expect(approve).toContainText(/Claude Code chooses the model.*On your Claude plan/);
   // It is for this task. More than that is another yes.
   await expect(approve.getByRole("checkbox", { name: "Use for all new tasks in this project" })).not.toBeChecked();
   // Nothing is spent before the owner decided that, and the approval waits for it.
@@ -1649,7 +1654,7 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await takes(approve, /Codex/);
   // That nobody can tell who is signed in to it stands there too, before the tap.
   const whoever = "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.";
-  await expect(approve).toContainText("Codex, Default model, on your ChatGPT plan · Change");
+  await expect(approve).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
   await expect(approve.getByRole("checkbox")).toHaveCount(0);
   await expect(approve.getByText(whoever)).toHaveCount(1);
 
@@ -1693,7 +1698,7 @@ for (const [where, id] of [["with the approval", "t-guide"], ["with a start", "t
     const keep = part.getByRole("checkbox", { name: "Use for all new tasks in this project" });
     await expect(keep).not.toBeChecked();
     // Right under the agents, so that nobody ticks what they have not seen.
-    const model = (await part.getByRole("region", { name: "Model and effort" }).elementHandle())!;
+    const model = (await chosen(part).elementHandle())!;
     expect(await keep.evaluate((tick, model) => tick.compareDocumentPosition(model as Node) & Node.DOCUMENT_POSITION_FOLLOWING, model)).toBeTruthy();
     await keep.check();
     await page.getByRole("button", { name: where === "with the approval" ? "Approve and start with Claude Code" : where === "with a start" ? "Start with Claude Code" : "Let them start by themselves", exact: true }).click();
@@ -1702,7 +1707,7 @@ for (const [where, id] of [["with the approval", "t-guide"], ["with a start", "t
   });
 }
 
-test("a change of the project's agent is news to whoever took another one only if it changes what theirs is asked for", async ({ page, orchard }) => {
+test("a change of the project's agent changes nothing for whoever took another one, and is no news to them", async ({ page, orchard }) => {
   const { mock } = orchard;
   const project = mock.project("prj-orchard");
   const changes = (agent: NonNullable<typeof project.agent>) => { project.agent = agent; mock.changed([], [project.id]); };
@@ -1714,15 +1719,12 @@ test("a change of the project's agent is news to whoever took another one only i
     const news = dock(page).getByRole("group", { name: "What changed" });
     await takes(part, /Codex/);
     await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/projects")), Promise.resolve().then(() => changes({ accountId: "acc-claude", asks: { effort: "high" } }))]);
-    await expect(part.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Codex/ })).toBeChecked();
+    await expect(chosen(part)).toHaveAccessibleName("Agent and model: Codex chooses the model");
     await expect(news).toHaveCount(0);
-    // Another window gives the same agent to the project, and with it another effort than the owner saw.
-    changes({ accountId: "acc-codex", asks: { effort: "low" } });
-    await expect(news).toContainText("the model or the effort that it starts with");
-    await expect(part).toContainText("Codex, Default model · low, on your ChatGPT plan · Change");
-    await news.getByRole("button", { name: "I read what changed" }).click();
-    changes({ accountId: "acc-codex", asks: { effort: "high" } });
-    await expect(news).toContainText("the model or the effort that it starts with");
+    // Another window gives the same account to the project, with an effort that the owner did not choose here.
+    await Promise.all([page.waitForResponse((one) => one.url().endsWith("/api/projects")), Promise.resolve().then(() => changes({ accountId: "acc-codex", asks: { effort: "low" } }))]);
+    await expect(chosen(part)).toHaveAccessibleName("Agent and model: Codex chooses the model");
+    await expect(news).toHaveCount(0);
   }
   expect(orchard.sent()).toEqual([]);
 });
@@ -1736,7 +1738,7 @@ test("without an agent that worked in the project, the only one that can start s
   await orchard.open("tasks/t-guide");
   const approve = page.getByRole("region", { name: /^Approve r/ });
   const tap = dock(page).getByRole("button", { name: /^Approve and start/ });
-  await expect(approve.getByRole("group", { name: "Which agent?" })).toBeVisible();
+  await expect(chosen(approve)).toHaveAccessibleName("Agent and model: Choose a model");
   await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
   // One that works meanwhile takes no place beside a tap that the owner looks at.
   await reads(page, "/api/tasks", () => {
@@ -1745,11 +1747,13 @@ test("without an agent that worked in the project, the only one that can start s
   });
   await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
   // Whoever chooses with a key goes on from there. Their choice is the project's too, unless they say no.
-  const own = approve.getByRole("group", { name: "Which agent?" }).getByRole("radio", { name: /Claude Code/ });
-  await own.focus();
-  await page.keyboard.press("Space");
+  await chosen(approve).press("Enter");
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.type("claude");
+  await expect(page.getByRole("dialog").getByRole("button", { name: "Claude Code chooses the model" })).toBeVisible();
+  await page.keyboard.press("Enter");
   await expect(tap).toHaveText("Approve and start with Claude Code");
-  await expect(own).toBeFocused();
+  await expect(chosen(approve)).toBeFocused();
   await expect(approve.getByRole("checkbox", { name: "Use for all new tasks in this project" })).toBeChecked();
 
   delete mock.phase("t-pays-review")[0].run;
@@ -1757,14 +1761,14 @@ test("without an agent that worked in the project, the only one that can start s
   for (const one of [claude, standIn]) Object.assign(one!, { available: false, asking: true, why: "Orchard is still asking this tool whether it is ready." });
   mock.changed(["t-pays"], [project.id]);
   await page.reload();
-  await expect(approve.getByRole("radio", { name: /Codex/ })).toBeEnabled();
+  await expect(chosen(approve)).toHaveAccessibleName("Agent and model: Choose a model");
   await expect(tap).toHaveAccessibleDescription("Choose an agent first.");
   for (const one of [claude, standIn]) Object.assign(one!, { asking: undefined, why: "Signed out." });
   mock.changed(["t-pays"], [project.id]);
   await page.reload();
   await expect(tap).toHaveText(`Approve and start with ${codex!.name}`);
   await expect(tap).toHaveAttribute("aria-disabled", "false");
-  await expect(approve.getByRole("radio")).toHaveCount(0);
+  await expect(chosen(approve)).toHaveAccessibleName("Agent and model: Codex chooses the model");
   // It is only a proposal, so nothing has started, and nothing was sent.
   expect(orchard.sent()).toEqual([]);
 });
@@ -1775,9 +1779,8 @@ test("a project's agent stands beside the next approval, and the design can stil
   mock.project(task.projectId).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("tasks/t-guide?show=design");
   const approve = page.getByRole("region", { name: /^Approve r/ });
-  await expect(approve).toContainText("Codex, Default model · low, on your ChatGPT plan · Change");
+  await expect(approve).toContainText(/Codex chooses the model · low.*On your ChatGPT plan/);
   await expect(approve.getByText("· low")).toHaveCount(1);
-  await expect(approve.getByRole("radio")).toHaveCount(0);
   await expect(approve.getByRole("checkbox")).toHaveCount(0);
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toHaveAttribute("aria-disabled", "false");
   // Another agent for the project is another yes.
@@ -1807,11 +1810,11 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/start-by-itself", body: { publication: 1, newest: 1, plan: 0, before: { number: 0, holds: false } } });
   // Also if the owner chose nothing. Only the stand-in has no model.
   await itself.getByText("Who and what").click();
-  await expect(itself).toContainText("Asks forthe default model and effort");
+  await expect(itself).toContainText("ModelCodex chooses the model and the effort");
   task.startsItself!.accountId = "acc-demo";
   mock.changed([task.id]);
   await expect(itself).toContainText("AgentStand-in");
-  await expect(itself).not.toContainText("Asks for");
+  await expect(itself).not.toContainText("chooses the model");
   task.startsItself!.accountId = "acc-codex";
   mock.changed([task.id]);
   const start = page.getByRole("region", { name: "Start Build" });
@@ -1835,7 +1838,7 @@ test("what starts by itself says when, can be taken back, and asks for the owner
 
   await more(page, "Let phases start by themselves…");
   // The agent of last time stands there already.
-  await expect(offer).toContainText("Codex, Default model, on your ChatGPT plan · Change");
+  await expect(offer).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
   await expect(offer.getByRole("checkbox", { checked: true })).toHaveCount(2);
   await page.getByRole("button", { name: "Let them start by themselves", exact: true }).click();
   await expect(itself).toBeVisible();

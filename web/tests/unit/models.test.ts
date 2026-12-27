@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inFull, modelName, modelOf, nextAs } from "../../src/talk/models.ts";
+import { defaultOf, exactName, inFull, isShort, listed, modelName, modelOf, nextAs, realName, takesDefault } from "../../src/talk/models.ts";
 import { clock } from "../../src/ui/words.ts";
 
 test("a model has the name that people read, and one that nobody knows stays as it is", () => {
@@ -15,6 +15,31 @@ test("a model has the name that people read, and one that nobody knows stays as 
 test("a short name says which model it stands for, if the tool's list does", () => {
   const list = [{ name: "opus", standsFor: "claude-opus-5-6" }, { name: "sonnet" }];
   assert.deepEqual([inFull("opus", list), inFull("opus", undefined), inFull("sonnet", list)], ["Opus 5.6", "Opus", "Sonnet"]);
+});
+
+test("a model of a list has its real name, and the tool's own one beside it only if two are called the same", () => {
+  const opus = { name: "opus", title: "Opus", standsFor: "claude-opus-5-6" }, bare = { name: "gpt-next" }, titled = { name: "x-1", title: "Extra" };
+  assert.deepEqual([opus, bare, titled].map((one) => realName(one, [opus, bare, titled])), ["Opus 5.6", "gpt-next", "Extra"]);
+  const twin = { name: "opus-old", title: "Opus 5.6" };
+  assert.deepEqual([opus, twin].map((one) => realName(one, [opus, twin])), ["Opus 5.6 (opus)", "Opus 5.6 (opus-old)"]);
+});
+
+test("what is asked for is the full name, unless two lines have the same one", () => {
+  const opus = { name: "opus", standsFor: "claude-opus-5-6" }, full = { name: "claude-opus-5-6" }, fast = { name: "opus-fast", standsFor: "claude-opus-5-6" };
+  assert.equal(exactName(opus, [opus]), "claude-opus-5-6");
+  assert.equal(exactName(full, [full]), "claude-opus-5-6");
+  assert.deepEqual([opus, fast].map((one) => exactName(one, [opus, fast])), ["opus", "opus-fast"]);
+  assert.equal(exactName(opus, [opus, full]), "opus");
+  assert.deepEqual(["opus", "claude-opus-5-6", "gone", undefined].map((name) => listed(name, [opus])?.name), ["opus", "opus", undefined, undefined]);
+  assert.deepEqual(["opus", "sonnet[1m]", "claude-opus-5-6", "gpt-5"].map(isShort), [true, true, false, false]);
+});
+
+test("the model that a tool takes by itself is known only from its list, and never for a run that is over", () => {
+  assert.equal(defaultOf([{ name: "a" }, { name: "b", isDefault: true }])?.name, "b");
+  assert.equal(defaultOf([{ name: "a" }]), undefined);
+  assert.equal(defaultOf(undefined), undefined);
+  const at = "2026-12-24T10:00:00Z";
+  assert.deepEqual([{ next: true } as const, { startedAt: at }, { startedAt: at, endedAt: at }, {}].map(takesDefault), [true, true, false, false]);
 });
 
 test("the model that answered counts, then the one that was asked for, and without either nobody knows", () => {

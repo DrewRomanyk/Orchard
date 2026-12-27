@@ -1,13 +1,9 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
-import { about, tapRow, turnIntoTask } from "../browser/orchard.ts";
+import { about, tapRow, turnIntoTask, takes } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
-const withStandIn = async (page: Page) => {
-  await page.getByRole("button", { name: "Choose who answers" }).click();
-  await page.getByRole("radio", { name: /Stand-in/ }).check();
-  await page.keyboard.press("Escape");
-};
+const withStandIn = (page: Page) => takes(page, /^Stand-in/);
 
 test("the owner asks something without any project, reads the answer and asks on", async ({ page, orchard }) => {
   await orchard.open("threads/new");
@@ -92,7 +88,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
-  await page.getByRole("radio", { name: /Stand-in/ }).check();
+  await takes(page, /^Stand-in/);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
 
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], thread, design: { text: "# Cache it", accept: false } }] };

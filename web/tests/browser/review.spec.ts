@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, more, pick, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, pick, test, type Orchard, chosen, picker } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -40,8 +40,9 @@ test("pasting a project link looks it up automatically, selects an eligible revi
   // None of their code runs unless the owner says so, and an eligible reviewer is pre-selected while plugin accounts stay disabled.
   const checks = part.getByLabel("Run checks on sam’s code");
   await expect(checks).not.toBeChecked();
-  await expect(part.getByRole("radio", { name: /^Codex through t3-code/ })).toBeDisabled();
-  await expect(part.getByRole("radio", { name: "Codex", exact: true })).toBeChecked();
+  await expect(chosen(part)).toHaveAccessibleName("Reviewer: Codex chooses the model");
+  await expect((await picker(part)).getByRole("button", { name: "Codex through t3-code chooses the model" })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
   await checks.check();
   await start(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy");
@@ -254,7 +255,7 @@ test("the owner's own branch runs the checks at once, and what cannot be read sa
   await card(page).getByRole("button", { name: "Refresh" }).click();
   await expect(card(page)).toContainText("branch in this repository");
   await expect(card(page).getByLabel("Run project checks on this pull request")).toBeChecked();
-  await expect(card(page).getByRole("radio", { name: /^Codex through t3-code/ })).toBeEnabled();
+  await expect((await picker(card(page))).getByRole("button", { name: "Codex through t3-code chooses the model" })).not.toHaveAttribute("aria-disabled", "true");
   await audit(page);
   // Without a place there, no pull request is one of this project.
   delete mock.project("prj-orchard").upstream;
@@ -285,8 +286,10 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   Object.assign(phase.run!, { endedAt: "2026-12-24T10:00:00Z", ending: "stopped" });
   phase.status = "stopped";
   mock.changed([task.id], [task.projectId]);
-  await page.getByRole("region", { name: /^Continue/ }).getByRole("button", { name: "Change", exact: true }).click();
-  await expect(page.getByRole("radio", { name: /^Codex through t3-code An agent through a plugin works outside/ })).toBeDisabled();
+  const open = await picker(page.getByRole("region", { name: /^Continue/ }));
+  await expect(open.getByRole("region", { name: "Codex through t3-code" })).toContainText("An agent through a plugin works outside");
+  await expect(open.getByRole("button", { name: "Codex through t3-code chooses the model" })).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
 
   mock.project("prj-orchard").howToTry = { command: ["vite"], opens: "/" };
   mock.finish(phase, task);

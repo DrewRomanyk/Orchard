@@ -254,7 +254,10 @@ mod tests {
         assert_eq!(unfit(&offers("claude-opus-5")), None);
         // The short name stands for a newer one by now. Nothing takes its place.
         let why = unfit(&offers("claude-opus-6")).unwrap();
-        assert!(why.contains("does not list the model claude-opus-5"), "{why}");
+        assert!(
+            why.contains("does not list the model claude-opus-5"),
+            "{why}"
+        );
         let wrong = misfit(&offers("claude-opus-5"), &asks("claude-opus-5", "max"));
         assert!(wrong.unwrap().contains("the effort max"));
     }

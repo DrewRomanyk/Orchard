@@ -1,0 +1,229 @@
+import type { Page } from "@playwright/test";
+
+import { audit, chosen, dock, expect, picker, test, type Orchard } from "./orchard.ts";
+
+const start = (page: Page) => page.getByRole("region", { name: "Start Build" });
+const opens = async (page: Page) => { await chosen(start(page)).click(); return page.getByRole("dialog", { name: "Agent and model" }); };
+const row = (open: ReturnType<Page["getByRole"]>, name: string) => open.getByRole("button", { name, exact: true });
+const star = (open: ReturnType<Page["getByRole"]>, name: string) => open.getByRole("button", { name: `Favorite: ${name}`, exact: true });
+const marks = ({ mock }: Orchard, ...models: string[]) => { mock.favorites = models.map((one) => { const [accountId, model] = one.split(" "); return { accountId: accountId!, model: model! }; }); };
+const until = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+
+test("a favorite stands on top in every browser, and the rest of the list is folded", async ({ page, orchard, browser }) => {
+  await orchard.open("tasks/t-logs");
+  let open = await opens(page);
+  await expect(open).toContainText("No favorites yet. A star keeps a model here.");
+  const all = open.getByRole("button", { name: /^All models \(4\)/ });
+  // Without a favorite there would be nothing to see.
+  await expect(all).toHaveAttribute("aria-expanded", "true");
+  await star(open, "Codex, GPT Small").click();
+  await star(open, "Claude Code, Opus 9").click();
+  const favorites = open.getByRole("region", { name: "Favorites" });
+  await expect(favorites.locator("[data-row]")).toHaveText(["Codex, GPT Small", "Claude Code, Opus 9"]);
+  await audit(page);
+  expect(orchard.sent().map(({ path, body: { requestId: _, ...body } }) => ({ path, body }))).toEqual([
+    { path: "/api/accounts/acc-codex/favorite", body: { model: "gpt-small", isFavorite: true } },
+    // The name of the list, so that the mark stays with what "opus" stands for next.
+    { path: "/api/accounts/acc-claude/favorite", body: { model: "opus", isFavorite: true } },
+  ]);
+  // A star chooses nothing.
+  await expect(chosen(start(page))).toHaveAccessibleName("Agent and model: Codex chooses the model");
+
+  const other = await (await browser.newContext()).newPage();
+  await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
+  await expect(other.locator("#main")).toBeVisible();
+  await other.goto(`${orchard.url}#/tasks/t-logs`);
+  open = await opens(other);
+  await expect(open.getByRole("region", { name: "Favorites" }).locator("[data-row]")).toHaveText(["Codex, GPT Small", "Claude Code, Opus 9"]);
+  await expect(all.or(open.getByRole("button", { name: /^All models \(4\)/ })).last()).toHaveAttribute("aria-expanded", "false");
+  await expect(row(open, "Codex, GPT Large")).toHaveCount(0);
+  await row(open, "Claude Code, Opus 9").click();
+  await expect(chosen(start(other))).toHaveAccessibleName("Agent and model: Claude Code, Opus 9");
+  await other.context().close();
+});
+
+test("a star moves nothing under the finger, and taken away it leaves the focus in the list", async ({ page, orchard }) => {
+  orchard.mock.offers.set("acc-codex", Array.from({ length: 30 }, (_, i) => ({ name: `gpt-n${i}`, title: `Number ${i}` })));
+  await orchard.open("tasks/t-logs");
+  const open = await opens(page);
+  const mine = open.getByRole("region", { name: "Codex", exact: true }).getByRole("button", { name: "Favorite: Codex, Number 20", exact: true });
+  await mine.scrollIntoViewIfNeeded();
+  const before = (await mine.boundingBox())!;
+  await mine.click();
+  await expect(mine).toHaveAttribute("aria-pressed", "true");
+  await expect(open.getByRole("region", { name: "Favorites" }).locator("[data-row]")).toHaveCount(1);
+  expect(Math.abs((await mine.boundingBox())!.y - before.y), "it stays where it was").toBeLessThan(2);
+  await expect(mine).toBeFocused();
+
+  const above = open.getByRole("region", { name: "Favorites" }).getByRole("button", { name: "Favorite: Codex, Number 20", exact: true });
+  await above.focus();
+  await page.keyboard.press("Enter");
+  await expect(open.getByRole("region", { name: "Favorites" })).toHaveCount(0);
+  await expect(open.locator(":focus")).toHaveCount(1);
+  expect(orchard.mock.favorites).toEqual([]);
+});
+
+test("a mark that the Host refuses says so in the picker, and nothing is marked", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  const open = await opens(page);
+  await page.route("**/favorite", (route) => route.fulfill({ status: 409, json: { error: "blocked", message: "Not now." } }));
+  await star(open, "Codex, GPT Small").click();
+  await expect(open.getByRole("alert")).toContainText("Not now.");
+  await expect(star(open, "Codex, GPT Small")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a favorite that its tool does not list any more keeps its line, cannot be taken, and can lose its star", async ({ page, orchard }) => {
+  marks(orchard, "acc-codex gpt-old", "acc-codex gpt-large");
+  await orchard.open("tasks/t-logs");
+  const open = await opens(page);
+  const old = row(open, "Codex, gpt-old");
+  await expect(old).toHaveAttribute("aria-disabled", "true");
+  await expect(old).toHaveAccessibleDescription("Not listed now");
+  await old.click({ force: true });
+  await expect(open).toBeVisible();
+  await expect(chosen(start(page))).toHaveAccessibleName("Agent and model: Codex chooses the model");
+  await audit(page);
+  await star(open, "Codex, gpt-old").click();
+  await expect(old).toHaveCount(0);
+  expect(orchard.mock.favorites).toEqual([{ accountId: "acc-codex", model: "gpt-large" }]);
+});
+
+test("the search forgives a small mistake, finds a tool, and takes no other version", async ({ page, orchard }) => {
+  marks(orchard, "acc-codex gpt-large");
+  orchard.mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6", efforts: ["low"] }, { name: "claude-opus-5-5" }, { name: "claude-haiku-9", efforts: [] }]);
+  await orchard.open("tasks/t-logs");
+  const open = await opens(page);
+  const search = open.getByRole("searchbox", { name: "Find a model" });
+  await expect(search).toBeFocused();
+  const found = open.getByRole("region", { name: "Models" }).locator("[data-row]");
+  for (const [text, names] of [
+    ["opsu", ["Claude Code, Opus 5.6", "Claude Code, Opus 5.5"]],
+    ["opus 5.6", ["Claude Code, Opus 5.6"]],
+    ["hiaku", ["Claude Code, Haiku 9"]],
+    ["codex sm", ["Codex, GPT Small"]],
+    ["LARGE", ["Codex, GPT Large"]],
+  ] as const) {
+    await search.fill(text);
+    await expect(found).toHaveText([...names]);
+  }
+  await expect(open.getByRole("status")).toHaveText("1 model fits");
+  await search.fill("opus 5.7");
+  await expect(open).toContainText("No model of the lists fits “opus 5.7”.");
+  await search.fill("hiaku");
+  await audit(page);
+  await search.press("Enter");
+  await expect(open).toHaveCount(0);
+  await expect(chosen(start(page))).toHaveAccessibleName("Agent and model: Claude Code, Haiku 9");
+});
+
+test("each line says what is left as its tool said it, and nobody guesses the rest", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [codex, claude] = mock.world.accounts;
+  marks(orchard, "acc-codex gpt-large", "acc-claude opus");
+  mock.left.set("acc-codex", { limits: [{ name: "Five hours", left: 64 }, { name: "Weekly", left: 12, resets: until(30) }] });
+  mock.left.delete("acc-claude");
+  await orchard.open("tasks/t-logs");
+  const open = await opens(page);
+  await expect(row(open, "Codex, GPT Large")).toHaveAccessibleDescription("12% left");
+  await expect(row(open, "Claude Code, Opus 9")).toHaveAccessibleDescription("Nobody knows what is left");
+  await page.keyboard.press("Escape");
+
+  // Used up, as the tool says it, and as Orchard has to guess it.
+  mock.left.set("acc-codex", { limits: [{ name: "Weekly", left: 0, resets: until(30) }] });
+  Object.assign(claude!, { available: false, why: "Usage limit reached.", limit: { until: until(2), guessed: true } });
+  await page.reload();
+  await opens(page);
+  await expect(row(open, "Codex, GPT Large")).toHaveAccessibleDescription(/^Used up until .*\d/);
+  await expect(row(open, "Claude Code, Opus 9")).toHaveAccessibleDescription(/^Used up until about .*\d/);
+  await audit(page);
+  await page.keyboard.press("Escape");
+
+  // Nobody says when it starts again.
+  mock.left.set("acc-codex", { limits: [{ name: "Weekly", left: 0 }] });
+  await page.reload();
+  await opens(page);
+  await expect(row(open, "Codex, GPT Large")).toHaveAccessibleDescription("Used up");
+  // A limit that starts again while the owner looks on says so by itself.
+  await page.keyboard.press("Escape");
+  codex!.byUse = {} as never;
+  mock.changed();
+  await opens(page);
+  await expect(row(open, "Codex, GPT Large")).toHaveAccessibleDescription("Paid by use");
+});
+
+test("a tool that hangs or is signed out holds up no other one", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.keepsQuiet.add("acc-claude");
+  Object.assign(mock.world.accounts.find(({ id }) => id === "acc-google")!, { available: false, why: "Signed out of Antigravity." });
+  marks(orchard, "acc-claude opus", "acc-codex gpt-large");
+  await orchard.open("tasks/t-logs");
+  const open = await picker(start(page));
+  await expect(open.getByRole("button", { name: /^All models/ })).toContainText("asking Claude Code…");
+  await expect(open).toContainText("Asking Claude Code which models it has…");
+  await expect(row(open, "Claude Code, Opus").first()).toHaveAccessibleDescription("Asking…");
+  await expect(open.getByRole("region", { name: "Antigravity" })).toContainText("Signed out of Antigravity.");
+  await audit(page);
+  await open.getByRole("searchbox").fill("small");
+  await row(open, "Codex, GPT Small").click();
+  await dock(page).getByRole("button", { name: "Start with Codex" }).click();
+  await expect.poll(() => orchard.sent()[0]?.body.asks).toEqual({ model: "gpt-small" });
+});
+
+test("everything works with the keyboard alone, and the focus returns to the button", async ({ page, orchard }) => {
+  marks(orchard, "acc-codex gpt-large", "acc-claude opus");
+  await orchard.open("tasks/t-logs");
+  const button = chosen(start(page));
+  await button.focus();
+  await page.keyboard.press("Enter");
+  const open = page.getByRole("dialog", { name: "Agent and model" });
+  await expect(open.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(open.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(row(open, "Codex, GPT Large")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(open.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(row(open, "Claude Code, Opus 9")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(star(open, "Claude Code, Opus 9")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Enter");
+  await expect(open).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAccessibleName("Agent and model: Claude Code, Opus 9");
+  // The effort is one group, one tab after the search.
+  await page.keyboard.press("Enter");
+  await expect(open.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(open.getByRole("radio", { name: "Auto" })).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Escape");
+  await expect(button).toHaveAccessibleName("Agent and model: Claude Code, Opus 9 · low");
+  await expect(button).toBeFocused();
+});
+
+test("the picker stays inside the window at any size, over the page and no part of it moves", async ({ page, orchard }) => {
+  marks(orchard, "acc-codex gpt-large");
+  orchard.mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", efforts: ["low", "medium", "high", "xhigh"] }, ...Array.from({ length: 40 }, (_, i) => ({ name: `gpt-with-a-very-long-name-that-has-no-space-at-all-${i}` }))]);
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 360, height: 560 }]) {
+    await page.setViewportSize(size);
+    await orchard.open("tasks/t-logs");
+    const card = await start(page).boundingBox();
+    const open = await opens(page);
+    await expect(row(open, "Codex, GPT Large")).toBeVisible();
+    await open.getByRole("button", { name: /^All models/ }).click();
+    await expect(open.getByText("gpt-with-a-very-long-name-that-has-no-space-at-all-0", { exact: true })).toBeVisible();
+    const box = (await open.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(size.height);
+    expect(await open.evaluate((el) => [el, ...el.querySelectorAll("[data-scroller]")].every((one) => one.scrollWidth <= one.clientWidth + 1)), "nothing goes sideways").toBe(true);
+    expect((await start(page).boundingBox())!.width).toBe(card!.width);
+    await page.keyboard.press("Escape");
+  }
+});

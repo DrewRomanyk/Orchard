@@ -7,7 +7,7 @@ use crate::{
 };
 
 /// A model that the owner marked, by the name that its tool lists.
-#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Favorite {
     pub account: String,
     pub model: String,
@@ -16,10 +16,13 @@ pub struct Favorite {
 impl Store {
     /// In the order in which the owner marked them.
     pub async fn favorites(&self, space: &str) -> Result<Vec<Favorite>> {
-        sqlx::query_as("SELECT account, model FROM favorites WHERE space=? ORDER BY number")
-            .bind(space)
-            .fetch_all(&self.pool)
-            .await
+        let all: Vec<(String, String)> =
+            sqlx::query_as("SELECT account, model FROM favorites WHERE space=? ORDER BY number")
+                .bind(space)
+                .fetch_all(&self.0)
+                .await?;
+        let shown = |(account, model)| Favorite { account, model };
+        Ok(all.into_iter().map(shown).collect())
     }
 
     /// The mark permits nothing. Whether the tool still lists the model does not matter, because one

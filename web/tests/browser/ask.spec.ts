@@ -48,7 +48,7 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await page.keyboard.type("Say in one line when a council is worth it");
   // What it costs is known, so it does not stand in the way.
   await expect(page.getByText(/^Paid by/)).toHaveCount(0);
-  await page.getByRole("button", { name: /^Claude Code, / }).click();
+  await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();
   await audit(page);
   await page.keyboard.press("Escape");
