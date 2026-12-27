@@ -94,6 +94,16 @@ test("linked cache or parent stays", t => {
   assert(existsSync(join(tree, "web/node_modules/.modules.yaml")));
 });
 
+test("a cache that holds another worktree stays", t => {
+  const { tree, target, modules, git, tidy } = setup(t);
+  for (const cache of [target, modules]) {
+    git(tree, "worktree", "add", "-q", "--detach", join(cache, "inner"));
+    put(join(cache, "inner/own.txt"));
+  }
+  assert.match(tidy("--clear", tree, "--go"), /Keep target holds a worktree\n +Keep web\/node_modules holds/);
+  for (const cache of [target, modules]) assert(existsSync(join(cache, "inner/own.txt")));
+});
+
 test("unignored and tracked caches stay, and no implicit selection", t => {
   const { tree, target, modules, git, tidy } = setup(t);
   for (const args of [["--go"], ["--all", "--go"], ["--done"], ["--remove", tree], ["--clear", target, "--go"]])
@@ -104,20 +114,49 @@ test("unignored and tracked caches stay, and no implicit selection", t => {
   assert(existsSync(target) && existsSync(modules));
 });
 
+// Exit 42 stands for a check that went on to its first command.
+function startCheck(disks, release, ...flags) {
+  const source = `
+    import fs from "node:fs";
+    import os from "node:os";
+    import cp from "node:child_process";
+    import { syncBuiltinESMExports } from "node:module";
+    const { existsSync } = fs;
+    const disks = ${JSON.stringify(disks)};
+    fs.existsSync = path => path === "/mnt/c" ? "c" in disks : existsSync(path);
+    os.release = () => ${JSON.stringify(release)};
+    cp.execFileSync = (command, args) => {
+      if (command !== "df") process.exit(42);
+      const free = (args.at(-1) === "/mnt/c" ? disks.c : disks.own) * 2 ** 20;
+      return "Filesystem 1024-blocks Used Available Capacity Mounted on\\na disk 5 6 " + free + " 78% /a 1 2% place\\n";
+    };
+    syncBuiltinESMExports();
+  `;
+  const preload = "data:text/javascript," + encodeURIComponent(source);
+  const check = fileURLToPath(new URL("check.mjs", import.meta.url));
+  return spawnSync(process.execPath, ["--import", preload, check, ...flags], { encoding: "utf8" });
+}
+
 for (const flags of [[], ["--changed"]]) test("disk thresholds for " + (flags[0] ?? "full checks"), () => {
   for (const gb of [9, 10, 24, 25]) {
-    const source = `
-      import fs from "node:fs";
-      import cp from "node:child_process";
-      import { syncBuiltinESMExports } from "node:module";
-      fs.statfsSync = () => ({ bavail: ${gb}, bsize: 2 ** 30 });
-      cp.execFileSync = () => process.exit(42);
-      syncBuiltinESMExports();
-    `;
-    const preload = "data:text/javascript," + encodeURIComponent(source);
-    const check = fileURLToPath(new URL("check.mjs", import.meta.url));
-    const r = spawnSync(process.execPath, ["--import", preload, check, ...flags], { encoding: "utf8" });
+    const r = startCheck({ own: gb }, "27.2.0", ...flags);
     assert.equal(r.status, gb < 10 ? 73 : 42, r.stderr);
     assert.equal(r.stderr.split("\n").filter(Boolean).length, gb < 25 ? 1 : 0);
+  }
+});
+
+test("under WSL the disk of Windows counts too, and nowhere else", () => {
+  const wsl = "6.6.87.2-microsoft-standard-WSL2";
+  for (const [disks, release, status, says] of [
+    [{ own: 900, c: 9 }, wsl, 73, /^Only 9 GB free on C:/],
+    [{ own: 900, c: 24 }, wsl, 42, /^Only 24 GB free on C:/],
+    [{ own: 9, c: 900 }, wsl, 73, /^Only 9 GB free\./],
+    [{ own: 900, c: 900 }, wsl, 42, /^$/],
+    [{ own: 900 }, wsl, 42, /^$/],
+    [{ own: 900, c: 9 }, "6.8.0-generic", 42, /^$/],
+  ]) {
+    const r = startCheck(disks, release);
+    assert.equal(r.status, status, r.stderr);
+    assert.match(r.stderr, says);
   }
 });

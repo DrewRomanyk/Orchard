@@ -1,6 +1,6 @@
 // node scripts/tidy.mjs [--clear <worktree> ... [--go]]
 import { execFileSync } from "node:child_process";
-import { lstatSync, realpathSync, rmSync, statfsSync } from "node:fs";
+import { lstatSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -35,6 +35,7 @@ const stat = path => lstatSync(path, { throwIfNoEntry: false });
 function keepReason(root, name, markers) {
   const path = join(root, name);
   if (realpathSync(path) !== path || !stat(path).isDirectory()) return "link or non-directory";
+  if (trees.some(tree => tree.root.startsWith(path + "/"))) return "holds a worktree";
   if (!markers.every(file => stat(join(path, file))?.isFile())) return "missing cache markers";
   if (git(root, "ls-files", "--with-tree=HEAD", "--", name)) return "tracked files";
   try { git(root, "check-ignore", "--no-index", "--", name + "/"); }
@@ -50,7 +51,8 @@ for (const { root, head, branch } of trees) {
     console.log(root, branch, status);
     if (!head || realpathSync(root) !== root || common(root) !== repo ||
         git(root, "rev-parse", "--show-toplevel").slice(0, -1) !== root) throw Error("unavailable checkout");
-    const { bavail, bsize } = statfsSync(root);
+    const free = () => run(root, "df", "-Pk", root).match(/\s(\d+)\s+\d+%\s/)?.[1];
+    const before = free();
     let total = 0;
     for (const [name, markers] of Object.entries(caches)) {
       const path = join(root, name);
@@ -70,7 +72,7 @@ for (const { root, head, branch } of trees) {
       else rmSync(path, { recursive: true });
     }
     if (!go) console.log("  Cache total", total, "KiB");
-    else console.log("  Freed", Math.max(0, statfsSync(root).bavail - bavail) * bsize / 1024, "KiB on disk");
+    else console.log("  Freed", Math.max(0, free() - before), "KiB on disk");
   } catch (error) {
     console.error(root, error.message);
     process.exitCode = 1;

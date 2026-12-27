@@ -5,8 +5,8 @@
 //   --browser                                 also the browser tests that belong to it
 //   --verbose                                 also the output of what passed, and all of what failed
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, statfsSync, writeFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { availableParallelism, release } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -26,10 +26,16 @@ if (positionals.length > (flags.changed ? 1 : 0)) {
   process.exit(2);
 }
 
-const { bavail, bsize } = statfsSync(cwd);
-const free = bavail * bsize / 2 ** 30;
-if (free < 25) console.error(`Only ${Math.floor(free)} GB free. ${free < 10 ? "Checks need at least 10 GB." : "Aim for 25 GB."} Run node scripts/tidy.mjs to see what can go.`);
-if (free < 10) process.exit(73);
+// Under WSL, Ubuntu's disk is a file that grows on C:, and Linux does not see when that one is full.
+for (const disk of [cwd, "/mnt/c"]) {
+  if (disk !== cwd && !(/microsoft/i.test(release()) && existsSync(disk))) continue;
+  // Not Node's statfs: it leaves out the unit that Linux counts in, and said 256 times too much of a folder shared with a container.
+  const free = ask("df", "-Pk", disk).match(/\s(\d+)\s+\d+%\s/)?.[1] / 2 ** 20;
+  if (free >= 25) continue;
+  const help = disk === cwd ? "Run node scripts/tidy.mjs to see what can go." : "Clearing files in Ubuntu gives nothing back to Windows until its owner compacts the disk of WSL.";
+  console.error(`Only ${Math.floor(free)} GB free${disk === cwd ? "" : " on C:"}. ${free < 10 ? "Checks need at least 10 GB." : "Aim for 25 GB."} ${help}`);
+  if (free < 10) process.exit(73);
+}
 
 let compared;
 const { packages, target_directory } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
