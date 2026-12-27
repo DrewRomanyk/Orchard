@@ -1,6 +1,7 @@
 mod antigravity;
 mod claude;
 mod codex;
+mod conversation;
 mod gateway;
 mod left;
 mod models;
@@ -18,6 +19,8 @@ use std::{
 pub use antigravity::{Antigravity, tool_log_says_why};
 pub use claude::Claude;
 pub use codex::Codex;
+use conversation::remove_named;
+pub use conversation::{Conversation, is_an_id};
 pub use left::{LeftOf, WhatIsLeft};
 pub use models::{Answered, Model, is_a_model};
 pub use probe::{Answer, run_to_end, told_to_stop};
@@ -75,6 +78,31 @@ pub trait Adapter: Send + Sync {
     }
     fn prepare(&self, assignment: &Assignment) -> Result<Launch>;
     fn reader(&self) -> Box<dyn Reader>;
+    /// Whether it can go on with a conversation of an earlier run. That is proven for each tool, with
+    /// the folder, the sandbox and the token of the new run.
+    fn goes_on(&self) -> bool {
+        false
+    }
+    /// Whether a new conversation gets the ID that Orchard gives it. Otherwise the tool says its own,
+    /// see [`Reader::conversation`].
+    fn takes_an_id(&self) -> bool {
+        false
+    }
+    /// Who is signed in, asked now, for a tool that knows more of it than [`Availability::who`]. Takes up
+    /// to half a minute and makes no model call.
+    fn person(&self) -> Person {
+        Person::NoMore
+    }
+    /// The model to ask for if this conversation goes on and the owner chose none, if the tool keeps
+    /// that. Makes no model call.
+    fn model_of(&self, _: &Conversation) -> Option<String> {
+        None
+    }
+    /// Removes a conversation of which no run is left, also one that is gone already. `folder` is where
+    /// its first run worked, for one whose ID nobody heard. [`Conversation::home`] is the Host's to remove.
+    fn forget(&self, _: &Conversation, _folder: &Path) -> Result<()> {
+        Ok(())
+    }
     /// A command inside the sandbox that this tool puts around the worker's commands, started
     /// without a model. `None` if the tool has no way to do that.
     fn inside(&self, _: &Assignment, _: &Path, _: &[String]) -> Result<Option<Launch>> {
@@ -194,6 +222,8 @@ pub struct Assignment {
     /// The whole task, never a single model prompt.
     pub task: String,
     pub mcp: McpCommand,
+    /// What the tool keeps of this run. With `None` it keeps nothing.
+    pub conversation: Option<Conversation>,
     /// Prints a fresh token for this run and nothing else. Only for an account that is paid by use.
     pub token: Option<TokenCommand>,
     /// What the owner chose, in the tool's words. The tool takes its own default when absent, and an
@@ -232,6 +262,16 @@ impl Effort {
             Self::High => "high",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Person {
+    /// [`Availability::who`] says all that there is.
+    NoMore,
+    /// It did not answer this time, or in a form that nobody knows.
+    Unknown,
+    /// As personal as [`Availability::who`].
+    Is(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,6 +397,20 @@ pub trait Reader: Send {
     /// The model that the last line named, if that is news. Only what the tool itself says counts.
     fn answered(&mut self) -> Option<Answered> {
         None
+    }
+    /// The ID of the conversation that the last line named, if that is news.
+    fn conversation(&mut self) -> Option<String> {
+        None
+    }
+    /// The model that the tool says it asks for, in its own words, if that is news. Whichever answers is
+    /// in [`Reader::answered`].
+    fn asks_for(&mut self) -> Option<String> {
+        None
+    }
+    /// Whether it is certain that no answer of a model came: nothing was said, and nothing done. A
+    /// reader that cannot tell says no.
+    fn did_nothing(&self) -> bool {
+        false
     }
     /// What is news besides the output. It is asked often, and a last time with `over` when nothing
     /// of the run is left, or nobody knows.

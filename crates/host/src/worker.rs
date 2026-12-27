@@ -94,7 +94,7 @@ async fn in_parts<D: WorkerDesk>(
     let part = wanted.part.unwrap_or(1);
     let whole = match tool {
         // Written again for each part, so that nobody goes on with an old one.
-        Tool::GetBrief => Some(tell(desk.brief(worker).await)?),
+        Tool::GetBrief => Some(tell(desk.brief(worker, part).await)?),
         // News can come at any time, and it comes with the next call.
         _ if part > 1 => None,
         Tool::ReadPlan => Some(tell(desk.read_plan(worker).await)?),

@@ -36,10 +36,10 @@ mod way_in;
 mod way_out;
 
 pub use adapter::{
-    Adapter, Answer, Answered, Antigravity, Assignment, Availability, ByUse, Claude, Codex, Effort,
-    Ending, Exit, Failure, Kind, LONGEST_ANSWER, LONGEST_CALL, LeftOf, LineKind, LogLine,
-    McpCommand, Model, Reader, Reset, StandIn, Stream, TokenCommand, WhatIsLeft, WhyNot,
-    is_a_model, run_to_end, steers, told_to_stop, tool_log_says_why,
+    Adapter, Answer, Answered, Antigravity, Assignment, Availability, ByUse, Claude, Codex,
+    Conversation, Effort, Ending, Exit, Failure, Kind, LONGEST_ANSWER, LONGEST_CALL, LeftOf,
+    LineKind, LogLine, McpCommand, Model, Person, Reader, Reset, StandIn, Stream, TokenCommand,
+    WhatIsLeft, WhyNot, is_a_model, is_an_id, run_to_end, steers, told_to_stop, tool_log_says_why,
 };
 pub use agent_room::{AgentRoom, Needs, end_room};
 pub use attempt::Attempt;

@@ -81,6 +81,10 @@ pub enum Event {
     /// The tool wrote something, also if none of it becomes a line or the log is full.
     Sign,
     Answered(Answered),
+    /// The tool keeps what this agent says and hears under this ID.
+    Conversation(String),
+    /// The model that the tool asks for, as it said itself.
+    AsksFor(String),
     /// Always the last event, and always sent.
     Ended(Ended),
 }
@@ -88,6 +92,8 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub ending: Ending,
+    /// It ended by itself, and it is certain that no model answered.
+    pub did_nothing: bool,
     pub stopped: Stopped,
 }
 
@@ -345,6 +351,18 @@ impl Watcher {
         err.finish(&mut self.log);
         self.log.besides(true);
 
+        let exit = Exit {
+            code: match exit {
+                Some(exit) => exit.code(),
+                None => agent.map(|(code, _)| code.into()),
+            },
+            signal: exit.and_then(|e| e.signal()),
+        };
+        // After a signal its last words may be missing. The guard tells of one by a code above 128.
+        let did_nothing = asked.is_none()
+            && !self.log.overrun
+            && exit.code.is_some_and(|code| code <= 128)
+            && self.log.reader.did_nothing();
         let ending = match asked {
             _ if self.log.overrun => Ending::Failed {
                 failure: Failure::Unknown,
@@ -352,17 +370,15 @@ impl Watcher {
                 detail: "It sent out more than the log can hold, so Orchard stopped it".into(),
             },
             Some(_) => Ending::Stopped,
-            None => self.log.reader.end(Exit {
-                code: match exit {
-                    Some(exit) => exit.code(),
-                    None => agent.map(|(code, _)| code.into()),
-                },
-                signal: exit.and_then(|e| e.signal()),
-            }),
+            None => self.log.reader.end(exit),
         };
         lock(&self.shared.state).ended = Some(stopped.clone());
         self.shared.changed.notify_all();
-        self.log.send(Event::Ended(Ended { ending, stopped }));
+        self.log.send(Event::Ended(Ended {
+            ending,
+            did_nothing,
+            stopped,
+        }));
         let Self { mut child, log, .. } = self;
         drop(log);
         // A guard that is not done yet ends later, and only its Host can collect it.
@@ -580,6 +596,12 @@ impl Log {
         let lines = self.reader.line(stream, line);
         if let Some(answered) = self.reader.answered() {
             self.send(Event::Answered(answered));
+        }
+        if let Some(id) = self.reader.conversation() {
+            self.send(Event::Conversation(id));
+        }
+        if let Some(model) = self.reader.asks_for() {
+            self.send(Event::AsksFor(model));
         }
         self.take(lines);
     }

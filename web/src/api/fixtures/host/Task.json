@@ -487,6 +487,7 @@
         },
         "run": {
           "accountId": "codex",
+          "agent": "The same agent goes on.",
           "asks": {
             "effort": "high",
             "model": "big"

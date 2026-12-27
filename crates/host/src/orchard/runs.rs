@@ -7,7 +7,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    fs,
+    fs, io,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -16,9 +16,9 @@ use std::{
 
 use orchard_core::RunFor;
 use orchard_runner::{
-    Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand, Kind,
-    LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded, Reset,
-    Run, RunFolder, Seen, Step, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded,
+    Adapter, Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand,
+    Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded,
+    Reset, Run, RunFolder, Seen, Step, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded,
     stop_hidden,
 };
 use orchard_store::{
@@ -33,7 +33,9 @@ use tokio::{
 use super::{
     Orchard, Reply, SPACE,
     accounts::Tools,
-    blocking, fault,
+    blocking,
+    conversations::{Person, Talk},
+    fault,
     held_room::HeldRoom,
     lock, places,
     reading::{PART, Reading},
@@ -79,6 +81,19 @@ pub const WORKER: &str = concat!(
      brief and give it the context it needs. Only files saved with \
      Orchard and messages sent through it survive. Checkpoint with save_progress. End with \
      finish_phase for a result, request_help for a question or wait_for for an outside event. \
+     After success end your turn."
+);
+
+/// For the same agent in a later run. Everything of the first message is in its conversation, and so is
+/// whatever it read in the runs before, also what strangers wrote.
+pub const GOES_ON: &str = concat!(
+    "You go on as the same Orchard worker on the same task phase, in a new run. Your last run is \
+     over. ",
+    the_tools!(),
+    " At first get_brief tells only what is new. Work only in this folder. It is a new one with \
+     your last save: the one before is gone, and so are edits that you had not saved. Only what \
+     this run lets you read, write and call counts, whatever stands earlier in this conversation. \
+     Checkpoint with save_progress. End as before with finish_phase, request_help or wait_for. \
      After success end your turn."
 );
 
@@ -178,6 +193,8 @@ struct Watched {
     longest: usize,
     /// The last long answer of each tool that comes in parts.
     answers: HashMap<Tool, Reading<String>>,
+    /// Its agent knows its assignment, so its brief has only what is new.
+    only_news: bool,
 }
 
 /// Its agent may still be working, but nobody can tell.
@@ -245,6 +262,7 @@ impl Live {
             reading: HashMap::new(),
             longest: PART,
             answers: HashMap::new(),
+            only_news: false,
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -375,6 +393,26 @@ impl Live {
         Some(reading.missing())
     }
 
+    fn goes_on(&self, worker: &Worker, only_news: bool) {
+        if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
+            run.only_news = only_news;
+        }
+    }
+
+    /// Whether the brief that begins with this part, or goes on with it, has only what is new. Whoever
+    /// asks again after all of that lost the rest, and gets everything from then on.
+    pub fn gets_only_news(&self, worker: &Worker, part: usize) -> bool {
+        let mut live = lock(&self.0);
+        let Some(run) = live.get_mut(&key(worker)) else {
+            return false;
+        };
+        let had_it = |reading: &Reading<String>| reading.missing().is_empty();
+        if part == 1 && run.answers.get(&Tool::GetBrief).is_some_and(had_it) {
+            run.only_news = false;
+        }
+        run.only_news
+    }
+
     fn gets_whole(&self, worker: &Worker, longest: usize) {
         if let Some(run) = lock(&self.0).get_mut(&key(worker)) {
             run.longest = longest;
@@ -483,6 +521,38 @@ impl Live {
     }
 }
 
+/// All that one process of a run needs.
+struct Ready<'a> {
+    account: &'a str,
+    who: Option<&'a String>,
+    adapter: &'a Arc<dyn Adapter>,
+    assignment: Assignment,
+    token: &'a str,
+    talk: Option<&'a Talk>,
+}
+
+/// What became of it.
+enum Started {
+    Ended(Ended, Recorded),
+    /// Before its agent started.
+    Stopped,
+    /// Its agent was to go on and did not start, because nobody can say who is signed in now.
+    NobodyKnown,
+}
+
+fn talking(assignment: Assignment, talk: &Talk) -> Assignment {
+    Assignment {
+        task: if talk.goes_on { GOES_ON } else { WORKER }.into(),
+        model: assignment.model.or_else(|| talk.model.clone()),
+        conversation: talk.kept.clone(),
+        ..assignment
+    }
+}
+
+fn not_listening() -> Refusal {
+    Refusal::new(Problem::Failed, "Orchard does not listen for workers yet.")
+}
+
 /// Whether the agent said or did something.
 fn is_work(event: &Event) -> bool {
     matches!(event, Event::Line(line) if line.kind != LineKind::Problem)
@@ -577,6 +647,7 @@ impl Orchard {
         self.live.remove(&worker);
         self.programs.forget(&worker);
         self.changed();
+        self.spawn(|orchard| async move { orchard.forget_conversations().await });
         self.after_run(&worker).await;
     }
 
@@ -648,6 +719,16 @@ impl Orchard {
             )
             .await?;
         }
+        let mut talk = None;
+        if standing.is_for.task().is_some() {
+            talk = self
+                .who_goes_on(worker, account, who.as_ref(), &adapter)
+                .await?;
+            if talk.is_none() {
+                return Ok(None);
+            }
+            fault::point("agent decided");
+        }
         if stopped(told) {
             return Ok(None);
         }
@@ -655,9 +736,7 @@ impl Orchard {
         if !self.store.admit(worker, &hash(&token)).await? {
             return Ok(None);
         }
-        let outside = self.outside.get().ok_or_else(|| {
-            Refusal::new(Problem::Failed, "Orchard does not listen for workers yet.")
-        })?;
+        let outside = self.outside.get().ok_or_else(not_listening)?;
         let file = RunFile::new(outside.port, token.clone(), &outside.key).to_json();
         let path = assignment.run.write_token(&file)?;
         assignment.mcp.args.push(path.to_string_lossy().into());
@@ -670,6 +749,59 @@ impl Orchard {
             ],
         });
 
+        loop {
+            let ready = Ready {
+                account,
+                who: who.as_ref(),
+                adapter: &adapter,
+                assignment: match &talk {
+                    Some(talk) => talking(assignment.clone(), talk),
+                    None => assignment.clone(),
+                },
+                token: &token,
+                talk: talk.as_ref(),
+            };
+            let (ended, recorded) = match self.start_agent(worker, ready, told).await? {
+                Started::Ended(ended, recorded) => (ended, recorded),
+                Started::Stopped => return Ok(None),
+                Started::NobodyKnown => {
+                    talk = self.new_agent_for_nobody_known(worker, &adapter).await?;
+                    if talk.is_none() {
+                        return Ok(None);
+                    }
+                    self.changed();
+                    continue;
+                }
+            };
+            if let Some(tried) = talk.as_ref().filter(|_| !stopped(told))
+                && let Some(new) = (self.new_agent_instead(worker, &adapter, tried, &ended)).await?
+            {
+                fault::point("new agent instead");
+                talk = Some(new);
+                self.changed();
+                continue;
+            }
+            return Ok(Some((ended, recorded)));
+        }
+    }
+
+    /// Starts one process and stays with it until it ended.
+    async fn start_agent(
+        &self,
+        worker: &Worker,
+        ready: Ready<'_>,
+        told: &mut watch::Receiver<Option<Why>>,
+    ) -> Reply<Started> {
+        let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
+        let Ready {
+            account,
+            who,
+            adapter,
+            assignment,
+            token,
+            talk,
+        } = ready;
+        let outside = self.outside.get().ok_or_else(not_listening)?;
         let guard = GuardCommand {
             program: self.options.program.clone(),
             args: vec!["guard".into()],
@@ -678,14 +810,22 @@ impl Orchard {
         if kind != Kind::Antigravity {
             self.live.gets_whole(worker, LONGEST_ANSWER);
         }
+        self.live
+            .goes_on(worker, talk.is_some_and(|talk| talk.goes_on));
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {
             port: outside.port,
-            take: outside.tools.of(&token),
+            take: outside.tools.of(token),
         };
+        let prepares = adapter.clone();
         let start = move || {
-            let launch = adapter.prepare(&assignment)?;
+            // Of a process of this run before this one, which is gone.
+            match fs::remove_file(&record) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+                _ => {}
+            }
+            let launch = prepares.prepare(&assignment)?;
             let Some(held) = held else {
                 return Ok((launch, reader, Waiting::start(&guard, &record)?));
             };
@@ -702,14 +842,22 @@ impl Orchard {
         };
         // Dropping the guard ends it. It has started nothing.
         if !self.store.record_process(worker, &process).await? || stopped(told) {
-            return Ok(None);
+            return Ok(Started::Stopped);
         }
         fault::point("process recorded");
         // Preparing can take minutes, and the owner may be signed in another way by now.
         tokio::select! {
             biased;
-            _ = told.wait_for(Option::is_some) => return Ok(None),
-            same = self.is_still_signed_in(account, who) => same?,
+            _ = told.wait_for(Option::is_some) => return Ok(Started::Stopped),
+            same = self.is_still_signed_in(account, who.cloned()) => same?,
+        }
+        if let Some(talk) = talk {
+            match self.is_still_there(talk, who, adapter).await? {
+                Person::Same => {}
+                Person::Another => return Err(self.somebody_else(account).await),
+                Person::Unknown if talk.goes_on => return Ok(Started::NobodyKnown),
+                Person::Unknown => self.store.person_is_unknown(worker).await?,
+            }
         }
         fault::point("asked again");
         let last = told.clone();
@@ -719,11 +867,11 @@ impl Orchard {
             (!stopped).then(|| waiting.go(&launch, reader)).transpose()
         };
         let Some((run, events)) = runner(go).await? else {
-            return Ok(None);
+            return Ok(Started::Stopped);
         };
         fault::point("agent runs");
         let ended = self.watch(worker, kind, run, events, told).await?;
-        Ok(Some((ended, recorded)))
+        Ok(Started::Ended(ended, recorded))
     }
 
     pub(super) async fn token_for(&self, account: &str) -> Reply<Token> {
@@ -737,12 +885,21 @@ impl Orchard {
     /// Whether the tool can still be used, by whoever was signed in when the store made the worker.
     async fn is_still_signed_in(&self, account: &str, who: Option<String>) -> Reply<()> {
         self.ask_right_now(account).await?;
-        let name = self.usable(account).await?.name;
+        self.usable(account).await?;
         if self.tools.who(account) == who {
             return Ok(());
         }
-        let why = format!("Somebody else is signed in to {name} now.");
-        Err(Refusal::new(Problem::Blocked, why))
+        Err(self.somebody_else(account).await)
+    }
+
+    async fn somebody_else(&self, account: &str) -> Refusal {
+        match self.usable(account).await {
+            Ok(usable) => {
+                let why = format!("Somebody else is signed in to {} now.", usable.name);
+                Refusal::new(Problem::Blocked, why)
+            }
+            Err(refusal) => refusal,
+        }
     }
 
     /// Everything a worker gets: its folder with the last save, a scratch folder, and where
@@ -822,6 +979,7 @@ impl Orchard {
                 files: tools.files,
                 task: task.into(),
                 mcp,
+                conversation: None,
                 token: None,
                 model,
                 effort,
@@ -904,6 +1062,17 @@ impl Orchard {
                 Event::Line(line) => lines.push(new_line(line)),
                 Event::Sign => gave_sign = true,
                 Event::Answered(answered) => self.name_model(worker, answered).await,
+                // Before the end, so it is known as soon as anybody asks what the run left.
+                Event::Conversation(id) => {
+                    if let Err(error) = self.store.name_conversation(worker, &id).await {
+                        eprintln!("The name of a conversation was lost: {error}");
+                    }
+                }
+                Event::AsksFor(model) => {
+                    if let Err(error) = self.store.conversation_asks_for(worker, &model).await {
+                        eprintln!("The model of a conversation was lost: {error}");
+                    }
+                }
                 Event::Ended(end) => ended = Some(end),
             }
         }

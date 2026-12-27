@@ -186,6 +186,7 @@ fn a_failed_check_goes_back_until_it_passes() {
     });
     let implement = phase(&done, "Implement");
     assert_eq!(implement["checks"][0]["state"], "pass");
+    assert_eq!(implement["run"]["agent"], "The same agent goes on.");
     let all = tries(implement);
     let shown = |one: &Value| (one["n"].clone(), one["of"].clone(), one["because"].clone());
     let failed = json!("Unit tests failed");
@@ -261,6 +262,8 @@ fn the_next_agent_reads_what_failed_and_that_no_person_said_it() {
         &json!({}),
     )
     .unwrap();
+    // It is the same agent, so the rest of its brief is only what is new.
+    assert!(brief["goesOn"].is_string(), "{brief}");
     let returned = text(&brief["returned"]);
     for part in [
         "try 1 of 2",

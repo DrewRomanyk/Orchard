@@ -193,6 +193,27 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   await expect(in_(field).locator(".sr-only")).toHaveCount(0);
 });
 
+test("a new run says in one line whether the same agent goes on, or why a new one took over", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-pays-review");
+  const first = phase.run!;
+  phase.history = [{ ...first, ending: "stopped", endedAt: first.startedAt }];
+  phase.run = { ...first, generation: 2, agent: "The same agent goes on." };
+  mock.world.logs.set(phase.id, [says(1, "I looked at half of it"), says(2, "Now the other half", { run: 2 })]);
+  await orchard.open("tasks/t-pays");
+  const log = page.getByRole("log");
+  await expect(log.getByText("Now the other half")).toBeVisible();
+  // Nobody was there before the first one.
+  await expect(log.getByText(/agent goes on|new agent/)).toHaveText(["The same agent goes on."]);
+  await audit(page);
+  phase.history.push({ ...phase.run, ending: "stopped", endedAt: first.startedAt });
+  phase.run = { ...first, generation: 3, agent: "A new agent took over, because the model is another." };
+  mock.world.logs.get(phase.id)!.push(says(3, "I begin with the saved work", { run: 3 }));
+  mock.changed(["t-pays"], [phase.id]);
+  await page.reload();
+  await expect(log.getByText(/agent goes on|new agent/)).toHaveText(["The same agent goes on.", "A new agent took over, because the model is another."]);
+});
+
 test("Home and the work name the model of whoever is at work", async ({ page, orchard }) => {
   test.skip(test.info().project.name === "phone", "There is no room for it on a phone.");
   await page.setViewportSize({ width: 1440, height: 900 });

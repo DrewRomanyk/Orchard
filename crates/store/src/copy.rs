@@ -129,15 +129,26 @@ pub async fn copy_data(file: &Path, to: &Path) -> Result<()> {
 /// an older version can be from before there was any of it.
 pub async fn end_approvals(file: &Path) -> Result<()> {
     let mut copy = there(file).connect().await?;
-    let has_some: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='beforehand')",
-    )
-    .fetch_one(&mut copy)
-    .await?;
-    if has_some {
-        sqlx::query("UPDATE beforehand SET ended='taken_back' WHERE ended IS NULL")
-            .execute(&mut copy)
-            .await?;
+    for (table, end) in [
+        (
+            "beforehand",
+            "UPDATE beforehand SET ended='taken_back' WHERE ended IS NULL",
+        ),
+        // Later runs of the newer data went on in them, and nobody can take that out again.
+        (
+            "conversations",
+            "UPDATE conversations SET state='leaves' WHERE state='kept'",
+        ),
+    ] {
+        let has_some: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+        )
+        .bind(table)
+        .fetch_one(&mut copy)
+        .await?;
+        if has_some {
+            sqlx::query(end).execute(&mut copy).await?;
+        }
     }
     copy.close().await
 }

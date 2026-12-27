@@ -1,0 +1,285 @@
+//! Whether the agent of a run goes on in its own conversation, and what goes when that is over. The
+//! rule is in [`orchard_core::same_agent`], and the store decides by it once for each run.
+
+use std::{path::PathBuf, sync::Arc};
+
+use orchard_core::same_agent::{Agent, Why};
+use orchard_runner::{Adapter, Conversation, Ended, Ending as Exit, Failure, Person as Said};
+use orchard_store::{Conversation as Kept, Now, WhoGoesOn, Worker};
+
+use super::{Orchard, Reply, SPACE, blocking, runner};
+use crate::secret::{hash, random};
+
+/// What one start of an agent has to know about it.
+#[derive(Clone, Debug)]
+pub(super) struct Talk {
+    /// `None` if its tool keeps nothing.
+    pub kept: Option<Conversation>,
+    /// It goes on with it.
+    pub goes_on: bool,
+    /// The model that it had. The tool does not take the same one by itself.
+    pub model: Option<String>,
+    /// Who was signed in when this was decided, as a hash.
+    person: Option<String>,
+}
+
+/// Whether whoever it was decided for is still signed in.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Person {
+    Same,
+    Another,
+    /// The tool did not say it this time.
+    Unknown,
+}
+
+/// A UUID of version 4.
+fn new_id() -> String {
+    let hex = random::<16>();
+    format!(
+        "{}-{}-4{}-a{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[13..16],
+        &hex[17..20],
+        &hex[20..]
+    )
+}
+
+impl Orchard {
+    /// Decides it for this run, right before its agent gets ready. `who` is what the tool said about
+    /// itself. `None` if the run is over.
+    pub(super) async fn who_goes_on(
+        &self,
+        worker: &Worker,
+        account: &str,
+        who: Option<&String>,
+        adapter: &Arc<dyn Adapter>,
+    ) -> Reply<Option<Talk>> {
+        let keeps = adapter.goes_on();
+        let person = match keeps {
+            true => self.person(who, adapter).await?,
+            false => None,
+        };
+        let last = self.store.last_conversation(worker).await?;
+        let last = last.filter(|last| keeps && last.account == account);
+        let had = match last {
+            Some(last) => {
+                let (adapter, last) = (adapter.clone(), self.as_kept(&last, true));
+                blocking(move || adapter.model_of(&last)).await?
+            }
+            None => None,
+        };
+        let now = Now {
+            keeps,
+            person: person.as_deref(),
+            had: had.as_deref(),
+        };
+        let Some(decided) = self.store.decide_agent(worker, now).await? else {
+            return Ok(None);
+        };
+        let talk = self.talk(worker, adapter, decided, person).await?;
+        Ok(Some(talk))
+    }
+
+    /// The same run with a new agent, if its tool could not go on and did nothing. `None` if that is not
+    /// certain, or another try would fail in the same way.
+    pub(super) async fn new_agent_instead(
+        &self,
+        worker: &Worker,
+        adapter: &Arc<dyn Adapter>,
+        talk: &Talk,
+        ended: &Ended,
+    ) -> Reply<Option<Talk>> {
+        // A limit, a sign-in or a connection has nothing to do with the conversation.
+        let because_of_it = matches!(
+            &ended.ending,
+            Exit::Failed {
+                failure: Failure::Unknown,
+                ..
+            }
+        );
+        let certain = ended.did_nothing && ended.stopped.confirmed;
+        if !talk.goes_on || !because_of_it || !certain || self.live.has_called(worker) {
+            return Ok(None);
+        }
+        let now = Now {
+            keeps: true,
+            person: talk.person.as_deref(),
+            had: None,
+        };
+        self.anew(worker, adapter, Why::Stuck, now).await
+    }
+
+    /// The same for one that did not start, because nobody can say any more who is signed in.
+    pub(super) async fn new_agent_for_nobody_known(
+        &self,
+        worker: &Worker,
+        adapter: &Arc<dyn Adapter>,
+    ) -> Reply<Option<Talk>> {
+        let now = Now {
+            keeps: true,
+            person: None,
+            had: None,
+        };
+        self.anew(worker, adapter, Why::UnknownPerson, now).await
+    }
+
+    async fn anew(
+        &self,
+        worker: &Worker,
+        adapter: &Arc<dyn Adapter>,
+        why: Why,
+        now: Now<'_>,
+    ) -> Reply<Option<Talk>> {
+        let Some(decided) = self.store.begin_anew(worker, why, now).await? else {
+            return Ok(None);
+        };
+        let person = now.person.map(Into::into);
+        Ok(Some(self.talk(worker, adapter, decided, person).await?))
+    }
+
+    async fn talk(
+        &self,
+        worker: &Worker,
+        adapter: &Arc<dyn Adapter>,
+        decided: WhoGoesOn,
+        person: Option<String>,
+    ) -> Reply<Talk> {
+        let goes_on = decided.agent == Agent::Same;
+        let model = decided.conversation.as_ref();
+        let model = model.and_then(|one| one.model.clone());
+        let mut kept = (decided.conversation.as_ref()).map(|one| self.as_kept(one, goes_on));
+        if let Some(new) = kept.as_mut().filter(|_| !goes_on && adapter.takes_an_id()) {
+            // Known before the agent starts, so nothing of it is ever kept without a name.
+            let id = new_id();
+            self.store.name_conversation(worker, &id).await?;
+            new.id = Some(id);
+        }
+        Ok(Talk {
+            kept,
+            goes_on,
+            model: model.filter(|_| goes_on),
+            person,
+        })
+    }
+
+    fn as_kept(&self, one: &Kept, goes_on: bool) -> Conversation {
+        Conversation {
+            id: one.session.clone(),
+            goes_on,
+            home: self.places.conversation(&began(one)),
+        }
+    }
+
+    /// One that nobody knew then cannot be another one now, and nobody goes on with that conversation.
+    pub(super) async fn is_still_there(
+        &self,
+        talk: &Talk,
+        who: Option<&String>,
+        adapter: &Arc<dyn Adapter>,
+    ) -> Reply<Person> {
+        if talk.kept.is_none() || talk.person.is_none() {
+            return Ok(Person::Same);
+        }
+        Ok(match self.person(who, adapter).await? {
+            None => Person::Unknown,
+            now if now == talk.person => Person::Same,
+            Some(_) => Person::Another,
+        })
+    }
+
+    /// As a hash. `None` if nobody says it.
+    async fn person(
+        &self,
+        who: Option<&String>,
+        adapter: &Arc<dyn Adapter>,
+    ) -> Reply<Option<String>> {
+        let adapter = adapter.clone();
+        Ok(match blocking(move || adapter.person()).await? {
+            Said::Unknown => None,
+            Said::NoMore => who.map(|who| hash(who)),
+            Said::Is(more) => Some(hash(&format!("{who:?} {more}"))),
+        })
+    }
+
+    /// Whatever tools and Orchard kept of conversations that nobody goes on with. What cannot go now is
+    /// tried again.
+    pub(super) async fn forget_conversations(&self) {
+        // Two at a time would only stand in each other's way.
+        let Ok(_turn) = self.forgetting.try_lock() else {
+            return;
+        };
+        let finished = match self.store.finished_conversations(SPACE).await {
+            Ok(finished) => finished,
+            Err(error) => return eprintln!("Finished conversations are not known: {error}"),
+        };
+        for one in finished {
+            if self.is_closing() {
+                return;
+            }
+            let gone = async {
+                self.forget(&one).await?;
+                Ok::<_, crate::types::Refusal>(self.store.conversation_gone(&one).await?)
+            };
+            if let Err(why) = gone.await {
+                eprintln!(
+                    "The conversation of run {} is still kept: {}",
+                    super::places::run_name(&began(&one)),
+                    why.message
+                );
+            }
+        }
+    }
+
+    /// Everything that is kept of one that is over.
+    pub(super) async fn forget(&self, one: &Kept) -> Reply<()> {
+        let first = began(one);
+        let (kept, folder) = (self.as_kept(one, false), self.places.work(&first));
+        // Without its tool, such as after an update that moved it, this has to wait. An account that is
+        // paid by use has all of it in Orchard's folder.
+        let by_use = self.tools.by_use(&one.account).is_some() || !self.tools.knows(&one.account);
+        let adapter = self.tools.adapter(&one.account, "", "", None);
+        if adapter.is_none() && !by_use {
+            let why = self.tools.why_not(&one.account);
+            return Err(crate::types::Refusal::new(
+                crate::types::Problem::Blocked,
+                why.unwrap_or_else(|| "Its tool is not there.".into()),
+            ));
+        }
+        runner(move || {
+            if let Some(adapter) = adapter {
+                adapter.forget(&kept, &folder)?;
+            }
+            remove(kept.home)
+        })
+        .await
+    }
+}
+
+fn remove(home: PathBuf) -> orchard_runner::Result<()> {
+    match std::fs::symlink_metadata(&home) {
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => orchard_runner::remove(&home),
+    }
+}
+
+/// The run with which it began.
+fn began(one: &Kept) -> Worker {
+    Worker {
+        space: one.space.clone(),
+        phase: one.phase.clone(),
+        generation: one.began,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_conversation_gets_an_id_that_tools_take() {
+        let (one, other) = (new_id(), new_id());
+        assert!(orchard_runner::is_an_id(&one), "{one}");
+        assert_ne!(one, other);
+    }
+}

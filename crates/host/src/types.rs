@@ -1182,6 +1182,9 @@ sent! {
         /// `Account.signedIn` when it started. Absent if its tool said nothing then, or if the run is
         /// from before Orchard kept that.
         signed_in: String,
+        /// One sentence: the same agent goes on from the run before, or a new one took over and why.
+        /// Absent at the first one of a phase, and for a run from before Orchard decided that.
+        agent: String,
         /// Absent if the owner chose nothing.
         asks: Asks,
         /// When the tool last wrote anything, while a phase's worker runs. That can be more than the

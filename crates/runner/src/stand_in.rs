@@ -31,6 +31,9 @@
 //! | `flood LINES LETTERS` | Prints that many lines, each at least that long. The length can be left out. |
 //! | `garbage BYTES` | Prints bytes that are not text, without a line break |
 //! | `ignore-signals` | From here on, only a forced stop works |
+//! | `remember TEXT` | Keeps this in its conversation, if Orchard has one kept |
+//! | `recall` | Says what its conversation holds, one line for each run and for each `remember` |
+//! | `resumed STEP` | Does the step only if it goes on with an earlier conversation |
 //! | `crash CODE` | Ends at once with that code |
 //! | `hang` | Never ends |
 //! | `finish` | Ends its turn properly |
@@ -49,13 +52,13 @@
 
 use std::{
     env, fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Seek, Write},
     mem::take,
     path::Path,
-    process::{ChildStdin, ChildStdout, Command, ExitCode, Stdio},
+    process::{ChildStdin, ChildStdout, Command, ExitCode, Stdio, id},
     sync::{Arc, atomic::AtomicBool},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::{Value, json};
@@ -63,7 +66,7 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
-/// `--script FILE [--run N] [--session NAME] [--mcp PROGRAM ARGS...]`. With a name it says with each
+/// `--script FILE [--run N] [--session NAME] [--conversations FOLDER [--resume ID]] [--mcp PROGRAM ARGS...]`. With a name it says with each
 /// call which session it is, as Codex does.
 pub fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
@@ -93,7 +96,11 @@ fn follow(args: &[String]) -> Fallible<u8> {
         answer: Value::Null,
         wish: None,
         skips_brief: false,
+        kept: None,
+        goes_on: false,
     };
+    let home = after("--conversations").map(Path::new);
+    actor.keep(home, after("--resume"), run)?;
     let steps = steps(&script, run);
     actor.skips_brief = !steps.iter().any(|step| step.starts_with("call get_brief"));
     let (mut at, mut again) = (0, 0);
@@ -142,9 +149,50 @@ struct Actor<'a> {
     wish: Option<Wish>,
     /// The script never gets the brief, and nobody did it for it yet.
     skips_brief: bool,
+    /// Held open for as long as it runs, so that nobody else goes on with the same one.
+    kept: Option<fs::File>,
+    goes_on: bool,
 }
 
 impl Actor<'_> {
+    /// Like Codex: it names its conversation first, and one that is missing or taken ends it before it
+    /// did anything.
+    fn keep(&mut self, home: Option<&Path>, earlier: Option<&String>, run: u64) -> Fallible<()> {
+        let Some(home) = home else {
+            return Ok(());
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let new = || format!("{:08x}-0000-4000-8000-{:012x}", id(), now % (1 << 48));
+        let name = earlier.cloned().unwrap_or_else(new);
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create_new(earlier.is_none())
+            .open(home.join(&name))
+            .map_err(|_| "no conversation found")?;
+        file.try_lock()
+            .map_err(|_| "the conversation already has an active writer")?;
+        (self.kept, self.goes_on) = (Some(file), earlier.is_some());
+        self.remember(&format!("run {run}"))?;
+        Ok(tell("conversation", &name)?)
+    }
+
+    fn remember(&mut self, text: &str) -> io::Result<()> {
+        match &mut self.kept {
+            Some(kept) => writeln!(kept, "{text}"),
+            None => Ok(()),
+        }
+    }
+
+    fn recall(&mut self) -> io::Result<String> {
+        let mut all = String::new();
+        if let Some(kept) = &mut self.kept {
+            kept.rewind()?;
+            kept.read_to_string(&mut all)?;
+        }
+        Ok(all.lines().collect::<Vec<_>>().join(", "))
+    }
+
     /// Returns an exit code when the script is over.
     fn act(&mut self, step: &str) -> Fallible<Option<u8>> {
         let (word, rest) = step.split_once(' ').unwrap_or((step, ""));
@@ -230,6 +278,16 @@ impl Actor<'_> {
                     signal_hook::flag::register(signal, Arc::new(AtomicBool::new(false)))?;
                 }
                 tell("said", "Signals are ignored now")?;
+            }
+            "remember" => self.remember(rest)?,
+            "recall" => {
+                let all = self.recall()?;
+                tell("said", &format!("I remember: {all}"))?;
+            }
+            "resumed" => {
+                if self.goes_on {
+                    return self.act(rest);
+                }
             }
             "crash" => return Ok(Some(first.parse()?)),
             "hang" => loop {
@@ -645,6 +703,8 @@ mod tests {
             answer: Value::Null,
             wish: None,
             skips_brief: false,
+            kept: None,
+            goes_on: false,
         };
         for before in ["old", "new", "newer"] {
             fs::write(&file, format!("{before}\n")).unwrap();

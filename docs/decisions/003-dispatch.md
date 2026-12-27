@@ -113,6 +113,20 @@ The rule is in [`core`](../../crates/core/src/tries.rs), with a [journey](../../
 - **An answer of the Lead** starts nothing new. The rules above hold for it.
 - **“Ask for changes” is the same right,** also since 2026-12-25. The words of the owner go back with the result, and the phase that made it goes on once. All rules above hold for it, with the run that made the result in place of the one that asked.
 
+### The same agent goes on
+
+**The owner decided on 2026-12-26** that a workflow will say for each step whether the same agent goes on or a new one begins. No workflow says it yet. Until then the same one goes on wherever that is safe, and the page says which of the two it was, and why.
+
+- **It is no new right.** Each run still needs its own start, a tap or [a try](#a-failed-check-goes-back). Folder, sandbox, rights, budget and the token for Orchard's tools are those of the new run. What a stranger's text said earlier in the conversation permits nothing later.
+- **It goes on only within its phase,** with the same approved design, account, person and model. The effort can differ. The run before has to be proven over, and the agent must have read its whole assignment. Whatever Orchard does not know means a new agent.
+- **A phase that begins anew gets a new one,** and so does each review. [A maker still reviews nothing of its own](012-who-decides.md#what-makes-a-review-independent).
+- **It ends when it is long.** The limit is a guess and stands in the [rule](../../crates/core/src/same_agent.rs), the one place that decides all of this.
+- **It reads only what is new,** and what others made before its step, because their checks can have ended since. It gets everything again when it asks a second time, because its tool may have shortened the conversation.
+- **One new agent may take its place within the same start,** if its tool ended by itself and surely did nothing: no model answered, it never called Orchard, and nothing of it is left. In every other case the run is over, and the next one needs its own start.
+- **What is kept goes with the work:** when the task is finished or dropped, when a new agent takes over, and when its project is deleted. If it cannot be removed, Orchard tries again. After going back to an older Orchard, what lies in the tool's own folder stays there until the tool removes it.
+
+Before, every run started fresh. The price of going on is that an agent keeps its own mistakes too. A new review and the checks look at the files and not at the conversation.
+
 ### News that an agent waited for
 
 **Accepted on 2026-12-25 with [decision 018](018-artifacts.md).** An agent can end its run to wait for news of an artifact. When it comes, that is a reason to go on with the same phase, and never a permission.

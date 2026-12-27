@@ -13,7 +13,7 @@ use orchard_runner::{
     },
     this_start,
 };
-use orchard_store::{Ending, LogKind, PluginAccount, PluginRun, Reason, Worker};
+use orchard_store::{Ending, LogKind, Now, PluginAccount, PluginRun, Reason, Worker};
 use tokio::{
     sync::watch,
     time::{Instant, sleep, sleep_until},
@@ -203,6 +203,8 @@ impl Orchard {
         let mut assignment = self.assignment(worker, &standing).await?;
         fault::point("copied");
         if standing.is_for.task().is_some() {
+            // The contract for plugins cannot say it yet, so each run has a new agent.
+            self.store.decide_agent(worker, Now::default()).await?;
             let (orchard, folder) = (self.clone(), assignment.folder.clone());
             let strange = standing.before.is_some();
             let tools = move || {

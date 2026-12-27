@@ -18,6 +18,7 @@ pub fn run() -> Run {
         generation: 2,
         account_id: s("codex"),
         signed_in: Some(s("m1")),
+        agent: Some(s("The same agent goes on.")),
         started_at: s(AT),
         own_logins: true,
         publication: 3,
@@ -51,6 +52,7 @@ pub fn chosen_before() -> ChosenBefore {
 pub fn ended(ending: Ending) -> Run {
     Run {
         signed_in: None,
+        agent: None,
         asks: None,
         last_sign: None,
         ended_at: Some(s(AT)),
