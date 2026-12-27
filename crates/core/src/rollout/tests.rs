@@ -146,6 +146,7 @@ fn a_crossed_limit_turns_it_off_whatever_else_holds_it() {
         Some(Hold::Owner),
         Some(Hold::Project),
         Some(Hold::NewerDesign),
+        Some(Hold::TaskIsOver),
         Some(Hold::KindChanged),
         Some(Hold::LinkEnded),
     ];

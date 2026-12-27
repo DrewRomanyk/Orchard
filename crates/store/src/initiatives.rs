@@ -16,6 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     drops::cancel,
     home::Priorities,
+    rollouts::{RolloutsOf, watched},
     tasks::project_of,
     values::{PhaseFacts, json, new_id},
 };
@@ -272,6 +273,9 @@ impl Store {
             Ok(drops) if current => drops,
             _ => return Ok(Refusal::Outdated.into()),
         };
+        if let Some(title) = watched(&mut tx, space, RolloutsOf::Initiative(id)).await? {
+            return Ok(Refusal::FlagIsOpen(title).into());
+        }
         // The oldest first, so the news come in that order too.
         let oldest = board.tasks.iter().map(|known| &known.id);
         let drops: Vec<_> = oldest.filter(|id| drops.contains(id)).collect();

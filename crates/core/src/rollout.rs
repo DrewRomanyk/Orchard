@@ -31,6 +31,8 @@ pub const THIS_CHANGE: &str = "this change";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Schedule {
+    /// The lines of the block, as the owner approved them.
+    pub text: String,
     /// As the design names it, such as the path of a file and a name in it.
     pub flag: String,
     /// What its kind has to know besides the share, such as which variant people get.
@@ -229,6 +231,7 @@ impl Schedule {
             ));
         }
         Ok(Self {
+            text: block.into(),
             flag: flag.into(),
             with,
             needs: vec![needs.into()],
@@ -463,6 +466,8 @@ pub enum Hold {
     Owner,
     Project,
     NewerDesign,
+    /// The task was dropped, or its initiative or project is over.
+    TaskIsOver,
     /// Another version of the kind can do something else with the same words.
     KindChanged,
     LinkEnded,

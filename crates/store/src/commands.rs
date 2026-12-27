@@ -86,6 +86,10 @@ pub enum Refusal {
     EditsNotKept,
     /// A task of another project waits for one in this one. This is its title.
     WaitedFor(String),
+    /// The design names a flag, and this is what is wrong with its schedule.
+    Schedule(String),
+    /// Some people get this flag, and nobody would watch it any more. This is its title.
+    FlagIsOpen(String),
     /// Half of a pull request is outside already. This is the title of its task.
     HalfSent(String),
 }

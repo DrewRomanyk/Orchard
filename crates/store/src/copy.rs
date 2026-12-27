@@ -138,7 +138,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 15] = [
+const ALLOWED: [Allowed; 16] = [
     // With its tries, and with an answer that lets a phase go on.
     Allowed {
         table: "beforehand",
@@ -151,6 +151,13 @@ const ALLOWED: [Allowed; 15] = [
         columns: &["ended_by", "ended_at"],
         ends: "UPDATE action_rules SET ended_by='Orchard',
             ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    // What was moved since is only in the newer data.
+    Allowed {
+        table: "rollouts",
+        columns: &["ended", "ended_by", "ended_at"],
+        ends: "UPDATE rollouts SET ended='over', ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended IS NULL",
     },
     // It can have a rule in it, and that would count again with the next yes to the kind.
     Allowed {

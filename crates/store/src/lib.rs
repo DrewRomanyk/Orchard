@@ -33,6 +33,7 @@ mod requests;
 mod requests_outside;
 mod results;
 mod reviews;
+mod rollouts;
 mod runs;
 mod sendings;
 mod sessions;
@@ -108,6 +109,9 @@ pub use results::{
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
+pub use rollouts::{
+    Looked, MayMove, MoveView, Moved, RolloutEnd, RolloutTap, RolloutView, Way, asks,
+};
 pub use sendings::{
     AllowedBy, Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
     SendingView, Stood, There, Unlinked,
@@ -189,7 +193,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 59;
+pub const VERSION: i64 = 60;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
