@@ -13,6 +13,7 @@ use orchard_core::{
     document,
     handoff::Blocked,
     initiative::Standing,
+    pace,
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
     priority::{self, Turn, held_up},
@@ -1658,6 +1659,14 @@ pub fn spending(budget: Budget) -> Spending {
         Budget::NoLimit => Spending::NoLimit,
         Budget::Left => Spending::Left,
         Budget::Spent => Spending::Spent,
+    }
+}
+
+pub fn pace(is: pace::Is) -> PaceIs {
+    match is {
+        pace::Is::Under => PaceIs::Under,
+        pace::Is::On => PaceIs::On,
+        pace::Is::Over => PaceIs::Over,
     }
 }
 

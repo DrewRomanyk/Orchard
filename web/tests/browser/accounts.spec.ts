@@ -1,4 +1,4 @@
-import type { Account } from "../../src/api/types.ts";
+import type { Account, LeftOf } from "../../src/api/types.ts";
 import { audit, dock, expect, test, takes } from "./orchard.ts";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
@@ -104,7 +104,7 @@ test("what is left of the limits stands on Accounts, with its age, and beside St
   await expect(row("Codex")).toContainText("Small models: Weekly 100% left");
   await expect(row("Codex")).toContainText("something else about its limits that Orchard does not know");
   await expect(row("Codex")).not.toContainText("Read ");
-  await expect(row("Claude Code")).toContainText("Unknown. This tool does not say what is left while no run asks.");
+  await expect(row("Claude Code")).toContainText("Unknown. This tool says what is left only while an agent works.");
   await expect(row("Claude Code")).not.toContainText("%");
   // Signed out, and a script: nobody asks these.
   await expect(page.getByText("What is left", { exact: true })).toHaveCount(2);
@@ -140,6 +140,99 @@ test("what is left of the limits stands on Accounts, with its age, and beside St
   left.set("acc-codex", { limits: [{ name: "Weekly", left: 21 }] });
   orchard.mock.changed();
   await expect(card.getByText(/what is left|% left/)).toHaveCount(0);
+});
+
+test("every limit has a bar and says in words whether it is used faster than its time goes by", async ({ page, orchard }) => {
+  const { left } = orchard.mock;
+  const soon = (hours: number) => ago(-hours * 3600);
+  const limits: LeftOf[] = [
+    { of: "Large models", name: "Five hours", left: 81, resets: soon(3), pace: { is: "under", even: 60 } },
+    { of: "Large models", name: "Weekly", left: 11, resets: soon(90), pace: { is: "over", even: 53, runsOut: soon(9) } },
+    { of: "Small models", name: "Weekly", left: 55, resets: soon(90), pace: { is: "on", even: 53 } },
+    { name: "Requests of the <b>new</b> kind that nobody here ever heard of", left: 100 },
+    { name: "Daily", left: 0, resets: soon(5), pace: { is: "over", even: 20, runsOut: ago(60) } },
+  ];
+  left.set("acc-codex", { limits });
+  await orchard.open("accounts");
+  const codex = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) });
+  const meter = (name: string) => codex.getByRole("meter", { name, exact: true });
+  await expect(codex.getByRole("meter")).toHaveCount(5);
+  const says = (name: string, text: string) => expect(meter(name)).toHaveAttribute("aria-valuetext", text);
+  await says("Large models: Five hours", "81% left, under pace. With even use 60% would be left");
+  await says("Large models: Weekly", "11% left, over pace. With even use 53% would be left");
+  await says("Small models: Weekly", "55% left, on pace. With even use 53% would be left");
+  await says("Requests of the <b>new</b> kind that nobody here ever heard of", "100% left");
+  await expect(meter("Large models: Weekly")).toHaveAttribute("aria-valuenow", "11");
+  const one = (name: string) => codex.getByRole("listitem").filter({ has: meter(name) });
+  await expect(one("Large models: Five hours")).toContainText("↓ Under pace");
+  await expect(one("Small models: Weekly")).toContainText("≈ On pace");
+  await expect(one("Large models: Weekly")).toContainText(/↑ Over pace.*At this speed it runs out .*\d\d:\d\d\./);
+  await expect(one("Large models: Five hours")).not.toContainText("runs out");
+  await expect(one("Daily")).toContainText("Over pace");
+  await expect(one("Daily")).not.toContainText("At this speed");
+  await expect(one("Requests of the <b>new</b> kind that nobody here ever heard of")).not.toContainText("pace");
+  // The bar ends where its number says, and the line stands at even use.
+  const { bar, line, width } = await meter("Large models: Five hours").evaluate((svg) => {
+    const [all, filled, even] = [...svg.children].map((el) => el.getBoundingClientRect());
+    return { width: all!.width, bar: filled!.width, line: even!.left + even!.width / 2 - all!.left };
+  });
+  expect(bar / width).toBeCloseTo(0.81, 1);
+  expect(line / width).toBeCloseTo(0.6, 1);
+  await expect(codex).toContainText("The line in a bar shows where it would end if you used the plan evenly until it starts again.");
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    // The owner wants bars that stay as they are. Only the word for the pace has another color for each.
+    const fills = await codex.getByRole("meter").evaluateAll((all) => all.flatMap((svg) => [...svg.querySelectorAll("rect + rect")].map((one) => getComputedStyle(one).fill)));
+    expect([fills.length, new Set(fills).size]).toEqual([4, 1]);
+    const words = await codex.getByText(/^(Under|On|Over) pace$|^[↓≈↑] (Under|On|Over) pace$/).evaluateAll((all) => all.map((one) => `${one.textContent} ${getComputedStyle(one).color}`));
+    expect([words.length, new Set(words).size, new Set(words.map((one) => one.replace(/^.*pace /, ""))).size]).toEqual([4, 3, 3]);
+    await audit(page);
+  }
+
+  // One that was read a while ago says nothing about now.
+  left.set("acc-codex", { limits, readAt: ago(11 * 60) });
+  orchard.mock.changed();
+  await expect(codex).toContainText("Read 11 minutes ago.");
+  await expect(codex.getByRole("meter")).toHaveCount(5);
+  await expect(codex).not.toContainText("pace");
+  await expect(codex).not.toContainText("runs out");
+  await says("Large models: Weekly", "11% left");
+});
+
+test("the pace goes away by itself once its reading is old, and what was to run out by then is said so", async ({ page, orchard }) => {
+  const { left } = orchard.mock;
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 1, resets: ago(-90 * 3600), pace: { is: "over", even: 53, runsOut: ago(-60) } }], readAt: ago(8 * 60 + 30) });
+  await page.clock.install();
+  await orchard.open("accounts");
+  const codex = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) });
+  await expect(codex).toContainText("At this speed it runs out");
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  // No event tells the page of this, and a newer reading would hide it.
+  left.set("acc-codex", { ...left.get("acc-codex")!, reading: true });
+  await page.clock.runFor(61_000);
+  await expect(codex).toContainText("Over pace");
+  await expect(codex).toContainText("At this speed it may have run out by now.");
+  await page.clock.runFor(60_000);
+  await expect(codex).toContainText("Weekly 1% left");
+  await expect(codex).not.toContainText("pace");
+  await expect(codex).not.toContainText("At this speed");
+});
+
+test("the line beside Start names the pace of the limit that it shows", async ({ page, orchard }) => {
+  const { left } = orchard.mock;
+  const resets = ago(-90 * 3600);
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 11, resets, pace: { is: "over", even: 53, runsOut: ago(-9 * 3600) } }] });
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await takes(card, /Codex/);
+  const line = card.getByText("Little is left on Codex:");
+  await expect(line).toHaveText(/^Little is left on Codex: Weekly 11% left, starts again .*, over pace\.\s*$/);
+  await expect(card.getByRole("meter")).toHaveCount(0);
+  await audit(page);
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 11, resets, pace: { is: "over", even: 53 } }], readAt: ago(11 * 60) });
+  orchard.mock.changed();
+  await expect(line).toContainText("Read 11 minutes ago.");
+  await expect(line).not.toContainText("pace");
 });
 
 test("nothing on the page waits while a tool hangs over what is left, also with more than one tab", async ({ page, orchard }) => {

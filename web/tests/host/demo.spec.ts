@@ -59,7 +59,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
 
   await go("accounts");
   const codex = main.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex" }) });
-  await expect(codex).toContainText("Weekly 6% left");
+  await expect(codex).toContainText(/Weekly 6% left, starts again .*Over pace.*At this speed it runs out/);
 });
 
 test("the played agents, the Lead and the threads name the models that real ones have", async ({ page, start }) => {

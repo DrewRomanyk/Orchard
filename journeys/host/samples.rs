@@ -1205,6 +1205,11 @@ pub fn what_is_left() -> WhatIsLeft {
         left,
         of: Some(s("Gemini Models")),
         resets: resets.map(s),
+        pace: resets.map(|_| Pace {
+            is: PaceIs::Over,
+            even: 99,
+            runs_out: Some(s("2026-12-21T22:25:00Z")),
+        }),
     };
     WhatIsLeft {
         limits: vec![

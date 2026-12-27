@@ -151,6 +151,7 @@ words! {
     enum Weight { Blocks, Matters, Small, }
     /// `lead_when_sure` is the Lead, and the owner if something hints at a doubt.
     enum SuggestedWho { LeadWhenSure, Lead, }
+    enum PaceIs { Under, On, Over, }
     enum AcceptNeed { ChecksPassed, IndependentReview, }
     /// `lead_when_sure` is the Lead, and the owner as soon as something speaks against it.
     enum AcceptWho { Owner, LeadWhenSure, }
@@ -1922,6 +1923,18 @@ sent! {
         of: String,
         /// When it starts again. Absent if the tool does not say.
         resets: String,
+        /// Absent wherever it would be a guess, such as without a time to start again.
+        pace: Pace,
+    }
+
+    /// How a limit is used, compared with its time, when it was read. It holds up nothing.
+    struct Pace {
+        is: PaceIs,
+        /// What would be left with even use until it starts again. In whole percent, rounded down.
+        even: u8,
+        ;
+        /// When nothing is left at the speed so far, only for `over`. It can have passed since then.
+        runs_out: String,
     }
 
     struct KeptAnswer {

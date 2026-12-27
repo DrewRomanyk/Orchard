@@ -70,7 +70,7 @@ pub trait Adapter: Send + Sync {
     /// model call. Only for an account that is ready, because one that is signed out could open a
     /// browser. Once `stop` is set, it ends the tool and gives any answer.
     fn what_is_left(&self, _stop: &AtomicBool) -> std::result::Result<WhatIsLeft, WhyNot> {
-        let why = "This tool does not say what is left while no run asks";
+        let why = "This tool says what is left only while an agent works";
         Err(WhyNot::definite(why))
     }
     fn prepare(&self, assignment: &Assignment) -> Result<Launch>;

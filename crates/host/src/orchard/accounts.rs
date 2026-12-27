@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashSet,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
@@ -141,6 +142,8 @@ pub struct Read {
     /// Until then a page that is open does not start the tool again.
     counts: Deadline,
     pub at: String,
+    /// The same in seconds since 1970, to compare with.
+    pub read: i64,
     pub found: Result<orchard_runner::WhatIsLeft, WhyNot>,
 }
 
@@ -149,9 +152,17 @@ struct Left {
     last: Option<Read>,
     /// One at a time.
     is_reading: bool,
-    /// Goes up when the owner asks the tool again. Somebody else can be signed in then, and most tools
-    /// do not say so. What a reading from before that finds is thrown away.
+    /// Goes up when somebody else can be signed in, because most tools do not say who it is. What a
+    /// reading from before that finds is thrown away.
     round: u64,
+}
+
+impl Left {
+    /// The owner asked the tool again, or it said for certain that it is not ready.
+    fn forget(&mut self) {
+        self.last = None;
+        self.round += 1;
+    }
 }
 
 pub struct LeftNow {
@@ -717,9 +728,7 @@ impl Tools {
         if let Some(listed) = lock(&tool.listed).as_mut() {
             listed.owner_asked = true;
         }
-        let mut left = lock(&tool.left);
-        left.last = None;
-        left.round += 1;
+        lock(&tool.left).forget();
     }
 
     fn models_if(&self, id: &str, counts: impl Fn(&Listed) -> bool) -> Models {
@@ -768,6 +777,7 @@ impl Tools {
                     by: (None, None),
                     counts: Deadline::after(FRESH),
                     at: now.into(),
+                    read: seconds(),
                     found: Ok(says.left.clone()),
                 };
                 return Ok(LeftNow {
@@ -801,14 +811,23 @@ impl Tools {
         let How::Installed(adapter) = &tool.how else {
             return;
         };
-        let counts = Deadline::after(FRESH);
-        let found = adapter.what_is_left(&self.stop);
+        let (counts, read) = (Deadline::after(FRESH), seconds());
+        // A page asks again as soon as it hears that nothing is known, so this has to be an answer too.
+        let found = catch_unwind(AssertUnwindSafe(|| adapter.what_is_left(&self.stop)));
+        let found = found.unwrap_or_else(|_| {
+            let text = format!("Orchard could not read from {} what is left", tool.name);
+            Err(WhyNot {
+                text,
+                passing: true,
+            })
+        });
         let mut left = lock(&tool.left);
         if left.round == round {
             left.last = Some(Read {
                 by,
                 counts,
                 at,
+                read,
                 found,
             });
         }
@@ -1153,6 +1172,10 @@ impl Tool {
             How::Script { .. } => None,
         };
         let mut known = lock(&self.answer);
+        // Whoever signs in next can be somebody else.
+        if why_not.as_ref().is_some_and(|why| !why.passing) {
+            lock(&self.left).forget();
+        }
         let was = known.shown();
         let found = Found {
             version,
@@ -1219,13 +1242,23 @@ fn played(models: &[OfferedModel], asked: Option<&str>) -> Option<String> {
     Some(full.unwrap_or_else(|| asked.into()))
 }
 
+/// Since 1970, as a tool says when a limit starts again.
+fn seconds() -> i64 {
+    now() / 1000
+}
+
 /// What such an account says in a demo about who pays, what is left and which models it has.
 fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     let limit = |of: Option<&str>, name: &str, left, hours: i64| orchard_runner::LeftOf {
         of: of.map(Into::into),
         name: name.into(),
         left,
-        resets: Some(now() + hours * 3600),
+        lasts: Some(if name == "Weekly" {
+            7 * 24 * 60
+        } else {
+            5 * 60
+        }),
+        resets: Some(seconds() + hours * 3600),
     };
     let model =
         |name: &str, title: &str, stands_for: Option<&str>, efforts: &[&str]| OfferedModel {
@@ -1385,7 +1418,13 @@ mod tests {
             assert!(demo.models(&tool.id).models.len() > 1);
             assert!(demo.default_model(&tool.id).is_some(), "it names a model");
             let left = demo.left(&tool.id, AT).unwrap().last.unwrap();
-            assert!(!left.found.unwrap().limits.is_empty());
+            let soon = left.read..left.read + 7 * 24 * 3600;
+            let limits = left.found.unwrap().limits;
+            assert!(!limits.is_empty());
+            let known = |one: &orchard_runner::LeftOf| {
+                one.lasts.is_some() && soon.contains(&one.resets.unwrap())
+            };
+            assert!(limits.iter().all(known), "{limits:?}");
         }
         assert!(demo.to_ask(Ask::Often).is_empty());
     }
@@ -1497,6 +1536,7 @@ mod tests {
         listed: Mutex<usize>,
         left: Mutex<Option<Result<orchard_runner::WhatIsLeft, WhyNot>>>,
         read: Mutex<usize>,
+        panics: AtomicBool,
     }
 
     impl Adapter for Told {
@@ -1523,6 +1563,7 @@ mod tests {
         }
         fn what_is_left(&self, _: &AtomicBool) -> Result<orchard_runner::WhatIsLeft, WhyNot> {
             *lock(&self.read) += 1;
+            assert!(!self.panics.load(Ordering::Relaxed), "a mistake of ours");
             lock(&self.left).clone().expect("nobody may ask it")
         }
         fn prepare(
@@ -1591,6 +1632,7 @@ mod tests {
             of: None,
             name: "Weekly".into(),
             left,
+            lasts: None,
             resets: None,
         };
         orchard_runner::WhatIsLeft {
@@ -1671,6 +1713,48 @@ mod tests {
         *lock(&tool.who) = Some("another".into());
         tools.ask("codex", Ask::Now, AT);
         assert_eq!(left(&tools, "another").unwrap(), "another");
+    }
+
+    /// Issue 483. The owner signed in again in a terminal and tapped nothing here.
+    #[test]
+    fn a_tool_that_was_signed_out_meanwhile_brings_back_no_older_number() {
+        let (tools, tool) = told();
+        tools.ask("codex", Ask::Now, AT);
+        *lock(&tool.left) = Some(Ok(weekly(11)));
+        assert_eq!(left(&tools, "first").unwrap(), "first");
+        // It was only slow, so it is still the same one.
+        says(&tool, "It is slow", true);
+        tools.ask("codex", Ask::Now, AT);
+        assert_eq!(left(&tools, "soon").unwrap(), "first");
+        let out_and_in = || {
+            says(&tool, "It is signed out", false);
+            tools.ask("codex", Ask::Now, AT);
+            *lock(&tool.says) = None;
+            tools.ask("codex", Ask::Now, AT);
+        };
+        out_and_in();
+        let now = tools.left("codex", AT).unwrap();
+        assert!(now.last.is_none(), "the number of the first one came back");
+        // Also one that was being read when that happened.
+        out_and_in();
+        tools.read_left("codex", now.begins.unwrap(), "too early".into());
+        assert!(tools.left("codex", AT).unwrap().last.is_none());
+    }
+
+    /// Issue 483. A page asks once more after each event, so a reading without an answer would go on for ever.
+    #[test]
+    fn a_reading_that_panics_is_an_answer_and_does_not_begin_again_at_once() {
+        let (tools, tool) = told();
+        tools.ask("codex", Ask::Now, AT);
+        tool.panics.store(true, Ordering::Relaxed);
+        for _ in 0..3 {
+            assert_eq!(left(&tools, "first").unwrap(), "first");
+        }
+        assert_eq!(*lock(&tool.read), 1, "over and over");
+        let last = tools.left("codex", AT).unwrap().last.unwrap();
+        let why = last.found.unwrap_err();
+        assert_eq!(why.text, "Orchard could not read from Codex what is left");
+        assert!(why.passing);
     }
 
     /// Nobody asks for it by themselves, because that starts the tool once more.
