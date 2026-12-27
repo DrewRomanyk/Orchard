@@ -538,8 +538,12 @@ impl Orchard {
 
     /// The same, for a point that it can reach before it says its link.
     pub fn dies_at(place: &Place, point: &str) {
+        Self::dies_with(place, &[("ORCHARD_DIE_AT", point)]);
+    }
+
+    pub fn dies_with(place: &Place, variables: &[(&str, &str)]) {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
-        let mut command = Self::command(&program, place, &[("ORCHARD_DIE_AT", point)]);
+        let mut command = Self::command(&program, place, variables);
         wait_for_death(&mut command.stdout(Stdio::null()).spawn().unwrap());
     }
 

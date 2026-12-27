@@ -75,6 +75,15 @@ impl World {
 
     fn another(&self, more: &[(&str, &str)]) -> Orchard {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
+        self.with_all(more, |all| Orchard::start_with(&program, &self.place, all))
+    }
+
+    /// For something that kills it by itself, also before it says its link.
+    fn dies(&self, more: &[(&str, &str)]) {
+        self.with_all(more, |all| Orchard::dies_with(&self.place, all));
+    }
+
+    fn with_all<T>(&self, more: &[(&str, &str)], start: impl Fn(&[(&str, &str)]) -> T) -> T {
         let disk = self.place.path("disk");
         let limits = format!("{LIMITS}|look for room=100|sweep=500");
         let mut all = vec![
@@ -83,7 +92,7 @@ impl World {
         ];
         // The last one with a name counts.
         all.extend(more);
-        Orchard::start_with(&program, &self.place, &all)
+        start(&all)
     }
 
     fn host(&self) -> &Orchard {
@@ -186,6 +195,9 @@ const SAYS: &str =
 fn a_tap_waits_for_room_and_starts_by_itself() {
     let world = World::new(LITTLE);
     let host = world.host();
+    world
+        .place
+        .script("implement", &(world.until_go() + FINISH));
     let task = host.add_task(&world.project(), "Quiet hours");
     host.start_phase(&task, BUILD);
     let shown = host.until(&task, BUILD, |phase| phase["status"] == "working");
@@ -211,6 +223,10 @@ fn a_tap_waits_for_room_and_starts_by_itself() {
     );
 
     world.free(PLENTY);
+    until("its agent works", || !all(&world.data("work")).is_empty());
+    until("it waits no more", || waits(&host.task(&task)).is_none());
+    assert_eq!(phase(&host.task(&task), BUILD)["status"], "working");
+    world.go();
     let done = host.until_status(&task, BUILD, "result");
     assert_eq!(
         phase(&done, BUILD)["run"]["generation"],
@@ -701,10 +717,7 @@ fn what_only_makes_orchard_faster_goes_and_comes_back() {
         ("read copy moved away", copies.clone()),
     ] {
         world.stop();
-        let own = [("ORCHARD_LIMITS", &*at_once()), ("ORCHARD_DIE_AT", point)];
-        world.start(&own);
-        until("it dies", || world.host().try_get("/api/inbox").is_none());
-        world.host.take().unwrap().died();
+        world.dies(&[("ORCHARD_LIMITS", &*at_once()), ("ORCHARD_DIE_AT", point)]);
         let halves = all(&folder).into_iter();
         let halves = halves.filter(|one| one.extension().is_some_and(|end| end == "old"));
         assert_eq!(halves.count(), 1, "{point}");
