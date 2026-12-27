@@ -320,7 +320,7 @@ test("every place that lets an agent start says if nobody can tell who is signed
   await page.goto(`${orchard.url}#/projects/prj-pack/settings`);
   await main.getByRole("button", { name: "Change the Lead" }).click();
   const settings = main.locator(".panel").filter({ hasText: "Who sees questions first?" });
-  await settings.getByRole("radio", { name: "Codex" }).check();
+  await settings.getByRole("radio", { name: /^Codex\b/ }).check();
   await expect(settings).toContainText(whoever);
 });
 
