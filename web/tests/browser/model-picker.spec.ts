@@ -264,10 +264,11 @@ test("a picker above its button stays there when its list is folded, although it
   await orchard.open("projects/prj-orchard/settings");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
   const { height } = page.viewportSize()!;
+  // Low enough that the open list only fits above, and the folded one also below.
   await chosen(page).evaluate((button, y) => {
     button.scrollIntoView({ block: "start" });
     for (let at: Element | null = button; at; at = at.parentElement) at.scrollBy(0, button.getBoundingClientRect().top - y);
-  }, height * 0.62);
+  }, height * 0.58);
   await chosen(page).click();
   const open = page.getByRole("dialog", { name: "Agent for new tasks" });
   const all = open.getByRole("button", { name: /^All models/ });
@@ -281,9 +282,27 @@ test("a picker above its button stays there when its list is folded, although it
   await page.waitForTimeout(300);
   const box = (await open.boundingBox())!;
   expect(box.height).toBeLessThan(high);
-  // There would be room for it below.
-  expect(box.height).toBeLessThan(height * 0.3);
+  const button = (await chosen(page).boundingBox())!;
+  expect(box.height, "there would be room for it below").toBeLessThan(height - button.y - button.height - 12);
   await expect(open).toHaveAttribute("data-side", "top");
+});
+
+test("a list that comes late pushes nothing away that is no model", async ({ page, orchard }) => {
+  let come = () => {};
+  const may = new Promise<void>((done) => (come = done));
+  await page.route("**/acc-claude/models", async (route) => { await may; await route.continue(); });
+  await orchard.open("projects/prj-orchard/settings");
+  await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
+  await chosen(page).click();
+  const open = page.getByRole("dialog", { name: "Agent for new tasks" });
+  await expect(open).toContainText("Asking Claude Code which models it has…");
+  await page.waitForTimeout(300);
+  const at = async () => (await row(open, "Ask me each time").boundingBox())!.y;
+  const before = await at();
+  come();
+  await expect(row(open, "Claude Code, Opus 9")).toBeAttached();
+  await page.waitForTimeout(300);
+  expect(await at()).toBe(before);
 });
 
 test("the picker stays inside the window at any size, over the page and no part of it moves", async ({ page, orchard }) => {

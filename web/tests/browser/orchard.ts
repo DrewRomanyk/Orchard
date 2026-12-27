@@ -227,17 +227,23 @@ export async function picker(part: Page | Locator): Promise<Locator> {
   return open;
 }
 
+/** A line of a long list. It is in sight before the tap, so that nothing scrolls between the press and the release. */
+async function takeRow(row: Locator): Promise<void> {
+  await row.scrollIntoViewIfNeeded();
+  await tapRow(row);
+}
+
 /** Takes an agent and leaves the model to its tool, or takes one of the other answers. */
 export async function takes(part: Page | Locator, name: string | RegExp): Promise<void> {
   const open = await picker(part);
-  await open.locator("[data-row]").filter({ hasText: /chooses the model$|^Stand-in$|^Ask me|^Nobody/ }).filter({ hasText: name }).last().click();
+  await takeRow(open.locator("[data-row]").filter({ hasText: /chooses the model$|^Stand-in$|^Ask me|^Nobody/ }).filter({ hasText: name }).last());
   await expect(open).toHaveCount(0);
 }
 
 /** Takes a model by its name, and then an effort. */
 export async function asksFor(part: Page | Locator, model: string, effort?: string): Promise<void> {
   const open = await picker(part);
-  await open.getByRole("button", { name: new RegExp(`, ${model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( ·|$)`) }).and(open.locator("[data-row]")).last().click();
+  await takeRow(open.getByRole("button", { name: new RegExp(`, ${model.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( ·|$)`) }).and(open.locator("[data-row]")).last());
   await expect(open).toHaveCount(0);
   if (effort !== undefined) await effortOf(part, effort);
 }

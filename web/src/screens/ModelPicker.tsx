@@ -176,6 +176,14 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
             {marked.length > 0 && <Group name="Favorites" side="Plan left">{marked.map((one) => draw({ ...one, id: `favorite ${one.id}` }, "favorites"))}</Group>}
             {favorites?.length === 0 && <p className="px-2 pt-2 text-sm text-muted-foreground">No favorites yet. A star keeps a model here.</p>}
             {earlier.length > 0 && <Group name={before!.title}>{earlier.map(({ agent, row }) => draw(row, "before", agent))}</Group>}
+            {/* Above the lists, because one that comes late would push it away under a finger. */}
+            {others.length > 0 && <Group name="Or">{others.map((one) => (
+              <li key={one.title}>
+                <button type="button" data-row aria-current={one.chosen || undefined} className={cn(ROW, "w-full flex-wrap px-2")} onClick={one.onPick}>
+                  <span>{one.title}</span>{one.says !== undefined && <span className="text-sm font-normal text-muted-foreground">{one.says}</span>}
+                </button>
+              </li>
+            ))}</Group>}
             <h3 className="mt-1.5 flex">
               <button type="button" aria-expanded={!shut} aria-controls={shut ? undefined : all} className={cn(heading, "flex min-h-7.5 w-full cursor-pointer items-center justify-between rounded-sm py-1 hover:bg-hover touch:min-h-touch")} onClick={(event) => { fold(!shut); if (shut) unfolds.current = event.currentTarget; }}>
                 <span>All models{pending.length === 0 ? ` (${rows.filter((one) => one.model !== undefined).length})` : <> · {!late && "asking "}<Inert text={list(pending.map((one) => one.name))} />{late ? pending.length === 1 ? " has not answered yet" : " have not answered yet" : "…"}</>}</span>
@@ -187,13 +195,6 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
         )}
         {full && pending.filter((one) => text !== "" || !there.includes(one.id)).map(waits)}
         <Place id="picker" />
-        {!text && others.length > 0 && <Group name="Or">{others.map((one) => (
-          <li key={one.title}>
-            <button type="button" data-row aria-current={one.chosen || undefined} className={cn(ROW, "w-full flex-wrap px-2")} onClick={one.onPick}>
-              <span>{one.title}</span>{one.says !== undefined && <span className="text-sm font-normal text-muted-foreground">{one.says}</span>}
-            </button>
-          </li>
-        ))}</Group>}
         {!text && children && <div className="mt-1.5 grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border px-2 pt-2.5 text-sm">{children}</div>}
         {/* Whether there is more below. */}
         <div aria-hidden="true" className="pointer-events-none sticky -bottom-1.5 -mt-4 h-4 bg-linear-to-t from-popover" />
