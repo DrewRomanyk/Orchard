@@ -225,7 +225,12 @@ impl Orchard {
         {
             can_wait_until(until, now())?;
         }
-        did(self.store.put_away(tap, thread, put.newest, away).await?)?;
+        let shown = TalkShown {
+            generation: put.generation,
+            working: put.working,
+            newest: put.newest,
+        };
+        did(self.store.put_away(tap, thread, shown, away).await?)?;
         self.changed();
         self.show_thread(thread).await
     }
@@ -353,6 +358,7 @@ fn shown(view: &ThreadView, now: i64) -> Thread {
             Place::Snoozed(until) => Some(show::moment(until)),
             _ => None,
         },
+        back: view.back.map(show::moment),
         is_ending: view.is_ending,
         unread: view.unread,
         run: show::run(&view.run),
@@ -488,6 +494,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
         },
         reads: None,
         away: None,
+        back: None,
         became: vec![],
         handed_to: vec![],
     };

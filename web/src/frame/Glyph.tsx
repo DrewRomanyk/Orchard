@@ -39,11 +39,11 @@ export const Sign = ({ state, children }: { state: State | "complete"; children:
   </span>
 );
 
-/** What waits, what is at work, and a dot for a new answer. The names of the others stay in line. */
-export function ThreadGlyph({ thread: { waits, place, unread } }: { thread: Pick<Thread, "place" | "waits" | "unread"> }) {
+/** What waits, what is at work, and a dot for a new answer or what is back from a snooze. The names of the others stay in line. */
+export function ThreadGlyph({ thread: { waits, place, unread, back } }: { thread: Pick<Thread, "place" | "waits" | "unread" | "back"> }) {
   const Rests = { yours: Talk, working: Talk, snoozed: Snoozed, settled: Settled }[place];
   return waits ? <Glyph state="start" /> : place === "working" ? <Glyph state="working" />
-    : unread ? <NewAnswer /> : <Rests className="size-4 shrink-0 text-muted-foreground" />;
+    : unread || back ? <NewAnswer /> : <Rests className="size-4 shrink-0 text-muted-foreground" />;
 }
 export const NewAnswer = () => <span data-unread="" className="m-1 size-2 shrink-0 rounded-full bg-primary" />;
 

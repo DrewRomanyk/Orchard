@@ -1631,6 +1631,9 @@ sent! {
         /// When it comes back by itself, only while it is snoozed. The next message in it brings it back
         /// before that.
         until: String,
+        /// The time until which it was snoozed, once that came. Absent again as soon as a page showed it,
+        /// see `POST /api/threads/:id/seen`.
+        back: String,
         /// The folder that it reads for good. Absent if it reads none.
         reads: FolderRead,
     }
@@ -3513,8 +3516,12 @@ received! {
         /// Only with `away`: it comes back then, in milliseconds since 1970. That is at most a year from
         /// now. Without it the thread is settled.
         until: Option<i64>,
-        /// `Thread.newest` on screen. A later message brings a thread back by itself.
+        /// What was on screen: `Thread.newest`, the generation of its newest run, and whether that was at
+        /// work. A run can end without a message, so the last message alone does not say it. A later
+        /// message brings a thread back by itself.
         newest: i64,
+        generation: i64,
+        working: bool,
     }
 
     struct AllowReader {

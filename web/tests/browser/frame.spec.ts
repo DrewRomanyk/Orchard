@@ -18,7 +18,7 @@ test("the sidebar folds with its button and its key, and stays folded on this co
   await expect(tasks).toHaveCount(0);
   // Whoever folded it with the keyboard goes on with the same button.
   await expect(nav.getByRole("button", { name: "Show the sidebar" })).toBeFocused();
-  await expect(nav.getByRole("link")).toHaveCount(4);
+  await expect(nav.getByRole("link")).toHaveCount(3);
   await expect(nav.getByRole("link", { name: /^Home/ })).toHaveText("8");
   await audit(page);
   await page.reload();
@@ -27,6 +27,11 @@ test("the sidebar folds with its button and its key, and stays folded on this co
   expect((await nav.boundingBox())!.width).toBeLessThan(60);
   await page.keyboard.press("ControlOrMeta+b");
   await expect(tasks).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+b");
+  await expect(tasks).toHaveCount(0);
+  // The threads have no page of their own, so their sign unfolds it.
+  await nav.getByRole("button", { name: "Threads", exact: true }).click();
+  await expect(nav.getByRole("list", { name: "Your turn" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+b");
   await expect(tasks).toHaveCount(0);
   await nav.getByRole("link", { name: "Settings" }).click();

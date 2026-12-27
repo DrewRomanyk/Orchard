@@ -77,6 +77,8 @@ pub struct ThreadView {
     pub waits: Option<String>,
     /// The owner put it away, and nothing was written in it since.
     pub away: Option<Away>,
+    /// The time until which they snoozed it came, and no page has shown it since.
+    pub back: Option<i64>,
     /// An agent wrote something that the owner did not have on screen yet.
     pub unread: bool,
     /// `Idle` if its newest run ended normally.
@@ -299,7 +301,8 @@ impl Store {
     }
 
     /// The owner had the thread on screen up to this message, and nothing that came after it. That
-    /// never goes back, so a page that is behind changes nothing. `false` if there is no such thread.
+    /// never goes back, so a page that is behind changes nothing. They also saw that it is back from
+    /// a snooze. `false` if there is no such thread.
     pub async fn see_thread(&self, space: &str, thread: &str, newest: i64) -> Result<bool> {
         let mut tx = self.write().await?;
         let Some(phase) = phase_of(&mut tx, space, thread).await? else {
@@ -316,21 +319,31 @@ impl Store {
         .bind(newest)
         .execute(&mut *tx)
         .await?;
+        sqlx::query("DELETE FROM threads_away WHERE space=? AND id=? AND newest<=? AND back=1")
+            .bind(space)
+            .bind(thread)
+            .bind(newest)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(true)
     }
 
-    /// The owner puts a thread away, or takes it back with `None`. Nothing else changes in it. `newest`
-    /// is the last message on screen, and what is written later brings it back by itself. While an agent
-    /// is at work, an answer is still to come, so it stays.
+    /// The owner puts a thread away, or takes it back with `None`. Nothing else changes in it. What is
+    /// written after the last message on screen brings it back by itself. While an agent is at work, an
+    /// answer is still to come, so it stays. A run can also end without a message, so `shown` says how
+    /// far the owner saw that too.
     pub async fn put_away(
         &self,
         tap: Tap<'_>,
         thread: &str,
-        newest: i64,
+        shown: TalkShown,
         away: Option<Away>,
     ) -> Result<Tapped<()>> {
-        let what = json(&("put-away", thread, newest, away));
+        let what = json(&(
+            ("put-away", thread, away),
+            (shown.generation, shown.working, shown.newest),
+        ));
         let space = tap.space;
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -341,7 +354,9 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         let view = ThreadView::from(&row)?;
-        if view.newest != newest || away.is_some() && view.status == LeadStatus::Working {
+        let working = view.status == LeadStatus::Working;
+        let now = (view.run.generation, working, view.newest);
+        if now != (shown.generation, shown.working, shown.newest) || away.is_some() && working {
             return Ok(Refusal::Outdated.into());
         }
         if away != view.away {
@@ -354,7 +369,7 @@ impl Store {
                 sqlx::query("INSERT INTO threads_away(space,id,newest,until) VALUES (?,?,?,?)")
                     .bind(space)
                     .bind(thread)
-                    .bind(newest)
+                    .bind(shown.newest)
                     .bind(until)
                     .execute(&mut *tx)
                     .await?;
@@ -369,7 +384,7 @@ impl Store {
     /// on, but only this tells the open pages, and only then it stays back if the clock is set back.
     pub async fn wake_threads(&self, space: &str, now: i64) -> Result<bool> {
         let over: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM threads_away WHERE space=? AND until<=?)",
+            "SELECT EXISTS (SELECT 1 FROM threads_away WHERE space=? AND until<=? AND back=0)",
         )
         .bind(space)
         .bind(now)
@@ -377,7 +392,7 @@ impl Store {
         .await?;
         if over {
             let mut tx = self.write().await?;
-            sqlx::query("DELETE FROM threads_away WHERE space=? AND until<=?")
+            sqlx::query("UPDATE threads_away SET back=1 WHERE space=? AND until<=? AND back=0")
                 .bind(space)
                 .bind(now)
                 .execute(&mut *tx)
@@ -650,7 +665,7 @@ const THREADS: &str = concat!(
             ORDER BY m.seq LIMIT 1) AS begins,
         (SELECT m.at FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             AND m.speaker='owner' AND m.answer IS NULL ORDER BY m.seq LIMIT 1) AS waits,
-        v.id IS NOT NULL AS away, v.until,
+        v.id IS NOT NULL AS away, v.until, coalesce(v.back,0) AS back,
         EXISTS (SELECT 1 FROM thread_messages m WHERE m.space=t.space AND m.phase=t.phase
             AND m.seq>t.seen AND m.speaker='agent') AS unread,
         (SELECT json_group_array(json_object('task',k.id,'title',k.title) ORDER BY x.rowid)
@@ -716,6 +731,7 @@ impl ThreadView {
             _ => LeadStatus::Stopped,
         };
         let begins: &str = row.try_get("begins")?;
+        let (until, back): (Option<i64>, bool) = (row.try_get("until")?, row.try_get("back")?);
         let run = RunView::from(row)?;
         Ok(Self {
             id: row.try_get("id")?,
@@ -724,11 +740,12 @@ impl ThreadView {
             newest: row.try_get("newest")?,
             at: row.try_get("at")?,
             waits: row.try_get("waits")?,
-            away: match (row.try_get("away")?, row.try_get("until")?) {
+            away: match (row.try_get("away")?, until) {
                 (false, _) => None,
                 (true, None) => Some(Away::Settled),
-                (true, Some(until)) => Some(Away::Snoozed(until)),
+                (true, Some(until)) => (!back).then_some(Away::Snoozed(until)),
             },
+            back: until.filter(|_| back),
             is_ending: status != LeadStatus::Working && !run.settled,
             unread: row.try_get("unread")?,
             status,

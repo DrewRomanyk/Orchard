@@ -12,7 +12,7 @@ import { Inert, LeadFace, OneLine } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
-import { count, howItEnded, took } from "../ui/words.ts";
+import { accountName, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
@@ -113,7 +113,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
             <div role="log" aria-label={to.is === "worker" ? "What the worker did" : `What you and the ${to.is} wrote`}>
               <Stays begins={`${lines[0]?.n} ${said.all[0]?.n}`} box={box} opensAt={fromTop && !to.talk ? "beginning" : "end"}>
                 <Chunks all={list} keyOf={keyOf} tall="h-[150rem]">
-                  {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} newest={row === lastWho} turned={turned.has(row.key)} />}
+                  {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} newest={row === lastWho} before={turned.get(row.key)} />}
                 </Chunks>
               </Stays>
               {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
@@ -139,12 +139,12 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
 }
 
 /** Where another account answers than before. */
-function turnsIn(list: Row<Line>[]): Set<string> {
-  const out = new Set<string>();
+function turnsIn(list: Row<Line>[]): Map<string, string> {
+  const out = new Map<string, string>();
   let last: string | undefined;
   for (const row of list) {
     if (row.kind !== "who" || row.by === undefined) continue;
-    if (last !== undefined && last !== row.by) out.add(row.key);
+    if (last !== undefined && last !== row.by) out.set(row.key, last);
     last = row.by;
   }
   return out;
@@ -203,12 +203,12 @@ function Older({ load, byItself }: { load: () => Promise<boolean>; byItself: boo
   );
 }
 
-function OneRow({ row, to, accounts, project, opened, newest, turned }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean; newest: boolean; turned: boolean }) {
+function OneRow({ row, to, accounts, project, opened, newest, before }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean; newest: boolean; before: string | undefined }) {
   const { run } = to;
   switch (row.kind) {
     case "owner": return <Owner message={row.message} />;
     // In a thread the model stands once, at the field. Only where another account goes on, the talk says so.
-    case "who": return to.is === "agent" && !turned ? <p className="sr-only">The agent</p> : <Who row={row} to={to} accounts={accounts} newest={newest} />;
+    case "who": return to.is === "agent" && before === undefined ? <p className="sr-only">The agent</p> : <Who row={row} to={to} accounts={accounts} newest={newest} before={before} />;
     case "said": return <Message text={row.text} at={row.at} />;
     case "problem": return <div className="grid gap-0.5 py-1.5"><p className="text-sm text-destructive"><Inert text={row.text} /></p><Time at={row.at} /></div>;
     case "answer": return (
@@ -256,7 +256,7 @@ function Owner({ message, waits }: { message: Line; waits?: string }) {
 }
 
 /** `newest` is the last one in the conversation. What an earlier agent was is known only if the Host still has its run. */
-function Who({ row: { run: generation, by }, to, accounts, newest }: { row: Extract<Row<Line>, { kind: "who" }>; to: Partner; accounts: Account[] | undefined; newest: boolean }) {
+function Who({ row: { run: generation, by }, to, accounts, newest, before }: { row: Extract<Row<Line>, { kind: "who" }>; to: Partner; accounts: Account[] | undefined; newest: boolean; before: string | undefined }) {
   const run = generation === undefined ? newest ? to.run : undefined : [to.run, ...to.before ?? []].find((one) => one?.generation === generation);
   const id = by ?? run?.accountId;
   const account = accounts?.find((one) => one.id === id);
@@ -265,6 +265,7 @@ function Who({ row: { run: generation, by }, to, accounts, newest }: { row: Extr
       {to.is === "agent" && <span>From here on:</span>}
       {to.is === "Lead" && <><LeadFace asks={false} /><b className="font-semibold text-foreground">The Lead</b>{id !== undefined && <span aria-hidden="true">·</span>}</>}
       {account ? <Agent account={account} of={run?.accountId === id ? run : undefined} /> : id !== undefined ? <Inert text={id} /> : to.is !== "Lead" && "An agent"}
+      {before !== undefined && to.is === "agent" && <span>· Before that: <Inert text={accountName(accounts, before)} /></span>}
       {to.is === "worker" && generation !== undefined && generation > 1 && <span>· Worker {generation}</span>}
     </p>
   );

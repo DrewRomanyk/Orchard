@@ -9,10 +9,10 @@ export const Popover = PopoverPrimitive.Root;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
 
 /** Give it an `aria-label`. For a list of things to do take the menu, which has the keys for that. */
-export function PopoverContent({ align = "start", side = "bottom", sideOffset = 4, className, children, ...props }: Styled<PopoverPrimitive.Popup.Props> & Pick<PopoverPrimitive.Positioner.Props, "align" | "side" | "sideOffset">) {
+export function PopoverContent({ align = "start", side = "bottom", sideOffset = 4, anchor, className, children, ...props }: Styled<PopoverPrimitive.Popup.Props> & Pick<PopoverPrimitive.Positioner.Props, "align" | "side" | "sideOffset" | "anchor">) {
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Positioner className="isolate z-50 outline-none" collisionPadding={8} {...{ align, side, sideOffset }}>
+      <PopoverPrimitive.Positioner className="isolate z-50 outline-none" collisionPadding={8} {...{ align, side, sideOffset, anchor }}>
         <PopoverPrimitive.Popup data-slot="popover-content" className={cn(popup, "max-h-(--available-height) max-w-(--available-width) overflow-y-auto outline-none", className)} {...props}>
           <LeavesFocus />
           {children}

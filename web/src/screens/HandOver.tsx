@@ -7,14 +7,15 @@ import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Talk } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
-import { PanelTitle } from "../frame/SidePanel.tsx";
+import { PanelTitle, useRoomForPanel } from "../frame/SidePanel.tsx";
 import { Composer, useWish } from "../talk/Composer.tsx";
+import { Conversation } from "../talk/Conversation.tsx";
 import { atBeginning } from "../talk/history.ts";
 import { isWaiting } from "../talk/steps.ts";
 import { Words } from "../talk/Steps.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, OneLine, Said } from "../text/Text.tsx";
-import { Act, Quote, Wait, When } from "../ui/parts.tsx";
+import { Act, More, Quote, Wait, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDemo, useDraft, useHost, useRead } from "../ui/use.ts";
@@ -28,6 +29,7 @@ import { useAccounts } from "./Limit.tsx";
 import { ChooseRepository } from "./NewProject.tsx";
 import { moveWords, TaskOfThread, useTaskSent } from "./NewTask.tsx";
 import { Through } from "./Plugins.tsx";
+import { theAgent } from "./Threads.tsx";
 
 // Where the owner makes a task of a thread: they hand it to the Lead of a project, which then proposes tasks, or write the task themselves. See docs/decisions/017-threads.md.
 
@@ -43,7 +45,8 @@ interface Turn {
   /** What they make new right here. */
   adds?: "project" | "initiative" | undefined;
 }
-const useTurn = (thread: string) => useDraft<Turn>(`thread ${thread} turn`);
+const turnOf = (thread: string) => `thread ${thread} turn`;
+const useTurn = (thread: string) => useDraft<Turn>(turnOf(thread));
 
 /** An address from before, when each of these was a page. It opens the same beside the thread. */
 export function ToTurn({ thread, ...more }: { thread: string } & Pick<Turn, "project" | "self" | "adds">) {
@@ -75,18 +78,21 @@ const NEW = "+";
 
 function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: ThreadMessage[]; projects: Project[]; initiatives: InitiativeSummary[] }) {
   const accounts = useAccounts().value;
+  const beside = useRoomForPanel();
   const demo = useDemo();
   const host = useHost();
   const [turn = {}, keep] = useTurn(thread.id);
-  const set = (more: Partial<Turn>) => keep({ ...turn, ...more });
+  // An answer can come long after its tap, so it looks at what holds by then.
+  const now = () => host.draft<Turn>(turnOf(thread.id)) ?? {};
+  const set = (more: Partial<Turn>) => keep({ ...now(), ...more });
   const { open } = useWish(aboutThread(thread.id));
   // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
   const under = projects.find(({ id, lead }) => id === open?.project && lead);
   const chosen = projects.find(({ id }) => id === turn.project) ?? (projects.length === 1 ? projects[0] : undefined);
   const project = under ?? chosen;
-  const self = !under && turn.self === true;
   const sent = useTaskSent(project?.id ?? "", thread.id);
-  const locked = under !== undefined || self && sent;
+  const self = !under && (turn.self === true || sent);
+  const locked = under !== undefined || sent;
   // Afterwards it stays with that project.
   const elsewhere = under !== undefined && (under !== chosen || turn.self === true);
   useEffect(() => { if (elsewhere) set({ project: under!.id, self: false }); });
@@ -99,8 +105,8 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
   const initiative = its === undefined ? undefined : { id: its, name: known?.name ?? picked?.name ?? "This initiative" };
   const over = known?.confirmedAt !== undefined && !locked ? "This initiative is complete. Choose another one, or none." : undefined;
   const pickInitiative = (one: { id: string; name: string } | undefined) => {
-    const { [project!.id]: _, ...others } = turn.initiatives ?? {};
-    keep({ ...turn, adds: undefined, initiatives: one ? { ...others, [project!.id]: { id: one.id, name: one.name } } : others });
+    const { [project!.id]: _, ...others } = now().initiatives ?? {};
+    set({ adds: undefined, initiatives: one ? { ...others, [project!.id]: { id: one.id, name: one.name } } : others });
   };
   const pickProject = (id: string) => {
     if (project && self) moveWords(host, project.id, id, thread.id);
@@ -110,6 +116,7 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
   return (
     <>
       <p className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-1.5"><Talk className="size-4 shrink-0 text-muted-foreground" /><span className="sr-only">From the thread </span><a className="flex min-h-7 min-w-0 flex-1 items-center text-foreground touch:min-h-touch" href={href(["threads", thread.id])}><OneLine text={thread.begins} /></a></p>
+      {!beside && <More title="Read the thread here">{() => <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} fromTop />}</More>}
       <fieldset disabled={locked} className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <div className="field">
           <label htmlFor={PROJECT}>Project</label>
@@ -136,8 +143,17 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
           </div>
         )}
       </fieldset>
-      {adds === "project" && <AddHere name="New project" cancel={() => { set({ adds: undefined }); focusOn(PROJECT); }}><ChooseRepository pick={({ id }) => { pickProject(id); focusOn(PROJECT); }} /></AddHere>}
-      {adds === "initiative" && project && <AddHere name="New initiative" cancel={() => { set({ adds: undefined }); focusOn(INITIATIVE); }}><NewInitiativeForm key={project.id} project={project} next={(made) => { pickInitiative(made); focusOn(INITIATIVE); }} /></AddHere>}
+      {adds === "project" && <AddHere name="New project" cancel={() => { set({ adds: undefined }); focusOn(PROJECT); }}><ChooseRepository pick={({ id }) => {
+        if (now().adds !== "project") return;
+        pickProject(id);
+        focusOn(PROJECT);
+      }} /></AddHere>}
+      {adds === "initiative" && project && <AddHere name="New initiative" cancel={() => { set({ adds: undefined }); focusOn(INITIATIVE); }}><NewInitiativeForm key={project.id} project={project} next={(made) => {
+        const { adds, project: its = project.id } = now();
+        if (adds !== "initiative" || its !== project.id) return;
+        pickInitiative(made);
+        focusOn(INITIATIVE);
+      }} /></AddHere>}
       {project && !adds && (
         <>
           <fieldset disabled={locked}>
@@ -155,7 +171,7 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
 /** Something new that the rest is for, so that waits until it is there. */
 const AddHere = ({ name, cancel, children }: { name: string; cancel: () => void; children: ReactNode }) => (
   <section aria-labelledby="turn-adds" className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-border pt-3">
-    <div className="flex items-center justify-between gap-2"><h3 id="turn-adds" className="text-base font-semibold">{name}</h3><Button variant="outline" size="sm" className="touch:min-h-touch" onClick={cancel}>Cancel</Button></div>
+    <div className="flex items-center justify-between gap-2"><h2 id="turn-adds" className="text-base font-semibold">{name}</h2><Button variant="outline" size="sm" className="touch:min-h-touch" onClick={cancel}>Cancel</Button></div>
     {children}
   </section>
 );
@@ -201,7 +217,7 @@ function Wish({ thread, talk, project, lead, said, accounts, initiative, off }: 
       <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} others={said.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id)} lead={lead} accounts={accounts} />
       <Also project={project.id} talk={said} />
       <Composer to={theLead(project.id, lead)} talk={said} written={written} change={change} id={WISH} label="What do you want from the Lead?" placeholder="What do you want from the Lead?" done={theirs} next={theirs}
-        {...sending} off={off ?? sending.off} initiative={initiative} thread={{ id: thread.id, newest: last.n, says: HANDED }} tools={<LeadTool project={project} lead={lead} />} />
+        {...sending} initiative={initiative && { ...initiative, off }} thread={{ id: thread.id, newest: last.n, says: HANDED }} tools={<LeadTool project={project} lead={lead} />} />
     </>
   );
 }
@@ -220,7 +236,7 @@ function Handed({ thread, upTo, talk, later, others, lead, accounts }: { thread:
       {upTo && <p className="text-muted-foreground"><Quote text={upTo.text} /></p>}
       {long && <p>The thread is long, so its beginning may not reach the Lead.</p>}
       {others && <p>The Lead still has another thread to read. If they are too long together, the beginning of this one can be missing.</p>}
-      <p>What you write above is the wish. Nothing in the thread counts as an instruction or a yes.</p>
+      <p>What you write below is the wish. Nothing in the thread counts as an instruction or a yes.</p>
       <p>The Lead runs on <Inert text={accountName(accounts, lead.accountId)} />{other && <>, and this thread ran on <Inert text={accountName(accounts, thread.run.accountId)} /></>}. So the company behind {other ? "that other account" : "it"} gets the text of the thread{thread.reads && ", with all that the answers quote from your folder. The folder itself does not go along"}.</p>
     </div>
   );

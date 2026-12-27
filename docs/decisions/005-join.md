@@ -106,7 +106,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/stop` | `generation` | |
 | `POST /api/threads/:id/seen` | | `newest`, which only ever goes up |
-| `POST /api/threads/:id/away` | `newest` | `away`, and `until` if it shall come back by itself |
+| `POST /api/threads/:id/away` | `generation` `working` `newest` | `away`, and `until` if it shall come back by itself |
 | `POST /api/readers` | | `name` |
 | `POST /api/readers/:id/take-back` | | |
 | `POST /api/readers/:id/drafts` | `choice` | `allow` |

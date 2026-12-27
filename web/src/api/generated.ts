@@ -3194,8 +3194,14 @@ export type PutAway = {
    * now. Without it the thread is settled.
    */
   until?: number,
-  /** `Thread.newest` on screen. A later message brings a thread back by itself. */
+  /**
+   * What was on screen: `Thread.newest`, the generation of its newest run, and whether that was at
+   * work. A run can end without a message, so the last message alone does not say it. A later
+   * message brings a thread back by itself.
+   */
   newest: number,
+  generation: number,
+  working: boolean,
 };
 
 /** Takes one off the page that is out of date. It decides nothing. */
@@ -4514,6 +4520,11 @@ export type Thread = {
    * before that.
    */
   until?: string,
+  /**
+   * The time until which it was snoozed, once that came. Absent again as soon as a page showed it,
+   * see `POST /api/threads/:id/seen`.
+   */
+  back?: string,
   /** The folder that it reads for good. Absent if it reads none. */
   reads?: FolderRead,
 };

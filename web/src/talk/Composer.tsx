@@ -191,7 +191,7 @@ interface Sending {
   reads?: string | undefined;
   thread?: HandedOver;
   /** In which initiative the owner wants what they ask of a Lead. */
-  initiative?: { id: string; name: string } | undefined;
+  initiative?: { id: string; name: string; off?: string | undefined } | undefined;
   /** Why nothing goes out without words, also if older messages wait. */
   without?: string;
   done?: () => void;
@@ -228,6 +228,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     initiative: (was, now) => (idle || was?.id !== now?.id || was?.name === now?.name ? undefined : "the name of the initiative"),
   });
   const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? without ?? "Write your message first."
+    : initiative?.off !== undefined ? initiative.off
     : !starts ? undefined
     : (account && notReady(account)) ?? payer.off ?? not);
   // An empty field shows no words that would go out, so the button says it.

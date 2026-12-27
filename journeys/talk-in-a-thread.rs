@@ -725,7 +725,13 @@ async fn a_thread_that_was_put_away_comes_back_by_a_tap_or_with_the_next_message
     let (id, agent) = desk.begin("One", order()).await?;
     let (other, _) = desk.begin("Two", order()).await?;
     let settled = Some(Away::Settled);
-    let put = async |tap, newest, away| store.put_away(tap, &id, newest, away).await;
+    let put = async |tap, newest, away| {
+        let on_page = TalkShown {
+            newest,
+            ..shown(&desk.thread(&id).await?)
+        };
+        store.put_away(tap, &id, on_page, away).await
+    };
     let is_away = async || -> Result<bool> { Ok(desk.thread(&id).await?.away.is_some()) };
     let asked = desk.thread(&id).await?.newest;
     assert_eq!(put(tap(), asked, settled).await?, Refusal::Outdated.into());
@@ -763,7 +769,24 @@ async fn a_thread_that_was_put_away_comes_back_by_a_tap_or_with_the_next_message
     let view = desk.thread(&id).await?;
     done(put(tap(), view.newest, settled).await?);
     assert_eq!(desk.thread(&id).await?.waits, view.waits);
-    let missing = store.put_away(tap(), "h9", newest, settled).await?;
+    // A page that shows an earlier run, or this one still at work, does not know how it ended.
+    let on_page = shown(&view);
+    let (earlier, at_work) = (
+        TalkShown {
+            generation: on_page.generation - 1,
+            ..on_page
+        },
+        TalkShown {
+            working: true,
+            ..on_page
+        },
+    );
+    done(put(tap(), view.newest, None).await?);
+    for behind in [earlier, at_work] {
+        let not = store.put_away(tap(), &id, behind, settled).await?;
+        assert_eq!(not, Refusal::Outdated.into(), "{behind:?}");
+    }
+    let missing = store.put_away(tap(), "h9", on_page, settled).await?;
     assert_eq!(missing, Refusal::Missing.into());
     Ok(())
 }
@@ -783,9 +806,13 @@ async fn a_snoozed_thread_comes_back_in_time_or_with_the_next_word() -> Result<(
     desk.is_gone(&agent).await?;
     assert_eq!(place(0).await?, ThreadPlace::Yours);
 
-    let newest = desk.thread(&id).await?.newest;
+    let on_page = shown(&desk.thread(&id).await?);
     let snooze = Some(Away::Snoozed(100));
-    done(store.put_away(named("snooze"), &id, newest, snooze).await?);
+    done(
+        store
+            .put_away(named("snooze"), &id, on_page, snooze)
+            .await?,
+    );
     assert_eq!(place(99).await?, ThreadPlace::Snoozed(100));
     assert_eq!(place(100).await?, ThreadPlace::Yours, "also before a sweep");
     let running = desk.thread(&id).await?.run.generation;
@@ -798,18 +825,24 @@ async fn a_snoozed_thread_comes_back_in_time_or_with_the_next_word() -> Result<(
     assert_eq!(changes.threads, [id.clone()], "open pages hear of it");
     // Somebody sets the clock back. It has been back already.
     assert_eq!(place(5).await?, ThreadPlace::Yours);
-    assert_eq!(
-        desk.thread(&id).await?.run.generation,
-        running,
-        "nothing starts"
-    );
+    let view = desk.thread(&id).await?;
+    assert_eq!(view.run.generation, running, "nothing starts");
+    // Newer ones can stand above it, so it says that it is back until a page showed it.
+    assert_eq!((view.back, view.unread), (Some(100), true));
+    assert!(store.see_thread("home", &id, on_page.newest - 1).await?);
+    assert_eq!(desk.thread(&id).await?.back, Some(100));
+    assert!(store.see_thread("home", &id, on_page.newest).await?);
+    assert_eq!(desk.thread(&id).await?.back, None);
+    assert_eq!(place(5).await?, ThreadPlace::Yours);
     // The tap arrives once more, and it is an old one.
-    let again = store.put_away(named("snooze"), &id, newest, snooze).await?;
+    let again = store
+        .put_away(named("snooze"), &id, on_page, snooze)
+        .await?;
     assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
     assert_eq!(place(5).await?, ThreadPlace::Yours);
 
     // Each choice takes the place of the one before. What is settled waits for no time.
-    let put = async |away| store.put_away(tap(), &id, newest, away).await;
+    let put = async |away| store.put_away(tap(), &id, on_page, away).await;
     done(put(snooze).await?);
     done(put(Some(Away::Snoozed(300))).await?);
     assert_eq!(place(200).await?, ThreadPlace::Snoozed(300));
@@ -826,19 +859,23 @@ async fn a_snoozed_thread_comes_back_in_time_or_with_the_next_word() -> Result<(
     desk.is_gone(&next).await?;
     assert_eq!(place(0).await?, ThreadPlace::Yours);
     // They put that away too and ask for another try, which writes no message at all.
-    let newest = desk.thread(&id).await?.newest;
     for away in [Away::Snoozed(300), Away::Settled] {
-        done(store.put_away(tap(), &id, newest, Some(away)).await?);
+        let on_page = shown(&desk.thread(&id).await?);
+        done(store.put_away(tap(), &id, on_page, Some(away)).await?);
         let next = done(desk.write(&id, None).await?).unwrap().worker;
         assert_eq!(place(0).await?, ThreadPlace::Working);
         store.end_run(&next, Ending::Failed, "", None).await?;
         desk.is_gone(&next).await?;
         assert_eq!(place(0).await?, ThreadPlace::Yours, "{away:?}");
+        // On another device the page still shows how the run before it ended.
+        let late = store.put_away(tap(), &id, on_page, Some(away)).await?;
+        assert_eq!(late, Refusal::Outdated.into(), "{away:?}");
     }
     Ok(())
 }
 
-/// What the owner had put away is settled now, and what they snooze from then on is kept.
+/// What the owner had put away is settled now, and what they snooze from then on is kept. But a run
+/// that began in it later can have failed, and number 56 said that to nobody.
 #[tokio::test]
 async fn data_of_number_56_keeps_what_was_put_away() -> Result<()> {
     let mut desk = Desk::open().await?;
@@ -846,9 +883,20 @@ async fn data_of_number_56_keeps_what_was_put_away() -> Result<()> {
     desk.answers(&agent, "First").await?;
     desk.finishes(&agent).await?;
     desk.is_gone(&agent).await?;
-    let newest = desk.thread(&id).await?.newest;
-    done((desk.store.put_away(tap(), &id, newest, Some(Away::Settled))).await?);
-    let before = "ALTER TABLE threads_away DROP COLUMN until; DROP TABLE wished_in;
+    let (failed, agent) = desk.begin("Two", order()).await?;
+    desk.store.end_run(&agent, Ending::Failed, "", None).await?;
+    desk.is_gone(&agent).await?;
+    let next = done(desk.write(&failed, None).await?).unwrap().worker;
+    desk.store.end_run(&next, Ending::Failed, "", None).await?;
+    desk.is_gone(&next).await?;
+    let on_page = shown(&desk.thread(&id).await?);
+    let settled = Some(Away::Settled);
+    done(desk.store.put_away(tap(), &id, on_page, settled).await?);
+    let also = shown(&desk.thread(&failed).await?);
+    done(desk.store.put_away(tap(), &failed, also, settled).await?);
+    let before = "UPDATE runs SET started_at='2999' WHERE generation=2;
+        DROP TRIGGER threads_away_update; ALTER TABLE threads_away DROP COLUMN back;
+        ALTER TABLE threads_away DROP COLUMN until; DROP TABLE wished_in;
         PRAGMA user_version = 56;";
     sqlx::raw_sql(before).execute(&desk.raw).await?;
     desk.restart().await?;
@@ -859,8 +907,9 @@ async fn data_of_number_56_keeps_what_was_put_away() -> Result<()> {
         "an Orchard of number 56 would show it as settled"
     );
     assert_eq!(desk.thread(&id).await?.place(0), ThreadPlace::Settled);
+    assert_eq!(desk.thread(&failed).await?.place(0), ThreadPlace::Yours);
     let snooze = Some(Away::Snoozed(9));
-    done(desk.store.put_away(tap(), &id, newest, snooze).await?);
+    done(desk.store.put_away(tap(), &id, on_page, snooze).await?);
     assert_eq!(desk.thread(&id).await?.place(0), ThreadPlace::Snoozed(9));
     Ok(())
 }

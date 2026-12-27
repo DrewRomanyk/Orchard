@@ -61,8 +61,8 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
 export const priorityWord: Record<Priority, string> = { urgent: "Urgent", high: "High", normal: "Normal", low: "Low" };
 
 /** What a thread is at, if there is anything to say. */
-export const threadWord = ({ status, waits, unread }: Pick<Thread, "status" | "waits" | "unread">): string | undefined =>
-  (waits ? "Your message waits" : status === "working" ? "At work" : unread ? "New answer" : undefined);
+export const threadWord = ({ status, waits, unread, back }: Pick<Thread, "status" | "waits" | "unread" | "back">): string | undefined =>
+  (waits ? "Your message waits" : status === "working" ? "At work" : unread ? "New answer" : back ? "Back from a snooze" : undefined);
 
 const INITIATIVE: Record<InitiativeState, string> = {
   empty: "No tasks yet",

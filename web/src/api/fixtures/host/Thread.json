@@ -1,7 +1,6 @@
 [
   {
     "at": "2026-12-21T22:20:00Z",
-    "away": "2026-12-21T22:20:00Z",
     "became": [
       {
         "taskId": "t-1",
@@ -19,6 +18,7 @@
     "id": "h1",
     "isEnding": false,
     "newest": 4,
+    "place": "snoozed",
     "reads": {
       "at": {
         "branch": "main",
@@ -41,7 +41,8 @@
       "startedAt": "2026-12-21T22:20:00Z"
     },
     "status": "idle",
-    "unread": true
+    "unread": true,
+    "until": "2026-12-21T22:20:00Z"
   },
   {
     "at": "2026-12-21T22:20:00Z",
@@ -62,6 +63,7 @@
     "id": "h1",
     "isEnding": false,
     "newest": 4,
+    "place": "working",
     "reads": {
       "at": {
         "branch": "main",
@@ -88,12 +90,14 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "back": "2026-12-21T22:20:00Z",
     "became": [],
     "begins": "Why is the export slow?",
     "handedTo": [],
     "id": "h1",
     "isEnding": false,
     "newest": 4,
+    "place": "yours",
     "run": {
       "accountId": "codex",
       "asks": {

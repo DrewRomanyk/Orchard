@@ -60,7 +60,7 @@ export function useWork() {
       projects: projects.value, tasks: tasks.value, inbox: inbox.value, states, all: together({ projects, tasks, inbox }),
       /** An initiative that asks whether it is complete, a Lead that only the owner starts, its list of new tasks, a draft, a thread and a plugin that waits belong to no task. */
       needs: inbox.value && inbox.value.items.filter((item) => item.section === "needs_you").length + inbox.value.asks.length + inbox.value.leads.length + inbox.value.proposals.length + inbox.value.drafts.length + inbox.value.threads.length + inbox.value.plugins + inbox.value.kinds.length,
-      initiatives, threads,
+      initiatives, threads, noThreads: talks.value === undefined && talks.refusal !== undefined,
       of: (project: string) => byProject.get(project) ?? [],
       /** The place of each task in the sidebar, and what is listed at a place. */
       homes, at: (home: string) => listed?.get(home) ?? [],
@@ -226,9 +226,9 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
         <New target={newTaskIn(work, here)} />
       </div>
       <div className="px-2 pb-2">{PLACES.map(row)}</div>
-      <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" data-slot="projects">
+      <div ref={box} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" data-slot="projects">
         {/* Not before the threads, which would push them down. */}
-        {work.threads && <Threads all={work.threads} here={here} folds={folds} />}
+        {work.threads && <Threads all={work.threads} unread={work.noThreads} here={here} folds={folds} />}
         {projects !== undefined && work.threads && projects.length > 0 && (
           <>
             <Caption id="in-projects">Projects</Caption>
@@ -257,6 +257,9 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
   );
 }
 
+/** Since when it is the owner's turn. */
+const since = ({ at, back }: Thread) => Math.max(Date.parse(at), back === undefined ? 0 : Date.parse(back));
+
 /** So many stand in sight at once, or the projects below would be pushed out of it. */
 const RECENT = 5;
 /** So many of a group that the owner unfolds. */
@@ -265,11 +268,11 @@ const FEW = 10;
 const GROUPS = [["working", "Working"], ["snoozed", "Snoozed"], ["settled", "Settled"]] as const;
 
 /**
- * The talks that belong to no project. Where it is the owner's turn they stand first, without a heading. Of these the newest
- * are in sight, and any whose message waits. The rest says if there is something new in it. The others are folded under what they are at, and one that is open there
- * stays in sight below its heading.
+ * The talks that belong to no project. Where it is the owner's turn they stand first, without a heading. Of these the
+ * newest are in sight, and any whose message waits or that is back from a snooze. The rest says if there is something new in
+ * it. The others are folded under what they are at, and one that is open there stays in sight below its heading.
  */
-function Threads({ all, here, folds }: { all: Thread[]; here: Here; folds: Folds }) {
+function Threads({ all, unread, here, folds }: { all: Thread[]; unread: boolean; here: Here; folds: Folds }) {
   const at = (place: Thread["place"]) => all.filter((one) => one.place === place);
   const fresh = here.page === "new-thread";
   return (
@@ -279,7 +282,8 @@ function Threads({ all, here, folds }: { all: Thread[]; here: Here; folds: Folds
         {all.length > 0 && <a href={href(["threads", "new"])} aria-label="New thread" title="New thread" aria-current={fresh ? "page" : undefined} className={cn(ROW, "min-h-7 w-auto px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Plus className="size-4" /></a>}
       </div>
       {all.length === 0 && <a href={href(["threads", "new"])} aria-current={fresh ? "page" : undefined} className={ROW}><Plus className="size-4 shrink-0" />New thread</a>}
-      <SomeThreads of="threads" all={at("yours")} most={RECENT} here={here} folds={folds} />
+      {unread && <p className="px-2 py-1 text-sm text-muted-foreground">Your threads could not be read.</p>}
+      <SomeThreads of="threads" all={at("yours").toSorted((a, b) => since(b) - since(a))} most={RECENT} here={here} folds={folds} />
       {GROUPS.map(([place, name]) => <ThreadGroup key={place} place={place} name={name} all={at(place)} here={here} folds={folds} />)}
     </section>
   );
@@ -308,7 +312,7 @@ function ThreadGroup({ place, name, all, here, folds }: { place: Thread["place"]
 function SomeThreads({ of, all, most, here, folds: [open, setOpen], name }: { of: string; all: Thread[]; most: number; here: Here; folds: Folds; name?: string }) {
   const key = `${of} more`;
   const expanded = open.has(key);
-  const first = all.filter((one, i) => i < most || one.id === here.thread || one.waits !== undefined);
+  const first = all.filter((one, i) => i < most || one.id === here.thread || one.waits !== undefined || one.back !== undefined);
   // A row that says "1 more thread" would take the place of the thread itself.
   const shown = expanded || all.length === first.length + 1 ? all : first;
   const rest = all.filter((one) => !shown.includes(one));
@@ -319,7 +323,7 @@ function SomeThreads({ of, all, most, here, folds: [open, setOpen], name }: { of
           <li key={one.id}>
             <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
               <ThreadGlyph thread={one} />
-              <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
+              <OneLine text={one.begins} className={cn("flex-1", (one.unread || one.back) && "font-bold")} />
               {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
               <span className="shrink-0 text-xs font-normal text-muted-foreground"><span className="sr-only">, {one.until === undefined ? "" : "back at "}</span><Shortly at={one.until ?? one.at} /></span>
             </a>

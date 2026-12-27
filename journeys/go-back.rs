@@ -230,10 +230,13 @@ fn a_thread_that_was_put_away_stays_so_through_an_update_and_back() {
         std::thread::sleep(std::time::Duration::from_millis(40));
     };
     let away = format!("/api/threads/{id}/away");
-    let put = json!({ "newest": answered["newest"], "away": true });
+    let put =
+        json!({ "newest": answered["newest"], "generation": 1, "working": false, "away": true });
     orchard.tap(&away, &put);
     orchard.stop();
     let as_before = [
+        "DROP TRIGGER threads_away_update",
+        "ALTER TABLE threads_away DROP COLUMN back",
         "ALTER TABLE threads_away DROP COLUMN until",
         "DROP TABLE wished_in",
     ];

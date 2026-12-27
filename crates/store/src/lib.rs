@@ -583,6 +583,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("artifacts", "place", "TEXT"),
         ("threads_away", "until", "INTEGER"),
+        (
+            "threads_away",
+            "back",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (back IN (0, 1))",
+        ),
         ("artifacts", "place_before", "TEXT"),
         (
             "sendings",
@@ -653,6 +658,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 // A reading came after these long ago, so the next one says nothing about them.
                 tx.execute(
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
+                )
+                .await?;
+            }
+            if (table, column) == ("threads_away", "until") {
+                // A run that began after that can have failed without a word, and nobody would see it.
+                tx.execute(
+                    "DELETE FROM threads_away WHERE EXISTS (SELECT 1 FROM threads t
+                        JOIN runs r ON r.space=t.space AND r.phase=t.phase
+                        WHERE t.space=threads_away.space AND t.id=threads_away.id
+                        AND r.started_at>threads_away.at)",
                 )
                 .await?;
             }

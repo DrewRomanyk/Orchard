@@ -261,7 +261,7 @@ fn nothing_starts_a_thread_again_but_a_tap() {
     );
 
     // Put away, it asks for nothing. Taken back, it asks again.
-    let put = |away| json!({ "newest": stopped["newest"], "away": away });
+    let put = |away| json!({ "newest": stopped["newest"], "generation": 2, "working": false, "away": away });
     let away = orchard.tap(&at(&thread, "/away"), &put(true));
     assert_eq!(
         (&away["place"], &away["waits"], &away["until"]),
@@ -308,13 +308,13 @@ fn a_snoozed_thread_comes_back_at_its_time_also_after_a_night_without_orchard() 
     let away = at(&thread, "/away");
     let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
     let now = i64::try_from(now.as_millis()).unwrap();
-    let snooze = |until: i64| json!({ "newest": ended["newest"], "away": true, "until": until });
+    let put = |away: bool, until: i64| json!({ "newest": ended["newest"], "generation": 1, "working": false, "away": away, "until": until });
+    let snooze = |until| put(true, until);
     for wrong in [snooze(now - 1000), snooze(now + 367 * DAY)] {
         let (status, why) = orchard.refused(&away, &wrong);
         assert_eq!(status, 400, "{why}");
     }
-    let back = json!({ "newest": ended["newest"], "away": false, "until": now + DAY });
-    assert_eq!(orchard.refused(&away, &back).0, 400);
+    assert_eq!(orchard.refused(&away, &put(false, now + DAY)).0, 400);
     assert_eq!(asks(&orchard), json!([thread["id"]]), "nothing was changed");
 
     let mut tap = snooze(now + DAY);
@@ -348,6 +348,19 @@ fn a_snoozed_thread_comes_back_at_its_time_also_after_a_night_without_orchard() 
         assert_eq!(asks(orchard), json!([thread["id"]]));
     };
     is_back(&orchard);
+    // It says so until a page showed it, which the next look at the time has to tell first.
+    let back = |orchard: &Orchard| orchard.get(&at(&thread, ""))["back"].clone();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while back(&orchard) == Value::Null {
+        assert!(Instant::now() < deadline, "nobody ended the snooze");
+        sleep(Duration::from_millis(40));
+    }
+    let seen = json!({ "newest": ended["newest"] });
+    assert_eq!(
+        orchard.tap(&at(&thread, "/seen"), &seen)["back"],
+        Value::Null
+    );
+    is_back(&orchard);
     // The tap that made it arrives again. It was in time once, and does nothing now.
     tap["until"] = json!(now + DAY);
     assert_eq!(orchard.tap(&away, &tap)["place"], "yours");
@@ -358,7 +371,7 @@ fn a_snoozed_thread_comes_back_at_its_time_also_after_a_night_without_orchard() 
     let names_it = format!("\"{}\"", text(&thread["id"]));
     place.sql(&format!("UPDATE threads_away SET until={}", now - DAY));
     let deadline = Instant::now() + Duration::from_secs(30);
-    while place.rows("SELECT id FROM threads_away").len() == 1 {
+    while back(&orchard) == Value::Null {
         assert!(Instant::now() < deadline, "nobody ended the snooze");
         sleep(Duration::from_millis(40));
     }

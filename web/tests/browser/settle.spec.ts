@@ -6,7 +6,7 @@ import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const group = async (page: Page, name: "Working" | "Snoozed" | "Settled") => (await sidebar(page)).getByRole("button", { name: new RegExp(`^${name} ?,`) });
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
-const tool = (page: Page, name: "Settle" | "Snooze" | "Take it back") => page.locator("header").getByRole("button", { name, exact: true });
+const tool = (page: Page, name: "Settle" | "Snooze" | "Take it back") => page.getByRole("button", { name, exact: true }).and(page.locator(":not([type=submit])"));
 const choices = (page: Page) => page.getByRole("dialog", { name: "Snooze" });
 const awayOf = (orchard: Orchard) => orchard.sent().filter(({ path }) => path.endsWith("/away")).map(({ body }) => body as { newest: number; away: boolean; until?: number });
 const SETTLED = "Settled. A message brings it back.";
@@ -47,7 +47,7 @@ test("the owner settles a thread, finds it again, and takes it back", async ({ p
 });
 
 test("a group stands there only if something is in it, folded, with its number", async ({ page, orchard }) => {
-  await orchard.open();
+  await orchard.open("settings");
   const nav = await sidebar(page);
   await expect(nav.getByRole("list", { name: "Your turn" }).getByRole("link")).toHaveCount(2);
   for (const name of ["Working", "Snoozed", "Settled"] as const) await expect(await group(page, name)).toHaveCount(0);
@@ -115,6 +115,8 @@ test("the owner snoozes a thread until a usual time, and it comes back then by i
   orchard.mock.changed([], [], ["h2"]);
   await expect(await group(page, "Snoozed")).toHaveCount(0);
   await expect((await sidebar(page)).getByRole("list", { name: "Your turn" }).locator('[data-thread="h2"]')).toBeVisible();
+  // It says so until a page showed it, on every device.
+  await expect(await row(page, "h2")).toHaveAccessibleName(/, (new answer|back from a snooze)/);
   // Nothing starts because of it.
   expect(orchard.mock.thread("h2").run.generation).toBe(generation);
 });
@@ -221,6 +223,44 @@ test("an answer that comes right before the tap does not go out of sight with it
   await expect(page.getByText(SETTLED)).toBeVisible();
 });
 
+test("a thread that was read long ago comes back in sight, however many are newer", async ({ page, orchard }) => {
+  const { threads } = orchard.mock;
+  const h1 = orchard.mock.thread("h1");
+  threads.put(h1, { newest: 2, away: true, until: Date.now() + HOUR });
+  for (let i = 1; i <= 9; i++) orchard.mock.agentReplies(threads.start({ text: `Thought ${i}`, accountId: "acc-codex" }).id, "Fine.");
+  await orchard.open();
+  await expect(await group(page, "Snoozed")).toBeVisible();
+  await expect(await row(page, "h1")).toHaveCount(0);
+  threads.wakes(h1);
+  orchard.mock.changed([], [], ["h1"]);
+  const turn = (await sidebar(page)).getByRole("list", { name: "Your turn" });
+  await expect(turn.getByRole("link").first()).toHaveAccessibleName(/^Should a finished task still show its log\? ?, back from a snooze/);
+  await turn.getByRole("link").first().click();
+  await expect.poll(() => orchard.mock.posts.filter(({ path }) => path.endsWith("/h1/seen")).length).toBe(1);
+  await expect(await row(page, "h1")).not.toHaveAccessibleName(/back from a snooze/);
+});
+
+test("a run that failed without a word is news to a tap as well", async ({ page, orchard }) => {
+  const one = orchard.mock.threads.start({ text: "Think about it", accountId: "acc-codex" });
+  orchard.mock.threads.ends(one, "lost", "Orchard ended while it ran.");
+  await orchard.open(`threads/${one.id}`);
+  await stood(page);
+  await tool(page, "Snooze").click();
+  await expect(choices(page)).toBeVisible();
+  // On another device they ask for one more try, and that fails too. No message says so.
+  const { generation } = one.run;
+  expect(orchard.mock.threads.write(one, { accountId: "acc-codex", generation, working: false, newest: one.talk.at(-1)!.n })).toBeUndefined();
+  orchard.mock.threads.ends(one, "failed", "It crashed.");
+  orchard.mock.changed([], [], [one.id]);
+  await expect(page.getByText(/It crashed\./)).toBeAttached();
+  await choices(page).getByRole("button", { name: /^Tomorrow morning/ }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(one.away).toBeUndefined();
+  await stood(page);
+  await tool(page, "Settle").click();
+  await expect(page.getByText(SETTLED)).toBeVisible();
+});
+
 test("many threads leave the projects in sight, and none that waits for the owner is behind the rest", async ({ page, orchard }) => {
   const old = orchard.mock.threads.start({ text: "The oldest of them", accountId: "acc-codex" });
   orchard.mock.threads.ends(old, "lost", "Orchard ended while it ran.");
@@ -228,7 +268,7 @@ test("many threads leave the projects in sight, and none that waits for the owne
     const { id } = orchard.mock.threads.start({ text: `Thought ${i}`, accountId: "acc-codex" });
     orchard.mock.agentReplies(id, "Fine.");
   }
-  await orchard.open();
+  await orchard.open("settings");
   const nav = await sidebar(page);
   const turn = nav.getByRole("list", { name: "Your turn" });
   await expect(turn.getByRole("link")).toHaveCount(6);
@@ -241,4 +281,12 @@ test("many threads leave the projects in sight, and none that waits for the owne
   await audit(page);
   await nav.getByRole("button", { name: "Show fewer" }).click();
   await expect(turn.getByRole("link")).toHaveCount(6);
+});
+
+test("a sidebar without the threads says so, and still has the projects", async ({ page, orchard }) => {
+  await page.route("**/api/threads", (route) => route.fulfill({ status: 500, json: { error: "internal", message: "No." } }));
+  await orchard.open();
+  const nav = await sidebar(page);
+  await expect(nav.getByText("Your threads could not be read.")).toBeVisible();
+  await expect(nav.locator('[data-project="prj-orchard"]')).toBeVisible();
 });

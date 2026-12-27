@@ -2,6 +2,8 @@ import type { Page } from "@playwright/test";
 import { audit, expect, newThings, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
+/** Threads whose agent is at work are folded, and counted there. */
+const working = async (page: Page) => (await sidebar(page)).getByRole("button", { name: /^Working/ });
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
 const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
 const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
@@ -47,7 +49,7 @@ test("the owner begins a thread, sees who pays, and reads the answer", async ({ 
 
 test("an answer is bold and has a dot until a page showed it, on every device", async ({ page, orchard }) => {
   await orchard.open();
-  await expect(await row(page, "h2")).toHaveAccessibleName(/^Why do people leave the first run\? ?, new answer,/);
+  await expect(await row(page, "h2")).toHaveAccessibleName(/^Why do people leave the first run\? ?, new answer ?,/);
   await expect((await row(page, "h2")).getByText("Why do people")).toHaveCSS("font-weight", "700");
   await expect((await row(page, "h2")).locator("[data-unread]")).toBeVisible();
   await expect((await row(page, "h1")).locator("[data-unread]")).toHaveCount(0);
@@ -63,7 +65,7 @@ test("an answer is bold and has a dot until a page showed it, on every device", 
   await page.goto(`${orchard.url}#/settings`);
   orchard.mock.threads.start({ text: "Another one", accountId: "acc-codex" });
   orchard.mock.agentReplies("h3", "Fine.");
-  await expect(await row(page, "h3")).toHaveAccessibleName(/^Another one ?, new answer,/);
+  await expect(await row(page, "h3")).toHaveAccessibleName(/^Another one ?, new answer ?,/);
   orchard.mock.threads.see(orchard.mock.thread("h3"), 6);
   orchard.mock.changed([], [], ["h3"]);
   await expect(await row(page, "h3")).not.toHaveAccessibleName(/new answer/);
@@ -116,7 +118,7 @@ test("a message to an agent at work starts nothing, and one that it left starts 
   died(orchard, "h1");
   await expect(page.getByText("Not read yet")).toHaveCount(2);
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");
-  await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\? ?, your message waits,/);
+  await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\? ?, your message waits ?,/);
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/needs-you`);
   await page.getByRole("main").getByRole("link", { name: "Thread: Should a finished task still show its log?" }).click();
@@ -223,7 +225,7 @@ test("a new thread starts on the account that the owner read about, and once, al
   await page.getByLabel("What do you want to think over?").fill("One list?");
   orchard.mock.threads.start({ text: "Another one", accountId: "acc-codex" });
   orchard.mock.changed([], [], ["h3"]);
-  await expect(await row(page, "h3")).toBeVisible();
+  await expect(await working(page)).toHaveText(/1$/);
   await closeDrawer(page);
   await expect(who(page, "Claude Code")).toBeVisible();
   orchard.mock.loseAnswers = true;
@@ -234,7 +236,7 @@ test("a new thread starts on the account that the owner read about, and once, al
   await page.goto(`${orchard.url}#/accounts`);
   orchard.mock.threads.start({ text: "One more", accountId: "acc-codex" });
   orchard.mock.changed([], [], ["h5"]);
-  await expect(await row(page, "h5")).toBeVisible();
+  await expect(await working(page)).toHaveText(/3$/);
   await closeDrawer(page);
   await page.goto(`${orchard.url}#/threads/new`);
   await expect(who(page, "Claude Code")).toBeVisible();
@@ -286,10 +288,13 @@ test("each message has its time, and the account stands once, at the field, unti
   await expect(who(page, "Claude Code")).toBeVisible();
   await expect(log.getByText("Claude Code")).toHaveCount(0);
   await expect(log.getByText(/^From here on/)).toHaveCount(0);
-  // Another one goes on: whose words these are is no secret.
+  // Another one goes on: whose words these are is no secret, also before it does.
+  await choose(page, "Claude Code", "Codex");
+  await expect(page.getByText("Until now: Claude Code.")).toBeVisible();
   startsElsewhere(orchard, "h2", "acc-codex");
   orchard.mock.agentReplies("h2", "Then make it shorter.");
-  await expect(log.getByText(/^From here on.*Codex/)).toHaveCount(1);
+  await expect(log.getByText("From here on:").locator("..")).toHaveText(/^From here on:.*Codex.*Before that: Claude Code$/);
+  await expect(page.getByText(/^Until now/)).toHaveCount(0);
 });
 
 test("the first tap stops the agent that the owner just started", async ({ page, orchard }) => {

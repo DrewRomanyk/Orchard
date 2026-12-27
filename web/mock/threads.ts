@@ -19,18 +19,20 @@ export interface KeptThread {
   isEnding?: boolean;
   /** The last message when the owner put it away, and until when. Without that it is settled. */
   away?: { newest: number; until?: number | undefined } | undefined;
+  /** Its time has come, and no page showed it since. */
+  back?: string | undefined;
 }
 
 const open = ({ state }: ThreadMessage) => state !== undefined && state !== "answered";
 
-const shown = ({ id, talk, run, status, seen, reads, became = [], handedTo = [], isEnding = false, away }: KeptThread): Thread => {
+const shown = ({ id, talk, run, status, seen, reads, became = [], handedTo = [], isEnding = false, away, back }: KeptThread): Thread => {
   const last = talk.at(-1)!;
   const isAway = away?.newest === last.n && (away.until === undefined || away.until > Date.now());
   const place = status === "working" ? "working" : !isAway ? "yours" : away!.until === undefined ? "settled" : "snoozed";
   const waits = place === "yours" && !isEnding ? talk.find(open) : undefined;
   return {
     id, begins: talk[0]!.text.split("\n", 1)[0]!, newest: last.n, at: last.at, status, place, isEnding,
-    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, became, handedTo, ...(waits && { waits: waits.at }), ...(place === "snoozed" && { until: new Date(away!.until!).toISOString() }), ...(reads && { reads }),
+    unread: talk.some(({ n, from }) => from === "agent" && n > seen), run, became, handedTo, ...(waits && { waits: waits.at }), ...(place === "snoozed" && { until: new Date(away!.until!).toISOString() }), ...(place === "yours" && back !== undefined && { back }), ...(reads && { reads }),
   };
 };
 
@@ -83,21 +85,26 @@ export class Threads {
   }
 
   see(one: KeptThread, newest: number): void {
+    if (newest >= one.talk.at(-1)!.n) one.back = undefined;
     one.seen = Math.max(one.seen, ...one.talk.map(({ n }) => n).filter((n) => n <= newest));
   }
 
   /** Settled, snoozed until a time, or back. */
-  put(one: KeptThread, { newest, away, until }: { newest: number; away: boolean; until?: number }): No | undefined {
+  put(one: KeptThread, { newest, away, until, ...ran }: { newest: number; away: boolean; until?: number; generation?: number; working?: boolean }): No | undefined {
     if (until !== undefined && !away) return ["invalid", "A thread that comes back now needs no time for that."];
     if (until !== undefined && until <= Date.now()) return ["invalid", "This time is over already. Choose a later one."];
-    if (one.talk.at(-1)!.n !== newest || away && one.status === "working") return ["outdated", "The thread has changed."];
+    const { generation = one.run.generation, working = one.status === "working" } = ran;
+    if (one.talk.at(-1)!.n !== newest || generation !== one.run.generation || working !== (one.status === "working") || away && working) return ["outdated", "The thread has changed."];
+    one.back = undefined;
     one.away = away ? { newest, until } : undefined;
     return undefined;
   }
 
   /** Its time has come. */
   wakes(one: KeptThread): void {
-    if (one.away?.until !== undefined) one.away = undefined;
+    if (one.away?.until === undefined) return;
+    one.back = new Date().toISOString();
+    one.away = undefined;
   }
 
   /** The owner had it beside them when they wrote this task. */

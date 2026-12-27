@@ -1703,13 +1703,15 @@ CREATE TABLE IF NOT EXISTS threads (
 ) STRICT;
 
 -- The owner put this thread away when `newest` was its last message. A later one brings it back, and
--- so does the moment `until`, in milliseconds since 1970. Without that it is settled.
+-- so does the moment `until`, in milliseconds since 1970. Without that it is settled. `back` says that
+-- the moment came, whatever the clock says later, and that no page has shown the thread since.
 CREATE TABLE IF NOT EXISTS threads_away (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
     newest INTEGER NOT NULL,
     at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     until INTEGER,
+    back INTEGER NOT NULL DEFAULT 0 CHECK (back IN (0, 1)),
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, id) REFERENCES threads (space, id)
 ) STRICT;
@@ -1810,6 +1812,10 @@ CREATE TRIGGER IF NOT EXISTS threads_seen AFTER UPDATE OF seen ON threads BEGIN
 END;
 
 CREATE TRIGGER IF NOT EXISTS threads_away_insert AFTER INSERT ON threads_away BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS threads_away_update AFTER UPDATE OF back ON threads_away BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
 
