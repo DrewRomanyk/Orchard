@@ -245,12 +245,12 @@ export async function picker(part: Page | Locator): Promise<Locator> {
   const open = ("keyboard" in part ? part : part.page()).getByRole("dialog", { name: new RegExp(`^${PICKER}$`) });
   const all = open.getByRole("button", { name: /^All models/ });
   await expect(all).toBeVisible();
-  if (await all.getAttribute("aria-expanded") === "false") await all.click();
+  if (await all.getAttribute("aria-expanded") === "false") await takeRow(all);
   return open;
 }
 
 /** A line of a long list. It is in sight before the tap, so that nothing scrolls between the press and the release. */
-async function takeRow(row: Locator): Promise<void> {
+export async function takeRow(row: Locator): Promise<void> {
   await row.scrollIntoViewIfNeeded();
   await tapRow(row);
 }

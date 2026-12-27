@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { audit, chosen, dock, expect, picker, test, type Orchard } from "./orchard.ts";
+import { audit, chosen, dock, expect, picker, takeRow, test, type Orchard } from "./orchard.ts";
 
 const start = (page: Page) => page.getByRole("region", { name: "Start Build" });
 const opens = async (page: Page) => { await chosen(start(page)).click(); return page.getByRole("dialog", { name: "Agent and model" }); };
@@ -58,7 +58,7 @@ test("favorites that come late do not turn round what the owner is about to tap"
   // There are none, and a list that is opened then stands open.
   await expect(open).toContainText("No favorites yet.");
   await expect(all).toHaveAttribute("aria-expanded", "false");
-  await all.click();
+  await takeRow(all);
   await expect(row(open, "Codex, GPT Large")).toBeVisible();
 });
 
@@ -243,7 +243,7 @@ test("the picker stays on its side of the button while it grows and shrinks", as
   // It holds its side once it stands still.
   await page.waitForTimeout(300);
   const before = await at();
-  await page.getByRole("button", { name: /^All models/ }).click();
+  await takeRow(page.getByRole("button", { name: /^All models/ }));
   await expect(page.getByText("gpt-n1", { exact: true })).toBeVisible();
   expect(await at()).toBe(before);
   await field.fill("n19");
@@ -283,7 +283,7 @@ test("a picker above its button stays there when its list is folded, although it
   // It holds its side once it stands still.
   await page.waitForTimeout(300);
   const high = (await open.boundingBox())!.height;
-  await all.click();
+  await takeRow(all);
   await expect(all).toHaveAttribute("aria-expanded", "false");
   await page.waitForTimeout(300);
   const box = (await open.boundingBox())!;
@@ -368,7 +368,7 @@ test("the picker stays inside the window at any size, over the page and no part 
     const length = await long();
     const open = await opens(page);
     await expect(row(open, "Codex, GPT Large")).toBeVisible();
-    await open.getByRole("button", { name: /^All models/ }).click();
+    await takeRow(open.getByRole("button", { name: /^All models/ }));
     await expect(open.getByText("gpt-with-a-very-long-name-that-has-no-space-at-all-0", { exact: true })).toBeVisible();
     const box = (await open.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
