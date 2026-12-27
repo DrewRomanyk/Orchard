@@ -236,7 +236,11 @@ test("a thread that was read long ago comes back in sight, however many are newe
   orchard.mock.changed([], [], ["h1"]);
   const turn = (await sidebar(page)).getByRole("list", { name: "Your turn" });
   await expect(turn.getByRole("link").first()).toHaveAccessibleName(/^Should a finished task still show its log\? ?, back from a snooze/);
-  await turn.getByRole("link").first().click();
+  // Newer answers go above it, and it stays in sight until a page showed it.
+  for (let i = 1; i <= 6; i++) orchard.mock.agentReplies(threads.start({ text: `Later ${i}`, accountId: "acc-codex" }).id, "Fine.");
+  orchard.mock.changed([], [], ["h1"]);
+  await expect(turn.getByRole("link").first()).toHaveAccessibleName(/^Later 6/);
+  await (await row(page, "h1")).click();
   await expect.poll(() => orchard.mock.posts.filter(({ path }) => path.endsWith("/h1/seen")).length).toBe(1);
   await expect(await row(page, "h1")).not.toHaveAccessibleName(/back from a snooze/);
 });
@@ -280,6 +284,9 @@ test("many threads leave the projects in sight, and none that waits for the owne
   await more.click();
   await expect(turn.getByRole("link")).toHaveCount(15);
   await audit(page);
+  // Only the list scrolls, and not the drawer around it.
+  const drawer = page.getByRole("dialog").filter({ has: nav });
+  if (test.info().project.name === "phone") expect(await drawer.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   await nav.getByRole("button", { name: "Show fewer" }).click();
   await expect(turn.getByRole("link")).toHaveCount(6);
 });

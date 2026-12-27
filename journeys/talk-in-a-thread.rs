@@ -797,7 +797,10 @@ async fn a_snoozed_thread_comes_back_in_time_or_with_the_next_word() -> Result<(
     let desk = Desk::open().await?;
     let store = &desk.store;
     let (id, agent) = desk.begin("One", order()).await?;
-    let (other, _) = desk.begin("Two", order()).await?;
+    let (other, second) = desk.begin("Two", order()).await?;
+    desk.answers(&second, "Yes").await?;
+    desk.finishes(&second).await?;
+    desk.is_gone(&second).await?;
     let place = async |now| -> Result<ThreadPlace> { Ok(desk.thread(&id).await?.place(now)) };
     assert_eq!(place(0).await?, ThreadPlace::Working);
     desk.answers(&agent, "First").await?;
@@ -816,6 +819,9 @@ async fn a_snoozed_thread_comes_back_in_time_or_with_the_next_word() -> Result<(
     assert_eq!(place(99).await?, ThreadPlace::Snoozed(100));
     assert_eq!(place(100).await?, ThreadPlace::Yours, "also before a sweep");
     let running = desk.thread(&id).await?.run.generation;
+    let longer = Some(Away::Snoozed(200));
+    let beside = shown(&desk.thread(&other).await?);
+    done(store.put_away(tap(), &other, beside, longer).await?);
     let cursor = store.changes("home", None).await?.cursor;
     assert!(!store.wake_threads("home", 99).await?);
     assert_eq!(place(99).await?, ThreadPlace::Snoozed(100));
@@ -827,6 +833,8 @@ async fn a_snoozed_thread_comes_back_in_time_or_with_the_next_word() -> Result<(
         std::slice::from_ref(&id),
         "open pages hear of it"
     );
+    assert_eq!(desk.thread(&other).await?.away, longer, "not over yet");
+    done(store.put_away(tap(), &other, beside, None).await?);
     // Somebody sets the clock back. It has been back already.
     assert_eq!(place(5).await?, ThreadPlace::Yours);
     let view = desk.thread(&id).await?;
