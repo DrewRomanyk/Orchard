@@ -2,6 +2,29 @@ import { useEffect } from "react";
 
 // What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
 
+/** What still fades out above the page. As it goes, it gives the focus back to what opened it. */
+const CLOSING = "[role=dialog][data-closed], [role=menu][data-closed]";
+
+/** Until what the page was told is drawn. */
+const drawn = () => new Promise<void>((done) => requestAnimationFrame(() => setTimeout(done)));
+
+/** Waits until the page has caught up and nothing above it is closing any more. */
+export async function closed(): Promise<void> {
+  await drawn();
+  while (document.querySelector(CLOSING)) {
+    await new Promise<void>((gone) => {
+      const look = new MutationObserver(() => {
+        if (document.querySelector(CLOSING)) return;
+        look.disconnect();
+        gone();
+      });
+      look.observe(document, { subtree: true, childList: true, attributeFilter: ["data-closed"] });
+    });
+    // Only then has it given the focus back.
+    await drawn();
+  }
+}
+
 /** Whether somebody types into this. */
 export const isField = (one: Element | null): one is HTMLElement =>
   one instanceof HTMLTextAreaElement || one instanceof HTMLSelectElement || (one instanceof HTMLInputElement && !["radio", "checkbox", "button"].includes(one.type)) || (one instanceof HTMLElement && one.isContentEditable);

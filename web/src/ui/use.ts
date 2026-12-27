@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command } from "../api/types.ts";
-import { arrive, placing, title, writesElsewhere } from "./focus.ts";
+import { arrive, closed, placing, title, writesElsewhere } from "./focus.ts";
 import { parse } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
@@ -205,8 +205,9 @@ export function useSending(at: string): boolean {
 }
 
 /**
- * Moves the focus once the page has caught up with a change, unless a tap took it somewhere else before that. With a
- * `host` it also waits for something that is drawn only after more reads, however long these take.
+ * Moves the focus once the page has caught up with a change and what lay above it is gone, unless a tap took it somewhere
+ * else before that. With a `host` it also waits for something that is drawn only after more reads, however long these
+ * take, and follows it if one of them draws it anew.
  */
 export function focusOn(id: string | readonly string[], host?: Host): void {
   const find = () => [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility());
@@ -214,14 +215,14 @@ export function focusOn(id: string | readonly string[], host?: Host): void {
   let before: Element | null | undefined;
   const tap = () => { before = document.activeElement; };
   addEventListener("pointerdown", tap, { capture: true, once: true });
-  setTimeout(() => {
+  void closed().then(() => {
     removeEventListener("pointerdown", tap, true);
     const now = document.activeElement;
     if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
     const el = find();
     if (el) arrive(el, {});
-    else if (host) void focusLater(find, host);
-  }, 60);
+    if (host) void (el ? follow(el, find, host) : focusLater(find, host));
+  });
 }
 
 /** Whatever the owner does meanwhile says that they went on, and then the focus stays with them. */
@@ -238,10 +239,26 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
       // The title of a page takes the focus as it comes, which is no step of the owner.
       if (wentOn || location.hash !== at || (now !== from && now !== document.body && now !== title())) return;
       const el = find();
-      if (el) return arrive(el, {});
+      if (el) {
+        arrive(el, {});
+        return void follow(el, find, host);
+      }
     }
   } finally {
     for (const kind of kinds) removeEventListener(kind, acts, true);
+  }
+}
+
+/** A read that is still on its way can put another element in the place of `el`. The owner may write there already, so the new one goes on where they were. */
+async function follow(el: HTMLElement, find: () => HTMLElement | null | undefined, host: Host): Promise<void> {
+  const at = location.hash;
+  while (document.activeElement === el && await host.nextArrived()) {
+    if (el.isConnected) continue;
+    const next = find();
+    if (location.hash !== at || document.activeElement !== document.body || !next) return;
+    arrive(next, {});
+    if (el instanceof HTMLTextAreaElement && next instanceof HTMLTextAreaElement) next.setSelectionRange(el.selectionStart, el.selectionEnd);
+    el = next;
   }
 }
 

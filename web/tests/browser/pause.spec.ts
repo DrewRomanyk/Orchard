@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, needsYou, pick, sidebar, standing, test, type Orchard, takes } from "./orchard.ts";
+import { audit, dock, expect, needsYou, pick, sidebar, standing, styled, test, type Orchard, takes } from "./orchard.ts";
 
 // In a paused project only the owner's own taps start anything, and nothing in it asks them.
 
@@ -347,4 +347,19 @@ test("with nobody at work one tap in the menu pauses a project, and nobody is as
   await more(page).click();
   await expect(page.getByRole("menuitem", { name: "New initiative" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Pause" })).toHaveCount(0);
+});
+
+test("the card of the pause gets the focus, also if the project arrives after a slow menu is gone", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack");
+  await styled(page, "[role=menu] { transition-duration: 500ms !important; }");
+  let arrive = () => {};
+  const free = new Promise<void>((done) => (arrive = done));
+  await page.route("**/api/projects", async (route) => { await free; await route.continue(); });
+  await pick(page, "Pause");
+  // The menu gives the focus back to its button, which is no step of the owner.
+  await expect(page.locator("[role=menu]")).toHaveCount(0);
+  await expect(more(page)).toBeFocused();
+  await expect(card(page)).toHaveCount(0);
+  arrive();
+  await expect(card(page).getByRole("heading", { name: "Paused" })).toBeFocused();
 });
