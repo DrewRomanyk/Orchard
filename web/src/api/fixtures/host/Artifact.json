@@ -314,6 +314,13 @@
       }
     ],
     "state": "known",
+    "steps": [
+      {
+        "reached": true,
+        "shows": "test",
+        "title": "Tested"
+      }
+    ],
     "title": "New menu",
     "unseen": 2,
     "version": "9c1d",
@@ -617,6 +624,13 @@
       }
     ],
     "state": "new",
+    "steps": [
+      {
+        "reached": true,
+        "shows": "test",
+        "title": "Tested"
+      }
+    ],
     "title": "New menu",
     "unseen": 2
   }

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { HelpRequest, Phase, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { Check } from "../components/icons.tsx";
 import { ROWS } from "../components/row.tsx";
@@ -60,12 +61,18 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const dropped = task.stage === "dropped";
   const above = typeof at !== "string" || at === "ok";
   const alone = at !== "design" && hasBar(named, task);
-  if (dropped && !named) return null;
+  // Nobody decides them any more, but what stayed open is said.
+  const left = dropped ? task.requests.filter((one) => one.state === "open" && one !== named?.request) : [];
+  if (dropped && !named && left.length === 0) return null;
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
       {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" />Nothing needs you now.</p>}
       {named && at !== "design" && <Question key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
+      {left.map((one) => {
+        const its = task.phaseDetails.find(({ id }) => id === one.phaseId);
+        return its && <Question key={one.id} request={one} phase={its} view={view} correcting={false} correct={() => undefined} />;
+      })}
       {!alone && !dropped && (at === "design" ? <DesignAsks view={view} phase={phase} />
         : phase && (typeof at !== "string" || at === "ok") ? <PhaseBody key={phase.id} phase={phase} view={view} except={named?.request} result={<ResultAsks phase={phase} />} />
         : typeof at === "string" && at !== "ok" && <Sent at={at} view={view} looking={looking} look={look} />)}
@@ -86,7 +93,7 @@ function DesignAsks({ view, phase }: { view: TaskView; phase: Phase | undefined 
     <>
       <div>
         <p className="font-semibold">{draft ? `Your edit of r${draft.after} is not saved yet` : `r${latest.number} of the design waits for your yes`}</p>
-        <p className="text-muted-foreground">{publication ? `The work goes on with r${publication.revision} until then.` : "No work starts before that."} <button type="button" className="link" onClick={() => leadTo("design")}>Read it below</button></p>
+        <p className="text-muted-foreground">{publication ? `The work goes on with r${publication.revision} until then.` : "No work starts before that."} <Button variant="link" className="h-auto px-0" onClick={() => leadTo("design")}>Read it below</Button></p>
       </div>
       {waits && <ul className={ROWS}><li className={LINE}><a className={LINK} href={href(["tasks", task.id], { phase: waits.id })}><Inert text={waits.name} /></a><span className="text-sm text-muted-foreground">Waits for you too</span></li></ul>}
     </>
@@ -102,7 +109,7 @@ function ResultAsks({ phase }: { phase: Phase }) {
   return (
     <div>
       <p className="font-semibold">{again ? <Inert text={again.says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
-      <p className="text-muted-foreground">Commit <code>{short(result.commit)}</code>. <button type="button" className="link" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</button></p>
+      <p className="text-muted-foreground">Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
     </div>
   );
 }

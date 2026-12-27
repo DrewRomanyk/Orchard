@@ -171,6 +171,7 @@
         "take": "git …"
       }
     },
+    "review": true,
     "run": {
       "accountId": "codex",
       "asks": {

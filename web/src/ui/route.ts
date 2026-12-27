@@ -59,6 +59,8 @@ interface Entry {
   from?: string;
   /** A step that Back should undo, such as opening a tab of a task. */
   opened?: boolean;
+  /** Where the owner was when they opened what Back takes away again. */
+  spot?: Spot;
 }
 
 /** Where the owner was on a page, and which link they left it by. */
@@ -136,7 +138,7 @@ export function openAddress(later: (code: string) => void): string | undefined {
     entry = old ?? { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash };
     if (!old || browser()?.canGoForward === false) last = entry.at;
     if (!old) history.replaceState(entry, "");
-    goal = old && spots.get(old.key);
+    goal = old && (spots.get(old.key) ?? old.spot);
     const code = takeCode();
     const { path } = place;
     // Back to a page that was left before it was loaded again also starts at the top.
@@ -186,6 +188,7 @@ export function go(to: string, { replace = false, opened, closes = false }: { re
     history.replaceState(entry, "", to);
   } else {
     leave();
+    if (opened) history.replaceState({ ...entry, spot: spots.get(entry.key) }, "");
     entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}) };
     last = entry.at;
     history.pushState(entry, "", to);

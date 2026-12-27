@@ -78,7 +78,7 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
 
   mock.sent(task);
   await expect(standing(page)).toContainText("Accepted, on its way");
-  await expect(step(page, "Checks and reviewers")).toHaveAttribute("aria-current", "step");
+  await expect(step(page, "Pull request")).toHaveAttribute("aria-current", "step");
   const link = part.getByRole("link", { name: "GitHub" });
   await expect(link).toHaveAttribute("href", "https://github.com/tide/timer/pull/7");
   await expect(part).toContainText("Open");
@@ -92,7 +92,7 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   task.plan.words.push({ ...merged, number: merged.number + 1, reached: false });
   task.stage = "on_its_way";
   mock.changed([task.id], [task.projectId]);
-  await expect(step(page, "Merged"), "nobody got there yet").toHaveCount(0);
+  await expect(step(page, "Merged"), "nobody got there yet").toHaveText(/, later$/);
 });
 
 function sends() {
@@ -493,7 +493,7 @@ test("the card says what is true of a pull request once the task went on", async
   const word = { point: "merged" as const, resultId: "res-index-r", at: "2026-12-23T11:00:00Z", readAt: "2026-12-23T11:00:00Z", fresh: true, proof: "" };
   await says("Marked as not merged in next.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }]; mock.merged(task.id); });
   expect(task.stage).toBe("on_its_way");
-  await expect(step(page, "Merged")).toHaveCount(0);
+  await expect(step(page, "Merged")).toHaveText(/, later$/);
   const known = await more(page, "Say whether it is merged…");
   await expect(known.getByRole("region", { name: "Is it merged?" })).toContainText("Counts as not merged.");
   await page.keyboard.press("Escape");

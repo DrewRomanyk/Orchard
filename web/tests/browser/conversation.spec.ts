@@ -169,7 +169,7 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   const { mock } = orchard;
   const [phase] = mock.phase("t-pays-review");
   Object.assign(phase.run!, { asks: { effort: "high" }, models: [{ name: "claude-opus-5-6", answered: true }] });
-  await orchard.open("tasks/t-pays");
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const in_ = (box: Locator) => box.locator('span[title="Claude Code"]').first();
   const field = page.locator("[data-slot=decide]");
   for (const box of [field, page.getByRole("log")]) {
@@ -208,7 +208,7 @@ test("Home and the work name the model of whoever is at work", async ({ page, or
 });
 
 test("the field of a task at work sends, says when that is read, and stops only without words", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-pays");
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const bar = page.locator("[data-slot=decide]");
   const box = bar.getByLabel("Tell the worker something");
   const [send, stop] = ["Send", "Stop"].map((name) => bar.getByRole("button", { name, exact: true }));
@@ -229,7 +229,7 @@ test("the field of a task at work sends, says when that is read, and stops only 
 
 test("whoever wrote to a task at work finds Send there also when the design is approved again meanwhile, and never Stop", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("tasks/t-pays");
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const bar = page.locator("[data-slot=decide]");
   const [send, stop] = ["Send", "Stop"].map((name) => bar.getByRole("button", { name, exact: true }));
   await bar.getByLabel("Tell the worker something").fill("Look at the flag first");

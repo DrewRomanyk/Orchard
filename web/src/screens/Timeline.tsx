@@ -50,8 +50,10 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
     <ol aria-label="The way of this task" className="grid list-none grid-cols-[minmax(0,1fr)] gap-3 @2xl:auto-cols-fr @2xl:grid-flow-col @2xl:grid-cols-none">
       {phases.map(({ key, word, steps, talk }) => {
         const all = steps.map((step) => ({ step, at: task.stage === "dropped" && step.is === "now" ? { is: "left", state: "dropped" } as const : atOf(step, asks, now?.state) }));
-        // Something in the inbox can be about a flag itself, and not about one of its steps.
-        const says = wordOf([...all.map(({ at }) => at), ...(key === "rollout" && asks.has("rollout") ? [{ is: "needs", state: asks.get("rollout") } as const] : [])]);
+        // Something in the inbox can be about a flag or a pull request itself, and not about one of these steps.
+        const about = { design: undefined, build: "pull-request", rollout: "rollout" }[key];
+        const own = about !== undefined && !steps.some((step) => step.key === about) ? asks.get(about) : undefined;
+        const says = wordOf([...all.map(({ at }) => at), ...(own ? [{ is: "needs", state: own } as const] : [])]);
         return (
           <li key={key} className={cn("flex min-w-0 flex-col gap-1.5 rounded-lg border bg-background px-3.5 pt-2.5 pb-3", says ? EDGE[says] ?? "border-border" : "border-border")}>
             <div className="flex items-center justify-between gap-2">
@@ -64,7 +66,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
               </h2>
               {says && <span className={cn("shrink-0 text-sm font-semibold", INK[says] ?? "text-muted-foreground")}>{says}</span>}
             </div>
-            <ol aria-label={`Steps of ${word}`} className="grid list-none grid-cols-[minmax(0,1fr)] gap-0.5 text-sm">
+            <ol aria-label={`Steps of ${word}`} className="flex list-none flex-wrap gap-x-4 gap-y-0.5 text-sm @2xl:grid @2xl:grid-cols-[minmax(0,1fr)]">
               {all.map(({ step, at }) => <Step key={step.key} step={step} at={at} />)}
             </ol>
             {key === "design" && task.cameFrom && <FromThread task={task} accounts={accounts} />}
@@ -79,7 +81,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
 function Step({ step: { word, says }, at: { is, state } }: { step: PhaseStep; at: At }) {
   const end = is === "needs" ? stateWord[state as keyof typeof stateWord] : is === "left" ? "Left out" : says;
   return (
-    <li aria-current={is === "now" || is === "needs" ? "step" : undefined} className={cn("flex min-h-6 items-center gap-2", is === "later" && "text-muted-foreground")}>
+    <li aria-current={is === "now" || is === "needs" ? "step" : undefined} className={cn("flex min-h-6 max-w-full items-center gap-2", is === "later" && "text-muted-foreground")}>
       {state && !(is === "later") ? <Glyph state={state} /> : <span aria-hidden="true" className="m-0.25 size-3.5 shrink-0 rounded-full border-[1.5px] border-border" />}
       <span className={cn("min-w-0 flex-1 truncate", (is === "now" || is === "needs") && "font-semibold")}><Inert text={word} /></span>
       {end !== undefined && <span className={cn("max-w-3/5 shrink-0 truncate", is === "needs" ? "font-semibold text-needs" : "text-muted-foreground")}><Inert text={end} /></span>}
@@ -88,7 +90,7 @@ function Step({ step: { word, says }, at: { is, state } }: { step: PhaseStep; at
   );
 }
 
-const STRIP = "mt-auto flex min-h-8.5 items-center gap-2 rounded-md border border-border bg-background px-2.5 text-sm text-foreground no-underline hover:bg-hover aria-[current=true]:border-primary aria-[current=true]:bg-accent touch:min-h-touch";
+const STRIP = "mt-auto flex min-h-8.5 flex-wrap items-center gap-x-2 rounded-md border border-border bg-background px-2.5 text-sm text-foreground no-underline hover:bg-hover aria-[current=true]:border-primary aria-[current=true]:bg-accent touch:min-h-touch";
 
 /** Leads to the one conversation of a phase, with the agent that it is with. */
 function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undefined }) {
@@ -96,7 +98,7 @@ function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undef
   const account = accounts?.find(({ id }) => id === run.accountId);
   return (
     <PanelLink panel={panelOf("talk", phase)} className={STRIP}>
-      <span className="min-w-0 flex-1 truncate font-semibold">{account ? <Agent account={account} of={run} /> : <Inert text={accountName(accounts, run.accountId)} />}</span>
+      <span className="min-w-0 flex-1 basis-1/3 truncate font-semibold">{account ? <Agent account={account} of={run} /> : <Inert text={accountName(accounts, run.accountId)} />}</span>
       {isRunning(phase) && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-working" />}
       <End>Conversation</End>
     </PanelLink>
@@ -109,10 +111,10 @@ function FromThread({ task, accounts }: { task: Task; accounts: Account[] | unde
   const account = accounts?.find(({ id }) => id === run?.accountId);
   return (
     <PanelLink panel={`thread.${threadId}`} title={begins} className={STRIP}>
-      <span className="min-w-0 flex-1 truncate font-semibold">{account ? <Agent account={account} of={run} /> : <Inert text={begins} />}</span>
+      <span className="min-w-0 flex-1 basis-1/3 truncate font-semibold">{account ? <Agent account={account} of={run} /> : <Inert text={begins} />}</span>
       <End>Thread</End>
     </PanelLink>
   );
 }
 
-const End = ({ children }: { children: string }) => <span className="flex shrink-0 items-center gap-1 text-muted-foreground"><Talk className="size-3.5" />{children}<ChevronRight className="size-3.5" /></span>;
+const End = ({ children }: { children: string }) => <span className="flex min-w-0 items-center gap-1 text-muted-foreground"><Talk className="size-3.5 shrink-0" /><span className="truncate">{children}</span><ChevronRight className="size-3.5 shrink-0" /></span>;

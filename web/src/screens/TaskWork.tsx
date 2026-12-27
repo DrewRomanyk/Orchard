@@ -41,7 +41,7 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
   const others = task.phaseDetails.filter((one) => one.run && !isReviewer(task, one));
   return (
     <>
-      <h3 id="talk" tabIndex={-1} className="sr-only">What the worker did</h3>
+      <h2 id="talk" tabIndex={-1} className="sr-only">What the worker did</h2>
       {others.length > 1 && (
         <nav aria-label="Steps with a conversation" className="flex flex-wrap gap-2">
           {others.map((one) => <ToMade key={one.id} what="talk" phase={one} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}><Inert text={one.name} /></ToMade>)}

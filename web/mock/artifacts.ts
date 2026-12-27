@@ -80,7 +80,7 @@ const reading = (kindId: string, values: Record<string, string | number | boolea
     return { name, title, type, ...(value !== undefined && { value }), ...(valueTitle !== undefined && { valueTitle }), ...(tone && { tone }) };
   });
 
-type Kept = Omit<T.Artifact, "kindFields" | "rules" | "can" | "panel" | "asks" | "unseen"> & {
+type Kept = Omit<T.Artifact, "kindFields" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen"> & {
   seen: number;
   /** News up to this one waits for nobody. To see news settles nothing, so this stays. */
   over: number;
@@ -284,7 +284,7 @@ export class Artifacts {
       }) }];
     });
     const { seen: _, over: __, ...rest } = one;
-    const { asks, unseen } = this.#summary(one);
+    const { asks, steps, unseen } = this.#summary(one);
     const panel = kind.hasPanel && kind.agreedAt !== undefined && this.#panelOf(kind.id) !== undefined;
     let address = [...this.#panels].find(([, of]) => of === id)?.[0];
     if (panel && address === undefined) this.#panels.set((address = `/panels/${randomUUID()}`), id);
@@ -293,7 +293,7 @@ export class Artifacts {
       return byItself.length ? { ...link, byItself } : link;
     });
     const byItself = this.#thenThere(one);
-    return { ...rest, links, ...(byItself.length && { byItself }), asks, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
+    return { ...rest, links, ...(byItself.length && { byItself }), asks, steps, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
   }
 
   #panelOf = (kind: string): string | undefined => this.files.get(kind) ?? (PANELS[kind] === undefined ? undefined : file(PANELS[kind]));

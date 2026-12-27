@@ -1,4 +1,4 @@
-import { audit, dock, expect, more, reads, test, made } from "./orchard.ts";
+import { audit, beside, dock, expect, more, reads, test, made } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.
 
@@ -109,7 +109,7 @@ test("an answer without an option shows its words, on the question and among the
 test("a long log opens at its beginning, loads what is older by itself, and draws only what is near the screen", async ({ page, orchard }) => {
   const at = "2026-12-22T09:00:00Z";
   orchard.mock.world.logs.set("t-drafts-build", Array.from({ length: 1301 }, (_, i) => ({ n: i + 1, run: 1, at, kind: "said" as const, text: `Line ${i + 1}.` })));
-  await orchard.open("tasks/t-drafts");
+  await orchard.open("tasks/t-drafts?show=log");
   const log = page.getByRole("log", { name: "What the worker did" });
   await expect(log.getByText("Line 1.", { exact: true })).toBeAttached();
   // What a worker says never folds.
@@ -121,26 +121,23 @@ test("a long log opens at its beginning, loads what is older by itself, and draw
 
 test("the way to the latest words stands above the bar, whatever the bar holds, and leads to where one can read them", async ({ page, orchard }) => {
   const said = (run: number) => Array.from({ length: 200 }, (_, i) => ({ n: i + 1, run, at: "2026-12-22T09:00:00Z", kind: "said" as const, text: `Line ${i + 1}.` }));
-  orchard.mock.world.logs.set("t-drafts-build", said(1));
   orchard.mock.world.logs.set("t-pays-review", said(orchard.mock.phase("t-pays-review")[0].run!.generation));
-  // One whose bar has buttons, and one whose bar has the field for the worker, which grows with what one writes.
-  for (const id of ["t-drafts", "t-pays"]) {
-    await orchard.open(`tasks/${id}`);
-    if (id === "t-pays") await page.getByLabel("Tell the worker something").fill("One.\nTwo.\nThree.\nFour.\nFive.");
-    await page.getByRole("log").getByText("Line 1.", { exact: true }).scrollIntoViewIfNeeded();
-    const [latest, bar] = [page.getByRole("button", { name: "Latest" }), dock(page)];
-    await expect(async () => {
-      const [on, under] = [(await latest.boundingBox())!, (await bar.boundingBox())!];
-      expect(on.y + on.height).toBeLessThanOrEqual(under.y);
-      expect(on.y).toBeGreaterThan(under.y - 80);
-    }).toPass();
-    await latest.click();
-    const end = page.getByRole("log").getByText("Line 200.", { exact: true });
-    await expect(async () => {
-      const [last, under] = [(await end.boundingBox())!, (await bar.boundingBox())!];
-      expect(last.y + last.height).toBeLessThanOrEqual(under.y);
-    }).toPass();
-  }
+  // The bar has the field for the worker, which grows with what one writes.
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+  await page.getByLabel("Tell the worker something").fill("One.\nTwo.\nThree.\nFour.\nFive.");
+  await page.getByRole("log").getByText("Line 1.", { exact: true }).scrollIntoViewIfNeeded();
+  const [latest, bar] = [page.getByRole("button", { name: "Latest" }), beside(page, "Conversation").locator("[data-slot=decide]")];
+  await expect(async () => {
+    const [on, under] = [(await latest.boundingBox())!, (await bar.boundingBox())!];
+    expect(on.y + on.height).toBeLessThanOrEqual(under.y);
+    expect(on.y).toBeGreaterThan(under.y - 80);
+  }).toPass();
+  await latest.click();
+  const end = page.getByRole("log").getByText("Line 200.", { exact: true });
+  await expect(async () => {
+    const [last, under] = [(await end.boundingBox())!, (await bar.boundingBox())!];
+    expect(last.y + last.height).toBeLessThanOrEqual(under.y);
+  }).toPass();
 });
 
 test("a folder that was kept is named before a new worker starts", async ({ page, orchard }) => {

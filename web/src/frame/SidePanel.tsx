@@ -129,7 +129,9 @@ export function usePanelFocus(panel: string | undefined, page: string, room: boo
     if (document.activeElement !== document.body) return;
     const from = opener.current;
     // Safari gives a link that one taps no focus.
-    const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === from?.at);
+    // After the page loaded again nobody knows what opened it, but what leads to it is there.
+    const at = from?.at ?? withPanel(hash, was.panel);
+    const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === at);
     const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : link ?? instead();
     back?.focus({ preventScroll: true });
   }, [panel, page, room, hash]);

@@ -4,13 +4,14 @@ import { Button } from "../components/button.tsx";
 import { ChevronRight, Outside, PullRequest as Pull } from "../components/icons.tsx";
 import { ROWS } from "../components/row.tsx";
 import { Inert } from "../text/Text.tsx";
-import { isReviewer } from "../ui/phases.ts";
+import { isReviewer, pullsOf } from "../ui/phases.ts";
 import { More, Quote } from "../ui/parts.tsx";
 import { isLast } from "../ui/way.ts";
 import { count, isRunning, short } from "../ui/words.ts";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { Notes, Others } from "./Asked.tsx";
+import { OutsideCard } from "./OutsideCard.tsx";
 import { Part } from "./Part.tsx";
 import { addressOf, standsOf } from "./PullRequest.tsx";
 import { PrBadge } from "./PullState.tsx";
@@ -38,6 +39,7 @@ export function Changes({ view, artifacts, bar, named, asked }: { view: TaskView
     <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={made.length === 0 && "Nothing yet"}>
       {task.review && <Reviews of={task.review} projectId={task.projectId} />}
       {sent && <There sent={sent} view={view} artifacts={artifacts} />}
+      {pullsOf(task).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />)}
       {made.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : "Work begins after you approve the design."}</p>}
       {made.length > 0 && (
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
@@ -64,7 +66,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
         {newer && <MadeRows phase={phase} commit={newer.commit} view={view} />}
         {/* What it does now stands above, and with it what it tried before. */}
         {["result", "done", "left_out"].includes(phase.status) && <Tried phase={phase} view={view} />}
-        {result && <Result key={result.id} result={result} phase={phase} view={view} bar={bar} />}
+        {result && <Result result={result} phase={phase} view={view} bar={bar} />}
         {!above && view.task.stage !== "dropped" && <Notes phase={phase} />}
         {!above && <Others of={view.task.requests.filter(({ phaseId }) => phaseId === phase.id)} task={view.task} />}
       </div>

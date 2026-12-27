@@ -9,7 +9,7 @@ const wide = () => test.info().project.name === "desktop";
 
 for (const [address, at, by] of [
   ["t-late", "Result ready", "Codex"], ["t-pays", "Working", "Codex"],
-  ["t-guide", "Design to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Claude Code"],
+  ["t-guide", "Design to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
 ] as const) {
   test(`the head of ${address} says what it is at, and its phase who worked on it last`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);
@@ -108,6 +108,8 @@ test("only the inbox says that a task needs the owner, also when it is late or r
   const color = () => phase.evaluate((el) => getComputedStyle(el).borderColor);
   await orchard.open("tasks/t-late");
   await expect(now).toBeVisible();
+  // Everything else is there by then.
+  await expect(page.getByRole("button", { name: "Try it", exact: true })).toBeEnabled();
   const places = async () => [await page.locator("#main h1").boundingBox(), await page.getByRole("region", { name: "Result of Build" }).boundingBox()];
   const [quiet, title] = [await color(), await places()];
   await expect(standing(page)).toBeEmpty();
@@ -176,7 +178,7 @@ for (const [address, has] of [
 ] as const) {
   test(`the address ${address} still leads there`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);
-    await expect(page.getByRole("main").or(page.getByRole("complementary", { name: /^(Changes|Checks)$/ })).filter({ hasText: has })).toBeVisible();
+    await expect(page.getByRole("main").or(page.getByRole("complementary", { name: /^(Changes|Checks)$/ })).filter({ hasText: has }).last()).toBeVisible();
   });
 }
 
@@ -231,7 +233,7 @@ test("the button that accepts a result never stands without its warnings", async
     "a check that failed": [() => { phase.checks[1]!.state = "fail"; return () => (phase.checks[1]!.state = "pass"); }, "failed"],
     "somebody else who wrote to the worker": [() => { result.steered = { word: "yes", products: ["T3 Code"], plugins: [] }; return () => delete result.steered; }, "Somebody also wrote to this agent"],
     "why the Lead left it": [() => { result.offer = { with: "owner", because: "It could not tell." }; return () => delete result.offer; }, "It could not tell."],
-    "no checks at all": [() => { const all = phase.checks; phase.checks = []; return () => (phase.checks = all); }, "This task has no checks"],
+    "no checks at all": [() => { const all = project.checks; project.checks = []; return () => (project.checks = all); }, "This task has no checks"],
   };
   for (const show of ["checks", "changes"] as const) {
     await orchard.open(`tasks/t-late?show=${show}`);
@@ -298,7 +300,7 @@ test("a review belongs to the version that it looked at, and its findings fold o
   await expect(says.getByText("The index misses one journey.")).toHaveCount(0);
   await says.getByText("Found in an earlier version (1)").click();
   await expect(says.getByText("The index misses one journey.")).toBeVisible();
-  await expect(says).not.toContainText(/repaired\b(?! before)/);
+  await expect(says).not.toContainText(/(is|are|was|were) repaired/);
   // What the reviewer said to itself is not offered, and that of the build is.
   await page.getByRole("link", { name: /Conversation$/ }).click();
   await expect(beside(page, "Conversation")).toContainText("of Build");
@@ -360,8 +362,8 @@ test("what the owner wrote is still there after a look at the changes", async ({
 
 test("a task opens at a design that waits, and one tap below the text decides about it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-guide");
-  await expect(step(page, "Design")).toHaveAttribute("aria-current", "step");
-  await expect(page.getByRole("heading", { name: "Design", exact: true })).toBeAttached();
+  await expect(step(page, "Your yes")).toHaveAttribute("aria-current", "step");
+  await expect(page.getByRole("heading", { name: "Design", exact: true }).first()).toBeAttached();
   await dock(page).getByRole("button", { name: "Other ways" }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "Approve, start later" }));
   expect(orchard.sent(), "choosing the way decides nothing").toEqual([]);

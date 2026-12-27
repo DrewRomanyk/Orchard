@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, more, needsYou, standing, startLater, step, test, takes, made } from "./orchard.ts";
+import { audit, beside, dock, expect, more, needsYou, standing, startLater, step, test, takes, made } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -199,7 +199,7 @@ test("approve exactly the revision on screen after a protected edit", async ({ p
   await audit(page);
   await (await startLater(page)).click();
   await expect(standing(page)).toContainText("Ready to continue");
-  await page.getByRole("region", { name: "What else there is" }).getByRole("link", { name: /Should the journey/ }).click();
+  await page.getByRole("region", { name: "Other questions" }).getByRole("link", { name: /Should the journey/ }).click();
   await expect(page.getByRole("article", { name: /Should the journey/ })).toContainText("Closed without an answer. You approved r4.");
   await page.getByRole("link", { name: "Design", exact: true }).click();
   await expect(design).toContainText("Approved r4");
@@ -286,9 +286,12 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-codex", publication: 1, generation: 0 });
 
-  const stop = dock(page).getByRole("button", { name: "Stop", exact: true });
+  await page.getByRole("link", { name: /Conversation$/ }).click();
+  const stop = beside(page, "Conversation").getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toHaveAttribute("title", /It has not saved anything yet/);
   await stop.click();
+  await expect(stop).toHaveCount(0);
+  await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(standing(page)).toContainText("Stopped");
   await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("You stopped it.");
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/phases/t-logs-build/stop", body: { generation: 1 } });
@@ -304,12 +307,14 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   await expect(go).toHaveAttribute("aria-disabled", "false");
 
   await next.getByRole("link", { name: "See what was set aside" }).click();
-  await expect(page.getByRole("main")).toContainText("Unfinished edits from after the last save.");
-  await expect(page.getByRole("main")).toContainText("TODO same date for every file");
+  await expect(beside(page, "Changes")).toContainText("Unfinished edits from after the last save.");
+  await expect(beside(page, "Changes")).toContainText("TODO same date for every file");
   await page.goBack();
   await expect(next.getByRole("link", { name: "See what was set aside" })).toBeFocused();
-  // It failed, so what it did is open.
+  await expect(next).toContainText("Usage limit reached. It resets at 23:40.");
+  await page.getByRole("link", { name: /Conversation$/ }).click();
   await expect(page.getByRole("log")).toContainText("Usage limit reached. It resets at 23:40.");
+  await page.goBack();
   await go.click();
   await expect(standing(page)).toContainText("Working");
   expect(orchard.sent()[0]!.body).toMatchObject({ generation: 1, save: 2, setAside: "refs/orchard/aside/t-drafts-build/1" });
@@ -322,7 +327,7 @@ test("accepting a commit over a failed check takes a second, plain step", async 
   await expect(result(page)).toContainText("Recovery journey failed");
   await expect(result(page)).toContainText("Not tried with two Orchards on one computer.");
   await result(page).getByRole("link", { name: /^Checks/ }).click();
-  const main = page.getByRole("main");
+  const main = beside(page, "Checks");
   await expect(main).toContainText("late_save_after_restart ... FAILED");
   await expect(main).toContainText("Outdated claim");
   await expect(main).toContainText("These are the worker’s own claims. Orchard did not check them.");
@@ -406,10 +411,11 @@ test("ask for changes in one tap, and the worker goes on with the words", async 
   const [phase, task] = orchard.mock.phase("t-late-build");
   phase.waiting = [];
   orchard.mock.changed([task.id], []);
+  await made(page, "Build");
   await expect(result(page).getByRole("group", { name: "With the note" }).getByRole("listitem")).toHaveCount(2);
   // The next result may have the same commit, but these claims were for the one that went back.
   await result(page).getByRole("link", { name: /^Checks/ }).click();
-  await expect(page.getByRole("main")).toContainText("Outdated claimFor an earlier result of a41f09c");
+  await expect(beside(page, "Checks")).toContainText("Outdated claimFor an earlier result of a41f09c");
 });
 
 test("a result for an earlier approval cannot be accepted", async ({ page, orchard }) => {
@@ -462,7 +468,7 @@ test("the offline message stays in sight on every page of a task", async ({ page
   await expect(result(page)).toBeVisible();
   // They are read before, because nothing new can be read then.
   await result(page).getByRole("link", { name: /^Checks/ }).click();
-  await expect(page.getByRole("main")).toContainText("late_save_after_restart ... FAILED");
+  await expect(beside(page, "Checks")).toContainText("late_save_after_restart ... FAILED");
   await page.goBack();
   orchard.mock.stop();
   const message = page.getByText("Orchard is not answering.");
@@ -473,7 +479,7 @@ test("the offline message stays in sight on every page of a task", async ({ page
   });
   expect(await covered()).toBe(false);
   await result(page).getByRole("link", { name: /^Checks/ }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Checks");
+  await expect(beside(page, "Checks")).toBeVisible();
   for (const scrolled of [0, 100_000]) {
     await page.evaluate((y) => scrollTo(0, y), scrolled);
     await expect(message).toBeInViewport({ ratio: 1 });
@@ -528,7 +534,7 @@ test("text from a worker stays text", async ({ page, orchard }) => {
   orchard.mock.world.changes.get("t-late-build")![0]!.patch = `@@ ${nasty}\n+${nasty}\n-${nasty}`;
   orchard.mock.addRevision(task, `# ${nasty}\n\n- ${nasty}\n\n${nasty}`, nasty);
 
-  const pages = [["", "Home"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, { changes: "Changes", checks: "Checks" }[s] ?? "[U+202E]evorppa"])];
+  const pages = [["", "Home"], ["projects/prj-orchard", "Orchard"], ...["design", "changes", "checks", "log"].map((s) => [`tasks/t-late?show=${s}`, (test.info().project.name === "phone" ? { changes: "Changes", checks: "Checks", log: "Conversation" }[s] : undefined) ?? "[U+202E]evorppa"])];
   for (const [address, heading] of pages) {
     await orchard.open(address);
     // The sidebar has the text too, also while the page still loads.
@@ -536,7 +542,7 @@ test("text from a worker stays text", async ({ page, orchard }) => {
     await expect(page.getByText("[U+202E]evorppa").first()).toBeVisible();
     await audit(page);
     // Only the page around the bar has a style of its own, which is the height of the bar.
-    expect(await page.locator("img, iframe, a[href*=evil], [style]:not(:has(> #dock))").count()).toBe(0);
+    expect(await page.locator("img, iframe, a[href*=evil], [style]:not(:has(> #dock, > #dock-beside))").count()).toBe(0);
     for (const style of await page.locator("[style]").evaluateAll((all) => all.map((one) => one.getAttribute("style")))) expect(style).toMatch(/^--dock: \d+px;$/);
     expect(await page.content()).not.toMatch(/[\u202E\u0000\u001b]/);
   }
@@ -551,8 +557,8 @@ test("Back from the changes gives your place back", async ({ page, orchard }) =>
   const before = await page.evaluate(() => scrollY);
   expect(before).toBeGreaterThan(100);
   await link.click();
-  await expect(page.getByRole("main")).toContainText("crates/store/src/saves.rs");
-  await expect(page.getByRole("heading", { level: 1 })).toBeInViewport({ ratio: 1 });
+  await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");
+  await expect(beside(page, "Changes").getByRole("heading", { name: /^Changes/ })).toBeInViewport({ ratio: 1 });
   await page.goBack();
   await expect(link).toBeFocused();
   expect(await page.evaluate(() => scrollY)).toBe(before);

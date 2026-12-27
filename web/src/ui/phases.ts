@@ -22,6 +22,10 @@ export interface TaskPhase {
 }
 
 export const isFlag = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "flag";
+const isPull = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "pull_request";
+/** Those that Orchard did not open itself. The one that it opened stands with what it sent. */
+export const pullsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isPull(artifact) && !(task.pullRequest?.state === "opened" && task.pullRequest.artifactId === artifact.id));
+export const hasOwnPart = (artifact: Pick<ArtifactSummary, "icon">): boolean => isFlag(artifact) || isPull(artifact);
 export const flagsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isFlag(artifact));
 export const hasRollout = (task: Task): boolean => task.plan.flag !== undefined || flagsOf(task).length > 0;
 
@@ -92,8 +96,8 @@ function rolloutSteps(task: Task): PhaseStep[] {
 export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem, "kind" | "phaseId" | "artifactId">): string | undefined {
   if (kind === "approve_design") return "design";
   if (artifactId !== undefined) {
-    if (artifactId === task.pullRequest?.artifactId) return "pull-request";
-    return flagsOf(task).some(({ artifact }) => artifact.id === artifactId) ? "rollout" : undefined;
+    const about = task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact;
+    return about && (isPull(about) ? "pull-request" : isFlag(about) ? "rollout" : undefined);
   }
   if (kind === "pull_request" || kind === "wish") return "pull-request";
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);

@@ -9,7 +9,7 @@ import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
 import { firstFields, whatItIs } from "../ui/kinds.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
-import { isFlag } from "../ui/phases.ts";
+import { hasOwnPart } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
@@ -29,7 +29,7 @@ export interface Opens {
 /** Whatever is linked to the task and has no part of its own on the page. */
 export function ArtifactsPart({ task, ...opens }: Opens & { task: Task }) {
   const [adds, add] = useState(false);
-  const all = task.artifacts.filter(({ artifact }) => artifact.id !== task.pullRequest?.artifactId && !isFlag(artifact));
+  const all = task.artifacts.filter(({ artifact }) => !hasOwnPart(artifact));
   if (!all.length) return null;
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby="artifacts">
@@ -44,7 +44,7 @@ export function ArtifactsPart({ task, ...opens }: Opens & { task: Task }) {
 }
 
 /** What a thing is comes before its name, in a word that does not name its tool. */
-const Called = ({ of }: { of: Pick<ArtifactSummary, "icon" | "kind" | "link" | "title"> }) => {
+export const Called = ({ of }: { of: Pick<ArtifactSummary, "icon" | "kind" | "link" | "title"> }) => {
   const is = whatItIs(of);
   return <span className="min-w-0 truncate">{is !== undefined && <><span className="font-normal text-muted-foreground"><Inert text={is} /></span>{" "}</>}<Inert text={of.title} /></span>;
 };
@@ -58,7 +58,7 @@ export function Rows({ of, chosen, open, to }: Opens & { of: TaskArtifact[] }) {
   );
 }
 
-function tapped(e: MouseEvent<HTMLElement>, id: string, open: (id: string) => void) {
+export function tapped(e: MouseEvent<HTMLElement>, id: string, open: (id: string) => void) {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   // Safari gives a tapped link no focus, and the way back leads to where it was.
