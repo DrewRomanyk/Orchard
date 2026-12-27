@@ -110,27 +110,6 @@ test("a project without a Lead gets one right there, and what was written is sti
   expect(sentTo(orchard, PACK)).toHaveLength(1);
 });
 
-test("who writes while the new Lead is on its way goes on in the same place once it is there", async ({ page, orchard }) => {
-  orchard.mock.world.leadTalk.delete("prj-pack");
-  delete orchard.mock.project("prj-pack").lead;
-  await orchard.open("projects/prj-pack/new");
-  let arrive = () => {};
-  const free = new Promise<void>((done) => (arrive = done));
-  await page.route("**/api/projects", async (route) => { await free; await route.continue(); });
-  await page.getByRole("radio", { name: /^Codex/ }).check();
-  await page.getByRole("button", { name: "Make it the Lead" }).click();
-  // The field stands there already, and the Lead puts another one in its place.
-  await expect(wish(page)).toBeFocused();
-  await page.keyboard.type("Ring by day");
-  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
-  await expect(send(page)).toHaveCount(0);
-  arrive();
-  await expect(send(page)).toBeVisible();
-  await expect(wish(page)).toBeFocused();
-  await page.keyboard.type(" only");
-  await expect(wish(page)).toHaveValue("Ring only by day");
-});
-
 test("until the end of a tap is known, the prompt stays with its project and does not arrive twice", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");

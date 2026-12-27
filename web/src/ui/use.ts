@@ -249,16 +249,28 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
   }
 }
 
-/** A read that is still on its way can put another element in the place of `el`. The owner may write there already, so the new one goes on where they were. */
+/**
+ * A read that is still on its way can put another element in the place of `el`. The owner may write there already, so the
+ * new one goes on where they were, unless they left it before. It does not scroll, because they may read elsewhere by now.
+ */
 async function follow(el: HTMLElement, find: () => HTMLElement | null | undefined, host: Host): Promise<void> {
   const at = location.hash;
-  while (document.activeElement === el && await host.nextArrived()) {
-    if (el.isConnected) continue;
-    const next = find();
-    if (location.hash !== at || document.activeElement !== document.body || !next) return;
-    arrive(next, {});
-    if (el instanceof HTMLTextAreaElement && next instanceof HTMLTextAreaElement) next.setSelectionRange(el.selectionStart, el.selectionEnd);
-    el = next;
+  let left = false;
+  // Chrome fires this also for an element that is being removed, but before it is gone. Another window leaves it active.
+  const leaves = ({ target }: FocusEvent) => queueMicrotask(() => { if (target === el && el.isConnected && document.activeElement !== el) left = true; });
+  document.addEventListener("focusout", leaves, true);
+  try {
+    while (document.activeElement === el && await host.nextArrived()) {
+      if (left || location.hash !== at) return;
+      if (el.isConnected) continue;
+      const next = find();
+      if (document.activeElement !== document.body || !next) return;
+      arrive(next);
+      if (el instanceof HTMLTextAreaElement && next instanceof HTMLTextAreaElement) next.setSelectionRange(el.selectionStart, el.selectionEnd);
+      el = next;
+    }
+  } finally {
+    document.removeEventListener("focusout", leaves, true);
   }
 }
 

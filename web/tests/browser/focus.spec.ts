@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { connected, drafted } from "../../mock/story.ts";
-import { audit, dock, expect, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, pick, sidebar, styled, test, type Orchard } from "./orchard.ts";
 
 // What comes by itself never takes the keyboard out of what the owner is in. Each test types on after it came.
 
@@ -358,4 +358,51 @@ test("a click gives the focus to its button also where the browser does not, as 
   await closeSearch(page);
   await expect(record).toBeFocused();
   refusal();
+});
+
+test("the card of a pause gets the focus, also if the project arrives after a slow menu is gone", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack");
+  await styled(page, "[role=menu] { transition-duration: 1s !important; }");
+  const arrives = await hold(page, "**/api/projects");
+  await pick(page, "Pause");
+  // The menu gives the focus back to its button, which is no step of the owner.
+  await expect(page.locator("[role=menu]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "More", exact: true })).toBeFocused();
+  await expect(page.locator("#paused")).toHaveCount(0);
+  arrives();
+  await expect(page.locator("#paused")).toBeFocused();
+});
+
+/** The field for the wish stands there already, and once the new Lead arrives, another one takes its place. */
+async function newLead(page: Page, { mock, open }: Orchard) {
+  mock.world.leadTalk.delete("prj-pack");
+  delete mock.project("prj-pack").lead;
+  await open("projects/prj-pack/new");
+  const arrives = await hold(page, "**/api/projects");
+  await page.getByRole("radio", { name: /^Codex/ }).check();
+  await page.getByRole("button", { name: "Make it the Lead" }).click();
+  const [wish, send] = [page.locator("#wish"), page.getByRole("button", { name: "Send", exact: true })];
+  await expect(wish).toBeFocused();
+  await page.keyboard.type("Ring by day");
+  await expect(send).toHaveCount(0);
+  return { wish, arrive: async () => { arrives(); await expect(send).toBeVisible(); } };
+}
+
+test("who writes while the new Lead is on its way goes on in the same place", async ({ page, orchard }) => {
+  const { wish, arrive } = await newLead(page, orchard);
+  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
+  await arrive();
+  await expect(wish).toBeFocused();
+  await page.keyboard.type(" only");
+  await expect(wish).toHaveValue("Ring only by day");
+});
+
+test("who left the field while the new Lead was on its way does not get it back", async ({ page, orchard }) => {
+  const { wish, arrive } = await newLead(page, orchard);
+  // As the button of a phone that puts its keyboard away.
+  await wish.blur();
+  await arrive();
+  // Nothing shows that something does not come.
+  await page.waitForTimeout(500);
+  await expect(wish).not.toBeFocused();
 });
