@@ -269,7 +269,8 @@ test("a picker above its button stays there when its list is folded, although it
     button.scrollIntoView({ block: "start" });
     for (let at: Element | null = button; at; at = at.parentElement) at.scrollBy(0, button.getBoundingClientRect().top - y);
   }, height * 0.58);
-  await chosen(page).click();
+  const stood = (await chosen(page).boundingBox())!.y;
+  await page.mouse.click(60 + (await chosen(page).boundingBox())!.x, stood + 10);
   const open = page.getByRole("dialog", { name: "Agent for new tasks" });
   const all = open.getByRole("button", { name: /^All models/ });
   await expect(all).toHaveAttribute("aria-expanded", "true");
@@ -283,6 +284,7 @@ test("a picker above its button stays there when its list is folded, although it
   const box = (await open.boundingBox())!;
   expect(box.height).toBeLessThan(high);
   const button = (await chosen(page).boundingBox())!;
+  expect(button.y, "the page did not scroll").toBe(stood);
   expect(box.height, "there would be room for it below").toBeLessThan(height - button.y - button.height - 12);
   await expect(open).toHaveAttribute("data-side", "top");
 });

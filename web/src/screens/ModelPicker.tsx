@@ -60,7 +60,6 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
   const { accounts, chosen, onPick, others } = picking;
   const account = accounts.find((one) => one.id === chosen?.accountId);
   const field = useRef<HTMLInputElement>(null);
-  const box = useRef<HTMLDivElement>(null);
   const closing = <T extends unknown[]>(then: (...all: T) => void) => (...all: T) => { setOpen(false); then(...all); };
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -69,9 +68,9 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
         <span className="min-w-0 truncate">{account ? <Is account={account} of={{ next: true, ...(chosen?.asks && { asks: chosen.asks }) }} listed exact={!setting} /> : others?.find((one) => one.chosen)?.title ?? none}</span>
         <ChevronDown />
       </PopoverTrigger>
-      <PopoverContent ref={box} aria-label={called} className="flex w-[calc(100vw-1rem)] flex-col overflow-hidden sm:w-104"
+      <PopoverContent aria-label={called} className="flex w-[calc(100vw-1rem)] flex-col overflow-hidden sm:w-104"
         // A finger that opens it wants to see the list, and the keyboard of a phone would cover it.
-        initialFocus={(by) => (by === "touch" ? box.current : field.current)}>
+        first={(by) => (by === "touch" ? null : field.current)}>
         <Inside {...picking} field={field} onPick={closing(onPick)} onEffort={onPick} {...(others && { others: others.map((one) => ({ ...one, onPick: closing(one.onPick) })) })} />
       </PopoverContent>
     </Popover>
