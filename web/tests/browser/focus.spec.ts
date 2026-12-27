@@ -360,11 +360,31 @@ test("a click gives the focus to its button also where the browser does not, as 
   refusal();
 });
 
-test("the card of a pause gets the focus, also if the project arrives after a slow menu is gone", async ({ page, orchard }) => {
+/**
+ * Holds the projects back that come after a tap has `changed` them, until the first returned function is called. News makes the page read once
+ * more after that, and this read never ends.
+ */
+async function slowProjects(page: Page, mock: Orchard["mock"], tap: () => Promise<void>, changed: () => boolean): Promise<() => void> {
+  let [arrives, reads] = [() => {}, 0];
+  const free = new Promise<void>((done) => (arrives = done));
+  await page.route("**/api/projects", async (route) => {
+    if (changed() && reads++ > 0) return;
+    if (reads) await free;
+    await route.continue();
+  });
+  // The news of the tap itself could come before its answer, and then the first read would not count.
+  mock.loseNews = true;
+  await tap();
+  await expect.poll(() => reads).toBe(1);
+  mock.loseNews = false;
+  mock.changed([], ["prj-pack"]);
+  return arrives;
+}
+
+test("the card of a pause gets the focus as soon as it is there, also after a slow menu has gone", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack");
   await styled(page, "[role=menu] { transition-duration: 1s !important; }");
-  const arrives = await hold(page, "**/api/projects");
-  await pick(page, "Pause");
+  const arrives = await slowProjects(page, orchard.mock, () => pick(page, "Pause"), () => orchard.mock.project("prj-pack").paused !== undefined);
   // The menu gives the focus back to its button, which is no step of the owner.
   await expect(page.locator("[role=menu]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "More", exact: true })).toBeFocused();
@@ -373,53 +393,29 @@ test("the card of a pause gets the focus, also if the project arrives after a sl
   await expect(page.locator("#paused")).toBeFocused();
 });
 
-/**
- * The field for the wish stands there already, and once the new Lead arrives, another one takes its place. News makes the page
- * read once more after that, and this read never ends.
- */
-async function newLead(page: Page, { mock, open }: Orchard) {
+for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while the new Lead is on its way ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [wish, send] = [page.locator("#wish"), page.getByRole("button", { name: "Send", exact: true })];
   mock.world.leadTalk.delete("prj-pack");
   delete mock.project("prj-pack").lead;
-  await open("projects/prj-pack/new");
-  let [arrives, reads] = [() => {}, 0];
-  const free = new Promise<void>((done) => (arrives = done));
-  await page.route("**/api/projects", async (route) => {
-    if (mock.project("prj-pack").lead && reads++ > 0) return;
-    if (reads) await free;
-    await route.continue();
-  });
-  // The news of the change itself could come before its answer, and then the first read would not count.
-  mock.loseNews = true;
+  await orchard.open("projects/prj-pack/new");
   await page.getByRole("radio", { name: /^Codex/ }).check();
-  await page.getByRole("button", { name: "Make it the Lead" }).click();
-  const [wish, send] = [page.locator("#wish"), page.getByRole("button", { name: "Send", exact: true })];
+  const arrives = await slowProjects(page, mock, () => page.getByRole("button", { name: "Make it the Lead" }).click(), () => mock.project("prj-pack").lead !== undefined);
   await expect(wish).toBeFocused();
-  await expect.poll(() => reads).toBe(1);
-  mock.loseNews = false;
-  mock.changed([], ["prj-pack"]);
   await page.keyboard.type("Ring by day");
-  await expect(send).toHaveCount(0);
-  return { wish, arrive: async () => { arrives(); await expect(send).toBeVisible(); } };
-}
-
-test("who writes while the new Lead is on its way goes on in the same place", async ({ page, orchard }) => {
-  const { wish, arrive } = await newLead(page, orchard);
-  // Only a moment away.
-  await wish.blur();
-  await wish.focus();
   for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
-  await arrive();
-  await expect(wish).toBeFocused();
-  await page.keyboard.type(" only");
-  await expect(wish).toHaveValue("Ring only by day");
-});
-
-test("who left the field while the new Lead was on its way does not get it back", async ({ page, orchard }) => {
-  const { wish, arrive } = await newLead(page, orchard);
   // As the button of a phone that puts its keyboard away.
-  await wish.blur();
-  await arrive();
-  // Nothing shows that something does not come.
-  await page.waitForTimeout(500);
-  await expect(wish).not.toBeFocused();
+  if (!stays) await wish.blur();
+  await expect(send).toHaveCount(0);
+  arrives();
+  await expect(send).toBeVisible();
+  if (stays) {
+    await expect(wish).toBeFocused();
+    await page.keyboard.type(" only");
+    await expect(wish).toHaveValue("Ring only by day");
+  } else {
+    // Nothing shows that something does not come.
+    await page.waitForTimeout(500);
+    await expect(wish).not.toBeFocused();
+  }
 });

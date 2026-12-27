@@ -206,10 +206,10 @@ export function useSending(at: string): boolean {
 
 /**
  * Moves the focus once the page has caught up with a change and what lay above it is gone, unless a tap took it somewhere
- * else before that. With a `host` it also waits for something that is drawn only after more reads, however long these
- * take, and follows it if one of them draws it anew.
+ * else before that. With a `host` it also waits for something that is drawn only after more reads, however long these take.
+ * If the owner was writing in `was`, they go on at the same place in the text.
  */
-export function focusOn(id: string | readonly string[], host?: Host): void {
+export function focusOn(id: string | readonly string[], host?: Host, was?: Element | null): void {
   const find = () => [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility());
   const from = document.activeElement;
   let before: Element | null | undefined;
@@ -221,16 +221,14 @@ export function focusOn(id: string | readonly string[], host?: Host): void {
     if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
     const el = find();
     if (el) arrive(el, {});
-    if (host) void (el ? follow(el, find, host) : focusLater(find, host));
+    if (el instanceof HTMLTextAreaElement && was instanceof HTMLTextAreaElement) el.setSelectionRange(was.selectionStart, was.selectionEnd);
+    if (!el && host) void focusLater(find, host);
   });
 }
 
 /** Whatever the owner does meanwhile says that they went on, and then the focus stays with them. */
 async function focusLater(find: () => HTMLElement | null | undefined, host: Host): Promise<void> {
   const [from, at] = [document.activeElement, location.hash];
-  // A menu that is still closing moves the focus by itself, at the end to its button.
-  const closing = document.querySelector("[role=menu]:not([data-open])") !== null;
-  const byItself = (now: Element | null) => now === document.body || now === title() || (closing && !!now?.closest("[role=menu], [aria-haspopup=menu]"));
   let wentOn = false;
   // A key that is still held down belongs to the tap before.
   const acts = (event: Event) => { if (!(event instanceof KeyboardEvent && event.repeat)) wentOn = true; };
@@ -240,43 +238,12 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
     while (await host.nextArrived()) {
       const now = document.activeElement;
       // The title of a page takes the focus as it comes, which is no step of the owner.
-      if (wentOn || location.hash !== at || (now !== from && !byItself(now))) return;
+      if (wentOn || location.hash !== at || (now !== from && now !== document.body && now !== title())) return;
       const el = find();
-      if (el) {
-        arrive(el, {});
-        return void follow(el, find, host);
-      }
+      if (el) return arrive(el, {});
     }
   } finally {
     for (const kind of kinds) removeEventListener(kind, acts, true);
-  }
-}
-
-/**
- * A read that is still on its way can put another element in the place of `el`. The owner may write there already, so the
- * new one goes on where they were, unless they left it before. It does not scroll, because they may read elsewhere by now.
- */
-async function follow(el: HTMLElement, find: () => HTMLElement | null | undefined, host: Host): Promise<void> {
-  const at = location.hash;
-  let left = document.activeElement !== el;
-  // Chrome fires this also for an element that is being removed, but before it is gone. Another window leaves it active.
-  const leaves = ({ target }: FocusEvent) => queueMicrotask(() => { if (target === el && el.isConnected && document.activeElement !== el) left = true; });
-  const returns = ({ target }: FocusEvent) => { if (target === el) left = false; };
-  document.addEventListener("focusout", leaves, true);
-  document.addEventListener("focusin", returns, true);
-  try {
-    while (await host.nextArrived()) {
-      if (location.hash !== at) return;
-      if (el.isConnected) continue;
-      const next = find();
-      if (left || document.activeElement !== document.body || !next) return;
-      arrive(next);
-      if (el instanceof HTMLTextAreaElement && next instanceof HTMLTextAreaElement) next.setSelectionRange(el.selectionStart, el.selectionEnd);
-      el = next;
-    }
-  } finally {
-    document.removeEventListener("focusout", leaves, true);
-    document.removeEventListener("focusin", returns, true);
   }
 }
 
@@ -284,7 +251,7 @@ async function follow(el: HTMLElement, find: () => HTMLElement | null | undefine
 export function useHandsOver(box: RefObject<HTMLElement | null>, to: string | readonly string[]): void {
   useLayoutEffect(() => {
     const own = box.current;
-    return () => { if (own?.contains(document.activeElement)) focusOn(to); };
+    return () => { if (own?.contains(document.activeElement)) focusOn(to, undefined, document.activeElement); };
   }, [box, to]);
 }
 
