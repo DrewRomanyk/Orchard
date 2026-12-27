@@ -1465,9 +1465,11 @@ impl OwnerDesk for Orchard {
             }
             done => did(done)?,
         };
-        // This also wakes what starts by itself.
         self.changed();
         self.create_soon();
+        for artifact in self.store.stopped_actions(SPACE, project).await? {
+            self.rules_soon(&artifact);
+        }
         self.full_project(project).await
     }
 

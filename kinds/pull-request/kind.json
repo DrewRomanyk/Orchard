@@ -96,6 +96,7 @@
       "protects": "The program checks right before that its content is what you saw.",
       "risk": "If it changes in the same second, your comment is written all the same, and mails about it cannot be taken back.",
       "didIt": true,
+      "asksBefore": true,
       "seenByOthers": true,
       "canBeUndone": true,
       "canAsk": true
@@ -112,6 +113,7 @@
       "protects": "The program checks right before that its content is what you saw.",
       "risk": "If somebody answers or changes it in the same second, your answer is written all the same, and mails about it cannot be taken back.",
       "didIt": true,
+      "asksBefore": true,
       "seenByOthers": true,
       "canBeUndone": true,
       "canAsk": true
@@ -129,6 +131,7 @@
       "possibleIf": [{ "field": "state", "is": "open" }],
       "sets": ["reviews_awaited"],
       "didIt": true,
+      "asksBefore": true,
       "seenByOthers": true,
       "canBeUndone": true
     },
@@ -147,6 +150,7 @@
       "possibleIf": [{ "field": "state", "is": "open" }, { "field": "draft", "is": false }, { "field": "in_queue", "is": false }],
       "sets": ["state", "merge", "in_queue"],
       "didIt": true,
+      "asksBefore": true,
       "seenByOthers": true,
       "canBeUndone": false,
       "always": [
@@ -191,6 +195,7 @@
       "possibleIf": [{ "field": "state", "is": "open" }],
       "sets": ["state", "merge"],
       "didIt": true,
+      "asksBefore": true,
       "seenByOthers": true,
       "canBeUndone": true
     },
@@ -205,6 +210,7 @@
       "possibleIf": [{ "field": "state", "is": "open" }, { "field": "draft", "is": true }],
       "sets": ["draft", "merge"],
       "didIt": true,
+      "asksBefore": true,
       "seenByOthers": true,
       "canBeUndone": true,
       "suggests": [

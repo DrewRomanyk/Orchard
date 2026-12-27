@@ -628,8 +628,15 @@ impl Orchard {
     }
 
     pub fn demo_in(temporary: &Path) -> Self {
+        Self::demo_with(temporary, None)
+    }
+
+    pub fn demo_with(temporary: &Path, hold: Option<&str>) -> Self {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
-        let variables = [("TMPDIR", temporary.to_str().unwrap())];
+        let mut variables = vec![("TMPDIR", temporary.to_str().unwrap())];
+        if let Some(at) = hold {
+            variables.push(("ORCHARD_HOLD_AT", at));
+        }
         Self::started(Self::serve(
             &program,
             &["--demo".as_ref()],

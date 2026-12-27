@@ -174,7 +174,7 @@ export async function graphql(_host, query, { id, owner, name, number }) {
   }
   const node = forTheKind(pull);
   // The kind reads the same comments under this name when it looks for its own.
-  return { viewer: { login: "you" }, node: { ...node, reviewThreads: node.threads }, hidden };
+  return { viewer: { login: "you", id: "demo-you" }, node: { ...node, reviewThreads: node.threads }, hidden };
 }
 
 /** As one commit on top of the target branch, whatever way was asked for. */
