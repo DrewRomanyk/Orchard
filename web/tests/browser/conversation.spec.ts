@@ -53,7 +53,7 @@ test("new lines come in while the owner is at the end, and a button leads there 
   const { one, more } = atWork(orchard, Array.from({ length: 60 }, (_, i) => says(i + 1, `Thought ${i + 1}`)));
   await orchard.open(`threads/${one.id}`);
   const log = page.getByRole("log");
-  await expect(log.getByText("Thought 60")).toBeInViewport();
+  await expect(log.getByText("Thought 60", { exact: true })).toBeInViewport();
   await expect(latest(page)).toHaveCount(0);
   more(says(61, "Thought 61"), says(62, "word ".repeat(400)));
   await expect(log.getByText("word word")).toBeAttached();
