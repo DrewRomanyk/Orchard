@@ -67,23 +67,23 @@ test("a check that fails goes back as often as the owner said, and each try can 
 
   const tries = page.getByRole("region", { name: "Tries" });
   await expect(tries.getByText("Try 2 of 2: Unit tests failed")).toBeVisible(PLAYED);
-  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
+  await expect(page.getByRole("link", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
   const [tap] = orchard.sent().filter(({ path }) => path.endsWith("/approve"));
   expect(tap!.body).toMatchObject({ startsItself: { tries: 2 } });
 
   await tries.locator("summary").filter({ hasText: "Try 1 of 2: Unit tests failed" }).click();
   await expect(tries).toContainText("The notes say: one");
   await expect(tries).toContainText("Wrote two");
-  await tries.getByRole("button", { name: "See what this try changed" }).click();
+  await tries.getByRole("link", { name: "See what this try changed" }).click();
   await expect(page.getByText("This is only what try 1 of 2 changed.")).toBeVisible();
   await expect(page.getByRole("main")).toContainText("two");
   await expect(dock(page).getByRole("button", { name: "Accept", exact: true }), "nobody accepts all by a part of it").toHaveCount(0);
-  await page.getByRole("button", { name: "See all changes up to there" }).click();
+  await page.getByRole("link", { name: "See all changes up to there" }).click();
   await expect(page.getByText("This is only what")).toHaveCount(0);
   await page.goBack();
 
   // Nothing is accepted without the owner.
-  await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, now$/);
+  await expect(step(page, "Implement")).toHaveText(/, needs you$/);
   await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
 });
 
@@ -105,7 +105,7 @@ test("after the last try the owner has it, with what failed and one more run for
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await dock(page).getByRole("textbox").fill("Say it right.");
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
-  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
+  await expect(page.getByRole("link", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
   await expect(tries.getByText("is used up")).toHaveCount(0);
   await expect(tries.getByText("Try 1 of 1: Unit tests failed")).toBeVisible();
 });
@@ -118,7 +118,7 @@ test("while the checks run nothing needs the owner, and they can take the tries 
   const task = page.url();
   await expect(page.getByRole("main")).not.toContainText("Result ready");
   await page.goto(`${orchard.url}#/needs-you`);
-  await expect(page.getByRole("region", { name: "Being worked on" })).toContainText("Its checks run. If one fails, the work goes back by itself.");
+  await expect(page.getByRole("region", { name: "Working" })).toContainText("Its checks run. If one fails, the work goes back by itself.");
   await page.goto(task);
   await tries.getByRole("button", { name: "Ask me first" }).click();
   await expect(tries).toHaveCount(0);

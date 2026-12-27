@@ -75,6 +75,10 @@ export const valueSaid = (of: Worded | undefined, value: Value | undefined): str
   return typeof value === "boolean" || of?.type === "choice" ? said.charAt(0).toUpperCase() + said.slice(1) : said;
 };
 
+/** A field in one short word, where its title has no room. A kind writes a unit behind the title: "Share (%)". */
+export const fieldSaid = ({ type, value, valueTitle, title }: ArtifactField): string =>
+  valueSaid({ type, ...(valueTitle !== undefined && { valueTitles: { [String(value)]: valueTitle } }) }, value) + (type === "number" && value !== undefined ? /\((\S{1,3})\)$/.exec(title)?.[1] ?? "" : "");
+
 const compares = (a: Value | undefined, b: Value) => (typeof a === typeof b ? (a! < b ? -1 : a! > b ? 1 : 0) : undefined);
 
 /** Whether one condition holds for these fields. Absent if nobody knows it. */

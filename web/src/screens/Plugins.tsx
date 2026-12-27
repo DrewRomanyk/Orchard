@@ -13,7 +13,7 @@ import { TakeBack } from "./TakeBack.tsx";
 // Programs that start agents in another product, such as T3 Code. The owner agrees to the program first
 // and then to each account that it offers.
 
-/** Stands on the Accounts page, if the owner attached any. */
+/** Stands on the page “Agents and plans”, if the owner attached any. */
 export function Plugins() {
   const plugins = useRead(paths.read.plugins);
   useAgain(plugins.value);
@@ -294,7 +294,7 @@ export function NotAccepted({ account: { plugin, risk }, who }: { account: Accou
   );
 }
 
-const Accounts = () => <a href={href(["accounts"])}>Accounts</a>;
+const Accounts = () => <a href={href(["accounts"])}>Agents and plans</a>;
 
 /** Under “Needs you”: the `many` plugins that only the owner can bring back to an agent that may still be working. */
 export function Holding({ many }: { many: number }) {

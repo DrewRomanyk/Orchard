@@ -175,6 +175,7 @@ pub fn phase() -> Phase {
         goes_on: None,
         tries: None,
         run: None,
+        review: None,
         save: None,
         result: None,
         delivery: None,
@@ -267,6 +268,7 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
 
 pub fn full_phase() -> Phase {
     Phase {
+        review: Some(true),
         lead_accepts_if: Some(AcceptNeed::ALL.to_vec()),
         history: vec![ended(Ending::Stopped)],
         checks: checks(),
@@ -1201,6 +1203,7 @@ pub fn model() -> OfferedModel {
         title: Some(s("Big")),
         stands_for: Some(s("maker-big-2")),
         efforts: Some(vec![s("low"), s("high"), s("max")]),
+        is_default: Some(true),
     }
 }
 
@@ -1229,6 +1232,7 @@ pub fn only_a_name() -> OfferedModel {
         title: None,
         stands_for: None,
         efforts: None,
+        is_default: None,
     }
 }
 
@@ -2513,6 +2517,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
         state,
         reading: 3,
         fields: vec![artifact_field()],
+        steps: vec![artifact_step()],
         links: vec![artifact_link()],
         asks: 1,
         unseen: 2,
@@ -2534,6 +2539,14 @@ pub fn artifact_field() -> ArtifactField {
         value: Some(Scalar::Text(s("passed"))),
         value_title: Some(s("went well")),
         tone: Some(Tone::Good),
+    }
+}
+
+pub fn artifact_step() -> ArtifactStep {
+    ArtifactStep {
+        title: s("Tested"),
+        reached: true,
+        shows: Some(s("test")),
     }
 }
 

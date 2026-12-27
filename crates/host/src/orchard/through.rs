@@ -132,6 +132,8 @@ struct Followed<'a> {
     look: Look,
     /// The plugin said that the agent started, or there was a sign of it.
     is_sure: bool,
+    /// Its start broke off, and nobody saw it at work since. What a call had started ends with it then.
+    may_be_cut: bool,
 }
 
 impl Orchard {
@@ -367,7 +369,7 @@ impl Orchard {
             drop(turn);
             plugin.go(&asked, limit)
         };
-        let mut went = pin!(self.call(GO, go));
+        let mut went = pin!(self.call(fault::limit("go", GO), go));
         let went = match held {
             None => went.await?,
             Some(room) => match patience.wait_in_room(&mut went).await {
@@ -384,6 +386,7 @@ impl Orchard {
             },
         };
         fault::point("agent runs");
+        let may_be_cut = went.is_err();
         let unsure = match went {
             Ok(Started::Started) => None,
             Ok(Started::Refused { why }) => {
@@ -429,6 +432,7 @@ impl Orchard {
                 wait: 1000.try_into().unwrap_or_else(|_| unreachable!()),
             },
             is_sure: unsure.is_none(),
+            may_be_cut,
         };
         self.follow(followed, &mut patience, begun).await
     }
@@ -482,9 +486,11 @@ impl Orchard {
                     followed.look.after = Some(seen.next.clone());
                     match &seen.state {
                         State::Prepared => {}
-                        State::Working { .. } => followed.is_sure = true,
+                        State::Working { .. } => {
+                            (followed.is_sure, followed.may_be_cut) = (true, false);
+                        }
                         State::Waiting { on, .. } => {
-                            followed.is_sure = true;
+                            (followed.is_sure, followed.may_be_cut) = (true, false);
                             let new = on.iter().filter(|wish| asked.insert(wish_id(wish)));
                             let thread = seen.thread.as_deref();
                             let new: Vec<_> =
@@ -494,8 +500,19 @@ impl Orchard {
                             self.write_down(worker, &new).await;
                         }
                         State::Over { end, .. } => {
+                            let how = match end {
+                                contract::End::Interrupted if followed.may_be_cut => Exit::Failed {
+                                    failure: Failure::Unknown,
+                                    sure: false,
+                                    detail: "It was interrupted. Its start gave no clear answer, \
+                                             and if a start breaks off, Orchard ends all that it \
+                                             had started. So that can be why."
+                                        .into(),
+                                },
+                                _ => exit(id, end),
+                            };
                             return Ok(match self.last_calls(worker, patience).await {
-                                true => Some(exit(id, end)),
+                                true => Some(how),
                                 false => None,
                             });
                         }
@@ -509,7 +526,7 @@ impl Orchard {
                             NOT_AGREED,
                             format!(
                                 "The plugin {id} has changed, so it waits for your agreement on \
-                                 the Accounts page."
+                                 the Agents and plans page."
                             ),
                         ),
                         false => (

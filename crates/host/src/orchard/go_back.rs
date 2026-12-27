@@ -146,7 +146,7 @@ impl GoBack {
         let newer = format!("newer-{}", now.replace(' ', "-").replace(':', ""));
         let going = going(&self.places.private());
         let new = going.with_extension("new");
-        let made = lay_ready(&copy, &new, newer).await;
+        let made = lay_ready(&copy, &new, newer, &self.places.database()).await;
         if let Err(refusal) = made {
             // It can fill the disk.
             let _ = blocking(move || orchard_runner::remove(&new)).await;
@@ -229,8 +229,8 @@ fn going(private: &Path) -> PathBuf {
     private.join("going-back")
 }
 
-/// `newer` is the name of the folder for everything that goes away.
-async fn lay_ready(copy: &Path, new: &Path, newer: String) -> Reply<()> {
+/// `newer` is the name of the folder for everything that goes away, and `data` the database there.
+async fn lay_ready(copy: &Path, new: &Path, newer: String, data: &Path) -> Reply<()> {
     let folder = new.to_owned();
     blocking(move || {
         orchard_runner::remove(&folder)?;
@@ -242,7 +242,7 @@ async fn lay_ready(copy: &Path, new: &Path, newer: String) -> Reply<()> {
     .await??;
     before_upgrade::copy_whole(copy, &new.join("copy")).await?;
     // The copy that stays is untouched. Only what goes in its place starts nothing by itself.
-    orchard_store::end_approvals(&new.join("copy").join(DATABASE)).await?;
+    orchard_store::end_what_was_allowed(&new.join("copy").join(DATABASE), data).await?;
     blocking(rustix::fs::sync).await
 }
 

@@ -97,7 +97,7 @@ test("a task that is open moves with its state, and can be folded away", async (
   phaseDetails.at(-1)!.result = { ...phaseDetails[0]!.result!, id: "res-pays-r" };
   orchard.mock.task("t-pays").stage = "on_its_way";
   orchard.mock.changed();
-  await expect(row).toHaveAccessibleName(/, accepted, on its way$/);
+  await expect(row).toHaveAccessibleName(/, accepted, not finished yet$/);
   // It opened the fold again, and stands where its state belongs.
   const listed = nav.getByRole("list", { name: "More tasks" }).getByRole("link");
   await expect(listed).toHaveCount(2);
@@ -282,7 +282,7 @@ test("each initiative stands under its project with its tasks, and leaves the si
   mock.task("t-late").stage = "on_its_way";
   for (const phase of mock.task("t-late").phaseDetails) phase.status = "done";
   mock.changed();
-  await expect(its.locator("button[data-fold]")).toHaveAttribute("title", "1 accepted, on its way, 1 done");
+  await expect(its.locator("button[data-fold]")).toHaveAttribute("title", "1 accepted, not finished yet, 1 done");
   await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 1 of 3 tasks done");
   mock.task("t-late").stage = "done";
   mock.changed();

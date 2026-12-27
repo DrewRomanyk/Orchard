@@ -4,6 +4,7 @@ import { Inert } from "../text/Text.tsx";
 import { same, useConfirmed, type Shown } from "../ui/shown.ts";
 import { focusOn } from "../ui/use.ts";
 import { checkWord, list } from "../ui/words.ts";
+import { Wrong } from "./Wrong.tsx";
 
 // The yes to a result, on its own page and in a row of Home.
 
@@ -62,7 +63,7 @@ export function useAccept<T extends { checks: States }>({ id, shown, checks, lab
       leave,
       asked: (
         <div id={id} tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-1">
-          {problem && <p><b>The checks do not support this commit.</b> <Inert text={problem} />. If you accept it anyway, that stays on record.</p>}
+          {problem && <p><b>The checks do not support this commit.</b> {checks.some(({ state }) => state === "fail") ? <Wrong><Inert text={problem} /></Wrong> : <Inert text={problem} />}. If you accept it anyway, that stays on record.</p>}
           {rest}
         </div>
       ),

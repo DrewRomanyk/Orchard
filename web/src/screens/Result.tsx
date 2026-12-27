@@ -1,13 +1,15 @@
-import { useContext, useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Check, Finding, Phase, PhaseResult, ResultDecision, Reviewed, SeenCheck, TakeResult, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Changed } from "../components/icons.tsx";
-import { OpensRow, ROWS } from "../components/row.tsx";
+import { Opens, ROW, ROWS } from "../components/row.tsx";
 import { Textarea } from "../components/textarea.tsx";
-import { Covered, Decide, Uncover, Ways } from "../frame/Bar.tsx";
+import { Decide, Ways } from "../frame/Bar.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { Act, Field, More, OldWords, When } from "../ui/parts.tsx";
+import { isReviewer } from "../ui/phases.ts";
+import { href } from "../ui/route.ts";
 import { both, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
@@ -19,9 +21,9 @@ import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount,
 import { Size } from "./Files.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { Proof, showsOf } from "./Proof.tsx";
-import { factsOf, Goes, goesPlainly, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
+import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, GoesOnWith } from "./Question.tsx";
-import { CheckSign, checksFor, ended, WaitsForCheck } from "./Shown.tsx";
+import { CheckSign, checksFor, ended, ToMade, WaitsForCheck } from "./Shown.tsx";
 import { FindingCard } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
@@ -29,7 +31,11 @@ import { TestIt } from "./TestIt.tsx";
 import { TryIt } from "./TryIt.tsx";
 
 /** What a phase made, for the owner to decide: what it says, what shows it, what changed, and what follows a yes. */
-export function Result({ result, phase, view }: { result: PhaseResult; phase: Phase; view: TaskView }) {
+export function Result({ result, phase, view, bar = true }: {
+  result: PhaseResult; phase: Phase; view: TaskView;
+  /** Whether it has the bar at the bottom. Without it, it can only be read. */
+  bar?: boolean;
+}) {
   const { task } = view;
   const checks = checksFor(result.commit, phase);
   const current = task.design.publication?.number === result.publication;
@@ -48,12 +54,12 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
     <section aria-labelledby={`r-${phase.id}`} className="grid grid-cols-[minmax(0,1fr)] gap-5">
       <h2 id={`r-${phase.id}`} tabIndex={-1} className="sr-only">Result of <Inert text={phase.name} /></h2>
       {open && why && <p className="note">{task.stage !== "dropped" && <b>Outdated. </b>}{why}</p>}
-      {result.review && <Review review={result.review} phase={phase} accounts={view.accounts} />}
+      {result.review && <Review review={result.review} commit={result.commit} phase={phase} accounts={view.accounts} />}
       <Said plain by="What the worker says it made"><Doc text={result.summary} top={3} /></Said>
       {result.steered && (
         <p className={result.steered.word === "yes" ? "" : "text-sm text-muted-foreground"}>
           <Inert text={steeredSays(result.steered)} />
-          {result.steered.word === "yes" && <>{" "}<Button variant="link" className="h-auto px-0" onClick={() => view.show("log")}>See the log</Button></>}
+          {result.steered.word === "yes" && <>{" "}<ToMade what="talk" phase={phase} beside={view.beside} className="font-semibold text-primary">See the log</ToMade></>}
         </p>
       )}
       {/* Before anything technical. What an earlier result showed is no proof of this one. */}
@@ -61,7 +67,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         // How the phase goes on has to be on the screen then.
         : shows.length > 0 && <More title="What the worker showed">{() => <Proof evidence={shows} />}</More>}
       <TryIt result={result} phase={phase} view={view} waits={waits} />
-      {found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} />}
+      {found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} older={!waits && isOlder(task, phase)} />}
       {result.gaps.length > 0 && (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
           <p className="font-semibold">{result.review ? "What the review could not check" : "What the worker did not show"}</p>
@@ -72,10 +78,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         </div>
       )}
       <div>
-        <ul className={ROWS}>
-          <li><ChangesRow phase={phase} commit={result.commit} view={view} /></li>
-          <li><OpensRow id="opens-checks" icon={<CheckSign state={worst(checks)} />} title="Checks" end={<Inert text={checksSay(checks)} />} onOpen={() => view.show("checks")} /></li>
-        </ul>
+        <MadeRows phase={phase} commit={result.commit} view={view} waits={open} />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1 pt-2 text-sm text-muted-foreground empty:hidden">
           {checks.length === 0 && <p>This task has no checks, so nothing but the worker’s word supports this result.</p>}
           {task.stage !== "dropped" && <WaitsForCheck phase={phase} commit={result.commit} project={view.project} />}
@@ -85,16 +88,37 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
       </div>
       {result.decision ? <Decided result={result} phase={phase} view={view} />
         : withLead ? <WithLead result={result} phase={phase} task={task} />
-        : waits && <Decision result={result} phase={phase} view={view} checks={checks} />}
+        : waits && (bar ? <Decision result={result} phase={phase} view={view} checks={checks} /> : <p><a className="font-semibold text-primary" href={href(["tasks", task.id], { phase: phase.id })}>Decide about this result</a></p>)}
       {waits && result.testIt && <TestIt result={result} how={result.testIt} phase={phase} open={testing} onOpen={setTesting} />}
     </section>
   );
 }
 
-/** The files of one exact commit, which open on a page of their own. */
+/** The files of one exact commit, which open beside the task. */
 export function ChangesRow({ phase, commit, view }: { phase: Phase; commit: string; view: TaskView }) {
   const { value } = useRead(paths.read.changes(phase.id, commit));
-  return <OpensRow id="opens-changes" icon={<Changed className="text-muted-foreground" />} title="Changes" end={value && <Size of={value} />} onOpen={() => view.show("changes", { of: commit })} />;
+  return <ToMade what="changes" phase={phase} of={commit} beside={view.beside} className={ROW}><Opens icon={<Changed className="text-muted-foreground" />} title="Changes" end={value && <Size of={value} />} /></ToMade>;
+}
+
+/** What changed and what Orchard ran on it, each in one line. */
+/** `waits`: somebody decides about it now, so what failed stands out. Orchard handles the rest by itself. */
+export function MadeRows({ phase, commit, view, waits = false }: { phase: Phase; commit: string; view: TaskView; waits?: boolean }) {
+  const checks = checksFor(commit, phase);
+  return (
+    <ul className={ROWS}>
+      <li><ChangesRow phase={phase} commit={commit} view={view} /></li>
+      <li><ToMade what="checks" phase={phase} beside={view.beside} className={ROW}><Opens icon={<CheckSign state={worst(checks)} />} title="Checks" end={<span className={waits && worst(checks) === "fail" ? "text-destructive" : undefined}><Inert text={checksSay(checks)} /></span>} /></ToMade></li>
+    </ul>
+  );
+}
+
+/** Whether a review looked at something older than what the task has now. Nobody knows then which of its findings still hold. */
+export function isOlder(task: Task, phase: Phase): boolean {
+  if (!isReviewer(task, phase) || !phase.result) return false;
+  const work = task.phaseDetails.slice(0, task.phaseDetails.indexOf(phase)).findLast((one) => !isReviewer(task, one) && one.save);
+  if (!work || work.save!.commit === phase.result.commit) return false;
+  // One that also saved something itself looked at that, unless the work went on since.
+  return phase.save?.commit !== phase.result.commit || work.save!.at > phase.save.at;
 }
 
 const WORST: Check["state"][] = ["fail", "running", "waiting", "cancelled", "skipped", "unknown", "pass"];
@@ -102,23 +126,27 @@ const worst = (checks: Check[]): Check["state"] => WORST.find((state) => checks.
 const checksSay = (checks: Check[]): string => doubt(checks) ?? (checks.length === 0 ? "None" : checks.length === 1 ? "The one that must pass did" : `All ${checks.length} that must pass did`);
 
 /** The Host sorts them and has looked at each place. What stands there is the reviewer's word. */
-function Findings({ found, phase, commit }: { found: Finding[]; phase: Phase; commit: string }) {
+function Findings({ found, phase, commit, older }: { found: Finding[]; phase: Phase; commit: string; older: boolean }) {
   const needsDiff = found.some((one) => one.place?.line !== undefined);
   const changes = useRead(needsDiff ? paths.read.changes(phase.id, commit) : undefined).value;
+  const all = (
+    <ul className="grid w-full list-none grid-cols-[minmax(0,1fr)] gap-2.5">
+      {found.map((finding, i) => (
+        <li key={i}><FindingCard finding={finding} changes={changes} /></li>
+      ))}
+    </ul>
+  );
   return (
     <section aria-label="Review findings" className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
-      <h3 className="font-semibold">What the reviewer found ({found.length})</h3>
-      <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2.5">
-        {found.map((finding, i) => (
-          <li key={i}><FindingCard finding={finding} changes={changes} /></li>
-        ))}
-      </ul>
+      {/* Nothing says yet which of them somebody repaired. All that is known is that the work went on. */}
+      {older ? <More title={`Found in an earlier version (${found.length})`}>{() => all}</More>
+        : <><h3 className="font-semibold">What the reviewer found ({found.length})</h3>{all}</>}
     </section>
   );
 }
 
 /** What one worker says. It has no color, because it must not look like a check that passed. */
-function Review({ review, phase, accounts }: { review: Reviewed; phase: Phase; accounts: Account[] | undefined }) {
+function Review({ review, commit, phase, accounts }: { review: Reviewed; commit: string; phase: Phase; accounts: Account[] | undefined }) {
   const run = [phase.run, ...phase.history].find((one) => one?.generation === review.generation);
   const account = accounts?.find((one) => one.id === run?.accountId);
   const model = run && modelWord(run);
@@ -128,7 +156,7 @@ function Review({ review, phase, accounts }: { review: Reviewed; phase: Phase; a
       {review.word === "clear" ? "It says that nothing has to be repaired before going on." : "Something has to be repaired or could not be checked."}{" "}
       <span className="text-muted-foreground">
         {account && !account.plugin ? toolWord[account.kind] : run ? <Inert text={accountName(accounts, run.accountId)} /> : "A worker"} said this.{" "}
-        {model ? <><Inert text={model} />.</> : "Nobody said which model."} It is no check of Orchard.
+        {model ? <><Inert text={model} />.</> : "Nobody said which model."} It is no check of Orchard. It looked at commit <code>{short(commit)}</code>.
       </span>
     </p>
   );
@@ -275,18 +303,14 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const label = !sends ? (task.review ? "Accept review" : "Accept") : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
   const yes = useAccept({ id: `d-${phase.id}`, shown, checks, label, accept });
   const next = <Follows view={view} />;
-  // Beside its own changes or checks the owner accepts it only if the page has nothing else to say that a yes rests on.
-  const covered = useContext(Covered);
-  const beside = covered?.commit === result.commit;
-  const plain = checks.length > 0 && checks.every((c) => c.state === "pass") && !result.gaps.length && !result.findings?.length && result.review?.word !== "findings" && !result.steered
-    && !result.offer?.because && !tested.old && !view.projectUnread && !older && !task.design.edit && !(last && one.refusal)
-    && !task.requests.some((r) => r.phaseId === phase.id && r.state === "open") && (!sends || isReady(one) && goesPlainly(task, one));
   const says = result.offer?.because || own || tested.old || (last && !back && !only);
 
+  // The address can have led to another step, or the page can be scrolled to one.
+  const exact = <><span><Inert text={phase.name} />,</span><span>commit <code>{short(result.commit)}</code></span></>;
   let dock: ReactNode;
   if (back) {
     dock = (
-      <Decide here={beside} above={(
+      <Decide about={exact} above={(
         <>
           <OldWords words={words} set={set} />
           <Field label="What should change?" hint={!repair ? undefined : note === repair ? "The Lead wrote this. You can change it. The worker gets what stands here when you send it." : "The worker gets your words. Those of the Lead stay with the result."}>
@@ -304,14 +328,14 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     );
   } else if (yes.asked) {
     dock = (
-      <Decide above={yes.asked}>
+      <Decide about={exact} above={yes.asked}>
         {goBack}
         <Act {...yes.act} change={change} shown={shown} off={sends && isReady(one) && one.off} />
       </Decide>
     );
   } else {
     // What failed is repaired, unless the owner knows better. The filled button stands last.
-    const failed = !covered && checks.some((c) => c.state === "fail");
+    const failed = checks.some((c) => c.state === "fail");
     const changes = <Button variant={failed ? "default" : "outline"} onClick={() => setReturning(result.id)}>Ask for changes</Button>;
     const button = (
       <Act {...yes.act} look={failed ? "plain" : "go"} change={change} shown={shown} off={sends && isReady(one) && one.off} late="Still asking GitHub…" />
@@ -321,9 +345,9 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
       ...(isReady(one) && !one.of.sends.onto && one.always("draft") === undefined && { draft: "As a draft" }), only: "Only accept",
     };
     dock = (
-      <Decide next={next} here={beside} above={covered && plain && sends && isReady(one) && <p className="text-sm text-muted-foreground"><Goes of={one} /></p>}>
+      <Decide about={exact} next={next}>
         {!failed && changes}
-        {covered && !plain ? <Uncover of={covered} /> : last && !one.refusal ? (
+        {last && !one.refusal ? (
           <Ways<Way> plain={failed} of={ways as Record<Way, string>} value={!sends ? "only" : isReady(one) && one.draft && ways.draft ? "draft" : "open"} onValue={(way) => {
             choose({ about: result.id, only: way === "only" });
             if (way !== "only" && isReady(one) && ways.draft) one.write({ draft: way === "draft" });

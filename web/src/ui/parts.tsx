@@ -237,7 +237,13 @@ export function Title({ children, name, focus = true, className }: { children: R
     if (focus) arrive(heading.current);
   }, [focus]);
   useEffect(() => nameWindow(name), [name]);
-  return <h1 ref={heading} id="title" tabIndex={-1} className={className}>{children}</h1>;
+  // Only the page that is seen has it. One that stays unseen behind a panel has no effects, but still its elements.
+  useLayoutEffect(() => {
+    const own = heading.current!;
+    own.id = "title";
+    return () => own.removeAttribute("id");
+  }, []);
+  return <h1 ref={heading} tabIndex={-1} className={className}>{children}</h1>;
 }
 
 export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; children: (value: T) => ReactNode }) {

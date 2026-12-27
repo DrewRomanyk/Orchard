@@ -58,6 +58,7 @@ fn tried(adapter: &dyn Adapter, assignment: &Assignment, names: &[&str]) -> (Whe
 
 fn stand_in() -> StandIn {
     StandIn {
+        model: None,
         program: PathBuf::from("/usr/bin/true"),
         args: vec![],
         script: "/script".into(),

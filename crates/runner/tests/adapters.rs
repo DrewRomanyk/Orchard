@@ -106,6 +106,7 @@ fn tools() -> [Box<dyn Adapter>; 4] {
         Box::new(claude()),
         Box::new(antigravity()),
         Box::new(StandIn {
+            model: None,
             program: program(),
             args: Vec::new(),
             script: "/script".into(),
@@ -1448,6 +1449,11 @@ fn claude_names_the_model_of_each_answer() {
     assert_eq!(said(opus, &[dated, small]), [dated, small].map(one));
     let near = "claude-opus-5-6-fast";
     assert_eq!(said(opus, &[near]), [other(near)]);
+    // A helper is no model of the run, also if it answers first.
+    let mut helped = answer(small);
+    helped["parent_tool_use_id"] = "t1".into();
+    let lines = [start(opus), helped.clone(), answer(opus), helped];
+    assert_eq!(models(&claude, &lines), [one(opus)]);
     // No name at all, and none that a page could show.
     let long = "x".repeat(201);
     assert_eq!(said(opus, &["", "two words", &long]), []);
@@ -1473,6 +1479,20 @@ fn codex_names_a_model_only_if_it_is_another_one() {
         "model rerouted: gpt-large -> gpt-small",
     );
     assert_eq!(models(&codex, &[said]), []);
+}
+
+#[test]
+fn a_stand_in_names_the_model_that_it_plays() {
+    let plays = |model: Option<&str>| StandIn {
+        model: model.map(Into::into),
+        program: "/orchard".into(),
+        args: Vec::new(),
+        script: "/script".into(),
+    };
+    let lines = [json!({}), json!({})];
+    let opus = "claude-opus-5-6";
+    assert_eq!(models(&plays(Some(opus)), &lines), [(opus.into(), None)]);
+    assert_eq!(models(&plays(None), &lines), []);
 }
 
 #[test]

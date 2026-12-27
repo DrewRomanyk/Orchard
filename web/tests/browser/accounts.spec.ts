@@ -70,6 +70,10 @@ test("an account shows which models its tool offers, and nobody asks before that
   const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
   const claude = row("Claude Code");
   await expect(claude.getByText("Models")).toBeVisible();
+  // The way here led over Home, which asks for the names that it shows.
+  orchard.mock.askedForModels = 0;
+  await page.reload();
+  await expect(claude.getByText("Models")).toBeVisible();
   expect(orchard.mock.askedForModels).toBe(0);
   await claude.getByText("Models").click();
   await expect(claude).toContainText("OpusEffort: low");

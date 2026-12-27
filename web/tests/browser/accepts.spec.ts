@@ -86,7 +86,8 @@ async function leadOn(page: Page, orchard: Orchard, name: string, ends: boolean)
   await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
   const lead = page.getByRole("region", { name: "Project Lead" });
   await lead.getByRole("button", { name: /^(Change the|Choose a) Lead$/ }).click();
-  await lead.getByRole("radio", { name }).check();
+  // The models of an account stand in the same place once they are known, and one can have the name of its tool.
+  await lead.locator("[name=lead]").and(lead.getByRole("radio", { name })).check();
   await expect(lead.getByText("Saving this ends what the Lead may accept.")).toHaveCount(ends ? 1 : 0);
   await lead.getByRole("button", { name: /^Save/ }).click();
   await expect(lead.getByRole("button", { name: "Change the Lead" })).toBeVisible();
@@ -261,7 +262,7 @@ test("where no result reaches the Lead by itself, that stands before every choic
   Object.assign(codex, { starts: "ask", byUse: { mark: "m", number: 1 } });
   orchard.mock.changed([], ["prj-orchard"]);
   await expect(says).toContainText("You did not allow that work on Codex starts by itself");
-  await expect(says.getByRole("link", { name: "Go to Accounts" })).toBeVisible();
+  await expect(says.getByRole("link", { name: "Go to Agents and plans" })).toBeVisible();
   await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
   await page.getByText("What it did and what it may do").click();
   await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("None. Who accepts results");

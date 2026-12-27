@@ -26,7 +26,7 @@ test("all work lists every task by what it is at, and says what each one needs o
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveText("All work");
   await expect(title).toBeFocused();
-  await expect(main(page).getByRole("heading", { level: 2 })).toHaveText(["Needs you 7", "Being worked on 2", "1 done"]);
+  await expect(main(page).getByRole("heading", { level: 2 })).toHaveText(["Needs you 7", "Working 2", "1 done"]);
   // What is over is a line that opens.
   const over = page.getByRole("button", { name: "1 done" });
   await expect(over).toHaveAttribute("aria-expanded", "false");
@@ -39,7 +39,7 @@ test("all work lists every task by what it is at, and says what each one needs o
   await expect(row(page, "Write the first-run guide")).toContainText("Design to approve");
   await expect(row(page, "Say when a council is worth it")).toContainText("Engineering pack");
   // The Lead looks at that one, so it needs nothing from the owner.
-  await expect(group(page, "Being worked on")).toContainText("The Lead looks at its question");
+  await expect(group(page, "Working")).toContainText("The Lead looks at its question");
   await expect(row(page, "Show who pays").getByRole("img", { name: "Build: done, Review: working, Merged: not yet" })).toBeVisible({ visible: !phone() });
   await audit(page);
 });
@@ -54,7 +54,7 @@ test("what needs the owner stands in the order of Home, and the rest by priority
   const order = [...new Set(home.map((name) => name.replace(/^[^:]+: /, "")))];
   await page.goto(`${orchard.url}#/work`);
   await expect(names(group(page, "Needs you"))).toHaveText(order);
-  await expect(names(group(page, "Being worked on"))).toHaveText(["Name branches the same way everywhere", "Show who pays before every start"]);
+  await expect(names(group(page, "Working"))).toHaveText(["Name branches the same way everywhere", "Show who pays before every start"]);
   await expect(row(page, "Name branches")).toContainText("Urgent");
 });
 
@@ -98,7 +98,7 @@ test("what needs the owner and is no task stands above every view, and a filter 
   }
   await audit(page);
   await page.getByRole("radio", { name: "List" }).check();
-  await expect(group(page, "Being worked on")).toBeVisible();
+  await expect(group(page, "Working")).toBeVisible();
   const all = await needing(page);
   await page.getByRole("radio", { name: "Board" }).check();
   await narrow(page, /^Nothing is lost when a worker stops/);
@@ -212,7 +212,7 @@ test("what is done and holds up nothing is only a number among the dependencies"
 test("the board has a column for each group, and nothing on it can be dragged", async ({ page, orchard }) => {
   await orchard.open("work");
   await page.getByRole("radio", { name: "Board" }).check();
-  await expect(main(page).getByRole("heading", { level: 2 })).toHaveText(["Needs you 7", "Being worked on 2", "On its way 0", "Waits 0", "Done 1"]);
+  await expect(main(page).getByRole("heading", { level: 2 })).toHaveText(["Needs you 7", "Working 2", "Waits 0", "Done 1"]);
   await expect(rows(page)).toHaveCount(10);
   await expect(main(page).locator("[draggable]")).toHaveCount(0);
   await audit(page);
@@ -312,7 +312,7 @@ test("only what needs the owner is amber", async ({ page, orchard }) => {
 
 test("a task moves when its state changes, and nothing says that the owner has to act", async ({ page, orchard }) => {
   await orchard.open("work");
-  await expect(group(page, "Being worked on")).toContainText("Show who pays");
+  await expect(group(page, "Working")).toContainText("Show who pays");
   const link = row(page, "Show who pays").getByRole("link");
   await link.focus();
   const [phase] = orchard.mock.phase("t-pays-review");
@@ -320,7 +320,7 @@ test("a task moves when its state changes, and nothing says that the owner has t
   orchard.mock.changed();
   await expect(group(page, "Waits")).toContainText("Show who pays");
   await expect(link).toBeFocused();
-  await expect(group(page, "Being worked on")).not.toContainText("Show who pays");
+  await expect(group(page, "Working")).not.toContainText("Show who pays");
 });
 
 test("1200 tasks can be read and used", async ({ page, orchard }) => {
@@ -370,7 +370,7 @@ test("with nothing to do the page says where the rest is", async ({ page, orchar
   await needsYou(page, 0);
   await expect(page.getByRole("table", { name: "Needs you" })).toHaveCount(0);
   await expect(main(page).getByRole("textbox")).toHaveCount(0);
-  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("link")).toHaveText("Show who pays before every start");
+  await expect(page.getByRole("table", { name: "Working" }).getByRole("link")).toHaveText("Show who pays before every start");
 });
 
 test("an initiative shows its goal and its tasks, and is found from its project, its tasks and the search", async ({ page, orchard }) => {
@@ -648,20 +648,24 @@ test("what is accepted but not merged is on its way, and never called done or op
   for (const phase of phaseDetails) phase.status = "done";
   phaseDetails.at(-1)!.result = { ...phaseDetails[0]!.result!, id: "res-late-r" };
   mock.changed(["t-late"], ["prj-orchard"]);
-  await expect(page.locator("#main header p").first()).toContainText("Accepted, on its way");
+  await expect(page.locator("#main header p").first()).toContainText("Accepted, not finished yet");
   await page.goto(`${orchard.url}#/initiatives/i-handoff`);
   const main = page.getByRole("main");
   const row = main.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Refuse late saves from a stopped worker" }) });
   await expect(row).toContainText("Accepted");
-  await expect(main.getByRole("region", { name: /^On its way/ })).toContainText("Refuse late saves");
+  await expect(main.getByRole("region", { name: /^Working/ })).toContainText("Refuse late saves");
   await expect(main).toContainText("Under way, 1 of 3 tasks done");
   await pick(page, "Complete it");
-  await expect(main).toContainText("One task is still open, and one task is accepted and still on the way:");
+  await expect(main).toContainText("One task is still open, and one task is accepted and not finished yet:");
   await expect(main).toContainText("“Refuse late saves from a stopped worker” is accepted and not merged. Its result is kept.");
   await audit(page);
   await page.goto(`${orchard.url}#/work?state=working`);
-  await expect(main.getByRole("region", { name: "On its way 1" })).toContainText("Refuse late saves");
+  await expect(main.getByRole("region", { name: "Working 3" })).toContainText("Refuse late saves");
   await expect(main.getByRole("region", { name: "1 done" })).toBeVisible();
+  // Home has the same group, and the row says what happens.
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(main.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: "Refuse late saves" })).toContainText("Accepted");
+  await page.goto(`${orchard.url}#/work?state=working`);
   mock.merged("t-late");
   await main.getByRole("button", { name: "2 done" }).click();
   await expect(main.getByRole("region", { name: "2 done" })).toContainText("Refuse late saves");
@@ -833,7 +837,7 @@ test("a focused row whose task leaves the initiative hands the focus to the next
 test("keeping the focus does not scroll the page and says nothing twice", async ({ page, orchard }) => {
   many(orchard.mock);
   await orchard.open("work");
-  const links = names(group(page, "Being worked on"));
+  const links = names(group(page, "Working"));
   await links.nth(20).scrollIntoViewIfNeeded();
   await links.nth(20).focus();
   const next = await links.nth(21).getAttribute("data-task");
