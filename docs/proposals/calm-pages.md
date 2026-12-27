@@ -10,7 +10,7 @@ Every rule of the Host became a sentence, a choice or a second tap on the page. 
 2. **A sentence stays only if the owner would do something else without it.** No page says what does not happen ("merges nothing and starts nothing").
 3. **A yes is enough.** Approving a design starts the work. Answering a question goes on with it. Sending a message gets an answer. No second tap for the same wish.
 4. **Commits, branches, revisions, payer and reach stand under "Details",** closed at first. In front stands only what costs money for each use, or what is in the way.
-5. **Words of the owner's world:** task, question, result, "Claude Code · Opus". Never publication, generation, stand-in, reach, hand over.
+5. **Words of the owner's world:** task, question, result, "Opus 5.6". Never publication, generation, stand-in, reach, hand over.
 6. **One sign for "needs you":** one amber, one icon, in the sidebar, in lists, on the task and in the number. Blue: being worked on. Green: done, and what one can do. Gray: waits or rests.
 7. **Safety is not talked about, it is there.** What the Host refuses is still refused, and then the page says why and what helps.
 
@@ -46,9 +46,11 @@ A project's page: its name and "…" (settings, pause, archive), what needs you 
 One component for threads, the Lead, and what a worker did. T3 Code is the measure.
 
 - The words of the agent run over the whole width, without a frame. The owner's stand in a quiet bubble. Markdown, code with a copy button.
-- **What it did in between** is one closed line, "Worked for 4 minutes · 12 commands · 3 files", that opens to all of it. Nothing is left out. Known data is drawn as a card with the raw text behind it.
+- **An agent looks the same everywhere** (the owner, 2026-12-26): the sign of its tool, the model and the effort, "Opus 5.6 · high". The account's name is the tooltip, and in sight only if two accounts have the same tool. Its place is the field, not a corner.
+- **Every message has its time,** with the day if that is not today.
+- **What it did in between** is one closed line, "Worked for 4 minutes · 12 commands · 3 files", that opens to all of it. While it works, the newest steps are in sight and the earlier ones behind "Show 23 earlier steps". What it says to people never folds. Nothing is left out. Known data is drawn as a card with the raw text behind it.
 - **Helpers and commands in the background** stand above the field while they run, with their state. What a tool does not tell is not shown as zero.
-- **The field stays at the bottom,** grows, and has the tool, the model and the effort in small below it. Enter sends, Shift+Enter makes a line. While the agent works, the button is "Stop" as long as the field is empty.
+- **The field stays at the bottom,** grows, and has the tool, the model and the effort in small below it. Enter sends, Shift+Enter makes a line. While the agent works, the button is "Stop" as long as the field is empty, also on a task: one tap, because "Continue" goes on from the last save.
 - New lines come in by themselves while one is at the end. Otherwise a button leads down.
 
 ## A task

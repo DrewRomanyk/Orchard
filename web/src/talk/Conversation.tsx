@@ -11,13 +11,14 @@ import { Inert, LeadFace, OneLine } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
-import { accountName, count, howItEnded, took } from "../ui/words.ts";
+import { count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
-import { ToolSign } from "./ToolSign.tsx";
-import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did, type Row } from "./steps.ts";
-import { Chunks, Opened, titleOf, Words, Work } from "./Steps.tsx";
+import { Agent } from "./Agent.tsx";
+import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
+import { Chunks, Message, Opened, titleOf, Work } from "./Steps.tsx";
+import { Time } from "./Time.tsx";
 
 // What an agent and the owner wrote, with what the agent did in between: in a thread, with a project's Lead, and without a
 // field as the log of a task's phase. See docs/decisions/017-threads.md.
@@ -32,6 +33,8 @@ export interface Partner {
   talk?: Read<Line[]>;
   atWork: boolean;
   run: Run | undefined;
+  /** The runs before it, if the Host names them. */
+  before?: Run[];
 }
 
 const NOTHING: LogLine[] = [];
@@ -85,6 +88,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   }, [said.all, all, from, run, atWork]);
   const waiting = said.all.filter(isWaiting);
   const last = list.at(-1);
+  const lastWho = list.findLast(({ kind }) => kind === "who");
 
   const box = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -107,10 +111,10 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
             <div role="log" aria-label={to.is === "worker" ? "What the worker did" : `What you and the ${to.is} wrote`}>
               <Stays begins={`${lines[0]?.n} ${said.all[0]?.n}`} box={box} opensAt={fromTop && !to.talk ? "beginning" : "end"}>
                 <Chunks all={list} keyOf={keyOf} tall="h-[150rem]">
-                  {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} />}
+                  {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} newest={row === lastWho} />}
                 </Chunks>
               </Stays>
-              {atWork && !(last?.kind === "work" && last.live) && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><Working run={run} /></p>}
+              {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
               {!list.length && !atWork && !waiting.length && <p className="text-muted-foreground">Nothing yet.</p>}
               {waiting.map((one) => <Owner key={one.n} message={one} waits={atWork ? "Waits in line" : "Not read yet"} />)}
             </div>
@@ -185,29 +189,21 @@ function Older({ load, byItself }: { load: () => Promise<boolean>; byItself: boo
   );
 }
 
-function OneRow({ row, to, accounts, project, opened }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean }) {
-  const { run, atWork, log } = to;
+function OneRow({ row, to, accounts, project, opened, newest }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean; newest: boolean }) {
+  const { run } = to;
   switch (row.kind) {
     case "owner": return <Owner message={row.message} />;
-    case "who": return <Who row={row} to={to} accounts={accounts} />;
-    case "said": return <div className="py-1.5"><Words text={row.text} /></div>;
+    case "who": return <Who row={row} to={to} accounts={accounts} newest={newest} />;
+    case "said": return <Message text={row.text} at={row.at} />;
+    case "problem": return <div className="grid gap-0.5 py-1.5"><p className="text-sm text-destructive"><Inert text={row.text} /></p><Time at={row.at} /></div>;
     case "answer": return (
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-2 py-1.5">
-        <Words text={row.message.text} />
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
+        <Message text={row.message.text} at={row.message.at} />
         {"read" in row.message && row.message.read && <p className="text-sm text-muted-foreground">It had read <Commit at={row.message.read} />.</p>}
         {to.is === "Lead" && <Mentioned text={row.message.text} project={project} />}
       </div>
     );
-    case "work": {
-      const now = atWork && row.run === run?.generation;
-      // One line needs no other one above it.
-      const bare = !row.live && row.all.length < 20 && inShort(within(row.all).top).length === 1;
-      return (
-        <Fold bare={bare} open={opened && row.run === run?.generation} title={<>{row.live && <span className="shrink-0 text-working"><Glyph state="working" /></span>}<span aria-live="off" className="truncate">{row.live ? <Working run={run} all={row.all} /> : <Worked all={row.all} />}</span></>}>
-          {() => <Work all={row.all} log={log} live={now} bare={bare} />}
-        </Fold>
-      );
-    }
+    case "work": return <Did row={row} to={to} opened={opened && row.run === run?.generation} />;
     case "ended": return run && (
       <p className={`py-1.5 text-sm ${run.ending === "stopped" ? "text-muted-foreground" : "text-destructive"}`}>
         It {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.detail && <> <Inert text={run.detail} /></>}
@@ -216,39 +212,48 @@ function OneRow({ row, to, accounts, project, opened }: { row: Row<Line>; to: Pa
   }
 }
 
+type DidRow = Extract<Row<Line>, { kind: "work" }>;
+
+/** What an agent did between its words. While that goes on, the newest steps are in sight. Then it folds, unless the owner is in it. */
+function Did({ row, to: { run, atWork, log }, opened }: { row: DidRow; to: Partner; opened: boolean }) {
+  const [open, turn] = useState(opened);
+  // One line needs no other one above it.
+  const bare = row.live || row.all.length < 20 && inShort(within(row.all).top).length === 1;
+  return (
+    <Fold bare={bare} open={open} turn={turn} title={<span className="truncate"><Worked row={row} /></span>}>
+      {/* A screen reader follows the words of the agent, and not each command. */}
+      {() => <div aria-live="off"><Work all={row.all} log={log} live={atWork && row.run === run?.generation} bare={bare} newest={row.live} hold={() => turn(true)} /></div>}
+    </Fold>
+  );
+}
+
 function Owner({ message, waits }: { message: Line; waits?: string }) {
   return (
-    <div role="group" aria-label="You" className="flex justify-end pt-5 pb-3">
+    <div role="group" aria-label="You" className="grid justify-items-end gap-0.5 pt-5 pb-3">
       <div className={`grid max-w-4/5 gap-1 rounded-lg rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
         <p><Inert text={message.text} /></p>
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
-        {waits !== undefined && <p className="text-sm text-muted-foreground">{waits}</p>}
-        {waits === undefined && <span className="sr-only"><When at={message.at} /></span>}
       </div>
+      <p className="text-sm text-muted-foreground">{waits !== undefined && `${waits} · `}<Time at={message.at} /></p>
     </div>
   );
 }
 
-/** The model is known of the newest run only. */
-function Who({ row: { run: generation, by, at }, to, accounts }: { row: Extract<Row<Line>, { kind: "who" }>; to: Partner; accounts: Account[] | undefined }) {
-  const newest = generation === undefined || generation === to.run?.generation;
-  const account = accounts?.find(({ id }) => id === by);
-  const answered = to.run?.models?.filter((one) => one.answered).at(-1)?.name ?? to.run?.asks?.model;
-  const more = [
-    ...(to.is === "Lead" ? by === undefined ? [] : [accountName(accounts, by)] : to.is === "worker" && generation !== undefined ? [`Worker ${generation}`] : []),
-    ...(newest && answered !== undefined ? [answered] : []),
-  ];
+/** `newest` is the last one in the conversation. What an earlier agent was is known only if the Host still has its run. */
+function Who({ row: { run: generation, by }, to, accounts, newest }: { row: Extract<Row<Line>, { kind: "who" }>; to: Partner; accounts: Account[] | undefined; newest: boolean }) {
+  const run = generation === undefined ? newest ? to.run : undefined : [to.run, ...to.before ?? []].find((one) => one?.generation === generation);
+  const id = by ?? run?.accountId;
+  const account = accounts?.find((one) => one.id === id);
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 pt-2 pb-0.5 text-sm text-muted-foreground">
-      {to.is === "Lead" ? <LeadFace asks={false} /> : <ToolSign kind={account?.kind} />}
-      <b className="font-semibold text-foreground">{to.is === "Lead" ? "The Lead" : by === undefined ? "An agent" : <Inert text={accountName(accounts, by)} />}</b>
-      {more.map((one) => <span key={one}>· <Inert text={one} /></span>)}
-      <span>· <When at={at} /></span>
+    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 pt-2 pb-0.5 text-sm wrap-anywhere text-muted-foreground">
+      {to.is === "Lead" && <><LeadFace asks={false} /><b className="font-semibold text-foreground">The Lead</b>{id !== undefined && <span aria-hidden="true">·</span>}</>}
+      {account ? <Agent account={account} of={run?.accountId === id ? run : undefined} /> : id !== undefined ? <Inert text={id} /> : to.is !== "Lead" && "An agent"}
+      {to.is === "worker" && generation !== undefined && generation > 1 && <span>· Worker {generation}</span>}
     </p>
   );
 }
 
-const summary = (all: Did[]) => {
+const summary = (all: Done[]) => {
   const { commands, files, other, failed } = tally(all);
   return [
     ...(commands ? [count(commands, "command")] : []), ...(files ? [count(files, "file")] : []),
@@ -256,8 +261,7 @@ const summary = (all: Did[]) => {
   ].map((one) => ` · ${one}`).join("");
 };
 
-function Worked({ all }: { all: Did[] }) {
-  const lasted = Math.max(...all.slice(-50).map(({ until }) => Date.parse(until))) - Date.parse(all[0]!.at);
+function Worked({ row: { all, lasted } }: { row: DidRow }) {
   return `Worked${lasted >= 1000 ? ` for ${took(lasted)}` : ""}${summary(all)}`;
 }
 
@@ -273,13 +277,12 @@ function Since({ at }: { at: string }) {
   return now !== undefined && took(now - Date.parse(at));
 }
 
-function Working({ run, all = [] }: { run: Run | undefined; all?: Did[] }) {
-  const last = all.findLast((one) => one.kind === "step" && one.step.state === "running");
-  return <>Working{run && <> for <Since at={run.startedAt} /></>}{summary(all)}{last?.kind === "step" && <> · {titleOf(last, true)}</>}</>;
+function Working({ run, all = [] }: { run: Run | undefined; all?: Done[] | undefined }) {
+  return <>Working{run && <> for <Since at={run.startedAt} /></>}{summary(all)}</>;
 }
 
 /** Helpers and commands in the background, for as long as they run. Not every tool tells of them. */
-function Beside({ all, to: { run, atWork, log } }: { all: Did[]; to: Partner }) {
+function Beside({ all, to: { run, atWork, log } }: { all: Done[]; to: Partner }) {
   const now = atWork ? beside(all, run?.generation) : [];
   const { of } = useMemo(() => within(all), [all]);
   const [chosen, choose] = useState<string>();

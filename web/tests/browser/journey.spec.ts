@@ -131,12 +131,12 @@ test("only what the Lead wrote carries its name", async ({ page, orchard }) => {
   await expect(card).toContainText("Why it is with you: The Lead may not start by itself on this account.");
   await expect(card).not.toContainText(/The Lead (asks|says|suggests)/);
   await card.getByText("Ask the Lead instead").click();
-  await expect(card).toContainText("Asking starts it with Claude Code, on your Claude plan.");
+  await expect(card).toContainText("Asking starts it with Claude Code, Default model, on your Claude plan.");
   await expect(card.getByRole("button", { name: "Ask the Lead", exact: true })).toBeVisible();
   // Also a Lead that starts by itself can miss one, for example when its last run failed.
   orchard.mock.project("prj-pack").lead!.startsItself = true;
   orchard.mock.changed();
-  await expect(card).toContainText("Asking starts it with Claude Code, on your Claude plan.");
+  await expect(card).toContainText("Asking starts it with Claude Code, Default model, on your Claude plan.");
 
   // The Lead passed it on with a note, and the words of the question stay the worker's.
   orchard.mock.request("req-cost")[0].recommendation = "Only when it breaks readers, and never for a rename.";
@@ -180,7 +180,7 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
   await page.goto(`${orchard.url}#/tasks/t-council`);
   const card = page.getByRole("article", { name: /Is a change to a public contract/ });
   await card.getByText("Ask the Lead instead").click();
-  await expect(card).toContainText("Asking starts it with Claude Code, on your Claude plan.");
+  await expect(card).toContainText("Asking starts it with Claude Code, Default model, on your Claude plan.");
   await card.getByRole("button", { name: "Ask the Lead", exact: true }).click();
   await expect(card).toContainText("The Lead is looking at it.");
   await expect(card.getByRole("button", { name: "Answer it myself" })).toBeVisible();
@@ -276,7 +276,7 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Codex/);
   await expect(start.getByRole("radio", { name: /Antigravity/ })).toBeDisabled();
-  await expect(start).toContainText("Codex, on your ChatGPT plan · Change");
+  await expect(start).toContainText("Codex, Default model, on your ChatGPT plan · Change");
   await start.getByText("What it gets").click();
   await expect(start).toContainText("Design r1, approved");
   await expect(start).toContainText("No network, and none of your other tools.");
@@ -286,9 +286,9 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-codex", publication: 1, generation: 0 });
 
-  await dock(page).getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(page.getByText("It has not saved anything yet.")).toBeVisible();
-  await page.getByRole("button", { name: "Stop now" }).click();
+  const stop = dock(page).getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toHaveAttribute("title", /It has not saved anything yet/);
+  await stop.click();
   await expect(standing(page)).toContainText("Stopped");
   await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("You stopped it.");
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/phases/t-logs-build/stop", body: { generation: 1 } });
@@ -299,7 +299,7 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   const next = page.getByRole("region", { name: "Continue Build" });
   await expect(next).toContainText("The last worker failed");
   await expect(next).toContainText("The next one starts from save 2.");
-  await expect(next).toContainText("Codex, on your ChatGPT plan · Change");
+  await expect(next).toContainText("Codex, Default model, on your ChatGPT plan · Change");
   const go = dock(page).getByRole("button", { name: "Continue with Codex" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
 

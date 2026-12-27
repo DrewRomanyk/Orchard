@@ -46,12 +46,14 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   if (test.info().project.name === "phone") await page.keyboard.press("Escape");
 
   // It comes back while the owner is about to stop it. Nothing of what they read there has changed.
-  await dock(page).getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await page.getByRole("menuitem", { name: "Stop Review…" }).click();
   mock.losesSight(phase, undefined);
-  await expect(worker).not.toContainText("Not seen");
+  await expect(page.locator('section[aria-labelledby^="work-"]')).not.toContainText("Not seen");
+  await expect(page.getByRole("button", { name: "Stop now" })).toBeEnabled();
+  await page.getByRole("button", { name: "Close" }).click();
   await expect(step(page, "Review").locator("> span")).not.toHaveClass(/needs/);
   await expect(standing(page)).not.toContainText("cannot see");
-  await expect(dock(page).getByRole("button", { name: "Stop now" })).toBeEnabled();
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("table", { name: "Needs you" })).toBeVisible();
   await expect(asks).toHaveCount(0);

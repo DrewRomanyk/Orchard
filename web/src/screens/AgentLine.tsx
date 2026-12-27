@@ -1,6 +1,8 @@
 import { type ReactNode, useId, useState } from "react";
-import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
+import type { Account, Agent, Id, Phase, Project } from "../api/types.ts";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
+import { Agent as Is } from "../talk/Agent.tsx";
+import { nextAs, type Knows } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
@@ -12,13 +14,11 @@ import { hasLimits } from "./whatIsLeft.ts";
 
 const PLANS = { codex: "ChatGPT", claude: "Claude", antigravity: "Google" };
 
-/** Who works, how, and who pays, inside a sentence. Whatever is no plan of the owner's comes in the Host's words. */
-export function AgentWords({ account, asks: { model, effort } = {} }: { account: Account; asks?: Asks | undefined }) {
+/** Who works, how, and who pays, inside a sentence. `of` is its last run, or what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
+export function AgentWords({ account, of = {} }: { account: Account; of?: Knows | undefined }) {
   return (
     <>
-      <Inert text={account.name} />
-      {model && <>, <code><Inert text={model} /></code></>}
-      {effort !== undefined && <>, <Inert text={effort} /> effort</>}
+      <Is account={account} of={of} />
       {account.kind === "stand_in" ? ", which costs nothing"
         : account.plugin === undefined && account.byUse === undefined ? `, on your ${PLANS[account.kind]} plan`
         : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
@@ -160,7 +160,7 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
   if (!account && !of.sure) return <p className="text-muted-foreground">The agent has not loaded.</p>;
   return (
     <>
-      <Changeable open={open} setOpen={setOpen} choices={choices}>{account && <AgentWords account={account} asks={choosing.of(account.id).asks} />}</Changeable>
+      <Changeable open={open} setOpen={setOpen} choices={choices}>{account && <AgentWords account={account} of={nextAs(choosing.of(account.id).asks, phase?.run?.accountId === account.id ? phase.run : undefined)} />}</Changeable>
       {account && <BeforeStart account={account} who="worker" alone={alone} />}
     </>
   );

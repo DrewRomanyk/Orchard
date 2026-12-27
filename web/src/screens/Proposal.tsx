@@ -335,7 +335,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
       {used.map(([id, mine]) => {
         const account = accounts?.find((a) => a.id === id);
         if (!account) return null;
-        const words = <span className="text-foreground">{share(mine.length, tasks.length)} {mine.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords account={account} asks={choosing.of(id).asks} /></span>;
+        const words = <span className="text-foreground">{share(mine.length, tasks.length)} {mine.length === 1 ? "starts by itself" : "start by themselves"}{project.paused && " once the project goes on,"} with <AgentWords account={account} of={choosing.of(id)} /></span>;
         return (
           <div key={id} role="group" aria-label={`Starts with ${account.name}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
             {account.kind === "stand_in" ? <p>{words}</p> : (

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Account, PutAway, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
+import type { Account, PutAway, Run, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
@@ -11,6 +11,7 @@ import { Dots, Plus } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { ThreadGlyph } from "../frame/Glyph.tsx";
 import { CLEANS_UP, Composer, Field, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
+import { nextAs } from "../talk/models.ts";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
@@ -158,9 +159,9 @@ function Begin({ last }: { last: Thread | undefined }) {
 }
 
 /** Who answers in a thread. The owner can choose another account, model or effort for each message. */
-function ThreadTool({ group, accounts, payer, disabled, pick }: { group: string; accounts: Account[] | undefined; payer: ReturnType<typeof usePayer>; disabled: boolean; pick: (account: string) => void }) {
+function ThreadTool({ group, accounts, payer, last, disabled, pick }: { group: string; accounts: Account[] | undefined; payer: ReturnType<typeof usePayer>; last?: Run; disabled: boolean; pick: (account: string) => void }) {
   if (accounts && !accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Accounts</a>.</span>;
-  return <Tool account={payer.payer.account} asks={payer.asking.asks} who="thread" disabled={disabled}><Pays group={group} accounts={accounts} payer={payer} pick={pick} /></Tool>;
+  return <Tool account={payer.payer.account} of={nextAs(payer.asking.asks, last?.accountId === payer.payer.account?.id ? last : undefined)} who="thread" disabled={disabled}><Pays group={group} accounts={accounts} payer={payer} pick={pick} /></Tool>;
 }
 
 export const theAgent = ({ id, status, run }: Thread): Answers => ({
@@ -282,7 +283,7 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
     <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} done={() => { pick(undefined); paying.choosing.drop(); }}
       tools={<>
-        <ThreadTool group={key} accounts={accounts} payer={paying} disabled={works || change.busy || written.told !== undefined} pick={(account) => pick(account === run.accountId ? undefined : account)} />
+        <ThreadTool group={key} accounts={accounts} payer={paying} last={run} disabled={works || change.busy || written.told !== undefined} pick={(account) => pick(account === run.accountId ? undefined : account)} />
         {reads && <span id={FOLDER_SAYS} title="The last commit of whichever branch is checked out there">Reads <code className="wrap-anywhere"><Inert text={reads.folder} /></code><span className="sr-only">. <Goes account={paying.payer.account} /></span></span>}
         {away !== undefined && <span>Put away. A message brings it back.</span>}
       </>} />

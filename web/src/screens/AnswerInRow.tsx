@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Answer, HelpOption, HelpRequest, Phase, Project, Task } from "../api/types.ts";
+import { nextAs } from "../talk/models.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { useChange } from "../ui/use.ts";
@@ -43,7 +44,7 @@ export function useAnswerInRow(asks: { request: HelpRequest; phase: Phase; task:
 /** The tap starts the worker, so who that is and who pays stands beside it. */
 const GoesOn = ({ task, phase, account }: { task: Task; phase: Phase; account: Account }): ReactNode => (
   <>
-    <p>Then <Inert text={phase.name} /> goes on with <AgentWords account={account} asks={phase.run?.asks} />{account.runsAs !== undefined && ", as whoever is signed in there"}.</p>
+    <p>Then <Inert text={phase.name} /> goes on with <AgentWords account={account} of={nextAs(phase.run?.asks, phase.run)} />{account.runsAs !== undefined && ", as whoever is signed in there"}.</p>
     {task.design.edit && <p>{goesOnWithOlder(task, true)}</p>}
   </>
 );
