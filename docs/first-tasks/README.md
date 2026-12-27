@@ -156,7 +156,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 | What | Gets on Linux |
 |---|---|
 | A push to a pull request into `next` | `check.mjs --changed --browser`. A newer push stops the older check. |
-| A push to a draft | Nothing, and the status `Linux` stays open. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. |
+| A push to a draft | Nothing, and the status `Linux` stays open. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Then it gets no second check once it is ready. |
 | A push to a joint pull request | What [`join.mjs check`](../../scripts/join.mjs) does there |
 | A merge into `next` | `check.mjs --browser`. Of those that wait, only the newest runs. |
 

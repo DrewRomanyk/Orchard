@@ -119,9 +119,34 @@ test("the workflow has the least rights and puts nothing from outside into a com
   // The variables that a step gets have only what GitHub makes itself, or one of three words.
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
   assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
-    "KIND ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'label' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
+    "KIND ${{ (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
   // GitHub and gh count a job that was skipped as good.
   assert.doesNotMatch(text, /^ {4}if:/m);
+});
+
+test("each push, the label and a finished draft get one check, and nothing else gets or stops one", () => {
+  const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
+  // Of what GitHub's expressions can do, these use only what JavaScript means by it too.
+  const [group, name, kind] = [/^ {2}group: \$\{\{ (.+) \}\}$/m, /^ {4}name: \$\{\{ (.+) \}\}$/m, /^ {6}KIND: \$\{\{ (.+) \}\}$/m].map(one => {
+    const expression = one.exec(text)[1].replaceAll("github.event.pull_request.labels.*.name", "labels").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.");
+    return new Function("github", "labels", "contains", `return ${expression}`);
+  });
+  for (const [action, { draft = false, labels = [], label }, is, says] of [
+    ["opened", {}, "check", "Check"], ["synchronize", {}, "check", "Check"], ["ready_for_review", {}, "check", "Check"], ["labeled", { label: "check", labels: ["check"] }, "check", "Check"],
+    ["opened", { draft: true }, "draft", "Not checked, because it is a draft"], ["synchronize", { draft: true, labels: ["other"] }, "draft", "Not checked, because it is a draft"],
+    ["labeled", { draft: true, label: "check", labels: ["check"] }, "check", "Check"], ["synchronize", { draft: true, labels: ["check"] }, "check", "Check"],
+    // It had its check already as a draft.
+    ["ready_for_review", { labels: ["check"] }, "nothing", "Nothing new to check"],
+    ["labeled", { label: "other", labels: ["other", "check"] }, "nothing", "Nothing new to check"], ["labeled", { draft: true, label: "other", labels: ["other"] }, "nothing", "Nothing new to check"],
+  ]) {
+    const github = { event_name: "pull_request", run_id: "own", event: { action, number: 7, ...(label && { label: { name: label } }), pull_request: { draft } } };
+    const given = [github, labels, (all, one) => all.includes(one)], why = `${action} ${labels} ${draft}`;
+    assert.equal(kind(...given), is, why);
+    assert.equal(name(...given), says, why);
+    assert.equal(group(...given), is === "nothing" ? "own" : 7, why);
+  }
+  const push = [{ event_name: "push", run_id: "own", event: {} }, [], () => false];
+  assert.deepEqual([group(...push), name(...push), kind(...push)], ["next", "Check", "check"]);
 });
 
 test("a job that has nothing to check says so, and fails if it cannot tell", { skip: process.platform !== "linux" && "The runner is on Linux" }, () => inside(({ root, write, read, env }) => {
@@ -130,7 +155,7 @@ test("a job that has nothing to check says so, and fails if it cannot tell", { s
   write("step.sh", block);
   for (const [kind, there, code, said] of [
     ["check", "", 0, /state=pending\n-f\ndescription=The check runs/], ["draft", "", 0, /state=pending\n-f\ndescription=Not checked, because it is a draft/],
-    ["label", "0", 0, /state=pending\n-f\ndescription=Not checked\./], ["label", "1", 0, /^$/], ["label", undefined, 1, /^$/],
+    ["nothing", "0", 0, /state=pending\n-f\ndescription=Not checked\./], ["nothing", "1", 0, /^$/], ["nothing", undefined, 1, /^$/],
   ]) {
     write("said", "");
     write("bin/gh", `#!/bin/sh\ncase "$2" in */status) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
