@@ -1,0 +1,54 @@
+#!/bin/bash
+# Puts GitHub's runner on this computer, for this repository alone and without root. docs/decisions/005-join.md says what it may do.
+#
+#   scripts/github/runner.sh install    also brings a new version of the service and of before-job.sh, and ends a check that runs
+#   scripts/github/runner.sh remove     stops it, signs it off at GitHub and deletes its folder
+#
+# To stop it for now: systemctl --user disable --now orchard-checks. To go on: systemctl --user enable --now orchard-checks
+set -euo pipefail
+repository=DrewRomanyk/Orchard
+label=orchard-athena
+# From the release at https://github.com/actions/runner/releases, which names the sum. Later the runner renews itself,
+# because GitHub gives an old one no more work.
+version=2.339.1
+sum=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+here=$(cd "$(dirname "$0")" && pwd)
+home=$HOME/.local/share/orchard-checks
+units=$HOME/.config/systemd/user
+
+# Straight from GitHub into the one program that needs it, so that no list of processes and no file has it.
+token() { gh api -X POST "repos/$repository/actions/runners/$1-token" --jq .token; }
+
+case ${1:-} in
+install)
+  [ "$(gh api "repos/$repository" --jq .private)" = true ] || { echo "$repository is not private, so no runner belongs here." >&2; exit 1; }
+  mkdir -p "$home/runner" "$units"
+  if [ ! -x "$home/runner/run.sh" ]; then
+    file=$(mktemp)
+    trap 'rm -f "$file"' EXIT
+    curl -fsSL -o "$file" "https://github.com/actions/runner/releases/download/v$version/actions-runner-linux-x64-$version.tar.gz"
+    echo "$sum  $file" | sha256sum --check --quiet
+    tar -xzf "$file" -C "$home/runner"
+  fi
+  install -m 755 "$here/before-job.sh" "$home/before-job.sh"
+  install -m 644 "$here/orchard-checks.service" "$units/orchard-checks.service"
+  if [ ! -f "$home/runner/.runner" ]; then
+    (cd "$home/runner" && ACTIONS_RUNNER_INPUT_TOKEN=$(token registration) ./config.sh --unattended --url "https://github.com/$repository" \
+      --name athena --no-default-labels --labels "$label" --work "$home/work")
+  fi
+  systemctl --user daemon-reload
+  systemctl --user enable orchard-checks
+  systemctl --user restart orchard-checks
+  [ "$(loginctl show-user "$USER" -p Linger --value)" = yes ] || echo "It only runs while you are signed in here. To change that, once: sudo loginctl enable-linger $USER"
+  ;;
+remove)
+  systemctl --user disable --now orchard-checks || true
+  if [ -f "$home/runner/.runner" ]; then (cd "$home/runner" && ACTIONS_RUNNER_INPUT_TOKEN=$(token remove) ./config.sh remove); fi
+  rm -rf "$home" "$units/orchard-checks.service"
+  systemctl --user daemon-reload
+  ;;
+*)
+  echo "Usage: scripts/github/runner.sh install | remove" >&2
+  exit 2
+  ;;
+esac

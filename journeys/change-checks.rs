@@ -89,6 +89,8 @@ impl Desk {
             proof: "",
             read_only,
             review: read_only,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {
@@ -99,6 +101,7 @@ impl Desk {
             workflow: "w",
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
+            initiative: None,
         };
         Ok(done(self.one.create_task(tap(), task, None).await?))
     }
@@ -830,6 +833,8 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
         proof: "",
         read_only,
         review: true,
+        part_of: None,
+        shares_agent: false,
         skills: &[],
     };
     let start = async |tap, read_only, checks: &[ProjectCheck]| {
@@ -841,6 +846,7 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
             workflow: "w",
             snapshot: "{}",
             phases: &[phase(read_only)],
+            initiative: None,
         };
         let review = NewReview {
             host: "github.com",
@@ -933,7 +939,8 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
 async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()> {
     let desk = Desk::open(&[]).await?;
     let old = desk.approved("Volume").await?;
-    let before = "ALTER TABLE phases DROP COLUMN review; ALTER TABLE results DROP COLUMN review;
+    let before = "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
+        ALTER TABLE phases DROP COLUMN review; ALTER TABLE results DROP COLUMN review;
         PRAGMA user_version = 22;";
     sqlx::raw_sql(before).execute(&desk.raw).await?;
     let desk = Desk {

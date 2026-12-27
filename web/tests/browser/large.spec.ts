@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./orchard.ts";
+import { expect, test, tapRow } from "./orchard.ts";
 
 // The browser's own text size, which also counts for the widths in the styles. Zoom only makes the window smaller.
 
@@ -65,6 +65,22 @@ test("on a small phone with text twice as large, the bar names the page, and a d
   await page.goto(`${orchard.url}#/threads/h1`);
   await expect(page.getByRole("button", { name: "More about this thread" })).toBeVisible();
   expect((await name.boundingBox())!.width).toBeGreaterThan(150);
+  // Its signs are in the menu then, with all that they do.
+  const more = page.getByRole("button", { name: "More about this thread" });
+  await expect(page.getByRole("button", { name: "Settle", exact: true })).toBeHidden();
+  await page.waitForTimeout(1100);
+  await more.click();
+  await tapRow(page.getByRole("menuitem", { name: "Snooze…" }));
+  const until = page.getByRole("dialog", { name: "Snooze" }).getByRole("button", { name: /^Tomorrow morning/ });
+  await expect(until).toBeInViewport({ ratio: 1 });
+  await tapRow(until);
+  await expect(page.getByText(/^Snoozed until .* before that\.$/)).toBeVisible();
+  await more.click();
+  await tapRow(page.getByRole("menuitem", { name: "Settle" }));
+  await expect(page.getByText("Settled. A message brings it back.")).toBeVisible();
+  await more.click();
+  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
+  await expect(page.getByRole("heading", { name: "Turn into a task" })).toBeVisible();
   await page.goto(`${orchard.url}#/home`);
   const rows = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ has: page.getByRole("link") });
   await expect(rows.filter({ hasText: "Design" }).first()).toBeVisible();

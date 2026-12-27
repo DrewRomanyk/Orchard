@@ -15,6 +15,7 @@
           ]
         },
         "name": "Build",
+        "partOf": "Check",
         "proof": "The cases",
         "purpose": "Make it work",
         "readOnly": false,

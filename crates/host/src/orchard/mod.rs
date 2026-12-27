@@ -586,6 +586,7 @@ impl Orchard {
             self.stop_overdue_leads().await;
             self.start_what_waits_for_room();
             self.throw_away_old_drafts().await;
+            self.wake_snoozed().await;
             self.ask_tools(Ask::Due);
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);

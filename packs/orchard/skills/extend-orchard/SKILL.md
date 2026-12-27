@@ -8,7 +8,7 @@ Choose the form that fits the job.
 | You want | Write |
 |---|---|
 | A worker to know a method | A skill |
-| A repeatable order of phases, each with its own proof | A workflow |
+| A repeatable order of steps, each with its own proof | A workflow |
 | To follow something outside, such as a ticket or a flag, and maybe act there | A kind of artifact |
 | To check a version of the code in a way of your own | An extension |
 | To allow, refuse or start something | None of these. That is a rule in the Host and needs a design. |
@@ -23,11 +23,11 @@ Add a prompt that should select it and a near miss that should not to routing.js
 
 ## A workflow
 
-Add a phase only if it needs another worker, an independent look or its own proof. Assume the worker sees the brief and nothing else.
+Put the steps that one agent does into one phase, because a phase has one agent and one conversation. Begin another phase for another agent. Give a step ownAgent if only this one needs a fresh look. Add a step only if it needs an independent look or its own proof. Assume the worker sees the brief and nothing else, because Orchard can begin a new agent at any step.
 
 - **Purpose** says what to do, where to stop and when to ask. Bad: "Test the change." Good: "Follow the original report on the accepted commit, using the reporter's steps. Do not repair anything."
 - **Proof** is something another person can check without trusting the worker. Bad: "The code is tested." Good: "The test from Reproduce passes unchanged, and undoing only the repair makes it fail again."
-- Set readOnly for a phase that judges. A reviewer who repairs has nobody to review the repair. Later phases get only its summary, gaps and evidence, so say what belongs in evidence.
+- Set readOnly for a step that judges. A reviewer who repairs has nobody to review the repair. Later steps get only its summary, gaps and evidence, so say what belongs in evidence.
 - Use earlierResults to leave out a result that would steer an independent look.
 - Use design and accept only to suggest who decides. The owner confirms that for each project, and until Orchard can do so it changes nothing. Mark the independent look with review: its result then has to end with the word clear or findings. Name what a Lead has to have before it accepts.
 - In design.md write what belongs in each section. Outcome, Acceptance and Scope are required. Money, Permissions, Personal data and Release are only for workflows that touch them.

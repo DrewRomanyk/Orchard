@@ -719,6 +719,70 @@ fn the_command_names_work_that_an_earlier_way_back_took_away() {
     assert!(said.contains("in no folder of newer data either"), "{said}");
 }
 
+/// An Orchard before number 58 knows no snooze. What it had put away is settled after the update, and
+/// is as it was after going back.
+#[test]
+fn a_thread_that_was_put_away_stays_so_through_an_update_and_back() {
+    let place = Place::new();
+    place.script(
+        "thread",
+        "call take_messages {}\ncall reply_to_owner {\"answers\": 1, \"text\": \"Yes.\"}\n\
+         call finish {\"note\": \"Said so\"}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let begin = json!({ "text": "Is it?", "accountId": STAND_IN, "signedIn": STAND_IN });
+    let id = text(&orchard.tap("/api/threads", &begin)["id"]).to_owned();
+    let thread = |orchard: &Orchard| orchard.get(&format!("/api/threads/{id}"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let answered = loop {
+        let now = thread(&orchard);
+        if now["status"] == "idle" && now["isEnding"] == false {
+            break now;
+        }
+        assert!(std::time::Instant::now() < deadline, "{now:#}");
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    };
+    let away = format!("/api/threads/{id}/away");
+    let put =
+        json!({ "newest": answered["newest"], "generation": 1, "working": false, "away": true });
+    orchard.tap(&away, &put);
+    orchard.stop();
+    let as_before = [
+        "DROP TRIGGER threads_away_update",
+        "ALTER TABLE threads_away DROP COLUMN back",
+        "ALTER TABLE threads_away DROP COLUMN until",
+        "DROP TABLE wished_in",
+    ];
+    for change in as_before {
+        place.rows(change);
+    }
+    let older = make_older(&place);
+
+    let orchard = Orchard::start(&place);
+    assert_eq!(copies(&place), [format!("data-{older}")].into());
+    assert_eq!(thread(&orchard)["place"], "settled");
+    let tomorrow = std::time::SystemTime::UNIX_EPOCH
+        .elapsed()
+        .unwrap()
+        .as_millis()
+        + 86_400_000;
+    let mut snooze = put.clone();
+    snooze["until"] = json!(u64::try_from(tomorrow).unwrap());
+    assert_eq!(orchard.tap(&away, &snooze)["place"], "snoozed");
+    orchard.stop();
+
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(number(&place), older);
+    let kept = place.rows("SELECT id FROM threads_away");
+    assert_eq!(kept, [&*id]);
+    let columns = place.rows("SELECT name FROM pragma_table_info('threads_away')");
+    assert!(!columns.contains(&"until".into()), "{columns:?}");
+    let orchard = Orchard::start(&place);
+    assert_eq!(thread(&orchard)["place"], "settled");
+    orchard.stop();
+}
+
 /// Data from before number 52 does not say whom a run worked for. That counts again after every update,
 /// also after one that was undone. So an answer to such a run is kept, and the owner continues it.
 #[test]

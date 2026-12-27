@@ -31,7 +31,7 @@ pub use kind::{
 };
 pub use r#override::{NoFit, parse_override, read_override, rests};
 pub use pack::{
-    Accept, Decides, Design, Need, Pack, Phase, Skill, Snapshot, Workflow, load_packs, load_places,
+    Accept, Decides, Design, Need, Pack, Skill, Snapshot, Step, Workflow, load_packs, load_places,
 };
 pub use program::{Problem, Why};
 pub use run::{CHECK_CHANGED, Job, Observation, Report};

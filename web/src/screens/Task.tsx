@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Task } from "../api/types.ts";
 import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
+import { namedBy } from "../talk/models.ts";
 import { hasRollout, phasesOf } from "../ui/phases.ts";
 import { cameBack, closePanel, go, href, withPanel, type Params } from "../ui/route.ts";
 import { focusOn, useAnswered, useDraft, useRead, useStatus, useWide } from "../ui/use.ts";
@@ -42,7 +43,7 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
   const artifact = params.get("artifact");
-  const whole = useWhole();
+  const whole = useWhole(id);
   // Without room beside the task it is a page of its own, at the same address.
   if (!useRoom() && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
   return (
@@ -61,8 +62,14 @@ export function KeepsTask({ id }: { id: string }) {
 }
 
 /** What these say, and that a button cannot be used yet, moves the rest of a task. So it begins with them, unless they take longer than this. */
-function useWhole(): boolean {
-  const answered = useAnswered([paths.read.inbox, paths.read.projects, paths.read.accounts]);
+function useWhole(id: string): boolean {
+  const answered = useAnswered((said) => {
+    const task = said(paths.read.task(id));
+    // Who worked and goes on after a tap stands there at once, with the model.
+    const goOn = task && task.stage !== "dropped" ? task.phaseDetails.filter(({ status }) => status === "asks" || status === "stopped" || status === "continue") : [];
+    const names = goOn.flatMap(({ run }) => (run ? namedBy(said(paths.read.accounts)?.find((one) => one.id === run.accountId), run.asks) : []));
+    return [paths.read.inbox, paths.read.projects, paths.read.accounts, paths.read.task(id), ...names];
+  });
   const { online } = useStatus();
   const [whole, begin] = useState(false);
   if (answered && online && !whole) begin(true);

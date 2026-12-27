@@ -132,6 +132,11 @@ pub struct Workflow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowPhase {
     pub name: String,
+    /// A list from before there were phases of several steps says nothing of these two.
+    #[serde(default)]
+    pub part_of: Option<String>,
+    #[serde(default)]
+    pub shares_agent: bool,
     pub purpose: String,
     pub proof: String,
     pub read_only: bool,
@@ -861,6 +866,8 @@ async fn create(
         proof: &phase.proof,
         read_only: phase.read_only,
         review: phase.review,
+        part_of: phase.part_of.as_deref(),
+        shares_agent: phase.shares_agent,
         skills: &phase.skills,
     });
     let new = NewTask {
@@ -871,19 +878,11 @@ async fn create(
         workflow: &workflow.name,
         snapshot: &workflow.snapshot,
         phases: &phases.collect::<Vec<_>>(),
+        initiative: line.initiative.as_deref(),
     };
     let made = insert(tx, space, &shown.account, new).await?;
     if let Some(thread) = &line.thread {
         became(tx, space, thread, &made.0).await?;
-    }
-    if let Some(initiative) = &line.initiative {
-        sqlx::query("INSERT INTO members(space,task,project,initiative) VALUES (?,?,?,?)")
-            .bind(space)
-            .bind(&made.0)
-            .bind(&shown.project)
-            .bind(initiative)
-            .execute(&mut *tx)
-            .await?;
     }
     let priority = line.priority.as_deref().and_then(Priority::named);
     if priority.is_some() {

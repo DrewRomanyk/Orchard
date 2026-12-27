@@ -326,14 +326,16 @@ fn opens(shown: &Option<SeenInitiative>) -> Option<(&str, i64)> {
     shown.as_ref().map(|one| (&*one.id, one.version))
 }
 
-pub(super) fn new_phase(phase: &orchard_packs::Phase) -> NewPhase<'_> {
+pub(super) fn new_phase(step: &orchard_packs::Step) -> NewPhase<'_> {
     NewPhase {
-        name: &phase.name,
-        purpose: &phase.purpose,
-        proof: &phase.proof,
-        read_only: phase.read_only,
-        review: phase.review == Some(true),
-        skills: &phase.skills,
+        name: &step.name,
+        part_of: step.phase.as_deref(),
+        shares_agent: step.shares_agent(),
+        purpose: &step.purpose,
+        proof: &step.proof,
+        read_only: step.read_only,
+        review: step.is_review(),
+        skills: &step.skills,
     }
 }
 
@@ -1736,6 +1738,9 @@ impl OwnerDesk for Orchard {
         } else if write.thread.is_some() {
             let why = "Say what the Lead should do with the thread.";
             return Err(Refusal::new(Problem::Invalid, why));
+        } else if write.initiative.is_some() {
+            let why = "Say what the Lead should do in the initiative.";
+            return Err(Refusal::new(Problem::Invalid, why));
         }
         let tap = tap(owner, &write.request_id);
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
@@ -1765,6 +1770,7 @@ impl OwnerDesk for Orchard {
                 thread: &up_to.thread_id,
                 newest: up_to.newest,
             }),
+            initiative: write.initiative.as_deref(),
         });
         // What the Lead asks its tool for is its own setting, which the store reads.
         let order = Order {
@@ -1927,7 +1933,7 @@ impl OwnerDesk for Orchard {
             return Err(outdated("The pack of this workflow has changed."));
         }
         let workflow = &kept.workflow;
-        let phases: Vec<_> = (workflow.phases.iter()).map(new_phase).collect();
+        let phases: Vec<_> = (workflow.steps.iter()).map(new_phase).collect();
         let task = store::NewTask {
             project,
             title: new.title.trim(),
@@ -1936,6 +1942,7 @@ impl OwnerDesk for Orchard {
             workflow: &workflow.name,
             snapshot: &kept.text,
             phases: &phases,
+            initiative: new.initiative.as_deref(),
         };
         let _turn = self.owner_turn.lock().await;
         let done = self.store.create_task(tap, task, began);
