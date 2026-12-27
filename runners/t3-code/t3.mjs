@@ -123,17 +123,25 @@ export function server() {
   return { origin, pid, since: Date.parse(startedAt) || 0 };
 }
 
-async function toT3(place) {
-  const { pid } = server(), socket = connect(place);
-  await once(socket, "connect");
+/** `end` is when all that is asked has to be over. */
+async function toT3(place, end) {
+  const { pid } = server(), until = Math.min(Date.now() + PATIENCE, end), socket = connect(place);
+  const late = () => new Slow(TOO_LONG);
+  try {
+    await once(socket, "connect", { signal: AbortSignal.timeout(Math.max(0, until - Date.now())) });
+  } catch (error) {
+    socket.on("error", () => {}).destroy();
+    throw Date.now() >= end ? late() : error;
+  }
   socket.on("error", () => {}); // Whoever uses it hears of that, too.
   // A busy T3 Code takes the connection late. A look can be slow as well, so the last one begins only
   // after all of that time.
-  for (const until = Date.now() + PATIENCE; ; await sleep(20)) {
+  for (; ; await sleep(20)) {
     const isLast = Date.now() >= until;
     if (holds(pid, socket)) break;
     if (!isLast) continue;
     socket.destroy();
+    if (until === end) throw late();
     throw new Away("T3 Code cannot be reached for sure. Another program may have its address.");
   }
   return socket;
@@ -141,8 +149,12 @@ async function toT3(place) {
 
 /** One connection for all that is asked. If it ends, the next one is checked again. */
 class Line extends Agent {
+  /** When the request that waits has to be over. Requests go one after another. As an option of the
+   * request it would not do: after a connection that closes, Node takes the options of the one before. */
+  end = Infinity;
+
   createConnection({ host, port }, done) {
-    toT3({ host, port }).then((socket) => done(null, socket), done);
+    toT3({ host, port }, this.end).then((socket) => done(null, socket), done);
   }
 }
 const line = new Line({ keepAlive: true, maxSockets: 1 });
@@ -156,6 +168,7 @@ export async function post(path, headers, body, left = Infinity) {
   if (left <= 0) throw new Slow(TOO_LONG);
   const until = Date.now() + left, over = new AbortController(), { signal } = over;
   let timer;
+  line.end = until;
   try {
     const answer = await new Promise((done, fail) => {
       const asked = { method: "POST", agent: line, headers, signal };

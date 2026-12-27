@@ -597,6 +597,24 @@ class Answers(unittest.TestCase):
             self.assertIsNone(told["facts"]["steered"], name)
             self.assertLess(took, 5, name)
 
+    def test_a_connection_that_comes_late_does_not_hold_up_the_end_either(self):
+        self.assertIs(self.after(lambda _: None, [FIRST, item(1)], "1"), False)
+        takes = self.t3.server.get_request
+
+        def drops_it(wanted, usual):
+            """After the lines, so only the last reading needs another connection."""
+            if "afterPosition" in wanted:
+                self.t3.hangs_up = True
+                self.t3.server.get_request = lambda: (time.sleep(4.5), takes())[1]
+            return usual()
+        self.t3.instead["t3_thread_read"] = drops_it
+        self.t3.called.clear()
+        told = self.t3.look("1")
+        self.assertEqual((told["state"]["end"], told["last"]), ({"is": "completed"}, True))
+        self.assertIsNone(told["facts"]["steered"])
+        read = [asked.get("maxCharsPerItem") for _, asked in self.t3.called]
+        self.assertNotIn(1, read, "It waited for the connection")
+
     def test_a_look_that_already_took_long_reads_nothing_more(self):
         self.assertIs(self.after(lambda _: None), False)
         self.t3.instead["t3_thread_read"] = lambda _, usual: (time.sleep(2.6), usual())[1]

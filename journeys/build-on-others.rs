@@ -1705,6 +1705,38 @@ fn what_would_come_in_is_told_later_if_git_is_slow() {
     assert_eq!(merged.lines().count(), 1, "nobody began anew");
 }
 
+/// One git that never ends keeps nobody waiting for it for good.
+#[test]
+fn what_would_come_in_is_given_up_if_git_hangs() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    follows_its_branch(&there, &github);
+    works(&place, "write notes.txt Mine");
+    place.before_git("");
+    let orchard = Orchard::start_as(&place, Some(("ORCHARD_LIMITS", "what comes=7000")));
+    let (_, task) = finished_task(&orchard, &place);
+    let task = Shared::new(&orchard, &place, &there, &github, &task);
+    let theirs = task.somebody_writes("notes.txt", "Theirs\n");
+    task.reopen("Quieter.");
+    task.is_offered(&theirs);
+
+    let hangs = place.path("hangs");
+    std::fs::write(&hangs, "").unwrap();
+    place.before_git(&format!(
+        "case \"$*\" in *'rev-list --count'*) while [ -e '{}' ]; do sleep 0.1; done;; esac",
+        hangs.display()
+    ));
+    let path = task.would_bring("Implement", &theirs);
+    let (_, said) = orchard.try_get(&path).unwrap();
+    assert!(goes_on_asking(&said), "{said}");
+    until("it is given up", || {
+        let (code, said) = orchard.try_get(&path).unwrap();
+        assert_ne!(code, 200, "{said}");
+        said.to_string().contains("did not answer for a minute")
+    });
+    std::fs::remove_file(hangs).unwrap();
+}
+
 /// The base branch goes on while a task is open. The owner brings it in with Continue. The next
 /// worker gets both sides of what does not fit, and cannot hand in a result before that is solved.
 /// The open pull request then gets one commit that says to GitHub what came in.

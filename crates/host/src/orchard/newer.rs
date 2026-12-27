@@ -28,7 +28,8 @@ use crate::{
 /// As many files as a sentence can name.
 const NAMED: usize = 5;
 
-/// How long git may go on once nobody waits for it any more.
+/// How long all that is asked of git may take together, also when no page waits for it any more. Without
+/// it, one git that hangs would keep everybody from asking anew.
 const GOES_ON: Duration = Duration::from_secs(60);
 
 /// What is asked about the newer base of a phase, and the answer once it is there, with the time until
@@ -238,12 +239,28 @@ impl Orchard {
                 let (tell, answer) = watch::channel(None);
                 asking.insert(phase.into(), (asked, answer.clone()));
                 let (phase, of) = (phase.to_owned(), of.to_owned());
+                // Before the page begins to wait. Else an answer just after that would count as early,
+                // and the page would never hear of it.
+                let began = Instant::now();
                 self.spawn(move |orchard| async move {
-                    let began = Instant::now();
                     let mut closing = orchard.closing.subscribe();
+                    // A read that was cut off would let the next one begin beside it. So it goes on
+                    // by itself, and only the wait for it ends.
+                    let mut look = {
+                        let (orchard, phase) = (orchard.clone(), phase.clone());
+                        tokio::spawn(async move { orchard.look_what_comes(&phase, &of, save).await })
+                    };
                     let said = tokio::select! {
-                        said = orchard.look_what_comes(&phase, &of, save) => said,
-                        _ = closing.wait_for(|closing| *closing) => return,
+                        said = timeout(fault::limit("what comes", GOES_ON), &mut look) => said,
+                        _ = closing.wait_for(|closing| *closing) => return look.abort(),
+                    };
+                    let failed = |why: &str| Err(Refusal::new(Problem::Failed, why));
+                    let said = match said {
+                        Ok(Ok(said)) => said,
+                        Ok(Err(_)) => failed("Orchard could not finish this."),
+                        Err(_) => failed(
+                            "Git did not answer for a minute. Load this page again later to ask it anew.",
+                        ),
                     };
                     let is_late = began.elapsed() >= limit;
                     let until = Instant::now() + if is_late { STILL_NEW } else { Duration::ZERO };
