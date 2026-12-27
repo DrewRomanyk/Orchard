@@ -47,7 +47,8 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, RulesFor, ToActFor,
+    Allowed, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace, RuleView,
+    RulesFor, ToActFor,
 };
 pub use archives::{ArchivedProject, Archiving, Deleted, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
@@ -273,6 +274,17 @@ impl Store {
     /// runs ended.
     pub fn hurry(&self) {
         self.2.send_replace(true);
+    }
+
+    /// Serialize the last local check and its receipt with owner decisions. No remote reads here.
+    async fn before_request<T>(
+        &self,
+        check: impl AsyncFnOnce(&mut SqliteConnection) -> Result<T>,
+    ) -> Result<T> {
+        let mut tx = self.write().await?;
+        let answer = check(&mut tx).await?;
+        tx.commit().await?;
+        Ok(answer)
     }
 
     /// Every write takes the lock first, so what it checked still holds when it commits. Nothing

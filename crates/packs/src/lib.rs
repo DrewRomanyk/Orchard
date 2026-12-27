@@ -11,6 +11,7 @@ mod copy;
 mod extension;
 mod files;
 mod group;
+pub use group::guard_programs;
 mod kind;
 mod open;
 pub mod outside;

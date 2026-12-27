@@ -26,8 +26,38 @@ use super::{
 use crate::{secret, types::*};
 
 /// One yes, on its way to the program.
+pub(super) enum Last {
+    Rule(Arc<store::PreparedAction>),
+    Tap(Box<store::OfKind>),
+    Already,
+}
+
+pub(super) fn account_of(there: &store::ArtifactView) -> Option<String> {
+    let data: serde_json::Value = serde_json::from_str(&there.data).ok()?;
+    data["account"].as_str().map(str::to_owned)
+}
+
+enum Finished {
+    /// Nothing was decided, so the next look may begin it again.
+    Undecided,
+    /// The Host said no, because something changed since its first check.
+    Overtaken,
+    Sent(Option<String>),
+}
+
+/// What became of the last question of a program that acts for a rule.
+enum Decision {
+    /// It ended before it asked.
+    NotAsked,
+    /// The Host itself could not answer.
+    Failed,
+    Saved,
+}
+
 pub(super) struct Asked {
-    pub id: String,
+    pub last: Last,
+    pub account: Option<String>,
+    pub id: Option<String>,
     pub theirs: String,
     pub version: String,
     /// The action of the kind that its program gets.
@@ -143,7 +173,9 @@ impl Orchard {
             Did::Now(id) => id,
         };
         let asked = Asked {
-            id: id.clone(),
+            id: Some(id.clone()),
+            last: Last::Tap(Box::new(of_kind.clone())),
+            account: account_of(&there),
             theirs: there.theirs,
             version: new.version,
             only_asks: action.only_asks(),
@@ -173,7 +205,17 @@ impl Orchard {
             let kept = orchard.run_action(&known, asked).await;
             drop(turn);
             let made = match kept {
-                Ok(made) => made,
+                Ok(Finished::Sent(made)) => made,
+                Ok(Finished::Undecided) => {
+                    orchard.changed();
+                    return;
+                }
+                // What is there now can allow it already, such as after a short pause.
+                Ok(Finished::Overtaken) => {
+                    orchard.changed();
+                    orchard.rules_soon(&artifact);
+                    return;
+                }
                 Err(refusal) => {
                     eprintln!("What came of an action was not kept: {}", refusal.message);
                     None
@@ -194,11 +236,59 @@ impl Orchard {
 
     /// Runs the program for a yes that is saved, and keeps how it ended. The answer is another
     /// artifact that came of it.
-    async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Option<String>> {
-        let (id, only_asks) = (asked.id.clone(), asked.only_asks);
+    async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Finished> {
+        let pending = match &asked.last {
+            Last::Rule(plan) => Some(plan.clone()),
+            _ => None,
+        };
+        let (old, only_asks) = (asked.id.clone(), asked.only_asks);
+        let host = tokio::runtime::Handle::current();
+        let orchard = self.clone();
         let ran = self.ask_kind(known, move |kind, ask| {
-            let (acted, _) = kind.act(ask, &asked.of());
-            match acted {
+            let mut id = asked.id.clone();
+            let mut decision = Decision::NotAsked;
+            let mut decide = || {
+                decision = Decision::Failed;
+                fault::point("action asks");
+                (ask.may_start)()?;
+                if orchard.is_closing() {
+                    return Err("Orchard is stopping.".into());
+                }
+                match &asked.last {
+                    Last::Rule(plan) => {
+                        if fault::fails("a rule is decided") {
+                            return Err("Orchard could not save the decision.".into());
+                        }
+                        let saved = host
+                            .block_on(orchard.store.send_prepared(SPACE, plan, now()))
+                            .map_err(|_| "Orchard could not save the decision.".to_owned())?;
+                        decision = Decision::Saved;
+                        id = Some(saved?);
+                        fault::point("a rule began");
+                    }
+                    Last::Tap(of_kind) => {
+                        if !host
+                            .block_on(orchard.store.send_tapped(
+                                SPACE,
+                                id.as_deref().ok_or("Missing tap.")?,
+                                &asked.operation,
+                                of_kind,
+                                now(),
+                            ))
+                            .map_err(|_| "Orchard could not save the decision.".to_owned())?
+                        {
+                            return Err(
+                                "The approval or work changed before it could be sent.".into()
+                            );
+                        }
+                    }
+                    Last::Already => return Err("No pending approval.".into()),
+                }
+                Ok(())
+            };
+            let (acted, _) =
+                kind.act_checked(ask, &asked.of(), asked.account.as_deref(), &mut decide);
+            let end = match acted {
                 Acted::Unsure(why) if asked.did_it => {
                     let (known, _) = kind.did_it(ask, &asked.of());
                     match known {
@@ -207,12 +297,40 @@ impl Orchard {
                     }
                 }
                 acted => acted,
-            }
+            };
+            (id, end, decision)
         });
-        // Then its program did not start.
-        let acted = ran.await.unwrap_or_else(Acted::Refused);
+        let (mut id, acted, decision) = ran
+            .await
+            .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
+        if let Some(plan) = pending {
+            match (decision, &acted) {
+                (Decision::Saved, _) => {}
+                // Stopping also ends the program. Neither that nor a fault of the Host says anything
+                // about the action, so no try is used.
+                (Decision::NotAsked, _) if self.is_closing() => return Ok(Finished::Undecided),
+                (Decision::Failed, Acted::Refused(why)) => {
+                    eprintln!("A rule could not act: {why}");
+                    return Ok(Finished::Undecided);
+                }
+                (Decision::Failed, _) => return Ok(Finished::Undecided),
+                (Decision::NotAsked, Acted::AccountChanged(why)) => {
+                    self.store.account_changed(SPACE, &plan, now(), why).await?;
+                    return Ok(Finished::Undecided);
+                }
+                // A refusal before the question uses a try, unless local authority ended first.
+                (Decision::NotAsked, _) => {
+                    id = self.store.send_prepared(SPACE, &plan, now()).await?.ok();
+                }
+            }
+        }
+        let Some(id) = id else {
+            return Ok(Finished::Overtaken);
+        };
         fault::point("a kind did it");
-        self.keep_end(&id, acted, only_asks).await
+        self.keep_end(&id, acted, only_asks)
+            .await
+            .map(Finished::Sent)
     }
 
     async fn keep_end(&self, id: &str, acted: Acted, only_asks: bool) -> Reply<Option<String>> {
@@ -221,7 +339,7 @@ impl Orchard {
                 (store::ActionState::Asked, says)
             }
             Acted::Did { says, .. } => (store::ActionState::Did, says),
-            Acted::Refused(why) => (store::ActionState::Refused, why),
+            Acted::Refused(why) | Acted::AccountChanged(why) => (store::ActionState::Refused, why),
             Acted::Unsure(why) => (store::ActionState::Unsure, why),
             Acted::DidNot(why) => (store::ActionState::DidNot, why),
         };
@@ -280,7 +398,9 @@ impl Orchard {
             let only_asks = one.request.is_some() && action.later.is_none();
             let _turn = self.artifacts.turn(&one.artifact).await;
             let asked = Asked {
-                id: one.id.clone(),
+                id: Some(one.id.clone()),
+                last: Last::Already,
+                account: None,
                 theirs: one.theirs,
                 version: one.version,
                 runs: one.runs,

@@ -1,7 +1,6 @@
 use std::{
     env,
     io::{self, Read, Write},
-    os::unix::process::CommandExt,
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
@@ -44,7 +43,7 @@ pub fn ask_with(
 
 /// It has nothing to read and starts outside of every project.
 pub fn question(program: &Path, args: &[&str], own: &[&str], set: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(program);
+    let mut command = crate::guard::own::command(program);
     command
         .args(args)
         .env_clear()
@@ -77,7 +76,7 @@ pub fn answer_to(mut command: Command, says: &str, most: u64, limit: Duration) -
 
 /// `None` if it did not end in time.
 pub fn answer(command: Command, limit: Duration) -> Option<Answer> {
-    run_to_end(command, limit, &AtomicBool::new(false))
+    run_up_to(command, limit, &AtomicBool::new(false), 256 * 1024, None)
         .ok()
         .flatten()
 }
@@ -86,10 +85,11 @@ pub fn answer(command: Command, limit: Duration) -> Option<Answer> {
 /// goes on if the command itself ended, because that can be the browser that the owner signs in
 /// with.
 pub fn run_to_end(
-    command: Command,
+    mut command: Command,
     limit: Duration,
     stop: &AtomicBool,
 ) -> io::Result<Option<Answer>> {
+    crate::guard::own::leave_background(&mut command);
     run_up_to(command, limit, stop, 256 * 1024, None)
 }
 
@@ -129,7 +129,7 @@ pub fn talk<T>(
     mut hears: impl FnMut(&str) -> Next<T>,
 ) -> io::Result<Talked<T>> {
     let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
-    let mut child = spawning(command.stderr(Stdio::null()).process_group(0))?;
+    let mut child = spawning(crate::guard::own::separate(command.stderr(Stdio::null())))?;
     let mut to = child.stdin.take().expect("it was asked for");
     let out = collect(child.stdout.take().expect("it was asked for"), 1 << 20);
     let end = Instant::now() + limit;
@@ -185,8 +185,7 @@ fn ends_soon(child: &Child) {
 /// What a program started belongs to its group. Only before anybody collected the program, because
 /// the number of its group can be another one's afterwards.
 fn end_all(child: &mut Child) -> io::Result<ExitStatus> {
-    let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
-    let _ = child.kill();
+    crate::guard::own::force(child);
     child.wait()
 }
 
@@ -203,7 +202,7 @@ fn run_up_to(
     alone: Option<Look>,
 ) -> io::Result<Option<Answer>> {
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = spawning(command.process_group(0))?;
+    let mut child = spawning(crate::guard::own::separate(command))?;
     let out = collect(child.stdout.take().expect("it was asked for"), most);
     let err = collect(child.stderr.take().expect("it was asked for"), most);
     let end = Instant::now() + limit;

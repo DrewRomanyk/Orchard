@@ -9,7 +9,7 @@ use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -218,7 +218,7 @@ struct Git<'a> {
 
 impl Git<'_> {
     fn run(&self, folder: &Path, args: &[&str]) -> io::Result<()> {
-        let done = Command::new("git")
+        let done = orchard_runner::guard::own::command("git")
             .args([
                 "-c",
                 "user.name=Ridgeline",
@@ -284,7 +284,7 @@ mod tests {
     use crate::orchard::show::slug;
 
     fn ask(folder: &Path, program: &[&str], question: &Value) -> Value {
-        let mut child = Command::new(program[0])
+        let mut child = std::process::Command::new(program[0])
             .args(&program[1..])
             .current_dir(folder)
             .stdin(Stdio::piped())
@@ -292,9 +292,15 @@ mod tests {
             .spawn()
             .unwrap();
         let mut input = child.stdin.take().unwrap();
-        input.write_all(question.to_string().as_bytes()).unwrap();
+        writeln!(input, "{question}").unwrap();
+        // Some kinds ask once more before they write. Here they always may.
+        let kind = std::fs::read_to_string(folder.join("kind.json")).unwrap_or_default();
+        if question["question"] == "act" && kind.contains("asksBefore") {
+            writeln!(input, "{}", json!({ "yes": true })).unwrap();
+        }
         drop(input);
         let said = child.wait_with_output().unwrap().stdout;
+        let said = said.strip_prefix(b"{\"mayI\":true}\n").unwrap_or(&said);
         let first = said.split(|byte| *byte == b'\n').next().unwrap();
         serde_json::from_slice(first).unwrap()
     }
