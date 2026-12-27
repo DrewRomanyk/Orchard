@@ -1,4 +1,5 @@
 //! A small kind of a stranger that says what a place contains.
+#![allow(dead_code)] // Each journey uses its own part of this.
 
 use std::{fs, os::unix::fs::PermissionsExt};
 

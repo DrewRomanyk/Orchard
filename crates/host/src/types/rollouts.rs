@@ -138,6 +138,6 @@ received! {
 }
 
 #[cfg(test)]
-pub(super) fn all(cfg: &ts_rs::Config) -> Vec<page::Declared> {
+pub(super) fn written(cfg: &ts_rs::Config) -> Vec<page::Declared> {
     [words(cfg), sent(cfg), received(cfg)].concat()
 }

@@ -589,6 +589,8 @@ struct Ready<'a> {
     assignment: Assignment,
     token: &'a str,
     talk: Option<&'a Talk>,
+    /// The model that the owner chose for it.
+    asked: Option<&'a str>,
 }
 
 /// What became of it.
@@ -826,6 +828,7 @@ impl Orchard {
                 },
                 token: &token,
                 talk: talk.as_ref(),
+                asked,
             };
             let (ended, recorded) = match self.start_agent(worker, ready, told).await? {
                 Started::Ended(ended, recorded) => (ended, recorded),
@@ -869,6 +872,7 @@ impl Orchard {
             assignment,
             token,
             talk,
+            asked,
         } = ready;
         let outside = self.outside.get().ok_or_else(not_listening)?;
         let guard = GuardCommand {
@@ -1178,7 +1182,6 @@ impl Orchard {
         }
     }
 
-    /// Losing it must not change anything else.
     /// Codex does not say which model works, unless the service takes another one. So this keeps the one
     /// that it asks for by itself, before the next version has another. The agent does not wait for it.
     pub(super) fn note_default(

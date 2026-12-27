@@ -167,15 +167,6 @@ impl Shop {
         self.runs(&["c1"]);
     }
 
-    /// Approved with the right to move the flag, merged and live.
-    fn ready(&self, host: &Orchard) -> String {
-        let task = self.task(host);
-        self.link_all(host, &task);
-        self.merged(&task);
-        approve(host, &task);
-        task
-    }
-
     /// How often anything was asked to move the flag.
     fn moves(&self) -> Vec<String> {
         self.place.rows(

@@ -22,7 +22,7 @@ use orchard_core::{
     rollout::{Ask, Hold, Next, Why},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Approve, Kept, Looked, MayMove, Moved, NewLink,
+    About, ActionEnd, ActionState, ActionWords, Approve, FlagMove, Kept, Looked, MayMove, NewLink,
     NewPhase, NewTask, OfKind, Refusal, RolloutEnd, RolloutTap, RolloutView, Running, Seen, Tapped,
     Way,
 };
@@ -147,7 +147,7 @@ impl Menu {
         }
         let mut ids = ids.into_iter();
         let mut next = || ids.next().unwrap();
-        let mut menu = Self {
+        let menu = Self {
             flag: next(),
             place: next(),
             errors: next(),
@@ -288,12 +288,12 @@ impl Menu {
     }
 
     /// One decision after a look at everything, as the Host makes it.
-    async fn decide(&self, turn: i64, place: Option<i64>) -> Result<Moved> {
+    async fn decide(&self, turn: i64, place: Option<i64>) -> Result<FlagMove> {
         let look = self.look_at_flag().await?;
         self.decide_after(turn, look, place).await
     }
 
-    async fn decide_after(&self, turn: i64, flag: i64, place: Option<i64>) -> Result<Moved> {
+    async fn decide_after(&self, turn: i64, flag: i64, place: Option<i64>) -> Result<FlagMove> {
         let one = self.view().await?;
         let numbers = [match one.at.share > 0.0 {
             true => self.measured(one.at.read_to),
@@ -322,8 +322,8 @@ impl Menu {
     }
 
     /// What the program of the flag does. It gets the version that Orchard saw.
-    fn write(&mut self, moved: &Moved) {
-        let Moved::Now {
+    fn write(&mut self, moved: &FlagMove) {
+        let FlagMove::Now {
             action,
             version,
             input,
@@ -347,8 +347,8 @@ impl Menu {
         self.wrote.push(share);
     }
 
-    async fn ends(&self, moved: &Moved, state: ActionState) -> Result<()> {
-        let Moved::Now { id, .. } = moved else {
+    async fn ends(&self, moved: &FlagMove, state: ActionState) -> Result<()> {
+        let FlagMove::Now { id, .. } = moved else {
             panic!("nothing ran: {moved:?}")
         };
         let end = ActionEnd {
@@ -369,11 +369,11 @@ impl Menu {
         for _ in 0..4 {
             let turn = self.view().await?.turn;
             match self.decide(turn, place).await? {
-                Moved::Stands => break,
-                Moved::Stale => {}
-                Moved::LookAtPlace => place = Some(self.look_at_place().await?),
+                FlagMove::Stands => break,
+                FlagMove::Stale => {}
+                FlagMove::LookAtPlace => place = Some(self.look_at_place().await?),
                 moved => {
-                    let Moved::Now { id, .. } = &moved else {
+                    let FlagMove::Now { id, .. } = &moved else {
                         unreachable!()
                     };
                     let store = &self.desk.store;
@@ -503,7 +503,7 @@ async fn it_goes_up_by_its_steps_and_then_ends() -> Result<()> {
     assert_eq!(menu.later(2 * DAY).await?, watching(0, DAY));
     let turn = menu.view().await?.turn;
     menu.now += DAY;
-    assert_eq!(menu.decide(turn, None).await?, Moved::Stands);
+    assert_eq!(menu.decide(turn, None).await?, FlagMove::Stands);
     let view = menu.view().await?;
     assert_eq!(view.ended.unwrap().0, RolloutEnd::Done);
     assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
@@ -575,9 +575,9 @@ async fn of_two_hosts_one_moves_it() -> Result<()> {
         menu.decide_after(turn, flag, place),
         menu.decide_after(turn, flag, place)
     )?;
-    let moves = [&both.0, &both.1].map(|one| matches!(one, Moved::Now { .. }));
+    let moves = [&both.0, &both.1].map(|one| matches!(one, FlagMove::Now { .. }));
     assert_ne!(moves[0], moves[1], "{both:?}");
-    assert!([both.0, both.1].contains(&Moved::Stale));
+    assert!([both.0, both.1].contains(&FlagMove::Stale));
     assert_eq!(menu.started().await?, 1);
     Ok(())
 }
@@ -791,7 +791,11 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
         done(left.await?);
     }
     let turn = menu.view().await?.turn;
-    assert_eq!(menu.decide(turn, None).await?, Moved::Stale, "it is over");
+    assert_eq!(
+        menu.decide(turn, None).await?,
+        FlagMove::Stale,
+        "it is over"
+    );
     assert_eq!(menu.view().await?.ended.unwrap().0, RolloutEnd::Left);
     Ok(())
 }
@@ -803,7 +807,7 @@ async fn a_tap_stops_what_did_not_write_yet() -> Result<()> {
         let menu = Menu::open().await?;
         let place = Some(menu.look_at_place().await?);
         let moved = menu.decide(menu.view().await?.turn, place).await?;
-        let Moved::Now { id, .. } = &moved else {
+        let FlagMove::Now { id, .. } = &moved else {
             panic!("{moved:?}")
         };
         done(menu.taps(wants).await?);
@@ -913,7 +917,6 @@ async fn it_stands_still_once_the_kind_or_a_link_is_another() -> Result<()> {
 #[tokio::test]
 async fn a_task_with_an_open_flag_does_not_just_end() -> Result<()> {
     let mut menu = Menu::at_ten().await?;
-    let open = Tapped::Refused(Refusal::FlagIsOpen("menu".into()));
     let drops = || orchard_store::Dropping {
         publication: 1,
         result: None,
@@ -925,7 +928,7 @@ async fn a_task_with_an_open_flag_does_not_just_end() -> Result<()> {
     let dropped = store.drop_task(tap(), &menu.task, drops()).await?;
     assert!(
         matches!(dropped, Tapped::Refused(Refusal::FlagIsOpen(_))),
-        "{dropped:?}, not {open:?}"
+        "{dropped:?}"
     );
     done(menu.taps(RolloutTap::Off).await?);
     menu.tick().await?;

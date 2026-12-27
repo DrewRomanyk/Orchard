@@ -373,6 +373,11 @@ export type Approval = {
   leftOut?: string,
   /** With the same tap: these phases start by themselves from now on. */
   startsItself?: ByItself,
+  /**
+   * `RolloutPlan.says` of each, in that order. With it Orchard moves these flags from now on.
+   * Absent approves the design without that.
+   */
+  rollouts?: Array<string>,
 };
 
 /**
@@ -438,6 +443,11 @@ export type Artifact = {
   rules: Array<RuleHere>,
   /** The fields of its kind with the owner's words for this place. */
   kindFields: Array<KindField>,
+  /**
+   * Whether it contains each change that a linked task merged, those of open tasks first. Empty if
+   * its kind cannot tell, or if nothing was merged yet.
+   */
+  contains: Array<ChangeThere>,
   /** What the kind's own panel gets besides the rest, as JSON. */
   data: string,
   /** Absent if the kind has none, or if its files changed. */
@@ -913,6 +923,17 @@ export type ChangeProject = {
   was: SettingsShown,
 };
 
+/** An answer about one change. It counts for the last look only. */
+export type ChangeThere = {
+  taskId: string,
+  /** The commit that has the work of the task since the merge. */
+  version: string,
+  is: ContainsIt,
+  /** What the answer rests on. Words of others. */
+  says: string,
+  link?: string,
+};
+
 export type Changed = {
   /** Load these again. If all four are empty, load everything again. */
   tasks: Array<string>,
@@ -1081,6 +1102,9 @@ export type ConfirmPlace = {
    */
   byItself?: Array<ActsThen>,
 };
+
+/** `cannot_tell` is no yes: also if the last look could not read it. */
+export type ContainsIt = "yes" | "no" | "cannot_tell";
 
 export type Continue = {
   requestId: string,
@@ -1695,9 +1719,9 @@ export type InboxItem = {
  * `wish` is a pull request that somebody else wants to open for accepted work, see `Task.wish`.
  * `action` is one of an artifact that waits for the owner's yes, or of which nobody knows whether
  * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
- * it.
+ * it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish" | "rollout";
 
 /** One line of what needs the owner. */
 export type InboxLine = {
@@ -1864,6 +1888,8 @@ export type Kind = {
   /** It can open a new one from an accepted commit. */
   creates: boolean,
   hasPanel: boolean,
+  /** It can say whether one contains the change of a task. */
+  contains: boolean,
   /** What is different from what the owner agreed to before, by its place in the folder. */
   changed: Array<string>,
   /** Those whose entries go to an agent without a tap. */
@@ -2203,6 +2229,16 @@ export type LetDraft = {
   choice: number,
 };
 
+/** For a design that is approved already. `Approval.rollouts` does it with the approval. */
+export type LetMove = {
+  requestId: string,
+  /** Both of the approval on screen. It has to be the one of the newest version. */
+  publication: number,
+  revision: number,
+  /** `RolloutPlan.says` of each, in that order. */
+  rollouts: Array<string>,
+};
+
 /** The owner's right counts for this task again, for what they accept or somebody asks for from now on. */
 export type LetRuleCount = {
   requestId: string,
@@ -2384,6 +2420,13 @@ export type Models = {
   cutBy?: string,
 };
 
+export type MoveRollout = {
+  requestId: string,
+  does: RolloutDoes,
+  /** `Rollout.asks.id` on screen, for a yes. */
+  asks?: string,
+};
+
 /** Tasks go only into an open initiative, and only out of an open one. */
 export type MoveTask = {
   requestId: string,
@@ -2496,6 +2539,9 @@ export type Note = {
   working: boolean,
   outdates?: string,
 };
+
+/** `between` is not good, and not as bad as its limit. */
+export type NumberIs = "good" | "between" | "crossed" | "unknown";
 
 export type OfferedModel = {
   /** What a run asks for. */
@@ -3446,6 +3492,109 @@ export type Risk = {
   acceptedAt?: string,
 };
 
+/** One flag that Orchard moves, or moved last. */
+export type Rollout = {
+  id: string,
+  artifactId: string,
+  flag: string,
+  state: RolloutState,
+  /** Who gets it, as far as Orchard saw it. */
+  share: string,
+  steps: Array<RolloutStep>,
+  /** Why it is where it is, in Orchard's words. */
+  now: string,
+  numbers: Array<RolloutNumber>,
+  /** The newest one first. */
+  moves: Array<RolloutMove>,
+  cleanUp: string,
+  /** What the owner agreed to. */
+  says: string,
+  by: string,
+  at: string,
+  paused: boolean,
+  /** What the owner can do with it now. */
+  can: Array<RolloutDoes>,
+  /** Since when `now` is so. */
+  since?: string,
+  asks?: RolloutAsks,
+  notEnough?: string,
+};
+
+export type RolloutAsks = {
+  /** `MoveRollout.asks` sends it back. */
+  id: string,
+  /** What the tap with a yes says. Without it only the owner can bring it back, at the flag itself. */
+  yes?: string,
+};
+
+/**
+ * - `go_on`: after a pause.
+ * - `yes`: to `Rollout.asks`.
+ * - `leave`: Orchard does nothing with this flag any more, and it stays as it is.
+ */
+export type RolloutDoes = "pause" | "go_on" | "yes" | "off" | "leave";
+
+export type RolloutMove = {
+  actionId: string,
+  /** Such as "10% → 50%". */
+  says: string,
+  at: string,
+  /** Orchard saw it at the flag. */
+  seen: boolean,
+  /** What came of it if nobody saw it, or why it was turned off. */
+  why?: string,
+};
+
+export type RolloutNumber = {
+  artifactId: string,
+  title: string,
+  /** Such as "good up to 0.1, off from 0.2". */
+  limits: string,
+  is: NumberIs,
+  /** The worst one that was read last, and how much was measured for it. */
+  value?: string,
+};
+
+/** What a design says about one flag that Orchard may not move yet. */
+export type RolloutPlan = {
+  /** As the design names it, or the title of what is linked. */
+  flag: string,
+  steps: Array<RolloutStep>,
+  /** What Orchard does after the owner's yes. `Approval.rollouts` sends it back. */
+  says: string,
+  /** What has to be done first. Orchard gets no right for this flag as long as there is something. */
+  missing: Array<string>,
+  cleanUp: string,
+  /** What else has to happen after it is off, if that is not enough. */
+  notEnough?: string,
+};
+
+export type RolloutPlans = {
+  plans: Array<RolloutPlan>,
+  /** Why Orchard cannot read the schedule. The design cannot be approved like this. */
+  wrong?: string,
+};
+
+/**
+ * - `waits`: nobody has it yet, and Orchard waits for the change.
+ * - `opens`: some have it, and the time of its step runs.
+ * - `stands`: some have it, and the time of its step does not run.
+ * - `asks`: it stands still until the owner answered `Rollout.asks`.
+ * - `off`: Orchard turns it off, or tries that again.
+ * - `replaced`: another design was approved.
+ * - `left`: the owner moves the flag now.
+ * - `over`: its task was dropped, or an older Orchard came back.
+ */
+export type RolloutState = "waits" | "opens" | "stands" | "asks" | "off" | "done" | "replaced" | "left" | "over";
+
+export type RolloutStep = {
+  /** Such as "10%". */
+  share: string,
+  /** Such as "2 days". */
+  lasts: string,
+  is?: StepIs,
+};
+
 /** Absolute and real. */
 export type RoomPath = {
   path: string,
@@ -4237,6 +4386,8 @@ export type Steered = {
  */
 export type SteeredWord = "yes" | "unknown" | "not_yet";
 
+export type StepIs = "over" | "now" | "next";
+
 /** What of a task waits. `merging` can wait only in words, because the owner merges. */
 export type StepKind = "designing" | "phase" | "merging";
 
@@ -4342,6 +4493,8 @@ export type Task = {
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
   artifacts: Array<TaskArtifact>,
+  /** The flags of the newest approval that has some. */
+  rollouts: Array<Rollout>,
   plan: TaskPlan,
   /**
    * Goes up whenever the owner lets the task go on in a paused project or holds it again,
@@ -4370,6 +4523,8 @@ export type Task = {
   wish?: Wish,
   /** Absent once the owner sent something themselves, or let their right count here again. */
   saidNo?: SaidNo,
+  /** What the newest version of the design says about flags, as long as Orchard has no right for it. */
+  rolloutPlans?: RolloutPlans,
   id: string,
   projectId: string,
   title: string,
@@ -5034,7 +5189,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
@@ -5056,6 +5211,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ByItself: { phases: "SeenWorker", before: "StartsShown", asks: "Asks" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
+  ChangeThere: { is: "ContainsIt" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
   Chart: { kind: "ChartKind" },
@@ -5069,6 +5225,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
   ConfirmPlace: { byItself: "ActsThen" },
+  ContainsIt: ["yes", "no", "cannot_tell"],
   Continue: { asks: "Asks" },
   Continues: { asks: "Asks" },
   CreateChoice: { who: "WhoMay" },
@@ -5102,7 +5259,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   How: ["observe", "batch", "wake"],
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish"],
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "rollout"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
@@ -5135,11 +5292,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Message: { kind: "MessageKind", check: "CheckNews" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
+  MoveRollout: { does: "RolloutDoes" },
   NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
   NewWait: { step: "StepKind", until: "Point" },
   NewsState: ["held", "waiting", "given", "settled", "dismissed"],
   NextTry: { is: "TryStep" },
   NotPassed: { state: "CheckState" },
+  NumberIs: ["good", "between", "crossed", "unknown"],
   OlderChecks: { checks: "CheckCommand" },
   OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
   Original: { options: "HelpOption" },
@@ -5184,6 +5343,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
   Reviewed: { word: "ReviewWord" },
+  Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks" },
+  RolloutDoes: ["pause", "go_on", "yes", "off", "leave"],
+  RolloutNumber: { is: "NumberIs" },
+  RolloutPlan: { steps: "RolloutStep" },
+  RolloutPlans: { plans: "RolloutPlan" },
+  RolloutState: ["waits", "opens", "stands", "asks", "off", "done", "replaced", "left", "over"],
+  RolloutStep: { is: "StepIs" },
   RuleEverywhere: { who: "WhoMay" },
   RuleHere: { who: "WhoMay", conditions: "ConditionHere", waitsFor: "NeededHere", from: "FromYou" },
   Rules: { rules: "ActionRule", everywhere: "RuleEverywhere" },
@@ -5224,13 +5390,14 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   StartsItself: { asks: "Asks" },
   Steered: { word: "SteeredWord" },
   SteeredWord: ["yes", "unknown", "not_yet"],
+  StepIs: ["over", "now", "next"],
   StepKind: ["designing", "phase", "merging"],
   SuggestedAccept: { by: "SuggestedWho", needs: "AcceptNeed" },
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rolloutPlans: "RolloutPlans", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

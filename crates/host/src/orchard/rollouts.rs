@@ -14,8 +14,8 @@ use orchard_core::{
     },
 };
 use orchard_store::{
-    self as store, ArtifactView, Looked, MayMove, MoveView, Moved, OfKind, RolloutEnd, RolloutTap,
-    RolloutView, Tap,
+    self as store, ArtifactView, FlagMove, Looked, MayMove, MoveView, OfKind, RolloutEnd,
+    RolloutTap, RolloutView, Tap,
 };
 
 use super::{
@@ -711,9 +711,9 @@ impl Orchard {
             };
             let moved = self.store.move_on(SPACE, looked, now).await?;
             let (id, action, version, input) = match moved {
-                Moved::Stands => return Ok(()),
-                Moved::Stale => continue,
-                Moved::LookAtPlace => {
+                FlagMove::Stands => return Ok(()),
+                FlagMove::Stale => continue,
+                FlagMove::LookAtPlace => {
                     drop(turn);
                     let Some(at) = &one.place else { return Ok(()) };
                     let turn = self.artifacts.turn(at).await;
@@ -721,7 +721,7 @@ impl Orchard {
                     place = Some(self.look_with(&turn, &all, at).await?);
                     continue;
                 }
-                Moved::Now {
+                FlagMove::Now {
                     id,
                     action,
                     version,

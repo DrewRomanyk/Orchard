@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{ByShare, Contains, Measured, Value, Values},
-    point::{Point, Reading},
+    point::{Point, Reading, Source},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Next, Now, Schedule, Tried, Why, is, named, next,
         percent,
@@ -25,7 +25,7 @@ use crate::{
     tasks::project_of,
     values::{from_json, json, new_id},
     waits::{By, NewWait, Plan, set},
-    words::{Report, Source},
+    words::Report,
 };
 
 const MOST_MOVES: i64 = 30;
@@ -156,7 +156,7 @@ impl Way<'_> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Moved {
+pub enum FlagMove {
     /// Nothing is to do outside.
     Stands,
     /// Something else changed since the first look, so all of it is read again.
@@ -965,18 +965,18 @@ impl Store {
     }
 
     /// Decides with what was just read, and saves a move as running before its program starts.
-    pub async fn move_on(&self, space: &str, looked: Looked<'_>, now: i64) -> Result<Moved> {
+    pub async fn move_on(&self, space: &str, looked: Looked<'_>, now: i64) -> Result<FlagMove> {
         let mut tx = self.write().await?;
         let Some(row) = row(&mut tx, space, looked.rollout).await? else {
-            return Ok(Moved::Stale);
+            return Ok(FlagMove::Stale);
         };
         let ended: Option<&str> = row.try_get("ended")?;
         if ended.is_some() || row.try_get::<i64, _>("turn")? != looked.turn {
-            return Ok(Moved::Stale);
+            return Ok(FlagMove::Stale);
         }
         let flag: &str = row.try_get("artifact")?;
         let Some(there) = there(&mut tx, space, flag, &looked).await? else {
-            return Ok(Moved::Stale);
+            return Ok(FlagMove::Stale);
         };
         let schedule = schedule_of(row.try_get("schedule")?)?;
         let (live, _) = live(&mut tx, &row).await?;
@@ -993,7 +993,7 @@ impl Store {
         };
         let (at, said) = next(&schedule, &given);
         if matches!(said, Next::Up(_)) && !place_is_fresh(&mut tx, &row, looked.place).await? {
-            return Ok(Moved::LookAtPlace);
+            return Ok(FlagMove::LookAtPlace);
         }
         // Only a reading says that it happened. Off is that as well.
         if let Some((number, tried)) = last
@@ -1036,7 +1036,7 @@ impl Store {
             Next::Off(_) => {
                 begin_move(&mut tx, &row, &looked, &there, (at, 0.0, &said), now).await?
             }
-            _ => Moved::Stands,
+            _ => FlagMove::Stands,
         };
         tx.commit().await?;
         Ok(moved)
@@ -1272,11 +1272,11 @@ async fn begin_move(
     there: &There,
     (at, to, said): (At, f64, &Next),
     now: i64,
-) -> Result<Moved> {
+) -> Result<FlagMove> {
     let (space, rollout) = (row.try_get::<&str, _>("space")?, looked.rollout);
     // Nothing of this kind can be asked any more, which the page says of the kind itself.
     let Some(way) = looked.way else {
-        return Ok(Moved::Stands);
+        return Ok(FlagMove::Stands);
     };
     let (action, given) = match to > 0.0 {
         true => {
@@ -1363,8 +1363,8 @@ async fn begin_move(
     .execute(tx)
     .await?;
     Ok(match refused {
-        Some(_) => Moved::Stands,
-        None => Moved::Now {
+        Some(_) => FlagMove::Stands,
+        None => FlagMove::Now {
             id,
             action: action.clone(),
             version: there.version.clone(),

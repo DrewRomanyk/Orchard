@@ -289,7 +289,7 @@ impl Orchard {
         // Without its tool, such as after an update that moved it, this has to wait. An account that is
         // paid by use has all of it in Orchard's folder.
         let by_use = self.tools.by_use(&one.account).is_some() || !self.tools.knows(&one.account);
-        let adapter = self.tools.adapter(&one.account, "", "", None);
+        let adapter = self.tools.adapter(&one.account, "", "", None, None);
         if adapter.is_none() && !by_use {
             let why = self.tools.why_not(&one.account);
             return Err(crate::types::Refusal::new(

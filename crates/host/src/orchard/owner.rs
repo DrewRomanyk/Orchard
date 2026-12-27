@@ -33,7 +33,6 @@ use super::{
     projects::{
         check_how_to_try, check_new, is_without_git, real_folder, repository_of, same_repository,
     },
-    rollouts::Rights,
     runner,
     runs::Why,
     show::{self, Around, Copied},
@@ -497,7 +496,7 @@ impl Orchard {
         }))
     }
 
-    async fn full_task(&self, task: &str) -> Reply<Task> {
+    pub(super) async fn full_task(&self, task: &str) -> Reply<Task> {
         let view = self.task_view(task).await?;
         let project = self.project_view(&view.summary.project).await?;
         let mut around = self.around(Some(&project)).await?;
