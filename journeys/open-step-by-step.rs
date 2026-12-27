@@ -483,6 +483,7 @@ async fn new_task(desk: &Desk, design: &str) -> Result<String> {
         workflow: "feature",
         snapshot: "{}",
         phases: &PHASES.map(phase),
+        initiative: None,
     };
     Ok(done(desk.store.create_task(tap(), task, None).await?))
 }
