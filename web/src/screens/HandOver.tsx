@@ -44,6 +44,8 @@ interface Turn {
   self?: boolean;
   /** What they make new right here. */
   adds?: "project" | "initiative" | undefined;
+  /** How often they began that. An answer belongs to the form that asked for it, and not to one that they opened since. */
+  began?: number;
 }
 const turnOf = (thread: string) => `thread ${thread} turn`;
 const useTurn = (thread: string) => useDraft<Turn>(turnOf(thread));
@@ -85,6 +87,8 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
   // An answer can come long after its tap, so it looks at what holds by then.
   const now = () => host.draft<Turn>(turnOf(thread.id)) ?? {};
   const set = (more: Partial<Turn>) => keep({ ...now(), ...more });
+  const add = (adds: Turn["adds"]) => set({ adds, began: (now().began ?? 0) + 1 });
+  const stillAdds = () => now().adds === turn.adds && now().began === turn.began;
   const { open } = useWish(aboutThread(thread.id));
   // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
   const under = projects.find(({ id, lead }) => id === open?.project && lead);
@@ -120,7 +124,7 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
       <fieldset disabled={locked} className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <div className="field">
           <label htmlFor={PROJECT}>Project</label>
-          <select id={PROJECT} value={adds === "project" ? NEW : project?.id ?? ""} aria-describedby={project && !adds ? "turn-lead" : undefined} onChange={(event) => (event.target.value === NEW ? set({ adds: "project" }) : pickProject(event.target.value))}>
+          <select id={PROJECT} value={adds === "project" ? NEW : project?.id ?? ""} aria-describedby={project && !adds ? "turn-lead" : undefined} onChange={(event) => (event.target.value === NEW ? add("project") : pickProject(event.target.value))}>
             {!project && <option value="" disabled>{projects.length ? "Choose a project" : "You have no project yet"}</option>}
             {projects.map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
             {!demo && <option value={NEW}>+ New project…</option>}
@@ -131,7 +135,7 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
           <div className="field">
             <label htmlFor={INITIATIVE}>Initiative</label>
             <select id={INITIATIVE} value={adds === "initiative" ? NEW : its ?? ""} aria-describedby={over && "turn-over"} onChange={({ target: { value } }) => {
-              if (value === NEW) set({ adds: "initiative" });
+              if (value === NEW) add("initiative");
               else pickInitiative(all.find(({ id }) => id === value));
             }}>
               <option value="">No initiative</option>
@@ -144,13 +148,12 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
         )}
       </fieldset>
       {adds === "project" && <AddHere name="New project" cancel={() => { set({ adds: undefined }); focusOn(PROJECT); }}><ChooseRepository pick={({ id }) => {
-        if (now().adds !== "project") return;
+        if (!stillAdds()) return;
         pickProject(id);
         focusOn(PROJECT);
       }} /></AddHere>}
       {adds === "initiative" && project && <AddHere name="New initiative" cancel={() => { set({ adds: undefined }); focusOn(INITIATIVE); }}><NewInitiativeForm key={project.id} project={project} next={(made) => {
-        const { adds, project: its = project.id } = now();
-        if (adds !== "initiative" || its !== project.id) return;
+        if (!stillAdds() || (now().project ?? project.id) !== project.id) return;
         pickInitiative(made);
         focusOn(INITIATIVE);
       }} /></AddHere>}

@@ -3,6 +3,9 @@ import { about, audit, expect, test, turning, turnIntoTask, type Orchard } from 
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks, or they write the task themselves.
 
+// While the service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
+test.use({ serviceWorkers: "block" });
+
 const PACK = "/api/projects/prj-pack/lead/messages";
 const panel = turning;
 const project = (page: Page) => panel(page).getByRole("combobox", { name: "Project" });
@@ -279,13 +282,19 @@ test("an answer to something new that the owner went away from meanwhile changes
   const { initiatives } = orchard.mock.world;
   const path = "**/api/projects/prj-pack/initiatives";
   await orchard.open("threads/h2/task?project=prj-pack");
-  for (const [name, away] of [
-    ["A calm first run", () => panel(page).getByRole("button", { name: "Cancel" }).click()],
-    ["A quick first run", () => project(page).selectOption("Orchard")],
+  for (const [name, away, its, chose] of [
+    ["A calm first run", () => panel(page).getByRole("button", { name: "Cancel" }).click(), "Engineering pack", "No initiative"],
+    ["A quick first run", () => project(page).selectOption("Orchard"), "Orchard", "No initiative"],
+    ["A short first run", async () => {
+      await panel(page).getByRole("button", { name: "Cancel" }).click();
+      await initiative(page).selectOption({ label: "+ New initiative…" });
+      await panel(page).getByRole("textbox", { name: "Name" }).fill("Another one");
+    }, "Engineering pack", "+ New initiative…"],
   ] as const) {
     let go = () => {};
     const may = new Promise<void>((done) => (go = done));
     await page.route(path, async (route) => { await may; await route.continue(); });
+    await project(page).selectOption("Engineering pack");
     await initiative(page).selectOption({ label: "+ New initiative…" });
     await panel(page).getByRole("textbox", { name: "Name" }).fill(name);
     await panel(page).getByRole("textbox", { name: "Goal" }).fill("Nobody leaves it.");
@@ -294,14 +303,14 @@ test("an answer to something new that the owner went away from meanwhile changes
     await panel(page).getByRole("button", { name: "Create initiative" }).click();
     await asked;
     await away();
-    const there = await chosen(project(page)).textContent();
     go();
     await expect.poll(() => initiatives.some((one) => one.name === name)).toBe(true);
     await expect(page.getByText("Initiative created. Nothing has started.").first()).toBeAttached();
-    await expect(chosen(project(page))).toHaveText(there!);
-    await expect(chosen(initiative(page))).toHaveText("No initiative");
+    await expect(chosen(project(page))).toHaveText(its);
+    await expect(chosen(initiative(page))).toHaveText(chose);
     await page.unroute(path);
   }
+  await expect(panel(page).getByRole("textbox", { name: "Name" })).toHaveValue("Another one");
 });
 
 test("where the form takes the place of the thread, the thread can be read in it", async ({ page, orchard }) => {
