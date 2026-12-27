@@ -3,6 +3,7 @@ import { Inert } from "../text/Text.tsx";
 import { outcomeSaid, requestFacts } from "../ui/asked.ts";
 import { More, When } from "../ui/parts.tsx";
 import { count } from "../ui/words.ts";
+import { Wrong } from "./Wrong.tsx";
 import { versionSaid } from "../ui/kinds.ts";
 
 type Of = { request: AskedOutside; kind: Kind | undefined; open: (url: string) => void };
@@ -31,7 +32,7 @@ export function Tries({ request: { tries, part }, kind, open }: Of) {
       {tries.map(({ actionId, at, state, outcome, link }, i) => (
         <li key={actionId} className="flex flex-wrap items-baseline gap-x-2">
           <span>{i + 1}. <When at={at} /></span>
-          <span><Inert text={state === "failed" ? outcomeSaid(outcome, kind) : { sending: "sending", asked: "waiting", running: "running", happened: "succeeded", no_answer: "no answer" }[state]} /></span>
+          <span>{state === "failed" ? <Wrong><Inert text={outcomeSaid(outcome, kind)} /></Wrong> : { sending: "sending", asked: "waiting", running: "running", happened: "succeeded", no_answer: "no answer" }[state]}</span>
           {link !== undefined && <button type="button" className="link min-h-6 touch:min-h-touch" onClick={() => open(link)}>View<span className="sr-only">: attempt {i + 1}{part !== undefined && <> of <Inert text={part} /></>}</span></button>}
         </li>
       ))}

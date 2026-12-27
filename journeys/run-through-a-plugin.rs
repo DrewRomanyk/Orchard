@@ -571,7 +571,7 @@ fn a_build_and_a_plugin_that_moved_keep_what_is_theirs_and_say_what_is_not() {
     for part in [
         format!("belongs to the workshop from {}.", before.display()),
         format!("the workshop from {} now", now.display()),
-        "Agree to it on the Accounts page, sign it in".into(),
+        "Agree to it on the Agents and plans page, sign it in".into(),
     ] {
         assert!(why.contains(&part), "{why}");
     }
@@ -2425,7 +2425,7 @@ fn nobody_goes_back_while_an_agent_of_the_newer_orchard_works() {
     let why = String::from_utf8(refused.stderr).unwrap();
     assert!(!refused.status.success(), "{why}");
     assert!(
-        why.contains("first agree to that plugin on the Accounts page"),
+        why.contains("first agree to that plugin on the Agents and plans page"),
         "{why}"
     );
     assert!(lives(&agent));

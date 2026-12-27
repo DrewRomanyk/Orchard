@@ -521,7 +521,7 @@ impl Orchard {
                             NOT_AGREED,
                             format!(
                                 "The plugin {id} has changed, so it waits for your agreement on \
-                                 the Accounts page."
+                                 the Agents and plans page."
                             ),
                         ),
                         false => (

@@ -74,6 +74,7 @@ impl Stage {
         }
         fs::write(self.path("script"), script).unwrap();
         let adapter = StandIn {
+            model: None,
             program: own(env!("CARGO_BIN_EXE_orchard-stand-in")),
             args: Vec::new(),
             script: self.path("script"),
@@ -785,6 +786,7 @@ fn host_role() {
         sleep(60 * SECOND);
     }
     let adapter = StandIn {
+        model: None,
         program: "/".into(),
         args: Vec::new(),
         script: "/".into(),

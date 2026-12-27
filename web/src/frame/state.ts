@@ -98,19 +98,20 @@ export const phaseDot = ({ id, status }: TaskSummary["phases"][number], needs: S
   (needs.has(id) ? "border-needs bg-needs-fill" : status === "done" ? "border-done bg-done" : status === "working" ? "border-working bg-working" : LATER);
 export const mergedColor = (merged: boolean): string => (merged ? "border-done bg-done" : LATER);
 
-/** Where a task stands in a list of work, in the order of the list. One that a Lead looks at is being worked on. */
-export const GROUPS = { needs: "Needs you", working: "Being worked on", on_its_way: "On its way", waiting: "Waits", done: "Done" };
+/** Where a task stands in a list of work, in the order of the list. What a Lead looks at, and what was accepted and is not finished yet, is being worked on too. */
+export const GROUPS = { needs: "Needs you", working: "Working", waiting: "Waits", done: "Done" };
 export type Group = keyof typeof GROUPS;
 
 export function groupOf(state: State, about: InboxItem[]): Group {
   if (!isQuiet(state)) return "needs";
   if (state === "dropped") return "done";
+  if (state === "on_its_way") return "working";
   // Orchard looks at what a worker left, before it may send that back.
   if (state === "waiting" && about.some((item) => item.section === "working")) return "working";
   return state === "waiting" && about.some((item) => item.section === "waiting" && (item.kind === "question" || item.kind === "result")) ? "working" : state;
 }
 
-export const groupColor: Record<Group, string> = { needs: "text-needs", working: "text-working", on_its_way: "text-done", waiting: "", done: "text-done" };
+export const groupColor: Record<Group, string> = { needs: "text-needs", working: "text-working", waiting: "", done: "text-done" };
 /** The edge of a card. */
 export const groupEdge = (group: Group): string => (group === "needs" ? "border-needs" : "border-border");
 
