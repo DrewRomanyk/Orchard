@@ -98,11 +98,15 @@ def go():
                "--mcp", tools["program"], *tools["args"]]
     if product.get("agent") == "hides":
         command = ["/bin/sleep", "600"]  # macOS shows nobody what its own programs have.
+    if product.get("agent") == "is kept":
+        # What started it hides as well, goes on and works elsewhere.
+        keeps = 'cd /; (cd "$0" && exec /bin/sleep 600) & echo $! > "$1"; wait'
+        command = ["/bin/sh", "-c", keeps, place["folder"], PLACE / "kept"]
     if product.get("agent") == "hops":
         # It becomes another process all the time, and each one before has ended.
         command = [sys.executable, "-c", """
 import os, sys, time
-end = time.time() + 5
+end = time.time() + 2
 while time.time() < end:
     if os.fork():
         os._exit(0)
@@ -1882,15 +1886,23 @@ fn an_agent_whose_start_was_not_over_ends_with_the_host() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_that_hides_from_the_guard_is_not_taken_for_ended() {
-    let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": "hides" });
-    let mut shop = Workshop::like(&product, "hang");
-    let task = shop.begin();
-    let agent = begun_only(&shop);
-    shop.host.stop();
-    shop.host = Orchard::start(&shop.place);
-    shop.until_lost(&task);
-    assert!(lives(&agent) && !shop.is_clean());
-    shop.host.stop();
+    for agent in ["hides", "is kept"] {
+        let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": agent });
+        let mut shop = Workshop::like(&product, "hang");
+        let task = shop.begin();
+        let begun = begun_only(&shop);
+        let kept =
+            fs::read_to_string(shop.place.path("kept")).unwrap_or_else(|_| begun.agent.clone());
+        let kept = Begun {
+            started: started(kept.trim()),
+            agent: kept.trim().into(),
+        };
+        shop.host.stop();
+        shop.host = Orchard::start(&shop.place);
+        shop.until_lost(&task);
+        assert!(lives(&kept) && !shop.is_clean(), "{agent}");
+        shop.host.stop();
+    }
 }
 
 /// Each look can come too late for one that has started the next one and ended.
@@ -1906,9 +1918,9 @@ fn an_agent_that_becomes_another_process_during_the_look_is_not_forgotten() {
         std::thread::sleep(Duration::from_millis(20));
     }
     shop.host.stop();
-    std::thread::sleep(Duration::from_secs(6));
+    std::thread::sleep(Duration::from_secs(3));
     let hopped = fs::read_to_string(shop.place.path("hopped")).ok();
-    let agent = hopped.map(|agent| Begun {
+    let agent = hopped.filter(|agent| lives(agent)).map(|agent| Begun {
         started: started(&agent),
         agent,
     });

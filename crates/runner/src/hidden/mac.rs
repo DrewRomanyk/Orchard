@@ -3,7 +3,7 @@ use std::{
     fs, io,
     mem::replace,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rustix::process::Signal;
@@ -15,8 +15,8 @@ const GRACE: Duration = Duration::from_secs(2);
 const LIMIT: Duration = Duration::from_secs(10);
 /// One that is ended can have started another one just before.
 const ROUNDS: usize = 5;
-/// The same without waiting for anything in between, and a Mac starts programs of its own all the time.
-const LOOKS: usize = 20;
+/// So long it looks until nothing new comes. A Mac starts programs of its own all the time.
+const UNTIL_QUIET: Duration = Duration::from_secs(6);
 
 /// How often it asks about a program that `ps` did not show whole.
 const TRIES: usize = 3;
@@ -113,8 +113,8 @@ impl Traces {
 
 /// Ends what has this variable in its environment, wherever it is and whenever it began. `variable` is as
 /// `ps` writes it, with a space before it and `=` behind it. Nobody else ever has this `value`, which has
-/// no signs that `ps` writes in its own way. An error if something of it can be left, also if a program
-/// without a parent works in `folder` and hides what it has. A program that only changes its title does that.
+/// no signs that `ps` writes in its own way. An error if something of it can be left, also if a program works
+/// in `folder` that hides what it has, as all above it do. A program that only changes its title does that.
 pub(crate) fn stop_with(
     tree: &mut Tree,
     variable: &str,
@@ -124,7 +124,8 @@ pub(crate) fn stop_with(
     let is_ours = |line: &str| has(line, &[variable], value);
     let (mut asked, mut hiding, mut quiet) = (HashSet::new(), vec![], false);
     let mut unread: Vec<Seen> = vec![];
-    for _ in 0..LOOKS {
+    let began = Instant::now();
+    while began.elapsed() < UNTIL_QUIET {
         let table = Table::read()?;
         let mut new = table.others();
         // One can start another one and end before it was asked. That one has no parent then.
@@ -138,9 +139,16 @@ pub(crate) fn stop_with(
             continue;
         }
         if new.is_empty() {
-            let mut left = table.still(hiding);
-            left.retain(|one| table.is_orphan(one.id));
-            return works_in(&left, folder);
+            let hiding = table.still(hiding);
+            let hides = |id: u32| hiding.iter().any(|one| one.id == id);
+            // One that shows its own, such as an agent or its product, says whose the ones below it are.
+            let is_lost = |one: &&Seen| {
+                let mut above = std::iter::successors(Some(one.id), |id| table.parent(*id));
+                let first = above.find(|id| table.is_orphan(*id) || !hides(*id));
+                first.is_some_and(hides)
+            };
+            let lost: Vec<_> = hiding.iter().filter(is_lost).cloned().collect();
+            return works_in(&lost, folder);
         }
         quiet = false;
         let found = search(&new, is_ours, told)?;
@@ -215,7 +223,8 @@ fn search(
             // between the two looks, nobody can tell which it is.
             match command.and_then(|command| line.strip_prefix(command.as_str())) {
                 Some(variables) if is_ours(variables) => ours.push(one),
-                Some(_) => {}
+                // Without a title of its own, its variables stand where its command does.
+                Some(_) => hiding.push(one),
                 None => left_out.push(one),
             }
         }
@@ -426,6 +435,15 @@ mod tests {
             let found = search(std::slice::from_ref(&own), |_| false, look).unwrap();
             assert_eq!(!found.hiding.is_empty(), hides, "{more:?}");
         }
+        // With an empty title, `ps` writes the variables as if they were the command.
+        let line = |_: &[Seen], _: &[&str]| Ok(Told::from([(own.id, "B=2 A=1".to_owned())]));
+        let found = search(
+            std::slice::from_ref(&own),
+            |line| line.contains(" A=1"),
+            line,
+        )
+        .unwrap();
+        assert!(found.ours.is_empty() && found.hiding.len() == 1);
     }
 
     #[test]

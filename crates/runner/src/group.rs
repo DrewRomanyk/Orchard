@@ -466,12 +466,17 @@ impl Table {
         seen.collect()
     }
 
+    #[cfg(not(target_os = "linux"))]
+    pub fn parent(&self, pid: u32) -> Option<u32> {
+        self.0.get(&pid).map(|p| p.parent)
+    }
+
     /// Whether whatever started it has ended, or it is one of the system's own services. Right after such an
     /// end the parent is gone already, and the system has not named another one yet.
     #[cfg(not(target_os = "linux"))]
     pub fn is_orphan(&self, pid: u32) -> bool {
-        let parent = self.0.get(&pid).map(|p| p.parent);
-        parent.is_some_and(|parent| parent == 1 || !self.0.contains_key(&parent))
+        self.parent(pid)
+            .is_some_and(|parent| parent == 1 || !self.0.contains_key(&parent))
     }
 
     /// Those of them that still run, and not another one with the same number.
