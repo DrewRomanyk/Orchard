@@ -248,17 +248,18 @@ test("a start of the Lead, an answer, and a tap at a usage limit say too that th
   const { mock } = orchard;
   const [codex, project] = [mock.world.accounts.find(({ id }) => id === "acc-codex")!, mock.project("prj-orchard")];
   Object.assign(project.lead!, { asks: { model: "gpt-old" }, status: "idle" });
+  mock.phase("t-replay-build")[0].run!.asks = { model: "gpt-older" };
+  mock.project("prj-pack").lead!.asks = { model: "claude-opus-4" };
+  mock.phase("t-drafts-build")[0].run!.asks = { model: "gpt-old" };
   await orchard.open("projects/prj-orchard/lead");
   await expect(page.getByRole("main")).toContainText("Codex does not list gpt-old now.");
-  const [r] = mock.request("req-cut");
-  const phase = mock.phase(r.phaseId)[0];
-  phase.run!.asks = { model: "gpt-older" };
-  await orchard.open(`tasks/${r.taskId}?phase=${r.phaseId}&question=${r.id}`);
-  await expect(page.getByRole("article", { name: r.ask })).toContainText(/does not list gpt-older now\. So nothing starts by itself with it\./);
+  await orchard.open("tasks/t-replay");
+  await expect(page.getByText("Codex does not list gpt-older now. So nothing starts by itself with it.")).toBeVisible();
+  // What the tap on this one starts is the Lead of its project.
+  await orchard.open("tasks/t-council");
   await page.getByText("Ask the Lead instead").click();
-  await expect(page.getByRole("article", { name: r.ask })).toContainText("Codex does not list gpt-old now. It is asked for it all the same, and can refuse it.");
+  await expect(page.getByRole("article")).toContainText("Claude Code does not list Opus 4 now. It is asked for it all the same, and can refuse it.");
 
-  mock.phase("t-drafts-build")[0].run!.asks = { model: "gpt-old" };
   Object.assign(codex, { available: false, why: "Usage limit reached.", limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
   await orchard.open("tasks/t-drafts");
   await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("Codex does not list gpt-old now.");
