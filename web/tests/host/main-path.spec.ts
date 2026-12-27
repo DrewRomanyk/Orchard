@@ -5,6 +5,8 @@ import { dock, sidebar, step, tapRow, toSettings } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, orchard }) => {
+  // So long that the page can show it at work, however busy this computer is.
+  orchard.script("verify", "call get_brief {}\nhang\n");
   await orchard.open();
   // The small script that sets the look before anything is drawn.
   expect(await page.evaluate(async () => (await fetch("/look.js")).headers.get("content-type"))).toMatch(/javascript/);
