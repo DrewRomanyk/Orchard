@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -100,7 +100,7 @@ test("a cache that holds another worktree stays", t => {
     git(tree, "worktree", "add", "-q", "--detach", join(cache, "inner"));
     put(join(cache, "inner/own.txt"));
   }
-  assert.match(tidy("--clear", tree, "--go"), /Keep target holds a worktree\n +Keep web\/node_modules holds/);
+  assert.match(tidy("--clear", tree, "--go"), /Keep target holds a checkout\n +Keep web\/node_modules holds a checkout/);
   for (const cache of [target, modules]) assert(existsSync(join(cache, "inner/own.txt")));
 });
 
@@ -111,9 +111,28 @@ test("a cache that is a worktree stays, and one whose worktree has moved goes", 
   put(join(root, ".modules.yaml"));
   git(tree, "worktree", "add", "-q", "--detach", join(target, "inner"));
   renameSync(join(target, "inner"), join(dir, "moved"));
-  assert.match(tidy("--clear", tree, "--go"), /Keep node_modules holds a worktree/);
+  assert.match(tidy("--clear", tree, "--go"), /Keep node_modules holds a checkout/);
   assert(existsSync(join(root, ".git")) && existsSync(join(dir, "moved/.git")));
   assert(!existsSync(target) && !existsSync(modules));
+});
+
+test("a checkout of another repository in a cache stays", t => {
+  const { tree, target, modules, git, tidy, dir } = setup(t);
+  const other = join(dir, "other");
+  git(dir, "init", "-qb", "next", other);
+  git(other, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "first");
+  git(other, "worktree", "add", "-q", "--detach", join(target, "deep/inner"));
+  git(dir, "clone", "-q", other, join(modules, "copy"));
+  tidy("--clear", tree, "--go");
+  assert(existsSync(join(target, "deep/inner/.git")) && existsSync(join(modules, "copy/.git")));
+});
+
+test("a disk with less than nothing free still gets a number", t => {
+  const { tree, tidy, dir, env } = setup(t);
+  put(join(dir, "bin/df"), "#!/bin/sh\necho /dev/a 5 6 -123 104% /\n");
+  chmodSync(join(dir, "bin/df"), 0o755);
+  env.PATH = join(dir, "bin") + ":" + env.PATH;
+  assert.match(tidy("--clear", tree, "--go"), /Freed 0 KiB/);
 });
 
 test("other capitals do not hide a worktree or a tracked file", t => {
@@ -122,12 +141,16 @@ test("other capitals do not hide a worktree or a tracked file", t => {
   if (existsSync(join(tree, "TARGET"))) {
     git(tree, "worktree", "add", "-q", "--detach", join(tree, "TARGET/inner"));
     renameSync(modules, join(tree, "web/Node_Modules"));
-    assert.match(tidy("--clear", tree, "--go"), /Keep target holds a worktree\n +Keep web\/node_modules link/);
+    assert.match(tidy("--clear", tree, "--go"), /Keep target holds a checkout\n +Keep web\/node_modules link/);
     renameSync(join(tree, "web/Node_Modules"), modules);
   }
   const blob = execFileSync("git", ["hash-object", "-w", "Cargo.toml"], { cwd: tree, encoding: "utf8" }).trim();
-  git(tree, "update-index", "--add", "--cacheinfo", "100644," + blob + ",web/Node_Modules/own");
-  assert.match(tidy("--clear", tree, "--go"), /Keep web\/node_modules tracked files/);
+  for (const name of ["Node_Modules", "node_module\u017f"]) {
+    const own = "web/" + name + "/own";
+    git(tree, "update-index", "--add", "--cacheinfo", "100644," + blob + "," + own);
+    assert.match(tidy("--clear", tree, "--go"), /Keep web\/node_modules tracked files/);
+    git(tree, "update-index", "--force-remove", own);
+  }
   assert(existsSync(modules));
 });
 

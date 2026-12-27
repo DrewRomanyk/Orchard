@@ -35,11 +35,12 @@ const stat = path => lstatSync(path, { throwIfNoEntry: false });
 function keepReason(root, name, markers) {
   const path = join(root, name);
   // A Mac's disk takes Target for target. Only the native call says how the disk itself spells a path.
-  const real = realpathSync.native(path);
-  if (real !== join(realpathSync.native(root), name) || !stat(path).isDirectory()) return "link or non-directory";
-  if (trees.some(tree => stat(tree.root) && (realpathSync.native(tree.root) + "/").startsWith(real + "/"))) return "holds a worktree";
+  if (realpathSync.native(path) !== join(realpathSync.native(root), name) || !stat(path).isDirectory()) return "link or non-directory";
+  if (run(root, "find", path, "-name", ".git", "-print", "-quit")) return "holds a checkout";
   if (!markers.every(file => stat(join(path, file))?.isFile())) return "missing cache markers";
-  if (git(root, "ls-files", "--with-tree=HEAD", "--", ":(icase)" + name)) return "tracked files";
+  // In capitals, because such a disk also takes an old long s for an s, which Git's own icase does not.
+  const inside = file => (file + "/").toUpperCase().startsWith((name + "/").toUpperCase());
+  if (git(root, "ls-files", "-z", "--with-tree=HEAD").split("\0").some(inside)) return "tracked files";
   try { git(root, "check-ignore", "--no-index", "--", name + "/"); }
   catch { return "not ignored"; }
 }
