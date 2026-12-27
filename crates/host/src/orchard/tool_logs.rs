@@ -16,7 +16,7 @@ use std::{
     time::SystemTime,
 };
 
-use orchard_core::room::{Kept, TOOL_LOGS};
+use orchard_core::room::{HALF_PACKS, Kept, TOOL_LOGS};
 use orchard_runner::tool_log_says_why;
 use orchard_store::{LogKind, Worker};
 use rustix::fs::OFlags;
@@ -241,10 +241,13 @@ fn forget_since(folder: &Path, now: SystemTime) {
         .into_iter()
         .filter_map(|(log, ..)| {
             let about = fs::symlink_metadata(&log).ok()?;
+            let unused = ago(about.modified().ok()?, now);
+            // One without its last name is still being written, or was left by a crash.
+            let is_new = log.extension().is_some_and(|end| end == "new");
             let kept = Kept {
                 bytes: about.len(),
-                unused: ago(about.modified().ok()?, now),
-                stays: false,
+                unused,
+                stays: is_new && unused < HALF_PACKS,
             };
             Some((log, kept))
         })
@@ -377,5 +380,24 @@ mod tests {
         }
         forget_since(&folder, SystemTime::now());
         assert_eq!(there(), ["p1-1.txt", "p2-1.log", "p2-3.log"]);
+        // One that is being written gets its name only a moment later, so another one goes for it.
+        let later = SystemTime::now() + day;
+        for (name, size) in [("p2-3.log", large), ("p2-4.new", 1), ("p2-5.log", large)] {
+            let log = File::create(folder.join(name)).unwrap();
+            log.set_len(size).unwrap();
+        }
+        let set = |name: &str, at| {
+            let log = File::options().write(true).open(folder.join(name));
+            log.unwrap().set_modified(at).unwrap();
+        };
+        fs::remove_file(folder.join("p2-1.log")).unwrap();
+        set("p2-4.new", later - day / 2);
+        set("p2-3.log", later - day / 3);
+        set("p2-5.log", later - day / 4);
+        forget_since(&folder, later);
+        assert_eq!(there(), ["p1-1.txt", "p2-4.new", "p2-5.log"]);
+        // After a week a crash has left it.
+        forget_since(&folder, later + 7 * day);
+        assert_eq!(there(), ["p1-1.txt"]);
     }
 }

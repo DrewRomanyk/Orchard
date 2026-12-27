@@ -300,14 +300,25 @@ impl Orchard {
         attempt: i64,
         outcome: Reply<Reply<Outcome>>,
     ) -> Reply<bool> {
-        let now = lock(&self.checks.now).get(on.project).cloned();
-        let by_owner = now.is_some_and(|now| now.by_owner);
         let had_no_room = matches!(outcome, Ok(Ok(Outcome::NoRoom(_))));
-        match had_no_room && !by_owner {
+        let (by_owner, runs_again) = {
+            let mut now = lock(&self.checks.now);
+            let by_owner = now.get(on.project).is_some_and(|now| now.by_owner);
+            let crowded = &self.disk_room;
             // It is still the next one, and waits for room. Not a third time, or a check that fills the
             // disk by itself would never end.
-            true if !self.was_crowded(on.commit, on.name) => return Ok(true),
-            _ => self.is_not_crowded(on.commit, on.name),
+            let runs_again =
+                had_no_room && !by_owner && !crowded.was_crowded(on.project, on.commit, on.name);
+            match runs_again {
+                // In the same moment, or a stop would be taken that nobody reads any more.
+                true => _ = now.remove(on.project),
+                false => crowded.is_not_crowded(on.project, on.commit, on.name),
+            }
+            (by_owner, runs_again)
+        };
+        if runs_again {
+            fault::point("check runs again");
+            return Ok(true);
         }
         let (state, output) = match outcome {
             Ok(outcome) => match outcome?.told(by_owner, REPLACED) {
@@ -409,7 +420,8 @@ impl Orchard {
     ) -> Reply<Outcome> {
         // Beside the owner's stop, which means something else.
         let ends = Arc::new(AtomicBool::new(false));
-        let running = self.run_check_in(project, commit, check, ends.clone(), room);
+        let stops = [stop.clone(), ends.clone()];
+        let running = self.run_check_in(project, commit, check, stops, room);
         tokio::pin!(running);
         let mut was_crowded = false;
         let ended = loop {
@@ -435,13 +447,14 @@ impl Orchard {
         })
     }
 
-    /// Also says whether the disk was full as it ended, before its folders went.
+    /// Also says whether the disk was full as it ended, before its folders went. The first of `stops`
+    /// only keeps it from beginning, the second one also ends it.
     async fn run_check_in(
         &self,
         project: &str,
         commit: &str,
         check: ProjectCheck,
-        stop: Arc<AtomicBool>,
+        stops: [Arc<AtomicBool>; 2],
         room: Taken,
     ) -> Reply<(Outcome, bool)> {
         let copy = self.copy_of(project).await?;
@@ -459,7 +472,6 @@ impl Orchard {
                 input: serde_json::json!({ "command": check.command }),
             }],
         };
-        let flag = stop.clone();
         let loopback = check.loopback;
         let ran = blocking(move || {
             // Before anything is made for a check that cannot run.
@@ -478,7 +490,11 @@ impl Orchard {
                 drop(room);
                 let mut room = laid_out?;
                 room.readable.push(extension.folder().canonicalize()?);
-                in_room(&room, &attempt, program, &extension, &request, &flag)
+                fault::point("check begins");
+                if stops.iter().any(|stop| stop.load(Ordering::SeqCst)) {
+                    return Ok(None);
+                }
+                in_room(&room, &attempt, program, &extension, &request, &stops[1]).map(Some)
             };
             let ran = run();
             let is_full = orchard.is_crowded();
@@ -488,7 +504,10 @@ impl Orchard {
         let (ran, is_full, gone, notice) = ran.await??;
         let (ran, printed) = match ran {
             Err(_) if is_full => return Ok((Outcome::NoRoom(String::new()), true)),
-            ran => ran?,
+            Ok(None) if self.is_closing() => return Ok((Outcome::LeftOver, is_full)),
+            Ok(None) => return Ok((Outcome::Stopped(String::new()), is_full)),
+            Ok(Some(ran)) => ran,
+            Err(error) => return Err(error.into()),
         };
         let opens = loopback && CheckRoom::LOOPBACK_OPENS;
         let told = |state, said: String| {
@@ -606,7 +625,7 @@ pub fn end(attempt: Attempt) -> orchard_runner::Result<bool> {
 
 /// Says why there is no result, with what is known about it. The store keeps only the end of a
 /// long text, so this makes sure that the reason is not what gets lost.
-fn ended_early(why: &str, log: &str, printed: &str) -> String {
+pub(super) fn ended_early(why: &str, log: &str, printed: &str) -> String {
     let last = |text: &str, bytes: usize| {
         let from = text.ceil_char_boundary(text.len().saturating_sub(bytes));
         text[from..].to_owned()

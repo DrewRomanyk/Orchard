@@ -477,6 +477,25 @@ fn a_replaced_git_entry_changes_nothing() {
     assert!(!desk.marker().exists());
 }
 
+/// The files after it are saved all the same.
+#[test]
+fn a_file_that_is_too_large_is_named_and_holds_up_no_other() {
+    let desk = Desk::new();
+    let large = fs::File::create(desk.folder.join("a-large")).unwrap();
+    large.set_len(50 * 1024 * 1024 + 1).unwrap();
+    desk.write("b.txt", "b");
+    let written = desk
+        .project
+        .write_save(&desk.folder, &desk.base, "")
+        .unwrap();
+    assert_eq!(
+        written.left_out.other,
+        [("a-large".into(), Reason::TooLarge)]
+    );
+    assert_eq!(desk.text(&written.commit, "b.txt"), "b");
+    refused(desk.project.discard(&desk.folder, &written.commit));
+}
+
 #[test]
 fn a_nested_repository_is_named_and_kept_but_never_opened() {
     let desk = Desk::new();

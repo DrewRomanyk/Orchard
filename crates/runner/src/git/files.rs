@@ -681,6 +681,8 @@ impl Root {
         let mut copy = File::create_new(to)?;
         let copied = io::copy(&mut from.take(LARGEST + 1), &mut copy)?;
         if copied > LARGEST {
+            // The next file gets this name.
+            fs::remove_file(to)?;
             return Ok(Found::LeftOut(Reason::TooLarge));
         }
         let runs = std::os::unix::fs::PermissionsExt::mode(&facts.permissions()) & 0o100 != 0;

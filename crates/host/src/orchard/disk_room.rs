@@ -44,8 +44,8 @@ pub struct DiskRoom {
     starts: Mutex<HashMap<String, u64>>,
     /// What the checks of a project say while they wait, by the project.
     checks: Mutex<HashMap<String, String>>,
-    /// The checks that ended once because the disk was full, by commit and name.
-    crowded: Mutex<HashSet<(String, String)>>,
+    /// The checks that ended once because the disk was full, by project, commit and name.
+    crowded: Mutex<HashSet<(String, String, String)>>,
     /// How runs ended whose end the database did not take yet.
     ends: Mutex<HashMap<Key, End>>,
     /// Finished runs whose folders could not go yet.
@@ -65,6 +65,31 @@ pub struct Taken {
 impl Drop for Taken {
     fn drop(&mut self) {
         *lock(&self.all) -= self.bytes;
+    }
+}
+
+impl DiskRoom {
+    /// `look` says how much is free. It looks in its turn, or room that somebody has filled meanwhile
+    /// would count as free, and nobody has it any more.
+    fn take(&self, own: u64, look: impl FnOnce() -> Option<Disk>) -> Result<Taken, Lack> {
+        let mut taken = lock(&self.taken);
+        if let Some(disk) = look() {
+            disk.has_room(own, *taken)?;
+        }
+        *taken = taken.saturating_add(own);
+        Ok(Taken {
+            all: self.taken.clone(),
+            bytes: own,
+        })
+    }
+
+    /// Whether this check already had to end once for lack of room, on the same commit.
+    pub fn was_crowded(&self, project: &str, commit: &str, name: &str) -> bool {
+        !lock(&self.crowded).insert((project.into(), commit.into(), name.into()))
+    }
+
+    pub fn is_not_crowded(&self, project: &str, commit: &str, name: &str) {
+        lock(&self.crowded).remove(&(project.into(), commit.into(), name.into()));
     }
 }
 
@@ -107,17 +132,7 @@ impl Orchard {
     }
 
     pub(super) fn take_room(&self, own: u64) -> Result<Taken, Lack> {
-        let disk = self.disk();
-        // Looked at in its turn, or two starts would take the same room.
-        let mut taken = lock(&self.disk_room.taken);
-        if let Some(disk) = disk {
-            disk.has_room(own, *taken)?;
-        }
-        *taken = taken.saturating_add(own);
-        Ok(Taken {
-            all: self.disk_room.taken.clone(),
-            bytes: own,
-        })
+        self.disk_room.take(own, || self.disk())
     }
 
     /// What a folder with the files of this copy takes. Nothing, if there is no copy yet.
@@ -355,15 +370,6 @@ impl Orchard {
         before != line
     }
 
-    /// Whether this check already had to end once for lack of room, on the same commit.
-    pub(super) fn was_crowded(&self, commit: &str, name: &str) -> bool {
-        !lock(&self.disk_room.crowded).insert((commit.into(), name.into()))
-    }
-
-    pub(super) fn is_not_crowded(&self, commit: &str, name: &str) {
-        lock(&self.disk_room.crowded).remove(&(commit.into(), name.into()));
-    }
-
     /// Hold it while downloads are copied.
     pub(super) fn use_downloads(&self) -> RwLockReadGuard<'_, ()> {
         let held = self.disk_room.downloads.read();
@@ -483,14 +489,18 @@ impl Orchard {
     async fn forget_read_copy(&self, folder: &orchard_store::Folder, copy: &Path) -> Reply<bool> {
         let project = self.open_copy(copy.to_owned(), None).await?;
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
-        let is_there = blocking(move || {
-            project.is_all_in(Chosen {
-                folder: &path,
-                confirmed: Some(&git),
+        // Nobody knows it either if the owner moved the repository or their disk is not there now.
+        let is_all_there = || {
+            let (project, path, git) = (project.clone(), path.clone(), git.clone());
+            blocking(move || {
+                let owners = Chosen {
+                    folder: &path,
+                    confirmed: Some(&git),
+                };
+                matches!(project.is_all_in(owners), Ok(true))
             })
-        });
-        // Also if the owner moved the repository or their disk is not there now.
-        if !matches!(is_there.await?, Ok(true)) {
+        };
+        if !is_all_there().await? {
             return Ok(false);
         }
         fault::point("read copy compared");
@@ -499,6 +509,10 @@ impl Orchard {
         let used = self.store.folders_used(SPACE).await?;
         let in_use = |one: &orchard_store::FolderUsed| one.folder.git == folder.git && one.in_use;
         if used.iter().any(in_use) || self.was_just_asked(&folder.git) {
+            return Ok(false);
+        }
+        // Once more, because it can have waited long for its turn, and the owner's git asks nobody.
+        if !is_all_there().await? {
             return Ok(false);
         }
         copies.remove(copy);
@@ -566,5 +580,39 @@ impl places::Places {
             name.to_string_lossy().starts_with(".trial-")
         });
         all.chain(trials).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What one start took must be on the disk or still taken when the next one looks.
+    #[test]
+    fn nobody_else_takes_room_between_a_look_and_what_it_finds() {
+        let room = DiskRoom::default();
+        let look = || {
+            assert!(room.taken.try_lock().is_err());
+            Some(Disk {
+                free: 15 * room::GB,
+                whole: 500 * room::GB,
+            })
+        };
+        let first = room.take(4 * room::GB, look);
+        assert!(first.is_ok());
+        assert!(room.take(4 * room::GB, look).is_err());
+        drop(first);
+        assert!(room.take(4 * room::GB, look).is_ok());
+    }
+
+    #[test]
+    fn a_check_runs_again_once_in_its_own_project() {
+        let room = DiskRoom::default();
+        assert!(!room.was_crowded("p1", "c", "Tests"));
+        assert!(!room.was_crowded("p2", "c", "Tests"));
+        assert!(room.was_crowded("p1", "c", "Tests"));
+        room.is_not_crowded("p1", "c", "Tests");
+        assert!(!room.was_crowded("p1", "c", "Tests"));
+        assert!(room.was_crowded("p2", "c", "Tests"));
     }
 }

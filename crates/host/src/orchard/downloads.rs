@@ -197,9 +197,11 @@ fn can_come_back(prepared: &Path) -> bool {
     let Some(files) = noted(&prepared.join(NOTES)) else {
         return false;
     };
-    let tools = files.iter().filter_map(|name| Tool::of(name));
-    let fills: Vec<_> = tools.flat_map(|tool| tool.fills).map(Path::new).collect();
-    !files.is_empty() && holds_only(prepared, Path::new(""), &fills)
+    // Among the notes too there can be something that no command wrote.
+    let tools: Option<Vec<_>> = files.iter().map(|name| Tool::of(name)).collect();
+    let fills = tools.unwrap_or_default().into_iter();
+    let fills: Vec<_> = fills.flat_map(|tool| tool.fills).map(Path::new).collect();
+    !fills.is_empty() && holds_only(prepared, Path::new(""), &fills)
 }
 
 /// The names of the lock files that have a note, in whatever folder. `None` if that cannot be read.
@@ -410,6 +412,7 @@ mod tests {
             &["orchard/go.sum", "go/mod/a", "go/mod-by-hand/b"],
             &["orchard/Cargo.lock", "registry/a"],
             &["orchard/notes.txt", "bun/a"],
+            &["orchard/bun.lock", "orchard/by-hand.txt", "bun/a"],
         ] {
             assert!(!of(stays), "{stays:?}");
         }

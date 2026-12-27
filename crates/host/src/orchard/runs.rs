@@ -1390,10 +1390,12 @@ impl Orchard {
                 }
                 // The folder can be read, so it is no loss, only later. This frees the room of all that
                 // was built in there, which the folder would keep for good if it was moved.
-                // Not every program says that this was why.
+                // Not every program says that this was why. A rule that said no says so again however
+                // much room there is.
                 Err(error)
                     if matches!(error, orchard_runner::Error::NoRoom(_))
-                        || orchard.is_crowded() =>
+                        || matches!(error, orchard_runner::Error::Failed(_))
+                            && orchard.is_crowded() =>
                 {
                     // The same words each time, so that the log has them once.
                     let why = "The disk of this computer is nearly full. What it left unsaved stays \

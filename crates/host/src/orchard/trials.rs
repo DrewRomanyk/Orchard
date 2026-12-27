@@ -15,7 +15,7 @@ use orchard_store::{ProjectCheck, ProjectView};
 
 use super::{
     Orchard, Reply,
-    checks::{LOOK_FOR_ROOM, Outcome},
+    checks::{LOOK_FOR_ROOM, Outcome, ended_early},
     disk_room::{Taken, for_a_check},
     fault, lock, nothing_here,
     owner::outdated,
@@ -23,6 +23,10 @@ use super::{
     show,
 };
 use crate::types::{CheckState, Problem, Refusal, Trial, TryCheck};
+
+/// Said by a trial that the full disk ended.
+const NO_ROOM: &str = "This has no result, because the disk of this computer was full while it ran. Make \
+    room, and then try it again.";
 
 /// Older ones are forgotten.
 const KEPT: usize = 32;
@@ -97,6 +101,13 @@ impl Orchard {
             let ended = ended.await;
             // Closing sets it too, but then nobody is there to read this.
             let by_owner = stop.load(Ordering::SeqCst);
+            let ended = ended.map(|ended| match ended {
+                Outcome::NoRoom(printed) if !by_owner => {
+                    let why = ended_early(NO_ROOM, "", &printed);
+                    Outcome::Ended(orchard_store::CheckState::Unknown, why)
+                }
+                ended => ended,
+            });
             let (state, output) = match ended.map(|ended| ended.told(by_owner, "")) {
                 Ok(Some((state, output))) => (show::check_state(state), output),
                 Ok(None) => return,

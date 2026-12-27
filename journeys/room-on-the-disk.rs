@@ -454,7 +454,7 @@ fn until_passes() -> Value {
 }
 
 /// The one check of a task whose worker has handed something in.
-fn with_check(world: &World) -> (String, impl Fn() -> Value) {
+fn with_check(world: &World) -> (String, String, impl Fn() -> Value) {
     let host = world.host();
     let project = host.add_project_with(&world.place, &until_passes());
     let prepared = world.data("prepared").join(&project);
@@ -463,7 +463,7 @@ fn with_check(world: &World) -> (String, impl Fn() -> Value) {
     host.start_phase(&task, BUILD);
     let of = task.clone();
     let check = move || phase(&host.task(&of), BUILD)["checks"][0].clone();
-    (project, check)
+    (project, task, check)
 }
 
 #[test]
@@ -472,7 +472,7 @@ fn a_check_waits_for_room_and_costs_no_attempt() {
     world
         .place
         .script("implement", &(world.until_go() + FINISH));
-    let (project, check) = with_check(&world);
+    let (project, _, check) = with_check(&world);
     until("the worker runs", || !all(&world.data("work")).is_empty());
     world.free(LITTLE);
     world.go();
@@ -491,7 +491,7 @@ fn a_check_waits_for_room_and_costs_no_attempt() {
 #[test]
 fn a_check_that_the_disk_ended_runs_again_and_never_fails_for_that() {
     let world = World::new(PLENTY);
-    let (_, check) = with_check(&world);
+    let (_, _, check) = with_check(&world);
     // One that is stopped before its guard listens says that nobody knows what is left of it.
     let runs = || state(&check()) == "running" && has(&world.data("checks"), "began");
     until("it runs", runs);
@@ -510,6 +510,61 @@ fn a_check_that_the_disk_ended_runs_again_and_never_fails_for_that() {
         "{told}"
     );
     until("its folders go", || all(&world.data("checks")).is_empty());
+}
+
+/// A stop comes while a check that the disk ended goes back to wait. Nobody would read it any more, so it
+/// is refused instead of being taken and forgotten.
+#[test]
+fn a_stop_of_a_check_that_goes_back_to_wait_is_not_lost() {
+    let mut world = World::new(PLENTY);
+    let (at, hold) = Hold::at(&world.place, "check runs again");
+    world.stop();
+    world.start(&[("ORCHARD_HOLD_AT", &at)]);
+    let (_, task, check) = with_check(&world);
+    until("it runs", || {
+        state(&check()) == "running" && has(&world.data("checks"), "began")
+    });
+    hold.on();
+    world.free(NOTHING);
+    hold.until_there();
+    let shown = check();
+    let stop = json!({
+        "requestId": new_id(), "commit": shown["commit"], "name": "Slow", "attempt": shown["attempt"],
+    });
+    let id = text(&phase(&world.host().task(&task), BUILD)["id"]).to_owned();
+    let (status, why) = (world.host()).refused(&format!("/api/phases/{id}/checks/stop"), &stop);
+    assert_eq!(
+        (status, &*why),
+        (
+            409,
+            "This check does not run at this moment. Look at it again."
+        )
+    );
+    hold.go_on();
+    until("it waits", || state(&check()) == "waiting");
+}
+
+/// It is stopped after room was found and before its command began. So the command never begins.
+#[test]
+fn a_trial_that_is_stopped_before_it_begins_never_runs() {
+    let mut world = World::new(PLENTY);
+    let (at, hold) = Hold::at(&world.place, "check begins");
+    world.stop();
+    world.start(&[("ORCHARD_HOLD_AT", &at)]);
+    let host = world.host();
+    let path = format!("/api/projects/{}/trials", world.project());
+    hold.on();
+    let check = json!({ "name": "Trial", "command": ["sh", "-c", "echo Began; sleep 60"] });
+    host.tap(&path, &json!({ "check": check, "base": "main" }));
+    hold.until_there();
+    let trial = || host.get(&path)[0].clone();
+    host.tap(
+        &format!("{path}/stop"),
+        &json!({ "trialId": trial()["id"] }),
+    );
+    hold.go_on();
+    until("it ends", || trial()["state"] == "cancelled");
+    assert_eq!(trial()["output"], "You stopped it.");
 }
 
 #[test]
@@ -542,6 +597,16 @@ fn a_trial_waits_and_a_stop_ends_that_too() {
     until("it waits", waits);
     world.free(PLENTY);
     until("it passes", || newest()["state"] == "pass");
+
+    // Nobody runs it again, so it says nothing of a second time.
+    let body = json!({ "check": until_passes()[0], "base": "main", "newest": newest()["id"] });
+    host.tap(&path, &body);
+    until("it runs", || has(&world.data("checks"), "began"));
+    world.free(NOTHING);
+    until("the full disk ends it", || newest()["state"] == "unknown");
+    let says = "This has no result, because the disk of this computer was full while it ran. Make room, \
+        and then try it again.";
+    assert_eq!(newest()["output"], says);
 }
 
 /// The agent could not work, and nobody says that it was the agent's fault. What it had saved is there.
@@ -637,6 +702,41 @@ fn edits_that_find_no_room_are_kept_a_little_later() {
         until("the folder goes", || world.made().is_empty());
         assert!(all(&world.data("kept")).is_empty(), "{says}");
     }
+}
+
+/// Room would not change what a rule says no to, so the owner hears the reason and where the folder is.
+#[test]
+fn edits_that_a_rule_refuses_do_not_wait_for_room() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let script = format!("call get_brief {{}}\n{}finish\n", world.until_go());
+    world.place.script("implement", &script);
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let work = || all(&world.data("work"));
+    until("it works", || {
+        !host.log_text(phase(&host.task(&task), BUILD)).is_empty()
+    });
+    // They take no room, but git would have to keep all of them.
+    for number in 0..5 {
+        let built = fs::File::create(work()[0].join(format!("built-{number}"))).unwrap();
+        built.set_len(45 * 1024 * 1024).unwrap();
+    }
+    world.free(NOTHING);
+    world.go();
+    until("the folder is kept", || {
+        !all(&world.data("kept")).is_empty()
+    });
+    let log = || host.log_text(phase(&host.task(&task), BUILD));
+    until("the log says why", || {
+        log().contains("The files are more than 200 MB larger than the last save")
+    });
+    assert!(
+        !log().contains("Orchard tries again every minute"),
+        "{}",
+        log()
+    );
+    assert!(all(&world.data("kept"))[0].join("built-4").is_file());
 }
 
 /// The database or a folder can refuse for a moment. Orchard comes back to it by itself, and still
@@ -844,6 +944,27 @@ fn nothing_goes_that_could_be_the_only_copy() {
     let refs = git(&copy, &["for-each-ref", "--format=%(refname)"]);
     assert!(refs.contains("refs/orchard/"), "{refs}");
     git(&copy, &["fsck", "--full", "--strict"]);
+}
+
+/// The owner deletes the branch while Orchard is about to remove the copy that it compared.
+#[test]
+fn a_copy_stays_if_its_last_branch_goes_at_the_last_moment() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    world
+        .place
+        .git(&["commit", "--quiet", "--no-verify", "--message=Lost"]);
+    read_a_folder(&world);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "read copy compared");
+    hold.on();
+    let limits = at_once();
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
+    hold.until_there();
+    world.place.git(&["reset", "--quiet", "--soft", "HEAD~1"]);
+    hold.go_on();
+    cleaned();
+    assert_eq!(all(&world.data("private/folders")).len(), 1);
 }
 
 /// While a thread uses its copy, and while its worker works in its folder, neither goes.
