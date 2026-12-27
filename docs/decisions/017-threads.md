@@ -42,6 +42,16 @@ Drew decided on 2026-12-25 how it looks ([the calm pages](../proposals/calm-page
 - **What is too much:** one text ends after a million characters, and after 40 MB of a run only the closed line of a step is kept. The page says so.
 - **What a tool does not tell is not shown.** Codex writes whole messages only, so its words do not come letter by letter. No tool lets somebody else stop one of its helpers, so there is only one "Stop", for the agent. A plugin has [plain lines](../../contracts/runner/README.md), and its commands and files are read from their kind.
 
+### Words to an agent at work
+
+The field is the same for a thread, the Lead and the worker of a task, and so is the choice in it. Drew agreed to it on 2026-12-26.
+
+- **Queue** is what Orchard always did: the agent asks for its messages between its steps, and cannot finish while one waits. **Steer** and **Interrupt** stand beside it and say why they are not possible yet ([what each tool could do](008-runner-contract.md#words-to-an-agent-at-work)). Whoever chose one of them sends nothing until they choose again. **Stop** always stands beside "Send", and nothing goes on by itself after it.
+- **Each message says what became of it, and never more than Orchard knows.** "Got" means that Orchard handed it over when the agent asked. "Read" needs a word from the agent: an answer, or that it handled the message. If an agent got it and ended without a word, nobody knows. The next one gets it again, because twice is better than never.
+- **The owner can change or take back what no agent got.** Handing over and changing are each one change of the data, so an agent gets the old words, the new ones or none. From then on the message stays as it is. A wording that came too late stays in the field.
+- **What stays all the same:** the first message of a thread can only be changed, because the thread is named after it. A note that sent a result back or opened a phase again is the reason of that decision. Taking a note back does not bring back a result that it had set aside.
+- **A message from before data number 58** that a run may have got counts as given.
+
 ## How it is stored
 
 A run is for a task, a Lead or a thread, and `RunFor` says which. Before, "no task" meant "the Lead" in many places. For this a table was made anew, the first time in Orchard, because SQLite cannot loosen a column. **The rules for the next time:** one transaction, every old column copied or no start, and references compared before and after. The table itself says whether it has to be made anew, and not the number of the data.
