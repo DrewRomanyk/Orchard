@@ -50,9 +50,9 @@ const Share = ({ limit: { name, left, resets } }: { limit: LeftOf }) => (
   <><Inert text={name} /> {left}% left{resets !== undefined && <>, starts again <When at={resets} /></>}</>
 );
 
-/** Only an old reading says its age. */
+/** Only an old reading says its age. While nobody knows the time, it can be old, so it says when it was. */
 function Age({ readAt, now }: { readAt: string; now: number | undefined }) {
-  const ago = now === undefined ? undefined : age(readAt, now);
+  const ago = now === undefined ? <>at <When at={readAt} /></> : age(readAt, now);
   return ago !== undefined && <span className="text-sm text-muted-foreground">Read {ago}.</span>;
 }
 

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 
 import * as paths from "../api/paths.ts";
 import type { Account, Asks, Models, OfferedModel, Phase } from "../api/types.ts";
@@ -102,13 +102,19 @@ const MayGo = ({ account, asking }: Choose) => Boolean(asking.asks.model)
   && <p className="text-sm text-muted-foreground">If <Inert text={account.name} /> does not list this model any more by then, nothing starts and you read why.</p>;
 
 function Offered(choose: Choose) {
-  const { account } = choose;
+  const { account, asking: { asks } } = choose;
+  const offered = useRead(paths.read.models(account.id));
   return (
-    <Wait of={useRead(paths.read.models(account.id))} what={`what ${account.name} offers`}>
-      {(offered) => <Pick {...choose} offered={offered} />}
-    </Wait>
+    <>
+      {offered.value === undefined && <Chosen asks={asks} />}
+      <Wait of={offered} what={`what ${account.name} offers`}>{(offered) => <Pick {...choose} offered={offered} />}</Wait>
+    </>
   );
 }
+
+/** What a tap would send although no choice on the page shows it. Without this, nobody could see it. */
+const Chosen = ({ asks, children }: { asks: Asks; children?: ReactNode }) => !same(asks, {}) && asks.model !== ""
+  && <p>Chosen: <InWords asks={asks} />.{children}</p>;
 
 /** Every tool has these. */
 const USUAL = ["low", "medium", "high"];
@@ -135,8 +141,11 @@ function Pick({ group, account, asking: { asks, other }, onAsk, alone, offered: 
     // It would refuse one that it does not have.
     onAsk({ other: false, asks: { ...(model && { model: model.name }), ...(effort !== undefined && effortsOf(model).includes(effort) && { effort }) } });
   };
+  const modelShown = asks.model === undefined || listed !== undefined || writes;
+  const effortShown = asks.effort === undefined || efforts.includes(asks.effort);
   return (
     <>
+      {(!modelShown || !effortShown) && <Chosen asks={asks}> <Inert text={account.name} /> does not list {modelShown ? "this effort" : "it"} now.</Chosen>}
       {why !== undefined && <p className="quiet"><Inert text={why} /> You can still write a name.</p>}
       {cutBy !== undefined && <p className="quiet"><Inert text={cutBy} /> does not list all models. You can write another name.</p>}
       <fieldset className="w-full">

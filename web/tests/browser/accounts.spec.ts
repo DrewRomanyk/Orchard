@@ -201,3 +201,15 @@ test("the page asks for a new reading once the one it has is old, and says nothi
   await expect(line).toContainText("Weekly 11% left");
   await expect(line).not.toContainText("Read");
 });
+
+test("a limit says when it was read while Orchard is away and nobody knows how old it is", async ({ page, orchard }) => {
+  orchard.mock.left.set("acc-codex", { limits: [{ name: "Weekly", left: 42 }], readAt: ago(120) });
+  await orchard.open("accounts");
+  const codex = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) });
+  await expect(codex).toContainText("Weekly 42% left");
+  await expect(codex).not.toContainText("Read ");
+  orchard.mock.up = false;
+  orchard.mock.dropStreams();
+  await expect(page.getByText("Orchard is not answering.")).toBeVisible();
+  await expect(codex).toContainText(/Weekly 42% left.*Read at .*\d\d:\d\d\./);
+});

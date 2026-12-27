@@ -236,3 +236,50 @@ test("the most usual models stand first, the rest behind a tap, and the chosen o
   await expect(models.getByRole("radio", { name: "Six" })).toBeChecked();
   expect(await called()).toEqual(["DefaultCodex chooses.", "One", "Two", "Three", "Six"]);
 });
+
+/** The Lead starts by itself on Codex with this, and the owner opens its settings. */
+async function changesLead(page: Page, orchard: { mock: Mock; open: (at: string) => Promise<unknown> }, asks: { model?: string; effort?: string }) {
+  const { mock } = orchard;
+  Object.assign(mock.world.accounts.find((one) => one.id === "acc-codex")!, { starts: "balanced", budget: "no_limit" });
+  mock.project("prj-pack").lead = { accountId: "acc-codex", startsItself: true, asks, status: "idle", isEnding: false, had: 0, waiting: [] };
+  await orchard.open("projects/prj-pack/settings");
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
+  await expect(panel.getByRole("checkbox", { name: /may start the Lead/ })).toBeChecked();
+  return panel;
+}
+
+test("a saved model or effort that the tool does not list any more is named before it is saved again", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const panel = await changesLead(page, orchard, { model: "gpt-old", effort: "high" });
+  const chosen = panel.getByText(/^Chosen: /);
+  await expect(chosen).toHaveText("Chosen: gpt-old with high effort. Codex does not list it now.");
+  await expect(panel.getByRole("group", { name: "Which model?" }).getByRole("radio", { checked: true })).toHaveCount(0);
+  await audit(page);
+  // The model is back, but without that effort.
+  mock.offers.set("acc-codex", [{ name: "gpt-old", title: "GPT Old", efforts: ["low"] }]);
+  await page.reload();
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  await expect(panel.getByRole("radio", { name: "GPT Old" })).toBeChecked();
+  await expect(chosen).toHaveText("Chosen: gpt-old with high effort. Codex does not list this effort now.");
+  // What the list shows needs no such line.
+  await panel.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "low" }).check();
+  await expect(chosen).toHaveCount(0);
+});
+
+test("a chosen model is named while the tool's list loads and when it is refused", async ({ page, orchard }) => {
+  let answer = () => {};
+  const late = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/accounts/acc-codex/models", async (route) => {
+    await late;
+    await route.fulfill({ status: 409, json: { error: "blocked", message: "Codex cannot be asked now." } });
+  });
+  const panel = await changesLead(page, orchard, { model: "gpt-large", effort: "high" });
+  const chosen = panel.getByText(/^Chosen: /);
+  await expect(panel.getByText("Loading what Codex offers…")).toBeVisible();
+  await expect(chosen).toHaveText("Chosen: gpt-large with high effort.");
+  answer();
+  await expect(panel.getByText("Codex cannot be asked now.")).toBeVisible();
+  await expect(chosen).toHaveText("Chosen: gpt-large with high effort.");
+  await audit(page);
+});
