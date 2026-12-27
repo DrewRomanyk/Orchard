@@ -94,7 +94,7 @@ export function LeadTool({ project: { id, paused }, lead }: { project: Project; 
   const account = useAccounts().value?.find((one) => one.id === lead.accountId);
   return (
     <>
-      <Tool account={account} of={nextAs(lead.asks, lead.run?.accountId === lead.accountId ? lead.run : undefined)} who="Lead">
+      <Tool account={account} of={nextAs(lead.asks)} who="Lead">
         {account && <Starts account={account} />}
         <p><a className="text-primary" href={href(["projects", id, "settings"])}>Change the Lead</a></p>
       </Tool>

@@ -654,12 +654,15 @@ async fn why_owner(
     Ok((!words.is_empty()).then(|| words.join(" ")))
 }
 
-/// Whether the Lead answered a question of this phase, and the owner did not answer it since.
+/// Whether the Lead answered a question of this phase, and the owner did not answer it since. If its agent
+/// also does other steps, their questions count too, whichever agent asked: this one has the answer in its
+/// conversation or was told it. That stays so when a step is opened again.
 async fn lead_answered(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM requests q JOIN phases p ON p.space=q.space AND p.id=q.phase
             JOIN answers a ON a.space=q.space AND a.request=q.id AND a.kind='interpretation'
-            WHERE q.space=? AND q.phase=? AND q.generation>p.redo_after
+            WHERE q.space=?1 AND q.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+            AND (q.generation>p.redo_after OR p.shares_agent=1)
             AND NOT EXISTS (SELECT 1 FROM answers o WHERE o.space=q.space AND o.request=q.id
                 AND o.kind='decision'))",
     )
