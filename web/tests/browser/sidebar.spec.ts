@@ -25,12 +25,12 @@ test("what needs you is listed, and what is quiet is folded into one row that co
     "Replay an approval after a restart, question",
     "Package skills without their drafts, stopped",
     // Its initiatives come after what belongs to none.
-    "Nothing is lost when a worker stops1 of 3 accepted", "Keep unfinished edits when a worker stops, question", "Refuse late saves from a stopped worker, result ready",
-    // A row that says "1 more" would take the place of the task itself.
+    "Nothing is lost when a worker stops1 of 3 tasks done", "Keep unfinished edits when a worker stops, question", "Refuse late saves from a stopped worker, result ready",
+    // A row that says "1 more task" would take the place of the task itself.
     "List every journey in one index, done",
   ]);
   const fold = project.locator("button[data-fold]");
-  await expect(fold).toHaveText("2 more · 1 working of Orchard");
+  await expect(fold).toHaveText("2 more tasks · 1 working of Orchard");
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(fold).toHaveAttribute("title", "1 working, 1 waiting");
 });
@@ -40,7 +40,7 @@ test("a fold opens by keyboard and stays as it is while things change", async ({
   const nav = await sidebar(page);
   const fold = nav.locator("button[data-fold=prj-orchard]");
   const task = nav.getByRole("link", { name: /, working$/ });
-  await expect(fold).toHaveText(/^2 more · 1 working/);
+  await expect(fold).toHaveText(/^2 more tasks · 1 working/);
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(task).toHaveCount(0);
   await fold.focus();
@@ -113,7 +113,7 @@ test("thirty projects with forty tasks each stay usable, with long names and in 
   many(orchard.mock);
   await orchard.open("tasks/p2-20");
   const nav = await sidebar(page);
-  await expect(nav.locator("button[data-fold]").filter({ hasText: "38 more · 3 working" })).toHaveCount(29);
+  await expect(nav.locator("button[data-fold]").filter({ hasText: "38 more tasks · 3 working" })).toHaveCount(29);
   await expect(nav.locator("button[data-fold]").first()).toHaveAttribute("title", "3 working, 2 waiting, 33 done");
   await expect(nav.getByRole("list", { name: "More tasks" }).getByRole("link")).toHaveCount(38);
   // Every row is one line inside the sidebar.
@@ -259,7 +259,7 @@ test("each initiative stands under its project with its tasks, and leaves the si
   await expect(nav.locator("button[data-fold]")).toHaveCount(0);
   go();
   const row = nav.getByRole("link", { name: /^Nothing is lost when a worker stops/ });
-  await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 1 of 3 accepted");
+  await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 1 of 3 tasks done");
   const its = nav.locator("li:has(> a[href='#/initiatives/i-handoff'])");
   // It stands there, and nothing opens at the project.
   await expect(its.getByRole("link", { name: /, done$/ })).toHaveAttribute("aria-current", "page");
@@ -269,10 +269,15 @@ test("each initiative stands under its project with its tasks, and leaves the si
   await row.click();
   await expect(title(page)).toHaveText("Nothing is lost when a worker stops");
   await expect((await sidebar(page)).locator("[aria-current=page]")).toHaveAttribute("href", "#/initiatives/i-handoff");
-  // What is on its way is accepted too.
+  // What is on its way is not done yet.
   mock.task("t-late").stage = "on_its_way";
+  for (const phase of mock.task("t-late").phaseDetails) phase.status = "done";
   mock.changed();
-  await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 2 of 3 accepted");
+  await expect(its.locator("button[data-fold]")).toHaveAttribute("title", "1 accepted, on its way, 1 done");
+  await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 1 of 3 tasks done");
+  mock.task("t-late").stage = "done";
+  mock.changed();
+  await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 2 of 3 tasks done");
   // Dropped tasks count for nothing, and nothing is open any more.
   for (const id of ["t-aside", "t-late"]) mock.task(id).stage = "dropped";
   one!.state = "asks";
@@ -286,6 +291,7 @@ test("each initiative stands under its project with its tasks, and leaves the si
   // Its page is still open, so the project it belongs to is marked.
   await expect(nav.locator("[aria-current]")).toHaveText("Orchard");
   if (phone()) await page.keyboard.press("Escape");
+  await page.getByRole("main").getByRole("button", { name: "1 done, 2 dropped" }).click();
   await page.getByRole("main").getByRole("link", { name: /^List every journey/ }).click();
   await expect((await sidebar(page)).locator("[aria-current]")).toHaveText("Orchard");
 });
@@ -341,7 +347,7 @@ test("no fold opens for a task whose initiative is not known yet", async ({ page
   await orchard.open("tasks/t-index");
   const nav = await sidebar(page);
   const fold = nav.locator("button[data-fold=prj-orchard]");
-  await expect(fold).toHaveText(/^3 more/);
+  await expect(fold).toHaveText(/^3 more tasks/);
   await expect(fold).toHaveAttribute("aria-current", "true");
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   mock.world.initiatives.push(made);

@@ -176,17 +176,25 @@ test("many reports are shown a few at a time", async ({ page, orchard }) => {
 test("a demo says that it is one, and takes no repository", async ({ page, orchard }) => {
   orchard.mock.demo = true;
   await orchard.open("projects/new");
-  await expect(page.getByText("This is a demo.", { exact: true })).toBeVisible();
+  const chip = page.getByRole("button", { name: "Demo", exact: true });
+  await expect(chip).toHaveAttribute("title", /^This is a demo\. No model is asked\./);
+  await chip.press("Enter");
+  const says = page.getByRole("dialog", { name: "This is a demo" });
+  await expect(says).toContainText("Everything here is gone when Orchard stops.");
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await expect(says).toHaveCount(0);
+  await expect(chip).toBeFocused();
   await expect(page.getByText("it works only in its own projects")).toBeVisible();
   await expect(page.getByRole("textbox")).toHaveCount(0);
   await orchard.open("tasks/t-drafts");
-  await expect(page.getByText("no model is asked")).toBeVisible();
+  await expect(chip).toBeVisible();
 });
 
 test("real work does not look like a demo", async ({ page, orchard }) => {
   await orchard.open("projects/new");
   await expect(page.getByRole("textbox").first()).toBeVisible();
-  await expect(page.getByText("This is a demo")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Demo", exact: true })).toHaveCount(0);
 });
 
 test("an answer of the Lead in an accepted phase is corrected by reopening that phase first", async ({ page, orchard }) => {

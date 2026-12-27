@@ -539,13 +539,15 @@ test("one opens a decision beside the list, takes it, and J leads to the next on
   await expect(page).toHaveURL(/#\/(home)?\?panel=phase\.t-late\.t-late-build/);
   const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
   await expect(panel.getByRole("heading", { name: "Refuse late saves from a stopped worker" })).toBeVisible();
-  const next = panel.getByRole("button", { name: /^Next decision/ });
+  const next = panel.getByRole("button", { name: /^Next: / });
   // The link beside the title is not under what lies over it.
   const whole = panel.getByRole("link", { name: "Open task" });
   await whole.click({ trial: true });
   const [link, over] = [(await whole.boundingBox())!, (await next.boundingBox())!];
   expect(link.x + link.width).toBeLessThanOrEqual(over.x);
-  await expect(next).toHaveText(/^\d \/ 8$/);
+  await expect(next).toHaveAccessibleName("Next: 7 more need you");
+  // The title needs the room, so one word has to do.
+  await expect(next).toHaveText("Next", { useInnerText: true });
   await audit(page);
   const back = panel.getByRole("button", { name: "Ask for changes", exact: true });
   await back.click();
@@ -568,47 +570,53 @@ test("the walk goes on over a page of its own, and shows itself nowhere else", a
   await orchard.open();
   await row(page, "Write the first-run guide").getByRole("link").click();
   await expect(page).toHaveURL(/#\/tasks\/t-guide\?/);
-  const next = page.getByRole("button", { name: /^Next decision/ });
-  await expect(next).toBeVisible();
+  const next = page.getByRole("button", { name: /^Next: / });
+  await expect(next).toHaveText(phone() ? "Next" : "Next: 7 more need you", { useInnerText: true });
   // It stands in the bar on top beside what belongs to the task, also for whoever comes back from the sidebar.
   const bar = page.locator("#bar-end");
-  await expect(bar.getByRole("button", { name: /^Next decision/ })).toHaveCount(1);
-  await expect(bar.locator("a, button").first()).toHaveAccessibleName(/^Next decision/);
+  await expect(bar.getByRole("button", { name: /^Next: / })).toHaveCount(1);
+  await expect(bar.locator("a, button").first()).toHaveAccessibleName(/^Next: /);
   await audit(page);
   await page.goto(`${orchard.url}#/tasks/t-guide`);
-  await expect(bar.getByRole("button", { name: /^Next decision/ })).toBeVisible();
+  await expect(bar.getByRole("button", { name: /^Next: / })).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-late`);
   await expect(page.locator("h1")).toHaveText("Refuse late saves from a stopped worker");
   await expect(next).toHaveCount(0);
 });
 
-test("the field sends what should be done to the Lead of the chosen project and shows it beside the list", async ({ page, orchard }) => {
+/** A ticket that the task follows, with its name there. */
+function ticket(mock: Mock, taskId: string, key: string, confirmed = true): void {
+  const { all } = mock.artifacts.fill();
+  const like = all.get("art-pull")!;
+  const { phaseId: _, ...link } = like.links[0]!;
+  all.set(`art-${key}`, { ...structuredClone(like), id: `art-${key}`, icon: "ticket", title: `${key}: Members call`, fields: [{ name: "key", title: "Key", type: "text", value: key }], links: [{ ...link, id: `link-${key}`, taskId, confirmed }], news: [], actions: [] });
+  for (const id of ["art-pull", "art-flag"]) all.delete(id);
+}
+
+test("the ticket that a task follows stands before its title, once the owner knows of it", async ({ page, orchard }) => {
+  ticket(orchard.mock, "t-late", "WEB-142");
   await orchard.open();
-  const field = page.getByLabel("What should be done?");
-  await expect(page.locator("h1")).toBeFocused();
-  const send = page.getByRole("button", { name: "Send", exact: true });
-  await expect(send).toHaveAttribute("aria-disabled", "true");
-  await expect(send).toHaveAccessibleDescription("Write what you want first.");
-  expect(orchard.sent()).toEqual([]);
-  // On whose behalf the agent runs matters only once there is something to send.
-  const whose = page.getByText(/^Orchard cannot tell who is signed in to Codex/);
-  await expect(page.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
-  await expect(whose).toHaveCount(0);
+  await expect(row(page, "Refuse late saves").getByRole("link")).toHaveText("Result: WEB-142 Refuse late saves from a stopped worker");
+  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Design: Write the first-run guide");
+  ticket(orchard.mock, "t-pays", "WEB-7");
+  await page.reload();
+  const work = page.getByRole("table", { name: "Being worked on" });
+  await expect(work.getByRole("link", { name: "WEB-7 Show who pays before every start", exact: true })).toBeVisible();
   await audit(page);
-  await field.fill("Ring only by day");
-  await expect(whose).toBeVisible();
-  await page.getByLabel("Project", { exact: true }).selectOption({ label: "Engineering pack" });
-  await expect(field).toHaveValue("Ring only by day");
-  await page.goto(`${orchard.url}#/work`);
-  await page.goto(`${orchard.url}#/home`);
-  await expect(field).toHaveValue("Ring only by day");
-  await expect(page.getByLabel("Project", { exact: true })).toHaveValue("prj-pack");
-  await audit(page);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page).toHaveURL(/#\/(home)?\?panel=lead\.prj-pack$/);
-  expect(orchard.sent()).toEqual([expect.objectContaining({ path: "/api/projects/prj-pack/lead/messages", body: expect.objectContaining({ text: "Ring only by day" }) })]);
-  if (phone()) await page.goBack();
-  await expect(field).toHaveValue("");
+  ticket(orchard.mock, "t-pays", "WEB-7", false);
+  await page.reload();
+  await expect(work.getByRole("link", { name: "Show who pays before every start", exact: true })).toBeVisible();
+});
+
+test("Home begins with what needs the owner, and without a project it says how to begin", async ({ page, orchard }) => {
+  await orchard.open();
+  await needsYou(page, 8);
+  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
+  const { world } = orchard.mock;
+  for (const all of [world.projects, world.tasks, world.initiatives, world.threads]) all.length = 0;
+  await page.reload();
+  await page.getByRole("main").getByRole("link", { name: "Add a project" }).click();
+  await expect(page).toHaveURL(/#\/projects\/new$/);
 });
 
 test("what is being worked on says what happens right now", async ({ page, orchard }) => {

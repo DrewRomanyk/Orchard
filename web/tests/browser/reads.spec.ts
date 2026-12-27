@@ -21,7 +21,7 @@ for (const what of ["projects", "tasks", "inbox"]) {
     await expect(main.getByText("Loading the work…")).toBeVisible();
     await expect(main.locator("[role=status]")).toHaveText("");
     go();
-    await expect(main.getByRole("listitem")).toHaveCount(10);
+    await expect(main.getByRole("listitem")).toHaveCount(9);
     await expect(main.locator("[aria-busy]")).toHaveCount(0);
 
     await page.unroute(`**/api/${what}`);
@@ -72,7 +72,7 @@ test("what is on screen already is not asked for again", async ({ page, orchard 
   }
   asked.length = 0;
   await (await sidebar(page)).getByRole("link", { name: "All work" }).click();
-  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(10);
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(9);
   await sidebar(page);
   expect(lists()).toEqual([]);
 });

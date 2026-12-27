@@ -10,7 +10,7 @@ import { Check, Gear } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
-import type { State } from "../frame/state.ts";
+import { leadIs, type State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, Title, WaitPage, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -58,12 +58,12 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
           last={!over && state !== "asks" && <DropdownMenuItem onClick={() => { ask(true); focusOn("complete"); }}><Check />Complete it</DropdownMenuItem>}>
           {!over && <DropdownMenuLink href={href(["initiatives", initiative.id, "change"])}><Gear />Change it</DropdownMenuLink>}
         </PriorityMenu>
-        <LeadButton project={initiative.projectId} asks={false} />
+        <LeadButton project={initiative.projectId} is={leadIs(work, initiative.projectId)} />
       </BarEnd>
       <div className="grid max-w-(--col-reading) gap-1">
         <p><span className="sr-only">Goal: </span><Inert text={goal} /></p>
         <p className="text-sm text-muted-foreground">Reached when: <Inert text={reachedWhen} /></p>
-        <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground"><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}{tasks.length > 0 && !over && `, ${done} of ${tasks.length} done`}</Sign>{wantedBy !== undefined && <span>Wanted by {dayOf(wantedBy)}</span>}</p>
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground"><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}{tasks.length > 0 && !over && `, ${done} of ${count(tasks.length, "task")} done`}</Sign>{wantedBy !== undefined && <span>Wanted by {dayOf(wantedBy)}</span>}</p>
       </div>
       {over && <Over initiative={initiative} />}
       {ends && (

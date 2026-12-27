@@ -39,7 +39,7 @@ async function draw(file: string, name: string, props: object, watched: string[]
 const common = {
   "/api/session": sample("session"), [paths.read.projects]: sample("projects"), [paths.read.accounts]: sample("accounts"),
   [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.plugins]: sample("host/Plugins")[0], [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
-  [paths.read.initiatives]: sample("host/InitiativeSummary"),
+  [paths.read.initiatives]: sample("host/InitiativeSummary"), [paths.read.artifacts]: [],
 };
 
 for (const name of tasks) {
@@ -58,7 +58,7 @@ for (const name of tasks) {
 
 /** What the first rows of Home read, which it waits for. */
 const { items, proposals } = sample("inbox") as Inbox;
-const rows = [...items.map(({ taskId }) => paths.read.task(taskId)), ...proposals.map(({ projectId }) => paths.read.proposals(projectId))];
+const rows = [paths.read.artifacts, ...items.map(({ taskId }) => paths.read.task(taskId)), ...proposals.map(({ projectId }) => paths.read.proposals(projectId))];
 
 for (const [file, name, path] of [
   ["Home", "HomePage", paths.read.inbox],

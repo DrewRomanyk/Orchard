@@ -308,7 +308,7 @@ test("a kind comes in by its folder, an update waits beside it, and it goes out 
 test("updates say what is new in one line, and never news or only that something came", async ({ page, orchard }) => {
   await orchard.open("");
   const updates = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Updates: Show who pays before every start", exact: true }) });
-  await expect(updates).toContainText("jonas: “The name says plan, but this holds the account.” and 1 more");
+  await expect(updates).toContainText("jonas: “The name says plan, but this holds the account.” and 1 more update");
   await expect(page.getByText("Update from outside")).toHaveCount(0);
   const line = updates.getByText(/^jonas: /);
   const pull = orchard.mock.artifacts.all.get("art-pull")!;
@@ -319,13 +319,13 @@ test("updates say what is new in one line, and never news or only that something
   // In the list of work a task has one row. It says what has waited longest, as Home does, and counts the rest.
   await page.goto(`${orchard.url}#/work`);
   const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show who pays before every start" });
-  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 2 more/);
+  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 2 more things/);
   pull.actions[0]!.at = new Date(Date.now() - 24 * 3_600_000).toISOString();
   orchard.mock.artifacts.changed(pull);
-  await expect(row).toContainText("To send: Answer a comment on a line and 1 more");
+  await expect(row).toContainText("To send: Answer a comment on a line and 1 more thing");
   pull.actions = [];
   orchard.mock.artifacts.changed(pull);
-  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 1 more/);
+  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 1 more update/);
   await expect(page.getByText(/\bNews\b/i)).toHaveCount(0);
 });
 

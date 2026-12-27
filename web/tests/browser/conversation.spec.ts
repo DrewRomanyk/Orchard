@@ -237,14 +237,14 @@ for (const width of [360, 480, 600]) {
   });
 }
 
-test("a short conversation fills the window below the demo's banner, and does not push it out", async ({ page, orchard }) => {
+test("a short conversation fills the window below the bar, which says that it is a demo", async ({ page, orchard }) => {
   orchard.mock.demo = true;
   const { one } = atWork(orchard, [says(1, "I look at it.")]);
   for (const [address, box] of [[`threads/${one.id}`, field(page)], ["projects/prj-pack/lead", page.getByRole("textbox")], ["projects/prj-pack?panel=lead.prj-pack", page.getByRole("textbox").last()]] as const) {
     await orchard.open(address);
     await expect(box, address).toBeVisible();
     // In place of the page it is there without a tap, as on a page of its own.
-    await expect(page.getByText("This is a demo.", { exact: true }), address).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Demo", exact: true }), address).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => [scrollY, document.documentElement.scrollHeight - innerHeight]), address).toEqual([0, 0]);
     const { y, height } = (await box.boundingBox())!;
     // The field stands at the end of the window all the same.

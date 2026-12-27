@@ -186,7 +186,7 @@ function Ends({ project, paused, starts, goesOn }: { project: Project; paused: P
         <div>
           <p><b>{now.length === 1 ? "One agent starts" : `${now.length} agents start`} as soon as you tap,</b> because you approved that before:</p>
           <Starts list={now.slice(0, AT_ONCE)} />
-          {more.length > 0 && <More title={`and ${more.length} more`}>{() => <Starts list={more} />}</More>}
+          {more.length > 0 && <More title={`and ${count(more.length, "more agent")}`}>{() => <Starts list={more} />}</More>}
         </div>
       )}
       {goesOn.length > 0 && <div><p>What {goesOn.length === 1 ? "this agent" : "these agents"} waited for has happened, so {goesOn.length === 1 ? "it goes" : "they go"} on then:</p><Starts list={goesOn} /></div>}

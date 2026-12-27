@@ -6,6 +6,7 @@ import { Archive, Gear, Pause, Plus, PullRequest } from "../components/icons.tsx
 import { BarEnd } from "../frame/Bar.tsx";
 import { useLines } from "../frame/lines.ts";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
+import { leadIs } from "../frame/state.ts";
 import { useWish } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Title, WaitPage } from "../ui/parts.tsx";
@@ -51,7 +52,7 @@ function Whole({ project, work }: { project: Project; work: Work }) {
           {/* Only at its place on GitHub can somebody have opened one. */}
           {project.upstream && <DropdownMenuLink href={href(["projects", id, "review"])}><PullRequest />Review a pull request</DropdownMenuLink>}
         </PriorityMenu>
-        <LeadButton project={id} asks={lines?.some(({ line }) => line.of === "lead" || line.of === "list") ?? false} />
+        <LeadButton project={id} is={leadIs(work, id)} />
       </BarEnd>
       <ArchiveArea project={project} back="more" {...archiving} />
       <PauseArea project={project} tasks={tasks} {...pausing} asked={pausing.asked && !archiving.step} />
@@ -67,7 +68,7 @@ function First({ project }: { project: Project }) {
   return (
     <div className="mx-auto mt-[max(2rem,14dvh)] grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] gap-5 pb-16">
       <h2 className="text-center text-[1.5rem] font-semibold tracking-normal">What should be done first?</h2>
-      <Ask project={project} projects={[project]} pick={() => undefined} home first />
+      <Ask project={project} projects={[project]} pick={() => undefined} first />
       <p className="text-center text-muted-foreground">Or <Button variant="link" className="min-h-0 px-0 text-base no-underline hover:underline" onClick={() => { wish.set("What would you do first in this project?"); focusOn(WISH); }}>ask the Lead what it would do first</Button></p>
       {/* A check that cannot pass there otherwise shows only after a worker has finished. */}
       {unseenChecks && (

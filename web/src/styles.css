@@ -75,7 +75,6 @@ time { white-space: nowrap; }
 .brand { font: 500 1.4375rem/1.2 var(--serif); letter-spacing: -.02em; color: var(--green); text-decoration: none; }
 .stage { min-width: 0; }
 .offline { min-height: 64px; padding: 9px var(--gutter); background: var(--blush); border-bottom: 1px solid var(--red); }
-.demo { padding: 9px var(--gutter); background: var(--muted); border-bottom: 1px solid var(--line); font-size: .9375rem; }
 .stage > div[role="status"] { position: sticky; top: var(--bar); z-index: 5; }
 .stage:has(.offline) { --over: calc(var(--bar) + 64px); }
 .warning { position: fixed; z-index: 12; left: var(--side); right: 0; top: 14px; display: grid; justify-items: center; pointer-events: none; padding: 0 16px; }

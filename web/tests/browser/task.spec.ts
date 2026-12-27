@@ -561,6 +561,7 @@ test("a task can be dropped with its worker, and taken up again", async ({ page,
 
   // It leaves the sidebar, and stays under all work.
   await page.goto(`${orchard.url}#/work?state=done`);
+  await main.getByRole("button", { name: /1 dropped$/ }).click();
   const row = main.getByRole("listitem").filter({ has: page.getByRole("link", { name: task.title }) });
   await expect(row).toContainText("Dropped");
   await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: task.title })).toHaveCount(0);
