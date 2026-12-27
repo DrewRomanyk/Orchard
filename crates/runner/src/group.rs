@@ -17,6 +17,11 @@ use serde::{Deserialize, Serialize};
 /// its first moment, so two starts at once could leak a guard's stdin, and the guard would then
 /// not notice that the Host died.
 pub(crate) fn spawning(command: &mut Command) -> io::Result<Child> {
+    spawning_heard(command).map(|(child, _)| child)
+}
+
+/// The same, with what its guard says after [`crate::guard::own::ask_first`]. Without a guard there is none.
+pub(crate) fn spawning_heard(command: &mut Command) -> io::Result<(Child, Option<io::PipeReader>)> {
     static ONE: Mutex<()> = Mutex::new(());
     let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     crate::guard::own::starting(command, one)
