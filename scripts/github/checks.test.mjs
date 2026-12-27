@@ -88,10 +88,12 @@ test("the workflow has the least rights and puts nothing from outside into a com
   const commands = [...text.matchAll(/^( *)(?:- )?run: (?:\|\n((?:\1 {2,}.*\n)+)|(.+)\n)/gm)].map(([, , block, line]) => block ?? line);
   assert.equal(commands.length, text.match(/\brun: /g).length);
   for (const one of commands) assert.doesNotMatch(one, /\$\{\{/);
-  // The variables that a step gets have only what GitHub makes itself.
+  // The variables that a step gets have only what GitHub makes itself, or one of three words.
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
   assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
-    "IS_ASKED ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'check') }}", "GH_TOKEN ${{ github.token }}"]);
+    "KIND ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'label' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
+  // GitHub and gh count a job that was skipped as good.
+  assert.doesNotMatch(text, /^ {4}if:/m);
 });
 
 /** A folder with programs of its own, which goes at the end. */
@@ -136,7 +138,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
       write("bin/systemctl", `#!/bin/sh\necho "$*" >> "${root}/systemctl"\n`);
       if (df !== undefined) write("bin/df", `#!/bin/sh\necho "${df}"\n`);
       // This test can run inside of a check that GitHub started, so it stays away from the real ones.
-      write("left/orchard-check-old/file", "");
+      write("left/orchard-from-github-old/file", "");
       symlinkSync("/bin/bash", join(root, "bin/Runner.Worker"));
       // The runner goes on with such a step after the hook failed.
       const { signal, stdout } = spawnSync(join(root, "bin/Runner.Worker"), ["-c", `bash "$1"; echo "ended with $?"; echo ran > "$2"`, "worker", join(ROOT, "scripts/github/before-job.sh"), join(root, "ran")], {
@@ -145,7 +147,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
       assert.equal(read("ran"), code === 0 ? "ran\n" : "", stdout);
       assert.equal(signal, code === 0 ? null : "SIGKILL");
       assert.match(stdout, code === 0 ? /^Allowed: .*\nended with 0\n$/ : /^Refused: /);
-      assert.equal(existsSync(join(root, "left/orchard-check-old")), code !== 0);
+      assert.equal(existsSync(join(root, "left/orchard-from-github-old")), code !== 0);
       assert.equal(read("systemctl"), stops ? "--user disable --now --no-block orchard-checks.service\n" : "");
     }));
   }
@@ -182,7 +184,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.equal(existsSync(join(repo, "owned")), false);
     const [flags, secrets, temporary] = read("asked").split("\n");
     assert.deepEqual([flags, secrets], ["--verbose --changed origin/next --browser", ""]);
-    assert(temporary.includes("orchard-check-") && !existsSync(temporary), "What the check put into its own folder is gone");
+    assert(temporary.includes("orchard-from-github-") && !existsSync(temporary), "What the check put into its own folder is gone");
     return { first, second, status: read("said"), summary: read("summary"), left: read("home/left") };
   });
 

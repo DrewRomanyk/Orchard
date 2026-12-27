@@ -69,7 +69,8 @@ async function run() {
   const { branch, train, runs, flags } = chosen, { SHA: commit } = process.env, target = join(root, "target");
   if (git("rev-parse", "HEAD") !== commit) throw new Error("This copy is not at the commit to check.");
   if (existsSync(target) && Number(execFileSync("du", ["-s", "--block-size=1G", target], { encoding: "utf8" }).split("\t")[0]) > MOST_BUILT) rmSync(target, { recursive: true });
-  const own = mkdtempSync(join(tmpdir(), "orchard-check-")), log = join(process.env.RUNNER_TEMP, "check.log");
+  const own = mkdtempSync(join(tmpdir(), "orchard-from-github-")), log = join(process.env.RUNNER_TEMP, "../last-check.log");
+  // Not in the folder that the runner empties at the end, and only ever one.
   writeFileSync(log, "");
   // The lane takes away what GitHub adds, and with it the names that begin like that.
   const env = { ...process.env, ORCHARD_CHECK_LOG: log, TMPDIR: own };

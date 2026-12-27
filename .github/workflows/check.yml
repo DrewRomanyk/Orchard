@@ -16,9 +16,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'push' }}
 jobs:
   check:
-    if: github.event.action != 'labeled' || github.event.label.name == 'check'
-    # Nobody may take the end of a job that checked nothing for a check that passed.
-    name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing to do for this label' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
+    # Nobody may take the end of a job that checked nothing for a check that passed. So none is ever skipped, which GitHub
+    # counts as good, and each writes the status that counts.
+    name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Not checked, because this label asks for nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
     runs-on: orchard-athena
     timeout-minutes: 120
     defaults:
@@ -26,15 +26,22 @@ jobs:
         shell: bash
     env:
       SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      IS_ASKED: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'check') }}
+      KIND: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'label' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
     steps:
-      - name: Say that a draft was not checked
-        if: env.IS_ASKED != 'true'
+      - name: Say what happens
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=pending -f description='Not checked, because it is a draft. The label "check" asks for it.'
+        run: |
+          case $KIND in
+            check) says='The check runs, or waits in the lane.' ;;
+            draft) says='Not checked, because it is a draft. The label "check" asks for it.' ;;
+            *)
+              [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '[.statuses[] | select(.context == "Linux")] | length')" = 0 ] || exit 0
+              says='Not checked. The label "check" asks for it.' ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=pending -f description="$says"
       - name: Fetch exactly this commit
-        if: env.IS_ASKED == 'true'
+        if: env.KIND == 'check'
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,12 +54,12 @@ jobs:
           git clean -ffdxq -e /target -e /web/node_modules
           [ -f scripts/github/checks.mjs ] || { echo "This commit is older than the checks that GitHub starts. Merge next into the branch."; exit 1; }
       - name: Check
-        if: env.IS_ASKED == 'true'
+        if: env.KIND == 'check'
         env:
           GH_TOKEN: ${{ github.token }}
         run: exec mise exec -- node scripts/github/checks.mjs run
       - name: Result
-        if: always() && env.IS_ASKED == 'true'
+        if: always() && env.KIND == 'check'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

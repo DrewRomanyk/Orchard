@@ -1,7 +1,7 @@
 #!/bin/bash
 # Puts GitHub's runner on this computer, for this repository alone and without root. docs/decisions/005-join.md says what it may do.
 #
-#   scripts/github/runner.sh install    also brings a new version of the service and of before-job.sh
+#   scripts/github/runner.sh install    also brings a new version of the service and of before-job.sh, and ends a check that runs
 #   scripts/github/runner.sh remove     stops it, signs it off at GitHub and deletes its folder
 #
 # To stop it for now: systemctl --user disable --now orchard-checks. To go on: systemctl --user enable --now orchard-checks
@@ -22,7 +22,7 @@ token() { gh api -X POST "repos/$repository/actions/runners/$1-token" --jq .toke
 case ${1:-} in
 install)
   [ "$(gh api "repos/$repository" --jq .private)" = true ] || { echo "$repository is not private, so no runner belongs here." >&2; exit 1; }
-  mkdir -p "$home/runner" "$home/gh" "$units"
+  mkdir -p "$home/runner" "$units"
   if [ ! -x "$home/runner/run.sh" ]; then
     file=$(mktemp)
     trap 'rm -f "$file"' EXIT

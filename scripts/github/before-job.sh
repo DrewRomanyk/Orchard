@@ -1,5 +1,5 @@
 #!/bin/bash
-# The runner starts this before each job, and before any code is fetched. runner.sh puts a copy of it beside the runner,
+# The runner starts this before each job, and before any code of the repository is fetched or run. runner.sh puts a copy of it beside the runner,
 # so what a branch changes here counts only once somebody installs it.
 #
 # A step with `if: always()` runs also after this failed. So whoever is refused loses the process that would run its
@@ -50,6 +50,6 @@ if ! { [ "$used" -le "${LIGHT_MOST_USED:-300}" ] && [ "$free" -ge "${LIGHT_LEAST
 fi
 
 # What a job left that was cut, and what the runner writes about itself.
-rm -rf "${ORCHARD_LEFT_IN:-/tmp}"/orchard-check-*
+rm -rf "${ORCHARD_LEFT_IN:-/tmp}"/orchard-from-github-*
 [ ! -d "$home/runner/_diag" ] || find "$home/runner/_diag" -type f -mtime +7 -delete
 echo "Allowed: $allowed is private, and the disk has $free GB free."
