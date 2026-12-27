@@ -11,7 +11,7 @@ use std::{
         unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Output,
     time::Duration,
 };
 
@@ -121,7 +121,7 @@ pub(super) fn try_out(private: &Path) -> Result<Sandbox> {
     let mut said = None;
     for way in [Way::Whole, Way::TheirList, Way::TheirListAndOpenMemory] {
         for bwrap in &all {
-            let mut command = Command::new(SHELL);
+            let mut command = crate::guard::own::command(SHELL);
             command
                 .args(["-c", OPEN_FILTER, "sh"])
                 .args([&written.filter, bwrap])
@@ -486,7 +486,7 @@ fn ask_inside(
 ) -> Result<Output> {
     let secret = Secret::new()?;
     let (name, value) = secret.variable();
-    let mut command = Command::new(SHELL);
+    let mut command = crate::guard::own::command(SHELL);
     command
         .args(around)
         .arg(helper.program.canonicalize()?)
@@ -760,7 +760,7 @@ mod tests {
             "import os, struct, sys\n{}print(filter.hex(), agents_filter.hex())",
             &script[from..to]
         );
-        let output = Command::new("/usr/bin/python3")
+        let output = std::process::Command::new("/usr/bin/python3")
             .args(["-I", "-c", &code])
             .output();
         let theirs = String::from_utf8(output.unwrap().stdout).unwrap();

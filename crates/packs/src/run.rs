@@ -110,6 +110,7 @@ impl Extension {
         let mut reports = Reports::new(self, job.request, progress);
         Call {
             program: [job.wrapper, &own].concat(),
+            wrapped: !job.wrapper.is_empty(),
             folder: job.folder,
             input,
             env: job.env,
