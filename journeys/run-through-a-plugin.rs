@@ -2093,7 +2093,14 @@ fn that_somebody_wrote_to_the_agent_stays_with_the_work() {
 /// Its first yes to something that it has not heard counts for nothing. The next one does.
 #[test]
 fn a_lead_hears_that_somebody_wrote_to_the_agent_before_its_yes_counts() {
-    let shop = Workshop::new("yes", HANDS_IN);
+    let mut shop = Workshop::new("yes", HANDS_IN);
+    // Once the agent ended, it is known that nobody wrote. So Orchard may not end it on its own here,
+    // however long a busy computer takes for the rest.
+    shop.host.stop();
+    let stays = ("ORCHARD_LIMITS", "look around=1000|last words=600000");
+    shop.host = Orchard::start_as(&shop.place, Some(stays));
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    plugin_when(&shop.host, "described", is_ready);
     shop.place.script("lead", "hang\n");
     let project = shop.host.add_project(&shop.place);
     shop.host.add_lead(&project);
