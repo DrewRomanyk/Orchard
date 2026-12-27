@@ -483,8 +483,20 @@ pub fn read_file(folder: &Path, path: &str, most: u64) -> std::result::Result<Ve
 #[cfg(target_os = "linux")]
 fn is_still_named(file: &File) -> bool {
     use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
-    let name = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
-    name.is_ok_and(|name| !name.as_os_str().as_bytes().ends_with(b" (deleted)"))
+    let link = format!("/proc/self/fd/{}", file.as_raw_fd());
+    let named = || {
+        let name = fs::read_link(&link).ok()?;
+        (!name.as_os_str().as_bytes().ends_with(b" (deleted)")).then_some(name)
+    };
+    let Some(name) = named() else { return false };
+    // Linux counts a name less a moment before it takes the name away, and holds the folder until
+    // both are done. So to list the folder waits for that.
+    let listed = name.parent().and_then(|folder| fs::read_dir(folder).ok());
+    let Some(mut listed) = listed else {
+        return false;
+    };
+    _ = listed.next();
+    named().is_some_and(|now| now == name)
 }
 
 #[cfg(not(target_os = "linux"))]

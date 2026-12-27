@@ -14,6 +14,7 @@ The owner on 2026-12-25: "ideally you provide more proof on the validation like 
 - **The same claim on the same save cannot show something else.** The owner may have seen it.
 - **Nothing is deleted yet.** A run can keep 200 MB, and nothing is kept once 2 GB or less would stay free. A Host that dies between a file and its row leaves that file, at most two each time.
 - **A proof that cannot be drawn takes only its own place,** and never the decision beside it.
+- **Under a result that was sent back it stands folded,** because how the phase goes on has to be on the screen.
 - **Each piece belongs to the first result after it.** The next result can have the same commit, and shows only its own.
 
 **A case that has to fail.** `now.png` is a link to a picture outside the folder, or `report.png` holds a page. Both are refused with the reason, and Orchard keeps no byte.

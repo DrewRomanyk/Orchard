@@ -161,6 +161,19 @@ test("whatever a worker writes into it stays text", async ({ page, orchard }) =>
   await audit(page);
 });
 
+test("the proof of a result that was sent back makes room for how the phase goes on", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  await expect(part(page)).toBeVisible();
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await dock(page).getByLabel("What should change?").fill("Use the new wording.");
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await expect(page.getByRole("region", { name: "Continue Build" })).toBeInViewport();
+  await expect(part(page)).toHaveCount(0);
+  await card(page).getByText("What the worker showed").click();
+  await expect(part(page).getByRole("listitem")).toHaveCount(2);
+  await audit(page);
+});
+
 test("what cannot be drawn takes only its own place, and the decision stays", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-late-build");
   const [pair, table, , data] = everyWay(phase.result!.commit);

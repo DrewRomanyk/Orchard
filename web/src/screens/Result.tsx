@@ -7,7 +7,7 @@ import { OpensRow, ROWS } from "../components/row.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { Covered, Decide, Uncover, Ways } from "../frame/Bar.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
-import { Act, Field, OldWords, When } from "../ui/parts.tsx";
+import { Act, Field, More, OldWords, When } from "../ui/parts.tsx";
 import { both, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
 import { isLast, isSent } from "../ui/way.ts";
@@ -18,7 +18,7 @@ import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
-import { Proof } from "./Proof.tsx";
+import { Proof, showsOf } from "./Proof.tsx";
 import { factsOf, Goes, goesPlainly, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, GoesOnWith } from "./Question.tsx";
 import { CheckSign, checksFor, ended, WaitsForCheck } from "./Shown.tsx";
@@ -35,6 +35,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
   const current = task.design.publication?.number === result.publication;
   const overtaken = ["working", "stopped", "continue", "left_out"].includes(phase.status);
   const open = !result.decision;
+  const shows = showsOf(phase.evidence.filter((one) => one.commit === result.commit && (one.current || (result.decision && one.resultId === result.id))));
   const [testing, setTesting] = useState(false);
   const waits = open && current && !overtaken && task.stage !== "dropped";
   const withLead = waits && result.offer?.with === "lead";
@@ -56,7 +57,9 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         </p>
       )}
       {/* Before anything technical. What an earlier result showed is no proof of this one. */}
-      <Proof evidence={phase.evidence.filter((one) => one.commit === result.commit && (one.current || (result.decision && one.resultId === result.id)))} />
+      {result.decision?.kind !== "sent_back" ? <Proof evidence={shows} />
+        // How the phase goes on has to be on the screen then.
+        : shows.length > 0 && <More title="What the worker showed">{() => <Proof evidence={shows} />}</More>}
       <TryIt result={result} phase={phase} view={view} waits={waits} />
       {found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} />}
       {result.gaps.length > 0 && (
