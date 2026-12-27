@@ -349,14 +349,15 @@ fn the_next_step_waits_until_the_last_run_is_over() {
 }
 
 /// Each time one run is lost, nothing starts by itself, and the next tap goes on from there. The step is
-/// still new to an agent that never read about it.
+/// still new to an agent that never read about it. If there was a process, its tool can have shortened the
+/// conversation without anybody hearing of it, so then it reads everything.
 #[test]
 fn a_host_that_dies_between_two_steps_runs_nothing_twice() {
-    for point in [
-        "start recorded",
-        "agent decided",
-        "process recorded",
-        "agent runs",
+    for (point, had_process) in [
+        ("start recorded", false),
+        ("agent decided", false),
+        ("process recorded", true),
+        ("agent runs", true),
     ] {
         let (story, orchard) = Story::with_the_first_step();
         orchard.stop();
@@ -376,30 +377,43 @@ fn a_host_that_dies_between_two_steps_runs_nothing_twice() {
         assert_eq!(story.generation(&orchard, NEXT), Some(2), "{point}");
         assert!(log.contains("run 1, the bells"), "{point}: {log}");
         assert!(log.contains("name: implement"), "{point}: {log}");
-        assert!(!has_its_whole_brief(&log), "{point}: {log}");
+        assert_eq!(has_its_whole_brief(&log), had_process, "{point}: {log}");
         orchard.stop();
     }
 }
 
-/// Only an agent that ended a turn after its tool had shown the brief surely has it. Whoever was killed before
-/// reads all about the step again, and keeps what it knew before.
+/// Only an agent that ended a turn after its tool had shown the brief surely has it. Whoever was stopped before
+/// reads all about the step again, and keeps what it knew before. If Orchard died meanwhile, nobody knows
+/// even that.
 #[test]
 fn a_step_is_told_again_unless_its_agent_ended_a_turn_with_it() {
-    for ends in [false, true] {
+    for (end, dies, has_step, has_all) in [
+        ("finish", true, false, false),
+        ("hang", false, true, false),
+        ("hang", true, true, true),
+    ] {
         let (story, orchard) = Story::with_the_first_step();
-        let end = if ends { "finish" } else { "hang" };
         let script = format!("call get_brief {{}}\ncall take_messages {{}}\nsay I begin\n{end}");
         story.place.script("fix", &script);
         orchard.start_phase(&story.task, NEXT);
-        if ends {
-            orchard.until_status(&story.task, NEXT, "stopped");
+        let begins = |step: &Value| orchard.log_text(step).contains("I begin");
+        let task = orchard.until(&story.task, NEXT, begins);
+        if end == "hang" && !dies {
+            let step = phase(&task, NEXT);
+            let stop = json!({ "generation": step["run"]["generation"] });
+            orchard.tap(&format!("/api/phases/{}/stop", text(&step["id"])), &stop);
         }
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !(orchard.log_text(phase(&orchard.task(&story.task), NEXT))).contains("I begin") {
-            assert!(Instant::now() < deadline, "it never begins");
-            std::thread::sleep(Duration::from_millis(50));
+        if end == "finish" || !dies {
+            let is_over = "SELECT count(*) FROM workers WHERE stopped=0";
+            orchard.until(&story.task, NEXT, |step| {
+                step["status"] == "stopped" && story.place.number(is_over) == Some(0)
+            });
         }
-        orchard.stop_with("-KILL");
+        if dies {
+            orchard.stop_with("-KILL");
+        } else {
+            orchard.stop();
+        }
 
         story.place.script("fix", GOES_ON);
         let orchard = Orchard::start(&story.place);
@@ -408,8 +422,8 @@ fn a_step_is_told_again_unless_its_agent_ended_a_turn_with_it() {
         let (agent, log) = story.after(&orchard, NEXT, "result");
         assert_eq!(agent, SAME);
         let (_, log) = log.rsplit_once("I remember").unwrap();
-        assert_eq!(!log.contains("name: implement"), ends, "{log}");
-        assert!(!has_its_whole_brief(log), "{log}");
+        assert_eq!(log.contains("name: implement"), has_step, "{log}");
+        assert_eq!(has_its_whole_brief(log), has_all, "{log}");
         orchard.stop();
     }
 }

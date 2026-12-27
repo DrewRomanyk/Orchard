@@ -128,8 +128,8 @@ impl Orchard {
         &self,
         worker: &Worker,
         adapter: &Arc<dyn Adapter>,
-        talk: &Talk,
-        ended: &Ended,
+        (talk, ended): (&Talk, &Ended),
+        told: &watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
         // A limit, a sign-in or a connection has nothing to do with the conversation.
         let because_of_it = matches!(
@@ -148,7 +148,7 @@ impl Orchard {
             person: talk.person.as_deref(),
             had: None,
         };
-        self.anew(worker, adapter, Why::Stuck, now).await
+        self.anew(worker, adapter, (Why::Stuck, now), told).await
     }
 
     /// The same for one that did not start, because nobody can say any more who is signed in.
@@ -156,23 +156,26 @@ impl Orchard {
         &self,
         worker: &Worker,
         adapter: &Arc<dyn Adapter>,
+        told: &watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
         let now = Now {
             keeps: true,
             person: None,
             had: None,
         };
-        self.anew(worker, adapter, Why::UnknownPerson, now).await
+        self.anew(worker, adapter, (Why::UnknownPerson, now), told)
+            .await
     }
 
     async fn anew(
         &self,
         worker: &Worker,
         adapter: &Arc<dyn Adapter>,
-        why: Why,
-        now: Now<'_>,
+        (why, now): (Why, Now<'_>),
+        told: &watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
-        let Some(decided) = self.store.begin_anew(worker, why, now).await? else {
+        let decided = self.store.begin_anew(worker, why, now, || is_to_end(told));
+        let Some(decided) = decided.await? else {
             return Ok(None);
         };
         let person = now.person.map(Into::into);

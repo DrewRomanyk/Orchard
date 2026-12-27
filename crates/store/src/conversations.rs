@@ -212,14 +212,19 @@ impl Store {
 
     /// The tool could not go on, and it is certain that its agent did nothing and that nothing of it is
     /// left. So a new one starts in the same run, by the same right. That happens once, because the
-    /// run then has a conversation of its own. `None` if anything of this is not so.
+    /// run then has a conversation of its own. `None` if anything of this is not so, or if it `is_to_end`,
+    /// as in [`Store::decide_agent`].
     pub async fn begin_anew(
         &self,
         worker: &Worker,
         why: Why,
         now: Now<'_>,
+        is_to_end: impl Fn() -> bool + Send,
     ) -> Result<Option<WhoGoesOn>> {
         let mut tx = self.write().await?;
+        if is_to_end() {
+            return Ok(None);
+        }
         let may: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM runs r JOIN workers w USING(space,phase,generation)
                 WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3 AND w.state='active'

@@ -427,6 +427,41 @@ fn whoever_goes_on_after_its_conversation_was_shortened_reads_all_of_it_again() 
     orchard.stop();
 }
 
+/// The database refuses for a while to take down that the conversation was shortened.
+#[test]
+fn that_a_conversation_was_shortened_is_said_again_at_its_end() {
+    let work = |shortens: &str| {
+        format!(
+            "recall\ncall get_brief {{}}\ncall take_messages {{}}\n{shortens}\
+             call finish_phase {{\"summary\": \"Done\", \"gaps\": [], \"handled\": \"$ids\"}}\nfinish\n"
+        )
+    };
+    let (story, orchard) = Story::new(&format!(
+        "{}== run 2\n{}== run 3\n{}",
+        work(""),
+        work("shorten\nsay It is short now.\nwait 1\n"),
+        work("")
+    ));
+    orchard.start_phase(&story.task, PART);
+    let arrived = "SELECT count(*) FROM conversations WHERE brief='arrived'";
+    orchard.until(&story.task, PART, |part| {
+        part["status"] == "result" && story.place.number(arrived) == Some(1)
+    });
+    story.place.rows(
+        "CREATE TRIGGER refuses BEFORE UPDATE OF brief ON conversations
+        WHEN NOT EXISTS (SELECT 1 FROM log_lines WHERE text LIKE '%It is short now%')
+        BEGIN SELECT raise(ABORT, 'not now'); END",
+    );
+    for has_all in [false, true] {
+        story.send_back(&orchard);
+        let (agent, log) = story.after(&orchard, "result");
+        assert_eq!(agent, SAME);
+        let its = log.rsplit_once("I remember").unwrap().1;
+        assert_eq!(its.contains("Between 22"), has_all, "{its}");
+    }
+    orchard.stop();
+}
+
 /// The new one was decided, and its Host died before it started it.
 #[test]
 fn a_dead_host_between_the_two_agents_starts_no_third_one() {

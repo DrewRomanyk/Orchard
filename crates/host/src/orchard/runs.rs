@@ -34,6 +34,7 @@ use super::{
     Orchard, Reply, SPACE,
     accounts::Tools,
     blocking,
+    brief::has_only_news,
     conversations::{Person, Talk},
     fault,
     held_room::HeldRoom,
@@ -505,13 +506,21 @@ impl Live {
     }
 
     /// Whether every part of the last brief arrived. One with only what is new says nothing about the rest, if
-    /// that can be gone.
+    /// that can be gone. Its own text says so, because the agent can have asked for another one since.
     fn has_brief(&self, worker: &Worker) -> bool {
         let live = lock(&self.0);
-        let run = live.get(&key(worker));
-        run.filter(|run| !(run.is_shortened && run.only_news))
-            .and_then(|run| run.answers.get(&Tool::GetBrief))
-            .is_some_and(Reading::is_here)
+        let Some(run) = live.get(&key(worker)) else {
+            return false;
+        };
+        let brief = run.answers.get(&Tool::GetBrief);
+        brief.is_some_and(|brief| {
+            brief.is_here() && !(run.is_shortened && has_only_news(&brief.whole()))
+        })
+    }
+
+    fn was_shortened(&self, worker: &Worker) -> bool {
+        let live = lock(&self.0);
+        live.get(&key(worker)).is_some_and(|run| run.is_shortened)
     }
 
     /// Whether this run never asked this tool for its answer. What is not here is for the store to
@@ -821,7 +830,9 @@ impl Orchard {
                 Started::Ended(ended, recorded) => (ended, recorded),
                 Started::Stopped => return Ok(None),
                 Started::NobodyKnown => {
-                    talk = self.new_agent_for_nobody_known(worker, &adapter).await?;
+                    talk = self
+                        .new_agent_for_nobody_known(worker, &adapter, told)
+                        .await?;
                     if talk.is_none() {
                         return Ok(None);
                     }
@@ -830,7 +841,8 @@ impl Orchard {
                 }
             };
             if let Some(tried) = talk.as_ref().filter(|_| !stopped(told))
-                && let Some(new) = (self.new_agent_instead(worker, &adapter, tried, &ended)).await?
+                && let Some(new) =
+                    (self.new_agent_instead(worker, &adapter, (tried, &ended), told)).await?
             {
                 fault::point("new agent instead");
                 talk = Some(new);
@@ -1132,11 +1144,13 @@ impl Orchard {
                 Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
                 Event::Shortened => {
                     self.live.is_shortened(worker);
-                    if let Err(error) = self.store.brief_may_be_gone(worker).await {
-                        eprintln!("That a conversation was shortened was lost: {error}");
-                    }
+                    self.brief_may_be_gone(worker).await;
                 }
                 Event::Ended(end) => {
+                    // The database can have refused it before.
+                    if self.live.was_shortened(worker) {
+                        self.brief_may_be_gone(worker).await;
+                    }
                     // Its last request had everything that came before, and its tool kept that. After any
                     // other end nobody knows.
                     if end.ending == Exit::Finished
@@ -1154,6 +1168,12 @@ impl Orchard {
         }
         self.write_steps(worker, lines).await;
         ended
+    }
+
+    async fn brief_may_be_gone(&self, worker: &Worker) {
+        if let Err(error) = self.store.brief_may_be_gone(worker).await {
+            eprintln!("That a conversation was shortened was lost: {error}");
+        }
     }
 
     /// Losing it must not change anything else.
@@ -1867,29 +1887,35 @@ fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
 /// A tool can shorten a long conversation before its agent asks for anything, or while the brief is on its way.
 #[test]
 fn a_brief_with_only_news_says_nothing_about_what_was_shortened() {
+    let news = super::brief::A_SHORT_ONE;
     let (live, worker) = (Live::default(), run_of("p1"));
     let _told = live.add(&worker);
-    let reads = |text: &str| {
-        let is_short = live.gets_only_news(&worker, 1);
-        live.answer(&worker, Tool::GetBrief, Some(text), 1);
-        is_short
-    };
+    let gives = |text: &str| live.answer(&worker, Tool::GetBrief, Some(text), 1);
     let arrives = |text: &str| {
         let shown = format!("{text}\n\nNext: call take_messages.");
         live.answer_arrives(&worker, Tool::GetBrief.name(), &shown);
         live.has_brief(&worker)
     };
     live.goes_on(&worker, true);
-    assert!(reads("news"));
-    assert!(arrives("news"));
+    assert!(live.gets_only_news(&worker, 1));
+    gives(news);
+    assert!(arrives(news));
     live.is_shortened(&worker);
     assert!(!live.has_brief(&worker));
-    assert!(!arrives("news"), "it was on its way");
-    assert!(!reads("everything"));
+    assert!(!arrives(news), "it was on its way");
+    assert!(!live.gets_only_news(&worker, 1));
+    assert!(!live.has_brief(&worker), "it only asked for the whole one");
+    gives("everything");
     assert!(arrives("everything"));
+    // Two calls at once can end in any order.
+    gives(news);
+    assert!(!arrives(news));
 
+    let (live, worker) = (Live::default(), run_of("p2"));
+    let _told = live.add(&worker);
     live.goes_on(&worker, true);
-    assert!(!reads("everything"), "nobody asked before");
+    live.is_shortened(&worker);
+    assert!(!live.gets_only_news(&worker, 1), "nothing was asked before");
 }
 
 #[cfg(test)]

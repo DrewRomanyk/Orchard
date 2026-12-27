@@ -186,6 +186,13 @@ async fn a_run_that_is_to_end_while_it_waits_for_the_data_decides_nothing() -> R
     assert_eq!(decided?, None);
     let decided = hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
     assert_eq!(decided.agent, Agent::Same);
+
+    // Nor does another one take its place then.
+    let anew = hosts.one.begin_anew(&next, Why::Stuck, ME, || true).await?;
+    assert_eq!(anew, None);
+    assert_eq!(hosts.finished().await?, [0; 0]);
+    let anew = hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?;
+    assert_eq!(why(anew), Why::Stuck);
     Ok(())
 }
 
@@ -439,9 +446,12 @@ async fn whoever_had_no_connection_can_still_go_on() -> Result<()> {
 async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Result<()> {
     let hosts = Hosts::open().await?;
     let (first, next) = hosts.second().await?;
-    assert_eq!(hosts.one.begin_anew(&first, Why::Stuck, ME).await?, None);
     assert_eq!(
-        hosts.one.begin_anew(&next, Why::Stuck, ME).await?,
+        hosts.one.begin_anew(&first, Why::Stuck, ME, STAYS).await?,
+        None
+    );
+    assert_eq!(
+        hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?,
         None,
         "undecided"
     );
@@ -452,8 +462,8 @@ async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Resul
     };
     assert!(hosts.one.record_process(&next, &process(7)).await?);
     let (a, b) = tokio::try_join!(
-        hosts.one.begin_anew(&next, Why::Stuck, ME),
-        hosts.two.begin_anew(&next, Why::Stuck, ME)
+        hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS),
+        hosts.two.begin_anew(&next, Why::Stuck, ME, STAYS)
     )?;
     assert!(a.is_some() != b.is_some(), "{a:?} {b:?}");
     let new = a.or(b);
@@ -486,7 +496,7 @@ async fn whoever_reached_orchard_or_may_still_run_is_never_replaced() -> Result<
             _ => assert!(hosts.one.end_run(&next, Ending::Stopped, "", None).await?),
         }
         assert_eq!(
-            hosts.one.begin_anew(&next, Why::Stuck, ME).await?,
+            hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?,
             None,
             "{before}"
         );
@@ -695,10 +705,13 @@ async fn a_step_that_could_not_go_on_gets_a_new_agent() -> Result<()> {
         let decided = hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
         assert_eq!(decided.agent, Agent::Same);
         if at_once {
-            let new = hosts.one.begin_anew(&next, Why::Stuck, ME).await?;
+            let new = hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?;
             assert_eq!(new.clone().unwrap().conversation.unwrap().phase, "fix");
             assert_eq!(why(new), Why::Stuck);
-            assert_eq!(hosts.one.begin_anew(&next, Why::Stuck, ME).await?, None);
+            assert_eq!(
+                hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?,
+                None
+            );
             continue;
         }
         hosts.over(&next, Ending::Failed).await?;

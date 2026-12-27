@@ -448,6 +448,14 @@ const GOES_ON: &str = "You go on in your own conversation. This tells what is ne
     left out. If their exact text is gone, call get_brief again: from then on it gives \
     everything.";
 
+#[cfg(test)]
+pub(super) const A_SHORT_ONE: &str = NEXT_STEP;
+
+/// Whether this text of a brief leaves something out. A text that quotes these words only counts for less.
+pub(super) fn has_only_news(brief: &str) -> bool {
+    [GOES_ON, NEXT_STEP].iter().any(|says| brief.contains(says))
+}
+
 impl Orchard {
     /// Read again every time, so an edited pack counts for the next task. One that is broken is
     /// left out, and Settings says why.
