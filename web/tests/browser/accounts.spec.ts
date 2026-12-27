@@ -72,7 +72,8 @@ test("an account shows which models its tool offers, and nobody asks before that
   await expect(claude.getByText("Models")).toBeVisible();
   expect(orchard.mock.askedForModels).toBe(0);
   await claude.getByText("Models").click();
-  await expect(claude).toContainText("Opus opus, now claude-opus-9");
+  await expect(claude).toContainText("OpusEffort: low");
+  await expect(claude).not.toContainText("claude-opus-9");
   await expect(claude).toContainText("Effort: low, medium, high, max");
   await expect(claude).toContainText("claude-haiku-9No choice of effort");
   await audit(page);
@@ -98,7 +99,7 @@ test("what is left of the limits stands on Accounts, with its age, and beside St
   await expect(row("Codex")).toContainText("Large models: Weekly 11% left, starts again");
   await expect(row("Codex")).toContainText("Small models: Weekly 100% left");
   await expect(row("Codex")).toContainText("something else about its limits that Orchard does not know");
-  await expect(row("Codex")).toContainText("Read just now.");
+  await expect(row("Codex")).not.toContainText("Read ");
   await expect(row("Claude Code")).toContainText("Unknown. This tool does not say what is left while no run asks.");
   await expect(row("Claude Code")).not.toContainText("%");
   // Signed out, and a script: nobody asks these.
@@ -123,7 +124,7 @@ test("what is left of the limits stands on Accounts, with its age, and beside St
 
   left.set("acc-codex", { limits: [{ name: "Weekly", left: 20 }], readAt: ago(14 * 60) });
   orchard.mock.changed();
-  await expect(line).toContainText("Weekly 20% left. Read 14 minutes ago, so it can be different now.");
+  await expect(line).toContainText("Weekly 20% left. Read 14 minutes ago.");
 
   left.set("acc-codex", { why: "Codex did not answer in time." });
   orchard.mock.changed();
@@ -181,4 +182,22 @@ test("the page asks once more after a limit started again, whatever is drawn mea
   await expect(line).toContainText("Weekly 12% left");
   await page.clock.runFor(12_000);
   await expect(line).toContainText("Weekly 11% left");
+});
+
+test("the page asks for a new reading once the one it has is old, and says nothing of its age before", async ({ page, orchard }) => {
+  const { left } = orchard.mock;
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 12 }], readAt: ago(9 * 60 + 45) });
+  await page.clock.install();
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await takes(card, /Codex/);
+  const line = card.getByText("Little is left on Codex:");
+  await expect(line).toContainText("Weekly 12% left");
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  await expect(line).not.toContainText("Read");
+  // No event tells the page of this.
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 11 }] });
+  await page.clock.runFor(17_000);
+  await expect(line).toContainText("Weekly 11% left");
+  await expect(line).not.toContainText("Read");
 });

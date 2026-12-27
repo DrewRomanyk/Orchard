@@ -1,5 +1,5 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, startLater, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, startLater, test, toSettings, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const FIELD = "Write to the Lead";
@@ -57,14 +57,14 @@ test("a project says which checks nobody has seen run, until they were tried", a
 test("the settings name the agent for new work, and the owner chooses another or none", async ({ page, orchard }) => {
   project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("projects/prj-orchard/settings");
-  const area = page.getByRole("region", { name: "Agent for new work" });
-  await expect(area).toContainText("Codex, the model that Codex takes by itself, with low effort. It is chosen already wherever you start something here.");
-  await area.getByRole("button", { name: "Change the agent for new work" }).click();
+  const area = page.getByRole("region", { name: "Agent for new tasks" });
+  await expect(area).toContainText("Codex, the default model with low effort. Chosen already for all new tasks.");
+  await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
   await audit(page);
   await area.getByRole("radio", { name: "Ask me each time" }).check();
   // It stays in sight until it is saved.
-  await expect(area.getByRole("button", { name: "Close the agent for new work" })).toHaveCount(0);
+  await expect(area.getByRole("button", { name: "Close the agent for new tasks" })).toHaveCount(0);
   await area.getByRole("button", { name: "Save this agent" }).click();
   await expect(area).toContainText("You choose at each start");
   expect(project(orchard).agent).toBeUndefined();
@@ -76,8 +76,7 @@ test("the owner changes the settings of a project", async ({ page, orchard }) =>
   project(orchard).checks[1]!.command = ["sh", "-c", "cargo build && cargo test"];
   const was = structuredClone(project(orchard).checks);
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  await tapRow(page.getByRole("menuitem", { name: "Settings" }));
+  await toSettings(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings of Orchard");
   await expect(page.getByText("sh -c 'cargo build && cargo test'")).toBeVisible();
   await unfold(page);

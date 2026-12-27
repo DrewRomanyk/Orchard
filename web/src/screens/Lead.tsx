@@ -41,12 +41,12 @@ export function LeadArea({ project }: { project: Project }) {
       end={!editing && <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => setEditing(true)}>{lead ? "Change the Lead" : "Choose a Lead"}</Button>}>
       <Place id="lead" />
       {editing && accounts && <Settings project={project} accounts={accounts} close={() => { setEditing(false); focusOn("lead"); }} />}
-      {lead && <Current project={project} lead={lead} accounts={accounts} accepts={accepts} may={may} />}
+      {lead && <Current project={project} lead={lead} accepts={accepts} may={may} />}
     </Setting>
   );
 }
 
-function Current({ project, lead, accounts, accepts, may }: { project: Project; lead: Lead; accounts: Account[] | undefined; accepts: WhoAccepts | undefined; may: ReturnType<typeof standing> }) {
+function Current({ project, lead, accepts, may }: { project: Project; lead: Lead; accepts: WhoAccepts | undefined; may: ReturnType<typeof standing> }) {
   const run = lead.run;
   const inFlows = may.filter((one) => one.since === "same").length;
   return (
@@ -63,7 +63,7 @@ function Current({ project, lead, accounts, accepts, may }: { project: Project; 
         <>
           <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot decide a design or give permission.</p>
           <Facts rows={[
-            ...(lead.asks ? [["Asks for", <InWords asks={lead.asks} account={accountName(accounts, lead.accountId)} />] as [string, ReactNode]] : []),
+            ...(lead.asks ? [["Asks for", <InWords asks={lead.asks} />] as [string, ReactNode]] : []),
             ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
             ...(lead.had ? [["Since your last tap here", `It got ${count(lead.had, "question")}${may.length ? ` or ${lead.had === 1 ? "result" : "results"}` : ""}.`] as [string, ReactNode]] : []),
             ["Accepts results", <>{accepts && (inFlows ? `Of ${count(inFlows, "workflow")}. ` : may.length ? "Only for older tasks. " : "None. ")}<a className="text-primary" href={href(["projects", project.id, "accepts"])}>Who accepts results</a></>],

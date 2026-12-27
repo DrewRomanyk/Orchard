@@ -34,7 +34,7 @@ for (const slow of [true, false]) {
     Object.assign(mock.world.accounts[0]!, { available: false, why: "Still waiting.", budget: "not_set" });
     const panel = await settings(orchard, page);
     const choice = panel.getByRole("radio", { name: /Codex/ });
-    const selected = panel.getByRole("radio", { name: /Claude Code/ });
+    const selected = panel.getByRole("radio", { name: /^Claude Code/ });
     await expect(choice).toBeDisabled();
     await expect(selected).toBeChecked();
     mock.slow = 500;

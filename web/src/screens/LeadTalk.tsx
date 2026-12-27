@@ -43,7 +43,7 @@ export function LeadPanel({ id }: { id: string }) {
         return (
           <div className="flex grow flex-col">
             <PanelTitle name={`The Lead of ${project.name}`}>The Lead of <Inert text={project.name} /></PanelTitle>
-            <div className="flex flex-1 flex-col px-4 pt-3"><WithLead project={project} opened /></div>
+            <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3"><WithLead project={project} opened /></div>
           </div>
         );
       }}

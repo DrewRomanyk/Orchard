@@ -25,8 +25,8 @@ export function ProjectAgentPart({ project }: { project: Project }) {
   const shown = useShown(accounts && { agent }, { agent: "the agent of this project" });
   const name = agent && accountName(accounts, agent.accountId);
   return (
-    <Fold id="agent" name="Agent for new work" called="the agent for new work" written={accounts !== undefined && !same(next, agent)}
-      says={agent && name !== undefined ? <><Inert text={name} />{agent.asks && <>, <InWords asks={agent.asks} account={name} /></>}. It is chosen already wherever you start something here.</> : "You choose at each start"}>{() => (
+    <Fold id="agent" name="Agent for new tasks" called="the agent for new tasks" written={accounts !== undefined && !same(next, agent)}
+      says={agent && name !== undefined ? <><Inert text={name} />{agent.asks && <>, <InWords asks={agent.asks} /></>}. Chosen already for all new tasks.</> : "You choose at each start"}>{() => (
       <>
         {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p> : (
           <Choices>

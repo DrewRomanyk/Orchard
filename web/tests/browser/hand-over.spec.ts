@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { about, audit, expect, tapRow, test, type Orchard } from "./orchard.ts";
+import { about, audit, expect, test, turnIntoTask, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks, or they write the task themselves.
 
@@ -24,8 +24,7 @@ const unknown = (page: Page) => page.getByText("It is not known whether this arr
 
 test("the owner hands a thread to a Lead, and reads before the tap who gets what", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
-  await page.getByRole("button", { name: "More about this thread" }).click();
-  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
+  await turnIntoTask(page);
   await expect(page.locator("h1")).toHaveText("Turn into a task");
   // With two projects there is nothing to guess.
   await expect(wish(page)).toHaveCount(0);
@@ -100,8 +99,7 @@ test("until the end of a tap is known, the thread stays with its project and its
   await expect(unknown(page)).toBeVisible();
   // The owner leaves, opens the thread again and wants to pick another project.
   await page.goto(`${orchard.url}#/threads/h2`);
-  await page.getByRole("button", { name: "More about this thread" }).click();
-  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
+  await turnIntoTask(page);
   await expect(page.getByRole("radio", { name: /^Engineering pack/ })).toBeChecked();
   for (const name of [/^Orchard/, /^Engineering pack/]) await expect(page.getByRole("radio", { name })).toBeDisabled();
   await page.goto(`${orchard.url}#/threads/h2/task?project=prj-orchard`);

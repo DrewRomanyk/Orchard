@@ -642,7 +642,7 @@ test("toggling Draft switches the main button between Open pull request and Open
   await expect(part).not.toContainText("Linking pull request");
   const row = part.getByRole("button", { name: "All about this pull request" });
   await expect(row).toBeVisible();
-  await expect(page.getByRole("region", { name: "Beside this task" }).getByRole("listitem")).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Linked to this task" }).getByRole("listitem")).toHaveCount(0);
   await audit(page);
   await row.click();
   await expect(page.getByRole("status").filter({ hasText: "DraftNot ready for review yet." })).toBeVisible();

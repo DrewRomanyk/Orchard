@@ -174,6 +174,23 @@ export async function pick(page: Page, name: string): Promise<void> {
   await tapRow(page.getByRole("menuitem", { name, exact: true }));
 }
 
+/** Turns the thread on the page into a task. The button stands beside the menu, and in it only where a phone has no room. */
+export async function turnIntoTask(page: Page): Promise<void> {
+  const button = page.getByRole("link", { name: "Turn into a task" });
+  const more = page.getByRole("button", { name: "More about this thread" });
+  await expect(more).toBeVisible();
+  if (page.viewportSize()!.width >= 640) return button.click();
+  await expect(button).toBeHidden();
+  await more.click();
+  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
+}
+
+/** Opens the settings from the page of a project, the same way. */
+export async function toSettings(page: Page): Promise<void> {
+  if (page.viewportSize()!.width >= 640) await page.getByRole("link", { name: "Settings of this project" }).click();
+  else await pick(page, "Settings");
+}
+
 /** The bar at the bottom, with what the owner decides now. */
 export const dock = (page: Page): Locator => page.locator("#dock");
 

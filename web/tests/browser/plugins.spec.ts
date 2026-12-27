@@ -378,7 +378,7 @@ test("a list of a plugin that leaves models out helps, and another name still go
   await takes(card, /Codex through t3-code/);
   const chosen = card.getByRole("region", { name: "Model and effort" });
   await expect(chosen).toContainText("T3 Code does not list all models. You can write another name.");
-  await chosen.getByRole("radio", { name: "<b>Large</b> gpt-large" }).check();
+  await chosen.getByRole("radio", { name: "<b>Large</b>" }).check();
   const efforts = chosen.getByRole("radiogroup", { name: "Effort" });
   await efforts.getByRole("radio", { name: "high" }).check();
   await expect(efforts.getByRole("radio", { name: "medium" })).toHaveCount(0);

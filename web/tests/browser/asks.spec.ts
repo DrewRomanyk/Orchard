@@ -3,7 +3,6 @@ import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
 import { about, audit, dock, expect, more, test, takes } from "./orchard.ts";
 
-const asksFor = "It asks for";
 const PLAN = "on your ChatGPT plan · Change";
 
 /** Something that the owner began would keep the page from loading itself again after an update. */
@@ -55,7 +54,7 @@ test("a choice that the owner takes back is no unfinished work", async ({ page, 
   const chosen = card.getByRole("region", { name: "Model and effort" });
   await chosen.getByRole("radio", { name: /GPT Large/ }).check();
   await expect(card).toContainText("Codex, gpt-large, ");
-  await chosen.getByRole("radio", { name: /takes by itself/ }).check();
+  await chosen.getByRole("radio", { name: "Default Codex chooses." }).check();
   await expect(card).toContainText(`Codex, ${PLAN}`);
   await loadsANewerPage(page, orchard);
 });
@@ -68,7 +67,7 @@ test("an effort that the model does not have any more can be taken away", async 
   const panel = page.getByRole("region", { name: "Continue Build" });
   await panel.getByRole("button", { name: "Change", exact: true }).click();
   await expect(panel).toContainText("This model has no choice of effort.");
-  await panel.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "As it is" }).click();
+  await panel.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "Default" }).click();
   await expect(panel).toContainText(`Codex, gpt-large, ${PLAN}`);
   await expect(panel.getByRole("radiogroup", { name: "Effort" })).toHaveCount(0);
   await dock(page).getByRole("button", { name: "Continue with Codex" }).click();
@@ -105,7 +104,7 @@ test("the next worker of a phase asks for the same, and an older choice is one t
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Codex/);
   await expect(start).toContainText(`Codex, ${PLAN}`);
-  await start.getByRole("button", { name: "As before: the model that Codex takes by itself, with low effort" }).click();
+  await start.getByRole("button", { name: "As before: the default model with low effort" }).click();
   await expect(start).toContainText(`Codex, low effort, ${PLAN}`);
   await expect(start.getByRole("button", { name: /As before/ })).toHaveCount(0);
   await expect(start.getByRole("region", { name: "Model and effort" })).toBeFocused();
@@ -183,14 +182,12 @@ test("the owner chooses the model of the Lead with its account, and it counts fr
   const change = page.getByRole("button", { name: "Change the Lead" });
   const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
   await change.click();
-  await expect(panel).toContainText(`${asksFor} the model and effort that Codex takes by itself.`);
-  await panel.getByText("Choose the model and the effort").click();
+  await expect(panel.getByRole("radio", { name: "Default Codex chooses." })).toBeChecked();
   await panel.getByRole("radio", { name: /GPT Large/ }).check();
   await panel.getByRole("button", { name: "Cancel" }).click();
   await change.click();
-  await expect(panel).toContainText(`${asksFor} the model and effort that Codex takes by itself.`);
+  await expect(panel.getByRole("radio", { name: "Default Codex chooses." })).toBeChecked();
 
-  await panel.getByText("Choose the model and the effort").click();
   await panel.getByRole("radio", { name: /GPT Large/ }).check();
   Object.assign(project.lead, { status: "working", run: { generation: 1, accountId: "acc-codex", startedAt: "2026-12-23T10:00:00Z", publication: 0, revision: 0 } });
   mock.changed([], [project.id]);
@@ -200,17 +197,42 @@ test("the owner chooses the model of the Lead with its account, and it counts fr
   await panel.getByRole("button", { name: "Save this Lead" }).click();
   await expect(panel).toHaveCount(0);
   await page.getByText("What it did and what it may do").click();
-  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("Asks forgpt-large, with the effort that Codex takes by itself");
+  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("Asks forgpt-large with the default effort");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ accountId: "acc-codex", asks: { model: "gpt-large" }, was: { accountId: "acc-codex", startsItself: false } });
 
   // The same choice is there when the owner comes back, and goes along as what they saw.
   await change.click();
-  await expect(panel).toContainText(`${asksFor} gpt-large, with the effort that Codex takes by itself.`);
+  await expect(panel.getByRole("radio", { name: "GPT Large" })).toBeChecked();
   await panel.getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(panel).toContainText(`${asksFor} the model and effort that Claude Code takes by itself.`);
+  await expect(panel.getByRole("radio", { name: "Default Claude Code chooses." })).toBeChecked();
   await panel.getByRole("button", { name: "Save this Lead" }).click();
   await expect(panel).toHaveCount(0);
   const { body } = orchard.sent().at(-1)!;
   expect(body.asks).toBeUndefined();
   expect(body.was).toEqual({ accountId: "acc-codex", startsItself: false, asks: { model: "gpt-large" } });
+});
+
+test("the most usual models stand first, the rest behind a tap, and the chosen one always in sight", async ({ page, orchard }) => {
+  const names = ["One", "Two", "Three", "Four", "Five", "Six"];
+  orchard.mock.offers.set("acc-codex", names.map((title) => ({ name: `gpt-${title.toLowerCase()}`, title, standsFor: `gpt-${title.toLowerCase()}-2026`, efforts: ["low"] })));
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await takes(card, /Codex/);
+  const models = card.getByRole("region", { name: "Model and effort" }).getByRole("group", { name: "Which model?" });
+  const called = () => models.getByRole("listitem").allTextContents();
+  await expect(models.getByRole("radio", { name: "Default Codex chooses." })).toBeChecked();
+  expect(await called()).toEqual(["DefaultCodex chooses.", "One", "Two", "Three"]);
+  await audit(page);
+  await card.getByRole("button", { name: "All models" }).press("Enter");
+  await expect(models.getByRole("radio", { name: "Six" })).toBeVisible();
+  await expect(models.getByRole("radio", { name: /^Another one/ })).toBeVisible();
+  await expect(card.getByRole("button", { name: "All models" })).toHaveCount(0);
+  await expect(models.locator("legend")).toBeFocused();
+  await models.getByRole("radio", { name: "Six" }).check();
+  await expect(card).toContainText("gpt-six");
+  // The list folds with the choices, and what is chosen does not go with the others.
+  await card.getByRole("button", { name: "Change", exact: true }).click();
+  await card.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(models.getByRole("radio", { name: "Six" })).toBeChecked();
+  expect(await called()).toEqual(["DefaultCodex chooses.", "One", "Two", "Three", "Six"]);
 });

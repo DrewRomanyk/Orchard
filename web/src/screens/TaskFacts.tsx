@@ -80,7 +80,7 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ...row(result, "Made", () => <When at={result!.at} />),
         ["Design", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by you, <When at={publication.at} /></> : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
-        ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} account={accountName(accounts, run!.accountId)} />),
+        ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} />),
         ...row(account, "Who pays", () => <Inert text={account!.pays} />),
         ...row(account, "Can reach", () => <Inert text={account!.reach} />),
         ...row(run, "Started", () => <When at={run!.startedAt} />),

@@ -27,9 +27,12 @@ test.beforeEach(({ orchard }) => { orchard.mock.artifacts.fill(); });
 test("a task lists its artifacts, and each opens beside it or as a page of its own", async ({ page, orchard }) => {
   const small = (page.viewportSize()?.width ?? 0) < 1000;
   await orchard.open("tasks/t-pays");
-  const list = page.getByRole("region", { name: "Beside this task" });
+  const list = page.getByRole("region", { name: "Linked to this task" });
   await expect(list.getByRole("listitem")).toHaveCount(2);
   await expect(list.getByRole("listitem").first()).toContainText("Needs you");
+  // Each says first what it is.
+  await expect(list.getByRole("link", { name: "Pull request #482 Show who pays before every start", exact: true })).toBeVisible();
+  await expect(list.getByRole("link", { name: "Flag who-pays", exact: true })).toBeVisible();
   await list.getByRole("link", { name: "who-pays" }).click();
   await expect(page.getByRole("heading", { name: "who-pays" })).toBeVisible();
   await expect(page.getByLabel("How it is now")).toBeVisible();
@@ -45,6 +48,26 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
   }
   await expect(page.getByRole("heading", { name: "who-pays" })).toBeHidden();
   await expect(list).toBeVisible();
+});
+
+test("where nobody works, one more thing is linked right at the list, and opens beside the task", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-pays?phase=t-pays-build");
+  const list = page.getByRole("region", { name: "Linked to this task" });
+  await expect(list.getByRole("heading", { name: "Linked to this task" })).toBeVisible();
+  await expect(list.getByRole("link", { name: "Flag who-pays", exact: true })).toBeVisible();
+  await audit(page);
+  const add = list.getByRole("button", { name: "Add" });
+  await add.click();
+  await expect(page.getByRole("dialog", { name: "Add an artifact" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+  await add.click();
+  const field = page.getByLabel("Paste a link or a path");
+  await field.fill("/home/kim/flags.json#menu");
+  await field.press("Enter");
+  await page.getByRole("button", { name: "Add it to this task" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "menu" })).toBeVisible();
 });
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {

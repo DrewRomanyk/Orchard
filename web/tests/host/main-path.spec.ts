@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { dock, sidebar, step, tapRow } from "../browser/orchard.ts";
+import { dock, sidebar, step, tapRow, toSettings } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("from an empty Orchard to an accepted branch", async ({ page, orchard }) => {
@@ -17,8 +17,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await page.getByLabel("Name of check 1").fill("Says something");
   await page.getByLabel("Command of check 1").fill("test -s README.md");
   await page.getByRole("button", { name: "Add project" }).click();
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  await tapRow(page.getByRole("menuitem", { name: "Settings" }));
+  await toSettings(page);
   await page.getByText("If a check wants to download something").click();
   await expect(page.locator("code").filter({ hasText: /^\/.*\/prepared\/j\d+$/ })).toBeVisible();
   await page.goBack();

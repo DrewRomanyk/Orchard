@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { needsYou, pick, sidebar, tapRow } from "../browser/orchard.ts";
+import { needsYou, pick, sidebar, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -87,8 +87,7 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await page.getByLabel("What do you want to think over?").fill("How do I begin?");
   await tap(page, "Send");
   await expect(main.getByText("make a task of it")).toBeVisible();
-  await tap(page, "More about this thread");
-  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
+  await turnIntoTask(page);
   await page.getByRole("radio", { name: /^ridgeline-web/ }).check();
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
   await tap(page, "Send");

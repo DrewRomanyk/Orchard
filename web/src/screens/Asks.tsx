@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, useState } from "react";
 
 import * as paths from "../api/paths.ts";
 import type { Account, Asks, Models, OfferedModel, Phase } from "../api/types.ts";
@@ -6,10 +6,10 @@ import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Field, More, Wait } from "../ui/parts.tsx";
+import { Field, Wait } from "../ui/parts.tsx";
 import { same } from "../ui/shown.ts";
 import { focusOn, useDraft, useRead } from "../ui/use.ts";
-import { Name } from "./Models.tsx";
+import { called } from "./called.ts";
 
 /** What the owner asks a tool for. An empty name of a model is one that they still have to write. */
 export interface Asking {
@@ -61,11 +61,9 @@ export const notNamed = ({ asks }: Asking): string | undefined =>
 export const sentAsks = ({ asks }: Asking): { asks?: Asks } => (same(asks, {}) ? {} : { asks });
 
 /** What a run is or was asked for, inside a sentence. */
-export function InWords({ asks: { model, effort }, account }: { asks: Asks; account: string }) {
-  if (model !== undefined && effort !== undefined) return <><code><Inert text={model} /></code> with <Inert text={effort} /> effort</>;
-  if (model !== undefined) return <><code><Inert text={model} /></code>, with the effort that <Inert text={account} /> takes by itself</>;
-  if (effort !== undefined) return <>the model that <Inert text={account} /> takes by itself, with <Inert text={effort} /> effort</>;
-  return <>the model and effort that <Inert text={account} /> takes by itself</>;
+export function InWords({ asks: { model, effort } }: { asks: Asks }) {
+  if (model === undefined && effort === undefined) return <>the default model and effort</>;
+  return <>{model === undefined ? "the default model" : <code><Inert text={model} /></code>} with {effort === undefined ? "the default" : <Inert text={effort} />} effort</>;
 }
 
 interface Choose {
@@ -76,35 +74,25 @@ interface Choose {
   onAsk: (next: Asking) => void;
   /** It starts while nobody looks on. A wrong name would fail then, so it has to be in the tool's list if there is one. */
   alone?: boolean;
+  /** Where the owner chose before. */
+  phase?: Phase | undefined;
 }
 
-/** What is chosen, always in sight, and behind a tap everything that could be. */
-export function ChooseAsks(choose: Choose) {
-  const { account, asking, alone } = choose;
-  if (account.kind === "stand_in") return null;
-  return (
-    <section aria-label="Model and effort" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
-      <p>It asks for {asking.asks.model === "" ? "a model that you still have to name" : <InWords asks={asking.asks} account={account.name} />}.</p>
-      {alone && <MayGo {...choose} />}
-      <More title="Choose the model and the effort">{() => <Offered {...choose} />}</More>
-    </section>
-  );
-}
-
-/** The same without saying it, because it stands right above. `phase` is where the owner chose before. */
-export function PickAsks({ phase, ...choose }: Choose & { phase?: Phase | undefined }) {
+/** The one place to choose a model and an effort. The Host asks the tool for its list once this is drawn, so it belongs behind a tap. */
+export function ChooseAsks({ phase, ...choose }: Choose) {
   const { account, asking, onAsk, alone } = choose;
   const here = useId();
   if (account.kind === "stand_in") return null;
   const before = phase?.chosenBefore?.find((one) => one.accountId === account.id)?.asks;
   return (
-    <section id={here} tabIndex={-1} aria-label="Model and effort" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
+    <section id={here} tabIndex={-1} aria-label="Model and effort" className="grid w-full grid-cols-[minmax(0,1fr)] justify-items-start gap-1.5">
       {before && !same(before, asking.asks) && (
         <Button variant="outline" className="h-auto max-w-full whitespace-normal" onClick={() => { onAsk({ asks: before, other: false }); focusOn(here); }}>
-          <span>As before: <InWords asks={before} account={account.name} /></span>
+          <span>As before: <InWords asks={before} /></span>
         </Button>
       )}
-      <Offered {...choose} />
+      {/* Another account has another list, which begins folded. */}
+      <Offered key={account.id} {...choose} />
       {alone && <MayGo {...choose} />}
     </section>
   );
@@ -125,16 +113,23 @@ function Offered(choose: Choose) {
 /** Every tool has these. */
 const USUAL = ["low", "medium", "high"];
 
+/** A tool names its most usual models first. So many stand there before the owner asks for all. */
+const FIRST = 3;
+
 function Pick({ group, account, asking: { asks, other }, onAsk, alone, offered: { models, why, cutBy } }: Choose & { offered: Models }) {
+  const list = useId();
   const listed = models.find((one) => one.name === asks.model);
+  const [all, showAll] = useState(false);
+  // One more would take no more room than the button.
+  const short = !all && models.length > FIRST + 1;
   const canWrite = !alone || models.length === 0 || cutBy !== undefined;
   const writes = canWrite && (other || (asks.model !== undefined && !listed));
   // Without a model it can be any of them, so any effort that one of them has can be asked for. Where some
   // are left out, it can also be one that nobody knows.
-  const all = cutBy !== undefined ? [] : [...new Set(models.flatMap((one) => one.efforts ?? []))];
-  const effortsOf = (model: OfferedModel | undefined) => model?.efforts ?? (all.length ? all : USUAL);
+  const known = cutBy !== undefined ? [] : [...new Set(models.flatMap((one) => one.efforts ?? []))];
+  const effortsOf = (model: OfferedModel | undefined) => model?.efforts ?? (known.length ? known : USUAL);
   const efforts = effortsOf(listed);
-  const sure = listed ? listed.efforts !== undefined : asks.model === undefined && all.length > 0;
+  const sure = listed ? listed.efforts !== undefined : asks.model === undefined && known.length > 0;
   const take = (model: OfferedModel | undefined) => {
     const { effort } = asks;
     // It would refuse one that it does not have.
@@ -144,20 +139,21 @@ function Pick({ group, account, asking: { asks, other }, onAsk, alone, offered: 
     <>
       {why !== undefined && <p className="quiet"><Inert text={why} /> You can still write a name.</p>}
       {cutBy !== undefined && <p className="quiet"><Inert text={cutBy} /> does not list all models. You can write another name.</p>}
-      <fieldset>
-        <legend className="font-semibold">Which model?</legend>
+      <fieldset className="w-full">
+        <legend id={list} tabIndex={-1} className="font-semibold">Which model?</legend>
         <Choices>
-          <Choice group={`model ${group}`} checked={!writes && asks.model === undefined} onChoose={() => take(undefined)} title={<>What <Inert text={account.name} /> takes by itself</>} />
-          {models.map((one) => (
-            <Choice key={one.name} group={`model ${group}`} checked={!writes && one === listed} onChoose={() => take(one)} title={<Name model={one} />} />
+          <Choice group={`model ${group}`} checked={!writes && asks.model === undefined} onChoose={() => take(undefined)} title="Default"><Inert text={account.name} /> chooses.</Choice>
+          {models.filter((one, i) => !short || i < FIRST || one === listed).map((one) => (
+            <Choice key={one.name} group={`model ${group}`} checked={!writes && one === listed} onChoose={() => take(one)} title={<Inert text={called(one, models)} />} />
           ))}
-          {canWrite && (
+          {canWrite && (!short || writes) && (
             <Choice group={`model ${group}`} checked={writes} onChoose={() => onAsk({ asks: { ...asks, model: "" }, other: true })} title="Another one">
               The name goes to <Inert text={account.name} /> as you write it, and it can refuse it.
             </Choice>
           )}
         </Choices>
       </fieldset>
+      {short && <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => { showAll(true); focusOn(list); }}>All models</Button>}
       {writes && (
         <Field label="Its name">
           {(ids) => <input {...ids} autoCapitalize="none" autoCorrect="off" spellCheck={false} value={asks.model ?? ""} onChange={(e) => onAsk({ asks: { ...asks, model: e.target.value.trim() }, other: true })} />}
@@ -171,7 +167,7 @@ function Pick({ group, account, asking: { asks, other }, onAsk, alone, offered: 
           <Segmented
             aria-label="Effort"
             // The first one is no word of a tool, because those have no space.
-            options={Object.fromEntries([[" ", "As it is"], ...efforts.map((word) => [word, <Inert text={word} />])])}
+            options={Object.fromEntries([[" ", "Default"], ...efforts.map((word) => [word, <Inert text={word} />])])}
             value={asks.effort ?? " "}
             onValueChange={(word) => onAsk({ asks: { ...(asks.model !== undefined && { model: asks.model }), ...(word !== " " && { effort: word }) }, other })}
           />

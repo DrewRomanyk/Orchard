@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Button } from "../components/button.tsx";
-import { Close } from "../components/icons.tsx";
+import { Close, Narrow, Widen } from "../components/icons.tsx";
 import { instead, isField, onTop } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
-import { closePanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { closePanel, fillWithPanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useWide } from "../ui/use.ts";
 import { useWalk } from "./lines.ts";
@@ -17,18 +17,26 @@ export interface Panel {
   /** What it is called, also while its title still loads. */
   name: string;
   body: ReactNode;
+  /** Whether it has the place of the page too. Absent if it never can. */
+  full?: boolean;
 }
 
 /** Whether there is room for the panel beside the page. Without it, the panel is there in place of the page. */
 export const useRoomForPanel = (): boolean => useWide("(min-width: 60rem)");
 
 const Whole = createContext(false);
+/** Whether the panel has the place of the page too, or could. */
+const Full = createContext<boolean | undefined>(undefined);
 
 /** Stays at the top of the panel, beside the button that closes it. In place of a page it is that page's title. `end` stands at its right. */
 export function PanelTitle({ name, end, children }: { name: string; end?: ReactNode; children: ReactNode }) {
+  const [walks, full] = [useWalk() !== undefined, useContext(Full)];
+  // The page has one title, and its own cannot be seen then.
+  const Heading = full ? "h1" : "h2";
+  const corner = full !== undefined ? walks ? "pr-42.5 touch:pr-46" : "pr-22.5 touch:pr-27" : walks ? "pr-33" : "pr-13";
   return (
-    <div className={`sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center justify-between gap-2 border-b border-border bg-background py-2 pl-4 ${useWalk() ? "pr-33" : "pr-13"}`}>
-      {useContext(Whole) ? <Title name={name} className="font-sans text-lg font-semibold tracking-normal">{children}</Title> : <h2 className="text-lg font-semibold">{children}</h2>}
+    <div className={`sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center justify-between gap-2 border-b border-border bg-background py-2 pl-4 ${corner}`}>
+      {useContext(Whole) ? <Title name={name} className="font-sans text-lg font-semibold tracking-normal">{children}</Title> : <Heading className="font-sans text-lg font-semibold tracking-normal">{children}</Heading>}
       {end}
     </div>
   );
@@ -48,9 +56,14 @@ export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">
 }
 
 /** `walk` leads on to the next decision, for whoever came here from Home. It lies over the title, where a link of the panel can stand too. */
-const Corner = ({ walk, className }: { walk: ReactNode; className: string }) => <div className={`pointer-events-none flex items-center justify-end gap-1.5 *:pointer-events-auto ${className}`}>{walk}<CloseIt /></div>;
+const Corner = ({ walk, full, className }: { walk: ReactNode; full?: boolean | undefined; className: string }) => <div className={`pointer-events-none flex items-center justify-end gap-1.5 *:pointer-events-auto ${className}`}>{walk}{full !== undefined && <FillIt full={full} />}<CloseIt /></div>;
 
 const CloseIt = () => <Button variant="ghost" size="icon" className="-scroll-mt-20" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
+
+function FillIt({ full }: { full: boolean }) {
+  const says = full ? "Back beside the page" : "Use the whole width";
+  return <Button variant="ghost" size="icon" aria-label={says} title={full ? `${says} (Esc)` : says} onClick={() => fillWithPanel(!full)}>{full ? <Narrow /> : <Widen />}</Button>;
+}
 
 /** In place of the page, where there is no room beside it. */
 export function PanelPage({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
@@ -65,30 +78,37 @@ export function PanelPage({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
   );
 }
 
-export function SidePanel({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
+/** `above` is what a page says on top, for one that has the page's place. */
+export function SidePanel({ panel: { at, name, body, full }, walk, above }: { panel: Panel; walk?: ReactNode; above?: ReactNode }) {
   const box = useRef<HTMLElement>(null);
-  useEscape(box);
+  useEscape(box, full);
+  // The title of the page would take the focus of an address that begins like this, and it cannot be seen.
+  useEffect(() => { if (full && document.activeElement === document.body) box.current?.focus({ preventScroll: true }); }, [full, at]);
   return (
-    <aside ref={box} aria-label={panel.name} tabIndex={-1} data-panel="" className="fixed inset-y-0 right-0 w-(--panel) border-l border-border bg-background font-sans text-base outline-none [--panel-top:0px]">
-      <Edge of={box} />
-      <Corner walk={walk} className="absolute top-2 right-2 z-2 h-8" />
-      <div key={panel.at} className="flex h-full flex-col overflow-y-auto overscroll-contain *:shrink-0">{panel.body}</div>
+    <aside ref={box} aria-label={name} tabIndex={-1} data-panel="" className={`fixed inset-y-0 right-0 flex flex-col bg-background font-sans text-base outline-none [--panel-top:0px] ${full ? "left-(--side)" : "w-(--panel) border-l border-border"}`}>
+      {!full && <Edge of={box} />}
+      {above}
+      <div className="relative min-h-0 flex-1">
+        <Corner walk={walk} full={full} className="absolute top-2 right-2 z-2 h-8" />
+        <div key={at} className="flex h-full flex-col overflow-y-auto overscroll-contain *:shrink-0"><Full value={full}>{body}</Full></div>
+      </div>
     </aside>
   );
 }
 
-/** Whoever writes on the page beside it means that field, and what lies above everything closes first. */
-function useEscape(box?: RefObject<HTMLElement | null>): void {
+/** Whoever writes on the page beside it means that field, and what lies above everything closes first. One that is `full` gets smaller first. */
+function useEscape(box?: RefObject<HTMLElement | null>, full = false): void {
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
       const at = document.activeElement;
       if (event.key !== "Escape" || event.isComposing || event.repeat || onTop() || isField(at) && box && !box.current?.contains(at)) return;
-      closePanel();
+      if (full) fillWithPanel(false);
+      else closePanel();
     };
     // Before a dialog hears it and is gone.
     addEventListener("keydown", press, true);
     return () => removeEventListener("keydown", press, true);
-  }, [box]);
+  }, [box, full]);
 }
 
 /** The focus goes into a panel that the owner opens on a page, and back to where it was. A page that brings one along keeps it. */
