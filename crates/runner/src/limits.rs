@@ -183,7 +183,7 @@ fn processes(running: u64, allowed: u64) -> io::Result<u64> {
 }
 
 /// Linux finds the running program even after an update replaced its file.
-fn this_program() -> io::Result<PathBuf> {
+pub(crate) fn this_program() -> io::Result<PathBuf> {
     match cfg!(target_os = "linux") {
         true => Ok("/proc/self/exe".into()),
         false => std::env::current_exe(),

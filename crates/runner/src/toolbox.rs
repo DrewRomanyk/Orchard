@@ -167,7 +167,7 @@ fn choice_for_npm(mise: &Path, home: &Path, private: &Path) -> Option<String> {
     // One that a killed Orchard left goes only if it is empty.
     let _ = fs::remove_dir(&empty);
     fs::create_dir(&empty).ok()?;
-    let mut command = std::process::Command::new(mise);
+    let mut command = crate::guard::own::command(mise);
     command
         .args([
             "--no-env",
@@ -659,7 +659,7 @@ fn question(name: &str) -> Vec<String> {
 }
 
 fn try_one(name: &str, launch: &Launch) -> Outcome {
-    let mut command = std::process::Command::new(&launch.program);
+    let mut command = crate::guard::own::command(&launch.program);
     command
         .args(&launch.args)
         .env_clear()

@@ -4,7 +4,7 @@
 use std::{
     env, fmt,
     io::ErrorKind,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
@@ -59,7 +59,7 @@ impl fmt::Debug for Token {
 /// for the owner, without anything that the command said, because that can hold a secret. Setting `stop` ends it with all that it started. Blocks.
 pub fn new_token(command: &[String], limit: Duration, stop: &AtomicBool) -> Result<Token, String> {
     let (program, args) = command.split_first().ok_or("There is no command.")?;
-    let mut asked = Command::new(program);
+    let mut asked = orchard_runner::guard::own::command(program);
     asked.args(args).stdin(Stdio::null());
     if let Some(home) = env::home_dir() {
         asked.current_dir(home);
