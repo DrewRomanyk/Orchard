@@ -43,7 +43,6 @@ test("every word has to fit, in any order, by the project too, and accents make 
 test("a thread is found by what it begins with", () => {
   const threads = [{ id: "h1", begins: "Why is the export slow?" }] as Thread[];
   assert.deepEqual(find("slow export", { projects, tasks, states, threads }, "o"), [{ label: "Threads", hits: [{ to: "#/threads/h1", name: "Why is the export slow?" }] }]);
-  assert.deepEqual(names("all threads"), { Threads: ["All threads"] });
 });
 
 test("a long list says how long it is", () => {

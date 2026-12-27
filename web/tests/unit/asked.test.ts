@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActsThen, ArtifactAction, AskedOutside } from "../../src/api/types.ts";
-import { openRequest, requestFacts, requestNeedsYou, requestSaid } from "../../src/ui/asked.ts";
+import { actionColor, openRequest, requestFacts, requestNeedsYou, requestSaid } from "../../src/ui/asked.ts";
 import { actsMore, actsThen } from "../../src/ui/words.ts";
 import { ruleSaid, standing, whoIn, withWho } from "../../src/ui/kinds.ts";
 
@@ -81,4 +81,14 @@ test("only more that can happen by itself is news, or the same action if it does
   assert.equal(actsMore([merge], [close, merge]), true);
   assert.equal(actsMore([merge], [close]), true);
   assert.equal(actsMore([merge], [{ ...merge, shown: "k2" }]), true);
+});
+
+test("an action has the color of work until it ends, and that of a failure only if it did not happen", () => {
+  assert.equal(actionColor({ state: "running" }), "bg-working");
+  assert.equal(actionColor({ state: "asked" }), "bg-working");
+  for (const state of ["sending", "asked", "running"] as const) assert.equal(actionColor({ state: "asked", request: { state } }), "bg-working", state);
+  assert.equal(actionColor({ state: "did" }), "bg-done");
+  assert.equal(actionColor({ state: "asked", request: { state: "happened" } }), "bg-done");
+  for (const state of ["failed", "no_answer"] as const) assert.equal(actionColor({ state: "asked", request: { state } }), "bg-destructive", state);
+  for (const state of ["refused", "unsure", "did_not"] as const) assert.equal(actionColor({ state, request: { state: "sending" } }), "bg-destructive", state);
 });
