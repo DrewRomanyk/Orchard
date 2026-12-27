@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { dock, needsYou, step } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test.use({ prepared: true });
@@ -11,22 +12,24 @@ for (const which of ["first", "second"]) {
     expect(branches()).toEqual(["main"]);
     await orchard.open("needs-you");
     const main = page.getByRole("main");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("4 things need you");
-    for (const what of ["Question:", "Continue Implement", "Read and approve the design"]) await expect(main.getByRole("link", { name: what })).toBeVisible();
+    await needsYou(page, 4);
+    for (const what of ["Question:", "Continue:", "Design:"]) await expect(main.getByRole("link", { name: what })).toBeVisible();
 
-    await main.getByRole("link", { name: "Review the result of Implement" }).click();
+    await main.getByRole("link", { name: "Result:" }).click();
+    await page.getByRole("link", { name: "Open task" }).click();
     // One check of the demo fails on purpose, so the page asks again.
-    await page.getByRole("button", { name: /^Accept commit/ }).click();
-    await page.getByRole("button", { name: /^Accept [0-9a-f]{7} despite the checks$/ }).click();
-    await expect(page.getByRole("button", { name: /Implement Done/ })).toBeVisible();
-    await expect.poll(branches).toContainEqual(expect.stringMatching(/^orchard\/.*show-hours-in-long-durations-implement$/));
+    await dock(page).getByRole("button", { name: "Accept despite the checks…" }).click();
+    await dock(page).getByRole("button", { name: "Accept despite the checks", exact: true }).click();
+    await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, done$/);
+    await expect.poll(branches).toContainEqual(expect.stringMatching(/^orchard\/.*show-free-places-before-signing-in-implement$/));
 
     await page.goto(`${orchard.url}#/needs-you`);
     await main.getByRole("link", { name: "Question:" }).click();
-    const card = page.getByRole("article", { name: "Should the time left be rounded up or cut off?" });
+    await page.getByRole("link", { name: "Open task" }).click();
+    const card = page.getByRole("article", { name: "What does a member get who cancels later?" });
     await card.getByRole("radio").first().check();
-    await card.getByRole("button", { name: "Record for r1" }).click();
-    await page.getByRole("region", { name: "Continue Implement" }).getByRole("button", { name: "Continue with Stand-in" }).click();
-    await expect(page.getByRole("button", { name: /^Accept commit/ })).toBeVisible();
+    await dock(page).getByRole("button", { name: "Answer and continue" }).click();
+    // Nobody taps to continue. The same phase goes on with the same agent.
+    await expect(page.getByRole("region", { name: "What else there is" }).getByRole("link", { name: "The result of Implement" })).toBeVisible();
   });
 }

@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
-import { changedFiles, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
+import { testsWith } from "./rust-files.mjs";
+import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -134,15 +135,17 @@ function checksOnPage(page) {
   return [...table.matchAll(/^\| [^|]+ \| `([^`]+)` \|$/gm)].map(m => m[1]);
 }
 
-// A worker learns the same commands from its skill as the owner does from the page.
+// A worker learns the same commands from the repository as the owner does from the page.
 function checkCommands() {
-  const [page, skill] = ["docs/first-tasks/README.md", "packs/orchard/skills/work-on-orchard/SKILL.md"];
+  const [page, worker] = ["docs/first-tasks/README.md", "docs/first-tasks/worker.md"];
+  const skill = "packs/orchard/skills/work-on-orchard/SKILL.md";
+  assert(read(skill).includes(worker), skill + " must point to " + worker);
   const given = checksOnPage(page);
-  const blocks = [...read(skill).matchAll(/^ *```sh\n([\s\S]*?)^ *```$/gm)];
-  assert.equal(blocks.length, 1, skill + " needs one block with the commands");
+  const blocks = [...read(worker).matchAll(/^ *```sh\n([\s\S]*?)^ *```$/gm)];
+  assert.equal(blocks.length, 1, worker + " needs one block with the commands");
   const told = blocks[0][1].trim().split(/\n\s*/);
   assert(given.length > 0, page + " has to list the checks");
-  assert.deepEqual(told, given, skill + " and " + page + " have to name the same checks");
+  assert.deepEqual(told, given, worker + " and " + page + " have to name the same checks");
 }
 
 // `check.mjs --changed` must never leave out what a change can break.
@@ -151,7 +154,8 @@ function checkChoice() {
   const all = Object.keys(uses).sort();
   const some = (...names) => names.map(name => "orchard-" + name);
   assert.ok(["host", "task", "work"].every(name => EVERY_SPEC.includes(name)));
-  for (const [files, rust, others, specs] of [
+  assert.ok(["jira-ticket", "pull-request"].every(name => EVERY_KIND.includes(name)));
+  for (const [files, rust, others, specs, kinds = []] of [
     [[], [], []],
     [["README.md", "docs/handoff.md", "web/AGENTS.md"], [], []],
     [["docs/decisions/005-join.md"], some("host"), []],
@@ -165,18 +169,32 @@ function checkChoice() {
     [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
     [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
+    [["kinds/jira-ticket/words.mjs"], some("host", "packs"), ["contracts", "web"], ["artifacts"], ["jira-ticket"]],
+    [["kinds/pull-request/README.md", "kinds/jira-ticket/cases/find.json"], some("host", "packs"), ["contracts", "web"], ["artifacts"], ["jira-ticket", "pull-request"]],
+    [["kinds/flag-file/main.mjs", "kinds/gone/check.mjs", "kinds/README.md"], some("host", "packs"), ["contracts", "web"], ["artifacts"]],
     [["web/tests/browser/work.spec.ts"], [], ["web"], ["work"]],
     [["web/src/frame/find.ts"], [], ["web"], EVERY_SPEC],
     [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
     [["web/src/api/generated.ts"], [], ["page", "web"], EVERY_SPEC],
     ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
-      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"], EVERY_SPEC]),
+      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"], EVERY_SPEC, EVERY_KIND]),
   ]) {
     const need = whatToCheck(files, uses);
     assert.deepEqual(need.rust, rust, files.join());
     assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"].filter(name => need[name]), others, files.join());
+    assert.deepEqual(need.kinds, kinds.toSorted(), files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
+  // A journey needs only itself, and a part needs all that have it. Together with other code the crate has to be tested.
+  const journeys = (...files) => whatToCheck(files, uses, file => testsWith(process.cwd(), packages, file));
+  const names = need => need.tests.map(one => one.target);
+  const alone = journeys("journeys/answer-once.rs", "README.md");
+  assert.deepEqual([alone.rust, alone.killed, names(alone)], [[], false, ["answer-once"]]);
+  assert(journeys("journeys/program/mod.rs").killed && journeys("journeys/killed-host.rs").killed);
+  assert.deepEqual(journeys("journeys/answer-once.rs", "crates/host/src/feed.rs").rust, some("host", "store"));
+  // The Host's own tests take this one in too.
+  assert.deepEqual(journeys("journeys/older_store.rs").rust, some("host", "store"));
+  assert.deepEqual(journeys("journeys/from-41.sql").rust, some("host", "store"));
   // Rust code that takes in a file from elsewhere has to be tested when that file changes.
   for (const file of execFileSync("git", ["ls-files", "crates", "journeys"], { encoding: "utf8" }).split("\n")) {
     if (!file.endsWith(".rs") || !existsSync(file)) continue;

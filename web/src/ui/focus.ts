@@ -1,0 +1,68 @@
+import { useEffect } from "react";
+
+// What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
+
+/** Whether somebody types into this. */
+export const isField = (one: Element | null): one is HTMLElement =>
+  one instanceof HTMLTextAreaElement || one instanceof HTMLSelectElement || (one instanceof HTMLInputElement && !["radio", "checkbox", "button"].includes(one.type)) || (one instanceof HTMLElement && one.isContentEditable);
+
+/** What lies on top of the page and has the keyboard. One that is closing does not count any more. */
+export const onTop = (): Element | undefined => [...document.querySelectorAll("[role=dialog][data-open], [role=menu][data-open]")].at(-1);
+
+/** Whether the owner writes in another field by now than the one they were in. Nobody can see what they do in a panel's frame, so that counts too. */
+export const writesElsewhere = (from?: Element | null): boolean => {
+  const now = document.activeElement;
+  return now !== from && (isField(now) || now instanceof HTMLIFrameElement);
+};
+
+/** Whether a screen reader says nothing of what comes here, because something above the page hides it. Then `say` has to say it. */
+export const isUnheard = (el: Element | null): boolean => el?.closest("[aria-hidden=true]") != null;
+
+/**
+ * Safari gives the focus to no button, link or box that is clicked, and takes it from what had it. Everything here that
+ * gives the focus back asks what had it, so a click gives it there too.
+ * https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/button#clicking_and_focus
+ */
+export function focusOnClick(): void {
+  addEventListener("click", ({ target, isTrusted }) => {
+    const one = isTrusted && target instanceof Element && target.closest<HTMLElement>("button, a[href], summary, input");
+    // What the tap opened can have the focus by now. Only one that went to nothing, or to a box around, is missing.
+    if (one && one !== document.activeElement && document.activeElement?.contains(one)) one.focus({ preventScroll: true, focusVisible: false });
+  }, true);
+}
+
+let missed: HTMLElement | undefined;
+
+/** Gives the focus to something that came by itself, unless the owner is in something above it. */
+export function arrive(el: HTMLElement | null | undefined, options: FocusOptions = { preventScroll: true }): void {
+  if (!el) return;
+  const top = onTop();
+  missed = top && !top.contains(el) ? el : undefined;
+  if (!missed) el.focus(options);
+}
+
+/** Where the focus goes once nothing lies above the page and the place that had it is gone: to what came meanwhile, or to the title. */
+export const instead = (): HTMLElement | null => came() ?? title();
+
+/** Where the focus goes from something above the page that led to another page. That page can have taken it for a place of its own. */
+export const landed = (): HTMLElement | false | null => (document.activeElement?.closest("#main") ? false : instead());
+
+export const title = (): HTMLElement | null => document.querySelector<HTMLElement>("#main h1");
+
+/** What came while something lay above the page. If nobody can see it by now, the title says where the owner is. */
+export const came = (): HTMLElement | null => (missed && !missed.checkVisibility() ? title() : missed ?? null);
+
+/** Rows that went away by themselves with the focus, and whose list finds it a new place in a moment. */
+export const placing = new Set<object>();
+
+/** Belongs into everything that lies above the page. What had the focus before can be gone when it closes, and nothing would have it then. */
+export function LeavesFocus(): null {
+  useEffect(() => () => void setTimeout(() => {
+    // Also not before one that is still closing has gone, because it decides itself where the focus goes.
+    if (document.querySelector("[role=dialog], [role=menu]")) return;
+    // Safari runs this a fifth of a second late. The row that got the focus back can have gone by then.
+    if (document.activeElement === document.body && !placing.size) instead()?.focus({ preventScroll: true });
+    missed = undefined;
+  }), []);
+  return null;
+}

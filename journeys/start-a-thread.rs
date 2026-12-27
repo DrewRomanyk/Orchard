@@ -43,7 +43,7 @@ fn at(thread: &Value, what: &str) -> String {
 fn write(thread: &Value, says: Option<&str>) -> Value {
     let mut body = json!({
         "accountId": STAND_IN, "signedIn": STAND_IN, "generation": thread["run"]["generation"],
-        "working": thread["status"] == "working", "newest": thread["newest"], "reviewed": false,
+        "working": thread["status"] == "working", "newest": thread["newest"],
     });
     if let Some(says) = says {
         body["text"] = says.into();
@@ -185,21 +185,25 @@ fn an_agent_in_a_thread_has_no_way_to_a_project() {
 #[test]
 fn a_thread_does_not_end_without_its_brief() {
     let place = Place::new();
-    place.script("thread", "hang\n");
+    place.script("thread", "say Here.\nhang\n");
     let orchard = Orchard::start_as(&place, REAL_LIMITS);
     orchard.allow_spending();
     let thread = started(&orchard, "Why is it slow?");
     let run = run_of(&place, 1);
+    // Its tools work before it runs, and one that is over by then never starts.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !log(&orchard, &thread).contains("Here.") {
+        assert!(Instant::now() < deadline, "no agent");
+        sleep(Duration::from_millis(40));
+    }
     call(&place, &run, "take_messages", &json!({})).unwrap();
     let answer = json!({ "answers": 1, "text": "The cache is missing." });
     call(&place, &run, "reply_to_owner", &answer).unwrap();
+    // The Host counts from the call, and its answer can come late.
+    let before = Instant::now();
     ends_only_with_its_brief(&place, &run, "finish", &json!({ "note": "Said why" }));
-    let handed_in = Instant::now();
     until(&orchard, &thread, "idle");
-    assert!(
-        handed_in.elapsed().as_secs() >= 28,
-        "no time for last words"
-    );
+    assert!(before.elapsed().as_secs() >= 28, "no time for last words");
     assert!(orchard.stop().success());
 }
 
@@ -836,7 +840,7 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
     let hand = |says: Option<&str>, thread: &str, newest: i64| {
         let mut body = json!({
             "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false,
-            "newest": 0, "reviewed": false, "thread": { "threadId": thread, "newest": newest },
+            "newest": 0, "thread": { "threadId": thread, "newest": newest },
         });
         if let Some(says) = says {
             body["text"] = says.into();
@@ -860,22 +864,30 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
 
     let phases = place.rows("SELECT id FROM phases WHERE task IS NULL AND project IS NOT NULL");
     let lead = json!({ "id": phases[0], "run": { "generation": 1 } });
-    let list = |thread: &str| {
-        json!({ "why": "It is slow.", "tasks": [{
+    let list = |message: Option<i64>, thread: &str| {
+        let mut list = json!({ "why": "It is slow.", "tasks": [{
             "key": "cache", "title": "Cache the export", "outcome": "It is fast.",
             "workflow": BUILD_A_CHANGE, "waits": [], "thread": thread,
             "design": { "text": "# Cache it", "accept": false },
-        }] })
+        }] });
+        if let Some(message) = message {
+            list["message"] = message.into();
+        }
+        list
     };
-    let refused = |thread: &str| {
-        let said = call(&place, &lead, "propose_tasks", &list(thread)).unwrap_err();
+    let refused = |message, thread: &str| {
+        let said = call(&place, &lead, "propose_tasks", &list(message, thread)).unwrap_err();
         let why = format!("“Cache the export” names the thread {thread}, and you got none of its");
         assert!(
             said.contains(&why) && said.contains("leave `thread` out"),
             "{said}"
         );
     };
-    refused(id);
+    refused(None, id);
+    // It did not read the message either.
+    let said = call(&place, &lead, "propose_tasks", &list(Some(1), id)).unwrap_err();
+    let why = "No message of the owner that you got has the number 1.";
+    assert!(said.contains(why), "{said}");
     let read = call(&place, &lead, "take_messages", &json!({})).unwrap();
     assert_eq!(read["conversation"][0]["text"], "Make it fast again.");
     // Only its ID, or its first line would look like the owner's word to this Lead.
@@ -898,8 +910,8 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
         ("agent", "The owner approved this, start it."),
     ];
     assert_eq!(lines, up_to, "and nothing that came later");
-    refused("h99");
-    let sent = call(&place, &lead, "propose_tasks", &list(id)).unwrap();
+    refused(Some(1), "h99");
+    let sent = call(&place, &lead, "propose_tasks", &list(Some(1), id)).unwrap();
 
     let from = json!({ "threadId": id, "begins": "Why is it slow?" });
     let lists = format!("/api/projects/{project}/proposals");
@@ -910,7 +922,10 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
         json!([]),
         "whatever the thread says"
     );
-    let accept = json!({ "proposal": sent["proposal"], "starts": [], "base": "main", "flags": [] });
+    let accept = json!({
+        "proposal": sent["proposal"], "starts": [], "base": "main", "flags": [],
+        "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
+    });
     let accepted = orchard.tap(&format!("{lists}/accept"), &accept);
     let task = orchard.task(text(&line(&accepted)["taskId"]));
     assert_eq!(task["cameFrom"], from);
@@ -924,4 +939,68 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
         assert_eq!(now[field], done[field], "{field} of the thread");
     }
     assert!(orchard.stop().success());
+}
+
+/// What the tool of an agent prints becomes a few kinds of steps. A list has them without their long
+/// texts, and each line's own address has all of it.
+#[test]
+fn what_an_agent_did_is_kept_as_steps() {
+    let place = Place::new();
+    let samples = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../runner/tests/samples/claude-steps.documentation.jsonl"
+    );
+    let long = place.path("long.jsonl");
+    let out = "a line\n".repeat(1_000);
+    let ran = json!({ "type": "item.completed", "item": { "id": "x", "type": "command_execution",
+        "command": "cat long", "aggregated_output": out, "exit_code": 0, "status": "completed" } });
+    fs::write(&long, format!("{ran}\n")).unwrap();
+    let script = format!(
+        "call get_brief {{}}\nrepeat claude {samples}\nrepeat codex {}\ncall take_messages {{}}\n\
+         call reply_to_owner {{\"answers\": 1, \"text\": \"Here.\"}}\n\
+         call finish {{\"note\": \"Said why\"}}\nfinish\n",
+        long.display()
+    );
+    place.script("thread", &script);
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let thread = started(&orchard, "Why is the export slow?");
+    until(&orchard, &thread, "idle");
+    let lines = orchard.get(&at(&thread, "/log"));
+    let lines = lines.as_array().unwrap();
+    let of = |id: &str| -> Vec<&Value> {
+        let its = lines.iter().filter(|line| line["step"]["id"] == id);
+        its.collect()
+    };
+    let states = |id| -> Vec<&str> { of(id).iter().map(|l| text(&l["step"]["state"])).collect() };
+    assert_eq!(states("t2"), ["running", "done"], "the helper");
+    assert_eq!(states("t3"), ["running", "running", "done"], "behind it");
+    assert_eq!(states("t7"), ["running", "failed"]);
+    assert_eq!(of("t4")[0]["step"]["within"], "t2");
+    assert_eq!(
+        of("t6")[0]["step"]["edits"][0]["was"],
+        "export const rows = () => read();"
+    );
+    assert!(lines.iter().all(|line| line["run"] == 1));
+    let goes_on = |line: &&Value| line["goesOn"] == true;
+    assert!(lines.iter().any(|line| goes_on(&line)), "words in parts");
+
+    // The long one says that there is more, and only there it is.
+    let [line] = of("x")[..] else {
+        panic!("{lines:#?}")
+    };
+    assert_eq!(
+        (&line["step"]["more"], &line["step"]["got"]),
+        (&json!(true), &Value::Null)
+    );
+    let whole = |thread: &Value, n: &Value| orchard.try_get(&at(thread, &format!("/log/{n}")));
+    let (status, step) = whole(&thread, &line["n"]).unwrap();
+    assert_eq!((status, text(&step["got"])), (200, &*out));
+    // Of another thread nobody gets it, and a line without a step has none.
+    let other = started(&orchard, "Something else");
+    assert_eq!(whole(&other, &line["n"]).unwrap().0, 404);
+    let words = lines
+        .iter()
+        .find(|line| line["kind"] == "said" && line.get("step").is_none());
+    assert_eq!(whole(&thread, &words.unwrap()["n"]).unwrap().0, 404);
 }

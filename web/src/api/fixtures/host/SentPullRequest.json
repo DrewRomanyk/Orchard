@@ -68,6 +68,7 @@
   },
   {
     "address": "https://github.com/tide/timer/pull/7",
+    "allowedBy": "Orchard opens a pull request by itself.",
     "artifactId": "a1",
     "base": "next",
     "branch": "orchard/t1-alarms",
@@ -95,6 +96,7 @@
     },
     "stands": "open",
     "state": "opened",
-    "title": "Alarms"
+    "title": "Alarms",
+    "wish": "w1"
   }
 ]

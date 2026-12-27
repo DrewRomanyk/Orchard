@@ -19,7 +19,7 @@ use super::{
     Orchard, Reply, SPACE, fault,
     kinds::{self, Known, scalar},
     nothing_here,
-    owner::{Did, did, outdated, tap},
+    owner::{Did, did, outdated, refused, tap},
     runs::now,
     show::moment,
 };
@@ -107,6 +107,10 @@ impl Orchard {
         self.still_named(artifact, &action, &given).await?;
         // Only a run that is there before the ask is known to belong to somebody else.
         if (action.later.iter()).any(|later| later.parts().next().is_some()) {
+            // Nothing outside is asked for an archived project either.
+            if self.store.only_archived(SPACE, artifact).await? {
+                return Err(refused(store::Refusal::ProjectArchived));
+            }
             self.look_with(&turn, &all, artifact).await?;
             let now = self.store.artifact(SPACE, artifact).await?;
             there = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
@@ -239,6 +243,7 @@ impl Orchard {
             end.entry = entry.as_deref();
             end.made = made.as_ref().map(|made| MadeArtifact {
                 theirs: &made.id,
+                place: made.place.as_deref(),
                 title: &made.title,
                 link: made.link.as_deref(),
             });
@@ -325,39 +330,39 @@ impl Orchard {
         let there = self.store.action(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("action"))?;
         let whole = self.store.artifact(SPACE, &there.artifact).await?;
-        let whole = whole.ok_or_else(|| nothing_here("artifact"))?.artifact;
+        let whole = whole.ok_or_else(|| nothing_here("artifact"))?;
         let kinds = self.all_kinds().await?;
-        let all = self.actions_here(kinds.named(&whole.kind), &whole).await?;
+        let known = kinds.named(&whole.artifact.kind);
+        let all = actions_here(known, &whole.artifact, &whole.actions);
         let one = all.into_iter().find(|one| one.id == id);
         Ok(one.unwrap_or_else(|| shown(there)))
     }
+}
 
-    pub(super) async fn actions_here(
-        &self,
-        known: Option<&Arc<Known>>,
-        there: &store::ArtifactView,
-    ) -> Reply<Vec<ArtifactAction>> {
-        let all = self.store.actions_of(SPACE, &there.id).await?;
-        let tries = all.iter().map(|one| tries(one, &all)).collect::<Vec<_>>();
-        let shown = all.into_iter().zip(tries).map(|(view, tries)| {
-            let same_as = known
-                .filter(|_| view.state == store::ActionState::Asks)
-                .and_then(|known| {
-                    let action = known.action_at(there, &view.action)?;
-                    let given = action.given(&view.input);
-                    known.same_as(there, (&action, &given))
-                });
-            let mut one = ArtifactAction {
-                same_as,
-                ..shown(view)
-            };
-            if let Some(request) = &mut one.request {
-                request.tries = tries;
-            }
-            one
-        });
-        Ok(shown.collect())
-    }
+/// Each with what the owner can still do about it, in the words of its kind.
+pub(super) fn actions_here(
+    known: Option<&Arc<Known>>,
+    there: &store::ArtifactView,
+    all: &[store::ActionView],
+) -> Vec<ArtifactAction> {
+    let shown = all.iter().map(|view| {
+        let same_as = known
+            .filter(|_| view.state == store::ActionState::Asks)
+            .and_then(|known| {
+                let action = known.action_at(there, &view.action)?;
+                let given = action.given(&view.input);
+                known.same_as(there, (&action, &given))
+            });
+        let mut one = ArtifactAction {
+            same_as,
+            ..shown(view.clone())
+        };
+        if let Some(request) = &mut one.request {
+            request.tries = tries(view, all);
+        }
+        one
+    });
+    shown.collect()
 }
 
 /// The words of the kind for exactly this one, as the owner reads them before the yes.

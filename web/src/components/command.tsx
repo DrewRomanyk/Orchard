@@ -45,7 +45,7 @@ export function CommandDialog({ open, onOpenChange, description, finalFocus, onP
   onOpenChange: (open: boolean) => void;
   description: string;
   /** What takes the focus afterwards. `from` had it before, if it is still there. Without this it goes back. */
-  finalFocus?: (from: HTMLElement | null) => HTMLElement | null;
+  finalFocus?: (from: HTMLElement | null) => HTMLElement | false | null;
 }) {
   // Each search starts empty, also if it is opened again while the last one is still fading out.
   const [{ was, round, from }, setRound] = useState({ was: open, round: 0, from: null as Element | null });
@@ -54,7 +54,8 @@ export function CommandDialog({ open, onOpenChange, description, finalFocus, onP
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent finalFocus={() => {
-        const there = from?.isConnected && !from.closest("[data-closed]") ? from as HTMLElement : null;
+        // It can still be there and have made room meanwhile, as the bar on a small screen does.
+        const there = from?.checkVisibility() && !from.closest("[data-closed]") ? from as HTMLElement : null;
         return (finalFocus ? finalFocus(there) : there) ?? true;
       }} showCloseButton={false} className="top-[12dvh] flex max-h-[min(30rem,76dvh)] max-w-xl translate-y-0 flex-col gap-0 overflow-hidden p-0">
         <DialogTitle className="sr-only">{search.title}</DialogTitle>

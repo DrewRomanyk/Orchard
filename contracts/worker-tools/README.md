@@ -12,6 +12,7 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [read_artifact](read_artifact.schema.json) | both | no |
 | [link_artifact](link_artifact.schema.json) | both | no |
 | [propose_action](propose_action.schema.json) | both | no |
+| [create_artifact](create_artifact.schema.json) | both | no |
 | [wait_for](wait_for.schema.json) | worker | yes |
 | `read_plan`, with a [part](read_part.schema.json) | Lead | no |
 | [answer_question](answer_question.schema.json) | Lead | no |
@@ -25,7 +26,10 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 
 - No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for [one session](../runner/README.md#one-session-has-the-tools).
 - The schema that an agent sees is simpler than the contract, because model providers refuse references and conditions. The tool's description names the conditions, and the Host applies all of them. The [checker](../../crates/host/src/schema.rs) refuses a schema with a keyword that it does not know.
-- `read_plan` leaves out accounts of a plugin, because nothing starts by itself there, and never says who is signed in.
+- The listing omits `task` for a worker linking its own artifact and requires it for a Lead. Only workers see `onlyThisPhase`. Threads have no message IDs to mark in `finish`. The Host still reads the original fields.
+- `read_plan` never says who is signed in. It leaves plugin accounts for the owner to choose when [accepting the list](../proposal/README.md).
+
+[Measure what each role sees](field-notes.md), including the first two replies.
 
 ## Things outside
 
@@ -34,6 +38,8 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 What changed there comes with `take_messages` in `artifacts`. Each has an ID for `handled`, as a message does. `was` and `is` are the values of a closed field. The title, the values of any other field and the entry stand in `othersWrote`. With `doneHere` no stranger did it: it names the action through Orchard that it came of, and who let that happen.
 
 `propose_action` leaves a [draft](../artifact/README.md#who-may-trigger-it) for the owner. If a rule of theirs lets this agent do it, Orchard looks once more and does it at once, and the answer says how it went. `programSaid` in it can be words of others. A proposal is refused unless `reading` is the present one, so nobody proposes something for a state that they did not see. It is also refused if an input [has to name an entry](../artifact/README.md#an-input-that-names-an-entry) and does not. The same proposal twice is one, and at most ten wait at an artifact. `earlier` in the answer of `read_artifact` says how each stands, and never what the program said about it, because those can be words of others.
+
+`create_artifact` [asks for a pull request](../artifact/README.md#an-agent-asks-for-one) with the work of the task. A worker calls it before `finish_phase`. It opens nothing, also if the owner gave the right for it: that counts only once they accepted all of the task.
 
 **`asked` is no `did`.** Some actions only [ask for something](../artifact/README.md#an-action-whose-outcome-comes-later), such as a comment that makes a bot merge. Their state is `asked`, in the answer of `propose_action` and in `earlier`, and `request` beside it says what became of it: `asked`, `running`, `happened`, `failed` or `no_answer`. Orchard follows it itself and tries it again if the owner's rule says so, so an agent never asks twice. It can wait for the news `request.happened`, `request.failed` and `request.no_answer`. Their `request` says what failed and why, and the link to the job stands in `othersWrote`.
 
@@ -48,7 +54,7 @@ Rules of the [Host](../../crates/core/src/review.rs) that no schema can see, abo
 
 ## The Lead and a result
 
-If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides.md) of a phase, `take_messages` names each new one in `results`. The Lead reads every part with `read_result` and then answers once with `answer_result`.
+If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides.md) of a phase, `take_messages` names each new one in `results`. The Lead reads every part with `read_result` and then answers once with `answer_result`. Omit `part` for the first part.
 
 - **A yes is refused until this run was given every part.** Agent tools cut a long answer without a word, so no part has more than 20,000 bytes. What the worker says of its own work comes last, under names that say so.
 - A change with more than 60,000 bytes, a file that is not text, and a change that Orchard cannot read go to the owner.

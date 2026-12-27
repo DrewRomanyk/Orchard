@@ -68,7 +68,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"asks":[],"plugins":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
+            r#"{"items":[],"sorted":"blocking","lines":[],"asks":[],"plugins":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -704,6 +704,17 @@ async fn no_credential_works_on_the_other_side() {
 /// What each route does behind the Host, as the stand-in notes it.
 const DOES: &[(&str, &str)] = &[
     ("GET /api/inbox", ""),
+    ("POST /api/inbox/sorted", "Drew sort_inbox Oldest 1"),
+    ("POST /api/inbox/looked-at", "Drew look_at_answers r1 r2 1"),
+    (
+        "POST /api/projects/:id/priority",
+        "Drew set_project_priority x 1",
+    ),
+    (
+        "POST /api/initiatives/:id/priority",
+        "Drew set_initiative_priority x 1",
+    ),
+    ("POST /api/tasks/:id/priority", "Drew set_task_priority x 1"),
     ("GET /api/projects", ""),
     ("GET /api/accounts", ""),
     ("GET /api/accounts/:id/models", "models x"),
@@ -771,6 +782,7 @@ const DOES: &[(&str, &str)] = &[
         "GET /api/threads/:id/log",
         "thread_log x LogPart { after: None, before: None }",
     ),
+    ("GET /api/threads/:id/log/:n", "thread_step x 1"),
     ("POST /api/threads", "Drew start_thread 1"),
     ("POST /api/threads/:id/messages", "Drew write_in_thread x 1"),
     ("POST /api/threads/:id/stop", "Drew stop_thread x 1"),
@@ -784,11 +796,13 @@ const DOES: &[(&str, &str)] = &[
         "Drew throw_away_draft x 1",
     ),
     ("GET /api/repository", "repository c1"),
+    ("GET /api/folders", "folders Some(\"c1\")"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
         "GET /api/projects/:id/lead/log",
         "lead_log x LogPart { after: None, before: None }",
     ),
+    ("GET /api/projects/:id/lead/log/:n", "lead_step x 1"),
     ("GET /api/projects/:id/lead/notes", "lead_notes x"),
     (
         "GET /api/projects/:id/lead/messages",
@@ -799,6 +813,14 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/pause", "pausing x"),
     ("POST /api/projects/:id/pause", "Drew pause x 1"),
     ("POST /api/projects/:id/go-on", "Drew go_on x 1"),
+    ("GET /api/projects/:id/archive", "archiving x"),
+    ("GET /api/archived-projects", ""),
+    ("POST /api/projects/:id/archive", "Drew archive_project x 1"),
+    (
+        "POST /api/projects/:id/bring-back",
+        "Drew bring_project_back x 1",
+    ),
+    ("POST /api/projects/:id/delete", "Drew delete_project x 1"),
     ("POST /api/tasks/:id/go-on", "Drew choose_task x 1"),
     ("POST /api/tasks/:id/hold", "Drew hold_task x 1"),
     (
@@ -812,7 +834,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/review-text", "review_text x"),
-    ("GET /api/tasks/:id/pull-request", "pull_request x"),
+    ("GET /api/tasks/:id/pull-request", "pull_request x accepted"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
     ("GET /api/initiatives", ""),
     ("GET /api/initiatives/:id", "initiative x"),
@@ -824,6 +846,7 @@ const DOES: &[(&str, &str)] = &[
         "GET /api/phases/:id/log",
         "phase_log x LogPart { after: None, before: None }",
     ),
+    ("GET /api/phases/:id/log/:n", "phase_step x 1"),
     ("GET /api/phases/:id/changes", "changes x c1"),
     ("GET /api/phases/:id/newer-base", "newer_base x c1 7"),
     ("POST /api/projects", "Drew add_project 1"),
@@ -845,6 +868,11 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/rules", "rules x"),
     ("POST /api/projects/:id/rules", "Drew set_rule x 1"),
     ("POST /api/projects/:id/rules/end", "Drew end_rules x 1"),
+    ("GET /api/projects/:id/may-create", "may_create x"),
+    (
+        "POST /api/projects/:id/may-create",
+        "Drew set_may_create x 1",
+    ),
     ("POST /api/phases/:id/result/take", "Drew take_result x 1"),
     ("GET /api/previews", ""),
     ("POST /api/phases/:id/preview", "Drew start_preview x 1"),
@@ -854,6 +882,7 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/tasks/:id/checks", "Drew renew_checks x 1"),
     ("POST /api/projects/:id/tasks", "Drew add_task x 1"),
     ("POST /api/projects/:id/reviews", "Drew start_review x 1"),
+    ("POST /api/projects/:id/agent", "Drew set_agent x 1"),
     ("POST /api/projects/:id/lead", "Drew set_lead x 1"),
     ("POST /api/projects/:id/lead/stop", "Drew stop_lead x 1"),
     (
@@ -898,6 +927,15 @@ const DOES: &[(&str, &str)] = &[
     (
         "POST /api/tasks/:id/pull-request/leave",
         "Drew leave_pull_request x 1",
+    ),
+    ("POST /api/tasks/:id/wish/decline", "Drew decline_wish x 1"),
+    (
+        "POST /api/tasks/:id/wish/put-away",
+        "Drew put_wish_away x 1",
+    ),
+    (
+        "POST /api/tasks/:id/wish/let-rule-count",
+        "Drew let_rule_count x 1",
     ),
     (
         "POST /api/tasks/:id/start-by-itself",
@@ -948,13 +986,13 @@ fn body_of(route: &str, about: &str) -> String {
 
 fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
-        "Inbox" => {
-            json!({"items": [], "asks": [], "plugins": 0, "leads": [],
-                "kinds": [], "proposals": [], "threads": [], "drafts": [], "paused": []})
-        }
+        "Inbox" => json!(samples::empty_inbox()),
         "Pausing" => json!(samples::pausing()),
+        "Archiving" => json!(samples::archiving()),
+        "ArchivedProject" => json!(samples::archived_project()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
+        "Folders" => json!(samples::folders(None)),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),
@@ -965,6 +1003,7 @@ fn sample_of(answer: &str) -> Value {
         "LeadMessage" => json!(samples::lead_message(None)),
         "DesignRevision" => json!(samples::revision()),
         "LogLine" => json!(samples::log()[0]),
+        "AgentStep" => json!(samples::a_step()),
         "Changes" => json!(samples::changes()),
         "WouldBring" => json!(samples::would_bring()),
         "ReviewText" => json!(samples::review_text()),
@@ -1003,6 +1042,7 @@ fn sample_of(answer: &str) -> Value {
         "Incoming" => json!(samples::incoming()),
         "WhoAccepts" => json!(samples::who_accepts(orchard_host::types::OnlyByTap::Plan)),
         "Rules" => json!(samples::rules()),
+        "MayCreate" => json!(samples::may_create()),
         "Trial" => json!(samples::trial(orchard_host::types::CheckState::Pass)),
         "Preview" => json!(samples::preview(orchard_host::types::PreviewState::Open)),
         other => panic!("no sample of {other}"),
@@ -1032,6 +1072,7 @@ async fn every_route_does_its_own_work_for_the_owner() {
             path.replace(":id", "x")
                 .replace(":kind", "x")
                 .replace(":revision", "1")
+                .replace("/log/:n", "/log/1")
                 .replace(":pack", "x")
                 .replace(":skill", "x")
                 .replace("=x", "=c1")
@@ -1106,6 +1147,9 @@ fn every_tap_says_what_it_is_compared_with() {
             // It is about one draft, which nobody can change.
             "POST /api/drafts/:id/opened",
             "POST /api/drafts/:id/throw-away",
+            // Neither decides anything about the work, and an answer that was looked at stays so.
+            "POST /api/inbox/sorted",
+            "POST /api/inbox/looked-at",
         ];
         assert_eq!(tap.compared.is_empty(), alone.contains(&&*route), "{route}");
         let named = tap.compared.iter().chain(&tap.own).cloned();

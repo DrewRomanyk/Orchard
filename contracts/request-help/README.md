@@ -9,8 +9,8 @@ Workers ask through `request_help`, one of their [tools](../worker-tools/README.
 ## What is built
 
 - **Who gets it:** the project's Lead first, if there is one that may take it. The owner gets it otherwise, when the Lead passes it up, or after 15 minutes.
-- **What it is about:** `subjectRevision` has to be the current approval, such as `publication-2`. `designRef.artifactRef` names a heading of the approved design, joined by hyphens. Its `revision` is not compared. **A design decision without a `designRef` is not held back.**
-- **An answer** counts only for the wording and the approval it was given for. It reaches the phase as a message and starts no worker. A permission is such a message too and opens nothing in the sandbox. No answer grants nothing.
+- **What it is about:** Copy `design.subjectRevision` from the brief. It names the current approval, such as `publication-2`. The example assumes approval 1 and a Scope heading. `designRef.artifactRef` names a heading of the approved design, joined by hyphens. Its `revision` is not compared. **A design decision without a `designRef` is not held back.**
+- **An answer** counts only for the wording and the approval it was given for. It reaches the phase as a message. The owner’s [Answer and continue](../../docs/decisions/003-dispatch.md#an-answer-lets-its-phase-go-on) can authorize one more run. A Lead’s answer grants no start. A permission opens nothing in the sandbox. No answer grants nothing.
 - **Accepted and ignored:** `presentation` and `textFormat`. `evidenceRefs` are shown as words and not checked.
 
 ## A panel beside the question, not built

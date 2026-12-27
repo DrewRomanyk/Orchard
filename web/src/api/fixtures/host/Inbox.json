@@ -68,6 +68,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -83,6 +88,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -98,6 +108,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -113,6 +128,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -128,6 +148,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -143,6 +168,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -158,6 +188,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -173,6 +208,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -188,6 +228,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -203,6 +248,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -218,6 +268,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -233,6 +288,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -248,6 +308,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -263,6 +328,11 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -278,6 +348,31 @@
         "project": "Orchard",
         "requestId": "q-1",
         "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
+        "taskId": "t-1",
+        "title": "Wake a snoozed task?",
+        "why": "The test passed."
+      },
+      {
+        "actionId": "action-1",
+        "artifactId": "artifact-1",
+        "at": "2026-12-21T22:20:00Z",
+        "detail": "Build",
+        "id": "i-1",
+        "kind": "wish",
+        "phaseId": "p-1",
+        "project": "Orchard",
+        "requestId": "q-1",
+        "section": "needs_you",
+        "step": {
+          "at": "2026-12-21T22:20:00Z",
+          "kind": "ran",
+          "text": "cargo test alarm"
+        },
         "taskId": "t-1",
         "title": "Wake a snoozed task?",
         "why": "The test passed."
@@ -289,6 +384,52 @@
     "leads": [
       "project-1"
     ],
+    "lines": [
+      {
+        "holdsUp": 2,
+        "id": "i-1",
+        "of": "item",
+        "priority": "normal"
+      },
+      {
+        "holdsUp": 2,
+        "id": "i-1",
+        "of": "initiative",
+        "priority": "normal"
+      },
+      {
+        "holdsUp": 2,
+        "id": "i-1",
+        "of": "list",
+        "priority": "normal"
+      },
+      {
+        "holdsUp": 2,
+        "id": "i-1",
+        "of": "lead",
+        "priority": "normal"
+      },
+      {
+        "holdsUp": 2,
+        "id": "i-1",
+        "of": "thread",
+        "priority": "normal"
+      },
+      {
+        "holdsUp": 2,
+        "id": "i-1",
+        "of": "draft",
+        "priority": "normal"
+      },
+      {
+        "holdsUp": 2,
+        "id": "i-1",
+        "message": 7,
+        "of": "list",
+        "priority": "normal",
+        "since": "2026-12-21T22:20:00Z"
+      }
+    ],
     "paused": [
       {
         "others": 2,
@@ -298,8 +439,15 @@
     ],
     "plugins": 1,
     "proposals": [
-      "project-1"
+      {
+        "projectId": "project-1"
+      },
+      {
+        "message": 7,
+        "projectId": "project-1"
+      }
     ],
+    "sorted": "priority",
     "threads": [
       "h1"
     ]

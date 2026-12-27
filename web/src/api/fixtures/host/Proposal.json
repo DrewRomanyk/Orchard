@@ -18,6 +18,10 @@
         "taskId": "t-2"
       }
     ],
+    "message": {
+      "n": 7,
+      "text": "I want to export a month."
+    },
     "number": 4,
     "projectId": "project-1",
     "state": "open",
@@ -104,6 +108,7 @@
         "initiativeId": "i-1",
         "key": "button",
         "outcome": "Somebody can export a month.",
+        "priority": "urgent",
         "starts": {
           "accountId": "claude",
           "phases": [

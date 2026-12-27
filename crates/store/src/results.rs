@@ -10,12 +10,14 @@ use sqlx::{Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    board::{New, settle},
+    beforehand::add_answer,
+    board::{New, settle, tick},
     checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     initiatives::open_for,
     left_out::{ends, is_left_out},
+    requests::GoesOn,
     reviews::is_of_pull_request,
     runs::{Ending, close_run},
     tasks::tell_design,
@@ -240,6 +242,26 @@ impl Store {
     /// The owner accepts exactly this commit for the current approval, or sends it back. Only
     /// an accepted result makes a phase done. This starts nothing.
     pub async fn decide(&self, tap: Tap<'_>, decide: Decide<'_>) -> Result<Tapped<()>> {
+        self.decided(tap, decide, None).await
+    }
+
+    /// The owner sends it back, and the phase goes on once, as after
+    /// [`Store::answer_and_go_on`].
+    pub async fn send_back_and_go_on(
+        &self,
+        tap: Tap<'_>,
+        decide: Decide<'_>,
+        goes_on: GoesOn<'_>,
+    ) -> Result<Tapped<()>> {
+        self.decided(tap, decide, Some(goes_on)).await
+    }
+
+    async fn decided(
+        &self,
+        tap: Tap<'_>,
+        decide: Decide<'_>,
+        goes_on: Option<GoesOn<'_>>,
+    ) -> Result<Tapped<()>> {
         let space = tap.space;
         let note = decide.note.trim();
         let (decision, despite_checks) = match decide.verdict {
@@ -256,6 +278,10 @@ impl Store {
             ("decide", decide.result, decide.commit, decide.publication),
             (decision, despite_checks, note, named),
         ));
+        let what = match goes_on {
+            None => what,
+            Some(on) => on.told(&what),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
             .earlier(&mut tx, &what, Touches::Result(decide.result))
@@ -279,6 +305,14 @@ impl Store {
             return Ok(Refusal::NoteNeeded.into());
         }
         let accepted = decide.verdict != Verdict::SendBack;
+        let last = found.generation;
+        if let Some(on) = goes_on {
+            let of = (found.task(), &*found.phase);
+            let seen = on.is_as_shown(&mut tx, space, of, found.publication, last);
+            if accepted || !seen.await? {
+                return Ok(Refusal::Outdated.into());
+            }
+        }
         let passed = checks
             .iter()
             .all(|(_, state, _)| *state == CheckState::Pass);
@@ -302,6 +336,9 @@ impl Store {
             .await?;
         if !accepted {
             tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
+        }
+        if let Some(on) = goes_on {
+            add_answer(&mut tx, tap, decide.result, &found.phase, last, on.without).await?;
         }
         tap.record(&mut tx, &what, decide.result, facts.is_for.project())
             .await?;
@@ -584,6 +621,8 @@ impl Store {
 /// A result with the phase it is for.
 pub(crate) struct Proposal {
     pub phase: String,
+    /// Of the run that made it.
+    pub generation: i64,
     pub files: String,
     pub publication: i64,
     /// Nobody decided it and nothing superseded it.
@@ -631,10 +670,11 @@ impl Proposal {
         let rested_on = checks
             .iter()
             .map(|(name, state, run)| (name, state.name(), run));
+        let turn = tick(tx).await?;
         sqlx::query(
             "INSERT INTO result_decisions(space,result,role,permission,setting,generation,reason,
-                checks,reviews)
-            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?,
+                checks,turn,reviews)
+            SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
                     WHERE o.space=r.space AND q.task=p.task AND o.files=r.files
@@ -648,6 +688,7 @@ impl Proposal {
         .bind(decided.generation)
         .bind(decided.reason)
         .bind(json(&rested_on.collect::<Vec<_>>()))
+        .bind(turn)
         .bind(space)
         .bind(result)
         .execute(&mut *tx)
@@ -677,7 +718,8 @@ impl Proposal {
         result: &str,
     ) -> Result<Option<Self>> {
         let row = sqlx::query(
-            "SELECT phase, files, publication, superseded=0 AND decision IS NULL AS open,
+            "SELECT phase, generation, files, publication,
+            superseded=0 AND decision IS NULL AS open,
             superseded=0 AND decision IS 'accepted' AS accepted
             FROM results WHERE space=? AND id=?",
         )
@@ -690,6 +732,7 @@ impl Proposal {
         let facts = PhaseFacts::read(tx, space, &phase).await?;
         Ok(Some(Self {
             phase,
+            generation: row.try_get("generation")?,
             files: row.try_get("files")?,
             publication: row.try_get("publication")?,
             is_open: row.try_get("open")?,

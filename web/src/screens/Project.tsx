@@ -1,0 +1,84 @@
+import * as paths from "../api/paths.ts";
+import type { Project } from "../api/types.ts";
+import { cn } from "cn";
+import { Button, buttonVariants } from "../components/button.tsx";
+import { DropdownMenuItem, DropdownMenuLink } from "../components/dropdown-menu.tsx";
+import { Archive, Gear, Pause, Plus, PullRequest } from "../components/icons.tsx";
+import { BarEnd } from "../frame/Bar.tsx";
+import { useLines } from "../frame/lines.ts";
+import { useWork, type Work } from "../frame/Sidebar.tsx";
+import { leadIs } from "../frame/state.ts";
+import { useWish } from "../talk/Composer.tsx";
+import { Inert } from "../text/Text.tsx";
+import { Title, WaitPage } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
+import { focusOn, useRead } from "../ui/use.ts";
+import { list } from "../ui/words.ts";
+import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
+import { Ask, ASK, AskLead, LeadButton } from "./Ask.tsx";
+import { WISH } from "./HandOver.tsx";
+import { PauseArea, usePausing } from "./Pause.tsx";
+import { PriorityMenu } from "./Priority.tsx";
+import { Page, WorkView } from "./WorkView.tsx";
+
+// The work of a project, and nothing else. How it is set up is in its settings. See docs/proposals/calm-pages.md.
+
+export function ProjectPage({ id }: { id: string }) {
+  const work = useWork();
+  return (
+    <WaitPage of={useRead(paths.read.projects)} name="project">
+      {(all) => {
+        const project = all.find((p) => p.id === id);
+        return project ? <Whole project={project} work={work} /> : <NoProject id={id} />;
+      }}
+    </WaitPage>
+  );
+}
+
+function Whole({ project, work }: { project: Project; work: Work }) {
+  const { id } = project;
+  const pausing = usePausing(project);
+  const archiving = useArchiving(project);
+  const lines = useLines(work)?.filter((one) => one.project?.id === id);
+  const { tasks, initiatives } = work;
+  const empty = lines?.length === 0 && tasks !== undefined && initiatives.value !== undefined && ![...tasks, ...initiatives.value].some(({ projectId }) => projectId === id);
+  return (
+    <Page>
+      <Title name={project.name} className="sr-only"><Inert text={project.name} /></Title>
+      <BarEnd>
+        <PriorityMenu of="project" id={id} priority={project.priority} last={<DropdownMenuItem onClick={archiving.archive}><Archive />Archive</DropdownMenuItem>}>
+          {/* A phone has no room for the button. */}
+          <DropdownMenuLink className="hidden max-sm:flex" href={href(["projects", id, "settings"])}><Gear />Settings</DropdownMenuLink>
+          {!project.paused && <DropdownMenuItem onClick={pausing.pause}><Pause />Pause</DropdownMenuItem>}
+          <DropdownMenuLink href={href(["projects", id, "new-initiative"])}><Plus />New initiative</DropdownMenuLink>
+          {/* Only at its place on GitHub can somebody have opened one. */}
+          {project.upstream && <DropdownMenuLink href={href(["projects", id, "review"])}><PullRequest />Review a pull request</DropdownMenuLink>}
+        </PriorityMenu>
+        <a href={href(["projects", id, "settings"])} aria-label="Settings of this project" title="Settings of this project" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground max-sm:hidden")}><Gear /></a>
+        <LeadButton project={id} is={leadIs(work, id)} />
+      </BarEnd>
+      <ArchiveArea project={project} back="more" {...archiving} />
+      <PauseArea project={project} tasks={tasks} {...pausing} asked={pausing.asked && !archiving.step} />
+      {empty ? <First project={project} /> : <><WorkView work={work} of={{ project: id }} /><AskLead project={project} /></>}
+    </Page>
+  );
+}
+
+/** An empty project has one question. */
+function First({ project }: { project: Project }) {
+  const wish = useWish(ASK);
+  const { unseenChecks } = project;
+  return (
+    <div className="mx-auto mt-[max(2rem,14dvh)] grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] gap-5 pb-16">
+      <h2 className="text-center text-[1.5rem] font-semibold tracking-normal">What should be done first?</h2>
+      <Ask project={project} projects={[project]} pick={() => undefined} first />
+      <p className="text-center text-muted-foreground">Or <Button variant="link" className="min-h-0 px-0 text-base no-underline hover:underline" onClick={() => { wish.set("What would you do first in this project?"); focusOn(WISH); }}>ask the Lead what it would do first</Button></p>
+      {/* A check that cannot pass there otherwise shows only after a worker has finished. */}
+      {unseenChecks && (
+        <p className="text-center text-sm text-muted-foreground">
+          Nobody has seen yet whether <Inert text={unseenChecks.length > 3 ? `${unseenChecks.length} checks` : list(unseenChecks)} /> can pass here. <a className="text-primary" href={href(["projects", project.id, "settings"])}>Try {unseenChecks.length === 1 ? "it" : "them"} in the settings</a>
+        </p>
+      )}
+    </div>
+  );
+}

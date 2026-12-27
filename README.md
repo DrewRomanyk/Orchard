@@ -33,7 +33,7 @@ Then look at the demo. It needs no account and leaves nothing behind:
 mise exec -- target/release/orchard serve --demo
 ```
 
-Open the link it prints. The link works once. A made-up project fills with work in every state within seconds, and all of it can be clicked through. Scripts play the agents, and no model is asked. Ctrl-C ends it.
+Open the link it prints. The link works once. Two projects of a made-up company fill with work in every state within half a minute, and all of it can be clicked through. Scripts play the agents, and no model is asked. Ctrl-C ends it.
 
 ## Use it on a project of yours
 

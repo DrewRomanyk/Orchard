@@ -24,13 +24,13 @@ use std::{
 pub use changes::{Becomes, ChangedName, Changes, FileChange};
 pub use files::{LeftOut, Misplaced, Named, Reason};
 pub(crate) use folder::empty_repository;
-pub use folder::{park, remove};
+pub use folder::{move_away, park, remove, remove_what_moved};
 pub use newer::{Apart, Joined, WouldJoin};
 pub use owner::{Chosen, Repository};
 pub use publish::{
     Found, Got, Half, Known, Looked, OneCommit, Onto, Opened, Request, Said, Stood, Words,
 };
-pub use sending::{Place, Programs, author};
+pub use sending::{Account, Held, Place, Programs, author};
 pub use taken::{Sent, TakenBack};
 pub use upstream::{Newer, SignIn, Upstream};
 

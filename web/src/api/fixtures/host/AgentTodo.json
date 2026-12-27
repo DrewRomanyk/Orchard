@@ -1,0 +1,30 @@
+[
+  {
+    "state": "done",
+    "text": "Read the code"
+  },
+  {
+    "text": "Change it"
+  },
+  {
+    "state": "running",
+    "text": "Read the code"
+  },
+  {
+    "text": "Change it"
+  },
+  {
+    "state": "done",
+    "text": "Read the code"
+  },
+  {
+    "text": "Change it"
+  },
+  {
+    "state": "failed",
+    "text": "Read the code"
+  },
+  {
+    "text": "Change it"
+  }
+]

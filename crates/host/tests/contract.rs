@@ -43,6 +43,13 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     let leads = all(LeadStatus::ALL, |status| project(Some(lead(status))));
     add(
+        "Folders",
+        vec![
+            json(&samples::folders(None)),
+            json(&samples::folders(Some("/"))),
+        ],
+    );
+    add(
         "Repository",
         [None, Some("next")]
             .map(|branch| json(&samples::repository(branch)))
@@ -126,6 +133,20 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..full_task().starts_itself.unwrap()
     };
     add("StartsItself", vec![json(&over), json(&starts)]);
+    let on = full_phase().goes_on.unwrap();
+    let on_time = GoesOn {
+        stuck: None,
+        ..full_phase().goes_on.unwrap()
+    };
+    add("GoesOn", vec![json(&on), json(&on_time)]);
+    let agent = |asks| Agent {
+        account_id: s("codex"),
+        asks,
+    };
+    add(
+        "Agent",
+        vec![json(&agent(None)), json(&agent(Some(asks())))],
+    );
     add("TaskPlan", vec![json(&plan()), json(&full_plan())]);
     add("Wait", waits().iter().map(json).collect());
     add("Word", words().iter().map(json).collect());
@@ -201,30 +222,55 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         inbox_item(Section::NeedsYou, kind, true)
     }));
     add("InboxItem", items.iter().map(json).collect());
+    let lists: Vec<_> = [None, Some(7)]
+        .map(|message| ListWaits {
+            project_id: s("project-1"),
+            message,
+        })
+        .into();
+    add("ListWaits", lists.iter().map(json).collect());
+    let steps = [LogKind::Said, LogKind::Ran, LogKind::Edited].map(latest_step);
+    add("LatestStep", steps.iter().map(json).collect());
+    let mut waiting = all(LineOf::ALL, |of| inbox_line(of, false));
+    waiting.push(inbox_line(LineOf::List, true));
+    add("InboxLine", waiting.iter().map(json).collect());
+    let by = all(PriorityFrom::ALL, ranked);
+    add("Ranked", by.iter().map(json).collect());
     add(
         "Inbox",
         vec![json(&Inbox {
+            sorted: Sorted::Priority,
+            lines: waiting,
             items,
             asks: vec!["i-1".into()],
             plugins: 1,
             kinds: vec!["example/switch-file".into()],
             leads: vec!["project-1".into()],
-            proposals: vec!["project-1".into()],
+            proposals: lists.clone(),
             threads: vec!["h1".into()],
             drafts: vec![7],
             paused: vec![waits_there()],
         })],
     );
     add("Pausing", vec![json(&pausing())]);
+    add("Archiving", vec![json(&archiving())]);
+    add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
+    add("TaskTitle", vec![json(&archiving().half_sent[0])]);
+    add("ArchivedProject", vec![json(&archived_project())]);
     add("Paused", vec![json(&paused())]);
     add("WaitsThere", vec![json(&waits_there())]);
     let mut running = pausing().running;
     running.push(thread_runs_now());
     add("RunsNow", running.iter().map(json).collect());
     add("StartsThen", pausing().starts.iter().map(json).collect());
+    add("GoesOnThen", pausing().goes_on.iter().map(json).collect());
     add(
         "Proposal",
         all(ProposalState::ALL, |state| json(&proposal(state))),
+    );
+    add(
+        "ListFor",
+        vec![json(&proposal(ProposalState::Open).message)],
     );
     let lines = [proposal_line(false), proposal_line(true)];
     add("ProposalLine", lines.iter().map(json).collect());
@@ -233,7 +279,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         proposal_wait(None, Some(s("format"))),
     ];
     add("ProposalWait", waits.iter().map(json).collect());
-    add("ProposalStarts", vec![json(&proposal_line(true).starts)]);
+    let suggested = proposal_line(true).starts.unwrap();
+    let usual = ProposalStarts {
+        phases: suggested.phases.clone(),
+        account_id: None,
+    };
+    add("ProposalStarts", vec![json(&suggested), json(&usual)]);
     let workflows = [true, false].map(|full| json(&proposal_line(full).workflow));
     add("ProposalWorkflow", workflows.into());
     let decision = proposal(ProposalState::Accepted).decision;
@@ -361,6 +412,20 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add("Feedback", vec![json(&feedback()), json(&lead_feedback())]);
     add("LogLine", all(LogKind::ALL, |kind| json(&log_line(kind))));
+    let does = all(AgentDoes::ALL, |does| {
+        agent_step(does, AgentStepState::Done)
+    });
+    let states = all(AgentStepState::ALL, |state| {
+        agent_step(AgentDoes::Plan, state)
+    });
+    let steps = [does, states].concat();
+    add("AgentStep", steps.iter().map(json).collect());
+    let parts = |of: fn(&AgentStep) -> Vec<Value>| steps.iter().flat_map(of).collect();
+    let edits =
+        |step: &AgentStep| -> Vec<Value> { step.edits.iter().flatten().map(json).collect() };
+    add("AgentEdit", parts(edits));
+    let todos = |step: &AgentStep| -> Vec<Value> { step.plan.iter().flatten().map(json).collect() };
+    add("AgentTodo", parts(todos));
     add(
         "FileChange",
         vec![json(&file(None)), json(&file(Some(s("+x"))))],
@@ -389,6 +454,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         stays: None,
         create: None,
         draft: None,
+        wish: None,
         ..pull_request()
     };
     add(
@@ -400,7 +466,14 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("PullRequest", vec![json(&pull_request()), json(&fine)]);
     add(
         "Refusal",
-        all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
+        [
+            all(Problem::ALL, |error| json(&Refusal::new(error, "No."))),
+            vec![json(&Refusal {
+                archived_project: Some(s("tide")),
+                ..Refusal::new(Problem::Blocked, "No.")
+            })],
+        ]
+        .concat(),
     );
     for (name, values) in things_outside() {
         add(name, values);
@@ -478,6 +551,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let link = ArtifactLink {
         phase_id: None,
         by_itself: None,
+        made_by: None,
         ..artifact_link()
     };
     let wait = PhaseWait {
@@ -518,6 +592,11 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         rests: None,
         ..action_rule()
     };
+    let nobody_yet = MayCreate {
+        now: None,
+        why: None,
+        ..may_create()
+    };
     vec![
         ("Kinds", vec![json(&kinds())]),
         ("Kind", vec![json(&updated), json(&new_kind)]),
@@ -536,11 +615,13 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("ArtifactField", vec![json(&artifact_field()), json(&field)]),
         ("ArtifactEntry", vec![json(&artifact_entry()), json(&entry)]),
         ("ArtifactNews", vec![json(&artifact_news()), json(&news)]),
+        ("MadeBy", vec![json(&made_by())]),
         ("ArtifactLink", vec![json(&artifact_link()), json(&link)]),
         ("TaskArtifact", vec![json(&task_artifact())]),
         ("PhaseWait", vec![json(&phase_wait()), json(&wait)]),
         ("ArtifactAction", [actions, vec![json(&action)]].concat()),
         ("Rules", vec![json(&rules())]),
+        ("MayCreate", vec![json(&may_create()), json(&nobody_yet)]),
         ("ActionRule", vec![json(&action_rule()), json(&rule)]),
     ]
 }
@@ -607,6 +688,7 @@ const PARTS: &[&str] = &[
     "ChosenPerson",
     "Condition",
     "ConditionHere",
+    "CreateChoice",
     "FixedInput",
     "InputLimit",
     "InputValue",
@@ -623,6 +705,7 @@ const PARTS: &[&str] = &[
     "KindPlace",
     "KindSetting",
     "KindUse",
+    "MayCreateNow",
     "NeededHere",
     "OverrideProblem",
     "PanelAt",
@@ -634,6 +717,7 @@ const PARTS: &[&str] = &[
     "Became",
     "CameFrom",
     "CheckThen",
+    "CheckNews",
     "ReviewThen",
     "Preparing",
     "Unseen",
@@ -660,6 +744,7 @@ const PARTS: &[&str] = &[
     "LeftBranch",
     "Model",
     "Original",
+    "OneFolder",
     "PhaseLine",
     "RevisionLine",
     "RunningWorker",
@@ -681,6 +766,9 @@ const PARTS: &[&str] = &[
     "UsageLimit",
     "WaitLine",
     "WarnedTask",
+    "Wish",
+    "SaidNo",
+    "WishToSend",
     "WithThread",
 ];
 
@@ -747,6 +835,7 @@ fn the_host_reads_what_the_client_sends() {
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
+            "SetAgent" => reads::<SetAgent>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
@@ -755,6 +844,10 @@ fn the_host_reads_what_the_client_sends() {
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
             "PauseProject" => reads::<PauseProject>(name, &body, required),
+            "ArchiveProject" => reads::<ArchiveProject>(name, &body, required),
+            "SeenPullRequest" => reads::<SeenPullRequest>(name, &body, required),
+            "BringProjectBack" => reads::<BringProjectBack>(name, &body, required),
+            "DeleteProject" => reads::<DeleteProject>(name, &body, required),
             "GoOn" => reads::<GoOn>(name, &body, required),
             "SeenStart" => reads::<SeenStart>(name, &body, required),
             "InPause" => reads::<InPause>(name, &body, required),
@@ -762,7 +855,9 @@ fn the_host_reads_what_the_client_sends() {
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
+            "SendsThen" => reads::<SendsThen>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
+            "Continues" => reads::<Continues>(name, &body, required),
             "Note" => reads::<Note>(name, &body, required),
             "AddBranch" => reads::<AddBranch>(name, &body, required),
             "RunChecks" => reads::<RunChecks>(name, &body, required),
@@ -770,6 +865,7 @@ fn the_host_reads_what_the_client_sends() {
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
+            "UsualAgent" => reads::<UsualAgent>(name, &body, required),
             "LineStart" => reads::<LineStart>(name, &body, required),
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
@@ -796,6 +892,9 @@ fn the_host_reads_what_the_client_sends() {
             "ChangeInitiative" => reads::<ChangeInitiative>(name, &body, required),
             "Complete" => reads::<Complete>(name, &body, required),
             "OpenInitiative" => reads::<OpenInitiative>(name, &body, required),
+            "SortInbox" => reads::<SortInbox>(name, &body, required),
+            "LookedAt" => reads::<LookedAt>(name, &body, required),
+            "SetPriority" => reads::<SetPriority>(name, &body, required),
             "MoveTask" => reads::<MoveTask>(name, &body, required),
             "SetPlan" => reads::<SetPlan>(name, &body, required),
             "NewWait" => reads::<NewWait>(name, &body, required),
@@ -833,6 +932,10 @@ fn the_host_reads_what_the_client_sends() {
             "SeeNews" => reads::<SeeNews>(name, &body, required),
             "HandleNews" => reads::<HandleNews>(name, &body, required),
             "SetRule" => reads::<SetRule>(name, &body, required),
+            "SetMayCreate" => reads::<SetMayCreate>(name, &body, required),
+            "DeclineWish" => reads::<DeclineWish>(name, &body, required),
+            "PutWishAway" => reads::<PutWishAway>(name, &body, required),
+            "LetRuleCount" => reads::<LetRuleCount>(name, &body, required),
             "EndRules" => reads::<EndRules>(name, &body, required),
             other => panic!("{other} is not read"),
         }

@@ -1,17 +1,21 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
-import { Button, buttonVariants } from "../components/button.tsx";
-import { ArrowLeft, ArrowRight, Plus, Search as SearchIcon } from "../components/icons.tsx";
-import { OneLine } from "../text/Text.tsx";
+import { Button } from "../components/button.tsx";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Folder, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
+import { Inert, OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
-import { useKeepPlace, useRead } from "../ui/use.ts";
-import { stateWord, threadWord } from "../ui/words.ts";
+import { choose, useSettings } from "../ui/settings.ts";
+import { useKeepPlace, useRead, useWide } from "../ui/use.ts";
+import { count, stateWord, threadWord } from "../ui/words.ts";
 import { cn } from "cn";
-import { Glyph, Logo, ThreadGlyph } from "./Glyph.tsx";
-import { NEW_TASK_KEYS, SEARCH_KEYS } from "./Search.tsx";
-import { homeOf, isQuiet, live, QUIET, statesOf, type State } from "./state.ts";
+import { Demo } from "./Demo.tsx";
+import { Glyph, LeadSign, leadTitle, Logo, NeedsNumber, ThreadGlyph } from "./Glyph.tsx";
+import { New } from "./New.tsx";
+import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
+import { PanelLink } from "./SidePanel.tsx";
+import { homeOf, isQuiet, leadIs, live, QUIET, statesOf, type LeadIs, type State } from "./state.ts";
 
 /** Where the owner is, as far as the sidebar knows it. */
 export interface Here {
@@ -69,25 +73,71 @@ export function useWork() {
 }
 export type Work = ReturnType<typeof useWork>;
 
-/** The project the owner is in, or else the first one. */
-export const newTaskIn = ({ projects, tasks, initiatives }: Work, here: Here): string | undefined => {
+/** The project the owner is in. */
+const projectOf = ({ projects, tasks, initiatives }: Work, here: Here): string | undefined => {
   const near = here.project ?? tasks?.find((task) => task.id === here.task)?.projectId ?? initiatives.value?.find((one) => one.id === here.initiative)?.projectId;
-  return projects?.find((project) => project.id === near)?.id ?? projects?.[0]?.id;
+  return projects?.find((project) => project.id === near)?.id;
 };
 
-const ROW = "flex min-h-7.5 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background touch:min-h-touch";
+/** That project, or else the first one whose Lead can begin. Until it is known where the owner is, there is none, or a task would begin in another project. */
+export const newTaskIn = (work: Work, here: Here): string | undefined => {
+  const { tasks, all, initiatives } = work;
+  const open = (here.task !== undefined && !tasks && !all.refusal) || (here.initiative !== undefined && !initiatives.value && !initiatives.refusal);
+  return open ? undefined : projectOf(work, here) ?? (work.projects?.find(({ lead, paused }) => lead && !paused) ?? work.projects?.[0])?.id;
+};
 
-export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Here; folds: Folds; onSearch: () => void }) {
+const ROW = "flex min-h-8.25 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";
+
+/** Names a part of the sidebar. */
+const Caption = ({ id, children }: { id: string; children: ReactNode }) => <p id={id} className="px-2 pt-3 pb-1 text-xs font-semibold text-muted-foreground">{children}</p>;
+
+/** The pages of the sidebar that belong to no project, in both of its forms. */
+const PLACES = [
+  { name: "Home", to: NEEDS_YOU, icon: Home, pages: ["home"] },
+  { name: "All work", to: href(["work"]), icon: List, pages: ["work"] },
+  { name: "Threads", to: href(["threads"]), icon: Talk, pages: ["threads", "new-thread"] },
+];
+const SETTINGS = { name: "Settings", to: href(["settings"]), icon: Gear, pages: ["settings"] };
+
+const Fold = ({ folded, onFold }: { folded: boolean; onFold: () => void }) => {
+  const what = folded ? "Show the sidebar" : "Hide the sidebar";
+  return <Button id="fold" variant="ghost" size="icon" aria-label={what} title={`${what} (${SIDEBAR_KEYS})`} aria-keyshortcuts="Meta+B Control+B" onClick={onFold}><SidebarIcon /></Button>;
+};
+
+/** What stays of the sidebar while it is folded. */
+export function Rail({ work, here, onSearch, onFold }: { work: Work; here: Here; onSearch: () => void; onFold: () => void }) {
+  const row = ({ name, to, icon: Icon, pages }: typeof SETTINGS) => {
+    const needs = to === NEEDS_YOU && work.needs ? work.needs : undefined;
+    return (
+      <a key={name} href={to} title={name} aria-label={needs ? `${name}, ${needs}` : name} aria-current={pages.includes(here.page) ? "page" : undefined}
+        className="relative grid size-8 place-items-center rounded-md border border-transparent text-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background touch:size-touch">
+        <Icon className="size-4" />{needs && <NeedsNumber n={needs} className="absolute -top-1.5 left-4" />}
+      </a>
+    );
+  };
+  return (
+    <nav aria-label="Orchard" className="flex h-full flex-col items-center gap-1.5 bg-muted pt-2.25 pb-2 font-sans text-base text-foreground">
+      <Fold folded onFold={onFold} />
+      <Button variant="ghost" size="icon" onClick={onSearch} aria-label="Search" title={`Search (${SEARCH_KEYS})`} aria-keyshortcuts="Meta+K Control+K"><SearchIcon /></Button>
+      <New target={newTaskIn(work, here)} look="ghost" side="right" />
+      {PLACES.map(row)}
+      <div className="mt-auto">{row(SETTINGS)}</div>
+    </nav>
+  );
+}
+
+/** Without `onFold` it stands in a drawer, which closes by itself. */
+export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; here: Here; folds: Folds; onSearch: () => void; onFold?: () => void }) {
   const { projects, states, needs, homes, placed, at: listed } = work;
+  const folded = useSettings().folded ?? [];
   const initiatives = work.initiatives.value ?? [];
-  const target = newTaskIn(work, here);
   const open = here.task === undefined ? undefined : states?.get(here.task);
   const box = useRef<HTMLDivElement>(null);
   const home = here.task === undefined ? undefined : homes?.get(here.task);
-  const fold = open && isQuiet(open) && home !== undefined && !work.early(here.task) ? foldOf(home, open) : undefined;
+  const fold = open && isQuiet(open) && home !== undefined && !work.early(here.task) ? home : undefined;
   // What has no row of its own any more is marked at its project.
-  const over = initiatives.find((one) => one.id === here.initiative && one.confirmedAt !== undefined)?.projectId
-    ?? (homes && home === undefined ? work.tasks?.find((task) => task.id === here.task)?.projectId : undefined);
+  const over = initiatives.find((one) => one.id === here.initiative && (one.confirmedAt !== undefined || folded.includes(one.projectId)))?.projectId
+    ?? (homes && (home === undefined || work.tasks?.some((task) => task.id === here.task && folded.includes(task.projectId))) ? work.tasks?.find((task) => task.id === here.task)?.projectId : undefined);
   const [, setFold] = folds;
 
   // What is open is unfolded under its own state and in sight, whichever page it was opened from. Only when
@@ -126,8 +176,7 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
       const place = homes?.get(task);
       const state = states?.get(task);
       if (place !== undefined && state !== undefined && isQuiet(state)) {
-        const key = foldOf(place, state);
-        const button = [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.getAttribute("data-fold") === key);
+        const button = [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.getAttribute("data-fold") === place);
         if (button) return button;
       }
       const current = work.tasks?.find((one) => one.id === task);
@@ -142,49 +191,55 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
     WORK,
   );
 
-  const page = (...names: string[]) => (names.includes(here.page) ? "page" : undefined);
+  const near = projectOf(work, here);
+  const needsIn = (project: string) => {
+    const own = live(initiatives).filter(({ projectId }) => projectId === project);
+    return states && [project, ...own.map(({ id }) => id)].flatMap(listed).filter(({ id }) => !isQuiet(states.get(id)!)).length + own.filter(({ id }) => work.inbox?.asks.includes(id)).length;
+  };
+  const row = ({ name, to, icon: Icon, pages }: typeof SETTINGS) => (
+    <a key={name} href={to} aria-current={pages.includes(here.page) ? "page" : undefined} className={ROW}>
+      <Icon className="size-4 shrink-0 text-muted-foreground" />{name}{to === NEEDS_YOU && needs ? <NeedsNumber n={needs} className="ml-auto" /> : null}
+    </a>
+  );
   return (
     <nav aria-label="Orchard" className="flex h-full flex-col bg-muted font-sans text-base text-foreground">
       <div className="flex items-center gap-0.5 pt-2.25 pr-2.5 pb-2 pl-3">
         <a href={NEEDS_YOU} className="mr-auto flex min-h-8 items-center gap-2.25 rounded-sm pr-2 text-[1rem] font-bold tracking-tight text-foreground no-underline touch:min-h-touch"><Logo />Orchard</a>
         <Steps />
+        {onFold && <Fold folded={false} onFold={onFold} />}
       </div>
-      <div className="px-2.5 pb-1.5">
-        <Button variant="outline" onClick={onSearch} aria-keyshortcuts="Meta+K Control+K" className="w-full justify-start gap-2 border-border px-2.5 text-base font-normal text-muted-foreground">
+      <div className="flex gap-1.5 px-2.5 pb-1.5">
+        <Button variant="outline" onClick={onSearch} aria-keyshortcuts="Meta+K Control+K" className="min-w-0 flex-1 justify-start gap-2 border-border px-2.5 text-base font-normal text-muted-foreground">
           <SearchIcon />Search<kbd aria-hidden="true" className="ml-auto font-sans text-xs">{SEARCH_KEYS}</kbd>
         </Button>
+        <New target={newTaskIn(work, here)} />
       </div>
-      {target !== undefined && (
-        <div className="px-2.5 pb-1.5">
-          <a href={href(["projects", target, "new"])} aria-keyshortcuts="Alt+N" className={cn(buttonVariants({ variant: "outline" }), "flex min-h-8.5 justify-start gap-2 border-primary px-2.5 text-base text-primary no-underline")}>
-            <Plus />New task<kbd aria-hidden="true" className="ml-auto font-sans text-xs font-normal text-muted-foreground">{NEW_TASK_KEYS}</kbd>
-          </a>
-        </div>
-      )}
-      <div className="px-2 pb-2">
-        <a href={NEEDS_YOU} aria-current={page("needs-you")} className={ROW}>
-          Needs you
-          {needs ? <span className="ml-auto min-w-5 rounded-full bg-count px-1.5 text-center text-xs leading-5 font-bold text-count-foreground">{needs}</span> : null}
-        </a>
-        <a href={href(["work"])} aria-current={page("work")} className={ROW}>All work</a>
-      </div>
-      <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border" data-slot="projects">
+      <div className="px-2 pb-2">{PLACES.map(row)}</div>
+      <div ref={box} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-3" data-slot="projects">
+        {projects !== undefined && projects.length > 0 && (
+          <>
+            <Caption id="in-projects">Projects</Caption>
+            <ul aria-labelledby="in-projects" className="list-none">
+              {projects.map((one) => (
+                <li key={one.id}>
+                  <ProjectRow project={one} lead={leadIs(work, one.id)} needs={needsIn(one.id)} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
+                  {states && homes && !folded.includes(one.id) && (
+                    <div className="ml-4 border-l border-border pl-1">
+                      <Tasks of={one.id} name={one.name} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />
+                      <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {projects?.length === 0 && <a href={href(["projects", "new"])} className={cn(ROW, "mt-3")}><Plus className="size-4 shrink-0" />Add a project</a>}
         <Threads all={work.threads} here={here} />
-        <ul className="list-none">
-          {projects?.map((one) => (
-            <li key={one.id} className="border-b border-border p-2">
-              <ProjectRow project={one} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
-              {states && homes && <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />}
-              {states && homes && <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />}
-            </li>
-          ))}
-        </ul>
-        <div className="p-2">
-          <a href={href(["projects", "new"])} aria-current={here.page === "new-project" ? "page" : undefined} className={cn(ROW, "text-muted-foreground")}><Plus className="size-4 shrink-0" />New project</a>
-        </div>
       </div>
-      <div className="border-t border-border p-2">
-        <a href={href(["settings"])} aria-current={page("settings")} className={ROW}>Settings</a>
+      <div className="flex flex-wrap items-center border-t border-border p-2">
+        <div className="min-w-max flex-1">{row(SETTINGS)}</div>
+        {!onFold && <Demo className="hidden max-[17rem]:flex" />}
       </div>
     </nav>
   );
@@ -193,32 +248,24 @@ export function Sidebar({ work, here, folds, onSearch }: { work: Work; here: Her
 /** So many stand here. The others are one tap away, unless there is something new or something to do in them. */
 const RECENT = 5;
 
-/** Talks that belong to no project. A new answer is bold until the owner had it on screen. One that they put away only stands here while it is open. */
+/** The last talks that belong to no project. A new answer is bold until the owner had it on screen. One that they put away only stands here while it is open. */
 function Threads({ all = [], here }: { all?: Thread[] | undefined; here: Here }) {
-  const id = useId();
   const shown = all.filter(({ away, id }) => away === undefined || id === here.thread).filter((one, i) => i < RECENT || one.id === here.thread || threadWord(one) !== undefined);
-  return (
-    <section aria-labelledby={id} className="border-b border-border p-2">
-      <div className="flex items-center">
-        <p id={id} className="flex-1 px-2 text-sm text-muted-foreground">Threads</p>
-        <a href={href(["threads", "new"])} aria-current={here.page === "new-thread" ? "page" : undefined} title="New thread"
-          className={cn(ROW, "w-auto px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Plus className="size-4" /><span className="sr-only">New thread</span></a>
-      </div>
-      {shown.length > 0 && (
-        <ul aria-labelledby={id} className="list-none">
-          {shown.map((one) => (
-            <li key={one.id}>
-              <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
-                <ThreadGlyph thread={one} />
-                <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
-                {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
-              </a>
-            </li>
-          ))}
-        </ul>
-      )}
-      {all.length > 0 && <a href={href(["threads"])} aria-current={here.page === "threads" ? "page" : undefined} className={cn(ROW, "text-muted-foreground")}>All threads</a>}
-    </section>
+  return shown.length > 0 && (
+    <>
+    <Caption id="in-threads">Recent threads</Caption>
+    <ul aria-labelledby="in-threads" className="list-none">
+      {shown.map((one) => (
+        <li key={one.id}>
+          <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
+            <ThreadGlyph thread={one} />
+            <OneLine text={one.begins} className={cn("flex-1", one.unread && "font-bold")} />
+            {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
+          </a>
+        </li>
+      ))}
+    </ul>
+    </>
   );
 }
 
@@ -228,15 +275,18 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
     <ul className="list-none">
       {all.map(({ id, name }) => {
         const tasks = work.at(id);
-        const accepted = tasks.filter(({ stage }) => stage === "on_its_way" || stage === "done").length;
+        const asks = work.inbox?.asks.includes(id) ?? false;
+        const done = tasks.filter(({ stage }) => stage === "done").length;
         return (
           <li key={id} className="pt-1">
-            <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "pl-5 font-semibold")}>
-              <OneLine text={name} className="flex-1" />
-              {work.inbox?.asks.includes(id) ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
-                : tasks.length > 0 && <span className="text-xs font-normal text-muted-foreground">{accepted} of {tasks.length}<span className="sr-only"> accepted</span></span>}
+            <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "font-semibold")}>
+              <span className="grid min-w-0 flex-1 leading-tight">
+                <OneLine text={name} />
+                {!asks && tasks.length > 0 && <span className="truncate text-xs font-normal text-muted-foreground">{done} of {count(tasks.length, "task")} done</span>}
+              </span>
+              {asks && <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>}
             </a>
-            <Tasks of={id} tasks={tasks} states={states} here={here.task} folds={folds} />
+            <Tasks of={id} name={name} tasks={tasks} states={states} here={here.task} folds={folds} />
           </li>
         );
       })}
@@ -244,67 +294,72 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
   );
 }
 
-function ProjectRow({ project, current }: { project: Project; current: "page" | "true" | undefined }) {
+/** Where the owner is `near`, the project's Lead is one tap away, beside whatever is open. A folded one still says how many of its tasks and initiatives need them. */
+function ProjectRow({ project, lead, needs, near, current }: { project: Project; lead: LeadIs; needs: number | undefined; near: boolean; current: "page" | "true" | undefined }) {
+  const folded = useSettings().folded ?? [];
+  const shut = folded.includes(project.id);
+  const Chevron = shut ? ChevronRight : ChevronDown;
   return (
-    <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "font-bold")}>
-      <OneLine text={project.name} className="flex-1" />
-      {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
-    </a>
+    <div className="flex">
+      <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "min-w-0 flex-1 font-semibold")}>
+        <Folder className="size-4 shrink-0 text-muted-foreground" /><OneLine text={project.name} className="flex-1" />
+        {shut && needs ? <><span className="sr-only">, needs you: </span><NeedsNumber n={needs} /></> : null}
+        {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
+      </a>
+      {near && project.lead && <PanelLink panel={`lead.${project.id}`} title={leadTitle(lead)} className={cn(ROW, "w-auto shrink-0 gap-1 px-1.75 text-muted-foreground touch:min-w-touch touch:justify-center")}><Talk className="size-4" /><span className="sr-only">Ask the Lead</span><LeadSign is={lead} /></PanelLink>}
+      <button type="button" aria-expanded={!shut} aria-label={`Tasks of ${project.name}`} title={shut ? "Unfold" : "Fold"} onClick={() => choose({ folded: shut ? folded.filter((id) => id !== project.id) : [...folded, project.id] })}
+        className={cn(ROW, "w-auto shrink-0 cursor-pointer px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Chevron className="size-4" /></button>
+    </div>
   );
 }
 
-const foldOf = (group: string, state: State) => `${group} ${state}`;
-
-/** The tasks of one group. Those that need the owner are always listed. Each quiet state has its own fold. */
-function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
+/** The tasks of one group. Those that need the owner are always listed. The rest unfold from one "N more" row, with counts by state in its tooltip and what is at work in sight. A single one stands there itself, in the place that this row would take. */
+function Tasks({ of, name, tasks, states, here, folds: [open, setOpen] }: {
   of: string;
+  name: string;
   tasks: TaskSummary[];
   states: Map<string, State>;
   here: string | undefined;
   folds: Folds;
 }) {
-  const id = useId();
   const line = (task: TaskSummary) => {
     const state = states.get(task.id)!;
     return (
       <li key={task.id}>
-        <a href={href(["tasks", task.id])} data-task={task.id} aria-current={here === task.id ? "page" : undefined} className={cn(ROW, "pl-5")}>
+        <a href={href(["tasks", task.id])} data-task={task.id} aria-current={here === task.id ? "page" : undefined} className={ROW}>
           <Glyph state={state} />
           <OneLine text={task.title} className="flex-1" /><span className="sr-only">, {stateWord[state].toLowerCase()}</span>
         </a>
       </li>
     );
   };
-  const quiet = QUIET.map((state) => ({ state, key: foldOf(of, state), list: tasks.filter((task) => states.get(task.id) === state) })).filter(({ list }) => list.length);
-  const needs = tasks.filter((task) => !isQuiet(states.get(task.id)!));
+  const quiet = QUIET.map((state) => ({ state, list: tasks.filter((task) => states.get(task.id) === state) })).filter(({ list }) => list.length);
+  const all = quiet.flatMap(({ list }) => list);
+  const rest = all.length > 1 ? all : [];
+  const listed = [...tasks.filter((task) => !isQuiet(states.get(task.id)!)), ...(all.length === 1 ? all : [])];
+  const working = rest.filter((task) => states.get(task.id) === "working").length;
+  const expanded = open.has(of);
+  const breakdown = quiet.map(({ state, list }) => `${list.length} ${stateWord[state].toLowerCase()}`).join(", ");
   return (
     <>
-      {needs.length > 0 && <ul className="list-none">{needs.map(line)}</ul>}
-      {quiet.length > 0 && (
-        <div className="flex flex-wrap gap-0.75 pt-0.5 pl-5">
-          {quiet.map(({ state, key, list }) => (
-            <button key={key} type="button" data-fold={key} aria-expanded={open.has(key)} aria-label={`${stateWord[state]}, ${list.length}`} title={stateWord[state]}
-              aria-current={!open.has(key) && list.some((task) => task.id === here) ? "true" : undefined}
-              onClick={() => setOpen(key, !open.has(key))}
-              className="flex min-h-6 cursor-pointer items-center gap-1.25 rounded-md border border-transparent px-1.5 text-xs text-muted-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background aria-expanded:border-border aria-expanded:bg-background aria-expanded:text-foreground touch:min-h-touch touch:min-w-touch touch:justify-center">
-              <Glyph state={state} />{list.length}
-            </button>
-          ))}
-        </div>
+      {listed.length > 0 && <ul className="list-none">{listed.map(line)}</ul>}
+      {rest.length > 0 && expanded && <ul aria-label="More tasks" className="list-none">{rest.map(line)}</ul>}
+      {rest.length > 0 && (
+        <button type="button" data-fold={of} aria-expanded={expanded} title={breakdown}
+          aria-current={!expanded && rest.some((task) => task.id === here) ? "true" : undefined}
+          onClick={() => setOpen(of, !expanded)}
+          className={cn(ROW, "cursor-pointer pl-8 text-xs text-muted-foreground")}>
+          <span>{expanded ? "Show fewer" : `${count(rest.length, "more task")}${working ? ` · ${working} working` : ""}`}<span className="sr-only"> of <Inert text={name} /></span></span>
+        </button>
       )}
-      {quiet.filter(({ key }) => open.has(key)).map(({ state, key, list }) => (
-        <div key={key}>
-          <p className="pt-1 pl-5 text-xs text-muted-foreground" id={id + state}>{stateWord[state]}</p>
-          <ul aria-labelledby={id + state} className="list-none">{list.map(line)}</ul>
-        </div>
-      ))}
     </>
   );
 }
 
+/** In a browser its own buttons do this. */
 function Steps() {
   usePlace();
-  return (
+  return useWide("(display-mode: browser)") ? null : (
     <>
       <Button variant="ghost" size="icon" aria-label="Back" title="Back" disabled={!step.canBack()} focusableWhenDisabled onClick={step.back} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowLeft /></Button>
       <Button variant="ghost" size="icon" aria-label="Forward" title="Forward" disabled={!step.canForward()} focusableWhenDisabled onClick={step.forward} className="data-disabled:border-transparent data-disabled:opacity-50"><ArrowRight /></Button>

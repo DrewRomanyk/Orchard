@@ -10,7 +10,7 @@ switch-file/
   cases/         recorded questions and answers, for `orchard check-kind`
 ```
 
-[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons. [What comes next](additions.md) is decided and not built: Create for others than the owner.
+[The example](example) is a whole kind. Copy it, change it and run `orchard check-kind <folder>`. [Decision 018](../../docs/decisions/018-artifacts.md) has the reasons.
 
 **What you can rely on, and what not.** Orchard controls its own approvals: no kind, panel, agent or text can give one. But an installed program runs with the owner's rights, also while it only looks. Orchard cannot see what it really does. So the owner reads its folder, its command and what it reaches, and allows exactly these files. [How a folder comes in, and an update of it](../../kinds/README.md): Orchard runs a copy, so your program can write nothing beside itself that should last, and an update brings a new folder.
 
@@ -41,7 +41,7 @@ switch-file/
 
 Orchard starts it for one question, writes [one JSON line](question.schema.json) to its standard input and reads [one JSON line for each answer](answer.schema.json). The last line is `{"done":true}`.
 
-- It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else. With the last two its `gh` finds the same sign-in as the one that Orchard pushes with.
+- It starts in its own folder. It gets `PATH`, `HOME`, `TMPDIR`, `LANG`, `XDG_CONFIG_HOME`, `GH_CONFIG_DIR`, and `ORCHARD_TOKEN` if `token` is there. It inherits nothing else. With the last two its `gh` finds the same sign-in as the one that Orchard pushes with. If [a right of the owner](#who-may-open-one-without-the-owners-tap) opens something, `create` also gets the one token that Orchard checked and pushed with, as `GH_TOKEN` or for a company's own server as `GH_ENTERPRISE_TOKEN`, so its `gh` answers with that. `ORCHARD_TOKEN` is the same one then, or missing if `token` names another host.
 - Orchard compares the files with your yes before each start of the program; this is a look and no lock, so a start that is on its way can still run what changes right then, and a kind does not belong in a folder where an agent can write, such as `/tmp`.
 - Changed files are noticed everywhere in the folder, but for `.DS_Store`, which the Finder of macOS writes. A folder with `.git` at its top is no kind, so copy one out of its repository. It may lie further down in one. If the owner [brings the folder in](../../kinds/README.md), Orchard leaves `.git` and `.DS_Store` out of its copy, so such a folder is fine there.
 - It says nothing if it does not end well: with another exit code than 0, without `done`, after the time limit, or with more than 4 MiB. That is for the whole answer, which can be about 16 artifacts, so keep each below 256 KiB. Its whole process group ends with it.
@@ -176,7 +176,7 @@ An agent that has nothing to do until something happens ends its run with [`wait
 | `title`, `says`, `input` | `input` has the same types as fields, with `atLeast` and `atMost` for a number, and `long_text` for one with several lines. With `entries` a text [names an entry](#an-input-that-names-an-entry). With `startsWith` its form begins with the present value of a field of the same type, such as the branch that a merge goes into. With `valuesFrom` a choice offers only those of its `values` that a field of the type `text` names now, with commas in between, such as the ways of merging that a repository allows. If that field is unknown or names none of them, all are there. Only what the owner sends counts. |
 | `changes` | One sentence about what is different afterwards. `{percent}` stands for that input. |
 | `protects` | One sentence about what cannot have changed since the version that was seen |
-| `risk` | What it cannot protect. The owner reads it in each question. |
+| `risk` | What it cannot protect. The owner reads it in each question. Only for Orchard's own kind of pull request the form that opens one leaves it out [in the usual case](../../docs/decisions/014-publishing.md#decision). |
 | `didIt` | The program answers `did_it` for it |
 | `canAsk` | `true` if somebody else can do something because of this action, such as a bot that reads a comment. Then the page says it where the owner lets an agent do it, and [what stands in for another action](#what-an-action-can-say) is guarded there too. |
 | `seenByOthers`, `canBeUndone` | They word the question, and Orchard may suggest a choice by them. They allow nothing. The second is about the state at the source, and not about messages that went out already. |
@@ -206,7 +206,7 @@ The program gets the ID of the entry. The owner chooses it from a list with who 
 **The entry has to be one that Orchard has read and that is not known to be gone.** Orchard refuses any other ID, and an entry of another sort, whoever sends it: the owner, an agent, a rule right after its own look, or your own proposal at a moment. A reading has only [the newest ones](#readings), so an older entry can still be named while each reading says `"more": true`. One without `more` is complete, and what it leaves out is gone. If the entry was edited while the owner's question is open, the question says so. Between the last look and the change only your program can check, so do that.
 
 
-- **`did`** says what happened. For an action that sets a state it is also right if the state was there already. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. That one is linked to the same tasks. `entry` is the ID of what it wrote, such as a comment.
+- **`did`** says what happened. For an action that sets a state it is also right if the state was there already. It can name the version after it, and with `made` another artifact that came of it, such as the second try of a build. That one is linked to the same tasks, and [the owner confirms that](#who-may-trigger-it) before any rule counts for it. `entry` is the ID of what it wrote, such as a comment.
 - **`refused`** says why nothing happened. Rules of the source always hold.
 - **`unsure`** if nobody knows. A program that dies or takes too long was unsure too, and so is every action that ran when Orchard died.
 
@@ -236,7 +236,7 @@ This is the same for each kind and each action. Orchard knows no path of its own
 - **Right before, Orchard looks once more** and acts for exactly that version, in the same way as after a tap. No other action through Orchard comes in between. It also looks at once after the owner saved a rule of this kind, if the source allows it. Unknown, missing or older than this look means that the condition does not hold.
 - **A rule rests on the fields that it names,** in its conditions and its steps. By itself it acts again only after one of them had another value, and what its own action changed does not count. So a new version alone never sets it off, such as somebody's change to another switch in the same file. What the owner did with a tap counts here as if the rule had done it. A `perVersion` field is about its version, so a test that passed for the next version is another value.
 - **By itself it happens at most once for each version of an artifact,** whatever came of it, also if Orchard died in between. Only a request that failed is [tried again](#trying-again). To go on in steps, the rule says after how many hours, such as one step a day. That limit holds for an agent too.
-- **It counts only for artifacts that the owner linked, or that came of an action in the task.** If an agent linked one, the owner has to confirm the link first. Otherwise a comment could talk an agent into linking somebody else's pull request, and the rule would merge it.
+- **It counts only for artifacts that the owner linked.** If an agent linked one, the owner has to confirm the link first. Otherwise a comment could talk an agent into linking somebody else's pull request, and the rule would merge it. **The same goes for what an action made,** whoever triggered that: nobody read then what the rules let happen at the new one, which can be at another place. Its page says which action at which artifact made it, and what can happen by itself after the yes.
 - **Only the owner sets, changes or ends a rule,** on Orchard's page. If a file of the kind changes, its rules rest until the owner says yes to them again. A paused project fires none. One tap ends all rules of a project.
 - **After ten actions in a row at one artifact without a tap of the owner,** rules allow nothing there until the owner did something there: a tap, an answer to a draft or about an unsure action, or another rule for it. What came of an action goes on with its count. So two programs cannot answer each other for ever.
 - **What is over ends the right:**
@@ -393,7 +393,7 @@ An action needs something that is there. `creates` is for what is not:
 }
 ```
 
-**`from` is only `commit` for now, and then the input is exactly these three.** Something that needs no commit, such as a ticket or a message, gets another word there later. Its name is `create`, so a kind with an action of that name cannot have `creates`. It stands in no list of actions, and no rule and no agent can ask for it. [What is different for the owner](#opening-a-new-one) at one place counts for it too.
+**`from` is only `commit` for now, and then the input is exactly these three.** Something that needs no commit, such as a ticket or a message, gets another word there later. Its name is `create`, so a kind with an action of that name cannot have `creates`. It stands in no list of actions, so no rule for actions counts for it. [Who may open one](#who-may-open-one-without-the-owners-tap) is a setting of its own. [What is different for the owner](#opening-a-new-one) at one place counts for it too.
 
 **Orchard keeps the push. The kind never gets the code.** It gets one question, only after the branch is there:
 
@@ -417,6 +417,31 @@ It answers `did` with `made` (`id`, `title`, `link` and the same `place`), `refu
 
 **Who opens it stands in the project's settings:** a kind that can, or GitHub's program `gh`. Without a choice it is the only allowed kind that can, and otherwise `gh`. A kind whose program finds no sign-in refuses, and Orchard never takes the other way by itself. If the owner chooses another one after they read what would be sent, nothing is sent, and "Finish" is refused too. The same goes if how the kind opens it became another one: its files, its settings there, or what the owner changed about it. **Orchard compares all of this once more right before the kind or `gh` is asked,** because the push before it can take minutes. Then the branch is there and nothing is opened, and the page says so and offers to send it anew. If the owner chose a kind that may not run right now, nobody opens one either.
 
+### An agent asks for one
+
+There is nothing to send before the result is accepted, and by then the worker's run is over. So a wish waits, and not the agent. The tool is `create_artifact`, for a worker and the Lead. It opens nothing and does not end the run.
+
+| Input | |
+|---|---|
+| `task` | Only for a Lead, and required then. A Lead can ask only for work that somebody handed in. |
+| `input` | A list of `name` and `value`, as in `propose_action`: `title`, `text`, `draft`. What is left out is what the owner would see without the wish. A name that the owner fixed is refused. |
+| `why` | One sentence for the owner |
+
+There is no `kind`, because the owner chose who opens one. The answer has `state`: `waits` (for the acceptance), `asks` (the owner), `sending`, `opened` with `artifact` and `link`, `declined` or `old` with `why`. It never says "opened" for something that is only asked for.
+
+- **The owner sees it where they decide:** under "Needs you" once the whole task is accepted, on the page of the task, and in the form of their own Create. The words of the agent stand there as the agent's. One tap puts Orchard's own in their place.
+- **Its words do nothing.** Orchard takes apart what calls people, closes issues or skips checks, before it keeps them.
+- **The same wish twice is one,** and another one of the same task takes its place. Whoever then asks for the first one again, as after a lost answer, hears `old`. Once something was sent, the answer says how that went.
+- **It is about what this run hands in.** It is out of date, says so and cannot be sent if the result is sent or taken back, another run works on it, other files were accepted in the end, the task is dropped, or the place, who opens it there or how changes, also if the owner hides it.
+- **The owner's no holds for the task.** No right of theirs opens anything for it, whatever files come later, until they send something themselves or let the right count there again. Whoever asks for the same files again hears `declined`. After something new was accepted it can be asked for anew, and that waits for the owner's tap.
+- **Putting away what is out of date decides nothing.** The tap is refused if it is not out of date any more.
+
+### Who may open one without the owner's tap
+
+The project's settings have the choices of every action: only me, the Lead, the worker, by itself. **The owner says yes to one sentence that Orchard writes.** It names the repository, the branch, who can read it, the author, the account that opens it, whether it is a draft, whose words are in it, and what can then happen by itself. The Lead or the worker still has to ask. By itself means every task. The right is there only for a kind that has its token from `gh` or none, because Orchard has to know whose it is.
+
+It opens one only for a result that was accepted after the yes, or that somebody asked for since, and only the first one of a task. [Decision 014](../../docs/decisions/014-publishing.md#a-right-that-the-owner-can-give) has what else has to hold. If something speaks against it, nothing leaves, and it waits for the owner with the reason. **Orchard asks once more after the push, right before it opens anything.** If the owner said no, changed the right or paused the project in that time, the branch is there and nothing is opened. An override cannot give this right, because it knows no place, no readers and no author: `who` of `create` can only be `owner` there.
+
 ## What is different for the owner
 
 A company calls a column "Shipped", merges only through its bot, or wants one repository handled in another way. **No kind has to know that.** The owner says it in an override: one JSON text for one kind, with [this schema](override.schema.json) and no code. This one is whole:
@@ -433,7 +458,7 @@ A company calls a column "Shipped", merges only through its bot, or wants one re
 }
 ```
 
-[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. [A made-up company "Acme"](overrides/acme.json) merges only by a comment to its bot, and starts one job itself if it is missing. It also begins each [new one](#opening-a-new-one) as a draft.
+[A ticket](overrides/ticket.json) has other names of columns, and one project has others again. The kind of that ticket does not exist. [Acme’s Jira](overrides/jira-acme.json) does the same for [one that does](../../kinds/jira-ticket). [A made-up company "Acme"](overrides/acme.json) merges only by a comment to its bot, and starts one job itself if it is missing. It also begins each [new one](#opening-a-new-one) as a draft.
 
 An override can name, hide, fill in and allow the actions, add some, name the fields and their values, and fill in the settings. Nothing else of a kind can be changed: not its fields' meaning, `always`, `possibleIf`, `protects`, `risk`, what it reaches or its program.
 
@@ -485,12 +510,12 @@ An action has a name of its own, such as `run_ci`. Then it is one more. Or it ha
 
 - **Hidden, or an entry that does not fit any more, means that nobody opens one there,** also not `gh` in its place. That stays so while the files of the kind changed or cannot be read. The owner can still choose `gh` in the project's settings.
 - `with` can fix `draft`, `title` and `text`, and `starts` say what they begin with. These are the owner's own words, so Orchard takes none of them apart, and the page names each that would call somebody or close an issue. `{version}` is refused, because nothing is there yet.
-- Nothing can stand in for it, and no action can have `"does":"create"`. `who` can only be `owner` [for now](additions.md).
+- Nothing can stand in for it, and no action can have `"does":"create"`. `who` can only be `owner`, because [this right](#who-may-open-one-without-the-owners-tap) names a place, its readers and an author.
 - **It is no request,** so it has no `later`, and nothing opens one a second time by itself. If nobody knows how it went, Orchard [looks there](#create), so the owner is not asked whether it happened.
 
 ### Where it is kept, and the owner's yes
 
-Orchard keeps the text in its own data, never in a project and never beside the kind. Settings, Kinds of artifacts, "What is different for you" takes a file or a pasted text and gives the present text back as a file. **Orchard does not watch the file that it came from.**
+Orchard keeps the text in its own data, never in a project and never beside the kind. Settings, Artifact types, the type, "Show the file" takes a file or a pasted text and gives the present text back as a file. **Orchard does not watch the file that it came from.**
 
 Before the yes, the page shows the whole text and in words what it changes: each action that is new, stands in, is hidden or can happen without a tap, and for which tasks something would happen at once. The yes is for exactly this text and names the override that it takes the place of, so two open pages cannot undo each other.
 
@@ -616,6 +641,8 @@ Tests try every way out that we know, in Chrome and in Safari’s engine ([the l
 | Link, and choose what is wanted | | for its own task | for its project | yes |
 | Propose an action | in a moment | for its own task | for its project | yes |
 | Let one action happen | | if the owner chose so | if the owner chose so | yes |
+| Ask for a new one | | for its own task | for its project | |
+| Let a new one be opened | | if the owner chose so | if the owner chose so | yes |
 | Set a rule | | | | yes |
 
 ## Try it

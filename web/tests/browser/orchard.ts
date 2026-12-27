@@ -86,6 +86,19 @@ async function strictly(page: Page, mock: Mock, dist: string | undefined, use: (
   expect(wrong, "errors, blocked content or requests to elsewhere").toEqual([]);
 }
 
+/** Adds rules of a test to the page. The page's policy refuses a style tag. They stay until it loads again. */
+export const styled = (page: Page, rules: string): Promise<void> => page.evaluate((text) => {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(text);
+  document.adoptedStyleSheets = [sheet];
+}, rules);
+
+/** Home says that so many things need the owner. */
+export async function needsYou(page: Page, many: number): Promise<void> {
+  await expect(page.locator("#needs")).toHaveText(many ? "Needs you" : "Nothing needs you");
+  if (many) await expect(page.locator("main [data-slot=many]")).toHaveText(String(many));
+}
+
 /** The sidebar. On a phone it is in a drawer, which this opens. */
 export async function sidebar(page: Page): Promise<Locator> {
   const nav = page.getByRole("navigation", { name: "Orchard" });
@@ -94,6 +107,17 @@ export async function sidebar(page: Page): Promise<Locator> {
   if (test.info().project.name === "phone" && !await nav.isVisible()) await page.getByRole("button", { name: /^Open the sidebar/ }).click();
   await expect(nav).toBeVisible();
   return nav;
+}
+
+/** The menu "New", which this opens. On a phone it stands above the page, or in the drawer if the page needs that room. Until the projects are here, it cannot name a task. */
+export async function newThings(page: Page): Promise<Locator> {
+  await expect(page.locator("[role=dialog][data-closed]")).toHaveCount(0);
+  const button = page.getByRole("button", { name: "New", exact: true });
+  if (!await button.isVisible()) await sidebar(page);
+  await button.click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  return menu;
 }
 
 /**
@@ -113,23 +137,104 @@ export async function asBefore(page: Page, path: string): Promise<{ asked: Promi
   return { asked, hear: () => page.unroute(path) };
 }
 
-/** What a link in the overview of a task opens: it stands beside the task, or on a phone in its place. */
-export const opened = (page: Page): Locator => page.getByRole(test.info().project.name === "phone" ? "tabpanel" : "complementary");
-
-/** Goes back to the overview of a task, if another tab took its place. */
-export async function overview(page: Page): Promise<void> {
-  const tab = page.getByRole("tab", { name: "Overview" });
-  if (await tab.getAttribute("aria-selected") !== "true") await tab.click();
-  await expect(page.getByRole("tabpanel", { name: "Overview" })).toBeVisible();
+/**
+ * Lets something change, and waits until the page read this again and drew what it read. For news that must change nothing on
+ * the page: without this, a look at the page right after it proves nothing.
+ */
+export async function reads(page: Page, path: string, change: () => void): Promise<void> {
+  const answered = page.waitForResponse((one) => new URL(one.url()).pathname === path);
+  change();
+  await (await answered).finished();
+  await page.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done))); });
 }
 
-/** Opens the last worker's log and goes to its end, as the owner has to before they say they looked. */
-export async function readWorkerLog(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Open its log" }).click();
-  const log = opened(page);
-  await log.getByRole("button", { name: "Go to the end" }).click();
-  await expect(log.getByText(/The log of worker \d+ ends here/)).toBeInViewport();
-  await overview(page);
+/**
+ * Taps a row of an open menu. `click()` of Playwright can scroll the page before it taps, and then the menu moves away
+ * between the press and the release, so that the tap is lost. The mouse alone scrolls nothing.
+ */
+export async function tapRow(row: Locator): Promise<void> {
+  let at: { x: number; y: number } | undefined;
+  await expect.poll(async () => {
+    at = await row.evaluate(async (el) => {
+      const before = el.getBoundingClientRect();
+      for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+      const { x, y, width, height } = el.getBoundingClientRect();
+      const [middle, line] = [x + width / 2, y + height / 2];
+      const takes = before.x === x && before.y === y && el.ariaDisabled !== "true" && el.contains(document.elementFromPoint(middle, line));
+      return takes ? { x: middle, y: line } : undefined;
+    });
+    return at !== undefined;
+  }, "the row stands still, and nothing covers it").toBe(true);
+  await row.page().mouse.click(at!.x, at!.y);
+}
+
+/** One of the things that one can do with a page, in its "…". */
+export async function pick(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await tapRow(page.getByRole("menuitem", { name, exact: true }));
+}
+
+/** Turns the thread on the page into a task. The button stands beside the menu, and in it only where a phone has no room. */
+export async function turnIntoTask(page: Page): Promise<void> {
+  const button = page.getByRole("link", { name: "Turn into a task" });
+  const more = page.getByRole("button", { name: "More about this thread" });
+  await expect(more).toBeVisible();
+  if (page.viewportSize()!.width >= 640) return button.click();
+  await expect(button).toBeHidden();
+  await more.click();
+  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
+}
+
+/** Opens the settings from the page of a project, the same way. */
+export async function toSettings(page: Page): Promise<void> {
+  if (page.viewportSize()!.width >= 640) await page.getByRole("link", { name: "Settings of this project" }).click();
+  else await pick(page, "Settings");
+}
+
+/** The bar at the bottom, with what the owner decides now. */
+export const dock = (page: Page): Locator => page.locator("#dock");
+
+/** A step on the way of a task. It is a link, unless nobody got there yet. */
+export const step = (page: Page, name: string): Locator =>
+  page.getByRole("list", { name: "The way of this task" }).getByRole("link", { name: new RegExp(`^${name} ?, `) });
+
+/** What a task is at, and who worked on it last. */
+export const standing = (page: Page): Locator => page.locator("#main header p").first();
+
+/** Opens the menu of a task, takes this from it, and gives the window that it opens. */
+export async function more(page: Page, name: string | RegExp): Promise<Locator> {
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await tapRow(page.getByRole("menuitem", { name }));
+  const window = page.getByRole("dialog");
+  await expect(window).toBeVisible();
+  return window;
+}
+
+/** Takes an agent for a start. The list is there at once only where none stands beside the tap yet. */
+export async function takes(part: Page | Locator, name: string | RegExp): Promise<Locator> {
+  const list = part.getByRole("group", { name: "Which agent?" });
+  const change = part.getByRole("button", { name: /^Change( the agent of .*)?$/ });
+  await expect(list.or(change).first()).toBeVisible();
+  if (!await list.isVisible()) await change.click();
+  const one = list.getByRole("radio", { name });
+  await one.check();
+  return one;
+}
+
+/** Opens what one looks up now and then about a task, and gives it. */
+export async function about(page: Page): Promise<Locator> {
+  await page.getByRole("link", { name: "About this task" }).click();
+  // On a phone it takes the place of the page.
+  const panel = page.getByRole("complementary", { name: "This task" }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: "This task" }) }));
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
+/** The filled button of a design approves it and starts nothing, once the owner chose that way. */
+export async function startLater(page: Page): Promise<Locator> {
+  await dock(page).getByRole("button", { name: "Other ways" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Approve, start later" }));
+  return dock(page).getByRole("button", { name: "Approve, start later" });
 }
 
 /** Finds what automated checks can find: names, headings, contrast, touch size and sideways scroll. */
@@ -146,7 +251,7 @@ export async function audit(page: Page): Promise<void> {
       el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest("[inert]") && !el.closest(".unseen, .skip");
 
     if (document.documentElement.scrollWidth > innerWidth) problems.push(`scrolls sideways by ${document.documentElement.scrollWidth - innerWidth}`);
-    for (const el of document.querySelectorAll("[role=tabpanel], .page")) if (el.scrollWidth > el.clientWidth + 1) say("scrolls sideways", el);
+    for (const el of document.querySelectorAll(".page")) if (el.scrollWidth > el.clientWidth + 1) say("scrolls sideways", el);
 
     const ids = [...document.querySelectorAll("[id]")].map((el) => el.id);
     for (const id of new Set(ids.filter((id, i) => ids.indexOf(id) !== i))) problems.push(`the ID ${id} is used twice`);

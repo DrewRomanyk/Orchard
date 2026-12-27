@@ -1,0 +1,72 @@
+import type { Kind } from "../api/types.ts";
+import { href, NEEDS_YOU } from "../ui/route.ts";
+import type { Work } from "./Sidebar.tsx";
+
+/** One step on the way to a page. The last one is the page itself. `own` are Orchard's words, all others are somebody's text. */
+export interface Step {
+  name: string;
+  to: string;
+  own?: true;
+  /** It lies above a page that says itself what it is, right below. */
+  above?: true;
+}
+
+const own = (name: string, to: string): Step => ({ name, to, own: true });
+
+const SETTINGS = own("Settings", href(["settings"]));
+const OF_SETTINGS: Record<string, string> = { accounts: "Accounts", packs: "Workflows", kinds: "Artifact types", "connected-tools": "Connected tools" };
+const OF_PROJECT: Record<string, string> = { new: "New task", write: "New task", review: "Review a pull request", "new-initiative": "New initiative", lead: "The Lead", proposal: "New tasks from the Lead", settings: "Settings", accepts: "Who accepts results" };
+
+const OF_TASK: Record<string, string> = { changes: "Changes", checks: "Checks" };
+
+type Known = Pick<Work, "projects" | "tasks" | "threads" | "initiatives">;
+
+/** Whether something above this page is still loading, so that nobody can name it yet. A task says itself what it is, so only its changes and checks have a way above them. */
+export function wayComes([first, id]: string[], { projects, tasks, threads, initiatives }: Known, show?: string | null): boolean {
+  if (id === undefined || id === "new") return false;
+  if (first === "tasks") return Object.hasOwn(OF_TASK, show ?? "") && (!tasks || !projects);
+  if (first === "initiatives") return (!initiatives.value && !initiatives.refusal) || !projects;
+  return (first === "projects" && !projects) || (first === "threads" && !threads);
+}
+
+/** Where an address is, from the top down. What has not loaded yet is left out, and an address that leads nowhere has no way. */
+export function whereIs([first = "", id, more]: string[], { projects, tasks, threads, initiatives }: Known, show?: string | null, kinds?: Kind[]): Step[] {
+  const project = (of: string | undefined) => (projects ?? []).filter((one) => one.id === of).map((one): Step => ({ name: one.name, to: href(["projects", one.id]) }));
+  const initiative = (of: string | undefined) => (initiatives.value ?? []).filter((one) => one.id === of).map((one): Step => ({ name: one.name, to: href(["initiatives", one.id]) }));
+  const home = own("Home", NEEDS_YOU);
+  if (["", "home", "inbox", "needs-you"].includes(first)) return [home];
+  if (first === "answers") return [home, own("The Lead’s answers", href(["answers"]))];
+  if (first === "work") return [own("All work", href(["work"]))];
+  if (first === "tasks") {
+    const task = tasks?.find((one) => one.id === id);
+    if (!task) return [];
+    const above = [...project(task.projectId), ...initiative(task.initiativeId)];
+    return show && Object.hasOwn(OF_TASK, show) ? [...above, { name: task.title, to: href(["tasks", task.id]) }, own(OF_TASK[show]!, href(["tasks", task.id], { show }))]
+      : above.map((step) => ({ ...step, above: true }));
+  }
+  if (first === "initiatives") {
+    const its = initiative(id);
+    return its.length ? [...project(initiatives.value?.find((one) => one.id === id)?.projectId), ...its, ...(more === "change" ? [own("Change", href(["initiatives", id!, "change"]))] : [])] : [];
+  }
+  if (first === "threads") {
+    const all = own("Threads", href(["threads"]));
+    if (id === undefined) return [all];
+    if (id === "new") return [all, own("New thread", href(["threads", "new"]))];
+    return [all, ...(threads ?? []).filter((one) => one.id === id).map((one): Step => ({ name: one.begins, to: href(["threads", one.id]) })), ...(more === "task" ? [own("Turn into a task", href(["threads", id, "task"]))] : [])];
+  }
+  if (first === "projects") {
+    const all = own("Projects", href(["projects"]));
+    if (id === undefined) return [all];
+    if (id === "new") return [all, own("New project", href(["projects", "new"]))];
+    const its = project(id);
+    return its.length ? [...its, ...(more !== undefined && Object.hasOwn(OF_PROJECT, more) ? [own(OF_PROJECT[more]!, href(["projects", id, more]))] : [])] : [];
+  }
+  if (first === "kinds") {
+    const all = own("Artifact types", href(["kinds"]));
+    if (id === undefined) return [SETTINGS, all];
+    const one = kinds?.find((kind) => kind.id === id);
+    return one ? [SETTINGS, all, { name: one.title, to: href(["kinds", one.id]) }] : [SETTINGS, all];
+  }
+  if (first === "settings") return [SETTINGS];
+  return Object.hasOwn(OF_SETTINGS, first) ? [SETTINGS, own(OF_SETTINGS[first]!, href([first]))] : [];
+}

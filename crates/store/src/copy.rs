@@ -124,6 +124,24 @@ pub async fn copy_data(file: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Ends everything in this copy that the owner approved to start by itself. What became of it after the
+/// copy was made is only in the newer data: it can have started, or the owner took it back. A copy of
+/// an older version can be from before there was any of it.
+pub async fn end_approvals(file: &Path) -> Result<()> {
+    let mut copy = there(file).connect().await?;
+    let has_some: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='beforehand')",
+    )
+    .fetch_one(&mut copy)
+    .await?;
+    if has_some {
+        sqlx::query("UPDATE beforehand SET ended='taken_back' WHERE ended IS NULL")
+            .execute(&mut copy)
+            .await?;
+    }
+    copy.close().await
+}
+
 /// Changes nothing about how the file is kept.
 fn there(file: &Path) -> SqliteConnectOptions {
     SqliteConnectOptions::new()

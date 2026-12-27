@@ -406,10 +406,10 @@ class ContractTests(unittest.TestCase):
     def test_what_is_different_for_an_owner(self):
         """Whether a text fits its kind only Orchard can say, and crates/packs reads the same list."""
         override = validator("artifact", "override.schema.json")
-        for name in ["acme", "ticket"]:
+        for name in ["acme", "jira-acme", "ticket"]:
             with self.subTest(override=name):
                 override.validate(load("artifact", f"overrides/{name}.json"))
-        override.validate(json.loads((ROOT / "crates/host/demo/overrides/acme.json").read_text(encoding="utf-8")))
+        override.validate(json.loads((ROOT / "crates/host/demo/overrides/pull-request.json").read_text(encoding="utf-8")))
         kind = json.loads((ROOT / "journeys/ticket/kind.json").read_text(encoding="utf-8"))
         validator("artifact", "kind.schema.json").validate(kind)
         whole = {"format": 1, "kind": "orchard/pull-request", "defaults": {"actions": {"close": {"hide": True}}}}

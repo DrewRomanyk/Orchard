@@ -6,14 +6,15 @@ import type { Draft, NewTask, Pack, Project, Task, Workflow } from "../api/types
 import { Button } from "../components/button.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
+import { arrive, isUnheard, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, Missing, More, Title, Unsure, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, useWide, VoiceContext } from "../ui/use.ts";
+import { Conversation } from "../talk/Conversation.tsx";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
 import { useAccounts } from "./Limit.tsx";
-import { Messages } from "./Talk.tsx";
 import { theAgent } from "./Threads.tsx";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
 
@@ -38,11 +39,19 @@ const tasksOf = (projectId: string) => `${paths.project(projectId)}/tasks`;
 /** What an unknown answer to "Create task" is known by. Each form that sends to a project has its own. */
 const sentFrom = (projectId: string, draft?: number, thread?: string) => `${tasksOf(projectId)} ${formOf(projectId, draft, thread)}`;
 
+/** Takes along what the owner wrote elsewhere for a task, unless something is already written in the form. */
+export function beginForm(host: ReturnType<typeof useHost>, projectId: string, outcome: string): boolean {
+  const key = formOf(projectId);
+  if (host.draft(key) !== undefined) return false;
+  host.setDraft(key, { title: "", outcome });
+  return true;
+}
+
 /**
- * `draft` is the number of what a connected tool wrote down. The form then begins with its words. A `thread` stands beside
+ * The form for whoever writes the task and its design themselves. `draft` is the number of what a connected tool wrote down. The form then begins with its words. A `thread` stands beside
  * the form, and nothing of it goes into the task by itself.
  */
-export function NewTaskPage({ projectId, draft, thread }: { projectId: string; draft: string | null; thread?: string | undefined }) {
+export function WriteTaskPage({ projectId, draft, thread }: { projectId: string; draft: string | null; thread?: string | undefined }) {
   return draft === null ? <Empty projectId={projectId} thread={thread} /> : <Drafted projectId={projectId} number={Number(draft)} />;
 }
 
@@ -84,7 +93,7 @@ function Gone({ projectId, number, project }: { projectId: string; number: numbe
               <blockquote className="border-l-3 border-input pl-3.5 whitespace-pre-wrap wrap-anywhere"><Inert text={text!} /></blockquote>
             </div>
           ))}
-          <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); focusOn("title"); }}>Discard my text</Button>
+          <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); focusOn("title"); }}>Discard changes</Button>
         </section>
       )}
     </Missing>
@@ -93,14 +102,15 @@ function Gone({ projectId, number, project }: { projectId: string; number: numbe
 
 /** The answer to "Create task" never came, and the draft went meanwhile. That says enough, so what that tap itself said goes. */
 function Lost({ at, projectId, project }: { at: string; projectId: string; project: Project | undefined }) {
-  const { troubles } = useContext(VoiceContext);
+  const { say, troubles } = useContext(VoiceContext);
   const box = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     const quiet = () => troubles.drop(at);
     quiet();
-    box.current?.focus({ preventScroll: true });
+    if (!writesElsewhere()) arrive(box.current);
+    if (isUnheard(box.current)) say("The answer got lost, and the draft is gone.");
     return troubles.subscribe(quiet);
-  }, [troubles, at]);
+  }, [say, troubles, at]);
   return (
     <p className="note" role="status" tabIndex={-1} ref={box}>
       The answer got lost, and the draft is gone. Your task was probably created. Look in <a href={href(["projects", projectId])}>{project ? <Inert text={project.name} /> : "the project"}</a>.
@@ -122,7 +132,6 @@ function Empty({ projectId, thread }: { projectId: string; thread: string | unde
         if (!project) return <Missing title="This project does not exist" />;
         const form = (
           <div className="page form">
-            <p className="crumb"><a href={href(["projects", projectId])}><Inert text={project.name} /></a></p>
             <Title key={projectId} focus={picked.current !== projectId} name="New task">Write a task</Title>
             <p className="lede">Say what should be true at the end. No agent sees it until you approve the design and start the work.</p>
             {thread !== undefined && !wide && <More title="The thread that it comes from">{() => <Beside id={thread} />}</More>}
@@ -152,7 +161,7 @@ function Empty({ projectId, thread }: { projectId: string; thread: string | unde
 function Beside({ id }: { id: string }) {
   const [thread, talk] = [useRead(paths.read.thread(id)), useRead(paths.read.threadTalk(id))];
   const accounts = useAccounts().value;
-  return <Wait of={together({ thread, talk })} what="the thread">{({ thread, talk }) => <div className="grid grid-cols-[minmax(0,1fr)] gap-4"><Messages to={theAgent(thread)} talk={talk} accounts={accounts} /></div>}</Wait>;
+  return <Wait of={together({ thread, talk })} what="the thread">{({ thread, talk }) => <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} fromTop />}</Wait>;
 }
 
 /** Whether the owner wrote anything that would be a loss. */
@@ -225,7 +234,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
       keep(undefined);
     }
     onPick(to);
-    go(href(["projects", to, "new"], thread === undefined ? {} : { thread }), { replace: true });
+    go(thread === undefined ? href(["projects", to, "write"]) : href(["projects", to, "new"], { thread }), { replace: true });
   };
   if (!workflows.length) return <p>No workflow is installed, so a task has no phases to follow. Look at <a href={href(["packs"])}>Packs</a>.</p>;
   // Whatever a tool wrote is all in sight, so nothing of it waits below the edge of a field.
@@ -282,7 +291,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
               <Button variant="outline" onClick={() => {
                 keep(draft.workflow === undefined ? undefined : { ...tools, workflow: draft.workflow });
                 fields[changed[0]!].current?.focus();
-              }}>Drop my changes</Button>
+              }}>Discard changes</Button>
             </AsksFirst>
           )}
           {chosen && draft.design !== undefined && draft.design !== untouched && (
@@ -304,7 +313,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
           <p className="quiet">This starts nothing. You approve the design next.</p>
         </>
       )}
-      {begun?.gone && kept && !change.busy && <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); go(NEEDS_YOU); }}>Discard my text</Button>}
+      {begun?.gone && kept && !change.busy && <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); go(NEEDS_YOU); }}>Discard changes</Button>}
       {begun && !begun.gone && (
         <AsksFirst asks={changed.length > 0} what="Throw away" says="Then your changes are gone too, and nothing is created.">
           <ThrowAway draft={begun.draft} words={key} />

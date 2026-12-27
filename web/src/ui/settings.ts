@@ -12,15 +12,29 @@ export interface Settings extends Look {
   hours?: 12 | 24;
   /** Without it Orchard shows no notifications. */
   notify?: Notify;
+  /** How wide the panel at the right is, in pixels, once the owner dragged it. */
+  panel?: number;
+  /** The projects that the owner folded in the sidebar. */
+  folded?: string[];
+  /** How work is shown at a place, where that is not a list. */
+  views?: Record<string, OtherView>;
 }
+
+export type View = "list" | OtherView;
+type OtherView = "graph" | "board";
 
 /** Only values known here count. */
 export function known(text: string | null): Settings {
   const all = parse(text);
+  const views = Object.entries(all.views ?? {}).filter((one): one is [string, OtherView] => one[1] === "graph" || one[1] === "board");
   return {
     ...knownLook(all),
     ...(all.hours === 12 || all.hours === 24 ? { hours: all.hours } : {}),
     ...(all.notify === "all" || all.notify === "bare" ? { notify: all.notify } : {}),
+    // theme.css keeps it within the window.
+    ...(typeof all.panel === "number" && all.panel > 0 ? { panel: all.panel } : {}),
+    ...(Array.isArray(all.folded) && all.folded.length && all.folded.every((one) => typeof one === "string") ? { folded: all.folded } : {}),
+    ...(views.length ? { views: Object.fromEntries(views) } : {}),
   };
 }
 
@@ -66,3 +80,10 @@ export function useClock(): (at: string | Date) => string {
 
 /** The same outside of a component, for a time within a sentence. */
 export const timeNow = (at: string): string => clock(at, settings.hours);
+
+/** How the owner wants to see the work at this place. */
+export function useView(place: string): [View, (view: View) => void] {
+  const { views = {} } = useSettings();
+  const { [place]: now, ...others } = views;
+  return [now ?? "list", (view) => choose({ views: view === "list" ? others : { ...others, [place]: view } })];
+}

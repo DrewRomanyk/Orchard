@@ -1,13 +1,13 @@
+import { useRef } from "react";
 import * as paths from "../api/paths.ts";
 import type { CheckCommand, OlderChecks as Older, Project, RenewChecks, Task } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
 import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useHost } from "../ui/use.ts";
+import { useChange, useHandsOver, useHost, useLook } from "../ui/use.ts";
+import { olderOf } from "./facts.ts";
 import { CommandLine } from "./ProjectSettings.tsx";
 import type { TaskView } from "./Task.tsx";
-
-/** The checks of a task that keeps older ones than its project has now. */
-export const olderOf = (task: Task, project: Project | undefined): Older | undefined => project?.olderChecks?.find((o) => o.taskId === task.id);
 
 /** The checks that count for a task. */
 const countsFor = (task: Task, project: Project): CheckCommand[] => olderOf(task, project)?.checks ?? project.checks;
@@ -19,7 +19,19 @@ const countsFor = (task: Task, project: Project): CheckCommand[] => olderOf(task
 export const commandsOf = ({ task, project, projectUnread }: Pick<TaskView, "task" | "project" | "projectUnread">) =>
   (project || projectUnread ? { commands: project && countsFor(task, project), present: project?.checks } : undefined);
 
-export const Unread = () => <p>Orchard could not read the project, so this page cannot say whether it has other checks now.</p>;
+/** Without its project a task can be decided about, but nothing of it can be let go on later. */
+export function Unread() {
+  const host = useHost();
+  const asks = useLook(paths.read.projects) === "asking";
+  const box = useRef<HTMLDivElement>(null);
+  useHandsOver(box, "title");
+  return (
+    <div ref={box} className="note grid justify-items-start gap-2">
+      <p>Orchard could not load the project, so this page cannot say whether it has other checks now, and nothing can go on by itself after your tap.</p>
+      <Button variant="outline" aria-disabled={asks} onClick={() => { if (!asks) void host.again(paths.read.projects); }}>{asks ? "Loading…" : "Load it again"}</Button>
+    </div>
+  );
+}
 
 interface Taking {
   /** Gets the focus once the task has the new ones. */

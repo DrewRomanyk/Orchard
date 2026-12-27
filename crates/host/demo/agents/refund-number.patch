@@ -1,0 +1,41 @@
+diff --git a/README.md b/README.md
+index 03b7b1d..55e7e90 100644
+--- a/README.md
++++ b/README.md
+@@ -5,5 +5,6 @@ What the gyms take and give back. All amounts are whole cents.
+ - `src/ledger.js` keeps every movement twice, so what one side gives the other one gets.
+ - `src/charges.js` takes money for a booking or a pass.
+ - `src/refunds.js` gives it back.
++- `src/refund-number.js` gives each refund a number of its own.
+ 
+ `node --test` runs the tests. `node scripts/ledger-balances.js` adds up a real week without names, and has to end at zero.
+diff --git a/src/refund-number.js b/src/refund-number.js
+new file mode 100644
+index 0000000..346a3b6
+--- /dev/null
++++ b/src/refund-number.js
+@@ -0,0 +1,7 @@
++/** Such as R-2027-000412. It counts up in each year, says nothing about the member, and one that was given out never comes again. */
++export function nextRefundNumber(given, year) {
++  const ofYear = given.map((number) => /^R-(\d{4})-(\d{6})$/.exec(number)).filter((found) => Number(found?.[1]) === year);
++  const last = ofYear.reduce((most, [, , n]) => Math.max(most, Number(n)), 0);
++  if (last >= 999_999) throw new Error(`There are no more refund numbers in ${year}.`);
++  return `R-${year}-${String(last + 1).padStart(6, "0")}`;
++}
+diff --git a/tests/refund-number.test.js b/tests/refund-number.test.js
+new file mode 100644
+index 0000000..0f8837b
+--- /dev/null
++++ b/tests/refund-number.test.js
+@@ -0,0 +1,11 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { nextRefundNumber } from "../src/refund-number.js";
++
++test("the first one of a year", () => {
++  assert.equal(nextRefundNumber(["R-2026-000917"], 2027), "R-2027-000001");
++});
++
++test("a gap is never filled, or two refunds could have one number", () => {
++  assert.equal(nextRefundNumber(["R-2027-000001", "R-2027-000007"], 2027), "R-2027-000008");
++});

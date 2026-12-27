@@ -1,12 +1,20 @@
 // Everything about the page that needs no browser: types, unit tests and the build. Without its
 // packages it installs them from a store that was prepared before, and never from the network.
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { install, prepared } from "./offline.mjs";
 
 const web = fileURLToPath(new URL("../", import.meta.url));
-const run = (command, ...args) => execFileSync(command, args, { cwd: web, stdio: "inherit" });
+
+/** Starts it beside the others. What it says comes in one piece, and those that pass come first. */
+function run(name, ...args) {
+  const child = spawn(process.execPath, args, { cwd: web, stdio: ["ignore", "pipe", "pipe"] });
+  const said = [];
+  for (const from of [child.stdout, child.stderr]) from.on("data", part => said.push(part));
+  return new Promise(done => child.on("error", error => done(error.message)).on("close", (code, signal) => done(code ?? signal)))
+    .then(ended => ({ name, ended, said: Buffer.concat(said).toString() }));
+}
 
 // The sandbox of a check allows no port, so a test that opens one is refused everywhere and not only there.
 const NO_PORT = `data:text/javascript,import { Server } from "node:net";
@@ -26,10 +34,16 @@ try {
     }
     install();
   }
-  run(process.execPath, "scripts/typecheck.mjs");
   const reporters = ["dot", NUMBERS].flatMap(name => ["--test-reporter", name, "--test-reporter-destination", "stdout"]);
-  run(process.execPath, "--import", NO_PORT, "--test", ...reporters, "tests/unit/*.test.ts");
-  run(process.execPath, "node_modules/vite/bin/vite.js", "build", "--logLevel", "warn");
+  const parts = await Promise.all([
+    run("Types", "scripts/typecheck.mjs"),
+    run("Unit tests", "--import", NO_PORT, "--test", ...reporters, "tests/unit/*.test.ts"),
+    run("Build", "node_modules/vite/bin/vite.js", "build", "--logLevel", "warn"),
+  ]);
+  const failed = parts.filter(one => one.ended !== 0);
+  for (const { said } of parts.filter(one => one.ended === 0)) process.stdout.write(said);
+  for (const { name, ended, said } of failed) console.log(`\n${name} ended with ${ended}:\n${said.trimEnd()}`);
+  if (failed.length > 0) process.exitCode = 1;
 } catch (error) {
   console.error(error.message);
   process.exit(error.status ?? 1);

@@ -1,8 +1,11 @@
 import type { Account, LeftOf, WhatIsLeft } from "../api/types.ts";
 import { count } from "../ui/words.ts";
 
-/** From then on a number no longer reads as if it were new. */
+/** From then on a reading says its age, and a page asks for a newer one. */
 const OLD = 10 * 60_000;
+
+/** From here on, a share in percent is worth a word before a start. */
+export const LITTLE = 20;
 
 /** A limit that started again since it was read. What was left of it says nothing any more. */
 const isGone = ({ resets }: LeftOf, readAt: number, now: number) => {
@@ -10,8 +13,8 @@ const isGone = ({ resets }: LeftOf, readAt: number, now: number) => {
   return at > readAt && at <= now;
 };
 
-/** A script has no limits. The demo has one that says it has, to show how they look. */
-export const hasLimits = ({ kind, id }: Account) => kind !== "stand_in" || id === "stand-in-with-a-limit";
+/** A script has no limits. */
+export const hasLimits = ({ kind }: Account) => kind !== "stand_in";
 
 /** The limits whose number still counts. */
 export function stillLeft({ limits, readAt }: WhatIsLeft, now: number): LeftOf[] {
@@ -22,13 +25,14 @@ export function stillLeft({ limits, readAt }: WhatIsLeft, now: number): LeftOf[]
 const AGAIN = 61_000;
 
 /**
- * When a page has to look once more, because a limit starts again after this reading. It does not matter how long ago
- * that was: a page can sleep through it.
+ * When a page has to look once more, because the reading is old or a limit starts again after it. It does not matter how
+ * long ago that was: a page can sleep through it, or open with an old one. Asking a tool for this asks no model.
  */
 export function looksAgain({ limits, readAt }: WhatIsLeft): number | undefined {
   const read = Date.parse(readAt ?? "");
+  if (Number.isNaN(read)) return undefined;
   const after = limits.map(({ resets }) => Date.parse(resets ?? "")).filter((at) => at > read);
-  return after.length ? Math.max(Math.min(...after) + 1000, read + AGAIN) : undefined;
+  return Math.max(Math.min(...after.map((at) => at + 1000), read + OLD), read + AGAIN);
 }
 
 /**
@@ -45,9 +49,10 @@ export function lowest(limits: LeftOf[]): LeftOf[] {
   return [...of.values()];
 }
 
-/** How old a reading is, and whether that has to be said plainly. */
-export function age(readAt: string, now: number): { ago: string; old: boolean } {
-  const minutes = Math.max(0, Math.floor((now - Date.parse(readAt)) / 60_000));
-  const ago = minutes === 0 ? "just now" : minutes < 60 ? `${count(minutes, "minute")} ago` : `${count(Math.floor(minutes / 60), "hour")} ago`;
-  return { ago, old: now - Date.parse(readAt) >= OLD };
+/** How old a reading is, once that is worth a word. */
+export function age(readAt: string, now: number): string | undefined {
+  const old = now - Date.parse(readAt);
+  if (old < OLD) return undefined;
+  const minutes = Math.floor(old / 60_000);
+  return minutes < 60 ? `${count(minutes, "minute")} ago` : `${count(Math.floor(minutes / 60), "hour")} ago`;
 }

@@ -18,10 +18,24 @@ export function href(path: string[], params: Params = {}): string {
   return "#/" + path.map(encodeURIComponent).join("/") + (tail && "?" + tail);
 }
 
-export const NEEDS_YOU = href(["needs-you"]);
+/** Home, where all that needs the owner stands. */
+export const NEEDS_YOU = href(["home"]);
 
-/** The page of what needs the owner is also at the addresses it had before. */
-const same = (hash: string) => (["", "#/", "#/inbox"].includes(hash) ? NEEDS_YOU : hash);
+/** What stands at the right beside a page, such as "lead.prj-1". routes.tsx says what each one is. */
+const PANEL = "panel";
+
+/** Says that the panel has the place of the page too. */
+const FULL = "full";
+export const isFull = ({ query }: Place): boolean => query.has(FULL);
+
+/** An address with this in the panel at the right, or with none. */
+export function withPanel(hash: string, panel?: string): string {
+  const { path, query } = parse(hash);
+  return href(path, { ...Object.fromEntries(query), [PANEL]: panel, [FULL]: undefined });
+}
+
+/** Home is also at the addresses it had before. */
+const same = (hash: string) => (["", "#/", "#/inbox", "#/needs-you"].includes(hash) ? NEEDS_YOU : hash);
 
 /** Also reads an address typed by hand, in which a "%" may stand for nothing. */
 export function parse(hash: string): Place {
@@ -70,8 +84,10 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
+const here = () => place;
+
 /** Where the owner is. It changes with every step, so each step draws the page that belongs to it. */
-export const usePlace = (): Place => useSyncExternalStore(subscribe, () => place);
+export const usePlace = (): Place => useSyncExternalStore(subscribe, here, here);
 
 function arrive(): void {
   place = parse(location.hash);
@@ -107,7 +123,8 @@ export function openAddress(later: (code: string) => void): string | undefined {
   const first = takeCode();
   arrive();
   addEventListener("click", (event) => {
-    link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]") ?? undefined;
+    // One of the frame can lead to where a link of the page leads too, and is not there to come back to.
+    link = (event.target as Element | null)?.closest<HTMLAnchorElement>("#main a[href]") ?? undefined;
   }, true);
   addEventListener("popstate", () => {
     leave();
@@ -126,11 +143,11 @@ export function openAddress(later: (code: string) => void): string | undefined {
   return first;
 }
 
-/** After Back, puts the page where it was once it has loaded, unless the owner is already doing something. */
-export function returnToSpot(): (() => void) | undefined {
+/** After Back, puts the page where it was once it has loaded, unless the owner is already doing something, or it `stayed` while only the panel beside it went. */
+export function returnToSpot(stayed: boolean): (() => void) | undefined {
   const spot = goal;
   goal = undefined;
-  if (!spot) return undefined;
+  if (!spot || stayed) return undefined;
   const until = Date.now() + 3000;
   let frame = 0;
   const signs = ["wheel", "pointerdown", "keydown"];
@@ -155,8 +172,10 @@ export function returnToSpot(): (() => void) | undefined {
   return stop;
 }
 
-/** `opened` marks a step that Back should undo. */
-export function go(to: string, { replace = false, opened }: { replace?: boolean; opened?: boolean } = {}): void {
+/** `opened` marks a step that Back should undo. While the page stays the same, so does the panel beside it, unless it is what `closes`. */
+export function go(to: string, { replace = false, opened, closes = false }: { replace?: boolean; opened?: boolean; closes?: boolean } = {}): void {
+  const [beside, next] = [place.query.get(PANEL), parse(to)];
+  if (beside !== null && !closes && !next.query.has(PANEL) && next.path.join("/") === place.path.join("/")) to = withPanel(to, beside);
   if (replace) {
     entry = { ...entry, ...(opened === undefined ? {} : { opened }) };
     history.replaceState(entry, "", to);
@@ -179,13 +198,18 @@ export const step = {
 };
 
 /** Goes to an address by undoing the step that opened this one, if it came from there. */
-export function back(to: string): void {
-  if (entry.opened && entry.from === to) history.back();
-  else go(to, { replace: true, opened: false });
+export function back(to: string, closes = false): void {
+  if (entry.opened && entry.from !== undefined && same(entry.from) === same(to)) history.back();
+  else go(to, { replace: true, opened: false, closes });
 }
 
-/** Goes back if the owner came from there, so that their place is kept. */
-export function returnTo(to: string): void {
-  if (entry.from !== undefined && same(entry.from) === same(to)) history.back();
-  else go(to);
+/** Whether this tap on a link is for another tab or window. That is the browser's to open, and this page stays as it is. */
+export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }): boolean => event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+
+/** Opens something in the panel, or puts it in the place of what is open there. */
+export const openPanel = (panel: string): void => go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
+/** Gives the panel the place of the page, or takes it back. It is the same step, so Back closes the panel either way. */
+export function fillWithPanel(full: boolean): void {
+  go(href(place.path, { ...Object.fromEntries(place.query), [FULL]: full ? 1 : undefined }), { replace: true });
 }
+export const closePanel = (): void => back(withPanel(place.hash), true);

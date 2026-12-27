@@ -23,6 +23,7 @@ mod fault;
 mod first;
 mod fits;
 mod follow;
+mod found;
 pub mod go_back;
 mod held_room;
 mod incoming;
@@ -31,6 +32,7 @@ mod kinds_copied;
 mod kinds_different;
 mod lead;
 mod lists;
+mod may_create;
 mod merges;
 mod moments;
 mod named_entries;
@@ -77,7 +79,7 @@ use tokio::{
 pub use demo::Demo;
 pub use previews::PREVIEW_PORTS;
 #[cfg(test)]
-pub(crate) use runs::{LEAD, WORKER};
+pub(crate) use runs::{LEAD, THREAD, WORKER};
 
 use crate::{
     Feed, Host, HostKey, RoomTools,
@@ -173,6 +175,9 @@ pub struct Parts {
     settling: Mutex<HashMap<String, (i64, tokio::time::Instant)>>,
     /// The tries that ended half, and of which nobody could find out more after waiting long enough.
     unsure: Mutex<HashMap<String, i64>>,
+    creating: may_create::Tries,
+    /// The tasks that the owner accepts and sends with one tap, until the sending is on record.
+    accepting: Mutex<HashSet<String>>,
     /// How often a kind did not find an opened one, and when it was asked last.
     linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,
     /// How asking about each opened pull request went.
@@ -189,10 +194,14 @@ pub struct Parts {
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Shared by whoever looks into the folders of a project, and taken alone by the tap that deletes it.
+    looking: Mutex<HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
     /// A tap and the sweep take turns, so that one result gets one branch.
     giving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Why a phase that should start by itself does not, by phase, with its task.
     stuck: Mutex<BTreeMap<String, (String, String)>>,
+    /// Since when a phase waits for the end of a worker that nobody has confirmed.
+    unconfirmed: Mutex<BTreeMap<String, tokio::time::Instant>>,
     /// Something changed, so a phase may start by itself now.
     maybe_free: Notify,
     /// Set once the Host listens.
@@ -378,6 +387,8 @@ impl Orchard {
             upstreams: Mutex::default(),
             settling: Mutex::default(),
             unsure: Mutex::default(),
+            creating: may_create::Tries::default(),
+            accepting: Mutex::default(),
             linking: Mutex::default(),
             followed: Mutex::default(),
             looked: Mutex::default(),
@@ -387,8 +398,10 @@ impl Orchard {
             too_slow: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
+            looking: Mutex::default(),
             giving: Mutex::default(),
             stuck: Mutex::default(),
+            unconfirmed: Mutex::default(),
             maybe_free: Notify::new(),
             outside: OnceLock::new(),
             news: Notify::new(),
@@ -638,19 +651,16 @@ impl Orchard {
     /// ago. This can take long, so call it before any lock.
     async fn ask_before_start(&self, id: &str) -> Reply<()> {
         if let Some(known) = self.of_plugin(id) {
-            let called = Instant::now();
             // If it is not attached, that is said in a moment, like all that it answers.
             let one = self.plugin_called(&known.plugin).ok();
             // Only a good answer counts for a moment. What was in the way may be settled by now.
             let is_unsure = |one: &Arc<attached::Attached>| {
                 !one.is_fresh() || self.why_no_plugin(&known).is_some()
             };
-            let is_due = one.is_some_and(is_unsure);
-            if is_due && !self.ask_plugin_in_time(&known.plugin, called).await {
-                let why = format!("The plugin {} gave no answer in time.", known.plugin);
-                return Err(Refusal::new(Problem::Blocked, format!("{why} Try again.")));
-            }
-            return Ok(());
+            return match one.is_some_and(is_unsure) {
+                true => self.ask_its_plugin(&known).await,
+                false => Ok(()),
+            };
         }
         if self.tools.is_fresh(id) {
             return Ok(());
@@ -660,12 +670,37 @@ impl Orchard {
 
     /// The same, but an answer from a moment ago is not enough.
     async fn ask_right_now(&self, id: &str) -> Reply<()> {
+        if let Some(known) = self.of_plugin(id) {
+            if self.plugin_called(&known.plugin).is_ok() {
+                self.ask_its_plugin(&known).await?;
+            }
+            let why = self.why_no_plugin(&known);
+            return why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)));
+        }
         let called = Instant::now();
         self.ask_in_time(id).await;
         match self.tools.why_still_unsure(id, called) {
             Some(why) => Err(Refusal::new(Problem::Blocked, why)),
             None => Ok(()),
         }
+    }
+
+    async fn ask_its_plugin(&self, known: &orchard_store::PluginAccount) -> Reply<()> {
+        if self.ask_plugin_in_time(&known.plugin, Instant::now()).await {
+            return Ok(());
+        }
+        let why = format!("The plugin {} gave no answer in time.", known.plugin);
+        Err(Refusal::new(Problem::Blocked, format!("{why} Try again.")))
+    }
+
+    /// Why no worker can start, if the tool or the plugin was asked a moment ago and was not ready.
+    fn just_said_no(&self, id: &str) -> Option<String> {
+        let Some(known) = self.of_plugin(id) else {
+            return self.tools.just_said_no(id);
+        };
+        let one = self.plugin_called(&known.plugin).ok();
+        let why = self.why_no_plugin(&known)?;
+        one.is_none_or(|one| one.is_fresh()).then_some(why)
     }
 
     async fn account(&self, id: &str) -> Reply<AccountView> {
@@ -676,15 +711,20 @@ impl Orchard {
 
     async fn project_view(&self, id: &str) -> Reply<ProjectView> {
         let projects = self.store.projects(SPACE).await?;
-        let found = projects.into_iter().find(|project| project.id == id);
-        found.ok_or_else(|| nothing_here("project"))
+        match projects.into_iter().find(|project| project.id == id) {
+            Some(found) => Ok(found),
+            None if self.store.is_archived(SPACE, id).await? => Err(owner::archived(id)),
+            None => Err(nothing_here("project")),
+        }
     }
 
     /// The Lead's list with this number, if it is for this project.
     async fn proposal_of(&self, project: &str, number: i64) -> Reply<orchard_store::ProposalView> {
         let view = self.store.proposal(SPACE, number).await?;
         let view = view.filter(|view| view.project == project);
-        view.ok_or_else(|| nothing_here("list"))
+        let view = view.ok_or_else(|| nothing_here("list"))?;
+        self.project_view(project).await?;
+        Ok(view)
     }
 
     async fn account_names(&self) -> Reply<BTreeMap<String, String>> {

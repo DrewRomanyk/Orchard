@@ -1,6 +1,7 @@
-import type { ComponentProps } from "react";
+import { useRef, type ComponentProps, type MouseEvent, type PointerEvent } from "react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { cn } from "cn";
+import { LeavesFocus } from "../ui/focus.ts";
 import { Check, ChevronRight } from "./icons.tsx";
 import { heading, line, popup, row } from "./popup.ts";
 
@@ -12,17 +13,49 @@ export const DropdownMenuGroup = MenuPrimitive.Group;
 export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup;
 export const DropdownMenuSub = MenuPrimitive.SubmenuRoot;
 
+const rowOf = (at: EventTarget) => (at instanceof Element ? at.closest<HTMLElement>("[role^=menuitem]") : null);
+/** Whoever slides further than this, in pixels, changed their mind. */
+const SLIPS = 8;
+
+/**
+ * What the Host says can bring a row or take one while a finger is on another. The browser then gives the tap to the box
+ * around both, and nothing happens, or on a touch screen to the row that is there now. It belongs to the one that was pressed.
+ */
+function usePressed() {
+  const pressed = useRef<{ row: HTMLElement; x: number; y: number }>(undefined);
+  return {
+    onPointerDownCapture: ({ target, clientX: x, clientY: y }: PointerEvent) => {
+      const row = rowOf(target);
+      pressed.current = row ? { row, x, y } : undefined;
+    },
+    onClickCapture: (event: MouseEvent) => {
+      const was = pressed.current;
+      pressed.current = undefined;
+      // A key gives a click without a place.
+      if (!was || !event.detail || rowOf(event.target) === was.row || Math.hypot(event.clientX - was.x, event.clientY - was.y) > SLIPS) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (was.row.isConnected) was.row.click();
+    },
+  };
+}
+
 export function DropdownMenuContent({
-  align = "start", alignOffset = 0, side = "bottom", sideOffset = 4, className, ...props
+  align = "start", alignOffset = 0, side = "bottom", sideOffset = 4, className, children, ...props
 }: Styled<MenuPrimitive.Popup.Props> & Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
+  const presses = usePressed();
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner className="isolate z-50 outline-none" {...{ align, alignOffset, side, sideOffset }}>
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           className={cn(popup, "max-h-(--available-height) min-w-44 max-w-80 overflow-y-auto p-1 outline-none", className)}
+          {...presses}
           {...props}
-        />
+        >
+          <LeavesFocus />
+          {children}
+        </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </MenuPrimitive.Portal>
   );
@@ -42,6 +75,11 @@ export function DropdownMenuItem({
       {...props}
     />
   );
+}
+
+/** Leads to another page. */
+export function DropdownMenuLink({ className, ...props }: Styled<MenuPrimitive.LinkItem.Props>) {
+  return <MenuPrimitive.LinkItem data-slot="dropdown-menu-link" closeOnClick className={cn(row, "text-foreground no-underline", className)} {...props} />;
 }
 
 /** Stays open after a tap, so that one can choose several. */

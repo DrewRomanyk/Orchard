@@ -14,9 +14,21 @@
     "id": "pr-1",
     "name": "Orchard",
     "openTasks": 1,
-    "repo": "/code/orchard"
+    "priority": {
+      "from": "own",
+      "level": "high"
+    },
+    "repo": "/code/orchard",
+    "startsFrom": "[\"main\",[\"github.com\",\"tide/timer\",\"main\"]]"
   },
   {
+    "agent": {
+      "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      }
+    },
     "base": "main",
     "checks": [
       {
@@ -41,7 +53,7 @@
     "lead": {
       "accountId": "codex",
       "had": 9,
-      "needsReview": false,
+      "isEnding": false,
       "startsItself": true,
       "status": "idle",
       "waiting": [
@@ -80,6 +92,10 @@
       "number": 2
     },
     "prepared": "/data/orchard/prepared/pr-1",
+    "priority": {
+      "from": "own",
+      "level": "high"
+    },
     "repo": "/code/orchard",
     "runningCheck": {
       "name": "test",
@@ -87,6 +103,7 @@
       "taskId": "t-1",
       "title": "Bells"
     },
+    "startsFrom": "[\"main\",[\"github.com\",\"tide/timer\",\"main\"]]",
     "unseenChecks": [
       "test"
     ],
@@ -101,6 +118,13 @@
     }
   },
   {
+    "agent": {
+      "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      }
+    },
     "base": "main",
     "checks": [
       {
@@ -130,7 +154,7 @@
       },
       "detail": "It is busy.",
       "had": 9,
-      "needsReview": false,
+      "isEnding": false,
       "run": {
         "accountId": "codex",
         "asks": {
@@ -139,8 +163,10 @@
         },
         "generation": 2,
         "lastSign": "2026-12-21T22:20:00Z",
+        "ownLogins": true,
         "publication": 3,
         "revision": 1,
+        "signedIn": "m1",
         "startedAt": "2026-12-21T22:20:00Z"
       },
       "startsItself": true,
@@ -181,6 +207,10 @@
       "number": 2
     },
     "prepared": "/data/orchard/prepared/pr-1",
+    "priority": {
+      "from": "own",
+      "level": "high"
+    },
     "repo": "/code/orchard",
     "runningCheck": {
       "name": "test",
@@ -188,6 +218,7 @@
       "taskId": "t-1",
       "title": "Bells"
     },
+    "startsFrom": "[\"main\",[\"github.com\",\"tide/timer\",\"main\"]]",
     "unseenChecks": [
       "test"
     ],
@@ -202,6 +233,13 @@
     }
   },
   {
+    "agent": {
+      "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      }
+    },
     "base": "main",
     "checks": [
       {
@@ -226,7 +264,7 @@
     "lead": {
       "accountId": "codex",
       "had": 9,
-      "needsReview": true,
+      "isEnding": false,
       "startsItself": true,
       "status": "stopped",
       "waiting": [
@@ -265,6 +303,10 @@
       "number": 2
     },
     "prepared": "/data/orchard/prepared/pr-1",
+    "priority": {
+      "from": "own",
+      "level": "high"
+    },
     "repo": "/code/orchard",
     "runningCheck": {
       "name": "test",
@@ -272,6 +314,7 @@
       "taskId": "t-1",
       "title": "Bells"
     },
+    "startsFrom": "[\"main\",[\"github.com\",\"tide/timer\",\"main\"]]",
     "unseenChecks": [
       "test"
     ],

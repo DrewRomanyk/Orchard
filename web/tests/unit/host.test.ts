@@ -255,6 +255,64 @@ test("every event loads again, and many at once do not pile up", async () => {
   assert.deepEqual(host.peek(THING).value, { n: 9 });
 });
 
+test("a change that arrives in the instant in which a load ends is not lost", async () => {
+  for (let turns = 0; turns < 8; turns++) {
+    const { wire, host } = await open();
+    let armed = true;
+    host.subscribe(() => {
+      if (!armed || host.peek(THING).value === undefined) return;
+      armed = false;
+      void (async () => {
+        for (let turn = 0; turn < turns; turn++) await undefined;
+        wire.thing = 2;
+        void host.again(THING);
+      })();
+    });
+    host.watch(THING);
+    await settle();
+    assert.deepEqual(host.peek(THING).value, { n: 2 }, `${turns} turns after the answer`);
+  }
+});
+
+test("what one line of a log holds is loaded once, also if something changes while it is on its way", async () => {
+  const { wire, host } = await open();
+  const line = "/api/threads/h2/log/1" as Read<{ got: string }>;
+  const asked = () => wire.calls.filter(({ path }) => path === line);
+  wire.held.add(`GET ${line}`);
+  host.watch(line);
+  host.watch(THING);
+  await settle();
+  const others = wire.reads().length;
+  wire.streams[0]!.send('id: 1\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.equal(wire.reads().length, others + 1, "everything else is loaded again");
+  asked()[0]!.answer(200, { got: "whole" });
+  await settle();
+  assert.deepEqual(host.peek(line), { value: { got: "whole" } });
+  wire.streams[0]!.send('id: 2\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.equal(asked().length, 1);
+});
+
+test("what one line of a log holds is asked for again if its answer was lost or refused", async () => {
+  const { wire, host } = await open();
+  const line = "/api/threads/h2/log/1" as Read<{ got: string }>;
+  const asked = () => wire.calls.filter(({ path }) => path === line);
+  wire.held.add(`GET ${line}`);
+  host.watch(line);
+  await settle();
+  wire.streams[0]!.drop();
+  await settle();
+  assert.equal(asked().length, 2);
+  asked()[1]!.answer(500, { error: "busy", message: "Not now." });
+  await settle();
+  wire.streams[1]!.send('id: 1\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  asked()[2]!.answer(200, { got: "whole" });
+  await settle();
+  assert.deepEqual(host.peek(line), { value: { got: "whole" } });
+});
+
 test("it reconnects with the last cursor and loads everything", async () => {
   const { wire, host } = await open();
   host.watch(THING);
@@ -323,6 +381,41 @@ test("a pull request is looked at once, and again only when the owner says so", 
   assert.deepEqual(host.peek(look).value, { n: 5 });
   await host.again(look);
   assert.equal(asked(), 3);
+});
+
+test("whoever comes back to a pull request while GitHub is still asked gets an answer, also if something changed meanwhile", async () => {
+  const { wire, host } = await open();
+  const look = "/api/projects/p/pull-request?link=x" as Read<{ n: number }>;
+  wire.held.add(`GET ${look}`);
+  host.watch(look)();
+  await host.change("/api/thing", {});
+  await settle();
+  host.watch(look);
+  wire.held.clear();
+  wire.thing = 2;
+  wire.calls.find(({ path }) => path === look)!.answer(200, { n: 1 });
+  await settle();
+  assert.deepEqual(host.peek(look).value, { n: 2 });
+});
+
+test("an answer and the word that there was none are never there together", async () => {
+  const { wire, host } = await open();
+  const look = "/api/projects/p/pull-request?link=x" as Read<{ n: number }>;
+  wire.held.add(`GET ${look}`);
+  host.watch(look);
+  wire.calls.at(-1)!.drop();
+  // Before the connection is back, which asks again by itself.
+  while (host.look(look) !== "unanswered") await undefined;
+  const seen: unknown[] = [];
+  host.subscribe(() => {
+    void (async () => {
+      for (let turn = 0; turn < 8; turn++, await undefined) if (host.peek(look).value !== undefined) seen.push(host.look(look));
+    })();
+  });
+  wire.held.clear();
+  await settle();
+  assert.deepEqual(host.peek(look).value, { n: 1 });
+  assert.ok(seen.length > 0 && !seen.includes("unanswered"), String(seen));
 });
 
 test("a tool that hangs over the list of its models keeps nobody offline, and events ask again", async () => {

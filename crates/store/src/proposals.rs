@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use orchard_core::{
     AccountKind, RoutePolicy,
     point::{Point, Reading},
+    priority::Priority,
     wait::{Other, Step, Wait, check},
 };
 use serde::{Deserialize, Serialize};
@@ -13,13 +14,15 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, StartsShown, add},
+    beforehand::{ByItself, Had, StartsShown, add},
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
+    home::rank,
     initiatives::Found,
     leads::may_act,
-    projects::{kind_name, kind_named},
+    pauses::{PauseShown, is_same},
+    projects::{Agent, agent_of, kind_name, kind_named, starts_from},
     tasks::{NewPhase, NewTask, insert, publish},
     threads::{became, begins, was_given},
     values::{from_json, json, point_name, point_named, step_name, step_named},
@@ -47,6 +50,9 @@ pub struct Line {
     /// The thread that it comes from. A list from before there were threads names none.
     #[serde(default)]
     pub thread: Option<String>,
+    /// By its name. A list from before there were priorities says none.
+    #[serde(default)]
+    pub priority: Option<String>,
     pub waits: Vec<LineWait>,
     pub design: String,
     /// The tap approves the design too. Otherwise it stays a draft.
@@ -151,8 +157,6 @@ pub enum Unfit {
     /// The workflow has no phase with this name.
     NoSuchPhase(String),
     NoSuchAccount,
-    /// Each run on an account of a plugin needs its own tap.
-    AccountOfPlugin,
     /// There is none with this ID in the project.
     NoSuchInitiative,
     InitiativeComplete(String),
@@ -165,7 +169,7 @@ pub enum Unfit {
     /// Its design cannot be approved with the list, because designing still waits for this task.
     DesignWaits(On),
     Wait(orchard_core::wait::Refused<On>),
-    /// Its design is a draft, or the list says nothing about starting it.
+    /// The tap does not approve its design, or the list names no phase for its start.
     CannotStart,
     /// The account that the owner chose does not allow it now.
     Start(Refusal),
@@ -174,11 +178,15 @@ pub enum Unfit {
 /// What came of a Lead's list.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Proposed {
-    /// Its number. It took the place of an earlier one that was open.
+    /// Its number. It took the place of an earlier one for the same message that was open.
     Open(i64),
     /// It has no tasks, so it takes the place of nothing.
     Empty,
     Misfit(Misfit),
+    /// The run read what the owner wrote, and the list does not say which message it is for.
+    ForWhat,
+    /// The number names no message of the owner that a Lead of this project has read.
+    NoSuchMessage(i64),
     Fenced,
     /// Only a project's Lead proposes.
     WrongRole,
@@ -207,8 +215,16 @@ pub struct Accept<'a> {
     pub accounts: &'a BTreeMap<&'a str, StartsOn<'a>>,
     /// See [`ProposalView::base`].
     pub base: &'a str,
+    /// As [`ByItself::starts_from`]. The base branch alone does not say where that is outside.
+    pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
     pub flags: &'a BTreeMap<String, Option<String>>,
+    /// The project's agent on screen, if the page let a line start with the usual one. Inside it is
+    /// `None` if the project had none.
+    pub usual: Option<Option<&'a Agent>>,
+    /// The number of the pause on screen. Without one the page saw none. It counts only if something
+    /// starts.
+    pub pause: Option<i64>,
 }
 
 /// An account on which lines start by themselves.
@@ -222,10 +238,23 @@ pub struct StartsOn<'a> {
     pub signed_in: Option<&'a str>,
 }
 
+/// One that the owner can decide about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenList {
+    pub project: String,
+    /// See [`ProposalView::message`], by its number.
+    pub message: Option<i64>,
+    pub number: i64,
+    pub at: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposalView {
     pub number: i64,
     pub project: String,
+    /// The message of the owner that it is for, by its number and in their words. Only a newer list
+    /// for the same one takes its place.
+    pub message: Option<(i64, String)>,
     /// The account that the Lead ran on, and that run.
     pub account: String,
     pub run: Worker,
@@ -262,14 +291,36 @@ pub struct Decision {
     pub tasks: BTreeMap<String, String>,
 }
 
+impl ProposalView {
+    /// The phases that start by themselves if the owner lets this line start: those that the Lead
+    /// named, or else all of them, as when the owner approves the design on the task's page. `None` if
+    /// accepting the list does not approve its design. Approving that stays a tap of its own.
+    pub fn may_start(&self, line: &Line) -> Option<Vec<String>> {
+        if !line.accept {
+            return None;
+        }
+        Some(match &line.starts {
+            Some(named) => named.phases.clone(),
+            None => {
+                let workflow = self.workflows.get(&line.workflow)?;
+                let phases = workflow.phases.iter();
+                phases.map(|phase| phase.name.clone()).collect()
+            }
+        })
+    }
+}
+
 impl Store {
-    /// The Lead proposes a list for its project. It takes the place of an open one. No task exists
-    /// until the owner accepts it. `workflows` has at least each one that the list names. The same
-    /// call again proposes nothing new.
+    /// The Lead proposes a list for its project. It takes the place of the open one for the same
+    /// `message` of the owner, which can be from before this run. A run that read what the owner
+    /// wrote has to name one, or a second wish could erase the first. No task exists until the owner
+    /// accepts it. `workflows` has at least each one that the list names. The same call again
+    /// proposes nothing new.
     pub async fn propose(
         &self,
         lead: &Worker,
         call: &str,
+        message: Option<i64>,
         list: &List,
         workflows: &BTreeMap<String, Workflow>,
     ) -> Result<Proposed> {
@@ -309,6 +360,24 @@ impl Store {
         if list.tasks.is_empty() {
             return Ok(Proposed::Empty);
         }
+        let (reads, known): (bool, bool) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM lead_messages WHERE space=?1 AND phase=?2
+                AND generation=?3 AND speaker='owner'),
+            EXISTS (SELECT 1 FROM lead_messages WHERE seq=?4 AND space=?1 AND project=?5
+                AND speaker='owner' AND generation IS NOT NULL)",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .bind(message)
+        .bind(&project)
+        .fetch_one(&mut *tx)
+        .await?;
+        match message {
+            Some(message) if !known => return Ok(Proposed::NoSuchMessage(message)),
+            None if reads => return Ok(Proposed::ForWhat),
+            _ => {}
+        }
         if let Err(misfit) = fits(&mut tx, lead, &project, list, workflows).await? {
             return Ok(Proposed::Misfit(misfit));
         }
@@ -316,8 +385,8 @@ impl Store {
         let named = workflows.iter().filter(|(name, _)| named.contains(name));
         let number = sqlx::query_scalar(
             "INSERT INTO proposals(space,project,phase,generation,call,account,list,workflows,
-                checks)
-            SELECT r.space, j.id, r.phase, r.generation, ?1, r.account, ?2, ?3, j.checks
+                checks,message)
+            SELECT r.space, j.id, r.phase, r.generation, ?1, r.account, ?2, ?3, j.checks, ?8
             FROM runs r JOIN projects j ON j.space=r.space AND j.id=?4
             WHERE r.space=?5 AND r.phase=?6 AND r.generation=?7 RETURNING number",
         )
@@ -328,6 +397,7 @@ impl Store {
         .bind(space)
         .bind(phase)
         .bind(generation)
+        .bind(message)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -349,15 +419,23 @@ impl Store {
             asks,
             accounts,
             base,
+            starts_from: from,
             flags,
+            usual,
+            pause,
         } = accept;
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
         let what = json(&("accept list", number, starts, kinds, base, flags));
-        // Without a choice it is stored as it always was, so that the tap can come again.
-        let what = match asks.is_empty() {
-            true => what,
-            false => json(&(what, asks)),
+        let what = json(&(what, asks, from));
+        // Without one a tap is stored as it always was, so that it can come again after an update.
+        let what = match usual {
+            Some(agent) => json(&(what, agent)),
+            None => what,
+        };
+        let what = match pause {
+            Some(number) => json(&(what, "pause", number)),
+            None => what,
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -367,9 +445,19 @@ impl Store {
             Ok(shown) => shown,
             Err(refusal) => return Ok(Ok(refusal.into())),
         };
-        if (&*shown.base, &shown.flags) != (base, flags)
+        let from_now = starts_from(&mut tx, space, &shown.project).await?;
+        if (&*shown.base, from_now.as_deref(), &shown.flags) != (base, Some(from), flags)
             || !are_as_shown(&mut tx, space, accounts).await?
         {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
+        if let Some(usual) = usual
+            && agent_of(&mut tx, space, &shown.project).await?.as_ref() != usual
+        {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
+        let pause = pause.unwrap_or(0);
+        if !starts.is_empty() && !is_same(&mut tx, space, &shown.project, pause).await? {
             return Ok(Ok(Refusal::Outdated.into()));
         }
         let changed = (shown.workflows.iter())
@@ -394,9 +482,9 @@ impl Store {
         if let Err(why) = fits(&mut tx, &shown.run, &shown.project, list, &shown.workflows).await? {
             return Ok(Err(NotAccepted::Misfit(why)));
         }
-        let can_start =
-            |key: &str| (list.tasks.iter()).any(|line| line.key == key && line.starts.is_some());
-        if let Some(key) = starts.keys().find(|key| !can_start(key)) {
+        let may_start = |line: &Line| Some((line.key.clone(), shown.may_start(line)?));
+        let may_start: BTreeMap<_, _> = list.tasks.iter().filter_map(may_start).collect();
+        if let Some(key) = starts.keys().find(|key| !may_start.contains_key(**key)) {
             return misfit(key, Unfit::CannotStart);
         }
 
@@ -432,7 +520,8 @@ impl Store {
             .bind(line.accept.then_some(1))
             .execute(&mut *tx)
             .await?;
-            let (Some(account), Some(what)) = (starts.get(&*line.key), &line.starts) else {
+            let (Some(account), Some(what)) = (starts.get(&*line.key), may_start.get(&line.key))
+            else {
                 continue;
             };
             let Some(on) = accounts.get(account) else {
@@ -440,8 +529,8 @@ impl Store {
             };
             let names = shown.workflows[&line.workflow].phases.iter();
             let of = names.zip(&phases[&line.key]);
-            let of = of.filter(|(phase, _)| what.phases.contains(&phase.name));
-            let of: Vec<_> = of.map(|(_, id)| id.clone()).collect();
+            let of = of.filter(|(phase, _)| what.contains(&phase.name));
+            let of: Vec<_> = of.map(|(_, id)| (id.clone(), 0)).collect();
             let by_itself = ByItself {
                 account,
                 phases: &of,
@@ -449,8 +538,11 @@ impl Store {
                 signed_in: on.signed_in,
                 before: StartsShown::default(),
                 asks: asks.get(&*line.key).unwrap_or(&Asks::NOTHING),
+                pause: PauseShown::default(),
+                keep: false,
+                starts_from: from,
             };
-            if let Err(why) = add(&mut tx, tap, task, by_itself).await? {
+            if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));
             }
         }
@@ -485,35 +577,57 @@ impl Store {
         read(&mut *self.0.begin().await?, space, number).await
     }
 
-    /// The newest one of a project, whether it is open or not.
-    pub async fn newest_proposal(
+    /// Those of a project that are open, oldest first, and then the last ones that the owner decided
+    /// about, newest first. One that a newer one replaced is not there.
+    pub async fn proposals(
         &self,
         space: &str,
         project: &str,
-    ) -> Result<Option<ProposalView>> {
+        decided: i64,
+    ) -> Result<Vec<ProposalView>> {
         let mut tx = self.0.begin().await?;
-        let number: Option<i64> =
-            sqlx::query_scalar("SELECT max(number) FROM proposals WHERE space=? AND project=?")
-                .bind(space)
-                .bind(project)
-                .fetch_one(&mut *tx)
-                .await?;
-        match number {
-            Some(number) => read(&mut tx, space, number).await,
-            None => Ok(None),
+        let numbers: Vec<i64> = sqlx::query_scalar(
+            "WITH newest AS (SELECT max(number) AS number FROM proposals
+                WHERE space=?1 AND project=?2 GROUP BY message),
+            last AS (SELECT d.number, row_number() OVER (ORDER BY d.rowid DESC) AS place
+                FROM proposal_decisions d JOIN newest USING(number) WHERE d.space=?1)
+            SELECT number FROM newest LEFT JOIN last USING(number)
+            WHERE place IS NULL OR place<=?3 ORDER BY place NULLS FIRST, number",
+        )
+        .bind(space)
+        .bind(project)
+        .bind(decided)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut views = Vec::new();
+        for number in numbers {
+            views.extend(read(&mut tx, space, number).await?);
         }
+        Ok(views)
     }
 
-    /// The project and the number of each one that is open, oldest first.
-    pub async fn open_proposals(&self, space: &str) -> Result<Vec<(String, i64)>> {
-        sqlx::query_as(
-            "SELECT project, max(number) AS newest FROM proposals WHERE space=?1 GROUP BY project
+    /// Each one that is open, oldest first.
+    pub async fn open_proposals(&self, space: &str) -> Result<Vec<OpenList>> {
+        // SQLite takes the other columns from the row with the highest number.
+        let open: Vec<(String, Option<i64>, i64, String)> = sqlx::query_as(
+            "SELECT project, message, max(number) AS newest, at FROM proposals WHERE space=?1
+            GROUP BY project, message
             HAVING newest NOT IN (SELECT number FROM proposal_decisions WHERE space=?1)
+            AND project NOT IN (SELECT project FROM archived_projects WHERE space=?1)
             ORDER BY newest",
         )
         .bind(space)
         .fetch_all(&self.0)
-        .await
+        .await?;
+        let open = open
+            .into_iter()
+            .map(|(project, message, number, at)| OpenList {
+                project,
+                message,
+                number,
+                at,
+            });
+        Ok(open.collect())
     }
 }
 
@@ -526,12 +640,17 @@ async fn open(
     let Some(shown) = read(tx, space, number).await? else {
         return Ok(Err(Refusal::Missing));
     };
-    let newest: i64 =
-        sqlx::query_scalar("SELECT max(number) FROM proposals WHERE space=? AND project=?")
-            .bind(space)
-            .bind(&shown.project)
-            .fetch_one(tx)
-            .await?;
+    if let Some(why) = Touches::Project(&shown.project).refused(tx, space).await? {
+        return Ok(Err(why));
+    }
+    let newest: i64 = sqlx::query_scalar(
+        "SELECT max(number) FROM proposals WHERE space=? AND project=? AND message IS ?",
+    )
+    .bind(space)
+    .bind(&shown.project)
+    .bind(shown.message.as_ref().map(|(number, _)| *number))
+    .fetch_one(tx)
+    .await?;
     Ok(match newest == number && shown.decision.is_none() {
         true => Ok(shown),
         false => Err(Refusal::Outdated),
@@ -620,19 +739,25 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
         String,
         String,
         String,
+        Option<i64>,
+        Option<String>,
     );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT l.project,l.phase,l.generation,l.account,l.at,l.list,l.workflows,l.checks,j.base
+        "SELECT l.project,l.phase,l.generation,l.account,l.at,l.list,l.workflows,l.checks,j.base,
+            m.seq,m.says
         FROM proposals l JOIN projects j ON j.space=l.space AND j.id=l.project
+        LEFT JOIN lead_messages m ON m.seq=l.message
         WHERE l.space=? AND l.number=?",
     )
     .bind(space)
     .bind(number)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((project, phase, generation, account, at, list, workflows, checks, base)) = row else {
+    let Some(row) = row else {
         return Ok(None);
     };
+    let (project, phase, generation, account, at, list, workflows, checks, base, message, says) =
+        row;
     let list: List = from_json(&list)?;
     let flags = flags_of(tx, space, &list).await?;
     type Decided = (bool, String, String, String, String, String);
@@ -675,6 +800,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
     Ok(Some(ProposalView {
         number,
         project,
+        message: message.zip(says),
         account,
         run: Worker {
             space,
@@ -751,8 +877,12 @@ async fn create(
             .bind(&made.0)
             .bind(&shown.project)
             .bind(initiative)
-            .execute(tx)
+            .execute(&mut *tx)
             .await?;
+    }
+    let priority = line.priority.as_deref().and_then(Priority::named);
+    if priority.is_some() {
+        rank(tx, space, &made.0, &shown.project, priority).await?;
     }
     Ok(made)
 }
@@ -889,18 +1019,14 @@ async fn fits(
         if let Some(name) = starts.phases.iter().find(|name| !has(name)) {
             return Ok(line.unfit(Unfit::NoSuchPhase(name.clone())));
         }
-        let of_plugin: Option<bool> = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
-            FROM accounts a WHERE a.space=? AND a.id=?",
-        )
-        .bind(space)
-        .bind(&starts.account)
-        .fetch_optional(&mut *tx)
-        .await?;
-        match of_plugin {
-            None => return Ok(line.unfit(Unfit::NoSuchAccount)),
-            Some(true) => return Ok(line.unfit(Unfit::AccountOfPlugin)),
-            Some(false) => {}
+        let is_there: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts WHERE space=? AND id=?)")
+                .bind(space)
+                .bind(&starts.account)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !is_there {
+            return Ok(line.unfit(Unfit::NoSuchAccount));
         }
     }
     Ok(Ok(()))

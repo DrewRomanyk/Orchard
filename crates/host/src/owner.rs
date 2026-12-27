@@ -71,6 +71,11 @@ struct Text {
 }
 
 #[derive(Deserialize)]
+struct Accepting {
+    result: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Would {
     task: String,
     kind: String,
@@ -100,6 +105,11 @@ struct Folder {
     folder: String,
 }
 
+#[derive(Deserialize)]
+struct Around {
+    at: Option<String>,
+}
+
 async fn a_panel<D: OwnerDesk>(State(app): Host<D>, Path(address): Given) -> Reply<Response> {
     Ok(panel::closed(&app.desk.panel(&address).await?))
 }
@@ -112,6 +122,18 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         read("/api/events", events),
         Route::new(Access::Panel, Method::GET, "/panels/{address}", a_panel),
         show!("/api/inbox", inbox),
+        change(
+            "/api/inbox/sorted",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(sort)| {
+                app.desk.sort_inbox(&by.owner, sort).await.map(Json)
+            },
+        ),
+        change(
+            "/api/inbox/looked-at",
+            async |State(app): Host<D>, Extension(by): Extension<Visitor>, Sent(looked)| {
+                app.desk.look_at_answers(&by.owner, looked).await.map(Json)
+            },
+        ),
         show!("/api/kinds", kinds),
         change(
             "/api/kinds",
@@ -164,13 +186,24 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/projects/{id}/downloads", downloads, id),
         show!("/api/projects/{id}/accepts", who_accepts, id),
         show!("/api/projects/{id}/rules", rules, id),
+        show!("/api/projects/{id}/may-create", may_create, id),
         show!("/api/previews", previews),
         show!("/api/projects/{id}/proposals", proposals, id),
         show!("/api/projects/{id}/pause", pausing, id),
+        show!("/api/projects/{id}/archive", archiving, id),
+        show!("/api/archived-projects", archived_projects),
         show!("/api/tasks", tasks),
         show!("/api/tasks/{id}", task, id),
         show!("/api/tasks/{id}/review-text", review_text, id),
-        show!("/api/tasks/{id}/pull-request", pull_request, id),
+        read(
+            "/api/tasks/{id}/pull-request",
+            async |State(app): Host<D>,
+                   Path(id): Given,
+                   Query(Accepting { result }): Query<Accepting>| {
+                let would = app.desk.pull_request(&id, result.as_deref());
+                would.await.map(Json)
+            },
+        ),
         show!("/api/initiatives", initiatives),
         show!("/api/initiatives/{id}", initiative, id),
         read(
@@ -192,6 +225,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             "/api/threads/{id}/log",
             async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
                 app.desk.thread_log(&id, part).await.map(Json)
+            },
+        ),
+        read(
+            "/api/threads/{id}/log/{n}",
+            async |State(app): Host<D>, Path((id, n)): Path<(String, i64)>| {
+                app.desk.thread_step(&id, n).await.map(Json)
             },
         ),
         show!("/api/drafts", drafts),
@@ -216,6 +255,12 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         read(
+            "/api/folders",
+            async |State(app): Host<D>, Query(Around { at }): Query<Around>| {
+                app.desk.folders(at).await.map(Json)
+            },
+        ),
+        read(
             "/api/tasks/{id}/design/{revision}",
             async |State(app): Host<D>, Path((id, revision)): Path<(String, i64)>| {
                 app.desk.design_revision(&id, revision).await.map(Json)
@@ -228,9 +273,21 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         read(
+            "/api/phases/{id}/log/{n}",
+            async |State(app): Host<D>, Path((id, n)): Path<(String, i64)>| {
+                app.desk.phase_step(&id, n).await.map(Json)
+            },
+        ),
+        read(
             "/api/projects/{id}/lead/log",
             async |State(app): Host<D>, Path(id): Given, Query(part): Query<LogPart>| {
                 app.desk.lead_log(&id, part).await.map(Json)
+            },
+        ),
+        read(
+            "/api/projects/{id}/lead/log/{n}",
+            async |State(app): Host<D>, Path((id, n)): Path<(String, i64)>| {
+                app.desk.lead_step(&id, n).await.map(Json)
             },
         ),
         read(
@@ -294,12 +351,17 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/projects/{id}/settings", change_project),
         tap!("/api/projects/{id}/upstream", set_upstream),
         tap!("/api/projects/{id}/how-to-try", set_how_to_try),
+        tap!("/api/projects/{id}/agent", set_agent),
         tap!("/api/projects/{id}/accepts", set_accepts),
         tap!("/api/projects/{id}/accepts/take-back", take_back_accepts),
         tap!("/api/projects/{id}/rules", set_rule),
         tap!("/api/projects/{id}/rules/end", end_rules),
+        tap!("/api/projects/{id}/may-create", set_may_create),
         tap!("/api/projects/{id}/pause", pause),
         tap!("/api/projects/{id}/go-on", go_on),
+        tap!("/api/projects/{id}/archive", archive_project),
+        tap!("/api/projects/{id}/bring-back", bring_project_back),
+        tap!("/api/projects/{id}/delete", delete_project),
         tap!("/api/tasks/{id}/go-on", choose_task),
         tap!("/api/tasks/{id}/hold", hold_task),
         tap!("/api/projects/{id}/trials", try_check),
@@ -343,6 +405,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/initiatives/{id}/complete", complete),
         tap!("/api/initiatives/{id}/reopen", open_initiative),
         tap!("/api/tasks/{id}/initiative", move_task),
+        tap!("/api/projects/{id}/priority", set_project_priority),
+        tap!("/api/initiatives/{id}/priority", set_initiative_priority),
+        tap!("/api/tasks/{id}/priority", set_task_priority),
         tap!("/api/tasks/{id}/waits", set_plan),
         tap!("/api/tasks/{id}/points", say_point),
         tap!("/api/tasks/{id}/drop", drop_task),
@@ -352,6 +417,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/tasks/{id}/pull-request", send_pull_request),
         tap!("/api/tasks/{id}/pull-request/finish", finish_pull_request),
         tap!("/api/tasks/{id}/pull-request/leave", leave_pull_request),
+        tap!("/api/tasks/{id}/wish/decline", decline_wish),
+        tap!("/api/tasks/{id}/wish/put-away", put_wish_away),
+        tap!("/api/tasks/{id}/wish/let-rule-count", let_rule_count),
     ]
 }
 

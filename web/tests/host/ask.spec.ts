@@ -1,0 +1,37 @@
+import { sidebar, tapRow } from "../browser/orchard.ts";
+import { expect, test } from "./orchard.ts";
+
+test("a new task is a prompt: the project's first Lead, its list for that message, and the owner's yes", async ({ page, orchard }) => {
+  await orchard.open("projects/new");
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await expect(page.locator("h1")).toHaveText("Bells");
+
+  await (await sidebar(page)).getByRole("button", { name: "New", exact: true }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Task" }));
+  const wish = page.getByLabel("What should be done?");
+  await wish.fill("Make the export fast again.");
+  await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
+  await page.getByRole("radio", { name: /Stand-in/ }).check();
+  await page.getByRole("button", { name: "Make it the Lead" }).click();
+  await expect(wish).toHaveValue("Make the export fast again.");
+
+  const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], design: { text: "# Cache it", accept: false } }] };
+  orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  // A phone has no room beside the page.
+  const beside = test.info().project.name !== "phone";
+  const lead = beside ? page.getByRole("complementary", { name: "The Lead" }) : page.getByRole("main");
+  await expect(lead.getByText("Make the export fast again.").first()).toBeVisible();
+  await expect(lead.getByText("One task waits for you.")).toBeVisible();
+  await expect(page.locator("h1")).toHaveText(beside ? "Bells" : "The Lead of Bells");
+
+  await lead.getByRole("link", { name: "Read its list of new tasks and decide" }).click();
+  await expect(page).toHaveURL(/proposal\?message=1$/);
+  await expect(page.getByText("For your message “Make the export fast again.”")).toBeVisible();
+  await page.getByRole("button", { name: /^Accept/ }).click();
+  await page.getByRole("main").getByRole("link", { name: "Cache the export" }).first().click();
+  await expect(page.locator("h1")).toHaveText("Cache the export");
+});

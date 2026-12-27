@@ -2,8 +2,10 @@ import { useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Kind, Project, SetUpstream, UpstreamAt } from "../api/types.ts";
 import { Choice, Choices } from "../components/choice.tsx";
+import { Fold } from "../components/setting.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, Quote, When } from "../ui/parts.tsx";
+import { MayOpen } from "./MayOpen.tsx";
 import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useRead, type Change } from "../ui/use.ts";
 
@@ -29,16 +31,20 @@ function useSet(project: Project, change: Change, saved?: () => void) {
 }
 
 /** Where the project's work goes outside of this computer. Reading it sends nothing. A pull request is the owner’s tap at a task. */
-export function UpstreamPart({ project, className }: { project: Project; className: string }) {
+export function UpstreamPart({ project }: { project: Project }) {
   // What the owner saved here is nothing that changed while they were reading.
   const [saves, count] = useState(0);
+  const { upstream: at } = project;
+  const [draft] = useDraft(keyOf(project));
   return (
-    <section aria-labelledby="upstream" className={className}>
-      <h2 id="upstream" tabIndex={-1} className="text-lg font-semibold">On GitHub</h2>
-      {project.upstream ? <Connected key={saves} project={project} at={project.upstream} saved={() => count(saves + 1)} /> : <Connect project={project} />}
-    </section>
+    <Fold id="upstream" name="On GitHub" called="where it is on GitHub" written={draft !== undefined}
+      says={!at ? "Not connected. Orchard looks only at your folder." : <><Inert text={`${at.host}/${at.repository}`} />, branch <Inert text={at.branch} />{at.problemSince && ". It cannot be read now."}</>}>
+      {() => (at ? <Connected key={saves} project={project} at={at} saved={() => count(saves + 1)} /> : <Connect project={project} />)}
+    </Fold>
   );
 }
+
+const keyOf = ({ id }: Project) => `upstream ${id}`;
 
 function Connected({ project, at, saved }: { project: Project; at: NonNullable<Project["upstream"]>; saved: () => void }) {
   const change = useChange();
@@ -56,6 +62,7 @@ function Connected({ project, at, saved }: { project: Project; at: NonNullable<P
         : at.problem ? <p>It cannot be read since <When at={at.problemSince!} />: <Quote text={at.problem} /> Orchard keeps trying. Until then it goes by what it read last.</p>
         : <p className="text-muted-foreground">{at.readAt ? <>Last read <When at={at.readAt} />.</> : "It is being read."}</p>}
       {can && (can.length > 0 || opens !== undefined) && <WhoOpens project={project} can={can} shown={shown} change={change} set={set} />}
+      {can && can.length > 0 && <MayOpen project={project} />}
       <Act change={change} shown={shown} onAct={(was) => set({ was }, "Orchard does not read it any more")}>Stop reading it</Act>
     </>
   );
@@ -88,7 +95,7 @@ function WhoOpens({ project, can, shown, change, set }: { project: Project; can:
 }
 
 function Connect({ project }: { project: Project }) {
-  const key = `upstream ${project.id}`;
+  const key = keyOf(project);
   const [draft, write] = useDraft<Draft>(key);
   const now = draft ?? { address: "", branch: project.base };
   const change = useChange();

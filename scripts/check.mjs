@@ -3,13 +3,16 @@
 //   node scripts/check.mjs                    everything that needs no browser
 //   node scripts/check.mjs --changed [base]   only what the changes since `base` need
 //   --browser                                 also the browser tests that belong to it
-//   --verbose                                 also the output of what passed
+//   --verbose                                 also the output of what passed, and all of what failed
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { changedFiles, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
+import { brief } from "./first-wrong.mjs";
+import { testsWith } from "./rust-files.mjs";
+import { changedFiles, EVERY_KIND, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1 << 28 });
@@ -24,9 +27,9 @@ if (positionals.length > (flags.changed ? 1 : 0)) {
 }
 
 let compared;
-const { packages } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
+const { packages, target_directory } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
 const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
-const need = whatToCheck(flags.changed ? filesSince(positionals[0]) : ["everything"], uses);
+const need = whatToCheck(flags.changed ? filesSince(positionals[0]) : ["everything"], uses, file => testsWith(cwd, packages, file));
 const long = need.killed || need.rust.length === packages.length;
 if (flags.changed) {
   const { unknown } = need;
@@ -71,25 +74,30 @@ const step = (name, command, more = {}) => steps.push({ name, command, after: []
 const python = ["uv", "run", "--python", "3.13.12"];
 
 step("Repository", [process.execPath, "scripts/check-repo.mjs"]);
+step("Script: near", [process.execPath, "--test", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs"]);
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
 // Before the others, because the tests take the longest.
-if (need.rust.length > 0) {
-  const chosen = need.rust.length === packages.length ? ["--workspace"] : need.rust.flatMap(name => ["-p", name]);
-  const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, "--all-features", ...args];
+if (need.rust.length > 0 || need.tests.length > 0) {
+  const programs = [...new Set(need.tests.map(one => one.target))].flatMap(name => ["--test", name]);
+  const chosen = need.rust.length === packages.length || programs.length > 0 ? ["--workspace"] : need.rust.flatMap(name => ["-p", name]);
+  const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, ...programs, "--all-features", ...args];
   step("Rust: build the tests", cargo("test", "--no-run"));
   const after = ["Rust: build the tests"];
   // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
   const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : long ? availableParallelism() : 9;
   step("Rust: the tests", [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), ...(need.killed ? [] : ["--without", "killed-host"]),
-    ...(flags.verbose ? ["--verbose"] : []), "--", ...chosen, "--all-features"], { after });
+    ...(flags.verbose ? ["--verbose"] : []), "--", ...chosen, ...programs, "--all-features"], { after });
   step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
-  step("Rust: in the documentation", cargo("test", "--doc"), { after });
-  step("Rust: lint", cargo("clippy", "--all-targets", "--", "-D", "warnings", "-F", "unsafe-code"), { after });
+  if (programs.length === 0) step("Rust: in the documentation", cargo("test", "--doc"), { after });
+  step("Rust: lint", cargo("clippy", ...(programs.length > 0 ? [] : ["--all-targets"]), "--", "-D", "warnings", "-F", "unsafe-code"), { after });
 }
 
 if (need.contracts) step("Contracts", [...python, "--locked", "scripts/check-contracts.py"]);
 else leftOut.push("Contracts");
+for (const name of need.kinds) step(`Kind: ${name}`, [process.execPath, `kinds/${name}/check.mjs`]);
+const still = EVERY_KIND.filter(name => !need.kinds.includes(name));
+if (still.length > 0) leftOut.push(`The own tests of the kinds ${still.join(", ")}`);
 if (need.runners) {
   step("T3 Code plugin: answers", [...python, "--with", "jsonschema", "runners/t3-code/trial/answers.py"]);
   step("T3 Code plugin: log", [process.execPath, "--disable-warning=ExperimentalWarning", "--test", "runners/t3-code/trial/log.test.mjs"]);
@@ -111,6 +119,7 @@ if (need.rust.includes("orchard-host") && !need.killed) {
   leftOut.push("A Host that dies at any moment. If the change can matter there:",
     "  mise exec -- cargo test --locked -p orchard-host --test killed-host");
 }
+if (need.tests.length > 0) leftOut.push("The journeys that this change is no part of");
 const quiet = packages.map(p => p.name).filter(name => !need.rust.includes(name));
 if (quiet.length > 0) leftOut.push(`Rust lint and tests of ${quiet.join(", ")}`);
 
@@ -162,7 +171,9 @@ function run(one) {
     one.is = code === 0 ? "pass" : "FAIL";
     one.took = seconds(from);
     const said = Buffer.concat(output).toString();
-    if (code !== 0 || flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
+    if (code !== 0) one.wrong = brief(said).line;
+    if (flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
+    else if (code !== 0) console.log(`\n${one.name}: ${one.wrong}\n\n== ${one.name}: ${one.command.join(" ")}\n${short(one, said)}`);
     let test;
     for (const line of said.split("\n")) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;
@@ -180,6 +191,21 @@ function run(one) {
     child.stderr.destroy();
     ended(code);
   }, 5000).unref());
+}
+
+/** What somebody has to read. The rest is in a file, because an agent pays for each line that it sees. */
+function short(one, said) {
+  const { text, isCut } = brief(said);
+  if (!isCut) return text;
+  const folder = join(target_directory, "check");
+  const file = join(folder, one.name.replaceAll(/[^\w-]+/g, "-") + ".log");
+  try {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, said);
+  } catch {
+    return said;
+  }
+  return `${text}\n\nThis is a part. All of it is in ${file}`;
 }
 
 let stopped = false;
@@ -216,6 +242,8 @@ function next() {
 function end() {
   console.log(`\nAll of it, ${seconds(started).trim()}:`);
   for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
+  const wrong = steps.filter(one => one.wrong);
+  if (wrong.length > 0) console.log(`\nWrong:\n${wrong.map(one => `  ${one.name}: ${one.wrong}`).join("\n")}`);
   if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
   process.exitCode = steps.every(one => one.is === "pass") ? 0 : 1;
 }

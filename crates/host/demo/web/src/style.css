@@ -1,0 +1,14 @@
+:root { color-scheme: light; --rock: #22302c; --hold: #e4572e; --chalk: #f6f3ee; }
+body { margin: 0; background: var(--chalk); color: var(--rock); font: 1rem/1.5 system-ui, sans-serif; }
+header { display: flex; gap: .75rem; align-items: baseline; padding: 1rem 1.5rem; background: var(--rock); color: white; }
+header span { opacity: .75; }
+main { max-width: 44rem; margin: 0 auto; padding: 1rem 1.5rem 3rem; }
+select { padding: .35rem .5rem; border: 1px solid #b9b4aa; border-radius: .4rem; background: white; font: inherit; }
+#says:empty { display: none; }
+#classes { margin: 0; padding: 0; list-style: none; }
+.class { display: grid; grid-template-columns: 11rem 1fr auto; gap: 0 1rem; align-items: center; margin: .6rem 0; padding: .9rem 1rem; border-radius: .6rem; background: white; }
+.when { grid-row: span 2; }
+.gym { grid-column: 2; opacity: .7; }
+button { grid-row: 1 / span 2; grid-column: 3; min-width: 6rem; padding: .55rem 1rem; border: 0; border-radius: .5rem; background: var(--hold); color: white; font: inherit; font-weight: 600; cursor: pointer; }
+button:disabled { background: #d9d5cd; color: #5d655f; cursor: default; }
+@media (max-width: 34rem) { .class { grid-template-columns: 1fr auto; } .when { grid-row: auto; grid-column: 1; } .title, .gym { grid-column: 1; } button { grid-row: 1 / span 3; grid-column: 2; } }

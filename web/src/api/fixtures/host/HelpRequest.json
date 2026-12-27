@@ -24,6 +24,7 @@
       "label": "Wake",
       "note": "Wrong section."
     },
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "decision",
@@ -90,6 +91,7 @@
       "label": "Wake",
       "note": "Wrong section."
     },
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "decision",
@@ -139,6 +141,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "decision",
@@ -169,6 +172,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "clarification",
@@ -199,6 +203,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "decision",
@@ -229,6 +234,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "permission",
@@ -259,6 +265,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "dependency",
@@ -289,6 +296,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "environment",
@@ -319,6 +327,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "failure",
@@ -349,6 +358,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "decision",
@@ -379,6 +389,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "decision",
@@ -409,6 +420,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "decision",
@@ -439,6 +451,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "decision",
@@ -469,6 +482,7 @@
       "Read the design."
     ],
     "blocking": true,
+    "generation": 2,
     "goal": "Quiet hours",
     "id": "q-1",
     "kind": "decision",

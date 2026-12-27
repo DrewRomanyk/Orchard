@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard create_artifact input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "input",
+    "why"
+  ],
+  "properties": {
+    "task": {
+      "$ref": "#/$defs/ref",
+      "description": "Only for a Lead, and required then: the task."
+    },
+    "input": {
+      "description": "What should be different from what Orchard proposes. An empty list takes all of it.",
+      "type": "array",
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "value"
+        ],
+        "properties": {
+          "name": {
+            "description": "`title` is one line. `text` is Markdown. `draft` is `true` or `false`.",
+            "enum": [
+              "title",
+              "text",
+              "draft"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 16000
+          }
+        }
+      }
+    },
+    "why": {
+      "$ref": "#/$defs/text",
+      "description": "Why it should be opened, in one sentence for the owner."
+    }
+  },
+  "$defs": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S",
+      "maxLength": 1200
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    }
+  }
+}

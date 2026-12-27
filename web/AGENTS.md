@@ -16,15 +16,25 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 - Every decision goes through `useShown` and `Act`. Give `useShown` all facts that the decision rests on, and send only what `onAct` hands you. A confirmation uses `useConfirmed`.
 - When the answer to a tap was lost, nobody knows whether it happened. The page says so, looks first, and never sends it again by itself.
 - What can start an agent also rests on the project's pause: `pauseFor` and `pauseChanged` in [`facts.ts`](src/screens/facts.ts). What a pause holds is never amber.
+- Only another account, or a newer message in a thread that is handed over, stops a tap that sends words to an agent. How its last run ended stands in the conversation ([017](../docs/decisions/017-threads.md#the-conversation)).
 - `Act` takes no tap for half a second after the page moved it. In browser tests `click` taps again, as a person would, and `page.mouse` does not.
 - Text that the owner types belongs in `useDraft` or `useWords`, never in `useState`: each update of Orchard ends the sessions and loads the page again.
 - Put a `Place` beside anything that can be refused.
+- What takes the focus by itself, such as a page or an answer, goes through [`focus.ts`](src/ui/focus.ts). Else the owner types into nothing. Only a tap moves it directly.
+
+## A conversation
+
+[`talk`](src/talk/Conversation.tsx) is one component for a thread, the Lead and the log of a phase, on a page and in a panel.
+
+- It knows no tool. What a tool's lines mean is decided in the [runner](../crates/runner/src/step.rs), once and before they are stored.
+- Its rows keep their keys while more comes in at both ends. A row with another key closes what the owner opened in it.
+- Only rows near the screen are drawn, and `overflow-anchor` is off there, because the page itself holds what one looks at in its place.
 
 ## Text and looks
 
 - Draw every text that Orchard did not write with `Inert`, or `Doc` for a design. Never set HTML, never make a link of it, and never use it as a card's title.
 - The Host serves a strict content policy: no inline styles or scripts, no `style` props, nothing from another address.
-- Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner, blue is being worked on. A theme changes no color with a meaning. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
+- Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner and comes with `Sign` or `Glyph` from [`Glyph.tsx`](src/frame/Glyph.tsx), blue is being worked on. A theme changes no color with a meaning. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
 - Write a time with `When` or `useClock`, and words for states in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication".
 - An address is a promise. Never take one away from [`routes.tsx`](src/routes.tsx). Change the page only with `href` and `go`.
 - [`look.ts`](src/ui/look.ts) runs before anything is drawn, so it imports nothing.

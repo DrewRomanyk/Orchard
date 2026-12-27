@@ -1,9 +1,12 @@
-import type { Account, HelpRequest, Message, Phase, Project, Steered, Task, UsageLimit, Whose } from "../api/types.ts";
+import type { Account, Agent, HelpRequest, Id, Message, OlderChecks, Phase, Project, Steered, Task, UsageLimit, Whose } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { same } from "../ui/shown.ts";
 import { list } from "../ui/words.ts";
 
 // Facts that several decisions rest on, and how to say that they changed.
+
+/** The checks of a task that keeps older ones than its project has now. */
+export const olderOf = (task: Pick<Task, "id">, project: Project | undefined): OlderChecks | undefined => project?.olderChecks?.find((o) => o.taskId === task.id);
 
 export interface Approved {
   number: number;
@@ -20,6 +23,10 @@ export function designChanged(was: Approved | undefined, now: Approved | undefin
   return was.revision === now.revision ? `the design, approved again at r${now.revision}` : `the design, approved at r${was.revision} and now at r${now.revision}`;
 }
 
+/** While `design.edit` is there: a newer design waits for the owner, and what goes on meanwhile goes on with the approved one. */
+export const goesOnWithOlder = ({ design }: Pick<Task, "design">, short = false): string =>
+  `r${design.latest.number} of the design waits for you. ${short ? "This" : "The work"} goes on with r${design.publication?.revision}${short ? "" : " until then"}.`;
+
 /** Whether the pause of its project counts for this task. It does not for one that the owner lets go on. */
 export const isHeld = ({ id, stage }: Pick<Task, "id" | "stage">, project: Project | undefined): boolean =>
   project?.paused !== undefined && stage !== "dropped" && !project.paused.goesOn.includes(id);
@@ -31,6 +38,17 @@ export interface InThePause {
 }
 export const pauseFor = (project: Project | undefined, task?: Task): InThePause | undefined =>
   project?.paused && { pause: project.paused.number, ...(task && { pace: task.pace }) };
+
+/** The branches that work starts from, as a tap that lets something start later sends them. Without the project there is no such tap. */
+export const branchesOf = (project: Project | undefined) => project && { startsFrom: project.startsFrom };
+export const NO_BRANCHES = "Off until the project has loaded.";
+/** Another agent of the project is no news to an owner who took one themselves, unless it changes what theirs is asked for. */
+export const agentChanged = ({ picked, accountId }: { picked: boolean; accountId: Id | undefined }) => (was: Agent | undefined, now: Agent | undefined): string | undefined => {
+  if (!picked) return "the agent that it starts with";
+  const [before, after] = [was, now].map((one) => (one?.accountId === accountId ? one?.asks ?? {} : {}));
+  return same(before, after) ? undefined : "the model or the effort that it starts with";
+};
+export const BRANCHES_CHANGED = "the branches that work in this project starts from";
 
 export function pauseChanged(was: InThePause | undefined, now: InThePause | undefined): string {
   if (!now) return "that the project is not paused any more";

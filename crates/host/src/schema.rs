@@ -21,7 +21,7 @@ impl Checker<'_> {
         };
         // The type first, because the other rules read a value of a wrong type as an empty one.
         // Then the length of a list, because comparing the entries of a huge one takes long.
-        let first = ["type", "maxItems"];
+        let first = ["type", "maxItems", "required"];
         let ordered = first.iter().filter_map(|name| rules.get_key_value(*name));
         let others = rules
             .iter()
@@ -77,13 +77,29 @@ impl Checker<'_> {
                 .iter()
                 .enumerate()
                 .try_for_each(|(i, item)| self.check(rule, item, &format!("{at}[{i}]"))),
-            "required" => list(rule).iter().try_for_each(|name| {
-                let name = text(name);
-                match value.get(name) {
-                    Some(_) => Ok(()),
-                    None => fail(format!("needs `{name}`")),
+            "required" => {
+                let missing = list(rule)
+                    .iter()
+                    .map(text)
+                    .filter(|name| value.get(*name).is_none());
+                let names: Vec<_> = missing
+                    .map(|name| {
+                        if let Some(fields) = rules.get("properties")
+                            && fields[name]["type"] == "array"
+                            && fields[name].get("minItems").is_none()
+                        {
+                            format!(r#"`{name}` (send `"{name}": []` for none)"#)
+                        } else {
+                            format!("`{name}`")
+                        }
+                    })
+                    .collect();
+                if names.is_empty() {
+                    Ok(())
+                } else {
+                    fail(format!("needs {}", names.join(", ")))
                 }
-            }),
+            }
             "properties" => fields(value).try_for_each(|(name, field)| match rule.get(name) {
                 Some(rule) => self.check(rule, field, &inside(at, name)),
                 None => Ok(()),
@@ -106,7 +122,10 @@ impl Checker<'_> {
                 let fitting = fitting.filter(|schema| self.check(schema, value, at).is_ok());
                 match fitting.count() {
                     1 => Ok(()),
-                    _ => fail(format!("must fit exactly one of {rule}")),
+                    _ => match rules.get("description").and_then(Value::as_str) {
+                        Some(hint) => fail(format!("is invalid. {hint}")),
+                        None => fail(format!("must fit exactly one of {rule}")),
+                    },
                 }
             }
             "not" if self.check(rule, value, at).is_err() => Ok(()),
@@ -309,6 +328,16 @@ mod tests {
         }
         let design = &decision["designRef"];
         assert!(refusal(&help, &failure, json!({"designRef": design})).contains("subjectRevision"));
+        let empty = check(&help, &json!({})).unwrap_err();
+        assert!(
+            empty.contains("`kind`") && !empty.contains("`options`"),
+            "{empty}"
+        );
+        let missing = json!({"kind": "decision"});
+        let why = refusal(&help, &failure, missing);
+        for field in ["options", "recommendation", "subjectRevision"] {
+            assert!(why.contains(field), "{why}");
+        }
         let permission = json!({"kind": "permission", "subjectRevision": "v3"});
         assert!(refusal(&help, &failure, permission).contains("requestedScope"));
     }
@@ -386,17 +415,25 @@ mod tests {
         };
         let wait = |wait: Value| one("waits", json!([wait]));
         let named = json!({"on": "t1", "step": "phase", "phase": "Review", "why": "w"});
+        let why = wait(json!({"why": "No target"})).unwrap_err();
+        assert!(
+            why.contains("tasks[0].waits[0]") && why.contains("exactly one of `on`, `onNew`"),
+            "{why}"
+        );
         for fits in [
             one("flag", "team/new-export".into()),
             wait(json!({"on": "t1", "why": "w"})),
             wait(json!({"onNew": "button", "step": "merging", "why": "w"})),
             wait(named),
+            one("priority", "urgent".into()),
         ] {
             assert_eq!(fits, Ok(()));
         }
         for refused in [
             one("flag", Value::Null),
             one("flag", "new export".into()),
+            one("priority", "asap".into()),
+            one("priority", 1.into()),
             wait(json!({"why": "For nothing"})),
             wait(json!({"on": "t1", "onNew": "button", "why": "For two"})),
             wait(json!({"on": "t1", "step": "phase", "why": "w"})),

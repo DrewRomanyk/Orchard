@@ -1,24 +1,28 @@
 [
   {
     "n": 1,
+    "run": 1,
     "at": "2026-12-21T13:29:00.000Z",
     "kind": "orchard",
     "text": "Took the question about journeys with the same name."
   },
   {
     "n": 2,
+    "run": 1,
     "at": "2026-12-21T13:29:00.000Z",
     "kind": "said",
     "text": "The approved design sorts by name. Sorting by folder next keeps that rule and is stable."
   },
   {
     "n": 3,
+    "run": 1,
     "at": "2026-12-21T22:40:00.000Z",
     "kind": "said",
     "text": "Deleting kept edits is a decision. Passing it up with clearer words."
   },
   {
     "n": 4,
+    "run": 1,
     "at": "2026-12-21T22:43:00.000Z",
     "kind": "orchard",
     "text": "Took the question about cutting long titles."

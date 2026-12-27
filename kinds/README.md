@@ -6,7 +6,9 @@ Each folder is one kind of artifact, such as pull requests. Orchard knows none o
 orchard check-kind kinds/<name>
 ```
 
-Orchard finds the kinds here. **Bring in your own by its folder:** Settings, Kinds of artifacts, "Add one", and the full path of the folder. Orchard copies it, so nothing that is written there later runs by itself. None runs before the owner read what it reaches and allowed exactly its files.
+A kind can have tests of its own in `check.mjs` in its folder. `scripts/check.mjs` runs them, with `--changed` only those of a kind that the change touches.
+
+Orchard finds the kinds here. **Bring in your own by its folder:** Settings, Artifact types, "Add a type", and the full path of the folder. Orchard copies it, so nothing that is written there later runs by itself. None runs before the owner read what it reaches and allowed exactly its files.
 
 The same path again, or another folder with the same `name`, is an update. What the owner agreed to stays in force until they agree to the new files. On its card a kind can also be taken out again. The folder itself is never touched.
 

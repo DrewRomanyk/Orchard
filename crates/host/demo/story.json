@@ -1,0 +1,351 @@
+{
+  "projects": [
+    {
+      "name": "ridgeline-web",
+      "files": "web",
+      "says": "Classes and day passes",
+      "repository": "ridgeline/web",
+      "checks": [
+        {
+          "name": "Tests",
+          "command": [
+            "node",
+            "--test"
+          ]
+        },
+        {
+          "name": "Accessibility",
+          "command": [
+            "node",
+            "scripts/accessibility.js"
+          ]
+        }
+      ],
+      "tryIt": {
+        "command": [
+          "node",
+          "server.js"
+        ],
+        "opens": "/",
+        "note": "You are signed in as a member, and all bookings are gone when it ends."
+      },
+      "initiatives": [
+        {
+          "name": "Book without calling the desk",
+          "goal": "Members find, move and cancel a class on their phone, at any hour.",
+          "reachedWhen": "The desk gets fewer than ten calls a week about bookings."
+        },
+        {
+          "name": "Ready for Mill Road",
+          "goal": "People who have never been to a Ridgeline gym can come to Mill Road without asking anybody.",
+          "reachedWhen": "A guest books, pays and opens the door at Mill Road without help."
+        }
+      ],
+      "tasks": [
+        {
+          "title": "Keep a place for ten minutes while somebody pays",
+          "to": "merged",
+          "account": "codex",
+          "outcome": "Nobody loses their place while they look for their card.",
+          "acceptance": [
+            "Whoever taps Book has the place for ten minutes.",
+            "After that it is free for others again.",
+            "Loading the page again gives no more time."
+          ],
+          "scope": "How a place is held. Paying itself stays as it is.",
+          "is_small": true,
+          "initiative": "Book without calling the desk"
+        },
+        {
+          "title": "Show free places before signing in",
+          "to": "result",
+          "account": "claude",
+          "outcome": "People see whether a class still has places before they make an account.",
+          "acceptance": [
+            "Without signing in, each class says “Places free”, “3 places left” or “Full”.",
+            "A number stands there only for the last three places, so nobody feels hurried without a reason.",
+            "One tap hides the full classes."
+          ],
+          "scope": "The list of classes. Booking still needs an account.",
+          "initiative": "Book without calling the desk",
+          "flag": "free-places",
+          "prepared": "result",
+          "links": [
+            {
+              "names": "{folder}/flags/flags.json#free-places",
+              "role": "Turns it on for visitors"
+            }
+          ]
+        },
+        {
+          "title": "Members can move a booking to another day",
+          "to": "working",
+          "account": "claude",
+          "outcome": "A member who cannot come on Monday takes Sunday instead, without losing the place.",
+          "acceptance": [
+            "The list offers the same class on other days, in all three gyms, and only if a place is free.",
+            "The old place is free again only once the new one is taken.",
+            "If the other class filled up in the meantime, the member keeps the old place and reads why."
+          ],
+          "scope": "Classes of the coming seven days. Day passes cannot be moved.",
+          "initiative": "Book without calling the desk",
+          "links": [
+            {
+              "names": "https://ridgeline.atlassian.net/browse/WEB-142",
+              "role": "Mira’s ticket for it"
+            }
+          ]
+        },
+        {
+          "title": "Cancel a booking up to two hours before",
+          "to": "asks",
+          "account": "claude",
+          "outcome": "A member who cannot come gives the place back in time for somebody else.",
+          "acceptance": [
+            "Until two hours before the class, the member gets the money back.",
+            "After that the place is still free for somebody else.",
+            "Nobody can cancel a class that has begun."
+          ],
+          "scope": "Classes only. How the money gets back is a task of ridgeline-payments.",
+          "initiative": "Book without calling the desk",
+          "prepared": "asks",
+          "waits": [
+            {
+              "on": "Refunds go back to the card that paid",
+              "until": "merged",
+              "why": "Members read that they get their money back, so it has to be true.",
+              "step": "merging"
+            }
+          ]
+        },
+        {
+          "title": "Offer a waiting list when a class is full",
+          "to": "approved",
+          "account": "codex",
+          "outcome": "Whoever finds a class full gets a place as soon as somebody else gives theirs back.",
+          "acceptance": [
+            "Whoever waits longest is first.",
+            "The place goes to somebody who can still come: not later than two hours before the class.",
+            "Asking twice does not move anybody forward."
+          ],
+          "scope": "One line for each class. Who gets which message is a task of its own.",
+          "initiative": "Book without calling the desk",
+          "waits": [
+            {
+              "on": "Show free places before signing in",
+              "until": "accepted",
+              "why": "The button stands where the page says “Full”."
+            },
+            {
+              "on": "Members can move a booking to another day",
+              "until": "accepted",
+              "why": "A place that somebody leaves goes to the line first."
+            },
+            {
+              "on": "Cancel a booking up to two hours before",
+              "until": "accepted",
+              "why": "Most places get free that way."
+            }
+          ]
+        },
+        {
+          "title": "Send a reminder the evening before a class",
+          "to": "open",
+          "account": "claude",
+          "outcome": "Fewer places stay empty because somebody forgot.",
+          "acceptance": [
+            "Everybody with a place gets one message at 18:00 the evening before.",
+            "It says the time, the gym and how to cancel.",
+            "Nobody is woken up, and whoever booked that evening gets none."
+          ],
+          "scope": "Which messages go out and what they say. The mail service sends them as today.",
+          "is_small": true,
+          "initiative": "Book without calling the desk",
+          "links": [
+            {
+              "names": "{conversation}",
+              "role": "Where Jo asked for it"
+            }
+          ],
+          "ask": "Mira asks something in the pull request of the reminders. Can you prepare an answer?"
+        },
+        {
+          "title": "Name classes so that beginners find theirs",
+          "to": "design",
+          "account": "claude",
+          "outcome": "Somebody who has never climbed knows which class is for them.",
+          "acceptance": [
+            "No class has a name that one has to know already, such as “technique” or “intermediate”.",
+            "Each name says who it is for in a few words.",
+            "The names fit in one line on a phone."
+          ],
+          "scope": "Only the names. The classes and their trainers stay the same.",
+          "initiative": "Book without calling the desk",
+          "prepared": "design"
+        },
+        {
+          "title": "Sell day passes to guests",
+          "to": "accepted",
+          "account": "codex",
+          "outcome": "A visitor buys a pass for one day without making an account.",
+          "acceptance": [
+            "A name, a day and how many people are enough.",
+            "The page says the price before the tap.",
+            "Children do not come without an adult."
+          ],
+          "scope": "Passes for one day, good for all three gyms. The code for the door comes later.",
+          "is_small": true,
+          "initiative": "Ready for Mill Road"
+        },
+        {
+          "title": "Show the day pass as a code for the door",
+          "to": "approved",
+          "account": "claude",
+          "outcome": "A guest with a pass opens the door without anybody at the desk.",
+          "acceptance": [
+            "Each pass has a code of six signs that one can read aloud.",
+            "No sign looks like another one, such as O and 0.",
+            "A code with one wrong sign is refused."
+          ],
+          "scope": "The code and the page that shows it. The door itself is in ridgeline/doors.",
+          "initiative": "Ready for Mill Road",
+          "waits": [
+            {
+              "on": "Sell day passes to guests",
+              "until": "merged",
+              "why": "The code belongs to a pass, and both change the same page."
+            }
+          ]
+        },
+        {
+          "title": "Open on the gym somebody chose last",
+          "to": "continue",
+          "account": "claude",
+          "outcome": "Whoever always climbs in the same gym sees its classes at once.",
+          "acceptance": [
+            "The page opens on the gym that was chosen last on this device.",
+            "“All gyms” is a choice too.",
+            "If that gym has closed, all gyms are shown."
+          ],
+          "scope": "Only the list of classes, and only on this device. It is no setting of the account.",
+          "initiative": "Ready for Mill Road",
+          "prepared": "continue"
+        },
+        {
+          "title": "Say what to bring to a class",
+          "to": "result",
+          "account": "antigravity",
+          "outcome": "Nobody comes without shoes, and nobody buys a harness that they could have borrowed.",
+          "acceptance": [
+            "Each class says in one sentence what to bring.",
+            "A beginner reads that they need nothing of their own.",
+            "The sentence fits in one line on a phone."
+          ],
+          "scope": "One sentence below each class. The shop stays as it is.",
+          "initiative": "Ready for Mill Road"
+        }
+      ]
+    },
+    {
+      "name": "ridgeline-payments",
+      "files": "payments",
+      "says": "What the gyms take and give back",
+      "repository": "ridgeline/payments",
+      "checks": [
+        {
+          "name": "Tests",
+          "command": [
+            "node",
+            "--test"
+          ]
+        },
+        {
+          "name": "Ledger adds up",
+          "command": [
+            "node",
+            "scripts/ledger-balances.js"
+          ]
+        }
+      ],
+      "initiatives": [
+        {
+          "name": "Money back without paperwork",
+          "goal": "Whoever gets money back sees it on their card, and nobody at the desk writes it down.",
+          "reachedWhen": "The folder with refund forms at the desk is empty for a month."
+        }
+      ],
+      "tasks": [
+        {
+          "title": "Give each refund a number of its own",
+          "to": "merged",
+          "account": "claude",
+          "outcome": "The desk and a member can talk about one refund and mean the same.",
+          "acceptance": [
+            "Every refund has a number that never comes again.",
+            "It is short enough to be read over the phone.",
+            "It says nothing about the member."
+          ],
+          "scope": "Refunds from now on. Old ones keep no number.",
+          "is_small": true,
+          "initiative": "Money back without paperwork"
+        },
+        {
+          "title": "Refunds go back to the card that paid",
+          "to": "working",
+          "account": "codex",
+          "outcome": "A member gets their money back where it came from, and not as credit.",
+          "acceptance": [
+            "A refund goes to the card of the payment.",
+            "If that card has ended, it becomes credit, and the member reads why.",
+            "Nobody gets back more than they paid."
+          ],
+          "scope": "Refunds of classes and passes. Memberships have rules of their own.",
+          "initiative": "Money back without paperwork"
+        },
+        {
+          "title": "Send a receipt for every refund",
+          "to": "design",
+          "account": "antigravity",
+          "outcome": "A member knows how much comes back, and when, without asking.",
+          "acceptance": [
+            "The mail has the number, the amount and what it was for.",
+            "It says on which day the money arrives at the latest."
+          ],
+          "scope": "One mail for each refund. Receipts of payments stay as they are.",
+          "initiative": "Money back without paperwork",
+          "waits": [
+            {
+              "on": "Refunds go back to the card that paid",
+              "until": "accepted",
+              "why": "The mail says where the money goes."
+            }
+          ]
+        },
+        {
+          "title": "Charge once when somebody taps Pay twice",
+          "to": "open",
+          "account": "codex",
+          "outcome": "Nobody pays twice for one class, however often they tap.",
+          "acceptance": [
+            "Two taps on Pay take the money once.",
+            "Trying again after a lost connection takes it once too.",
+            "Two passes are still two payments."
+          ],
+          "scope": "The charge itself. The page keeps its button as it is."
+        }
+      ]
+    }
+  ],
+  "asked": [
+    {
+      "project": "ridgeline-web",
+      "text": "What do we still need before Mill Road opens?"
+    }
+  ],
+  "threads": [
+    [
+      "Should we charge members who cancel an hour before a class?",
+      "And if somebody is sick?"
+    ]
+  ]
+}

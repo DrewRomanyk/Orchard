@@ -14,11 +14,12 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    artifact_actions::ActionWords,
     artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     pauses::{For, pace},
-    projects::dispatch,
+    projects::{dispatch, stored_policy},
     read::limits,
     runs::{Ending, close_run},
     tasks::project_of,
@@ -69,6 +70,17 @@ pub struct LinkView {
     pub confirmed: bool,
     pub number: i64,
     pub at: i64,
+    pub made_by: Option<MadeBy>,
+}
+
+/// The action through Orchard that made the artifact of a link, which so linked itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadeBy {
+    pub artifact: String,
+    /// How that one is called now.
+    pub of: String,
+    /// How the action was called then.
+    pub action: String,
 }
 
 /// Something that a kind found, and what it is for the task.
@@ -168,6 +180,9 @@ pub struct ForOwner {
     pub many: i64,
     /// When the first of it came.
     pub since: i64,
+    /// How many of it say that something failed that was asked for, and when the first of them came.
+    /// That needs a person also when the task is over.
+    pub failed: Option<(i64, i64)>,
 }
 
 /// News that an agent got with its other messages.
@@ -219,7 +234,7 @@ impl Store {
         if !stands_at(&mut tx, tap.space, &new).await? {
             return Ok(Refusal::Outdated.into());
         }
-        let owner = (LinkedBy::Owner, tap.owner);
+        let owner = (LinkedBy::Owner, tap.owner, true);
         let ids = match link(&mut tx, tap.space, new, owner, now).await? {
             Linked::New(ids) => ids,
             Linked::Already(ids) => {
@@ -265,7 +280,7 @@ impl Store {
             return Ok(Linked::Missing);
         }
         let who = format!("{} {}", worker.phase, worker.generation);
-        let linked = link(&mut tx, space, new, (by, &who), now).await?;
+        let linked = link(&mut tx, space, new, (by, &who, false), now).await?;
         tx.commit().await?;
         Ok(linked)
     }
@@ -553,20 +568,25 @@ impl Store {
     }
 
     /// Where the owner has something to look at: words of others that nobody sent, and all news of a
-    /// task that has no phase left to get it.
+    /// task that is dropped or has no phase left to get it.
     pub async fn news_for_owner(&self, space: &str) -> Result<Vec<ForOwner>> {
         let rows = sqlx::query(
-            "SELECT p.task, p.artifact, a.title, count(*) AS many, min(s.at) AS since
+            "SELECT p.task, p.artifact, a.title, count(*) AS many, min(s.at) AS since,
+                count(*) FILTER (WHERE s.event=?2) AS failed,
+                min(s.at) FILTER (WHERE s.event=?2) AS failed_since
             FROM link_news n JOIN link_phases p USING(space,link)
             JOIN artifacts a ON a.space=n.space AND a.id=p.artifact
             JOIN artifact_news s ON s.space=n.space AND s.seq=n.seq
-            WHERE n.space=? AND s.action IS NULL
+            WHERE n.space=?1 AND s.action IS NULL
             -- These stand there themselves.
             AND s.event<>'request.no_answer' AND json_extract(s.request,'$.why') IS NOT 'last_try'
-            AND (n.state='held' OR n.state='waiting' AND p.phase IS NULL)
+            AND (n.state='held' OR n.state='waiting' AND (p.phase IS NULL
+                OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space AND d.task=p.task
+                    AND d.taken_up IS NULL)))
             GROUP BY p.link ORDER BY since DESC",
         )
         .bind(space)
+        .bind(orchard_core::artifact::FAILED)
         .fetch_all(&self.0)
         .await?;
         let read = |row: &SqliteRow| {
@@ -576,6 +596,9 @@ impl Store {
                 title: row.try_get("title")?,
                 many: row.try_get("many")?,
                 since: row.try_get("since")?,
+                failed: (row.try_get::<Option<i64>, _>("failed_since")?)
+                    .map(|since| Ok::<_, sqlx::Error>((row.try_get("failed")?, since)))
+                    .transpose()?,
             })
         };
         rows.iter().map(read).collect()
@@ -584,38 +607,22 @@ impl Store {
     /// The phases that may go on now without a tap. The Host continues each with
     /// [`Store::continue_awaited`], which looks at everything again.
     pub async fn to_continue(&self, space: &str) -> Result<Vec<ToContinue>> {
+        awaited(&mut *self.0.begin().await?, space, None).await
+    }
+
+    /// The same phases of this project that wait only for the end of its pause, on accounts where the
+    /// owner lets them start by themselves. The page names them before the tap that ends it.
+    pub async fn continues_when_it_goes_on(
+        &self,
+        space: &str,
+        project: &str,
+    ) -> Result<Vec<ToContinue>> {
         let mut tx = self.0.begin().await?;
-        let rows = sqlx::query(
-            "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort
-            FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
-            JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
-            WHERE w.space=? AND w.by_news=1 AND NOT EXISTS (SELECT 1 FROM workers n
-                WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)
-            ORDER BY w.ended",
-        )
-        .bind(space)
-        .fetch_all(&mut *tx)
-        .await?;
-        let mut all = Vec::new();
-        for row in &rows {
-            let one = ToContinue {
-                task: row.try_get("task")?,
-                phase: row.try_get("phase")?,
-                generation: row.try_get("generation")?,
-                account: row.try_get("account")?,
-                asks: Asks::from(row)?,
-            };
-            let facts = PhaseFacts::read(&mut tx, space, &one.phase).await?;
-            let goes_on = facts.is_some_and(|facts| facts.status == Status::Continue)
-                && Touches::Phase(&one.phase)
-                    .refused(&mut tx, space)
-                    .await?
-                    .is_none();
-            if goes_on
-                && why_not(&mut tx, space, &one.phase, &one.account)
-                    .await?
-                    .is_none()
-            {
+        let mut all = vec![];
+        for one in awaited(&mut tx, space, Some(project)).await? {
+            let policy = stored_policy(&mut tx, space, &one.account).await?;
+            let may = policy.map(|policy| policy.evaluate(Trigger::Awaited, Pace::Runs));
+            if may == Some(Disposition::EligibleForDispatch) {
                 all.push(one);
             }
         }
@@ -664,6 +671,52 @@ impl Store {
     }
 }
 
+/// The phases whose news came and that nothing else holds back. With `paused` those of this project
+/// that its pause holds, else those that no pause does.
+async fn awaited(
+    tx: &mut SqliteConnection,
+    space: &str,
+    paused: Option<&str>,
+) -> Result<Vec<ToContinue>> {
+    let rows = sqlx::query(
+        "SELECT p.task, w.phase, w.generation, r.account, r.asked_model, r.asked_effort
+        FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
+        JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
+        WHERE w.space=? AND w.by_news=1 AND NOT EXISTS (SELECT 1 FROM workers n
+            WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)
+        AND (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task) IS ?
+        ORDER BY w.ended",
+    )
+    .bind(space)
+    .bind(paused)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut all = Vec::new();
+    for row in &rows {
+        let one = ToContinue {
+            task: row.try_get("task")?,
+            phase: row.try_get("phase")?,
+            generation: row.try_get("generation")?,
+            account: row.try_get("account")?,
+            asks: Asks::from(row)?,
+        };
+        let facts = PhaseFacts::read(tx, space, &one.phase).await?;
+        let goes_on = facts.is_some_and(|facts| facts.status == Status::Continue)
+            && Touches::Phase(&one.phase)
+                .refused(tx, space)
+                .await?
+                .is_none();
+        if goes_on
+            && holds_back(tx, space, &one.phase, &one.account)
+                .await?
+                .is_none()
+        {
+            all.push(one);
+        }
+    }
+    Ok(all)
+}
+
 /// Everything besides the policy of the account that keeps a phase from going on by itself.
 async fn why_not(
     tx: &mut SqliteConnection,
@@ -674,6 +727,16 @@ async fn why_not(
     if pace(tx, space, For::Phase(phase)).await? == Pace::Paused {
         return Ok(Some(Blocked::Paused));
     }
+    holds_back(tx, space, phase, account).await
+}
+
+/// The same without the pause.
+async fn holds_back(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    account: &str,
+) -> Result<Option<Blocked>> {
     // Another run can have found the limit a moment ago.
     if limits(&mut *tx, space).await?.contains_key(account) {
         return Ok(Some(Blocked::Denied));
@@ -920,8 +983,11 @@ async fn read_links(
     of: Option<&str>,
 ) -> Result<Vec<(LinkView, i64)>> {
     let sql = format!(
-        "SELECT l.* FROM artifact_links l WHERE l.space=?1 AND {which} AND l.ended IS NULL
-        ORDER BY l.at, l.rowid"
+        "SELECT l.*, x.artifact AS from_artifact, f.title AS from_title, x.words AS from_words
+        FROM artifact_links l
+        LEFT JOIN artifact_actions x ON x.space=l.space AND x.id=l.who AND x.made=l.artifact
+        LEFT JOIN artifacts f ON f.space=x.space AND f.id=x.artifact
+        WHERE l.space=?1 AND {which} AND l.ended IS NULL ORDER BY l.at, l.rowid"
     );
     let rows = sqlx::query(&sql).bind(space).bind(of).fetch_all(tx).await?;
     let read = |row: &SqliteRow| {
@@ -944,6 +1010,17 @@ async fn read_links(
             confirmed: row.try_get("confirmed")?,
             number: row.try_get("number")?,
             at: row.try_get("at")?,
+            made_by: match row.try_get("from_artifact")? {
+                Some(artifact) => {
+                    let words: ActionWords = from_json(row.try_get("from_words")?)?;
+                    Some(MadeBy {
+                        artifact,
+                        of: row.try_get("from_title")?,
+                        action: words.title,
+                    })
+                }
+                None => None,
+            },
         };
         Ok((link, row.try_get("batches")?))
     };
@@ -1005,11 +1082,12 @@ pub(crate) async fn stands_at(
     Ok(true)
 }
 
+/// `confirmed` only counts for a link that is not there yet.
 pub(crate) async fn link(
     tx: &mut SqliteConnection,
     space: &str,
     new: NewLink<'_>,
-    (by, who): (LinkedBy, &str),
+    (by, who, confirmed): (LinkedBy, &str, bool),
     now: i64,
 ) -> Result<Linked> {
     let known: Option<String> =
@@ -1067,7 +1145,7 @@ pub(crate) async fn link(
     .bind(new.about.phase)
     .bind(by.name())
     .bind(who)
-    .bind(by == LinkedBy::Owner)
+    .bind(confirmed)
     .bind(now)
     .execute(tx)
     .await?;

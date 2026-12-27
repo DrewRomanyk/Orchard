@@ -8,6 +8,7 @@ const ANSWERS: Record<string, string> = {
   "/api/inbox": "Inbox",
   "/api/projects": "Project",
   "/api/repository": "Repository",
+  "/api/folders": "Folders",
   "/api/accounts": "Account",
   "/api/accounts/*/models": "Models",
   "/api/accounts/*/left": "WhatIsLeft",
@@ -42,6 +43,8 @@ const ANSWERS: Record<string, string> = {
   "/api/threads/*/messages": "ThreadMessage",
   "/api/projects/*/proposals": "Proposal",
   "/api/projects/*/pause": "Pausing",
+  "/api/projects/*/archive": "Archiving",
+  "/api/archived-projects": "ArchivedProject",
   "/api/projects/*/lead/notes": "Changes",
   "/api/kinds": "Kinds",
   "/api/artifacts": "ArtifactSummary",
@@ -49,6 +52,7 @@ const ANSWERS: Record<string, string> = {
   "/api/artifacts/would": "WouldAct",
   "/api/artifacts/*": "Artifact",
   "/api/projects/*/rules": "Rules",
+  "/api/projects/*/may-create": "MayCreate",
 };
 
 /** An address that stands there as it is comes before one with a star, so no ID can be taken for a word. */

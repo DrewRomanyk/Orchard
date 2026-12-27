@@ -1,0 +1,115 @@
+[
+  {
+    "code": 0,
+    "does": "command",
+    "given": "cargo test",
+    "got": "test result: ok",
+    "id": "tool-1",
+    "state": "done"
+  },
+  {
+    "does": "read",
+    "id": "tool-1",
+    "state": "done",
+    "within": "tool-0"
+  },
+  {
+    "does": "edit",
+    "edits": [
+      {
+        "now": "two",
+        "path": "src/lib.rs",
+        "was": "one"
+      },
+      {
+        "path": "src/new.rs"
+      }
+    ],
+    "id": "tool-1",
+    "state": "done"
+  },
+  {
+    "does": "search",
+    "id": "tool-1",
+    "state": "done"
+  },
+  {
+    "does": "call",
+    "id": "tool-1",
+    "more": true,
+    "state": "done"
+  },
+  {
+    "does": "plan",
+    "id": "tool-1",
+    "plan": [
+      {
+        "state": "done",
+        "text": "Read the code"
+      },
+      {
+        "text": "Change it"
+      }
+    ],
+    "state": "done"
+  },
+  {
+    "background": true,
+    "does": "helper",
+    "id": "tool-1",
+    "state": "done"
+  },
+  {
+    "does": "thought",
+    "id": "tool-1",
+    "state": "done"
+  },
+  {
+    "cut": true,
+    "does": "other",
+    "id": "tool-1",
+    "state": "done"
+  },
+  {
+    "does": "plan",
+    "id": "tool-1",
+    "plan": [
+      {
+        "state": "running",
+        "text": "Read the code"
+      },
+      {
+        "text": "Change it"
+      }
+    ],
+    "state": "running"
+  },
+  {
+    "does": "plan",
+    "id": "tool-1",
+    "plan": [
+      {
+        "state": "done",
+        "text": "Read the code"
+      },
+      {
+        "text": "Change it"
+      }
+    ],
+    "state": "done"
+  },
+  {
+    "does": "plan",
+    "id": "tool-1",
+    "plan": [
+      {
+        "state": "failed",
+        "text": "Read the code"
+      },
+      {
+        "text": "Change it"
+      }
+    ],
+    "state": "failed"
+  }
+]

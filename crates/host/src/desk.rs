@@ -14,6 +14,7 @@ impl Refusal {
         Self {
             error,
             message: message.into(),
+            archived_project: None,
         }
     }
 }
@@ -53,6 +54,8 @@ desk! {
     /// with the current state. The Host does not remember them.
     trait OwnerDesk {
         inbox() -> Inbox;
+        sort_inbox(owner: &str, sort: SortInbox) -> Inbox;
+        look_at_answers(owner: &str, looked: LookedAt) -> Inbox;
         /// The file of the panel at this address, as `PanelAt` has it. It is not closed yet.
         panel(address: &str) -> String;
         /// Sorts of artifacts, each from one folder. This runs nothing.
@@ -99,6 +102,8 @@ desk! {
         projects() -> Vec<Project>;
         /// The repository a folder belongs to, for the owner to see before they connect it.
         repository(folder: &str) -> Repository;
+        /// The folders in one of this computer. Without one, where the owner's projects are.
+        folders(at: Option<String>) -> Folders;
         project_tasks(project: &str) -> Vec<TaskSummary>;
         /// Those of every project.
         tasks() -> Vec<TaskSummary>;
@@ -108,6 +113,8 @@ desk! {
         news(part: LogPart) -> Vec<NewsLine>;
         design_revision(task: &str, revision: i64) -> DesignRevision;
         phase_log(phase: &str, part: LogPart) -> Vec<LogLine>;
+        /// The step of the line with this number, with all its texts.
+        phase_step(phase: &str, n: i64) -> AgentStep;
         /// `of` is one exact commit or one ref of unfinished edits.
         changes(phase: &str, of: &str) -> Changes;
         /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
@@ -115,9 +122,11 @@ desk! {
         newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
         /// For the owner to copy. This asks nobody.
         review_text(task: &str) -> ReviewText;
-        /// What would be sent. This asks the project's place, and changes nothing there.
-        pull_request(task: &str) -> PullRequest;
+        /// What would be sent. This asks the project's place, and changes nothing there. `accepting`
+        /// is a result that the owner did not accept yet, and then it is as if they had.
+        pull_request(task: &str, accepting: Option<&str>) -> PullRequest;
         lead_log(project: &str, part: LogPart) -> Vec<LogLine>;
+        lead_step(project: &str, n: i64) -> AgentStep;
         lead_notes(project: &str) -> Changes;
         lead_talk(project: &str, part: LogPart) -> Vec<LeadMessage>;
         /// The newest list of new tasks, or nothing.
@@ -125,6 +134,10 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         /// What pausing the project or going on would be about now.
         pausing(project: &str) -> Pausing;
+        /// What archiving the project would be about now.
+        archiving(project: &str) -> Archiving;
+        /// Those that the owner can bring back, the newest first.
+        archived_projects() -> Vec<ArchivedProject>;
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
@@ -148,6 +161,7 @@ desk! {
         thread_talk(thread: &str, part: LogPart) -> Vec<ThreadMessage>;
         /// Of all its runs.
         thread_log(thread: &str, part: LogPart) -> Vec<LogLine>;
+        thread_step(thread: &str, n: i64) -> AgentStep;
         /// What connected tools wrote down for the owner, the oldest first.
         drafts() -> Vec<Draft>;
         /// Commands the owner tried since Orchard started, newest first.
@@ -158,6 +172,8 @@ desk! {
         who_accepts(project: &str) -> WhoAccepts;
         /// Who may trigger the actions of kinds, as the owner set it.
         rules(project: &str) -> Rules;
+        /// Who may open a pull request there, and the sentence for each choice. This asks GitHub.
+        may_create(project: &str) -> MayCreate;
         /// Reads the pull request behind a link, now. It keeps nothing for good.
         incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
@@ -174,9 +190,16 @@ desk! {
         set_rule(owner: &str, project: &str, set: SetRule) -> Rules;
         /// Ends all of them, so that only the owner may.
         end_rules(owner: &str, project: &str, end: EndRules) -> Rules;
+        set_may_create(owner: &str, project: &str, set: SetMayCreate) -> MayCreate;
         /// From then on only the owner's taps start anything in it, also in the next Host.
         pause(owner: &str, project: &str, pause: PauseProject) -> Project;
         go_on(owner: &str, project: &str, on: GoOn) -> Project;
+        /// Nothing of it is deleted. Its workers stop, and it takes no tap until it is back.
+        archive_project(owner: &str, project: &str, archive: ArchiveProject) -> Vec<ArchivedProject>;
+        /// It comes back paused.
+        bring_project_back(owner: &str, project: &str, back: BringProjectBack) -> Project;
+        /// Only an archived one of which nothing runs any more. It cannot be undone.
+        delete_project(owner: &str, project: &str, delete: DeleteProject) -> Vec<ArchivedProject>;
         /// This task goes on, and the others of its paused project do not.
         choose_task(owner: &str, task: &str, choose: InPause) -> Task;
         hold_task(owner: &str, task: &str, hold: InPause) -> Task;
@@ -188,6 +211,7 @@ desk! {
         /// Starts the project's program from a result, and answers before its page is there.
         start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
         stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
+        set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
@@ -246,6 +270,9 @@ desk! {
         complete(owner: &str, initiative: &str, complete: Complete) -> Initiative;
         open_initiative(owner: &str, initiative: &str, open: OpenInitiative) -> Initiative;
         move_task(owner: &str, task: &str, to: MoveTask) -> Task;
+        set_project_priority(owner: &str, project: &str, set: SetPriority) -> Project;
+        set_initiative_priority(owner: &str, initiative: &str, set: SetPriority) -> Initiative;
+        set_task_priority(owner: &str, task: &str, set: SetPriority) -> Task;
         set_plan(owner: &str, task: &str, plan: SetPlan) -> Task;
         say_point(owner: &str, task: &str, say: SayPoint) -> Task;
         drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
@@ -256,6 +283,9 @@ desk! {
         send_pull_request(owner: &str, task: &str, send: SendPullRequest) -> Task;
         finish_pull_request(owner: &str, task: &str, finish: FinishPullRequest) -> Task;
         leave_pull_request(owner: &str, task: &str, leave: LeavePullRequest) -> Task;
+        decline_wish(owner: &str, task: &str, no: DeclineWish) -> Task;
+        put_wish_away(owner: &str, task: &str, away: PutWishAway) -> Task;
+        let_rule_count(owner: &str, task: &str, again: LetRuleCount) -> Task;
     }
 }
 
@@ -332,6 +362,8 @@ desk! {
         wait_for(worker: &Worker, call: &str, wait: WaitFor) -> Waits;
         /// Leaves an action for the owner. The same call again is the same one.
         propose_action(worker: &Worker, call: &str, wanted: ProposeAction) -> ActionProposed;
+        /// Keeps what an agent wants to open for its work. The same again is the same one.
+        create_artifact(worker: &Worker, call: &str, wanted: CreateArtifact) -> CreateAnswer;
         /// Saves the Lead's notes and ends the run in the same step. A thread has no notes.
         finish(worker: &Worker, call: &str, finish: Finish) -> Saved;
     }
@@ -517,6 +549,22 @@ told! {
         program_said: Option<String>,
     }
 
+    /// How it stands with something that an agent wants to open.
+    #[derive(Deserialize)]
+    struct CreateAnswer {
+        task: Id,
+        /// `waits` for the accepted result, `asks` the owner, `sending`, `opened`, `declined`, or `old` if
+        /// it does not fit the work any more.
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+        /// Of an opened one, once Orchard follows it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artifact: Option<Id>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
+    }
+
     /// Facts, but `outcome` and `part` are names from its source.
     #[derive(Deserialize)]
     struct RequestThere {
@@ -686,6 +734,7 @@ told! {
     struct ApprovedDesign {
         title: String,
         publication: i64,
+        subject_revision: String,
         revision: i64,
         text: String,
         /// The acceptance cases again, so they are not missed in a long text.
@@ -847,14 +896,13 @@ told! {
         initiatives: Vec<PlannedInitiative>,
         workflows: Vec<OfferedWorkflow>,
         accounts: Vec<OfferedAccount>,
-        /// The newest list of new tasks that a Lead proposed.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        last_list: Option<SentList>,
+        /// The lists of new tasks that wait for the owner, and the last ones that they decided about.
+        lists: Vec<SentList>,
     }
 
     /// What needs the owner in every project, and how each one stands.
     struct NeedsMe {
-        /// In the order of the page: a question or a result first, because it holds up work.
+        /// In the order of the page, which the owner chose. At first that is what holds up more tasks.
         needs_you: Vec<Need>,
         #[serde(skip_serializing_if = "is_zero")]
         left_out: i64,
@@ -960,7 +1008,15 @@ told! {
 
     struct InitiativeToRead { id: Id, name: Words, goal: Words, reached_when: Words, }
 
-    struct SentList { proposal: i64, state: ProposalState, why: String, titles: Vec<String>, }
+    struct SentList {
+        proposal: i64,
+        /// The message of the owner that it is for.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<i64>,
+        state: ProposalState,
+        why: String,
+        titles: Vec<String>,
+    }
 
     struct PlannedTask {
         id: Id,
@@ -1063,6 +1119,10 @@ macro_rules! taken {
     )*};
 }
 
+fn first_part() -> usize {
+    1
+}
+
 taken! {
     struct SaveProgress { note: String, #[serde(default)] handled: Vec<Id>, }
 
@@ -1160,12 +1220,14 @@ taken! {
         why: String,
     }
 
+    struct CreateArtifact { task: Option<Id>, input: Vec<InputAsText>, why: String, }
+
     /// Model providers refuse a field that can have several types.
     struct InputAsText { name: String, value: String, }
 
     struct ReadPart { part: Option<usize>, }
 
-    struct ReadResult { result_id: Id, part: usize, }
+    struct ReadResult { result_id: Id, #[serde(default = "first_part")] part: usize, }
 
     struct AnswerResult {
         result_id: Id,
@@ -1177,7 +1239,7 @@ taken! {
     struct ReplyToOwner { answers: i64, text: String, }
 
     /// See `contracts/proposal`.
-    struct ProposeTasks { why: String, tasks: Vec<ProposedTask>, }
+    struct ProposeTasks { message: Option<i64>, why: String, tasks: Vec<ProposedTask>, }
 
     struct ProposedTask {
         key: String,
@@ -1187,6 +1249,7 @@ taken! {
         initiative: Option<Id>,
         flag: Option<String>,
         thread: Option<Id>,
+        priority: Option<Priority>,
         waits: Vec<ProposedWait>,
         design: ProposedDesign,
         starts: Option<ProposedStarts>,

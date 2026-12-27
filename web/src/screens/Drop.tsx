@@ -14,6 +14,13 @@ import { approved, designChanged, undecided } from "./facts.ts";
 /** The accepted result of the whole task, if every phase has one or was left out. */
 export const delivered = ({ phaseDetails }: Task) => (phaseDetails.every(isFinished) ? phaseDetails.findLast((p) => p.status === "done")?.result?.id : undefined);
 
+/** The phase whose accepted result is in the open pull request. More work there begins with opening it again. */
+export function inPull(task: Task) {
+  const sent = task.pullRequest;
+  if (sent?.state !== "opened" || sent.stands !== "open" || task.stage === "dropped" || (delivered(task) ?? sent.resultId) !== sent.resultId) return undefined;
+  return task.phaseDetails.find((phase) => phase.status === "done" && phase.result?.id === sent.resultId);
+}
+
 /** The titles of other tasks, once they are here. */
 function useTitles(ids: string[]): { id: string; title: string }[] | undefined {
   const tasks = useRead(ids.length ? paths.read.allTasks : undefined).value;
@@ -95,8 +102,8 @@ export function Dropped({ task }: { task: Task }) {
   });
   return (
     <section className={cardVariants()} aria-labelledby="dropped">
-      <h3 id="dropped" tabIndex={-1} className="text-lg font-semibold">This task is dropped</h3>
-      {dropped && <p>Dropped by <Inert text={dropped.by} />, <When at={dropped.at} />.</p>}
+      <h2 id="dropped" tabIndex={-1} className="text-lg font-semibold">This task is dropped</h2>
+      {dropped && <p>You dropped it, <When at={dropped.at} />.</p>}
       {dropped?.note && <Said by="The note"><Doc text={dropped.note} top={4} /></Said>}
       <p>Nothing of it can start. Its design and its work are kept.</p>
       {task.phaseDetails.some(isRunning) && <p role="status">Its worker is still being stopped.</p>}
@@ -105,7 +112,7 @@ export function Dropped({ task }: { task: Task }) {
       <Act change={change} shown={shown} onAct={(was) =>
         void change.send<Task, TakeUpTask>(paths.task(task.id) + "/take-up", {
           publication: was.design?.number ?? 0, ...(was.resultId !== undefined && { resultId: was.resultId }), ...opening(was.opens),
-        }, { say: "Taken up again. Nothing has started.", shows: paths.read.task(task.id), focus: "overview" })}>Take it up again</Act>
+        }, { say: "Taken up again. Nothing has started.", shows: paths.read.task(task.id), focus: "title" })}>Take it up again</Act>
     </section>
   );
 }

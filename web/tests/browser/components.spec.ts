@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, test as orchardTest, testComponents as test } from "./orchard.ts";
+import { audit, expect, tapRow, test as orchardTest, testComponents as test } from "./orchard.ts";
 
 /** What one can open, how, and what is there then. */
 const OPEN: Record<string, (page: Page) => Promise<Locator>> = {
@@ -101,7 +101,7 @@ test("a menu with several choices stays open and says what is chosen", async ({ 
   await page.getByRole("button", { name: "Show" }).click();
   const done = page.getByRole("menuitemcheckbox", { name: "Done" });
   await expect(done).toHaveAttribute("aria-checked", "false");
-  await done.click();
+  await tapRow(done);
   await expect(done).toHaveAttribute("aria-checked", "true");
 });
 
@@ -112,19 +112,8 @@ test("light or dark follows the system until one is chosen", async ({ page }) =>
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(body).toHaveCSS("background-color", dark);
   await page.getByRole("button", { name: "Show" }).click();
-  await page.getByRole("menuitemradio", { name: "Light", exact: true }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Light", exact: true }));
   await expect(body).toHaveCSS("background-color", light);
-});
-
-test("one sees which tab is open, also with forced colors", async ({ page }) => {
-  await page.emulateMedia({ forcedColors: "active" });
-  const lines = () => page.getByRole("tablist").first().getByRole("tab").evaluateAll((all) =>
-    all.map((el) => ({ open: el.getAttribute("aria-selected") === "true", line: getComputedStyle(el).borderBottomColor })));
-  // The colors fade for a moment.
-  await expect(async () => {
-    const [open, ...others] = (await lines()).sort((a, b) => Number(b.open) - Number(a.open));
-    for (const one of others) expect(one.line).not.toBe(open!.line);
-  }).toPass({ timeout: 2000 });
 });
 
 test("one sees which of a few choices holds, also with forced colors", async ({ page }) => {
@@ -228,12 +217,7 @@ test("a dialog holds the focus and gives it back", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Send it back" })).toBeFocused();
 });
 
-test("tabs, folds and tooltips work by keyboard", async ({ page }) => {
-  await page.getByRole("tab", { name: "Design" }).focus();
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("tabpanel", { name: "Changes" })).toHaveText("What the worker changed.");
-
+test("folds and tooltips work by keyboard", async ({ page }) => {
   const done = page.getByRole("button", { name: /^Done/ });
   await expect(done).toHaveAttribute("aria-expanded", "false");
   await done.focus();
@@ -266,11 +250,12 @@ test("nothing moves for whoever asked for less motion", async ({ page }) => {
 });
 
 orchardTest("the classes of a component win over the present screens' own look", async ({ page, orchard }) => {
-  await orchard.open("projects");
-  const link = page.getByRole("main").getByRole("link", { name: "New project" });
-  await expect(link).toHaveCSS("color", "rgb(23, 42, 37)");
-  await link.evaluate((el) => el.classList.add("text-destructive"));
-  await expect(link).toHaveCSS("color", "rgb(164, 49, 42)");
+  await orchard.open("projects/prj-pack/settings");
+  await page.getByRole("button", { name: /^(Change the|Choose a) Lead$/ }).click();
+  const cancel = page.getByRole("main").getByRole("button", { name: "Cancel" });
+  await expect(cancel).toHaveCSS("color", "rgb(23, 42, 37)");
+  await cancel.evaluate((el) => el.classList.add("text-destructive"));
+  await expect(cancel).toHaveCSS("color", "rgb(164, 49, 42)");
 });
 
 test("the page itself does not contain this one", () => {

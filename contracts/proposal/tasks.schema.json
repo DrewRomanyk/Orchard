@@ -5,6 +5,10 @@
   "additionalProperties": false,
   "required": ["why", "tasks"],
   "properties": {
+    "message": {
+      "description": "The owner's message that this list is for, by its n in take_messages. To change an open list, name the message that read_plan shows at it. Only without any message of the owner is it left out.",
+      "type": "integer", "minimum": 1, "maximum": 9007199254740991
+    },
     "why": { "$ref": "#/$defs/reason", "description": "What this list does for the owner, in one or two sentences." },
     "tasks": {
       "description": "Each task once, in the order in which the owner reads them.",
@@ -29,8 +33,9 @@
             "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$"
           },
           "thread": { "$ref": "#/$defs/ref", "description": "The thread that this task comes from, by the `threadId` that take_messages gave. Left out, it comes from none." },
+          "priority": { "enum": ["urgent", "high", "normal", "low"], "description": "Only if the owner said how important it is. Left out, it has that of its initiative or project." },
           "waits": {
-            "description": "The whole list of what it waits for.",
+            "description": "Send [] for no waits. Include every dependency when replacing a list.",
             "type": "array",
             "maxItems": 20,
             "uniqueItems": true,
@@ -49,7 +54,7 @@
             }
           },
           "starts": {
-            "description": "Which phases should start by themselves, and on which account. Left out, the owner starts each. Only for a design that this tap approves.",
+            "description": "Which phases should start by themselves, and on which account. Left out, the owner decides, and all phases can start with the project's usual agent. Only for a design that this tap approves.",
             "type": "object",
             "additionalProperties": false,
             "required": ["account", "phases"],
@@ -74,7 +79,7 @@
     "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
     "reason": { "type": "string", "pattern": "\\S", "maxLength": 300 },
     "wait": {
-      "description": "As in a plan. The other task is one that exists, or another one of this list.",
+      "description": "Use exactly one of `on`, `onNew`. Send a task ID in `on` or a key from this list in `onNew`",
       "type": "object",
       "additionalProperties": false,
       "required": ["why"],

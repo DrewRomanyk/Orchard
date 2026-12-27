@@ -1,4 +1,5 @@
 mod action_rules;
+mod archives;
 mod artifact_actions;
 mod artifact_links;
 mod artifact_moments;
@@ -11,6 +12,7 @@ mod copy;
 mod drafts;
 mod drops;
 mod events;
+mod home;
 mod host;
 mod initiatives;
 mod kinds;
@@ -38,18 +40,20 @@ mod threads;
 mod values;
 mod waits;
 mod who_accepts;
+mod wishes;
 mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, ToActFor,
+    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, RulesFor, ToActFor,
 };
+pub use archives::{ArchivedProject, Archiving, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,
 };
 pub use artifact_links::{
-    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, NewLink, NewsWaitView,
+    About, ForOwner, GivenNews, LinkIds, LinkView, Linked, LinkedBy, MadeBy, NewLink, NewsWaitView,
     TaskNews, ToContinue, Waiting, WaitsFor,
 };
 pub use artifact_moments::{KindProposes, MomentView};
@@ -57,13 +61,16 @@ pub use artifacts::{
     ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OfEvent, OfKind,
     OwnAction, Seen, ToLook, WholeArtifact,
 };
-pub use beforehand::{ByItself, StartsByItself, StartsShown, StartsView, ToStart};
+pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
-pub use copy::{NotStopped, copy_data, data_number, not_stopped, now_on_the_clock, on_the_clock};
+pub use copy::{
+    NotStopped, copy_data, data_number, end_approvals, not_stopped, now_on_the_clock, on_the_clock,
+};
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
+pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
     Standing, Worked,
@@ -79,23 +86,23 @@ pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
     Yes,
 };
-pub use projects::{LeadSetting, NewProject, Settings};
+pub use projects::{Agent, LeadSetting, NewProject, Settings};
 pub use proposals::{
-    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, ProposalView, Proposed,
-    StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
+    Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
+    Proposed, StartsOn, Suggested, Unfit, Workflow, WorkflowPhase,
 };
-pub use read::*;
+pub use read::{Decision as Decided, *};
 pub use readers::ReaderView;
-pub use requests::{Answered, Asked, Asking, Choice, Receipt, Wording};
+pub use requests::{Answered, Asked, Asking, Choice, GoesOn, Receipt, Wording};
 pub use requests_outside::{AskedNews, AskedView, ComesLater, Held, Stopped, ToFollow};
 pub use results::{
     Attached, CheckShown, Decide, Finding, Finished, MOST_EVIDENCE, Receiver, Undoes, Verdict,
     Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
-pub use runs::{AtWork, Ending, LogKind, NO_RESET, Process, SetAside};
+pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, SetAside};
 pub use sendings::{
-    Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
+    AllowedBy, Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
     SendingView, Stood, There, Unlinked,
 };
 pub use sessions::Role;
@@ -112,6 +119,9 @@ pub use threads::{
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
+};
+pub use wishes::{
+    CreateRule, NewWish, NoView, Old, Stops, ToCreate, WishBy, WishState, WishView, Wished,
 };
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
@@ -171,7 +181,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 44;
+pub const VERSION: i64 = 54;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -187,6 +197,9 @@ const ROOMS: i64 = 34;
 
 /// The version that brought artifacts, in the place of a design that no Host ever used.
 const ARTIFACTS: i64 = 41;
+
+/// The version that brought the right to open something new.
+const CREATING: i64 = 45;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
@@ -215,8 +228,15 @@ impl Store {
             .foreign_keys(true)
             .busy_timeout(FOR_OTHERS);
         upgrade(&options).await?;
-        let pool =
-            || SqlitePoolOptions::new().after_release(|conn, _| Box::pin(holds_no_lock(conn)));
+        // With no limit of age SQLx never looks through its idle connections. Before 0.9.1 that look can
+        // go round for ever and take a whole core, https://github.com/transact-rs/sqlx/pull/4289. A file
+        // on this computer needs none.
+        let pool = || {
+            let pool = SqlitePoolOptions::new()
+                .idle_timeout(None)
+                .max_lifetime(None);
+            pool.after_release(|conn, _| Box::pin(holds_no_lock(conn)))
+        };
         let writing = pool()
             .max_connections(1)
             .acquire_timeout(IN_LINE)
@@ -442,6 +462,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
         ("beforehand", "asked_effort", "TEXT"),
+        ("beforehand", "answers", "TEXT"),
+        ("beforehand", "without", "TEXT"),
+        (
+            "beforehand",
+            "because",
+            "TEXT CHECK (because IN ('budget', 'starts_from'))",
+        ),
+        ("beforehand_phases", "follows", "INTEGER NOT NULL DEFAULT 0"),
+        ("runs", "signed_in", "TEXT"),
+        ("projects", "agent_account", "TEXT"),
+        ("projects", "agent_model", "TEXT"),
+        ("projects", "agent_effort", "TEXT"),
         ("projects", "lead_model", "TEXT"),
         ("projects", "lead_effort", "TEXT"),
         (
@@ -494,6 +526,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "from_room",
             "INTEGER NOT NULL DEFAULT 0 CHECK (from_room IN (0, 1))",
         ),
+        (
+            "log_lines",
+            "goes_on",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (goes_on IN (0, 1))",
+        ),
+        ("log_lines", "step", "TEXT CHECK (json_valid(step))"),
+        ("log_lines", "whole", "TEXT CHECK (json_valid(whole))"),
         ("artifact_news", "action", "TEXT"),
         (
             "artifact_news",
@@ -511,6 +550,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "artifact_actions",
             "settings",
             "TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings))",
+        ),
+        (
+            "artifact_actions",
+            "task_gone",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1))",
         ),
         ("artifacts", "place", "TEXT"),
         ("artifacts", "place_before", "TEXT"),
@@ -541,6 +585,28 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 1 CHECK (by_us IN (0, 1))",
         ),
         ("upstreams", "opens", "TEXT"),
+        ("action_rules", "binds", "TEXT CHECK (json_valid(binds))"),
+        ("sendings", "request_title", "TEXT"),
+        ("sendings", "allowed_by", "INTEGER"),
+        (
+            "sendings",
+            "rule_ended",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (rule_ended IN (0, 1))",
+        ),
+        ("sendings", "wish", "TEXT"),
+        (
+            "sendings",
+            "asked",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1))",
+        ),
+        ("action_rules", "turn", "INTEGER"),
+        ("result_decisions", "turn", "INTEGER"),
+        (
+            "proposals",
+            "message",
+            "INTEGER REFERENCES lead_messages (seq)",
+        ),
+        ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -558,6 +624,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 .await?;
             }
         }
+    }
+    if version < CREATING {
+        // An action of a kind can have the name of the right to open something.
+        tx.execute("DROP INDEX IF EXISTS one_action_rule").await?;
     }
     if version < REVIEWS {
         // Since then the start of the work can move, and a review starts at its own commit.
@@ -652,6 +722,17 @@ mod tests {
         assert!(refused.to_string().contains("readonly"), "{refused}");
         assert!(!is_busy(&refused));
         sqlx::query(change).execute(&store.1).await.unwrap();
+    }
+
+    /// Either one starts the look that can take a whole core for ever, see [`Store::open`].
+    #[tokio::test]
+    async fn no_connection_has_a_limit_of_age() {
+        let (_dir, store) = store().await;
+        for pool in [&store.0, &store.1] {
+            let options = pool.options();
+            let limits = (options.get_idle_timeout(), options.get_max_lifetime());
+            assert_eq!(limits, (None, None));
+        }
     }
 
     #[tokio::test]

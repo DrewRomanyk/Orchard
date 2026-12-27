@@ -1,0 +1,30 @@
+diff --git a/src/timetable.js b/src/timetable.js
+index a2d16a7..814c985 100644
+--- a/src/timetable.js
++++ b/src/timetable.js
+@@ -1,11 +1,11 @@
+ /** Every class happens once a week. `day` is 0 on Sundays. */
+ export const CLASSES = [
+   { id: "harbor-intro", gym: "Harbor Street", title: "First time on the wall", day: 1, at: "18:00", minutes: 90, places: 10 },
+-  { id: "harbor-lead", gym: "Harbor Street", title: "Lead climbing", day: 2, at: "19:00", minutes: 120, places: 8 },
++  { id: "harbor-lead", gym: "Harbor Street", title: "Lead climbing, if you climb 6a", day: 2, at: "19:00", minutes: 120, places: 8 },
+   { id: "harbor-yoga", gym: "Harbor Street", title: "Yoga for climbers", day: 4, at: "07:30", minutes: 60, places: 14 },
+   { id: "harbor-kids", gym: "Harbor Street", title: "Kids, 8 to 12", day: 6, at: "10:00", minutes: 90, places: 12 },
+   { id: "quay-intro", gym: "North Quay", title: "First time on the wall", day: 3, at: "18:30", minutes: 90, places: 10 },
+-  { id: "quay-boulder", gym: "North Quay", title: "Bouldering technique", day: 5, at: "17:00", minutes: 75, places: 12 },
++  { id: "quay-boulder", gym: "North Quay", title: "Bouldering, after your first months", day: 5, at: "17:00", minutes: 75, places: 12 },
+   { id: "mill-intro", gym: "Mill Road", title: "First time on the wall", day: 0, at: "11:00", minutes: 90, places: 10 },
+   { id: "mill-strength", gym: "Mill Road", title: "Strength for climbers", day: 2, at: "18:00", minutes: 60, places: 16 },
+ ];
+diff --git a/tests/timetable.test.js b/tests/timetable.test.js
+index bbd4273..15db472 100644
+--- a/tests/timetable.test.js
++++ b/tests/timetable.test.js
+@@ -20,3 +20,7 @@ test("the list has the classes of all three gyms", () => {
+   assert.deepEqual(GYMS, ["Harbor Street", "North Quay", "Mill Road"]);
+   assert.equal(thisWeek(MONDAY).length, CLASSES.length);
+ });
++
++test("no class says a level that one has to know already", () => {
++  for (const { title } of CLASSES) assert.doesNotMatch(title, /beginner|intermediate|advanced|technique|level/i, title);
++});

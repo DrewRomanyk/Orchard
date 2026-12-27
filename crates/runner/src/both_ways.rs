@@ -405,6 +405,8 @@ pub(crate) mod tests {
     #[test]
     fn an_answer_that_nobody_takes_any_more_does_not_cut_the_upload() {
         let (client, passes, mut server) = upload(program(), true);
+        // An answer that is there before the socket is closed would make the system break it off.
+        client.shutdown(Shutdown::Both).unwrap();
         drop(client);
         for _ in 0..3 {
             server.write_all(b"too early").unwrap();

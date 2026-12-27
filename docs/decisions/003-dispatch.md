@@ -4,7 +4,7 @@ What may start an agent. The parts that name a date were accepted by Drew then. 
 
 1. **Receiving is not starting.** What comes in goes to an Inbox as untrusted data. No model runs only to receive or sum it up.
 2. **A plan belongs to one person.** Nobody else can start work on it, and a shared job never runs on it, also not after a click. The Host tells from the authenticated source who triggered something, never from what a page says.
-3. **What comes in, and what follows from it, waits for the owner,** apart from what is accepted below. A tap is for one revision and one recipient and allows nothing after it.
+3. **What comes in, and what follows from it, waits for the owner,** apart from what is accepted below. A tap is for one revision and one recipient, and allows only what stood beside it.
 4. **Everything is checked again for each effect:** identity, terms, rights, budget and revision. What is unknown refuses. Orchard never changes the payer or the provider without a word.
 5. **A repeat gets its receipt.** An outcome that nobody can find out needs a person.
 
@@ -31,7 +31,9 @@ Balanced sends comments only from people the owner chose, nobody at first, and a
 | Usage limit | Wait, or resume at the reset if the owner chose that. Never another account. | The same |
 | Expired sign-in, denied permission, model refusal | Ask. Never retried. | The same |
 | The session cannot be revived | One tap for a new worker | A new worker within the budget |
-| Unknown result, or the worker used its own logins | A person looks first | The same |
+| Unknown result, or nobody can confirm that the run stopped | A person looks first | The same |
+
+**That a worker had its own logins holds nothing back** (the owner, 2026-12-25). Before, they had to read its log to the end first. The page still says it under the details of the run.
 
 A restart of a dead session counts as a new worker, because the first process might still run.
 
@@ -49,7 +51,7 @@ Orchard keeps no list, because it would get old. It asks the tool when the owner
 
 **The owner chooses model and effort with the tap that starts a worker,** and the page says beside the button what is chosen.
 
-- At first nothing is chosen, and the tool takes what it takes by itself. A choice never goes along to another account.
+- At first nothing is chosen, and the page says "Default". A tool does not say which model that is. A choice never goes along to another account.
 - **Orchard never puts another model in the place of the chosen one.** At a usage limit the work waits. A name that is not in the list goes to the tool as it is. An effort that the list does not give to the model starts nothing, because Claude Code would go on without it.
 - A start that nobody taps needs the model in a list of at most a minute. If it is gone, the start waits with that reason, and Orchard looks again only after ten minutes, because nothing is asked often in the background on a plan.
 - **What was asked for is no proof of what answered.** The page names a model as the one that worked only if the tool did.
@@ -58,17 +60,34 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 
 ### What the owner approved beforehand
 
-**Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95).** The owner can approve that phases of a task start by themselves, such as: “Implement starts by itself with Claude once “Save the plan” is merged.” This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
+**Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95), and made the usual way on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Start later” only accepts it. **Since 2026-12-26 the Lead's list of new tasks does the same with one tap,** for each design that the tap approves and also where the Lead suggested no start. “Accept, start later” starts nothing and pauses nothing. A design that is still a draft starts nothing, because approving it is a right of its own, and a list starts nothing without the owner's tap. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
 
 - **It holds for** the phases, the account, the model and the effort that it names, once each. It says which person is signed in, if the tool does. On a Claude subscription it needs that.
-- **It ends** if the design, the account, the person or what the task waits for changes, also to something stricter, if the task is dropped, or if the owner takes it back. Whatever runs goes on.
-- **It does not cover** a restart after a failure, a question that was answered, a comment from somebody else, or sorting what comes in.
-- **It starts like a tap on Start,** through [the same checks](../../crates/host/src/orchard/first.rs), with the budget of that moment. If something is in the way, the owner reads why, and Orchard tries again every minute.
+- **It counts only for what was on screen:** the newest revision, the newest run of each phase, also a stopped one, the pause, the person and the branches that the project's work starts from. A page that could not read the project sends no such tap. The store compares all of it [at one place](../../crates/store/src/beforehand.rs), in the transaction of the tap. So a late tap from an old page brings nothing back.
+- **It ends** if the design, the account, the person, what the task waits for, or the project's base branch or branch outside changes, also to something stricter, if the task is dropped, or if the owner takes it back. Taking back “no limit” ends every yes that waits on that account. Whatever ended stays ended, also if the change is undone. Whatever runs goes on.
+- **Going back to an older copy ends all of them.** Only the newer data knows which ones were used or taken back since.
+- **It does not cover** a restart after a failure, a comment from somebody else, or sorting what comes in. A phase that had a worker already goes on once, from its save.
+- **It starts like a tap on Start,** through [the same checks](../../crates/host/src/orchard/first.rs), with the budget of that moment. If something is in the way, such as a pause, a limit or a budget that nobody set, the approval is kept, the owner reads why, and Orchard tries again every minute. That a worker's end is not confirmed counts as such a reason after 15 seconds. No tool is asked meanwhile.
 - **It needs the merge that it waited for** in the commit that it would start from. If that is missing or [nobody can tell](../../contracts/waits/README.md#who-said-that-a-point-is-reached), the owner decides with a tap.
 - **The tool is asked right before the start and once more before the agent.** If it is signed in with a key by now, or gives no answer, nothing starts. If the second answer differs, the approval of this phase is used up although no agent ran. To give it back, Orchard would need a sure sign that nothing of the first worker ever ran.
-- **Not through a plugin.** Each run there needs its own tap.
+- **Also through a plugin,** since 2026-12-25. The rule against it was only caution. The person is the one whom the owner confirmed for that account, and a new confirmation ends the approval. A run that nobody can confirm as stopped still holds back the next one. What no tap asked for, such as a question for the Lead or news, still never starts anything there.
 
 The rule is in [`core`](../../crates/core/src/beforehand.rs).
+
+**Each project has a usual agent,** which is an account, a model and an effort. It is only chosen already where the owner starts something, and permits nothing. The agent that a task or a phase had last wins over it. Without either, the page proposes the agent of the task in the project that changed last, or else the only one that can start (2026-12-26). That is nearly always the one that worked there last, but the list of tasks does not say when an agent worked, and any change of a task counts. The page only proposes it and promises no more. As long as a tool has not said whether it can start, no other one counts as the only one. It keeps that while the owner reads, because other tasks go on meanwhile. The button names the agent, and what the owner has to know about it stays open beside it. A project keeps only an agent that the owner took themselves. Where one was proposed, they have to tick that too.
+
+### An answer lets its phase go on
+
+**Accepted on 2026-12-25.** “Answer and continue” records the owner's answer and is their right for exactly one more run of that phase, on the same account, model and effort, on every plan and also through a plugin.
+
+- **The answer is kept in any case.** If something is in the way, the page says what, and the phase goes on when that is gone.
+- **It counts only for what was on screen,** like an approval beforehand, and only for the run that asked. An answer to an older question is a message for whoever comes next.
+- **It ends** like an approval beforehand, and also when another worker takes the phase or the owner reopens earlier work.
+- **It is for whom the asking run worked.** Where that has a mark now, such as a person, the settings of an account that is paid by use or a confirmed account of a plugin, and Orchard did not note it for that run, the owner taps Continue. That is so for every run from before data number 52, also after going back and updating again.
+- **It needs the merge that the phase waited for,** unless the page said that this one is missing. Then the answer was the owner's yes to that, and to no other one.
+- **It counts as a tap,** so a budget that nobody set does not hold it, and one that is used up does. If the owner takes the budget back while the answer waits, that is their newer word and ends it.
+- **An answer of the Lead** starts nothing new. The rules above hold for it.
+- **“Ask for changes” is the same right,** also since 2026-12-25. The words of the owner go back with the result, and the phase that made it goes on once. All rules above hold for it, with the run that made the result in place of the one that asked.
 
 ### News that an agent waited for
 
@@ -85,7 +104,9 @@ The rule is in [`core`](../../crates/core/src/beforehand.rs).
 
 ### The owner writes to the project Lead
 
-That tap is an owner's request, so it may start the Lead on the account chosen for it, also on a Claude subscription. The page shows that account, and the tap carries it.
+That tap is an owner's request, so it may start the Lead on the account chosen for it, also on a Claude subscription. The tap carries that account. A new task is such a message too, and the Lead answers it with a list of new tasks.
+
+**Where the page says so, changed on 2026-12-25:** the account and who pays stand under "Details" at the prompt for a new task. In front of its button stands only what costs money for each use, what the owner has to read before a start, and what is in the way. Before, all of it stood there each time, and the owner found it in the way ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). If one of these facts changes meanwhile, the tap still sends nothing before the owner read it.
 
 - **The right to start belongs to the tap, never to the message.** If the Lead is at work, the message waits. If that run fails, the message stays and starts nothing, whatever happens later, and the page says that it waits for a tap.
 - **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer.
@@ -108,13 +129,27 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 
 **What may start by itself on it.** It follows the row "API key" above, also with Claude Code, because the terms for plans do not speak about it. Unlike the row it asks at first, because every run costs money and Orchard does not count it. A question starts the Lead only with that choice, the one in the project, and No limit. **Comments and a restart after a failure do not use this choice yet.** Whoever builds the first of them says so on the page, and an earlier yes does not count for it. It asks again if the address, its place, a proxy, the models, a header or the command change, and so does an approval beforehand.
 
+### An archived project
+
+**Changed 2026-12-25, see [issue 421](https://github.com/DrewRomanyk/Orchard/issues/421).** Archiving hides a project and stops its work. It is a pause that the same tap begins, so what may start is still asked in one place, and it comes back paused.
+
+- **Nothing in it changes until it is back,** also not by an old page: `Touches` in the store refuses each tap, and a journey lists the few that stay possible.
+- **Archiving asks only about what cannot be undone:** a worker that stops, or a task of another project that waits. Otherwise one tap does it, with "Undo".
+- **Outside it does nothing either.** Orchard looks at its artifacts only for an answer that is still due, tells no kind what happened until it is back, and refuses the owner's own action from an old page if no other project has that artifact.
+- **Deleting is a second step,** only for an archived project, with its name written. It takes every row that belongs to the project, which the foreign keys say, and Orchard's own folders of it. The owner's repository and the branches in it stay. The question says how many tasks have work that is in no branch there, and the tap counts only for that number. Whatever was set aside from a stopped worker counts too, however old it is, because no later worker got it. So this warns often, and it is true each time.
+- **It is refused while a worker is not proven to have stopped,** because its agent could still write, and while a task of another project waits for one in it. Without that wait the other one could start.
+- **It is refused until what each stopped worker left is kept,** its edits and also a folder with something that no save can hold, because before that nobody can say what the owner loses. If that failed, such as on a full disk, the tap tries it once more and names the folder. Who moves that away has settled it. After that the number of tasks with such work can be another one, so the owner looks again.
+- **It waits for the looks under way,** at most 10 seconds. From then on whoever wants a folder of the project hears that there is none, so none comes back.
+- **A crash in between leaves only folders.** The store names them until the Host has removed them, also at its next start. One that cannot go holds up no other project.
+- The copies of the data from before an upgrade still have the project, until the owner deletes those.
+
 ### A paused project
 
 **See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111).** In a paused project only the owner's own taps start anything. Everything that starts by itself waits, also after a restart, and nobody asks a tool in the background.
 
 - **One place decides:** `RoutePolicy::evaluate`, and nobody can ask it without saying how that stands with a pause.
 - **Workers that run finish, or stop with the same tap.** Every question that no Lead took goes to the owner.
-- **The end of a pause is no approval.** What got ready meanwhile starts only because the owner approved exactly that before, and every condition is looked at again. The owner reads that list before the tap, and the tap carries it.
+- **The end of a pause is no approval.** What got ready meanwhile starts only because the owner approved exactly that before, and every condition is looked at again. The owner reads that list before the tap, and the tap carries it. A phase whose agent [waited for news](#news-that-an-agent-waited-for) that came meanwhile goes on then too, where its account allows that. The page names it, but the tap carries it not, because it needs no approval.
 - **A tap names the pause that was on screen,** so an old page starts nothing in a project that was paused since. The same goes for what was said about a single task.
 
 Three choices, with their reason:

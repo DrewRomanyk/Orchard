@@ -1,12 +1,11 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, startLater, step, test, type Orchard } from "./orchard.ts";
 
 // A new design starts with the hints of its workflow. Whoever approves it reads which of them still stand there.
 
-const approve = (page: Page) => page.getByRole("button", { name: /^Approve r/ });
 /** Straight from the template, with nothing in it but the outcome. */
 const begin = async (page: Page, orchard: Orchard, outcome: string) => {
-  await orchard.open("projects/prj-orchard/new");
+  await orchard.open("projects/prj-orchard/write");
   await page.getByRole("textbox", { name: "Title" }).fill("Ring at noon");
   await page.getByRole("textbox", { name: "Outcome" }).fill(outcome);
   await page.getByRole("radio", { name: /^Build and review/ }).check();
@@ -19,8 +18,9 @@ test("a design says beside its approval what still has the words of the template
   await begin(page, orchard, "Everybody hears the bell at noon.");
   const says = page.getByText(/words of the template/);
   await expect(says).toHaveText("Scope, Acceptance and Details still have the words of the template. The agent gets them as they are.");
-  await expect(approve(page)).toHaveAccessibleDescription(/^Scope, Acceptance and Details still have/);
-  await expect(approve(page)).toBeEnabled();
+  const approve = await startLater(page);
+  await expect(approve).toHaveAccessibleDescription(/^Scope, Acceptance and Details still have/);
+  await expect(approve).toBeEnabled();
   await audit(page);
 
   await page.getByRole("button", { name: "Edit the design" }).click();
@@ -28,7 +28,8 @@ test("a design says beside its approval what still has the words of the template
   await text.fill((await text.inputValue()).replace("1. Given … when … then …", "1. It rings at noon.").replace("- In:\n- Out:", "The bell only."));
   await page.getByRole("button", { name: /^Save/ }).click();
   await expect(says).toHaveText("Details still has the words of the template. The agent gets it as it is.");
-  await approve(page).click();
+  await (await startLater(page)).click();
+  await step(page, "Design").click();
   await expect(page.getByText("Approved r2", { exact: true })).toBeVisible();
   await expect(says).toHaveCount(0);
 });
@@ -47,10 +48,10 @@ test("a Lead's list says it at each design that the tap approves, and again besi
   await expect(page.getByRole("group", { name: "Its design" }).first().getByText(words)).toBeVisible();
   // The third one stays a draft, so it says so at its own approval.
   await expect(page.getByText(words)).toHaveCount(2);
-  const decide = page.getByRole("region", { name: "What happens if you accept" });
+  const decide = page.getByRole("region", { name: "Your decision" });
   await expect(decide.locator("#untouched")).toHaveText(`“${first!.title}”: ${words}`);
-  await expect(page.getByRole("button", { name: "Accept all 3 tasks" })).toHaveAccessibleDescription(`“${first!.title}”: ${words}`);
+  await expect(page.getByRole("button", { name: "Accept and start when ready" })).toHaveAccessibleDescription(`“${first!.title}”: ${words}`);
   await audit(page);
-  await page.getByRole("button", { name: "Accept all 3 tasks" }).click();
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
 });

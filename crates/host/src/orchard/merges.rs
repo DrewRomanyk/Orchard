@@ -113,9 +113,10 @@ impl StartsWithout {
         }
     }
 
-    /// Whether it may start by itself. An error is no answer that the owner could have given
-    /// before, because what it hides can be a merge that is clearly missing.
-    pub fn may_start_itself(self) -> Reply<()> {
+    /// Whether it may start by itself, also because the owner saw exactly this and said yes. An error
+    /// is no answer that they could have given before, because what it hides can be a merge that is
+    /// clearly missing.
+    pub fn may_start_itself(self, seen: Option<&str>) -> Reply<()> {
         match self {
             Self {
                 failed: Some(why), ..
@@ -124,7 +125,7 @@ impl StartsWithout {
                 needs_owner: true,
                 says,
                 ..
-            } => {
+            } if seen != Some(&*says) => {
                 let why = format!("{says} Start it yourself if that is fine.");
                 Err(Refusal::new(Problem::Blocked, why))
             }
@@ -248,10 +249,12 @@ impl Orchard {
         let unsure = self.spawn(|orchard| async move {
             orchard.look_at_unsure_sendings().await;
             orchard.link_sent().await;
+            orchard.create_by_rules().await;
         });
         let projects = self.store.projects(SPACE).await.unwrap_or_default();
         let looks = projects.into_iter().map(|project| {
             self.spawn(|orchard| async move {
+                fault::point("project looked at");
                 // First, so that the branch that is read next has the commit that this names.
                 orchard
                     .ask_pull_requests(&project.id, None, Wants::InTurn)
@@ -468,6 +471,9 @@ impl Orchard {
         if (self.last_look(project)).is_some_and(|done| done.began >= wanted) {
             return;
         }
+        let Some(_held) = self.may_look(&project.id).await else {
+            return;
+        };
         let began = Instant::now();
         let worked = self.look(project, &mut looked).await.is_ok();
         if !worked {
@@ -754,20 +760,24 @@ mod tests {
 
     #[test]
     fn an_error_of_git_is_not_what_the_owner_answered() {
-        let start = |needs_owner, failed: Option<&str>| {
+        let start = |needs_owner, failed: Option<&str>, seen| {
             let without = StartsWithout {
                 says: "Orchard cannot see it.".into(),
                 needs_owner,
                 failed: failed.map(|why| Refusal::new(Problem::Failed, why)),
             };
-            without.may_start_itself().map_err(|why| why.message)
+            without.may_start_itself(seen).map_err(|why| why.message)
         };
-        assert_eq!(start(false, None), Ok(()));
+        assert_eq!(start(false, None, None), Ok(()));
+        assert_eq!(start(true, None, Some("Orchard cannot see it.")), Ok(()));
         let asks = "Orchard cannot see it. Start it yourself if that is fine.";
-        assert_eq!(start(true, None).unwrap_err(), asks);
+        for seen in [None, Some("“Bells” is merged, but not here.")] {
+            assert_eq!(start(true, None, seen).unwrap_err(), asks);
+        }
         let why = "Git is not there.";
-        assert_eq!(start(false, Some(why)).unwrap_err(), why);
-        assert_eq!(start(true, Some(why)).unwrap_err(), why);
+        let seen = Some("Orchard cannot see it.");
+        assert_eq!(start(false, Some(why), seen).unwrap_err(), why);
+        assert_eq!(start(true, Some(why), seen).unwrap_err(), why);
     }
 
     #[test]

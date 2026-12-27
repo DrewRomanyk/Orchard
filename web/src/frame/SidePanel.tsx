@@ -1,0 +1,173 @@
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { Button } from "../components/button.tsx";
+import { Close, Narrow, Widen } from "../components/icons.tsx";
+import { instead, isField, onTop } from "../ui/focus.ts";
+import { Title } from "../ui/parts.tsx";
+import { closePanel, fillWithPanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { choose, useSettings } from "../ui/settings.ts";
+import { useWide } from "../ui/use.ts";
+import { useWalk } from "./lines.ts";
+
+// What stands at the right beside any page. The address has it as `panel=lead.prj-1`, so it can be kept, and Back closes it.
+// To add one: a line in `PANELS` of routes.tsx, a `PanelTitle` in what it draws, and a `PanelLink` that opens it.
+
+export interface Panel {
+  /** For the address: another one is another panel. */
+  at: string;
+  /** What it is called, also while its title still loads. */
+  name: string;
+  body: ReactNode;
+  /** Whether it has the place of the page too. Absent if it never can. */
+  full?: boolean;
+}
+
+/** Whether there is room for the panel beside the page. Without it, the panel is there in place of the page. */
+export const useRoomForPanel = (): boolean => useWide("(min-width: 60rem)");
+
+const Whole = createContext(false);
+/** Whether the panel has the place of the page too, or could. */
+const Full = createContext<boolean | undefined>(undefined);
+
+/** Stays at the top of the panel, beside the button that closes it. In place of a page it is that page's title. `end` stands at its right. */
+export function PanelTitle({ name, end, children }: { name: string; end?: ReactNode; children: ReactNode }) {
+  const [walks, full] = [useWalk() !== undefined, useContext(Full)];
+  // The page has one title, and its own cannot be seen then.
+  const Heading = full ? "h1" : "h2";
+  const corner = full !== undefined ? walks ? "pr-42.5 touch:pr-46" : "pr-22.5 touch:pr-27" : walks ? "pr-33" : "pr-13";
+  return (
+    <div className={`sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center justify-between gap-2 border-b border-border bg-background py-2 pl-4 ${corner}`}>
+      {useContext(Whole) ? <Title name={name} className="font-sans text-lg font-semibold tracking-normal">{children}</Title> : <Heading className="font-sans text-lg font-semibold tracking-normal">{children}</Heading>}
+      {end}
+    </div>
+  );
+}
+
+/** Opens a panel beside the page that one is on, and leaves the page as it is. */
+export function PanelLink({ panel, onClick, ...props }: Omit<ComponentProps<"a">, "href"> & { panel: string }) {
+  const { hash, query } = usePlace();
+  return (
+    <a {...props} href={withPanel(hash, panel)} aria-current={query.get("panel") === panel || undefined} onClick={(event) => {
+      onClick?.(event);
+      if (opensElsewhere(event)) return;
+      event.preventDefault();
+      openPanel(panel);
+    }} />
+  );
+}
+
+/** `walk` leads on to the next decision, for whoever came here from Home. It lies over the title, where a link of the panel can stand too. */
+const Corner = ({ walk, full, className }: { walk: ReactNode; full?: boolean | undefined; className: string }) => <div className={`pointer-events-none flex items-center justify-end gap-1.5 *:pointer-events-auto ${className}`}>{walk}{full !== undefined && <FillIt full={full} />}<CloseIt /></div>;
+
+const CloseIt = () => <Button variant="ghost" size="icon" className="-scroll-mt-20" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
+
+function FillIt({ full }: { full: boolean }) {
+  const says = full ? "Back beside the page" : "Use the whole width";
+  return <Button variant="ghost" size="icon" aria-label={says} title={full ? `${says} (Esc)` : says} onClick={() => fillWithPanel(!full)}>{full ? <Narrow /> : <Widen />}</Button>;
+}
+
+/** In place of the page, where there is no room beside it. */
+export function PanelPage({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
+  useEscape();
+  return (
+    <Whole value={true}>
+      <div className="flex grow flex-col font-sans text-base *:shrink-0 [--panel-top:var(--bar)]">
+        <Corner walk={walk} className="sticky top-[calc(var(--bar)+.5rem)] z-2 mr-2 -mb-8 h-8 touch:top-[calc(var(--bar)+2px)] touch:-mb-11 touch:h-touch" />
+        {panel.body}
+      </div>
+    </Whole>
+  );
+}
+
+/** `above` is what a page says on top, for one that has the page's place. */
+export function SidePanel({ panel: { at, name, body, full }, walk, above }: { panel: Panel; walk?: ReactNode; above?: ReactNode }) {
+  const box = useRef<HTMLElement>(null);
+  useEscape(box, full);
+  // The title of the page would take the focus of an address that begins like this, and it cannot be seen.
+  useEffect(() => { if (full && document.activeElement === document.body) box.current?.focus({ preventScroll: true }); }, [full, at]);
+  return (
+    <aside ref={box} aria-label={name} tabIndex={-1} data-panel="" className={`fixed inset-y-0 right-0 flex flex-col bg-background font-sans text-base outline-none [--panel-top:0px] ${full ? "left-(--side)" : "w-(--panel) border-l border-border"}`}>
+      {!full && <Edge of={box} />}
+      {above}
+      <div className="relative min-h-0 flex-1">
+        <Corner walk={walk} full={full} className="absolute top-2 right-2 z-2 h-8" />
+        <div key={at} className="flex h-full flex-col overflow-y-auto overscroll-contain *:shrink-0"><Full value={full}>{body}</Full></div>
+      </div>
+    </aside>
+  );
+}
+
+/** Whoever writes on the page beside it means that field, and what lies above everything closes first. One that is `full` gets smaller first. */
+function useEscape(box?: RefObject<HTMLElement | null>, full = false): void {
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      const at = document.activeElement;
+      if (event.key !== "Escape" || event.isComposing || event.repeat || onTop() || isField(at) && box && !box.current?.contains(at)) return;
+      if (full) fillWithPanel(false);
+      else closePanel();
+    };
+    // Before a dialog hears it and is gone.
+    addEventListener("keydown", press, true);
+    return () => removeEventListener("keydown", press, true);
+  }, [box, full]);
+}
+
+/** The focus goes into a panel that the owner opens on a page, and back to where it was. A page that brings one along keeps it. */
+export function usePanelFocus(panel: string | undefined, page: string, room: boolean): void {
+  const last = useRef({ panel, page, room });
+  const opener = useRef<{ was: Element | null; at: string }>(undefined);
+  const { hash } = usePlace();
+  useLayoutEffect(() => {
+    const was = last.current;
+    last.current = { panel, page, room };
+    if (was.panel === panel || was.page !== page || !was.room || !room) return;
+    if (panel !== undefined) {
+      if (was.panel === undefined) opener.current = { was: document.activeElement, at: hash };
+      document.querySelector<HTMLElement>("[data-panel]")?.focus({ preventScroll: true });
+      return;
+    }
+    // Whoever went on elsewhere on the page stays there.
+    if (document.activeElement !== document.body) return;
+    const from = opener.current;
+    // Safari gives a link that one taps no focus.
+    const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === from?.at);
+    const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : link ?? instead();
+    back?.focus({ preventScroll: true });
+  }, [panel, page, room, hash]);
+}
+
+/** So much wider with each press of an arrow key. */
+const STEP = 24;
+
+/** The edge between the page and the panel, which one drags. theme.css keeps the width within the window. */
+function Edge({ of }: { of: RefObject<HTMLElement | null> }) {
+  const chosen = useSettings().panel;
+  const [now, measure] = useState(0);
+  const wide = (px: number | undefined) => {
+    const { style } = document.documentElement;
+    if (px === undefined) style.removeProperty("--panel-chosen");
+    else style.setProperty("--panel-chosen", `${px}px`);
+  };
+  useLayoutEffect(() => wide(chosen), [chosen]);
+  useEffect(() => {
+    const look = new ResizeObserver(() => measure(Math.round(of.current!.getBoundingClientRect().width)));
+    look.observe(of.current!);
+    return () => look.disconnect();
+  }, [of]);
+  // What is kept is what was there to see, so that the next step begins from it.
+  const keep = () => choose({ panel: Math.round(of.current!.getBoundingClientRect().width) });
+  return (
+    <div role="separator" aria-orientation="vertical" aria-label="Width of the panel" aria-valuenow={now} aria-valuetext={`${now} pixels`} tabIndex={0}
+      className="absolute inset-y-0 -left-1.5 z-3 w-3 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-1 after:w-0.75 hover:after:bg-input focus-visible:outline-none focus-visible:after:bg-ring active:after:bg-ring"
+      onPointerDown={(event) => { if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId); }}
+      onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) wide(innerWidth - event.clientX); }}
+      onLostPointerCapture={keep}
+      onKeyDown={(event) => {
+        const by = { ArrowLeft: STEP, ArrowRight: -STEP }[event.key];
+        if (by === undefined) return;
+        event.preventDefault();
+        wide(now + by);
+        keep();
+      }}
+    />
+  );
+}

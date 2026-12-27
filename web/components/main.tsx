@@ -13,7 +13,6 @@ import {
 import { ChevronDown, Search } from "../src/components/icons.tsx";
 import { Input } from "../src/components/input.tsx";
 import { Segmented } from "../src/components/segmented.tsx";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../src/components/tabs.tsx";
 import { Textarea } from "../src/components/textarea.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../src/components/tooltip.tsx";
 import "./page.css";
@@ -53,7 +52,7 @@ function Colors() {
     <Part name="Colors">
       <Swatch className="bg-primary text-primary-foreground" name="primary">Orchard, and what one can do</Swatch>
       <Swatch className="bg-accent text-primary" name="accent">The row one is on</Swatch>
-      <Swatch className="bg-needs-soft text-needs" name="needs">Only: this needs you</Swatch>
+      <Swatch className="bg-needs-fill text-needs-foreground" name="needs">Only: this needs you</Swatch>
       <Swatch className="bg-working-soft text-working" name="working">Is being worked on</Swatch>
       <Swatch className="bg-done-soft text-done" name="done">Is done, or was added</Swatch>
       <Swatch className="bg-destructive-soft text-destructive" name="destructive">Failed, or takes something away</Swatch>
@@ -215,24 +214,6 @@ function ChoiceParts() {
   );
 }
 
-function TabParts() {
-  return (
-    <Part name="Tabs">
-      <Tabs defaultValue="design" className="w-full max-w-lg">
-        <TabsList aria-label="About this task">
-          <TabsTrigger value="design">Design</TabsTrigger>
-          <TabsTrigger value="changes">Changes</TabsTrigger>
-          <TabsTrigger value="log">Log</TabsTrigger>
-          <TabsTrigger value="terminal" disabled>Terminal</TabsTrigger>
-        </TabsList>
-        <TabsContent value="design">What the owner approved.</TabsContent>
-        <TabsContent value="changes">What the worker changed.</TabsContent>
-        <TabsContent value="log">What the worker said.</TabsContent>
-      </Tabs>
-    </Part>
-  );
-}
-
 function Segments() {
   const [show, setShow] = useState<keyof typeof SHOW>("all");
   return (
@@ -300,7 +281,6 @@ function Page() {
         <Tooltips />
         <Cards />
         <ChoiceParts />
-        <TabParts />
         <Segments />
         <Folds />
         <Textareas />

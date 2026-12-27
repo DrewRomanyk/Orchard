@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command } from "../api/types.ts";
+import { arrive, placing, title, writesElsewhere } from "./focus.ts";
 import { parse } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
@@ -12,6 +13,9 @@ export interface Voice {
 }
 
 export const VoiceContext = createContext<Voice>({ say: () => {}, troubles: new Troubles() });
+
+/** Told of each change from inside that has happened, as a window is that closes then. */
+export const DoneContext = createContext<(() => void) | undefined>(undefined);
 
 export function useHost(): Host {
   const host = useContext(HostContext);
@@ -54,17 +58,22 @@ export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   return loaded;
 }
 
+/** Whether each of these was answered or refused, for what has to appear in one piece. */
+export function useAnswered(paths: Read<unknown>[]): boolean {
+  const host = useHost();
+  const all = paths.join(" ");
+  const snapshot = () => paths.every((path) => { const { value, refusal } = host.peek(path); return value !== undefined || refusal !== undefined; });
+  useEffect(() => {
+    const ends = all.split(" ").filter(Boolean).map((path) => host.watch(path));
+    return () => ends.forEach((end) => end());
+  }, [host, all]);
+  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
 /** Whether GitHub is being asked for this now, or was asked last without an answer. */
 export function useLook(path: Read<unknown> | undefined) {
   const host = useHost();
   const snapshot = () => host.look(path);
-  return useSyncExternalStore(host.subscribe, snapshot, snapshot);
-}
-
-/** Whether the end of this run's log was on screen. */
-export function useSeenEnd(run: string | undefined): boolean {
-  const host = useHost();
-  const snapshot = () => run !== undefined && host.hasSeenEnd(run);
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
 }
 
@@ -137,6 +146,7 @@ export interface Then<T> {
 export function useChange(near = FRAME, keep = false): Change {
   const host = useHost();
   const { say, troubles } = useContext(VoiceContext);
+  const told = useContext(DoneContext);
   const [busy, setBusy] = useState(false);
   const place = useId();
   const used = useRef(new Set<string>());
@@ -156,6 +166,7 @@ export function useChange(near = FRAME, keep = false): Change {
     setBusy(true);
     troubles.set(undefined);
     const from = location.hash;
+    const had = document.activeElement;
     const draft = then.sent === undefined ? undefined : host.draft(then.sent);
     const outcome = await host.change(path, body, then.shows, at, then.copies);
     const stayed = location.hash === from;
@@ -165,15 +176,16 @@ export function useChange(near = FRAME, keep = false): Change {
       say(typeof then.say === "string" ? then.say : then.say(outcome.value));
       if (then.sent !== undefined) host.dropDraft(then.sent, draft);
       then.done?.(outcome.value);
+      told?.();
       if (stayed) then.next?.(outcome.value);
-      if (stayed && then.focus) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
+      if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
     if (outcome.kind === "refused") then.refused?.();
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
         "Doing the same thing again here is safe and will not happen twice."
       : undefined;
-    if (text) troubles.set(stayed ? { text, places: [place, near], focus: true, at } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false, at });
+    if (text) troubles.set(stayed ? { text, places: [place, near], focus: !writesElsewhere(had), at } : { text: samePage ? text : `About the page you left: ${text}`, places: [], focus: false, at });
   };
   return { busy, place, send };
 }
@@ -198,15 +210,16 @@ export function useSending(at: string): boolean {
  */
 export function focusOn(id: string | readonly string[], host?: Host): void {
   const find = () => [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility());
+  const from = document.activeElement;
   let before: Element | null | undefined;
   const tap = () => { before = document.activeElement; };
   addEventListener("pointerdown", tap, { capture: true, once: true });
   setTimeout(() => {
     removeEventListener("pointerdown", tap, true);
     const now = document.activeElement;
-    if (before !== undefined && now !== before && now !== document.body) return;
+    if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
     const el = find();
-    if (el) el.focus({ preventScroll: false });
+    if (el) arrive(el, {});
     else if (host) void focusLater(find, host);
   }, 60);
 }
@@ -222,9 +235,10 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
   try {
     while (await host.nextArrived()) {
       const now = document.activeElement;
-      if (wentOn || location.hash !== at || (now !== from && now !== document.body)) return;
+      // The title of a page takes the focus as it comes, which is no step of the owner.
+      if (wentOn || location.hash !== at || (now !== from && now !== document.body && now !== title())) return;
       const el = find();
-      if (el) return el.focus({ preventScroll: false });
+      if (el) return arrive(el, {});
     }
   } finally {
     for (const kind of kinds) removeEventListener(kind, acts, true);
@@ -297,7 +311,9 @@ export function useKeepPlace<T>(
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let over = false;
+    placing.add(was);
     const move = () => {
+      placing.delete(was);
       if (held.current !== was) return;
       held.current = undefined;
       const now = document.activeElement;
@@ -308,6 +324,7 @@ export function useKeepPlace<T>(
     void host.arrived(rests).then(() => { if (!over) timer = setTimeout(move, 100); });
     return () => {
       over = true;
+      placing.delete(was);
       clearTimeout(timer);
     };
   });
@@ -323,4 +340,14 @@ export function useWide(query = "(min-width: 1000px)"): boolean {
     () => matchMedia(query).matches,
     () => true,
   );
+}
+
+/** The time, once a minute. */
+export function useMinute(): number {
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => tick(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
 }

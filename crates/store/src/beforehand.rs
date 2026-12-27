@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    AccountKind, Disposition, Pace, RoutePolicy, Trigger,
+    AccountKind, Budget, Disposition, Pace, RoutePolicy, Trigger,
     beforehand::{Ended, Since, ended},
-    handoff::Blocked,
+    handoff::{Asker, Blocked},
     phase::Status,
 };
 use sqlx::{Result, Row, SqliteConnection};
@@ -14,20 +14,21 @@ use crate::{
     Store,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
-    pauses::{For, pace},
-    projects::{dispatch, kind_named},
+    pauses::{For, PauseShown, is_paced, pace},
+    projects::{Agent, kind_named, set_agent, starts_from, stored_policy},
     read::{limits, lines},
     tasks::project_of,
     values::json,
-    workers::{Asks, Handed, Order, first_worker},
+    workers::{Asks, Handed, Next, Order, Worker, first_worker, hand_over, startable},
 };
 
 /// Which phases start by themselves, and where.
 #[derive(Clone, Copy, Debug)]
 pub struct ByItself<'a> {
     pub account: &'a str,
-    /// By ID, in any order. None of them had a worker yet.
-    pub phases: &'a [String],
+    /// Each ID with the newest generation on screen, or 0, in any order. None of them is over. One
+    /// that had a worker can only be among them if the same tap approves the design.
+    pub phases: &'a [(String, i64)],
     /// The Host's policy for the account.
     pub policy: RoutePolicy,
     /// Who is signed in to the tool, in a form that shows nobody. `None` if it does not say.
@@ -36,6 +37,30 @@ pub struct ByItself<'a> {
     pub before: StartsShown,
     /// Each of them asks its tool for this.
     pub asks: &'a Asks,
+    pub pause: PauseShown,
+    /// The project has this account and these choices from now on, unless it has some already.
+    pub keep: bool,
+    /// [`crate::ProjectView::starts_from`] on screen.
+    pub starts_from: &'a str,
+}
+
+/// How a task stood on the page when the owner said yes to more than one start of now. Whatever
+/// changed since can make that another yes, so the tap counts only if all of it is still so.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Seen<'a> {
+    /// The newest approval of a design, or 0.
+    pub publication: i64,
+    /// The newest revision.
+    pub newest: i64,
+    /// See [`crate::PlanView::version`].
+    pub plan: i64,
+    /// The phases that the tap is about, each with its newest generation or 0. Also one that was
+    /// stopped, because nothing works then, as before it started.
+    pub phases: &'a [(String, i64)],
+    /// `None` if nothing starts.
+    pub pause: Option<PauseShown>,
+    /// As [`ByItself::starts_from`]. `None` if nothing starts.
+    pub starts_from: Option<&'a str>,
 }
 
 /// The newest approval when the page was made: its number and whether it still held, also if nothing
@@ -66,7 +91,7 @@ pub struct StartsView {
     pub by: String,
     /// In Unix milliseconds.
     pub at: i64,
-    /// The phases that it names and that had no worker yet.
+    /// The phases that it names and that got no worker since.
     pub phases: Vec<String>,
     pub asks: Asks,
     pub ended: Option<Ended>,
@@ -74,7 +99,18 @@ pub struct StartsView {
     pub says: String,
 }
 
-/// A phase that may start now, because the owner approved it.
+/// The owner answered a question or sent a result back, and the phase goes on because of that tap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoesOnView {
+    /// As [`StartsView::number`]. [`Store::ask_first`] takes it back.
+    pub number: i64,
+    /// The one of the run that asked, and what the owner chose for that.
+    pub account: String,
+    pub asks: Asks,
+    pub ended: Option<Ended>,
+}
+
+/// A phase that may start or go on now, because the owner said so.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToStart {
     pub task: String,
@@ -83,14 +119,20 @@ pub struct ToStart {
     pub asks: Asks,
     /// The account reached its usage limit, and that is not over yet.
     pub limited: bool,
+    /// The generation that the new worker follows, or 0 for the first one.
+    pub follows: i64,
+    /// It is for an answer, and not for the approval of a design.
+    pub answers: bool,
     /// The number of that approval, and when it was given in Unix milliseconds.
     pub approval: i64,
     pub at: i64,
     /// Whom it was given for, see [`ByItself::signed_in`].
     pub signed_in: Option<String>,
+    /// See [`crate::GoesOn::without`].
+    pub without: Option<String>,
 }
 
-/// The newest one of a task.
+/// The newest one of a task, or for a phase with an answer.
 #[derive(Clone)]
 pub(crate) struct Beforehand {
     pub number: i64,
@@ -105,9 +147,20 @@ pub(crate) struct Beforehand {
     pub working: Option<String>,
     /// The account has a budget. The owner can take that back after the approval.
     pub may_spend: bool,
+    /// It is for an answer, and names the phase that asked.
+    pub answers: bool,
+    pub without: Option<String>,
     pub asks: Asks,
-    /// Those that had no worker yet, each with its position, in order.
-    pub phases: Vec<(String, u32)>,
+    /// Those that got no worker since, in order.
+    pub phases: Vec<Named>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Named {
+    pub id: String,
+    pub position: u32,
+    /// See [`ToStart::follows`].
+    pub follows: i64,
 }
 
 impl Beforehand {
@@ -116,6 +169,19 @@ impl Beforehand {
             number: self.number,
             holds: self.ended.is_none(),
         }
+    }
+
+    /// By phase, for one with an answer.
+    pub fn goes_on(&self) -> impl Iterator<Item = (String, GoesOnView)> {
+        self.phases.iter().map(|phase| {
+            let view = GoesOnView {
+                number: self.number,
+                account: self.account.clone(),
+                asks: self.asks.clone(),
+                ended: self.ended,
+            };
+            (phase.id.clone(), view)
+        })
     }
 }
 
@@ -130,10 +196,9 @@ impl Store {
     ) -> Result<Tapped<i64>> {
         let space = tap.space;
         let what = json(&(
-            ("start by itself", task, named(shown.starts)),
+            ("start by itself", task),
             (shown.publication, shown.newest, shown.plan),
-        ));
-        let what = shown.starts.asks.with(what);
+        )) + &told(Some(shown.starts));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -141,20 +206,24 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
-        let now: (i64, i64, i64) = sqlx::query_as(
-            "SELECT (SELECT coalesce(max(number),0) FROM publications WHERE space=?1 AND task=?2),
-            (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
-            (SELECT version FROM plans WHERE space=?1 AND task=?2)",
-        )
-        .bind(space)
-        .bind(task)
-        .fetch_one(&mut *tx)
-        .await?;
-        let same = is_as_shown(&mut tx, space, task, shown.starts).await?;
-        if now != (shown.publication, shown.newest, shown.plan) || shown.publication == 0 || !same {
+        let seen = Seen {
+            publication: shown.publication,
+            newest: shown.newest,
+            plan: shown.plan,
+            phases: shown.starts.phases,
+            pause: Some(shown.starts.pause),
+            starts_from: Some(shown.starts.starts_from),
+        };
+        let same = shown.publication > 0
+            && is_as_seen(&mut tx, space, task, seen).await?
+            && is_as_shown(&mut tx, space, task, shown.starts).await?;
+        if !same {
             return Ok(Refusal::Outdated.into());
         }
-        let number = match add(&mut tx, tap, task, shown.starts).await? {
+        if shown.starts.keep {
+            keep_agent(&mut tx, space, &project, shown.starts).await?;
+        }
+        let number = match add(&mut tx, tap, task, shown.starts, Had::Nobody).await? {
             Ok(number) => number,
             Err(refusal) => return Ok(refusal.into()),
         };
@@ -163,29 +232,24 @@ impl Store {
         Ok(Tapped::Done(number))
     }
 
-    /// From now on the owner is asked before each start of the task. `number` is what they saw. A
-    /// phase that started already goes on, and the owner stops it there.
+    /// From now on the owner is asked before each start of the task, or before the one that an answer
+    /// is for. `number` is what they saw. A phase that started already goes on, and the owner stops it
+    /// there.
     pub async fn ask_first(&self, tap: Tap<'_>, task: &str, number: i64) -> Result<Tapped<()>> {
         let what = json(&("ask first", task, number));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
-        let one = read(&mut tx, tap.space, Some(task)).await?.remove(task);
-        let one = one.filter(|one| one.number == number && one.phases.is_empty());
-        if let Some(phase) = one.and_then(|one| one.working) {
+        let mut all = answered(&mut tx, tap.space, Some(task)).await?;
+        all.extend(read(&mut tx, tap.space, Some(task)).await?);
+        let Some((_, one)) = all.into_iter().find(|(_, one)| one.number == number) else {
+            return Ok(Refusal::Outdated.into());
+        };
+        if let (true, Some(phase)) = (one.phases.is_empty(), one.working) {
             return Ok(Refusal::HasStarted(phase).into());
         }
-        let ended = sqlx::query(
-            "UPDATE beforehand SET ended='taken_back' WHERE number=?3 AND ended IS NULL
-            AND number=(SELECT max(number) FROM beforehand WHERE space=?1 AND task=?2)",
-        )
-        .bind(tap.space)
-        .bind(task)
-        .bind(number)
-        .execute(&mut *tx)
-        .await?;
-        if ended.rows_affected() == 0 {
+        if !end(&mut tx, number, "taken_back").await? {
             return Ok(Refusal::Outdated.into());
         }
         let project = project_of(&mut tx, tap.space, task).await?;
@@ -200,9 +264,9 @@ impl Store {
         ready(&mut *self.0.begin().await?, space, None).await
     }
 
-    /// Start the first worker of a phase, because the owner approved that beforehand. `base` counts
-    /// for the first phase of a task, and is the newest commit of the base branch. `signed_in` is who
-    /// is signed in to the tool now, see [`ByItself::signed_in`].
+    /// Start the next worker of a phase, because the owner approved that beforehand or with an answer.
+    /// `base` counts for the first worker of a task, and is the newest commit of the base branch.
+    /// `signed_in` is who is signed in to the tool now, see [`ByItself::signed_in`].
     pub async fn start_approved(
         &self,
         space: &str,
@@ -221,24 +285,20 @@ impl Store {
         let Some(task) = task.flatten() else {
             return Ok(Err(Refusal::Missing));
         };
-        let mut found = read(&mut tx, space, Some(&task)).await?;
-        let one = found.remove(&task).filter(|one| {
-            let names = one.phases.iter().any(|(id, _)| id == phase);
-            let same = (&*one.account, &one.asks) == (order.account, order.asks);
-            one.ended.is_none() && names && same
-        });
-        let Some(one) = one else {
+        let found = given(&mut tx, space, Some(&task)).await?;
+        let names = |one: &Beforehand| {
+            let one = one.phases.iter().find(|one| one.id == phase);
+            one.map(|one| one.follows)
+        };
+        let found = (found.iter()).find_map(|(_, one)| Some((one, names(one)?)));
+        let same = |one: &Beforehand| (&*one.account, &one.asks) == (order.account, order.asks);
+        let Some((one, follows)) = found.filter(|(one, _)| same(one)) else {
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         };
-        let same = match &one.signed_in {
-            Some(who) => Some(&**who) == signed_in,
-            None => !one.kind.says_who(),
-        };
-        if !same {
-            sqlx::query("UPDATE beforehand SET ended='signed_in' WHERE number=?")
-                .bind(one.number)
-                .execute(&mut *tx)
-                .await?;
+        // Where the way names somebody now, a yes that names nobody can have been for another payer.
+        let known = signed_in.is_some() || !one.kind.says_who();
+        if one.signed_in.as_deref() != signed_in || !known {
+            end(&mut tx, one.number, "signed_in").await?;
             tx.commit().await?;
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         }
@@ -249,13 +309,93 @@ impl Store {
         if limits(&mut *tx, space).await?.contains_key(order.account) {
             return Ok(Err(Refusal::Handoff(Blocked::Denied)));
         }
-        let by = Trigger::ApprovedStart;
-        let handed = first_worker(&mut tx, space, phase, base, &order, by).await?;
+        let handed = if follows == 0 {
+            let by = Trigger::ApprovedStart;
+            let first = first_worker(&mut tx, space, phase, base, &order, by).await?;
+            first.map(|(handed, _)| handed)
+        } else {
+            let facts = match startable(&mut tx, space, phase, &order).await? {
+                Ok(facts) => facts,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            let old = Worker {
+                space: space.into(),
+                phase: phase.into(),
+                generation: follows,
+            };
+            let asker = match one.answers {
+                true => Asker::Answer,
+                false => Asker::Approval,
+            };
+            match hand_over(&mut tx, &old, asker, &order, facts).await? {
+                Next::Handed(handed) => Ok(handed),
+                Next::Blocked(why) => Err(Refusal::Handoff(why)),
+                Next::NotFenced => Err(Refusal::Outdated),
+                Next::Refused(refusal) => Err(refusal),
+            }
+        };
         if handed.is_ok() {
             tx.commit().await?;
         }
-        Ok(handed.map(|(handed, _)| handed))
+        Ok(handed)
     }
+}
+
+/// `as_word` is one of those that the table allows. False if it ended before.
+async fn end(tx: &mut SqliteConnection, number: i64, as_word: &str) -> Result<bool> {
+    let ended = sqlx::query("UPDATE beforehand SET ended=? WHERE number=? AND ended IS NULL")
+        .bind(as_word)
+        .bind(number)
+        .execute(tx)
+        .await?;
+    Ok(ended.rows_affected() == 1)
+}
+
+/// What the owner took back or changed for more than one yes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Because<'a> {
+    /// What this account may spend.
+    Budget(&'a str),
+    /// Where the work of this project starts.
+    StartsFrom(&'a str),
+}
+
+/// Ends every yes that this counts for and that still waits for something. It stays ended, also if the
+/// owner changes it back.
+pub(crate) async fn end_because(
+    tx: &mut SqliteConnection,
+    space: &str,
+    because: Because<'_>,
+) -> Result<()> {
+    let (word, of, id) = match because {
+        Because::Budget(account) => ("budget", "account=?3", account),
+        Because::StartsFrom(project) => {
+            let of = "task IN (SELECT id FROM tasks WHERE space=?1 AND project=?3)";
+            ("starts_from", of, project)
+        }
+    };
+    let sql = format!(
+        "UPDATE beforehand SET ended='taken_back', because=?2
+        WHERE space=?1 AND ended IS NULL AND {of} AND EXISTS (SELECT 1 FROM beforehand_phases s
+            WHERE s.number=beforehand.number AND NOT EXISTS (SELECT 1 FROM workers w
+                WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows))"
+    );
+    let end = sqlx::query(&sql).bind(space).bind(word).bind(id);
+    end.execute(tx).await?;
+    Ok(())
+}
+
+/// Everything that holds and has something left, each with its task. What an answer lets go on comes
+/// first.
+async fn given(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+) -> Result<Vec<(String, Beforehand)>> {
+    let mut all = answered(tx, space, task).await?;
+    all.extend(read(tx, space, task).await?);
+    all.retain(|(_, one)| one.ended.is_none() && !one.phases.is_empty());
+    Ok(all)
 }
 
 /// The phases that may start now without another tap, or the ones that only the pause of this project
@@ -265,8 +405,7 @@ pub(crate) async fn ready(
     space: &str,
     paused: Option<&str>,
 ) -> Result<Vec<ToStart>> {
-    let mut all = read(tx, space, None).await?;
-    all.retain(|_, one| one.ended.is_none() && !one.phases.is_empty());
+    let mut all = given(tx, space, None).await?;
     if all.is_empty() {
         return Ok(Vec::new());
     }
@@ -275,35 +414,105 @@ pub(crate) async fn ready(
         .fetch_all(&mut *tx)
         .await?;
     let held: BTreeSet<_> = held.into_iter().collect();
-    all.retain(|task, _| held.contains(task) == paused.is_some());
+    all.retain(|(task, _)| held.contains(task) == paused.is_some());
     let limited = limits(&mut *tx, space).await?;
-    let mut found = Vec::new();
+    let mut found: Vec<ToStart> = Vec::new();
     for task in lines(tx, space, paused).await? {
-        let Some(one) = all.remove(&task.id) else {
-            continue;
-        };
-        let ready = task.phases.into_iter().find(|p| p.status == Status::Ready);
-        let ready = ready.filter(|phase| one.phases.iter().any(|(id, _)| *id == phase.id));
-        if let Some(phase) = ready {
+        for (_, one) in all.iter().filter(|(of, _)| *of == task.id) {
+            // At most one phase of a task can have its turn.
+            let can = |phase: &Named| {
+                let status = (task.phases.iter()).find(|known| known.id == phase.id);
+                let status = status.map(|known| known.status);
+                match phase.follows {
+                    0 => status == Some(Status::Ready),
+                    _ => matches!(
+                        status,
+                        Some(Status::Continue | Status::Stopped | Status::Waits)
+                    ),
+                }
+            };
+            let Some(phase) = one.phases.iter().find(|phase| can(phase)) else {
+                continue;
+            };
+            if found.iter().any(|other| other.phase == phase.id) {
+                continue;
+            }
             found.push(ToStart {
-                task: task.id,
-                phase: phase.id,
+                task: task.id.clone(),
+                phase: phase.id.clone(),
                 limited: limited.contains_key(&one.account),
-                account: one.account,
-                asks: one.asks,
+                follows: phase.follows,
+                answers: one.answers,
+                account: one.account.clone(),
+                asks: one.asks.clone(),
                 approval: one.number,
                 at: one.at,
-                signed_in: one.signed_in,
+                signed_in: one.signed_in.clone(),
+                without: one.without.clone(),
             });
         }
     }
     Ok(found)
 }
 
-fn named(starts: ByItself<'_>) -> (&str, BTreeSet<&str>, (i64, bool)) {
-    let phases = starts.phases.iter().map(String::as_str);
-    let StartsShown { number, holds } = starts.before;
-    (starts.account, phases.collect(), (number, holds))
+/// Compare it in the transaction of the tap, before that changes anything.
+pub(crate) async fn is_as_seen(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    seen: Seen<'_>,
+) -> Result<bool> {
+    let now: Option<(String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT t.project,
+        (SELECT coalesce(max(number),0) FROM publications WHERE space=?1 AND task=?2),
+        (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2), p.version
+        FROM tasks t JOIN plans p ON p.space=t.space AND p.task=t.id WHERE t.space=?1 AND t.id=?2",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((project, publication, newest, plan)) = now else {
+        return Ok(false);
+    };
+    if (publication, newest, plan) != (seen.publication, seen.newest, seen.plan) {
+        return Ok(false);
+    }
+    if let Some(shown) = seen.starts_from
+        && starts_from(&mut *tx, space, &project).await?.as_deref() != Some(shown)
+    {
+        return Ok(false);
+    }
+    for (phase, generation) in seen.phases {
+        let now: Option<i64> = sqlx::query_scalar(
+            "SELECT coalesce(generation,0) FROM phase_facts WHERE space=? AND task=? AND phase=?",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(phase)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if now != Some(*generation) {
+            return Ok(false);
+        }
+    }
+    match seen.pause {
+        None => Ok(true),
+        Some(pause) => is_paced(tx, space, &project, task, pause).await,
+    }
+}
+
+pub(crate) async fn keep_agent(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    starts: ByItself<'_>,
+) -> Result<()> {
+    let agent = Agent {
+        account: starts.account.into(),
+        asks: starts.asks.clone(),
+    };
+    set_agent(tx, space, project, Some(&agent), true).await
 }
 
 /// Whether the owner saw what is there now. Otherwise a late tap could bring back what they took
@@ -320,7 +529,22 @@ pub(crate) async fn is_as_shown(
 
 /// What a tap that also approves the design has to compare. Empty without one, as it was before.
 pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
-    starts.map_or_else(String::new, |starts| starts.asks.with(json(&named(starts))))
+    starts.map_or_else(String::new, |starts| {
+        let phases: BTreeSet<_> = starts.phases.iter().collect();
+        let StartsShown { number, holds } = starts.before;
+        let before = (number, holds);
+        let what = (starts.account, phases, before, starts.pause, starts.keep);
+        starts.asks.with(json(&(what, starts.starts_from)))
+    })
+}
+
+/// Which phases an approval can name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Had {
+    /// Only those that never had a worker.
+    Nobody,
+    /// Also those whose worker ended with this tap or before. The next one goes on from its save.
+    Workers,
 }
 
 /// Save it for the design and the waits of now.
@@ -329,16 +553,27 @@ pub(crate) async fn add(
     tap: Tap<'_>,
     task: &str,
     starts: ByItself<'_>,
+    had: Had,
 ) -> Result<std::result::Result<i64, Refusal>> {
     let space = tap.space;
-    let (account, phases, _) = named(starts);
-    let by = Trigger::ApprovedStart;
-    // Nothing starts yet, so a pause does not count here. It counts at the start.
-    match dispatch(tx, space, account, starts.policy, by, For::Nothing).await? {
-        None => return Ok(Err(Refusal::Missing)),
-        Some(Disposition::EligibleForDispatch) => {}
-        Some(Disposition::Inbox) => return Ok(Err(Refusal::Handoff(Blocked::AskOwner))),
-        Some(Disposition::Block) => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
+    let account = starts.account;
+    let phases: BTreeSet<_> = starts.phases.iter().map(|(id, _)| &**id).collect();
+    let Some(stored) = stored_policy(tx, space, account).await? else {
+        return Ok(Err(Refusal::Missing));
+    };
+    // Nothing starts yet, so what can be over by then does not count here: a pause and a budget. Both
+    // count at the start.
+    let may_ever = |policy: RoutePolicy| {
+        let policy = RoutePolicy {
+            budget: Budget::NoLimit,
+            ..policy
+        };
+        policy.evaluate(Trigger::ApprovedStart, Pace::Runs)
+    };
+    match may_ever(stored).min(may_ever(starts.policy)) {
+        Disposition::EligibleForDispatch => {}
+        Disposition::Inbox => return Ok(Err(Refusal::Handoff(Blocked::AskOwner))),
+        Disposition::Block => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
     }
     let kind: String = sqlx::query_scalar("SELECT kind FROM accounts WHERE space=? AND id=?")
         .bind(space)
@@ -348,21 +583,84 @@ pub(crate) async fn add(
     if starts.signed_in.is_none() && kind_named(&kind).says_who() {
         return Ok(Err(Refusal::NobodyNamed));
     }
-    let new: Vec<String> = sqlx::query_scalar(
-        "SELECT phase FROM phase_facts WHERE space=? AND task=? AND generation IS NULL AND left_out=0",
+    let open: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT phase, coalesce(generation,0) FROM phase_facts
+        WHERE space=? AND task=? AND accepted=0 AND left_out=0",
     )
     .bind(space)
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    if phases.is_empty() || !phases.iter().all(|phase| new.iter().any(|id| id == phase)) {
+    let open: BTreeMap<_, _> = open.iter().map(|(id, last)| (&**id, *last)).collect();
+    let may = |last: &i64| *last == 0 || had == Had::Workers;
+    if phases.is_empty() || !phases.iter().all(|phase| open.get(phase).is_some_and(may)) {
         return Ok(Err(Refusal::Outdated));
     }
+    let phases: Vec<_> = phases.iter().map(|phase| (*phase, open[phase])).collect();
+    let on = On {
+        account,
+        signed_in: starts.signed_in,
+        asks: starts.asks,
+        answers: None,
+        without: None,
+    };
+    Ok(Ok(write(tx, tap, task, on, &phases).await?))
+}
+
+struct On<'a> {
+    account: &'a str,
+    signed_in: Option<&'a str>,
+    asks: &'a Asks,
+    answers: Option<&'a str>,
+    without: Option<&'a str>,
+}
+
+/// The phase that asked goes on, on the account of the run with this generation and for whoever was
+/// signed in to its tool then. The caller made sure that this run is what was on screen. `about` is
+/// the request, or the result that was sent back.
+pub(crate) async fn add_answer(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    about: &str,
+    phase: &str,
+    generation: i64,
+    without: Option<&str>,
+) -> Result<()> {
+    let run = sqlx::query(
+        "SELECT p.task, r.account, r.signed_in, r.asked_model, r.asked_effort FROM runs r
+        JOIN phases p ON p.space=r.space AND p.id=r.phase
+        WHERE r.space=? AND r.phase=? AND r.generation=?",
+    )
+    .bind(tap.space)
+    .bind(phase)
+    .bind(generation)
+    .fetch_one(&mut *tx)
+    .await?;
+    let on = On {
+        account: run.try_get("account")?,
+        signed_in: run.try_get("signed_in")?,
+        asks: &Asks::from(&run)?,
+        answers: Some(about),
+        without,
+    };
+    write(tx, tap, run.try_get("task")?, on, &[(phase, generation)]).await?;
+    Ok(())
+}
+
+/// Each phase comes with the generation that its next worker follows.
+async fn write(
+    tx: &mut SqliteConnection,
+    tap: Tap<'_>,
+    task: &str,
+    on: On<'_>,
+    phases: &[(&str, i64)],
+) -> Result<i64> {
+    let space = tap.space;
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
         "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
-            publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+            answers,without,publication,revision,plan)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
             (SELECT max(number) FROM publications WHERE space=?1 AND task=?2),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT version FROM plans WHERE space=?1 AND task=?2) RETURNING number",
@@ -371,35 +669,68 @@ pub(crate) async fn add(
     .bind(task)
     .bind(at)
     .bind(tap.owner)
-    .bind(account)
-    .bind(starts.signed_in)
-    .bind(&starts.asks.model)
-    .bind(&starts.asks.effort)
+    .bind(on.account)
+    .bind(on.signed_in)
+    .bind(&on.asks.model)
+    .bind(&on.asks.effort)
+    .bind(on.answers)
+    .bind(on.without)
     .fetch_one(&mut *tx)
     .await?;
-    for phase in phases {
-        sqlx::query("INSERT INTO beforehand_phases(number,space,phase) VALUES (?,?,?)")
+    for (phase, follows) in phases {
+        sqlx::query("INSERT INTO beforehand_phases(number,space,phase,follows) VALUES (?,?,?,?)")
             .bind(number)
             .bind(space)
             .bind(phase)
+            .bind(follows)
             .execute(&mut *tx)
             .await?;
     }
-    Ok(Ok(number))
+    Ok(number)
 }
 
-/// The newest one of each task, or of one task.
+/// The newest approval of each task, or of one task.
 pub(crate) async fn read(
     tx: &mut SqliteConnection,
     space: &str,
     task: Option<&str>,
 ) -> Result<BTreeMap<String, Beforehand>> {
-    let rows = sqlx::query(
-        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.signed_in,
-        b.asked_model, b.asked_effort,
+    let newest = "b.answers IS NULL AND b.number=(SELECT max(o.number) FROM beforehand o
+        WHERE o.space=b.space AND o.task=b.task AND o.answers IS NULL)";
+    Ok(select(tx, space, task, newest).await?.into_iter().collect())
+}
+
+/// What the newest answer for each phase lets go on, with its task. Not one that went on since.
+pub(crate) async fn answered(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+) -> Result<Vec<(String, Beforehand)>> {
+    let newest = "b.number IN (SELECT max(o.number) FROM beforehand o
+        JOIN beforehand_phases s ON s.number=o.number
+        WHERE o.space=?1 AND o.answers IS NOT NULL GROUP BY s.phase
+        HAVING s.follows=(SELECT max(w.generation) FROM workers w
+            WHERE w.space=s.space AND w.phase=s.phase))";
+    select(tx, space, task, newest).await
+}
+
+/// `which` is SQL of the store's own about `b`.
+async fn select(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    which: &str,
+) -> Result<Vec<(String, Beforehand)>> {
+    let sql = format!(
+        "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in,
+        b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
             JOIN workers w ON w.space=p.space AND w.phase=p.id
-            WHERE s.number=b.number AND w.state='active' LIMIT 1) AS working,
+            WHERE s.number=b.number AND w.state='active' AND w.generation>s.follows LIMIT 1)
+            AS working,
+        b.answers IS NOT NULL AND EXISTS (SELECT 1 FROM beforehand_phases s
+            JOIN phases p ON p.space=s.space AND p.id=s.phase
+            WHERE s.number=b.number AND p.redo_after>=s.follows) AS reopened,
         a.budget NOT IN ('not_set', 'spent') AS may_spend,
         b.publication<>(SELECT max(n.number) FROM publications n
             WHERE n.space=b.space AND n.task=b.task)
@@ -412,35 +743,41 @@ pub(crate) async fn read(
             AS left_out
         FROM beforehand b JOIN accounts a ON a.space=b.space AND a.id=b.account
         JOIN plans p ON p.space=b.space AND p.task=b.task
-        WHERE b.space=?1 AND (?2 IS NULL OR b.task=?2) AND b.number=
-            (SELECT max(o.number) FROM beforehand o WHERE o.space=b.space AND o.task=b.task)",
-    )
-    .bind(space)
-    .bind(task)
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut all = BTreeMap::new();
+        WHERE b.space=?1 AND (?2 IS NULL OR b.task=?2) AND {which} ORDER BY b.number"
+    );
+    let rows = sqlx::query(&sql).bind(space).bind(task);
+    let rows = rows.fetch_all(&mut *tx).await?;
+    let mut all = Vec::new();
     for row in &rows {
         let number: i64 = row.try_get("number")?;
-        let phases: Vec<(String, u32)> = sqlx::query_as(
-            "SELECT p.id, p.position FROM beforehand_phases b
+        let phases: Vec<(String, u32, i64)> = sqlx::query_as(
+            "SELECT p.id, p.position, b.follows FROM beforehand_phases b
             JOIN phases p ON p.space=b.space AND p.id=b.phase
-            WHERE b.number=? AND NOT EXISTS (SELECT 1 FROM workers w
-                WHERE w.space=p.space AND w.phase=p.id) ORDER BY p.position",
+            WHERE b.number=? AND NOT EXISTS (SELECT 1 FROM workers w WHERE w.space=p.space
+                AND w.phase=p.id AND w.generation>b.follows) ORDER BY p.position",
         )
         .bind(number)
         .fetch_all(&mut *tx)
         .await?;
         let end: Option<&str> = row.try_get("ended")?;
+        let because: Option<&str> = row.try_get("because")?;
         let since = Since {
-            taken_back: end == Some("taken_back"),
+            taken_back: end == Some("taken_back") && because.is_none(),
+            budget: because == Some("budget"),
+            starts_from: because == Some("starts_from"),
             account: end == Some("account"),
             signed_in: end == Some("signed_in"),
             dropped: row.try_get("dropped")?,
             left_out: row.try_get("left_out")?,
             design: row.try_get("design")?,
             waits: row.try_get("waits")?,
+            reopened: row.try_get("reopened")?,
         };
+        let phases = phases.into_iter().map(|(id, position, follows)| Named {
+            id,
+            position,
+            follows,
+        });
         let one = Beforehand {
             number,
             account: row.try_get("account")?,
@@ -452,10 +789,12 @@ pub(crate) async fn read(
             signed_in: row.try_get("signed_in")?,
             working: row.try_get("working")?,
             may_spend: row.try_get("may_spend")?,
+            answers: row.try_get("answers")?,
+            without: row.try_get("without")?,
             asks: Asks::from(row)?,
-            phases,
+            phases: phases.collect(),
         };
-        all.insert(row.try_get("task")?, one);
+        all.push((row.try_get("task")?, one));
     }
     Ok(all)
 }

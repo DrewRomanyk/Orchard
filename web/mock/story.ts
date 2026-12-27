@@ -1,6 +1,6 @@
 import type {
-  Account, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
-  Project, Proposal, Reader, Run, Task, Untouched,
+  Account, AgentStep, Bundles, Design, DesignEdit, Draft, Feedback, FileChange, HelpRequest, InitiativeSummary, LeadMessage, LogLine, Pack, Phase, PhaseStatus, Plugin, PluginAccount, Plugins,
+  Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import type { KeptThread } from "./threads.ts";
 
@@ -44,9 +44,12 @@ export const NEWEST = "a4576e12c3d4";
 /** Where the Host keeps the downloads for the checks of a project. */
 export const preparedAt = (project: string) => `/Users/drew/Library/Application Support/Orchard/prepared/${project}`;
 
+/** What nobody gave another priority. home.ts says what counts once somebody does. */
+export const usual = { level: "normal", from: "nobody" } satisfies Ranked;
+
 /** A task that waits for no other one. The story has none that do yet. */
 export const alone = {
-  stage: "open", pace: 0, waits: [], waitedForBy: [], onlyReads: false, artifacts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
+  stage: "open", priority: usual, pace: 0, waits: [], followed: [], waitedForBy: [], onlyReads: false, artifacts: [], plan: { version: 0, flagByOwner: false, waits: [], words: [], merged: [] },
 } satisfies Partial<Task>;
 
 const PROTECTED = ["Outcome", "Acceptance", "Scope", "Money", "Permissions", "Personal data", "Release"];
@@ -257,7 +260,7 @@ export function story(now = Date.now()): World {
 
   const projects: Project[] = [
     {
-      id: "prj-orchard", prepared: preparedAt("prj-orchard"), name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
+      id: "prj-orchard", priority: usual, startsFrom: "", prepared: preparedAt("prj-orchard"), name: "Orchard", repo: "/Users/drew/programming/orchard", git: "/Users/drew/programming/orchard/.git", base: "next", openTasks: 7,
       checks: [
         { name: "Repository checks", command: ["mise", "exec", "--", "node", "scripts/check.mjs"] },
         { name: "Recovery journey", command: ["cargo", "test", "--locked", "--test", "recovery"] },
@@ -267,14 +270,14 @@ export function story(now = Date.now()): World {
         opens: "/needs#code=orchard-demo", note: "This shows sample data. A change of the Host is not in it.",
       },
       lead: {
-        accountId: "acc-codex", startsItself: true, status: "working", had: 3, needsReview: false, waiting: [],
-        run: { generation: 4, accountId: "acc-codex", startedAt: ago(2), publication: 1, revision: 2 },
+        accountId: "acc-codex", startsItself: true, status: "working", isEnding: false, had: 3, waiting: [],
+        run: { generation: 4, accountId: "acc-codex", ownLogins: false, startedAt: ago(2), publication: 1, revision: 2 },
       },
     },
     {
-      id: "prj-pack", prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
+      id: "prj-pack", priority: usual, startsFrom: "", prepared: preparedAt("prj-pack"), name: "Engineering pack", repo: "/Users/drew/programming/orchard-pack", git: "/Users/drew/programming/orchard/.git", base: "main", openTasks: 1,
       checks: [{ name: "Pack builds", command: ["uv", "run", "scripts/pack-engineering.py", "--check"] }],
-      lead: { accountId: "acc-claude", startsItself: false, status: "idle", had: 0, needsReview: false, waiting: [] },
+      lead: { accountId: "acc-claude", startsItself: false, status: "idle", isEnding: false, had: 0, waiting: [] },
     },
   ];
 
@@ -286,7 +289,7 @@ export function story(now = Date.now()): World {
     { n: 1, from: "owner", by: "Drew", at: ago(190), text: "Which task should I look at first?", state: "answered" },
     { n: 2, from: "lead", by: "acc-codex", at: ago(188), text: "The question about kept edits. Two other tasks need its answer.\n\nThe first-run guide can wait until tomorrow." },
   ]]]);
-  const talked = (accountId: string, from: number): Run => ({ generation: 1, accountId, startedAt: ago(from), publication: 0, revision: 0, endedAt: ago(from - 2), ending: "finished" });
+  const talked = (accountId: string, from: number): Run => ({ generation: 1, accountId, startedAt: ago(from), ownLogins: false, publication: 0, revision: 0, endedAt: ago(from - 2), ending: "finished" });
   const read = { branch: "main", commit: "a41f09c2be70a41f09c2be70a41f09c2be70a41f" };
   const threads: KeptThread[] = [
     { id: "h1", status: "idle", seen: 2, run: talked("acc-codex", 3000), reads: { folder: "/Users/drew/orchard", at: read }, talk: [
@@ -298,18 +301,29 @@ export function story(now = Date.now()): World {
       { n: 4, from: "agent", by: "acc-claude", at: ago(38), text: "Three places are likely: the choice of a folder, the wait for the first answer, and the first question that they do not understand.\n\nWhich of them can you measure today?" },
     ] },
   ];
-  logs.set("h1", [{ n: 1, at: ago(2998), kind: "said", text: "Answered your message." }]);
-  logs.set("h2", [{ n: 1, at: ago(38), kind: "said", text: "Answered your message." }]);
+  const log = (id: string, start: number, lines: [LogLine["kind"], string, step?: AgentStep][], run = 1) =>
+    logs.set(id, lines.map(([kind, text, step], i) => ({ n: i + 1, run, at: ago(start - i), kind, text, ...(step && { step }) })));
+  log("h1", 2999, [["orchard", "Started for your message."]]);
+  const week = [{ step: "Chose a folder", people: 412, left: 61 }, { step: "Saw an answer", people: 351, left: 118 }, { step: "Answered a question", people: 233, left: 74 }];
+  logs.set("h2", ([
+    [40, "orchard", "Started for your message."],
+    [40, "said", "I look at the numbers of last week first."],
+    [40, "ran", "git log --oneline -20 -- web/src/screens/First.tsx", { id: "c1", does: "command", state: "done", code: 0, got: "08cba06 Ask for the folder first\n4e1f0aa Say what an answer needs" }],
+    [39.5, "said", "crates/host/src/first.rs", { id: "c2", does: "read", state: "done" }],
+    [39.4, "said", "orchard numbers", { id: "c3", does: "call", state: "done", given: JSON.stringify({ since: "7 days" }), got: JSON.stringify(week) }],
+    [39, "said", "Plan", { id: "c4", does: "plan", state: "done", plan: [{ text: "Read the numbers", state: "done" }, { text: "Find where people leave", state: "done" }, { text: "Say what to measure" }] }],
+    [38.5, "edited", "notes/first-run.md", { id: "c5", does: "edit", state: "done", edits: [{ path: "notes/first-run.md", was: "Nobody knows.", now: "The first answer takes 40 seconds." }] }],
+  ] satisfies [number, LogLine["kind"], string, AgentStep?][]).map(([minutes, kind, text, step], i) => ({ n: i + 1, run: 1, at: ago(minutes), kind, text, ...(step && { step }) })));
   const tasks: Task[] = [];
 
   const run = (generation: number, accountId: string, from: number, more: Partial<Run> = {}): Run =>
-    ({ generation, accountId, startedAt: ago(from), publication: 1, revision: 1, ...more });
+    ({ generation, accountId, startedAt: ago(from), ownLogins: false, publication: 1, revision: 1, ...more });
 
   const phase = (taskId: string, name: string, status: PhaseStatus, more: Partial<Phase> = {}): Phase => ({
     id: `${taskId}-${name.toLowerCase()}`, taskId, name, status,
     purpose: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.purpose ?? "",
     proof: packs[0]!.workflows[0]!.phases.find((p) => p.name === name)?.proof ?? "",
-    readOnly: name === "Review", baseMoved: false, needsReview: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
+    readOnly: name === "Review", baseMoved: false, wentAhead: false, history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
     ...(status === "blocked" ? { blockedBy: "Build has to be accepted first." } : {}),
     ...(status === "ready" ? { baseCommit: NEWEST } : {}),
     ...more,
@@ -343,12 +357,10 @@ export function story(now = Date.now()): World {
     });
   };
 
-  const log = (id: string, start: number, lines: [LogLine["kind"], string][]) =>
-    logs.set(id, lines.map(([kind, text], i) => ({ n: i + 1, at: ago(start - i), kind, text })));
 
   const ask = (r: Partial<HelpRequest> & Pick<HelpRequest, "id" | "taskId" | "phaseId" | "ask" | "situation" | "goal" | "safeDefault">): HelpRequest => ({
     kind: "decision", state: "open", with: "owner", version: 1, wordings: 1, blocking: true, attempts: [], options: [],
-    publication: 1, revision: 1, account: "acc-codex", askedAt: ago(6), ...r,
+    publication: 1, revision: 1, generation: 0, account: "acc-codex", askedAt: ago(6), ...r,
   });
 
   // 1. A question the Lead reworded and passed up.
@@ -405,7 +417,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     requests: [keepQuestion],
     phases: [
       phase("t-aside", "Build", "asks", {
-        branch: "orchard/keep-unfinished-edits-build", baseCommit: "08cba06d1f4e", needsReview: true,
+        branch: "orchard/keep-unfinished-edits-build", baseCommit: "08cba06d1f4e",
         run: run(1, "acc-codex", 58, { revision: 2, endedAt: ago(6), ending: "asked" }),
         save: { number: 4, commit: "5be19c07aa31", note: "Edits survive a crash at every step", at: ago(6) },
         checks: [
@@ -436,7 +448,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     revisions: ["# Refuse late saves\n\n## Outcome\n\nA stopped worker cannot change anything.\n\n## Scope\n\n- In: saves, questions and results\n- Out: what the worker does with its own logins\n\n## Acceptance\n\n1. Given a stopped worker, when its save arrives late, then it is refused and nothing changes.\n2. Given a repeated save, when it arrives twice, then the second answers like the first.\n\n## Details\n\nEvery save names the worker and the save it builds on.\n"],
     phases: [
       phase("t-late", "Build", "result", {
-        branch: "orchard/refuse-late-saves-build", baseCommit: "3934f32c11de", baseMoved: true, needsReview: true,
+        branch: "orchard/refuse-late-saves-build", baseCommit: "3934f32c11de", baseMoved: true,
         run: run(2, "acc-codex", 95, { endedAt: ago(14), ending: "finished" }),
         history: [run(1, "acc-codex", 180, { endedAt: ago(121), ending: "lost", detail: "The process ended without a word." })],
         save: { number: 6, commit: "a41f09c2be70", note: "Refuse a save that names an older worker", at: ago(14) },
@@ -468,7 +480,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     ["problem", "late_save_after_restart fails: it expects another word for the refusal."],
     ["said", "Both words are correct. I leave the test as it is and name this as a gap."],
     ["orchard", "Save 6: Refuse a save that names an older worker"],
-  ]);
+  ], 2);
   changes.set("t-late-build", [
     {
       path: "crates/store/src/saves.rs", added: 6, removed: 2,
@@ -488,7 +500,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     revisions: ["# Package skills without drafts\n\n## Outcome\n\nThe package holds only finished skills.\n\n## Scope\n\n- In: the build script and its check\n- Out: publishing the package\n\n## Acceptance\n\n1. Given a skill marked as a draft, when the package is built, then it is left out and named in the output.\n2. Given the same files, when it is built twice, then both files are equal.\n"],
     phases: [
       phase("t-drafts", "Build", "stopped", {
-        branch: "orchard/package-skills-build", baseCommit: "66714c6e02ab", baseMoved: true, newerBase: NEWEST, needsReview: true,
+        branch: "orchard/package-skills-build", baseCommit: "66714c6e02ab", baseMoved: true, newerBase: NEWEST,
         run: run(1, "acc-codex", 80, {
           endedAt: ago(31), ending: "failed", detail: "Usage limit reached. It resets at 23:40.",
           setAside: { ref: "refs/orchard/aside/t-drafts-build/1", files: 2 },
@@ -672,7 +684,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     { path: "scripts/list-journeys.mjs", added: 2, removed: 0, becomes: "program", patch: "--- /dev/null\n+++ b/scripts/list-journeys.mjs\n@@ -0,0 +1,2 @@\n+#!/usr/bin/env node\n+for (const one of await journeys()) console.log(one.name, one.command);\n" },
   ]);
   tasks.at(-1)!.plan.words.push({ number: 1, by: "repository", point: "merged", reached: true, resultId: "res-index-r", at: ago(440), readAt: ago(2), fresh: true, proof: "The base branch contains its commit." });
-  log("t-index-build", 550, [["orchard", "Save 2: Index with commands"]]);
+  log("t-index-build", 550, [["orchard", "Save 2: Index with commands"]], 2);
 
   // 10. A project whose Lead waits for a tap. Its question changes just as it is answered.
   add({
@@ -703,10 +715,10 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
   log("t-council-build", 40, [["orchard", "Started from 4e1f0aa with design r1."]]);
 
   logs.set("lead prj-orchard", [
-    { n: 1, at: ago(556), kind: "orchard", text: "Took the question about journeys with the same name." },
-    { n: 2, at: ago(556), kind: "said", text: "The approved design sorts by name. Sorting by folder next keeps that rule and is stable." },
-    { n: 3, at: ago(5), kind: "said", text: "Deleting kept edits is a decision. Passing it up with clearer words." },
-    { n: 4, at: ago(2), kind: "orchard", text: "Took the question about cutting long titles." },
+    { n: 1, run: 3, at: ago(556), kind: "orchard", text: "Took the question about journeys with the same name." },
+    { n: 2, run: 3, at: ago(556), kind: "said", text: "The approved design sorts by name. Sorting by folder next keeps that rule and is stable." },
+    { n: 3, run: 3, at: ago(5), kind: "said", text: "Deleting kept edits is a decision. Passing it up with clearer words." },
+    { n: 4, run: 4, at: ago(2), kind: "orchard", text: "Took the question about cutting long titles." },
   ]);
   leadNotes.set("prj-orchard", [{
     path: "notes/decisions.md", added: 3, removed: 0,
@@ -724,17 +736,22 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
 
   // Three tasks with one goal. One is done, and the others are not.
   const initiatives: InitiativeSummary[] = [{
-    id: "i-handoff", projectId: "prj-orchard", name: "Nothing is lost when a worker stops", version: 1, state: "under_way", running: [],
+    id: "i-handoff", projectId: "prj-orchard", priority: usual, name: "Nothing is lost when a worker stops", version: 1, state: "under_way", running: [],
     goal: "Whatever stops a worker, the next one goes on from what it saved.",
     reachedWhen: "Every recovery journey passes, and no edit was lost for two weeks.",
     wantedBy: "2027-01-30", tasks: ["t-index", "t-aside", "t-late"],
   }];
   for (const task of tasks) if (initiatives[0]!.tasks.includes(task.id)) task.initiativeId = "i-handoff";
 
+  for (const { phaseDetails, requests } of tasks) {
+    for (const { run } of phaseDetails) Object.assign(run ?? {}, accounts.flatMap(({ id, signedIn }) => (id === run?.accountId && signedIn !== undefined ? [{ signedIn }] : []))[0]);
+    // Each question of the story is from the last run of its phase.
+    for (const r of requests) r.generation = phaseDetails.find(({ id }) => id === r.phaseId)?.run?.generation ?? 1;
+  }
   return { owner: "Drew", projects, accounts, packs, bundles, plugins: { refused: [], missing: [], attached: [] }, readers: [], drafts: [], skillTexts, tasks, initiatives, proposals: [], texts, logs, changes, leadNotes, leadTalk, threads, feedback, trap: "req-cost" };
 }
 
-/** The Lead's list of new tasks. One line starts by itself, one belongs to an initiative and one waits for another line and for a task. */
+/** The Lead's list of new tasks. It suggests an agent for one line, one belongs to an initiative, and one is a draft that waits for another line and for a task. */
 export function newTasks(project: Project, pack: Pack): Proposal {
   const flow = pack.workflows[0]!;
   const workflow = { id: flow.id, name: flow.name, pack: pack.name, packFrom: pack.from, phases: flow.phases };

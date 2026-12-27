@@ -1,16 +1,20 @@
-import { type MouseEvent, useEffect, useRef } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
-import type { Artifact, FoundArtifact, Kind, LinkArtifact, Task, TaskArtifact } from "../api/types.ts";
+import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact, Task, TaskArtifact } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { Close, ChevronRight } from "../components/icons.tsx";
+import { ChevronRight, Close, Plus } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
+import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
+import { firstFields, whatItIs } from "../ui/kinds.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
+import { count } from "../ui/words.ts";
 import { actsChanged, ActsThen, ArtifactView, FieldValue, KindIcon } from "./Artifact.tsx";
+import { Window } from "./TaskBar.tsx";
 
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.
 
@@ -21,67 +25,95 @@ export interface Opens {
   to: (id: string) => string;
 }
 
-/** Stands on the task. */
-export function ArtifactsPart({ task, ...opens }: Opens & { task: Task }) {
-  const dropped = task.stage === "dropped";
-  // That one stands on its own card.
+/** Stands on the task. While somebody works on it, that is one quiet `line`. */
+export function ArtifactsPart({ task, line = false, ...opens }: Opens & { task: Task; line?: boolean }) {
+  const [adds, add] = useState(false);
+  // That one stands with its step.
   const all = task.artifacts.filter(({ artifact }) => artifact.id !== task.pullRequest?.artifactId);
-  if (dropped && !all.length) return null;
+  if (!all.length) return null;
+  if (line) {
+    return (
+      <section aria-label="Linked to this task"><ul className="flex list-none flex-wrap items-center gap-x-5 gap-y-1 font-sans text-sm">
+        {all.map(({ linkId, artifact, artifact: { id, icon, asks }, held }) => (
+          <li key={linkId} className="flex min-w-0 items-center gap-2 text-muted-foreground">
+            <KindIcon icon={icon} />
+            <a href={opens.to(id)} onClick={(e) => tapped(e, id, opens.open)} aria-current={id === opens.chosen || undefined} className="min-w-0 truncate text-muted-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center"><Called of={artifact} /></a>
+            {asks + held.length > 0 && <span className="shrink-0"><Sign state="action">Needs you</Sign></span>}
+          </li>
+        ))}
+      </ul></section>
+    );
+  }
   return (
-    <section className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby="artifacts">
-      <h3 id="artifacts" tabIndex={-1} className="font-semibold">Artifacts</h3>
+    <section className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby="artifacts">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="artifacts" tabIndex={-1} className="text-title font-semibold">Linked to this task</h2>
+        {task.stage !== "dropped" && <Button variant="outline" size="sm" onClick={() => add(true)}><Plus />Add</Button>}
+      </div>
       <Rows of={all} {...opens} />
-      {!dropped && <More title="Add an artifact">{() => <Add task={task} open={opens.open} />}</More>}
+      <Window title="Add an artifact" open={adds} close={() => add(false)}>{() => <Add task={task} open={(id) => { add(false); opens.open(id); }} />}</Window>
     </section>
   );
 }
 
+/** What a thing is comes before its name, in a word that does not name its tool. */
+const Called = ({ of }: { of: Pick<ArtifactSummary, "icon" | "kind" | "link" | "title"> }) => {
+  const is = whatItIs(of);
+  return <span className="min-w-0 truncate">{is !== undefined && <><span className="font-normal text-muted-foreground"><Inert text={is} /></span>{" "}</>}<Inert text={of.title} /></span>;
+};
+
 export function Rows({ of, chosen, open, to }: Opens & { of: TaskArtifact[] }) {
   if (!of.length) return null;
   return (
-    <ul className="grid list-none divide-y divide-border rounded-lg border border-border">
+    <ul className="grid list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
       {of.map((one) => <Row key={one.linkId} of={one} on={one.artifact.id === chosen} open={open} to={to(one.artifact.id)} />)}
     </ul>
   );
 }
 
+function tapped(e: MouseEvent<HTMLElement>, id: string, open: (id: string) => void) {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  // Safari gives a tapped link no focus, and the way back leads to where it was.
+  e.currentTarget.focus({ preventScroll: true });
+  open(id);
+}
+
 function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: boolean; open: (id: string) => void; to: string }) {
-  const { id, icon, title, state, asks, unseen, fields, kind } = artifact;
+  const { id, icon, state, asks, unseen, fields } = artifact;
   const waits = asks + held.length > 0;
-  const tap = (e: MouseEvent<HTMLElement>) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    // Safari gives a tapped link no focus, and the way back leads to where it was.
-    e.currentTarget.focus({ preventScroll: true });
-    open(id);
-  };
+  const shown = firstFields(fields);
   return (
-    <li className={cn("relative flex items-center gap-3 px-3 py-2.5 first:rounded-t-lg last:rounded-b-lg hover:bg-hover", on && "bg-accent")}>
+    <li className={cn("relative flex min-h-touch items-center gap-3 px-3.5 py-2.5 hover:bg-hover", on && "bg-accent")}>
       <KindIcon icon={icon} />
       <div className="grid min-w-0 flex-1 gap-0.5">
-        <a href={to} onClick={tap} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Inert text={title} /></a>
-        <p className="flex min-w-0 flex-wrap gap-x-3 text-sm text-muted-foreground">
-          <span className="sr-only"><Inert text={kind} />.</span>
+        <a href={to} onClick={(e) => tapped(e, id, open)} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Called of={artifact} /></a>
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
           {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>
             {state === "unknown" && <span>Cannot be read now</span>}
-            {fields.filter(({ value }) => value !== undefined && value !== false).slice(0, 3).map((field) => <span key={field.name} className="inline-flex min-w-0 gap-1"><span><Inert text={field.title} />:</span> <span className="min-w-0 text-foreground"><FieldValue field={field} /></span></span>)}
+            {shown.map((field) => (
+              <span key={field.name} className="inline-flex min-w-0 items-center gap-1">
+                <span><Inert text={field.title} />:</span>
+                <span className="min-w-0 text-foreground"><FieldValue field={field} /></span>
+              </span>
+            ))}
           </>)}
         </p>
       </div>
-      {waits ? <span className="shrink-0 rounded-full bg-needs-soft px-2 text-sm font-semibold text-needs">Needs you</span>
-        : unseen > 0 && <span className="shrink-0 text-sm text-muted-foreground">{unseen} new</span>}
+      {waits ? <span className="shrink-0 text-sm"><Sign state="action">Needs you</Sign></span>
+        : unseen > 0 && <span className="shrink-0 rounded-full bg-working-soft px-2 py-0.5 text-xs font-semibold text-working">{count(unseen, "update")}</span>}
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
     </li>
   );
 }
 
-/** Beside the task, with a head of Orchard's own that stays while the rest moves. */
+/** Beside the task, styled to match the frame's side panel. */
 export function BesideArtifact({ task, id, close }: { task: Task; id: string; close: () => void }) {
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => { top.current?.scrollTo(0, 0); }, [id]);
   return (
-    <aside aria-labelledby="beside" className="sticky top-(--over,0px) flex h-[calc(100dvh-var(--over,0px))] min-w-0 flex-col border-l border-border bg-popover font-sans">
-      <div className="flex min-h-12 items-center justify-between gap-2 border-b border-border pr-3 pl-5">
+    <aside aria-labelledby="beside" className="sticky top-(--over,0px) flex h-[calc(100dvh-var(--over,0px))] min-w-0 flex-col border-l border-border bg-background font-sans">
+      <div className="flex min-h-(--bar) items-center justify-between gap-2 border-b border-border pr-3 pl-5">
         <h2 id="beside" tabIndex={-1} className="text-base font-semibold">Artifact</h2>
         <Button variant="ghost" size="icon" aria-label="Close what is beside the task" onClick={close}><Close /></Button>
       </div>
@@ -101,7 +133,7 @@ interface Pasted {
 
 const nameOf = ({ kindId, theirs }: FoundArtifact) => `${kindId} ${theirs}`;
 
-function Add({ task, open }: { task: Task; open: (id: string) => void }) {
+export function Add({ task, open }: { task: Task; open: (id: string) => void }) {
   const [kept, keep] = useDraft<Pasted>(`add-artifact ${task.id}`);
   const { text, asked } = kept ?? { text: "" };
   const kinds = useRead(paths.read.kinds).value;
@@ -109,14 +141,14 @@ function Add({ task, open }: { task: Task; open: (id: string) => void }) {
   const wanted = text.trim();
   return (
     <>
-      <p>Something outside that this task is about. Orchard reads it from time to time and says what is new there.</p>
+      <p className="text-sm text-muted-foreground">Something outside that this task tracks. Orchard checks it and shows updates here.</p>
       <form className="grid w-full grid-cols-[minmax(0,1fr)] gap-3" onSubmit={(e) => { e.preventDefault(); if (wanted) keep({ text, asked: wanted }); }}>
         <Field label="Paste a link or a path" hint={known.length > 0 && <>For example <code className="wrap-anywhere"><Inert text={known[0]!.finds[0]?.example ?? ""} /></code></>}>
           {(ids) => <Input {...ids} value={text} autoComplete="off" spellCheck={false} onChange={(e) => keep(e.target.value ? { text: e.target.value, ...(asked !== undefined && { asked }) } : undefined)} />}
         </Field>
         <Button type="submit" variant="outline" className="justify-self-start" disabled={!wanted} focusableWhenDisabled>Look what it is</Button>
       </form>
-      {kinds && known.length === 0 && <p className="note">Orchard may not run any kind of artifacts yet, so it knows nothing about links. <a href={href(["kinds"])}>Look at the kinds</a></p>}
+      {kinds && known.length === 0 && <p className="note">Orchard may not run any artifact type yet, so it knows nothing about links. <a href={href(["kinds"])}>Open artifact types</a></p>}
       {asked !== undefined && asked === wanted && <Known key={asked} asked={asked} task={task} kinds={kinds?.attached ?? []} pasted={kept!} keep={keep} open={open} />}
     </>
   );
@@ -126,17 +158,17 @@ function Known({ asked, task, kinds, pasted, keep, open }: { asked: string; task
   const found = useRead(paths.read.find(asked));
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3" role="status">
-      <Wait of={found} what="what the kinds say about it">
+      <Wait of={found} what="what the artifact types say about it">
         {({ found: all, problems, hints }) => {
           const one = all.find((each) => nameOf(each) === pasted.chosen) ?? (all.length === 1 ? all[0] : undefined);
           return (
             <>
               {all.length === 0 && problems.map((why) => <p key={why} className="note"><Inert text={why} /></p>)}
-              {all.length === 0 && problems.length === 0 && <p>No kind knows this. <a className="text-primary" href={href(["kinds"])}>See what each kind takes</a></p>}
+              {all.length === 0 && problems.length === 0 && <p className="text-sm">No artifact type knows this. <a className="text-primary" href={href(["kinds"])}>See what each type takes</a></p>}
               {all.length === 0 && hints.map((why) => <p key={why} className="note"><Inert text={why} /></p>)}
               {all.length > 1 && (
                 <fieldset className="grid gap-1.5">
-                  <legend className="mb-1 font-semibold">More than one kind knows it. Which one is it?</legend>
+                  <legend className="mb-1 font-semibold">More than one type knows it. Which one is it?</legend>
                   {all.map((each) => (
                     <label key={nameOf(each)} className="flex min-h-8 items-center gap-2 touch:min-h-touch">
                       <input type="radio" name={`which ${task.id}`} checked={each === one} onChange={() => keep({ ...pasted, chosen: nameOf(each) })} />
@@ -146,7 +178,7 @@ function Known({ asked, task, kinds, pasted, keep, open }: { asked: string; task
                 </fieldset>
               )}
               {one && <Link one={one} kind={kinds.find(({ id }) => id === one.kindId)} task={task} pasted={pasted} keep={keep} open={open} />}
-              {all.length > 0 && problems.length > 0 && <More title="Not every kind could say whether it knows this">{() => problems.map((why) => <p key={why}><Inert text={why} /></p>)}</More>}
+              {all.length > 0 && problems.length > 0 && <More title="Not every type could say whether it knows this">{() => problems.map((why) => <p key={why}><Inert text={why} /></p>)}</More>}
             </>
           );
         }}
@@ -160,7 +192,7 @@ function Link({ one, kind, task, pasted, keep, open }: { one: FoundArtifact; kin
   const role = pasted.role ?? `The ${title.toLowerCase()} of this task`;
   const there = task.artifacts.some(({ artifact }) => artifact.id === one.artifactId);
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border px-3 py-3">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border bg-background px-3.5 py-3">
       <div className="flex items-center gap-3">
         <KindIcon icon={kind?.icon} />
         <div className="min-w-0"><p className="truncate font-semibold"><Inert text={one.title} /></p><p className="truncate text-sm text-muted-foreground"><Inert text={title} />, <Inert text={one.link?.replace(/^https:\/\//, "") ?? one.theirs} /></p></div>
