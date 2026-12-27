@@ -215,8 +215,10 @@ test("the agent that goes on has its own model, and the page says which one a ne
   await audit(page);
   await takes(start, /Claude Code/);
   const model = start.getByRole("region", { name: "Model and effort" });
-  await model.getByRole("radio", { name: /^Opus/ }).check();
+  // The choices say it themselves.
   await expect(instead).toHaveCount(0);
+  await expect(model.getByRole("radio", { name: /^Default.*For a new one, Claude Code takes Sonnet 5\.6\.$/ })).toBeChecked();
+  await model.getByRole("radio", { name: "opus", exact: true }).check();
   await expect(start.getByText("With this choice a new agent takes over from the saved work.")).toBeVisible();
 
   // The Host knows that nobody goes on, so it is the default of today, and nobody's place is taken.
@@ -249,7 +251,8 @@ test("an answer names the model of the agent that goes on with it", async ({ pag
   const [asks] = mock.phase("t-aside-build");
   asks.run!.models = [{ name: "claude-opus-5-6", answered: true }];
   delete asks.run!.asks;
-  asks.run!.accountId = "acc-claude";
+  Object.assign(asks.run!, { accountId: "acc-claude", signedIn: "somebody-1" });
+  mock.world.accounts.find(({ id }) => id === "acc-claude")!.signedIn = "somebody-1";
   asks.sameAgent = { phaseId: asks.id, generation: asks.run!.generation };
   mock.offers.set("acc-claude", [{ name: "sonnet", standsFor: "claude-sonnet-5-6", isDefault: true }]);
   await orchard.open("tasks/t-aside?question=req-keep");

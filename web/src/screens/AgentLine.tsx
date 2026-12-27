@@ -184,7 +184,7 @@ export function AgentLine({ id, accounts, of, whyNot, phase, goesOn, alone = fal
   return (
     <>
       <Changeable open={open} setOpen={setOpen} choices={choices}>{account && <NextAgent account={account} asks={choosing.of(account.id).asks} goesOn={goesOn} last={phase?.run} />}</Changeable>
-      {account && <IfNew account={account} asks={choosing.of(account.id).asks} goesOn={goesOn} />}
+      {account && !open && <IfNew account={account} asks={choosing.of(account.id).asks} goesOn={goesOn} />}
       {account && goesOn && !isSameAgent(goesOn, account.id, choosing.of(account.id).asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {account && <BeforeStart account={account} who="worker" alone={alone} />}
     </>
