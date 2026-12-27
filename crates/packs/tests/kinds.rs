@@ -126,7 +126,8 @@ fn each_step_stands_for_itself_until_the_last_one_is_reached() {
     assert_eq!(pull(open), [false, false, true, false]);
     let quiet = json!({"state": "open", "draft": false, "checks": "none", "review": "not_needed"});
     assert_eq!(pull(quiet), [true, true, true, false]);
-    let red = json!({"state": "open", "draft": false, "checks": "failed", "checks_ended_well": false});
+    let red =
+        json!({"state": "open", "draft": false, "checks": "failed", "checks_ended_well": false});
     assert_eq!(pull(red), [true, false, false, false]);
     let merged = json!({"state": "merged", "checks": "failed", "checks_ended_well": false});
     assert_eq!(pull(merged), [true; 4], "nothing is left to do before it");
