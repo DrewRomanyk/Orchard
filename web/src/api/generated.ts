@@ -3535,6 +3535,11 @@ export type Run = {
    * from before Orchard kept that.
    */
   signedIn?: string,
+  /**
+   * One sentence: the same agent goes on from the run before, or a new one took over and why.
+   * Absent at the first one of a phase, and for a run from before Orchard decided that.
+   */
+  agent?: string,
   /** Absent if the owner chose nothing. */
   asks?: Asks,
   /**

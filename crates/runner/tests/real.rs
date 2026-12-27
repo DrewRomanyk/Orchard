@@ -238,6 +238,7 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
             args: args.into(),
             tools: vec!["get_brief".into()],
         },
+        conversation: None,
         token: None,
         model: env::var("ORCHARD_REAL_MODEL").ok(),
         effort: Some("low".into()),
@@ -278,7 +279,14 @@ fn run_a_real_tool(task: impl Fn(&Path) -> String, script: impl Fn(&Path) -> Str
                 println!("{:?}: {}", line.kind, line.text);
                 log.push_str(&line.text);
             }
-            Ok(Event::Sign | Event::Answered(_)) => {}
+            Ok(
+                Event::Sign
+                | Event::Answered(_)
+                | Event::Conversation(_)
+                | Event::AsksFor(_)
+                | Event::Heard(_)
+                | Event::Shortened,
+            ) => {}
             Ok(Event::Ended(ended)) => break ended,
             Err(_) => panic!("It took too long: {:?}", run.stop(Duration::from_secs(5))),
         }

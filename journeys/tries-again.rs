@@ -5,7 +5,12 @@
 
 mod program;
 
-use std::{path::Path, thread, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -186,6 +191,7 @@ fn a_failed_check_goes_back_until_it_passes() {
     });
     let implement = phase(&done, "Implement");
     assert_eq!(implement["checks"][0]["state"], "pass");
+    assert_eq!(implement["run"]["agent"], "The same agent goes on.");
     let all = tries(implement);
     let shown = |one: &Value| (one["n"].clone(), one["of"].clone(), one["because"].clone());
     let failed = json!("Unit tests failed");
@@ -223,7 +229,6 @@ fn a_failed_check_goes_back_until_it_passes() {
         (left["tries"].as_i64(), left["triesUsed"].as_i64()),
         (Some(3), Some(2))
     );
-    orchard.accept(&task, "Implement", false);
     world.place.script(
         "verify",
         &format!(
@@ -231,6 +236,7 @@ fn a_failed_check_goes_back_until_it_passes() {
             hands_in_nothing_new("Read it")
         ),
     );
+    orchard.accept(&task, "Implement", false);
     until_run(&orchard, &task, "Verify", 2);
     let verified = orchard.until_status(&task, "Verify", "result");
     let verify = phase(&verified, "Verify");
@@ -261,6 +267,8 @@ fn the_next_agent_reads_what_failed_and_that_no_person_said_it() {
         &json!({}),
     )
     .unwrap();
+    // It is the same agent, so the rest of its brief is only what is new.
+    assert!(brief["goesOn"].is_string(), "{brief}");
     let returned = text(&brief["returned"]);
     for part in [
         "try 1 of 2",
@@ -363,12 +371,26 @@ fn without_a_number_nothing_goes_back() {
 #[test]
 fn a_read_that_fails_starts_no_try() {
     let (world, orchard) = world();
-    runs(
-        &world.place,
-        &["say Bye.\nfinish\n".into(), hands_in("right")],
+    // The start reads that table too, so it goes only once the agent is there.
+    let (gone, waits) = (world.place.path("gone"), world.place.path("waits.sh"));
+    let until = format!("until [ -e '{}' ]; do sleep 0.05; done", gone.display());
+    fs::write(&waits, until).unwrap();
+    let first = format!(
+        "say I begin\nrun sh {}\nsay Bye.\nfinish\n",
+        waits.display()
     );
-    world.place.rows("ALTER TABLE reached RENAME TO away");
+    runs(&world.place, &[first, hands_in("right")]);
     let task = begun(&orchard, &world, 3);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !orchard
+        .log_text(phase(&orchard.task(&task), "Implement"))
+        .contains("I begin")
+    {
+        assert!(Instant::now() < deadline, "it never began");
+        thread::sleep(Duration::from_millis(40));
+    }
+    world.place.rows("ALTER TABLE reached RENAME TO away");
+    fs::write(gone, "").unwrap();
     let ended = orchard.until_status(&task, "Implement", "stopped");
     assert_eq!(phase(&ended, "Implement").get("tries"), None, "{ended}");
     stays_with(&orchard, &world, &task, 1);

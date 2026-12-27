@@ -66,6 +66,17 @@ All text is untrusted, also a reason or a model's name.
 - `name` is what `prepare` takes, and `efforts` are those that it can ask for. An empty list says that there is no choice, and `null` that nobody knows.
 - A runner that cannot say it now answers `unknown`, never an empty list.
 
+## Planned: going on with a conversation
+
+**Not built.** Orchard starts a new agent for each run of a plugin, and the page says so. T3 Code keeps a thread and Omnigent a session, so both could go on with one. It would need, without a change of what is required today:
+
+- an ability of its own in the account's list of optional calls (`goesOn` already means something else), so that Orchard asks no other plugin for it,
+- a demand in `prepare` that names the earlier run, and a refusal if its conversation is not there, or if account, model or rights cannot be those of the new run,
+- a call that removes a conversation for good,
+- and a look at what `nothing` promises: that nothing of a run can start again. It has to stay true of the run, while its conversation can be used by a later one. T3 Code archives the thread for this today.
+
+An Orchard that does not know these fields refuses such an answer, so a plugin sends them only to a newer one.
+
 ## A room that Orchard holds
 
 Some products cannot promise `nothing`, because what they started can outlive them. Such a runner lists `room`. Then Orchard builds a closed room, starts the runner's own `program` in it and guards it. The runner only says what has to be in there. **No owner can start an agent there yet:** only Orchard's own tests open it, until a real plugin was tried.
@@ -129,7 +140,7 @@ These rules catch a runner that names too much. They hold back none that means h
 
 A folder with a [runner.json](plugin.schema.json) names the program, as [the fake's](fake/runner.json) does. It says how the program is started and nothing about accounts or permissions.
 
-- **One process for each call.** It gets one request on standard input, writes one line on standard output and ends with exit code 0. Any other end is no answer, also after a line that reads well. Orchard then ends its process group. A plugin that needs something to go on asks its product to do it, or starts it in a session of its own. That goes on only once Orchard has read the answer. After any other end, an answer that it cannot read, or `refused`, and if Orchard ends or gives the call up, everything ends that the call started, also in another session. A Mac can miss a part of that, so what is started has to be in the notes before.
+- **One process for each call.** It gets one request on standard input, writes one line on standard output and ends with exit code 0. Any other end is no answer, also after a line that reads well. Orchard then ends its process group. A plugin that needs something to go on asks its product to do it, or starts it in a session of its own. That goes on only once Orchard has read the answer. After any other end, an answer that it cannot read, or `refused`, and if Orchard ends or gives the call up, everything ends that the call started, also in another session. A Mac cannot find what is in another session once whatever started it has ended by itself, be it the program, also after `refused`, or a process between them. So what is started has to be in the notes before, and a plugin that refuses has to end it itself.
 - **Nothing is inherited.** It gets `PATH`, `ORCHARD_PLUGIN_DATA` and the variables that `environment` names. The owner agrees to these names before the first run, and after each change of the plugin. It works in its own folder, not in the project's.
 - **`ORCHARD_PLUGIN_DATA` is its one folder for good,** open to the owner's account only and kept by updates. Here belong a sign-in and a list of what the plugin made in its product. `signIn` names the plugin's own sign-in program, and Orchard shows the owner the command to run by hand. Nothing from a sign-in may appear in an answer, a log or the notes of a run.
 - **No worker may write to the folder with the plugin's program.** Orchard looks before each start that its files are the ones that the owner agreed to, and that none is a link. That is [a look and no lock](../../docs/decisions/008-runner-contract.md#what-the-owner-agrees-to): a call that was just compared can still run what changes right then. So the folder does not belong in a temporary one such as `/tmp`, where some agents can write. It holds at most 1,000 files with 10 MB, and a usual `node_modules` is refused. A plugin writes nothing into it either. Python needs `-B` for that.
