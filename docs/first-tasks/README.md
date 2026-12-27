@@ -87,10 +87,11 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 
 | When | Who | What |
 |---|---|---|
-| A pull request | Its author | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. |
+| A pull request | Its author | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. Who changes the page or its tests adds `--browser`. |
 | A stack | Its author | `mise exec -- node scripts/check.mjs`, once, on its top |
 | What differs on a Mac | Its author, on a Mac | `mise exec -- node scripts/check.mjs --mac`. On a Mac `--changed` runs that part by itself where the change needs it, and on Linux it says so. |
 | Finished pull requests, joined | The Lead | [`node scripts/join.mjs`](../../scripts/join.mjs), whose top says how. For the joint commit `check` runs everything once on Linux, and once the Mac's part on a Mac. `merge` wants both and takes neither for the other. |
+| A repair of a joint commit | The Lead | Push it to the joint branch, then `check` again on both. It runs [only what the repair can affect](#after-a-repair). |
 | Everything on a Mac, once a night | The Lead | `mise exec -- node scripts/check.mjs` |
 | `next`, from time to time | The Lead | `mise exec -- node scripts/check.mjs --browser` |
 | The `main` branch | The Lead | Only gets a commit of `next` that passed all of that |
@@ -117,6 +118,27 @@ mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ign
 ```
 
 With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sandbox of a Codex worker, except the contract check, which a worker cannot run. That needs Codex and asks no model.
+
+### After a repair
+
+`join.mjs check` starts from the nearest commit of the branch that has a result of this computer and of the same kind. It runs what failed or did not run there, and everything that the files changed since then can reach. The rest counts as passed, and the result names the commit where it really ran.
+
+- **The table in `what-to-check.mjs` decides, no agent.** A file that it does not know, everything in `scripts/`, a `Cargo.toml`, a lock file or `mise.toml` makes everything run. So a new test that reads a file from elsewhere needs a row for it there.
+- The smallest part is a program of Rust tests or a file of page tests. If one test in it failed, all of it runs again.
+- The checks that look at every file, such as the format, always run.
+- `check <name> --whole` runs everything.
+
+### New tests run several times
+
+A test that fails now and then costs most in a joint commit. So the change that brings or changes a test repeats it, and one failure is a failure:
+
+| What | How often |
+|---|---|
+| A new or changed page test, on both screen sizes | 10 times, with `--browser` |
+| The page tests with the name of a changed part of the page, such as `hand-over` for `HandOver.tsx` | 3 times, with `--browser` |
+| A new or changed Rust test | 5 times |
+
+A changed line inside a test counts for that test, any other line in a file of tests for the whole file. The check names what it repeats. A joint commit repeats only tests in files that none of its pull requests has like that, and only on Linux.
 
 ### Prepare the downloads once
 

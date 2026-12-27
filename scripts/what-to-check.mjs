@@ -28,9 +28,11 @@ export const READS_THE_PAGE = ["-p", "orchard-host", "-p", "orchard-packs", "--l
  */
 const TABLE = [
   // Rust tests read these pages.
-  [/^docs\/decisions\/005-join\.md$/, { rust: ["orchard-host"] }],
-  [/^contracts\/runner\//, { contracts: true, runners: true, rust: ["orchard-core", "orchard-runner"] }],
-  [/^contracts\//, { contracts: true, rust: ["orchard-core", "orchard-runner"] }],
+  [/^docs\/(decisions\/005-join\.md|orchard\.service)$/, { rust: ["orchard-host"] }],
+  // A unit test of the page compares its commands with this one.
+  [/^docs\/first-tasks\/README\.md$/, { web: true }],
+  [/^contracts\/runner\//, { contracts: true, runners: true, web: true, rust: ["orchard-core", "orchard-runner"] }],
+  [/^contracts\//, { contracts: true, web: true, rust: ["orchard-core", "orchard-runner"] }],
   // Most of a runner's own tests need its product. Its README names them.
   [/^runners\//, { contracts: true, runners: true }],
   [/^packs\//, { contracts: true, pack: true, rust: ["orchard-packs"] }],
@@ -38,17 +40,18 @@ const TABLE = [
   // `check-repo.mjs` looks at every page, and it always runs.
   [/^docs\/|^([^/]+\/)?[^/]+\.md$|^crates\/[^/]+\/[^/]+\.md$/, {}],
 
-  // The page's mock reads the kinds as they are.
-  [/^kinds\/([^/]+)/, ([, name]) => ({ contracts: true, web: true, kinds: [name], rust: ["orchard-packs"], browser: ["artifacts"] })],
+  // The page's mock reads the kinds as they are, in every test.
+  [/^kinds\/([^/]+)/, ([, name]) => ({ contracts: true, web: true, kinds: [name], rust: ["orchard-packs"], browser: EVERY_SPEC })],
 
   // The policy of the frame and Orchard's own lines in it, which the mock sends too.
-  [/^crates\/host\/src\/panel/, { killed: true, rust: ["orchard-host"], browser: ["host", "panel", "artifacts"] }],
+  [/^crates\/host\/src\/panel/, { killed: true, web: true, rust: ["orchard-host"], browser: EVERY_SPEC }],
+  [/^crates\/host\/demo\//, { killed: true, contracts: true, rust: ["orchard-host"], browser: ["host"] }],
   [/^crates\/host\//, { killed: true, rust: ["orchard-host"], browser: ["host"] }],
   [/^crates\/runner\//, { killed: true, rust: ["orchard-runner"] }],
   [/^crates\/store\/src\/((schema|host)\.sql|(read|runs|workers)\.rs)$/, { killed: true, rust: ["orchard-store"] }],
   [/^crates\/(core|packs|store)\//, ([, name]) => ({ rust: ["orchard-" + name] })],
   // The other crates have their own journeys, and the Host has the rest.
-  [/^journeys\//, { killed: true, rust: ["orchard-store", "orchard-host"] }],
+  [/^journeys\//, { killed: true, contracts: true, rust: ["orchard-store", "orchard-host"] }],
 
   [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
   // The runners' own tests use these too.
@@ -62,9 +65,8 @@ const TABLE = [
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
-  [/^web\/(tests\/panel\/|playwright\.panel\.config\.ts$|scripts\/try-panel\.ts$|mock\/panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
+  [/^web\/(tests\/panel\/|playwright\.panel\.config\.ts$|scripts\/try-panel\.ts$)/, { web: true, browser: ["panel", "artifacts"] }],
   [/^web\/tests\/unit\//, { web: true }],
-  [/^web\/src\/screens\//, { web: true, browser: EVERY_SPEC.filter(name => !["components", "search", "sidebar"].includes(name)) }],
   // The Host's types and answers, and the packs' list of hidden characters.
   [/^web\/src\/(api|text)\//, { web: true, page: true, browser: EVERY_SPEC }],
   [/^web\/(components|mock|public|src|tests)\//, { web: true, browser: EVERY_SPEC }],
@@ -118,6 +120,8 @@ export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () =>
     need.browser = new Set(EVERY_SPEC);
   }
   if (need.tests.some(one => one.target === "killed-host")) need.killed = true;
+  // `test:panel` runs these too, in Safari's engine.
+  if (need.browser.has("artifacts")) need.browser.add("panel");
   // Together with others there is one list of crates, so all their tests run.
   if (need.rust.size > 0) for (const { crate } of need.tests.splice(0)) need.rust.add(crate);
   // A set also visits what is added on the way.
@@ -126,3 +130,37 @@ export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () =>
   }
   return { ...need, kinds: [...need.kinds].sort(), rust: [...need.rust].sort(), browser: [...need.browser].sort() };
 }
+
+/**
+ * What a check after a repair goes by, see `check.mjs --after`. `--changed` may leave out what a change seldom breaks,
+ * and this may not: it has all that a change can break. A step that stands in no row always runs.
+ */
+const REACHED = [
+  [/^Rust: in the documentation$/, need => need.rust.length > 0],
+  [/^Rust: lint$/, need => need.rust.length + need.tests.length > 0],
+  [/^Contracts$/, need => need.contracts],
+  [/^Kind: (.+)$/, (need, name) => need.kinds.includes(name)],
+  // They read the contracts too.
+  [/^(T3 Code|Omnigent) plugin: /, need => need.runners || need.contracts],
+  [/^Skill pack$/, need => need.pack],
+  [/^Script: (callers|tidy|join)$/, (need, name) => need[name]],
+  [/^Web$/, need => need.web],
+  // These start the real Host.
+  [/^Browser: test:host/, need => need.browser.includes("host") || need.rust.includes("orchard-host")],
+  [/^Browser: test:panel/, need => need.browser.includes("panel")],
+  [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, (need, name) => need.browser.includes(name)],
+];
+/** Files that decide what runs and how. After a change of one, nothing from before counts. */
+const TOOLS = /^scripts\/|(^|\/)(Cargo\.toml|build\.rs)$/;
+
+export const reachesAll = (need, files) => need.unknown.length > 0 || files.some(file => TOOLS.test(file));
+
+export function reaches(need, step) {
+  const [pattern, says] = REACHED.find(([pattern]) => pattern.test(step)) ?? [];
+  return !pattern || Boolean(says(need, step.match(pattern)[1]));
+}
+
+/** The same for a program of Rust tests. */
+export const reachesProgram = (need, { crate, target, kind }) => need.rust.includes(crate)
+  || need.tests.some(one => one.crate === crate && one.target === target)
+  || need.page && READS_THE_PAGE.includes(crate) && READS_THE_PAGE.includes(kind === "lib" ? "--lib" : target);

@@ -2,18 +2,21 @@
 //
 //   node scripts/join.mjs status                     what is open, what stands on what, what conflicts
 //   node scripts/join.mjs make <name> <number…>      joins them in this order, as the branch train/<name>
-//   node scripts/join.mjs check <name>               tests it on this computer and writes down the result
+//   node scripts/join.mjs check <name> [--whole]     tests it on this computer and writes down the result
 //   node scripts/join.mjs open <name> [more text]    opens its pull request, or writes its text anew
 //   node scripts/join.mjs merge <number>             merges it, if both computers passed their part of exactly this commit
 //
-// Results are kept at GitHub, on the commit: a status with the verdict, which `merge` reads, and a
-// comment with the details, which `open` copies. They prove that somebody who may write to this
-// repository said so about this commit. They do not prove that the tests ran.
+// After a repair `check` runs only what failed or did not run on the last commit with a result, and what the
+// difference can reach. check.mjs decides that. `--whole` runs everything again.
+//
+// Results are kept at GitHub, on the commit: a status with the verdict, and a comment with the details, which
+// the status names. It says of each step on which commit it ran, and `merge` looks there. They prove that somebody
+// who may write to this repository said so about this commit. They do not prove that the tests ran.
 //
 // `make` and `check` take the lock for heavy jobs themselves. Behind it, they would wait forever.
 // Worktrees and logs are in ~/.cache/orchard/join. With its build, each worktree takes some 6 GB.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +27,7 @@ const home = join(cache, "join");
 /** `runs` is what `check.mjs` calls it at its end. A result only counts for that, so the name of its status has it too. */
 const COMPUTERS = {
   darwin: { name: "Mac", runs: "the Mac's part", flags: "--mac" },
-  linux: { name: "Linux", runs: "the whole", flags: "--browser" },
+  linux: { name: "Linux", runs: "the whole", flags: "--browser --joint" },
 };
 const computer = COMPUTERS[process.platform];
 const statusOf = ({ name, runs }) => `join/${name}: ${runs}`;
@@ -219,8 +222,69 @@ function count(said) {
   return { passed: passed + ran, failed: failed + python.failed, skipped: skipped + python.skipped };
 }
 
-async function check(name) {
+/** The result as check.mjs wrote it, hidden in the comment. No name of a test may end that early. */
+const hidden = (result) => `<!-- result ${JSON.stringify(result).replaceAll(">", "\\u003e")} -->`;
+/** GitHub takes 65536 letters. If a whole page of tests fails, only the names of the files stay. */
+const fitting = (result) => JSON.stringify(result).length < 30_000 ? result
+  : { ...result, failed: Object.fromEntries(Object.keys(result.failed).map(name => [name, []])) };
+/** Only the last thing in a comment, because what a test says stands above it and could look the same. */
+const HIDDEN = /\n\n<!-- result ([^\n>]*) -->\s*$/;
+
+/** What the present status of a computer on a commit says, with the result in the comment that it names. */
+function resultOn(commit, computer) {
+  const { statuses } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/status?per_page=100`)));
+  const status = statuses.find(one => one.context === statusOf(computer));
+  const [, id] = /#commitcomment-(\d+)$/.exec(status?.target_url ?? "") ?? [];
+  if (!id) return { status };
+  const { body } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/comments/${id}`)));
+  try {
+    const result = JSON.parse(HIDDEN.exec(body)[1]);
+    const isWhole = result.commit === commit && result.what === computer.runs && [result.passed, result.failed, result.notRun].every(Boolean);
+    return { status, result: isWhole ? result : undefined };
+  } catch {
+    return { status };
+  }
+}
+
+/**
+ * What a result takes from earlier commits although no result there says that it ran on that very commit and passed.
+ * So a chain of results always ends where something ran.
+ */
+function unproven({ commit, passed }, computer) {
+  return Object.entries(passed).filter(([at]) => at !== commit).flatMap(([at, names]) => {
+    const ran = isBefore(at, commit) ? resultOn(at, computer).result?.passed[at] ?? [] : [];
+    return names.filter(name => !ran.includes(name)).map(name => ({ at, name }));
+  });
+}
+function isBefore(one, other) {
+  if (!/^[0-9a-f]{40}$/.test(one)) return false;
+  try {
+    git("merge-base", "--is-ancestor", one, other);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The result of this computer on the nearest commit of the branch, which can be this one. */
+function lastResult(commit) {
+  for (const at of git("rev-list", "--first-parent", `origin/next..${commit}`).split("\n").filter(Boolean)) {
+    const { result } = resultOn(at, computer);
+    if (!result) continue;
+    for (const { at, name } of unproven(result, computer)) result.passed[at] = result.passed[at].filter(one => one !== name);
+    return result;
+  }
+}
+
+/** Files of tests are only counted, because the hidden result has their names. */
+function inShort(names) {
+  const files = names.filter(name => name.includes("/")).length;
+  return [...names.filter(name => !name.includes("/")), ...(files > 0 ? [`${files} files of tests`] : [])].join(", ");
+}
+
+async function check(name, ...flags) {
   const branch = branchOf(name);
+  if (flags.some(one => one !== "--whole")) refuse("After the name, check only takes --whole.");
   if (!computer) refuse("The two results that a merge needs are from a Mac and from Linux.");
   const commit = branches()[branch] ?? refuse(`There is no ${branch} at GitHub.`);
   fetch(commit);
@@ -231,21 +295,31 @@ async function check(name) {
   if (there("status", "--porcelain")) refuse(`Somebody changed files in ${folder}, so this would not test the commit.`);
   there("checkout", "--quiet", "--detach", commit);
 
-  const log = join(home, `${name}-${short(commit)}.log`);
+  const log = join(home, `${name}-${short(commit)}.log`), written = `${log}.json`, before = `${log}.before.json`;
   console.log(`${branch} is at ${short(commit)}. The log: ${log}`);
+  const earlier = flags.includes("--whole") ? undefined : lastResult(commit);
+  if (earlier) {
+    writeFileSync(before, JSON.stringify(earlier));
+    console.log(`Goes on from the result of ${short(earlier.commit)}: only what failed there, and what can differ since. With --whole everything runs.`);
+  }
+  rmSync(written, { force: true });
   const code = await locked(folder, log, "mise exec -- pnpm --dir web install --frozen-lockfile && "
     + (computer.name === "Linux" ? "mise exec -- pnpm --dir web exec playwright install chromium && " : "")
-    + "mise exec -- node scripts/check.mjs --verbose " + computer.flags);
+    + "mise exec -- node scripts/check.mjs --verbose " + computer.flags
+    + ' --write "$ORCHARD_JOIN_LOG.json"' + (earlier ? ' --after "$ORCHARD_JOIN_LOG.before.json"' : ""));
   if (there("rev-parse", "HEAD") !== commit || there("status", "--porcelain")) {
     refuse(`The files in ${folder} changed during the check, so its result belongs to no commit. Nothing was written down.`);
   }
 
   const said = readFileSync(log, "utf8");
   const { steps, ran, passed, failed, skipped, leftOut } = read(said);
-  const good = code === 0 && passed > 0 && failed === 0 && ran === computer.runs;
+  const result = existsSync(written) ? JSON.parse(readFileSync(written, "utf8")) : undefined;
+  const isCovered = result?.commit === commit && result.what === computer.runs && isComplete(result) && unproven(result, computer).length === 0;
+  const good = code === 0 && passed > 0 && failed === 0 && ran === computer.runs && isCovered;
   const numbers = `${passed} passed, ${failed} failed, ${skipped} skipped`;
   const wrong = steps.filter(one => one.is === "FAIL").map(one => [one.name, one.said]);
   if (ran && ran !== computer.runs) wrong.push([`It ran ${ran}, and not ${computer.runs}`, said]);
+  if (ran === computer.runs && code === 0 && !isCovered) wrong.push(["It does not say of every step where it ran", said]);
   if (!good && wrong.length === 0) wrong.push([`It ended with ${code}, and no step says why`, said]);
   const notRun = steps.filter(one => one.is === "not run").map(one => one.name);
   const silent = steps.filter(one => one.is === "pass" && one.passed === 0).map(one => one.name);
@@ -253,18 +327,24 @@ async function check(name) {
   const text = [
     `${begins(computer, commit)}${good ? "passed" : "FAILED"}.** ${numbers}.`,
     ...wrong.map(([name, said]) => `**${name}**\n${block(last(said))}`),
+    ...Object.entries(result?.failed ?? {}).filter(([, tests]) => tests.length > 0).map(([name, tests]) => `Failed in ${name}:\n${block(tests.join("\n"))}`),
     ...(notRun.length > 0 ? [`Not run, because something before it failed: ${notRun.join(", ")}`] : []),
+    ...Object.entries(result?.passed ?? {}).filter(([at]) => at !== commit).map(([at, names]) => `Not run again, because it passed at ${short(at)} and nothing since can reach it: ${inShort(names)}`),
     ...(silent.length > 0 ? [`Passed, but not by a test that ran: ${silent.join(", ")}`] : []),
     ...(leftOut ? [`Not run here:\n${block(leftOut)}`] : []),
-  ].join("\n\n").replaceAll(homedir(), "~");
+  ].join("\n\n").replaceAll(homedir(), "~").replaceAll("<!--", "<! --");
   console.log(`\n${text}\n`);
+  const body = result ? `${text.slice(0, 30_000)}\n\n${hidden(fitting(result))}` : text.slice(0, 60_000);
 
-  const { html_url } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/comments`, "-f", `body=${text}`)));
+  const { html_url } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/comments`, "-f", `body=${body}`)));
   again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "-f", `context=${statusOf(computer)}`,
     "-f", `state=${good ? "success" : "failure"}`, "-f", `description=${numbers}`, "-f", `target_url=${html_url}`));
   console.log(`Written down: ${html_url}`);
   if (!good) process.exitCode = 1;
 }
+
+const isComplete = ({ passed, failed, notRun }) =>
+  Object.values(passed).flat().length > 0 && Object.keys(failed).length + notRun.length === 0;
 
 /** GitHub does not always answer. Only for what may happen twice. */
 function again(what, more = 2) {
@@ -286,7 +366,7 @@ function open(name, ...more) {
     ...parts.map(([, number, title]) => `#${number}: ${title}`),
     ...alongWith(commit, parts.map(([, number]) => Number(number)), openPulls()).map(one => `${one} (came along with another)`),
   ];
-  const said = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/comments?per_page=100`)).map(one => one.body);
+  const said = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/comments?per_page=100`)).map(one => one.body.replace(HIDDEN, ""));
   const results = Object.values(COMPUTERS).flatMap((one) => {
     const own = said.filter(text => text.startsWith(begins(one, commit)));
     return own.length > 0 ? own : [`**${one.name}, ${one.runs}:** no result for ${short(commit)} yet.`];
@@ -311,14 +391,17 @@ function merge(number) {
   if (state !== "OPEN" || isDraft) refuse(`#${number} is ${isDraft ? "a draft" : state.toLowerCase()}.`);
   if (baseRefName !== "next" || !headRefName.startsWith("train/")) refuse(`#${number} goes from ${headRefName} into ${baseRefName}. This only merges train/… into next.`);
   if (branches()[headRefName] !== headRefOid) refuse(`${headRefName} has moved on from ${short(headRefOid)}.`);
-  const { statuses } = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${headRefOid}/status?per_page=100`));
+  fetch(headRefOid);
   for (const computer of Object.values(COMPUTERS)) {
     const { name, runs } = computer;
-    const result = statuses.find(one => one.context === statusOf(computer));
-    if (result?.state !== "success") refuse(`${name} ${result ? "did not pass" : "has no result of"} ${runs} for ${short(headRefOid)}.`);
-    console.log(`${name}, ${runs}: ${result.description}`);
+    const { status, result } = resultOn(headRefOid, computer);
+    if (status?.state !== "success") refuse(`${name} ${status ? "did not pass" : "has no result of"} ${runs} for ${short(headRefOid)}.`);
+    if (!result || !isComplete(result)) refuse(`${name} does not say of every step of ${runs} that it passed for ${short(headRefOid)}. Check it again.`);
+    const [first] = unproven(result, computer);
+    if (first) refuse(`${name} says that "${first.name}" passed at ${short(first.at)}, but no result there says that it ran. Check it again with --whole.`);
+    console.log(`${name}, ${runs}: ${status.description}`);
+    for (const [at, names] of Object.entries(result.passed)) if (at !== headRefOid) console.log(`  Passed at ${short(at)}, and nothing since can reach it: ${inShort(names)}`);
   }
-  fetch(headRefOid);
   const since = git("rev-list", "--count", "--no-merges", `${headRefOid}..origin/next`);
   if (since !== "0") console.log(`next got ${since} commits meanwhile, which nobody tested together with this.`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", headRefOid);
@@ -331,7 +414,7 @@ function merge(number) {
 const [what, ...given] = process.argv.slice(2);
 const command = new Map(Object.entries({ status, make, check, open, merge })).get(what);
 try {
-  if (!command) refuse("Usage: node scripts/join.mjs status | make <name> <number…> | check <name> | open <name> [more text] | merge <number>");
+  if (!command) refuse("Usage: node scripts/join.mjs status | make <name> <number…> | check <name> [--whole] | open <name> [more text] | merge <number>");
   await command(...given);
 } catch (error) {
   const late = error.code === "ETIMEDOUT" ? "It took longer than a minute." : "";

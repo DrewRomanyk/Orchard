@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -107,6 +107,22 @@ test("only what is marked runs for a Mac, the others are counted, and a mark for
   assert.match(again.said, /^test result: FAILED\. 2 passed; 0 failed/m);
 });
 
+test("only what somebody names runs, as often as they say, and a file says which failed", () => {
+  const programs = { one: { "way::a": "true", "way::b": "false", other: "false" }, two: { fine: "true" }, three: { bad: "false" } };
+  const source = name => relative(fileURLToPath(new URL("../", import.meta.url)), join(root, name + ".rs")), report = join(root, "report");
+  const { status, said } = run(programs, "--only", `${source("one")} way::a`, "--only", source("two"), "--times", "3", "--write", report);
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 6 passed; 0 failed/m);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), { isWhole: true, files: { [source("one")]: { ran: 3, failed: [] }, [source("two")]: { ran: 3, failed: [] } } });
+  assert.equal(run(programs, "--only", `${source("one")} way::*`, "--times", "2", "--write", report).status, 1);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).files, { [source("one")]: { ran: 4, failed: ["way::b"] } });
+  const gone = run(programs, "--only", `${source("one")} gone`);
+  assert.deepEqual([gone.status, /^Not tried: one gone is no test/m.test(gone.said)], [0, true]);
+  const nowhere = run(programs, "--only", "nowhere.rs");
+  assert.match(nowhere.said, /Cargo built no program of tests from nowhere\.rs/);
+  assert.equal(nowhere.status, 1);
+});
+
 test("something that a test leaves behind holds nothing up, and the programs are there for it", () => {
   const began = Date.now();
   const { status, said } = run({ one: { good: "sleep 5 & [ -x \"$ORCHARD_OWN_PROGRAMS/orchard\" ]" } });
@@ -125,11 +141,12 @@ test("no test at all is no pass, and a named program without one is told", () =>
 
 test("whoever stops it reads which ones still ran, and nothing of them goes on", () => {
   const hangs = `echo so far; sleep 60 & echo $! > "${root}/pid"; kill -TERM $PPID; wait`;
-  const { status, said } = run({ one: { hangs, never: "true" } }, "--at-once", "1");
+  const { status, said } = run({ one: { hangs, never: "true" } }, "--at-once", "1", "--write", join(root, "report"));
   assert.equal(status, 1);
   assert.match(said, /^so far\nIt still ran after [\d.]+ s, when SIGTERM came\.$/m);
   assert.match(said, /^SIGTERM stopped this\. 1 never began\. These still ran:\n {4}one hangs$/m);
   assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
+  assert.equal(JSON.parse(readFileSync(join(root, "report"), "utf8")).isWhole, false);
   assert.throws(() => process.kill(Number(readFileSync(join(root, "pid"), "utf8")), 0), { code: "ESRCH" });
 });
 

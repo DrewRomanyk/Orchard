@@ -28,10 +28,10 @@ const differs = (text) => !ONLY_LINUX.test(text) && SYSTEM.test(text.replaceAll(
 const asksForSystem = /\bprocess\.platform\b|\bsys\.platform\b|\bplatform\.system\b|\bos\.uname\b|\buname\b/;
 
 const textOf = (root, file) => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
-const hasTest = ({ kind }) => ["lib", "bin", "test"].includes(kind[0]);
+export const hasTest = ({ kind }) => ["lib", "bin", "test"].includes(kind[0]);
 
 /** Where the function at `at` stands inside the modules with a body, such as `tests::`. */
-function inside(text, at) {
+export function inside(text, at) {
   const above = text.slice(0, at).split("\n").slice(0, -1);
   let indent = /^[ \t]*/.exec(text.slice(at))[0].length, path = "";
   for (let line = above.length - 1; line >= 0 && indent > 0; line--) {
