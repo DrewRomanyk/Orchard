@@ -501,7 +501,7 @@ fn a_new_design_or_the_owner_ends_what_is_left() {
 fn a_yes_with_tries_can_be_taken_back_after_its_last_start() {
     let (world, orchard) = world();
     runs(&world.place, &["call get_brief {}\nhang\n".into()]);
-    for tries in [1, 0] {
+    for (tries, by) in [(1, "budget"), (1, "ask first"), (0, "")] {
         let task = new_task(&orchard, &world.project);
         let (path, body) = approve(&orchard, &task, &["Implement"], Some(tries));
         orchard.tap(&path, &body);
@@ -513,6 +513,14 @@ fn a_yes_with_tries_can_be_taken_back_after_its_last_start() {
         }
         let starts = &works["startsItself"];
         assert!(text(&starts["says"]).contains("once at most"), "{starts}");
+        if by == "ask first" {
+            let number = json!({ "number": starts["number"] });
+            orchard.tap(&format!("/api/tasks/{id}/ask-first"), &number);
+            let after = orchard.task(id);
+            assert_eq!(after["startsItself"]["holds"], false);
+            assert_eq!(phase(&after, "Implement")["status"], "working");
+            continue;
+        }
         // What the account may spend ends it too, because a try would spend it.
         let budget = |now: &str, was: &str| {
             let set = json!({ "budget": now, "was": was });

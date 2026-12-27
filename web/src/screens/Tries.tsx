@@ -28,7 +28,9 @@ export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: 
   );
 }
 
-const titleOf = ({ n, of, because }: Try) => `Try ${n} of ${of}: ${because}`;
+/** What failed has the color for that, wherever it stands. */
+const Named = ({ of: { n, of, because, failed } }: { of: Try }) =>
+  <>Try {n} of {of}: <span className={failed.length > 0 ? "text-destructive" : ""}><Inert text={because} /></span></>;
 
 /** What Orchard sent back by itself in this phase, and what comes next. Every try stays to be read. */
 export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
@@ -41,11 +43,11 @@ export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
   if (!phase.tries && !after) return null;
   return (
     <section aria-label="Tries" className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      {now && <p className="font-semibold"><Inert text={titleOf(now)} /></p>}
+      {now && <p className="font-semibold"><Named of={now} /></p>}
       {task.stage !== "dropped" && <Next phase={phase} task={task} />}
       {all.length > 0 && (
-        <ol aria-label="Each try" className="grid list-none grid-cols-[minmax(0,1fr)]">
-          {all.map((one) => <li key={one.generation}><More title={one === now ? "What failed before this try" : <Inert text={titleOf(one)} />}>{() => <One of={one} phase={phase} view={view} ended={one !== now} />}</More></li>)}
+        <ol aria-label="Each try" className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
+          {all.map((one) => <li key={one.generation}><More title={one === now ? "What failed before this try" : <Named of={one} />}>{() => <One of={one} phase={phase} view={view} ended={one !== now} />}</More></li>)}
         </ol>
       )}
       {after && <More title="What comes by itself after this">{() => <StartsItself task={task} accounts={view.accounts} />}</More>}
@@ -58,10 +60,11 @@ function Next({ phase, task }: { phase: Phase; task: Task }) {
   if (!next) return null;
   const yes = task.startsItself?.holds ? task.startsItself : undefined;
   if (next.is === "owner") {
+    const fails = phase.status === "result" ? phase.checks.filter(({ state }) => state === "fail") : [];
     return (
       <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
-        <p><b><Inert text={next.says} /></b> It is yours to decide.</p>
-        {phase.status === "result" && <Failures of={phase.checks.filter(({ state }) => state === "fail")} />}
+        <p><b className={fails.length > 0 ? "text-destructive" : ""}><Inert text={next.says} /></b> It is yours to decide.</p>
+        {fails.length > 0 && <Failures of={fails} />}
       </div>
     );
   }
@@ -94,8 +97,8 @@ const Failures = ({ of }: { of: { name: string; output?: string | undefined }[] 
   <ul className="grid w-full list-none grid-cols-[minmax(0,1fr)] gap-2">
     {of.map(({ name, output }) => (
       <li key={name}>
-        <p className="flex items-center gap-2"><CheckSign state="fail" /><span><b><Inert text={name} /></b> failed</span></p>
-        {output && <div className="pl-6"><Output text={output} state="fail" /></div>}
+        <p className="flex items-center gap-2"><CheckSign state="fail" /><span><b><Inert text={name} /></b> <span className="text-destructive">failed</span></span></p>
+        {output && <div className="py-2 pl-6"><Output text={output} state="fail" /></div>}
       </li>
     ))}
   </ul>

@@ -297,7 +297,7 @@ function stepsOf({ task, state, about }: Shown) {
   if (needs.has(undefined)) needs.add(task.phases.find(({ status }) => status !== "done")?.id);
   const steps = task.phases.map((phase) => ({
     key: phase.id,
-    label: `${plain(phase.name)}: ${phaseWord[phase.status].toLowerCase()}`,
+    label: `${plain(phase.name)}: ${beforeTry({ phases: [phase] }, about) ?? phaseWord[phase.status].toLowerCase()}`,
     dot: phaseDot(phase, needs),
   }));
   const all = task.onlyReads ? steps : [...steps, { key: "merged", label: `Merged: ${state === "done" ? "done" : "not yet"}`, dot: mergedColor(state === "done") }];

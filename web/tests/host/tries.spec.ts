@@ -2,8 +2,12 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { dock, needsYou, sidebar, step, tapRow } from "../browser/orchard.ts";
+import { dock, needsYou, newThings, step, tapRow } from "../browser/orchard.ts";
 import { expect, test, type Orchard } from "./orchard.ts";
+
+// Several runs and their checks follow each other here, and a busy computer takes its time for that.
+test.describe.configure({ timeout: 180_000 });
+const PLAYED = { timeout: 90_000 };
 
 /** One run that writes this and hands it in. */
 const handsIn = (words: string) => `
@@ -35,8 +39,8 @@ async function toApprove(page: Page, orchard: Orchard, runs: string[], check = C
   await page.getByLabel("Name of check 1").fill("Unit tests");
   await page.getByLabel("Command of check 1").fill("sh check.sh");
   await page.getByRole("button", { name: "Add project" }).click();
-  await (await sidebar(page)).getByRole("button", { name: "New", exact: true }).click();
-  await tapRow(page.getByRole("menuitem", { name: "Task" }));
+  await expect(page.getByRole("heading", { level: 1, name: "Bells" })).toBeVisible();
+  await tapRow((await newThings(page)).getByRole("menuitem", { name: "Task" }));
   await page.getByRole("link", { name: "Write it myself" }).click();
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("At night nothing rings.");
@@ -62,12 +66,12 @@ test("a check that fails goes back as often as the owner said, and each try can 
   await approve(page).click();
 
   const tries = page.getByRole("region", { name: "Tries" });
-  await expect(tries.getByText("Try 2 of 2: Unit tests failed")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible();
+  await expect(tries.getByText("Try 2 of 2: Unit tests failed")).toBeVisible(PLAYED);
+  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
   const [tap] = orchard.sent().filter(({ path }) => path.endsWith("/approve"));
   expect(tap!.body).toMatchObject({ startsItself: { tries: 2 } });
 
-  await tries.getByText("Try 1 of 2: Unit tests failed").click();
+  await tries.locator("summary").filter({ hasText: "Try 1 of 2: Unit tests failed" }).click();
   await expect(tries).toContainText("The notes say: one");
   await expect(tries).toContainText("Wrote two");
   await tries.getByRole("button", { name: "See what this try changed" }).click();
@@ -88,9 +92,9 @@ test("after the last try the owner has it, with what failed and one more run for
   await often(page, "Once");
   await approve(page).click();
   const tries = page.getByRole("region", { name: "Tries" });
-  await expect(tries.getByText("Unit tests failed, and the one try is used up.")).toBeVisible();
+  await expect(tries.getByText("Unit tests failed, and the one try is used up.")).toBeVisible(PLAYED);
   await expect(tries).toContainText("The notes say: two");
-  await tries.getByText("Try 1 of 1: Unit tests failed").click();
+  await tries.locator("summary").filter({ hasText: "Try 1 of 1: Unit tests failed" }).click();
   await expect(tries).toContainText("The notes say: one");
 
   const task = page.url();
@@ -101,7 +105,7 @@ test("after the last try the owner has it, with what failed and one more run for
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await dock(page).getByRole("textbox").fill("Say it right.");
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
-  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible(PLAYED);
   await expect(tries.getByText("is used up")).toHaveCount(0);
   await expect(tries.getByText("Try 1 of 1: Unit tests failed")).toBeVisible();
 });
@@ -110,8 +114,9 @@ test("while the checks run nothing needs the owner, and they can take the tries 
   await toApprove(page, orchard, ["one", "right"].map(handsIn), "sleep 300\n");
   await approve(page).click();
   const tries = page.getByRole("region", { name: "Tries" });
-  await expect(tries.getByText("If one fails, Orchard sends the work back by itself. That would be try 1 of 3.")).toBeVisible();
+  await expect(tries.getByText("If one fails, Orchard sends the work back by itself. That would be try 1 of 3.")).toBeVisible(PLAYED);
   const task = page.url();
+  await expect(page.getByRole("main")).not.toContainText("Result ready");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("region", { name: "Being worked on" })).toContainText("Its checks run. If one fails, the work goes back by itself.");
   await page.goto(task);
