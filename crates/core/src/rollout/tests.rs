@@ -169,6 +169,8 @@ fn only_the_owner_lets_it_go_up_again() {
     // It is not off before somebody saw that.
     let (then, said) = next(&schedule(), &Now { at: off, ..now(&numbers) });
     assert_eq!((said, then.off), (Next::Off(None), true));
+    let given = Now { at: off, share: None, ..now(&numbers) };
+    assert_eq!(next(&schedule(), &given).1, Next::Off(None));
     let given = Now { at: off, share: Some(0.0), ..now(&numbers) };
     let (then, said) = next(&schedule(), &given);
     assert_eq!(said, Next::Asks(Ask::Again(10.0)));
@@ -234,6 +236,11 @@ fn a_move_by_hand_stands_still_and_asks() {
     }
     let given = Now { as_agreed: false, ..now(&numbers) };
     assert_eq!(next(&schedule(), &given).1, Next::Asks(Ask::ChangedByHand));
+    // Its rule says no share any more. That is another thing than a flag that nobody can read.
+    let given = Now { as_agreed: false, share: None, ..now(&numbers) };
+    assert_eq!(next(&schedule(), &given).1, Next::Asks(Ask::ChangedByHand));
+    let given = Now { share: None, ..now(&numbers) };
+    assert_eq!(next(&schedule(), &given).1, Next::Stands(Why::FlagUnknown));
     // One that is off gives nobody anything, whatever is prepared in it.
     let at = At { share: 0.0, ..at() };
     let given = Now { as_agreed: false, share: Some(0.0), at, ..now(&numbers) };

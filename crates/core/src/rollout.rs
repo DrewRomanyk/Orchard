@@ -4,6 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::artifact::Measured;
+
 /// How a block of a design begins that names a flag, and how it ends.
 const BEGINS: &str = "```rollout";
 const ENDS: &str = "```";
@@ -425,19 +427,6 @@ pub fn long(lasts: i64) -> String {
     }
 }
 
-/// How a number was between two moments, as its source says it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Measured {
-    /// The highest and the lowest of everything that is known in that time.
-    pub highest: f64,
-    pub lowest: f64,
-    /// How much was measured, such as requests.
-    pub samples: f64,
-    /// The last part of that time in which nothing is missing.
-    pub from: i64,
-    pub until: i64,
-}
-
 /// Where a rollout is, as the store keeps it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct At {
@@ -505,7 +494,8 @@ pub struct Now<'a> {
     pub at: At,
     /// Read after everything that Orchard did itself. `None` if nobody could.
     pub share: Option<f64>,
-    /// Everything besides the share is as the design says, such as the variant.
+    /// Everything besides the share is as the design says, such as the variant. No as well if it can be read
+    /// and has no share any more. Yes if nobody can read it.
     pub as_agreed: bool,
     pub live: &'a Live,
     /// One for each that the schedule watches, asked for the time since [`At::read_to`].
@@ -566,7 +556,7 @@ pub enum Ask {
     Again(f64),
     /// Somebody moved it. This is its share now.
     MovedByHand(f64),
-    /// Its share is as it was, and somebody changed what people get.
+    /// Somebody changed what people get. Its share is as it was, or it has none any more.
     ChangedByHand,
     /// Orchard cannot find out whether it did it.
     Unsure,
@@ -604,12 +594,15 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         at.share = at.share.max(given.share.unwrap_or(at.share));
         return (at, turn_off(given, Some(crossed)));
     }
-    let Some(share) = given.share else {
-        return (at, Next::Stands(Why::FlagUnknown));
-    };
-    if turns_off && share > SAME {
+    if turns_off && given.share.is_none_or(|share| share > SAME) {
         return (at, turn_off(given, None));
     }
+    let Some(share) = given.share else {
+        return match given.as_agreed {
+            true => (at, Next::Stands(Why::FlagUnknown)),
+            false => (begins_again(at), Next::Asks(Ask::ChangedByHand)),
+        };
+    };
     if share <= SAME && (at.off || at.share <= SAME) {
         // Nobody has it, so what was measured until now says nothing about it.
         at = At { share: 0.0, since: now, read_to: now, ..at };

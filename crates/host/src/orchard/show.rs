@@ -21,6 +21,7 @@ use orchard_core::{
     tries::{Next, No, capital},
     wait::{Step, accepted},
 };
+pub(super) use orchard_core::moment::moment;
 use orchard_packs as packs;
 use orchard_store as store;
 
@@ -341,24 +342,6 @@ fn point(point: Reached) -> Point {
         Reached::FlagEveryone => Point::FlagEveryone,
         Reached::Done => Point::Done,
     }
-}
-
-/// Unix milliseconds as the contract writes a time.
-pub(super) fn moment(at: i64) -> String {
-    const DAY: i64 = 24 * 60 * 60 * 1000;
-    let (days, rest) = (at.div_euclid(DAY), at.rem_euclid(DAY));
-    // Counted from a March 1, so the leap day is the last one of its year.
-    let days = days + 719_468;
-    let (era, day) = (days.div_euclid(146_097), days.rem_euclid(146_097));
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    let year = year + era * 400 + i64::from(month <= 2);
-    let (seconds, thousandths) = (rest / 1000, rest % 1000);
-    let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{thousandths:03}Z")
 }
 
 pub fn initiative_line(view: &store::InitiativeView) -> InitiativeSummary {
