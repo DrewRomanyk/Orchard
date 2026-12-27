@@ -1,0 +1,18 @@
+diff --git a/src/day.js b/src/day.js
+index c0d9749..b31a66c 100644
+--- a/src/day.js
++++ b/src/day.js
+@@ -1,10 +1,8 @@
+-const HOUR = 60 * 60 * 1000;
++const inTheGym = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/London", dateStyle: "short" });
+ 
+-/** The day of a gym on which something was paid, such as 2027-01-31. In summer its clocks are an hour ahead. */
++/** The day of a gym on which something was paid, such as 2027-01-31. The computer knows when the clocks change. */
+ export function gymDay(paidAt) {
+-  const at = new Date(paidAt);
+-  const summer = at.getUTCMonth() >= 3 && at.getUTCMonth() <= 9;
+-  return new Date(at.getTime() + (summer ? HOUR : 0)).toISOString().slice(0, 10);
++  return inTheGym.format(new Date(paidAt));
+ }
+ 
+ /** What the gyms took on each of their days. */

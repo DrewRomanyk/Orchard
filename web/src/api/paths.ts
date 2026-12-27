@@ -74,8 +74,8 @@ export const read = {
   log: (id: T.Id) => `${phase(id)}/log` as Read<T.LogLine[]>,
   /** What one line of a log holds of a step, with all its texts. */
   step: (log: Read<T.LogLine[]>, n: number) => `${log}/${n}` as Read<T.AgentStep>,
-  /** `of` is one exact commit or set-aside ref, so an answer can never belong to another one. */
-  changes: (id: T.Id, of: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}` as Read<T.Changes>,
+  /** `of` is one exact commit or set-aside ref, so an answer can never belong to another one. With `since` only what one try changed. */
+  changes: (id: T.Id, of: string, since?: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}${since === undefined ? "" : `&since=${encodeURIComponent(since)}`}` as Read<T.Changes>,
   /** What Continue would bring in. `of` is `Phase.newerBase` and `save` the number of the newest one, or 0. */
   newerBase: (id: T.Id, of: string, save: number) => `${phase(id)}/newer-base?of=${encodeURIComponent(of)}&save=${save}` as Read<T.WouldBring>,
   /** Who accepts the results of each workflow. The Host reads the packs for it each time. */

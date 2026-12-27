@@ -30,6 +30,7 @@ import { Details } from "./TaskFacts.tsx";
 import { Head, namedOnTop } from "./TaskHead.tsx";
 import { Sent } from "./TaskSent.tsx";
 import { DidSoFar, Works } from "./TaskWork.tsx";
+import { Tried } from "./Tries.tsx";
 import { TaskWaits } from "./Waits.tsx";
 import { Wishes } from "./Wish.tsx";
 
@@ -97,14 +98,14 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const address = (next: Params = {}) => {
     const all: Params = { ...Object.fromEntries(params), beside: undefined, view: undefined, ...next };
     if (all.show !== "design") { delete all.rev; delete all.read; }
-    if (all.show !== "changes") delete all.of;
+    if (all.show !== "changes") { delete all.of; delete all.since; }
     return href(["tasks", task.id], all);
   };
   const place = (to: At | undefined, more: Params = {}) => addressIn(task, to, { panel, ...more });
   const show: TaskView["show"] = (what, more) => {
     if (!tab) opener.current = document.activeElement as HTMLElement | null;
     const its = what === "design" ? {} : { phase: phase?.id };
-    go(address({ show: what, ...its, question: undefined, correct: undefined, of: undefined, rev: undefined, read: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
+    go(address({ show: what, ...its, question: undefined, correct: undefined, of: undefined, since: undefined, rev: undefined, read: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
     if (what === "changes" || what === "checks") scrollTo(0, 0);
     else focusOn(what === "log" ? "did" : "design");
   };
@@ -134,9 +135,10 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const key = keyOf(at);
   const above = typeof at !== "string" || at === "ok";
   const covers: Covers | undefined = tab && {
-    commit: (tab === "changes" ? params.get("of") : undefined) ?? phase?.save?.commit,
+    // What one try changed is not all that a yes is about.
+    commit: params.has("since") ? undefined : (tab === "changes" ? params.get("of") : undefined) ?? phase?.save?.commit,
     back: phase?.status === "result" ? "See the result" : "Back to the task",
-    leave: () => back(address({ show: undefined, of: undefined })),
+    leave: () => back(address({ show: undefined, of: undefined, since: undefined })),
   };
   // The field for the worker is the last thing below what it writes, so while it works these stand above that. The facts are in the panel.
   const about = (works: boolean) => at !== "design" && (
@@ -156,7 +158,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
             {tab && phase ? (
               <div key={phase.id} className="grid grid-cols-[minmax(0,1fr)] gap-4">
                 <Title name={`${TITLES[tab]}: ${task.title}`} className="font-sans text-xl font-bold tracking-normal">{TITLES[tab]}</Title>
-                {tab === "changes" ? <ChangesPage phase={phase} view={view} of={params.get("of") ?? undefined} /> : <ChecksPage phase={phase} view={view} />}
+                {tab === "changes" ? <ChangesPage phase={phase} view={view} of={params.get("of") ?? undefined} since={params.get("since") ?? undefined} /> : <ChecksPage phase={phase} view={view} />}
               </div>
             ) : <Head task={task} accounts={accounts} steps={stepsOf(task, project, at, panel)} />}
             {/* It stays while its changes or its checks are open, so that nothing the owner chose is lost. */}
@@ -171,7 +173,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               )}
               <div key={key} className="grid grid-cols-[minmax(0,1fr)] gap-6">
                 {at === "design" ? <DesignView view={view} revision={Number(params.get("rev")) || undefined} exact={exact} />
-                  : at === "ok" ? phase?.result && <Result result={phase.result} phase={phase} view={view} />
+                  : at === "ok" ? phase?.result && <><Tried phase={phase} view={view} /><Result result={phase.result} phase={phase} view={view} /></>
                   : typeof at === "string" ? <Sent at={at} view={view} artifacts={artifacts} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
                   : phase && <PhaseBody key={phase.id} phase={phase} view={view} log={log === true} question={params.get("question")} correct={params.has("correct")} about={about} />}
               </div>
@@ -216,6 +218,7 @@ export function PhaseBody({ phase, view, log, question, correct, about: rest }: 
       {first && <Question key={first.id} request={first} phase={phase} view={view} focus={named !== undefined} correcting={correcting} correct={(yes) => set({ about: first.id, correcting: yes })} />}
       {!dropped && <PhaseWaits phase={phase} />}
       {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}
+      <Tried phase={phase} view={view} />
       {result && <Result result={result} phase={phase} view={view} />}
       {starts && <Begin phase={phase} view={view} />}
       {working && rest?.(true)}

@@ -45,7 +45,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   const go = await open(page, start);
   await go("needs-you");
   await expect(page.locator("#needs")).toHaveText("Needs you", { timeout: 1000 });
-  await needsYou(page, 8);
+  await needsYou(page, 10);
   const main = page.getByRole("main");
   const rows = main.getByRole("table", { name: "Needs you" }).getByRole("link");
   const first = await rows.allTextContents();
@@ -53,7 +53,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   await expect(main.getByRole("region", { name: /^Working/ }).getByRole("link", { name: "Sell day passes to guests" })).toBeVisible();
   await expect(main.getByRole("region", { name: /^Waits/ }).getByRole("link", { name: "Show the day pass as a code for the door" })).toBeVisible();
   await go("needs-you");
-  await needsYou(page, 8);
+  await needsYou(page, 10);
   await expect(rows).toHaveText(first);
   expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
 
@@ -85,7 +85,7 @@ test("the Lead answers, and its list becomes two tasks", async ({ page, start })
   await tap(page, "Send");
   await expect(page.getByRole("complementary", { name: "The Lead" }).getByText("Two things are open that no task is about")).toBeVisible();
   await go("needs-you");
-  await needsYou(page, 9);
+  await needsYou(page, 11);
   await main.getByRole("row").filter({ hasText: "Tell the desk who did not come" }).getByRole("link").click();
   await tap(page, "Accept and start when ready");
   await expect(main.getByRole("link", { name: "Tell the desk who did not come" })).toBeVisible();

@@ -1908,7 +1908,7 @@ export class Mock {
       if (line.approves) {
         this.#approve(task, {
           requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [],
-          ...(start && { startsItself: { accountId: start.accountId, phases: phaseIds.map((phaseId) => ({ phaseId, generation: 0 })), ...(start.signedIn !== undefined && { signedIn: start.signedIn }), ...(start.asks && { asks: start.asks }), before: { number: 0, holds: false }, startsFrom: tap.startsFrom } }),
+          ...(start && { startsItself: { accountId: start.accountId, phases: phaseIds.map((phaseId) => ({ phaseId, generation: 0 })), ...(start.signedIn !== undefined && { signedIn: start.signedIn }), ...(start.asks && { asks: start.asks }), before: { number: 0, holds: false }, startsFrom: tap.startsFrom, ...(tap.tries !== undefined && { tries: tap.tries }) } }),
         });
       }
     }
@@ -2120,7 +2120,7 @@ export class Mock {
     if (paused?.number !== pause || (paused && task.pace !== pace) || phases.some(({ phaseId, generation }) => ran(phaseId) !== generation)) throw outdated("This has changed since the page showed it. Look at it again.");
   }
 
-  #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace, startsFrom }: T.ByItself): void {
+  #startsItself(task: T.Task, { accountId, phases, signedIn, before, asks, keep, pause, pace, startsFrom, tries = 0 }: T.ByItself): void {
     this.#asSeen(task, phases, { ...(pause !== undefined && { pause }), ...(pace !== undefined && { pace }), startsFrom });
     const phaseIds = phases.map(({ phaseId }) => phaseId);
     const known = task.startsBefore ?? { number: 0, holds: false };
@@ -2132,7 +2132,7 @@ export class Mock {
     if (!phaseIds.length || phaseIds.some((id) => task.phaseDetails.find((p) => p.id === id)?.status === "done")) throw outdated("One of these phases is accepted.");
     this.#keepAgent(task.projectId, keep, accountId, asks);
     const number = known.number + 1;
-    task.startsItself = { number, accountId, phaseIds, ...(asks && { asks }), by: this.world.owner, at: iso(), holds: true, says: "" };
+    task.startsItself = { number, accountId, phaseIds, ...(asks && { asks }), by: this.world.owner, at: iso(), holds: true, tries, triesUsed: 0, says: "" };
     task.startsBefore = { number, holds: true };
     task.pace++;
     this.#later(2, () => this.startApproved(task));

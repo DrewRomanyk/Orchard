@@ -76,3 +76,12 @@ test("only the inbox says that a Lead needs the owner, and that comes before its
   assert.equal(leadIs({ projects, inbox: { ...inbox, proposals: [{ projectId: "q" }] } }, "q"), "needs");
   assert.equal(leadIs({ projects: undefined, inbox: undefined }, "p"), undefined);
 });
+
+test("what goes back by itself is never called a ready result, and needs nobody", () => {
+  const says = "Unit tests failed. The work goes back by itself.";
+  const of = task("result", "blocked");
+  const items: InboxItem[] = [{ ...item("waiting", "working"), phaseId: "t-0", detail: says }];
+  assert.equal(state(of, ...items), "waiting");
+  assert.equal(inWords(of, "waiting", items), says);
+  assert.equal(groupOf("waiting", items), "working");
+});

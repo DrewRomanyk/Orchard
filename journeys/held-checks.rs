@@ -494,3 +494,18 @@ fn the_checks_of_a_dropped_task_go_on_once_it_is_taken_up() {
         look()["checks"][1]["state"] == "pass"
     });
 }
+
+#[test]
+fn the_inner_leash_can_still_end_a_detached_check_after_a_crash() {
+    let name = unique("detached-check");
+    let script = format!(
+        "/usr/bin/perl -MPOSIX -e 'exit if fork; setsid; exit if fork; close $_ for *STDIN, *STDOUT, *STDERR; exec @ARGV' /bin/sh -c 'for n in $(seq 600); do :; sleep 0.1; done' {name}; sleep 60"
+    );
+    let checks = json!([{ "name": "Slow", "command": ["sh", "-c", script] }]);
+    let mut story = Checked::new(&checks);
+    wait_for("it gets away", || !escaped(&name).is_empty());
+    let host = story.host.take().unwrap();
+    host.signal("-KILL");
+    host.died();
+    wait_for("the inner leash ends it", || escaped(&name).is_empty());
+}

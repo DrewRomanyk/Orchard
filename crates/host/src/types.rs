@@ -188,6 +188,11 @@ words! {
         Question, Result, Stopped, Continue, ApproveDesign, Start, Working, Waiting, LeadAnswered,
         Done, Branch, PullRequest, Unseen, Action, News, Wish,
     }
+    /// - `later`: its checks still run. If one fails, the work goes back.
+    /// - `again`: it goes back as soon as it can.
+    /// - `interrupted`: the run of a try ended for another reason. Continue goes on within the same try.
+    /// - `owner`: a try could answer it, and Orchard does not try again.
+    enum TryStep { Later, Again, Interrupted, Owner, }
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
     enum Budget { NotSet, NoLimit, Left, Spent, }
@@ -827,7 +832,11 @@ sent! {
         at: String,
         /// False once it ended. `says` then has the reason.
         holds: bool,
-        /// When the next of them starts, in a sentence.
+        /// How often Orchard may send work back by itself, for all the phases together, and how many
+        /// of them were used. It can still hold for them when every phase has begun.
+        tries: i64,
+        tries_used: i64,
+        /// When the next of them starts and what comes after a no, in sentences.
         says: String,
         ;
         /// What each of them asks its tool for. Absent if the owner chose nothing.
@@ -1054,6 +1063,43 @@ sent! {
         closes: Vec<Id>,
     }
 
+    /// How a phase stands with the runs that Orchard starts by itself after a no.
+    struct Tries {
+        /// Oldest first, also those under an earlier approval.
+        all: Vec<Try>,
+        ;
+        next: NextTry,
+    }
+
+    /// It ends with the next result.
+    struct Try {
+        /// Which one of how many. All phases of one approval share them.
+        n: i64,
+        of: i64,
+        /// The run that Orchard started for it, see `Run`.
+        generation: i64,
+        at: String,
+        /// Such as "Unit tests failed".
+        because: String,
+        /// The checks that failed before it, as they were then.
+        failed: Vec<FailedCheck>,
+        /// The commit that it began from. `GET /api/phases/{id}/changes` takes it as `since`.
+        from: String,
+        ;
+        /// The last commit saved within it.
+        to: String,
+        /// The agent's own words about its result. Absent if it has none, or none yet.
+        summary: String,
+    }
+
+    struct FailedCheck { name: String, attempt: i64, output: String, }
+
+    struct NextTry {
+        is: TryStep,
+        /// In a sentence. For `owner` it says why Orchard does not try again.
+        says: String,
+    }
+
     struct Phase {
         id: Id,
         task_id: Id,
@@ -1109,6 +1155,8 @@ sent! {
         newer_base: String,
         /// Absent if no answer lets it go on by itself, and once it did.
         goes_on: GoesOn,
+        /// Absent if Orchard never sent it back and does not consider that now.
+        tries: Tries,
         run: Run,
         save: Save,
         result: PhaseResult,
@@ -2858,6 +2906,8 @@ received! {
         keep: Option<bool>,
         /// `Project.startsFrom` on screen.
         starts_from: String,
+        /// `StartsItself.tries` that the owner chose, at most 3. Absent is 0.
+        tries: Option<i64>,
     }
 
     /// The same for a design that is approved already, and only for phases without a worker so far.
@@ -2880,8 +2930,9 @@ received! {
         /// `Task.plan.version` on screen.
         plan: i64,
         asks: Option<Asks>,
-        /// As in `ByItself`.
+        /// Both as in `ByItself`.
         starts_from: String,
+        tries: Option<i64>,
     }
 
     /// Nothing of this starts by itself any more.
@@ -3319,6 +3370,8 @@ received! {
         /// `Paused.number` on screen, with `starts`. What starts then waits until the project goes on.
         /// Absent if the project is not paused. If that is different now, the tap is outdated.
         pause: Option<i64>,
+        /// As in `ByItself`, for each task of `starts`. Absent without one.
+        tries: Option<i64>,
     }
 
     struct UsualAgent {

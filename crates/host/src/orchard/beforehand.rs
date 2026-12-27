@@ -193,9 +193,19 @@ impl Orchard {
     async fn hand_to(&self, one: &ToStart, base: &str, order: Order<'_>) -> Reply<()> {
         let account = order.account.to_owned();
         let who = self.mark_of(&account);
+        if one.again {
+            fault::point("try is due");
+        }
         let handed = (self.store).start_approved(SPACE, &one.phase, base, order, who.as_deref());
         let handed = match handed.await? {
             Ok(handed) => handed,
+            // A check, a result or the yes is another one than a moment ago. The next look finds what
+            // is due then.
+            Err(store::Refusal::Outdated | store::Refusal::Handoff(Blocked::AskOwner))
+                if one.again =>
+            {
+                return Ok(());
+            }
             // The owner paused the project since this was found, or a worker ended a moment ago. It
             // waits, and the next look says if that takes long.
             Err(store::Refusal::Handoff(
@@ -203,6 +213,9 @@ impl Orchard {
             )) => return Ok(()),
             Err(why) => return Err(refused(why)),
         };
+        if one.again {
+            fault::point("tried again");
+        }
         self.launch(handed.worker, account, who);
         Ok(())
     }
@@ -318,6 +331,7 @@ impl Orchard {
             pause: store::PauseShown::default(),
             keep: false,
             starts_from: "",
+            tries: 0,
         })
     }
 }

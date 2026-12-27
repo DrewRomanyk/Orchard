@@ -46,6 +46,8 @@ export type AcceptProposal = {
    * Absent if the project is not paused. If that is different now, the tap is outdated.
    */
   pause?: number,
+  /** As in `ByItself`, for each task of `starts`. Absent without one. */
+  tries?: number,
 };
 
 export type AcceptRisk = {
@@ -853,6 +855,8 @@ export type ByItself = {
   keep?: boolean,
   /** `Project.startsFrom` on screen. */
   startsFrom: string,
+  /** `StartsItself.tries` that the owner chose, at most 3. Absent is 0. */
+  tries?: number,
 };
 
 export type CameFrom = {
@@ -1286,6 +1290,12 @@ export type Evidence = {
    * overtaken.
    */
   current: boolean,
+};
+
+export type FailedCheck = {
+  name: string,
+  attempt: number,
+  output: string,
 };
 
 /** What a worker or the Lead reported about its tools, its skills or Orchard itself. */
@@ -2404,6 +2414,12 @@ export type NewsLine = {
  */
 export type NewsState = "held" | "waiting" | "given" | "settled" | "dismissed";
 
+export type NextTry = {
+  is: TryStep,
+  /** In a sentence. For `owner` it says why Orchard does not try again. */
+  says: string,
+};
+
 export type NotPassed = {
   name: string,
   state: CheckState,
@@ -2646,6 +2662,8 @@ export type Phase = {
   newerBase?: string,
   /** Absent if no answer lets it go on by itself, and once it did. */
   goesOn?: GoesOn,
+  /** Absent if Orchard never sent it back and does not consider that now. */
+  tries?: Tries,
   run?: Run,
   save?: Save,
   result?: PhaseResult,
@@ -4002,8 +4020,9 @@ export type StartByItself = {
   /** `Task.plan.version` on screen. */
   plan: number,
   asks?: Asks,
-  /** As in `ByItself`. */
+  /** Both as in `ByItself`. */
   startsFrom: string,
+  tries?: number,
 };
 
 /**
@@ -4081,7 +4100,13 @@ export type StartsItself = {
   at: string,
   /** False once it ended. `says` then has the reason. */
   holds: boolean,
-  /** When the next of them starts, in a sentence. */
+  /**
+   * How often Orchard may send work back by itself, for all the phases together, and how many
+   * of them were used. It can still hold for them when every phase has begun.
+   */
+  tries: number,
+  triesUsed: number,
+  /** When the next of them starts and what comes after a no, in sentences. */
   says: string,
   /** What each of them asks its tool for. Absent if the owner chose nothing. */
   asks?: Asks,
@@ -4463,6 +4488,33 @@ export type Trial = {
   output?: string,
 };
 
+/** How a phase stands with the runs that Orchard starts by itself after a no. */
+export type Tries = {
+  /** Oldest first, also those under an earlier approval. */
+  all: Array<Try>,
+  next?: NextTry,
+};
+
+/** It ends with the next result. */
+export type Try = {
+  /** Which one of how many. All phases of one approval share them. */
+  n: number,
+  of: number,
+  /** The run that Orchard started for it, see `Run`. */
+  generation: number,
+  at: string,
+  /** Such as "Unit tests failed". */
+  because: string,
+  /** The checks that failed before it, as they were then. */
+  failed: Array<FailedCheck>,
+  /** The commit that it began from. `GET /api/phases/{id}/changes` takes it as `since`. */
+  from: string,
+  /** The last commit saved within it. */
+  to?: string,
+  /** The agent's own words about its result. Absent if it has none, or none yet. */
+  summary?: string,
+};
+
 /** Not a change, so a repeat after a restart of Orchard runs it again. */
 export type TryCheck = {
   requestId: string,
@@ -4472,6 +4524,14 @@ export type TryCheck = {
   /** The newest trial on screen. Absent if there is none. */
   newest?: string,
 };
+
+/**
+ * - `later`: its checks still run. If one fails, the work goes back.
+ * - `again`: it goes back as soon as it can.
+ * - `interrupted`: the run of a try ended for another reason. Continue goes on within the same try.
+ * - `owner`: a try could answer it, and Orchard does not try again.
+ */
+export type TryStep = "later" | "again" | "interrupted" | "owner";
 
 export type Unlink = {
   requestId: string,
@@ -4983,6 +5043,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
   NewWait: { step: "StepKind", until: "Point" },
   NewsState: ["held", "waiting", "given", "settled", "dismissed"],
+  NextTry: { is: "TryStep" },
   NotPassed: { state: "CheckState" },
   OlderChecks: { checks: "CheckCommand" },
   OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
@@ -4993,7 +5054,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PartKind: ["extension", "kind", "connector", "runner"],
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
-  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
@@ -5084,7 +5145,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Tone: ["good", "warn", "bad"],
   ToolAnswer: { account: "Account" },
   Trial: { check: "CheckCommand", state: "CheckState" },
+  Tries: { all: "Try", next: "NextTry" },
+  Try: { failed: "FailedCheck" },
   TryCheck: { check: "CheckCommand" },
+  TryStep: ["later", "again", "interrupted", "owner"],
   UsualAgent: { agent: "Agent" },
   Verdict: ["accept", "send_back"],
   Wait: { step: "StepKind", until: "Point", reads: "PointRead" },

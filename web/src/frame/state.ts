@@ -64,12 +64,18 @@ export function unseenIn(task: TaskSummary, state: State, about: InboxItem[]) {
   return { of, unseen: of.filter((phase) => phase.unseen !== undefined) };
 }
 
+/** What comes before Orchard sends work back by itself, in the Host's words. `waits` is about something outside. */
+export const beforeTry = ({ phases }: Pick<TaskSummary, "phases">, about: InboxItem[]): string | undefined =>
+  about.find((item) => item.kind === "waiting" && ["working", "waiting"].includes(item.section) && phases.some(({ id, status }) => id === item.phaseId && status !== "waits"))?.detail;
+
 /** What a task is at, in words, and which phase that is about. `about` is what the inbox says of this task. */
 export function inWords(task: TaskSummary, state: State, about: InboxItem[]): string {
   if (state === "waiting" && about.some((item) => item.section === "paused")) return "Waits, because its project is paused";
   // One that needs the owner makes another state, so these are with the Lead.
   if (state === "waiting" && about.some((item) => item.kind === "question")) return "The Lead is looking at a question";
   if (state === "waiting" && about.some((item) => item.kind === "result")) return "The Lead is looking at a result";
+  const goesBack = state === "waiting" ? beforeTry(task, about) : undefined;
+  if (goesBack !== undefined) return goesBack;
   const without = withoutOf(task.phases);
   if (without && (state === "on_its_way" || state === "done")) return (state === "done" ? stateWord.done : "Accepted") + without;
   const inside = phasesAt(task, state, about);
@@ -100,6 +106,8 @@ export function groupOf(state: State, about: InboxItem[]): Group {
   if (!isQuiet(state)) return "needs";
   if (state === "dropped") return "done";
   if (state === "on_its_way") return "working";
+  // Orchard looks at what a worker left, before it may send that back.
+  if (state === "waiting" && about.some((item) => item.section === "working")) return "working";
   return state === "waiting" && about.some((item) => item.section === "waiting" && (item.kind === "question" || item.kind === "result")) ? "working" : state;
 }
 

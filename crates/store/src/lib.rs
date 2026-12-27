@@ -37,6 +37,7 @@ mod sessions;
 mod talk;
 mod tasks;
 mod threads;
+mod tries;
 mod values;
 mod waits;
 mod who_accepts;
@@ -100,7 +101,7 @@ pub use results::{
     Weight,
 };
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
-pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, SetAside};
+pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
     AllowedBy, Arrived, Before, FoundSending, LeftBranch, LinkedSending, NewSending, SendingState,
     SendingView, Stood, There, Unlinked,
@@ -116,6 +117,7 @@ pub use threads::{
     Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo, NewFolder,
     ReadAt, ThreadView,
 };
+pub use tries::{TriesView, TryView};
 pub use waits::{Impossible, NewWait, Plan, Planned};
 pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
@@ -181,7 +183,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 54;
+pub const VERSION: i64 = 55;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -470,7 +472,18 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (because IN ('budget', 'starts_from'))",
         ),
         ("beforehand_phases", "follows", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "beforehand",
+            "tries",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0)",
+        ),
         ("runs", "signed_in", "TEXT"),
+        (
+            "runs",
+            "reason",
+            "TEXT CHECK (reason IN ('no_result', 'not_started', 'not_reached', 'limit', 'refused',
+                'not_allowed', 'signed_out', 'connection', 'crashed', 'closed', 'lost'))",
+        ),
         ("projects", "agent_account", "TEXT"),
         ("projects", "agent_model", "TEXT"),
         ("projects", "agent_effort", "TEXT"),

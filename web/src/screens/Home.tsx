@@ -284,11 +284,13 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
     );
   }
   if (ready) {
+    const next = phase?.tries?.next;
     const [ended, ...few] = [checksInShort(checks), ...speaks.flatMap(({ few }) => few ?? [])];
     const failed = checks.some(({ state }) => state === "fail");
     const fine = few.length === 0 && checks.length > 0 && checks.every(({ state }) => state === "pass");
     return draw(
       <>
+        {next?.is === "owner" && <p><Inert text={next.says} /></p>}
         {!(yes.asked && isCut(ready)) && <p className={isCut(ready) ? "line-clamp-2" : ""}><Inert text={ready.summary} /></p>}
         {yes.asked ?? <p className={cn("font-semibold", fine ? "text-done" : "text-foreground")}>{failed ? <Wrong>{ended}</Wrong> : ended}{few.length > 0 && <Inert text={` · ${few.join(" · ")}`} />}</p>}
       </>,
@@ -368,7 +370,7 @@ function Running({ item, title, agent, ticket }: { item: InboxItem; title: strin
   const account = useRead(lead ? undefined : paths.read.accounts).value?.find((one) => one.id === (phase?.run?.accountId ?? agent));
   return (
     <AtWorkRow to={href(["tasks", item.taskId], { phase: item.phaseId })} ticket={ticket} title={title} since={item.at} now={<Now item={item} />}
-      who={!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.replace(/^On /, "")} />)} />
+      who={!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.startsWith("On ") ? item.detail.slice(3) : ""} />)} />
   );
 }
 

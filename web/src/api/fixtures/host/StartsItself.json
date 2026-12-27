@@ -8,7 +8,9 @@
     "phaseIds": [
       "p-1"
     ],
-    "says": "It does not start by itself any more, because its design changed."
+    "says": "It does not start by itself any more, because its design changed.",
+    "tries": 3,
+    "triesUsed": 1
   },
   {
     "accountId": "codex",
@@ -24,6 +26,8 @@
       "p-1"
     ],
     "says": "Build starts by itself with Codex once “Alarms” is merged.",
-    "stuck": "Codex has reached its limit for now."
+    "stuck": "Codex has reached its limit for now.",
+    "tries": 3,
+    "triesUsed": 1
   }
 ]

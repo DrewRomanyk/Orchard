@@ -375,6 +375,32 @@
             "Two passes are still two payments."
           ],
           "scope": "The charge itself. The page keeps its button as it is."
+        },
+        {
+          "title": "Stop refunds a year after the payment",
+          "to": "result",
+          "account": "codex",
+          "tries": 3,
+          "outcome": "Nobody at the desk promises money that the bank cannot send back any more.",
+          "acceptance": [
+            "A payment can be refunded for a year.",
+            "After that the desk reads what it can do instead."
+          ],
+          "scope": "Refunds of classes and passes. The rules of the bank stay outside.",
+          "initiative": "Money back without paperwork"
+        },
+        {
+          "title": "Count each payment on the gym’s own day",
+          "to": "result",
+          "account": "claude",
+          "tries": 2,
+          "outcome": "What a gym took on a day is the same in the office and at the desk.",
+          "acceptance": [
+            "Half past midnight belongs to the new day, in summer and in winter.",
+            "The Sunday on which the clocks change is right too.",
+            "The days add up to all that was paid."
+          ],
+          "scope": "The sums of each day. No payment is changed."
         }
       ]
     }
