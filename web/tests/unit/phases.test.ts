@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { InboxItem, Phase, Project, Task } from "../../src/api/types.ts";
+import { asksAt, isReviewer, phasesOf } from "../../src/ui/phases.ts";
+
+const run = (startedAt: string) => ({ generation: 1, accountId: "a", startedAt });
+const phase = (id: string, status: string, more: object = {}) => ({ id, name: id[0]!.toUpperCase() + id.slice(1), status, ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
+const task = (phases: Phase[], more: object = {}) => ({
+  id: "t", stage: "open", onlyReads: false, design: { latest: { number: 2 }, publication: { revision: 2 } }, plan: { merged: [], words: [] }, requests: [], phaseDetails: phases, artifacts: [], ...more,
+}) as unknown as Task;
+const github = { upstream: { host: "github.com" } } as Project;
+const flag = (id: string, title: string, reached: boolean[]) => ({ linkId: `l-${id}`, artifact: { id, title, icon: "flag", steps: reached.map((is, i) => ({ title: `Step ${i + 1}`, reached: is })) } });
+const says = (of: Task, project?: Project) => phasesOf(of, project).map(({ word, steps }) => `${word}: ${steps.map((step) => `${step.word}${step.says ? ` ${step.says}` : ""} ${step.is}`).join(", ")}`);
+
+test("a task has only the phases that it needs", () => {
+  const work = [phase("implement", "working"), phase("review", "blocked")];
+  assert.deepEqual(says(task(work)), ["Design: Written r2 past, Approved r2 past", "Build: Implement now, Review later, Your OK later, Merged later"]);
+  assert.deepEqual(says(task(work, { design: { latest: { number: 1 } } })), ["Design: Written r1 past, Your yes now", "Build: Implement later, Review later, Your OK later, Merged later"]);
+  assert.deepEqual(says(task(work, { design: { latest: { number: 3 }, publication: { revision: 2 }, edit: {} } }))[0], "Design: Written r3 past, Approved r2 past, Your next yes now");
+  assert.deepEqual(says(task([phase("look", "working")], { onlyReads: true, review: {} })), ["Review: Look now, Your OK later"], "a review of somebody else's change has no design to work out");
+});
+
+test("a pull request is one step until it is merged, with its number", () => {
+  const done = [phase("implement", "done")];
+  const build = (more: object) => says(task(done, more), github)[1];
+  assert.equal(build({}), "Build: Implement past, Your OK past, Pull request now, Merged later");
+  assert.equal(build({ pullRequest: { state: "opened", resultId: "res-implement", number: 7 } }), "Build: Implement past, Your OK past, Pull request #7 now, Merged later");
+  assert.equal(build({ pullRequest: { state: "opened", resultId: "res-implement", number: 7 }, plan: { merged: ["res-implement"], words: [] } }), "Build: Implement past, Your OK past, Pull request #7 past, Merged past");
+});
+
+test("the rollout has the steps that the flag reports, and without one only what somebody said", () => {
+  const work = [phase("implement", "done")];
+  const rollout = (more: object) => says(task(work, more)).at(-1);
+  assert.equal(rollout({ artifacts: [flag("f", "New timer", [true, false, false])] }), "Rollout: Step 1 past, Step 2 now, Step 3 later");
+  assert.equal(rollout({ artifacts: [flag("f", "New timer", [false, false])] }), "Rollout: Step 1 later, Step 2 later", "nothing is at work on a flag that is off");
+  assert.equal(rollout({ artifacts: [flag("f", "One", [true]), flag("g", "Two", [false])] }), "Rollout: One: Step 1 past, Two: Step 1 later");
+  assert.equal(rollout({ plan: { merged: [], words: [], flag: "timer" } }), "Rollout: On for some people later, On for everyone later");
+  assert.equal(phasesOf(task(work), undefined).length, 2, "without a flag there is no rollout");
+});
+
+test("a phase offers the last conversation that is no reviewer's", () => {
+  const talk = (of: Task) => phasesOf(of, undefined).find(({ key }) => key === "build")?.talk?.id;
+  const work = [phase("implement", "done", { run: run("2026-12-21T09:00:00Z") }), phase("verify", "done", { run: run("2026-12-21T10:00:00Z") }), phase("review", "working", { review: true, run: run("2026-12-21T11:00:00Z") })];
+  assert.equal(talk(task(work)), "verify");
+  assert.equal(talk(task([phase("implement", "ready")])), undefined);
+  assert.equal(isReviewer(task(work), work[2]!), true);
+  assert.equal(talk(task(work, { review: {} })), "review", "there the review is the work of the task");
+});
+
+test("what the inbox names is one step of the timeline", () => {
+  const of = task([phase("implement", "done"), phase("review", "result")], { pullRequest: { artifactId: "pr" }, artifacts: [flag("f", "Flag", [true])] });
+  const at = (item: object) => asksAt(of, item as InboxItem);
+  assert.equal(at({ kind: "approve_design" }), "design");
+  assert.equal(at({ kind: "question", phaseId: "implement" }), "phase-implement");
+  assert.equal(at({ kind: "result", phaseId: "review" }), "ok");
+  assert.equal(at({ kind: "news", artifactId: "pr" }), "pull-request");
+  assert.equal(at({ kind: "news", artifactId: "f" }), "rollout");
+  assert.equal(at({ kind: "news", artifactId: "ticket" }), undefined);
+});

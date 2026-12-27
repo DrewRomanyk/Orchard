@@ -392,7 +392,7 @@ test("a result says that its checks are older ones, and other ones withdraw acce
   await expect(dock(page).getByText("Changed while you were here: the checks of the project")).toBeVisible();
   await expect(accept).toHaveAttribute("aria-disabled", "true");
   await audit(page);
-  await result.getByRole("button", { name: /^Checks/ }).click();
+  await result.getByRole("link", { name: /^Checks/ }).click();
   await expect(page.getByRole("group", { name: "Older checks" })).toBeVisible();
 });
 

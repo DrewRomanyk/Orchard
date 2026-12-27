@@ -36,7 +36,7 @@ import type { TaskView } from "./Task.tsx";
  * What stands for the task in the bar on top: the way to the next decision, what one looks up, and what one does seldom.
  * With large text on a small phone there is no room for the second, and it stands in the menu.
  */
-export function TaskBar(of: { task: Task; view: TaskView; phase: Phase | undefined; design: Reads | undefined }) {
+export function TaskBar(of: { task: Task; view: TaskView; phase: Phase | undefined; design: Reads }) {
   const { task } = of;
   return (
     <BarEnd>
@@ -103,7 +103,7 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
   const { publication, edit } = task.design;
   const items: (Item | false | undefined)[][] = [
     [
-      design && !edits && { key: "exact", name: design.exact ? "Read the design as usual" : "Show the exact text of the design", title: "", ask: design.turn },
+      !edits && { key: "exact", name: design.exact ? "Read the design as usual" : "Show the exact text of the design", title: "", ask: design.turn },
       ...running.map((one): Item => ({ key: `stop ${one.id}`, name: `Stop ${one.name}…`, title: `Stop ${one.name}?`, draw: (close) => <StopNow phase={one} task={task} cancel={close} /> })),
       noted && { key: "note", name: "Leave a note for the worker…", title: `A note for ${noted.name}`, draw: () => <Note phase={noted} task={task} /> },
       phase?.status === "result" && phase.result && !phase.result.decision && { key: "tested", name: "Say what you tested yourself…", title: "What you tested yourself", draw: (close) => <Tested phase={phase} result={phase.result!} reads={!isSent(task)} close={close} /> },

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, step, tapRow, test, takes } from "./orchard.ts";
+import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, tapRow, test, takes, made } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -1262,7 +1262,7 @@ test("files are never shown under another commit", async ({ page, orchard }) => 
 
 test("changes named by an address stay the ones it names", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await page.getByRole("link", { name: /^Changes/ }).click();
   orchard.mock.world.changes.set("a41f09c2be70", orchard.mock.world.changes.get("t-late-build")!);
   newResult(orchard);
   orchard.mock.changed();
@@ -1420,7 +1420,7 @@ test("a link to a revision opens it and keeps the unsaved edit", async ({ page, 
   await orchard.open("tasks/t-replay?show=design");
   await page.getByRole("button", { name: "Edit the design" }).click();
   await page.getByRole("textbox", { name: "Design" }).fill("NOT APPROVED");
-  await step(page, "Build").click();
+  await made(page, "Build");
   await page.getByText("What it tried").click();
   await page.getByRole("article").getByRole("button", { name: "r3", exact: true }).click();
   const inspector = page.getByRole("main");
@@ -1555,7 +1555,7 @@ test("a refusal at another step of the same task does not speak of a page one le
   await page.getByRole("radio", { name: /Yes, always/ }).check();
   orchard.mock.slow = 400;
   await page.getByRole("button", { name: "Answer and continue" }).click();
-  await step(page, "Design").click();
+  await page.getByRole("link", { name: "Design", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).not.toContainText("About the page you left");
 });

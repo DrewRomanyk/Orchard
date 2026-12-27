@@ -1,0 +1,97 @@
+import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact } from "../api/types.ts";
+import { counts, outside } from "./points.ts";
+import { isLast, wayOf, type WayStep } from "./way.ts";
+
+/** One step in a phase of the timeline. What a workflow calls a phase, one run of an agent with its result, is a step here. */
+export interface PhaseStep {
+  key: string;
+  word: string;
+  is: WayStep["is"];
+  /** What of it stands at its end, such as the revision that was approved. */
+  says?: string;
+  phase?: Phase;
+}
+
+export interface TaskPhase {
+  key: "design" | "build" | "rollout";
+  word: string;
+  steps: PhaseStep[];
+  /** Whose conversation this phase has. A reviewer has none to offer: what counts is what it found. */
+  talk?: Phase;
+}
+
+export const isFlag = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "flag";
+export const flagsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isFlag(artifact));
+export const hasRollout = (task: Task): boolean => task.plan.flag !== undefined || flagsOf(task).length > 0;
+
+/** Whether an agent only reviewed what others of this task made. The review of somebody else's change is the work of its task. */
+export const isReviewer = (task: Task, phase: Phase): boolean => phase.review === true && !task.review;
+
+const talkOf = (task: Task): Phase | undefined => task.phaseDetails
+  .filter((phase) => phase.run !== undefined && !isReviewer(task, phase))
+  .reduce<Phase | undefined>((last, phase) => (last && last.run!.startedAt > phase.run!.startedAt ? last : phase), undefined);
+
+/**
+ * The phases that this task has, each with its steps. Until a workflow says itself which of its steps belong together, all of
+ * them are the phase "Build". Working out a design comes before it, and a flag of the task after it.
+ */
+export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
+  const talk = talkOf(task);
+  return [
+    // Nobody works out a design to review a change of somebody else.
+    ...(task.review ? [] : [{ key: "design", word: "Design", steps: designSteps(task) } as const]),
+    { key: "build", word: task.review ? "Review" : "Build", steps: buildSteps(task, project), ...(talk && { talk }) },
+    ...(hasRollout(task) ? [{ key: "rollout", word: "Rollout", steps: rolloutSteps(task) } as const] : []),
+  ];
+}
+
+function designSteps({ design: { latest, publication, edit } }: Task): PhaseStep[] {
+  return [
+    { key: "written", word: "Written", is: "past", says: `r${latest.number}` },
+    ...(publication ? [{ key: "approved", word: "Approved", is: "past", says: `r${publication.revision}` } as const] : []),
+    ...(!publication || edit ? [{ key: "design", word: publication ? "Your next yes" : "Your yes", is: "now" } as const] : []),
+  ];
+}
+
+function buildSteps(task: Task, project: Project | undefined): PhaseStep[] {
+  const way = wayOf(task, project).filter(({ at }) => at !== "design");
+  return way.flatMap(({ at, key, word, is }): PhaseStep[] => {
+    if (typeof at !== "string") return [{ key, word, is, phase: task.phaseDetails.find(({ id }) => id === at.phase)! }];
+    if (at !== "pull-request") return at === "reviewers" ? [] : [{ key, word, is }];
+    // What happens to it at GitHub stands on its own bar, so here it is one step until it is merged.
+    const waits = way.some((one) => one.at === "reviewers" && one.is === "now");
+    const { pullRequest: sent } = task;
+    return [{ key, word, is: waits ? "now" : is, ...(sent?.number !== undefined && { says: `#${sent.number}` }) }];
+  });
+}
+
+const POINT = { merged: "Merged", flag_some: "On for some people", flag_everyone: "On for everyone" };
+
+function rolloutSteps(task: Task): PhaseStep[] {
+  const known = flagsOf(task).filter(({ artifact }) => artifact.steps.length > 0);
+  const several = known.length > 1;
+  const own = known.flatMap(({ artifact: { id, title, steps } }) => {
+    const next = steps.findIndex(({ reached }) => !reached);
+    return steps.map((step, i): PhaseStep => ({
+      key: `${id}-${i}`, word: several ? `${title}: ${step.title}` : step.title, is: step.reached ? "past" : i === next && next > 0 ? "now" : "later",
+    }));
+  });
+  if (own.length > 0) return own;
+  const about = { resultId: task.phaseDetails.findLast((phase) => isLast(task, phase))?.result?.id ?? "", flag: task.plan.flag };
+  // Nobody linked the flag, so all that is known is what somebody said about it.
+  return outside(task.plan.flag).filter((point) => point !== "merged")
+    .map((point) => ({ key: point, word: POINT[point], is: counts(task.plan.words, about, point) === "reached" ? "past" : "later" }));
+}
+
+/** The step that something in the inbox is about. */
+export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem, "kind" | "phaseId" | "artifactId">): string | undefined {
+  if (kind === "approve_design") return "design";
+  if (artifactId !== undefined) {
+    if (artifactId === task.pullRequest?.artifactId) return "pull-request";
+    return flagsOf(task).some(({ artifact }) => artifact.id === artifactId) ? "rollout" : undefined;
+  }
+  if (kind === "pull_request" || kind === "wish") return "pull-request";
+  const phase = task.phaseDetails.find(({ id }) => id === phaseId);
+  if ((kind === "result" || kind === "branch") && phase && isLast(task, phase)) return "ok";
+  return phase && `phase-${phase.id}`;
+}

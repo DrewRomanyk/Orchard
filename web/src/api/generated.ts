@@ -612,6 +612,13 @@ export type ArtifactNews = {
  */
 export type ArtifactState = "new" | "known" | "unknown" | "gone";
 
+export type ArtifactStep = {
+  title: string,
+  reached: boolean,
+  /** The name of the field that says more about it. */
+  shows?: string,
+};
+
 export type ArtifactSummary = {
   id: string,
   kindId: string,
@@ -625,6 +632,11 @@ export type ArtifactSummary = {
    */
   reading: number,
   fields: Array<ArtifactField>,
+  /**
+   * Its way from the beginning to the end, as its kind says it. Empty for a kind that names none,
+   * and before the first reading.
+   */
+  steps: Array<ArtifactStep>,
   links: Array<ArtifactLink>,
   /** How many of its actions wait for the owner. */
   asks: number,
@@ -2645,6 +2657,8 @@ export type Phase = {
   /** Absent if no answer lets it go on by itself, and once it did. */
   goesOn?: GoesOn,
   run?: Run,
+  /** Present if it is the independent review of what earlier phases changed. */
+  review?: boolean,
   save?: Save,
   result?: PhaseResult,
   /**
@@ -4888,7 +4902,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
-  ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   AskedNews: { state: "AskedState" },
   AskedOnce: { state: "AskedState", why: "AskedWhy" },
   AskedOutside: { state: "AskedState", tries: "AskedOnce", why: "AskedWhy", stopped: "AskedStop" },

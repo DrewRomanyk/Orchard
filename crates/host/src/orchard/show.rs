@@ -752,6 +752,7 @@ fn phase(
         purpose: full.purpose.clone(),
         proof: full.proof.clone(),
         read_only: full.read_only,
+        review: full.review.then_some(true),
         status: status(line.status),
         blocked_by: match line.status {
             Status::Blocked(why) => Some(match why {

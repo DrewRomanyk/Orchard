@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, dock, expect, more, needsYou, standing, startLater, step, test, takes } from "./orchard.ts";
+import { audit, dock, expect, more, needsYou, standing, startLater, step, test, takes, made } from "./orchard.ts";
 
 const wide = () => test.info().project.name === "desktop";
 
@@ -201,7 +201,7 @@ test("approve exactly the revision on screen after a protected edit", async ({ p
   await expect(standing(page)).toContainText("Ready to continue");
   await page.getByRole("region", { name: "What else there is" }).getByRole("link", { name: /Should the journey/ }).click();
   await expect(page.getByRole("article", { name: /Should the journey/ })).toContainText("Closed without an answer. You approved r4.");
-  await step(page, "Design").click();
+  await page.getByRole("link", { name: "Design", exact: true }).click();
   await expect(design).toContainText("Approved r4");
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ revision: 4, publication: 1, closes: [{ id: "req-point", version: 1 }] });
@@ -236,7 +236,7 @@ test("edit a design, and see which work an approval would stop", async ({ page, 
   await expect(approve).toContainText("Review on Claude Code. It waits until you continue it.");
   await later.click();
   await expect(standing(page)).toContainText("Ready to continue");
-  await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
+  await expect(step(page, "Review")).toHaveAttribute("aria-current", "step");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ revision: 2, stops: [{ phaseId: "t-pays-review" }] });
 });
 
@@ -303,11 +303,11 @@ test("continue shows what was left, and the log is there for who wants it", asyn
   const go = dock(page).getByRole("button", { name: "Continue with Codex" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
 
-  await next.getByRole("button", { name: "See what was set aside" }).click();
+  await next.getByRole("link", { name: "See what was set aside" }).click();
   await expect(page.getByRole("main")).toContainText("Unfinished edits from after the last save.");
   await expect(page.getByRole("main")).toContainText("TODO same date for every file");
   await page.goBack();
-  await expect(next.getByRole("button", { name: "See what was set aside" })).toBeFocused();
+  await expect(next.getByRole("link", { name: "See what was set aside" })).toBeFocused();
   // It failed, so what it did is open.
   await expect(page.getByRole("log")).toContainText("Usage limit reached. It resets at 23:40.");
   await go.click();
@@ -321,7 +321,7 @@ test("accepting a commit over a failed check takes a second, plain step", async 
   await orchard.open("tasks/t-late");
   await expect(result(page)).toContainText("Recovery journey failed");
   await expect(result(page)).toContainText("Not tried with two Orchards on one computer.");
-  await result(page).getByRole("button", { name: /^Checks/ }).click();
+  await result(page).getByRole("link", { name: /^Checks/ }).click();
   const main = page.getByRole("main");
   await expect(main).toContainText("late_save_after_restart ... FAILED");
   await expect(main).toContainText("Outdated claim");
@@ -337,7 +337,7 @@ test("accepting a commit over a failed check takes a second, plain step", async 
   await expect(dock(page)).toContainText("The checks do not support this commit. Recovery journey failed.");
   await dock(page).getByRole("button", { name: "Accept despite the checks", exact: true }).click();
   await expect(standing(page)).toContainText("Ready to start");
-  await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
+  await expect(step(page, "Review")).toHaveAttribute("aria-current", "step");
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", commit: "a41f09c2be70", publication: 1, despiteChecks: true });
 });
 
@@ -362,7 +362,7 @@ test("what the worker did not show leads to a test of one's own, and what that s
   await dock(page).getByRole("button", { name: "Accept despite the checks…" }).click();
   await expect(result(page).getByRole("group", { name: "What you tested yourself" })).toContainText("139 pass");
   await dock(page).getByRole("button", { name: "Accept despite the checks", exact: true }).click();
-  await step(page, "Build").click();
+  await made(page, "Build");
   await expect(result(page).getByRole("group", { name: "What you tested yourself" })).toContainText("The browser tests: 139 pass.");
   expect(orchard.sent()[0]!.body).toMatchObject({ decision: "accept", note: "The browser tests: 139 pass." });
   // Decided, it asks for nothing any more.
@@ -408,7 +408,7 @@ test("ask for changes in one tap, and the worker goes on with the words", async 
   orchard.mock.changed([task.id], []);
   await expect(result(page).getByRole("group", { name: "With the note" }).getByRole("listitem")).toHaveCount(2);
   // The next result may have the same commit, but these claims were for the one that went back.
-  await result(page).getByRole("button", { name: /^Checks/ }).click();
+  await result(page).getByRole("link", { name: /^Checks/ }).click();
   await expect(page.getByRole("main")).toContainText("Outdated claimFor an earlier result of a41f09c");
 });
 
@@ -429,7 +429,7 @@ test("reopen a finished phase, and the later one waits", async ({ page, orchard 
   await window.getByRole("button", { name: "Reopen Build" }).click();
   await expect(window).toHaveCount(0);
   await expect(standing(page)).toContainText("Ready to continue");
-  await expect(step(page, "Build")).toHaveAttribute("aria-current", "page");
+  await expect(step(page, "Build")).toHaveAttribute("aria-current", "step");
   await expect(page.getByRole("list", { name: "The way of this task" })).toContainText("Review, later");
   expect(orchard.sent()[0]!.body.undoes).toEqual([undone]);
 });
@@ -461,7 +461,7 @@ test("the offline message stays in sight on every page of a task", async ({ page
   await orchard.open("tasks/t-late");
   await expect(result(page)).toBeVisible();
   // They are read before, because nothing new can be read then.
-  await result(page).getByRole("button", { name: /^Checks/ }).click();
+  await result(page).getByRole("link", { name: /^Checks/ }).click();
   await expect(page.getByRole("main")).toContainText("late_save_after_restart ... FAILED");
   await page.goBack();
   orchard.mock.stop();
@@ -472,7 +472,7 @@ test("the offline message stays in sight on every page of a task", async ({ page
     return !el.contains(document.elementFromPoint(box.left + 5, box.top + 5));
   });
   expect(await covered()).toBe(false);
-  await result(page).getByRole("button", { name: /^Checks/ }).click();
+  await result(page).getByRole("link", { name: /^Checks/ }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Checks");
   for (const scrolled of [0, 100_000]) {
     await page.evaluate((y) => scrollTo(0, y), scrolled);
@@ -546,7 +546,7 @@ test("text from a worker stays text", async ({ page, orchard }) => {
 test("Back from the changes gives your place back", async ({ page, orchard }) => {
   orchard.mock.phase("t-late-build")[0].result!.summary = Array.from({ length: 60 }, (_, i) => `Line ${i}.`).join("\n\n");
   await orchard.open("tasks/t-late");
-  const link = result(page).getByRole("button", { name: /^Changes/ });
+  const link = result(page).getByRole("link", { name: /^Changes/ });
   await link.scrollIntoViewIfNeeded();
   const before = await page.evaluate(() => scrollY);
   expect(before).toBeGreaterThan(100);

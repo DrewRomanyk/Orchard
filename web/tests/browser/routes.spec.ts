@@ -1,4 +1,4 @@
-import { expect, needsYou, sidebar, step, test } from "./orchard.ts";
+import { expect, needsYou, sidebar, step, test, made } from "./orchard.ts";
 
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
 type Address = [address: string, heading: string, place: string | undefined];
@@ -166,7 +166,7 @@ test("a code opened later is gone from the address before the page is drawn for 
 test("after loading the page again, Back still leads from the changes to the result", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   const title = page.locator("h1");
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await page.getByRole("link", { name: /^Changes/ }).click();
   await expect(title).toHaveText("Changes");
   const steps = await page.evaluate(() => history.length);
   await page.reload();
@@ -180,9 +180,9 @@ test("after loading the page again, Back still leads from the changes to the res
 
 test("the changes of a phase lead back to that phase, and its step to the phase itself", async ({ page, orchard }) => {
   await orchard.open("tasks/t-pays");
-  await step(page, "Build").click();
-  await expect(step(page, "Build")).toHaveAttribute("aria-current", "page");
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await made(page, "Build");
+  await expect(step(page, "Build")).toHaveAttribute("aria-current", "step");
+  await page.getByRole("link", { name: /^Changes/ }).click();
   await expect(page.locator("h1")).toHaveText("Changes");
   expect(page.url()).toContain("phase=t-pays-build");
   await page.goBack();
@@ -212,9 +212,9 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   await rightChanges();
 
   await page.goto(`${orchard.url}?via=test#/tasks/t-late?show=design`);
-  await expect(step(page, "Design")).toHaveAttribute("aria-current", "page");
+  await expect(step(page, "Design")).toHaveAttribute("aria-current", "step");
   await page.reload();
-  await expect(step(page, "Design")).toHaveAttribute("aria-current", "page");
+  await expect(step(page, "Design")).toHaveAttribute("aria-current", "step");
 });
 
 for (const [where, address, heading] of [
@@ -242,11 +242,11 @@ for (const [where, address, heading] of [
 
     // The page still changes the address by itself in the new session, and Back works.
     await page.goto(`${orchard.url}#/tasks/t-pays`);
-    await step(page, "Build").click();
-    await expect(step(page, "Build")).toHaveAttribute("aria-current", "page");
+    await made(page, "Build");
+    await expect(step(page, "Build")).toHaveAttribute("aria-current", "step");
     expect(page.url()).toContain("phase=t-pays-build");
     await page.goBack();
-    await expect(step(page, "Review")).toHaveAttribute("aria-current", "page");
+    await expect(step(page, "Review")).toHaveAttribute("aria-current", "step");
     await page.goBack();
     await expect(title).toHaveText(heading);
   });

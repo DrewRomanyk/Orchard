@@ -125,7 +125,7 @@ test("a page that arrives leaves the open sidebar its focus", async ({ page, orc
 test("the browser's Back closes the changes behind the open sidebar, which keeps its focus", async ({ page, orchard }) => {
   test.skip(!phone(), "Only a small screen has it in a drawer.");
   await orchard.open("tasks/t-late");
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await page.getByRole("link", { name: /^Changes/ }).click();
   await expect(title(page)).toHaveText("Changes");
   await expect(title(page)).toBeFocused();
   const link = (await sidebar(page)).getByRole("link", { name: "All work" });

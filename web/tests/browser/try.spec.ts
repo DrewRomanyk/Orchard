@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { Preview } from "../../src/api/types.ts";
 import { DECIDED } from "../../mock/previews.ts";
-import { audit, dock, expect, step, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, test, type Orchard, made } from "./orchard.ts";
 
 const card = (page: Page) => page.getByRole("region", { name: "Result of Build" });
 const part = (page: Page) => card(page).getByRole("region", { name: "Try it yourself" });
@@ -175,7 +175,7 @@ test("a decided or replaced result has no link any more, and only one that waits
   mock.changed([task.id], []);
   await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
-  await step(page, "Build").click();
+  await made(page, "Build");
   await expect(card(page)).toContainText("Accepted by");
   await expect(link(page)).toHaveCount(0);
   await expect(part(page)).toContainText("It is being stopped.");

@@ -21,9 +21,10 @@ import { ProjectPage } from "./screens/Project.tsx";
 import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
+import { MadePanel } from "./screens/Shown.tsx";
 import { TaskPage } from "./screens/Task.tsx";
 import { TaskPanel } from "./screens/TaskFacts.tsx";
-import { NewThreadPage, ThreadPage, ThreadsPage } from "./screens/Threads.tsx";
+import { NewThreadPage, ThreadPage, ThreadPanel, ThreadsPage } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
 import { isFull, returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
@@ -82,6 +83,10 @@ const PANELS: Record<string, { name: string; fills?: true; draw: (of: string) =>
   task: { name: "This task", draw: (task) => <TaskPanel key={task} id={task} /> },
   action: { name: "Action", draw: (of) => <KindActionPanel key={of} of={of} /> },
   phase: { name: "Your decision", draw: (of) => <PhasePanel key={of} of={of} /> },
+  talk: { name: "Conversation", fills: true, draw: (of) => <MadePanel key={of} what="talk" of={of} /> },
+  changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },
+  checks: { name: "Checks", fills: true, draw: (of) => <MadePanel key={of} what="checks" of={of} /> },
+  thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
 function panelIn(place: Place): Panel | undefined {

@@ -85,7 +85,7 @@ test("with text twice as large, nothing covers the title of the changes", async 
   await twice(page);
   await page.setViewportSize({ width: 1024, height: 800 });
   await orchard.open("tasks/t-late");
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await page.getByRole("link", { name: /^Changes/ }).click();
   await expect(page.getByRole("complementary")).toHaveCount(0);
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveText("Changes");

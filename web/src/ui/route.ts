@@ -72,6 +72,9 @@ const spots = new Map<string, Spot>();
 const listeners = new Set<() => void>();
 let place = parse("");
 let entry: Entry = { key: "", at: 0 };
+let returned = false;
+/** Whether the owner came to this address by Back or Forward. The page is put where it was then. */
+export const cameBack = (): boolean => returned;
 /** The step that Forward ends at. */
 let last = 0;
 /** After loading the page again only the browser knows whether there is one, if it is new enough to say so. */
@@ -129,6 +132,7 @@ export function openAddress(later: (code: string) => void): string | undefined {
   addEventListener("popstate", () => {
     leave();
     const old = known();
+    returned = old !== undefined;
     entry = old ?? { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash };
     if (!old || browser()?.canGoForward === false) last = entry.at;
     if (!old) history.replaceState(entry, "");
@@ -175,6 +179,7 @@ export function returnToSpot(stayed: boolean): (() => void) | undefined {
 /** `opened` marks a step that Back should undo. While the page stays the same, so does the panel beside it, unless it is what `closes`. */
 export function go(to: string, { replace = false, opened, closes = false }: { replace?: boolean; opened?: boolean; closes?: boolean } = {}): void {
   const [beside, next] = [place.query.get(PANEL), parse(to)];
+  returned = false;
   if (beside !== null && !closes && !next.query.has(PANEL) && next.path.join("/") === place.path.join("/")) to = withPanel(to, beside);
   if (replace) {
     entry = { ...entry, ...(opened === undefined ? {} : { opened }) };

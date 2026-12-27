@@ -68,40 +68,46 @@ export function wayOf(task: Task, project: Project | undefined): WayStep[] {
 /** What comes after the step that the task is at. */
 export const nextIn = (way: WayStep[]): WayStep[] => way.filter(({ is }) => is === "later");
 
-const TABS = ["changes", "checks"] as const;
-/** What opens from a step on a page of its own, and is about one phase. */
-export type Tab = (typeof TABS)[number];
 const STEPS = ["design", "ok", "pull-request", "reviewers", "merged"] as const;
+/** What had the place of the page once and stands beside it now, by its name in the address. */
+const MADE = { changes: "changes", checks: "checks", log: "talk" } as const;
 
-interface Placed {
+export interface Placed {
+  /** What the task is at. Only this has the bar at the bottom. */
   at: At;
-  tab?: Tab;
-  /** What the agent did is open. */
-  log?: true;
   phase: Phase | undefined;
+  /** The phase that the address names. */
+  named?: Phase | undefined;
+  /** The part of the page that the address leads to, unless that is what is asked of the owner. */
+  leads?: "design" | "changes" | "rollout" | undefined;
+  /** What the address wants beside the page. */
+  made?: { what: (typeof MADE)[keyof typeof MADE]; phase: Phase };
 }
 
-/** Where an address leads. Every address that a task ever had still leads somewhere. */
-export function placeIn(task: Task, project: Project | undefined, params: URLSearchParams): Placed {
+/** Where an address leads. Every address that a task ever had still leads somewhere. While the owner `edits` the design, that can have the bar. */
+export function placeIn(task: Task, project: Project | undefined, params: URLSearchParams, edits = false): Placed {
   const named = task.phaseDetails.find((phase) => phase.id === params.get("phase"));
   const asked = task.requests.find((request) => request.id === params.get("question"));
   const asking = asked && task.phaseDetails.find((phase) => phase.id === asked.phaseId);
   const now = nowAt(task, project);
   const own = named ?? asking;
-  const current = open(task)[0] ?? lastOf(task);
+  const phase = open(task)[0] ?? lastOf(task);
   // Both were names of what is on the page now.
   const show = params.get("show") ?? params.get("view") ?? params.get("beside");
-  const about = own ?? (show === "ok" ? lastOf(task) : current);
-  const step = STEPS.find((one) => one === show);
-  if (step) return { at: step, phase: about };
-  const tab = TABS.find((one) => one === show);
-  const home = (phase: Phase): At => (["result", "done"].includes(phase.status) && isLast(task, phase) ? "ok" : { phase: phase.id });
-  if (tab) return { at: about ? home(about) : now, tab, phase: about };
-  if (show === "log" && about) return { at: { phase: about.id }, log: true, phase: about };
-  if (params.has("send")) return { at: task.pullRequest?.state === "opened" ? "reviewers" : "pull-request", phase: current };
-  if (params.has("text")) return { at: "ok", phase: lastOf(task) };
-  if (own) return { at: asking ? { phase: own.id } : home(own), phase: own };
+  if (show !== null && Object.hasOwn(MADE, show)) {
+    const about = own ?? phase;
+    if (about) return { at: now, phase, named, made: { what: MADE[show as keyof typeof MADE], phase: about } };
+  }
+  const newer = task.design.edit !== undefined && task.stage !== "dropped";
+  if (show === "design") {
+    const at = newer || edits && task.stage !== "dropped" ? "design" : now;
+    return { at, phase, named, leads: at === "design" && !params.has("rev") && !params.has("read") ? undefined : "design" };
+  }
   // A newer revision waits. Whatever the worker needs from the owner comes first.
-  const waits = task.design.edit !== undefined && task.stage !== "dropped" && !["asks", "result", "stopped"].includes(current?.status ?? "");
-  return { at: waits ? "design" : now, phase: current };
+  const waits = newer && !own && show === null && !["asks", "result", "stopped"].includes(phase?.status ?? "");
+  const at = waits ? "design" : now;
+  if (show === "rollout") return { at, phase, named, leads: "rollout" };
+  const step = STEPS.find((one) => one === show);
+  const over = own && !asking && (own.id !== phase?.id || own.result?.decision) && (own.result || own.save);
+  return { at, phase, named: own, leads: show === "build" || over || step && step !== at ? "changes" : undefined };
 }

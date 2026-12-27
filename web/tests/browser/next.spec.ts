@@ -9,7 +9,7 @@ const said = (page: Page) => page.locator("p.unseen[role=status]");
 const title = (page: Page) => page.locator("#main h1");
 /** The page is at this step, and the keyboard at its beginning. */
 async function isAt(page: Page, name: string): Promise<void> {
-  await expect(step(page, name)).toHaveAttribute("aria-current", "page");
+  await expect(step(page, name)).toHaveAttribute("aria-current", "step");
   await expect(title(page)).toBeFocused();
   await expect(title(page)).toBeInViewport();
 }

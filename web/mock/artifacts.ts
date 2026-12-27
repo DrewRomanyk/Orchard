@@ -15,10 +15,13 @@ const PULL = "orchard/pull-request";
 const FLAG = "orchard/flag-file";
 const HERE = "https://github.example/orchard/orchard/pull/482";
 
+interface Step { title: string; shows?: string; reached: T.Condition[][] }
+
 /** What stands in the `kind.json` of a kind, as far as the mock reads it. */
 interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "description" | "reaches" | "finds"> {
   name: string; place?: T.KindPlace; parts?: T.KindParts; command: string[]; token?: string[]; moments?: string[]; creates?: Pick<T.KindAction, "title" | "says" | "changes" | "risk" | "seenByOthers" | "canBeUndone"> & { input: Pick<T.KindInput, "name" | "title" | "type">[] };
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
+  steps?: Step[];
   entries?: T.KindEntry[];
   events: T.KindEvent[];
   actions: (Omit<T.KindAction, "input" | "suggests" | "always" | "possibleIf" | "canAsk" | "later" | keyof typeof PLAIN> & { canAsk?: boolean; choices?: T.KindChoice[]; later?: { minutes?: number }; input: (Omit<T.KindInput, "values" | "valueTitles" | "optional" | "entries"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean; entries?: string[] })[]; suggests?: T.Condition[]; always?: T.Condition[]; possibleIf?: T.Condition[]; sets?: string[] })[];
@@ -55,6 +58,15 @@ function kinds(): T.Kind[] {
     fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" } }], entries: [], events: [],
     actions: [{ ...PLAIN, shown: "k-ticket-1", canAsk: false, name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], possibleIf: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, entries: [], startsWith: "column" }] }],
   }];
+}
+
+/** Its way, as its kind says it. The mock knows no way of a kind of somebody else. */
+const STEPS = Object.fromEntries(["pull-request", "flag-file"].map((name) => [manifest(name).name, manifest(name).steps ?? []]));
+function stepsOf({ kindId, fields, reading }: Pick<T.ArtifactSummary, "kindId" | "fields" | "reading">): T.ArtifactStep[] {
+  const steps = reading === 0 ? [] : STEPS[kindId] ?? [];
+  const is = ({ reached }: Step) => reached.some((all) => all.every((one) => holds(fields, one) === true));
+  const over = steps.length > 0 && is(steps.at(-1)!);
+  return steps.map((step) => ({ title: step.title, reached: over || is(step), ...(step.shows !== undefined && { shows: step.shows }) }));
 }
 
 const TONES = Object.fromEntries(["pull-request", "flag-file"].map((name) => [manifest(name).name, Object.fromEntries(manifest(name).fields.map((field) => [field.name, field.tones ?? {}]))]));
@@ -221,7 +233,7 @@ export class Artifacts {
 
   #summary(one: Kept): T.ArtifactSummary {
     const { entries: _, more: _m, news, actions, data: _d, beganAgainAt: _b, over: _o, seen, ...rest } = one;
-    return { ...rest, asks: actions.filter(needs).length, unseen: news.filter(({ id, actionId }) => actionId === undefined && id > seen).length };
+    return { ...rest, steps: stepsOf(one), asks: actions.filter(needs).length, unseen: news.filter(({ id, actionId }) => actionId === undefined && id > seen).length };
   }
 
   list = (): T.ArtifactSummary[] => [...this.all.values()].map((one) => this.#summary(one));

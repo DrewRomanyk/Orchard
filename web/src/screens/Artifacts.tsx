@@ -9,6 +9,7 @@ import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
 import { firstFields, whatItIs } from "../ui/kinds.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
+import { isFlag } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
@@ -25,25 +26,11 @@ export interface Opens {
   to: (id: string) => string;
 }
 
-/** Stands on the task. While somebody works on it, that is one quiet `line`. */
-export function ArtifactsPart({ task, line = false, ...opens }: Opens & { task: Task; line?: boolean }) {
+/** Whatever is linked to the task and has no part of its own on the page. */
+export function ArtifactsPart({ task, ...opens }: Opens & { task: Task }) {
   const [adds, add] = useState(false);
-  // That one stands with its step.
-  const all = task.artifacts.filter(({ artifact }) => artifact.id !== task.pullRequest?.artifactId);
+  const all = task.artifacts.filter(({ artifact }) => artifact.id !== task.pullRequest?.artifactId && !isFlag(artifact));
   if (!all.length) return null;
-  if (line) {
-    return (
-      <section aria-label="Linked to this task"><ul className="flex list-none flex-wrap items-center gap-x-5 gap-y-1 font-sans text-sm">
-        {all.map(({ linkId, artifact, artifact: { id, icon, asks }, held }) => (
-          <li key={linkId} className="flex min-w-0 items-center gap-2 text-muted-foreground">
-            <KindIcon icon={icon} />
-            <a href={opens.to(id)} onClick={(e) => tapped(e, id, opens.open)} aria-current={id === opens.chosen || undefined} className="min-w-0 truncate text-muted-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center"><Called of={artifact} /></a>
-            {asks + held.length > 0 && <span className="shrink-0"><Sign state="action">Needs you</Sign></span>}
-          </li>
-        ))}
-      </ul></section>
-    );
-  }
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby="artifacts">
       <div className="flex flex-wrap items-center justify-between gap-2">

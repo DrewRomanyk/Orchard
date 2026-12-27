@@ -15,12 +15,9 @@ const Dock = createContext("dock");
 /** Whatever is decided in here, beside a page, is decided at the bottom of this. */
 export const DockBeside = ({ children }: { children: ReactNode }) => <Dock value="dock-beside">{children}</Dock>;
 
-/** Something stands in the place of what the owner decides on: what of the task that is, and the way back. `commit` is whose files or checks they are. */
-export interface Covers { commit: string | undefined; back: string; leave: () => void }
+/** Beside the page stands something else than what the owner decides on, such as older changes: the way back to that. */
+export interface Covers { back: string; leave: () => void }
 export const Covered = createContext<Covers | undefined>(undefined);
-
-/** Leads back to what the owner decides on. */
-export const Uncover = ({ of: { back, leave } }: { of: Covers }) => <Button onClick={leave}>{back}</Button>;
 
 /** Where the page puts what belongs to it into the bar on top. */
 export const BarEndPlace = () => <div id={END} className="ml-auto flex shrink-0 items-center gap-1 pl-2 empty:hidden" />;
@@ -67,20 +64,20 @@ const ACTS = "**:[.act]:flex **:[.act]:flex-row-reverse **:[.act]:flex-wrap **:[
 
 /**
  * What the owner decides here, with what comes next at its left. The filled button stands last, and on a phone on top.
- * `above` has what belongs to the decision, such as a field. While something covers what the decision rests on, there is
- * only the way back, unless everything it rests on stands `here` in the bar.
+ * `above` has what belongs to the decision, such as a field. While the owner looks at something else than it rests on, there
+ * is only the way back.
  */
-export function Decide({ next, above, here = false, children }: { next?: ReactNode; above?: ReactNode; here?: boolean; children?: ReactNode }) {
+export function Decide({ next, above, children }: { next?: ReactNode; above?: ReactNode; children?: ReactNode }) {
   const covered = useContext(Covered);
   // The next decision takes its place, with other buttons.
   useLayoutEffect(() => goes, []);
   return (
     <Into id={useContext(Dock)}>
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
-        {(!covered || here) && above}
+        {!covered && above}
         <div className={`flex items-center justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:items-start @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>
           {next && <p className="flex-1 self-center text-sm text-muted-foreground @max-3xl:hidden">{next}</p>}
-          {covered && !here ? <Uncover of={covered} /> : children}
+          {covered ? <Button onClick={covered.leave}>{covered.back}</Button> : children}
         </div>
       </div>
     </Into>
