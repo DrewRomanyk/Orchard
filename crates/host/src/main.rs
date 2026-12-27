@@ -652,8 +652,9 @@ fn say_what_runs(
             "Start the newer Orchard once, so that it ends them, and stop it again. If one went \
              through a plugin that waits for your yes, first agree to that plugin on the Agents and plans \
              page, because only it can end the agent. If that page asks you to look for an agent, do that \
-             first. If the newer Orchard cannot do that any \
-             more, end their agents yourself.",
+             first. If the newer Orchard cannot do that any more, end their agents yourself. Until then, \
+             start no older program with this data: one that can still read it can count such a run as \
+             stopped, and start a second agent beside the first.",
         ),
         None => (
             "Nobody can read in this data which runs may still work, and the older Orchard will \

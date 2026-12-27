@@ -2778,6 +2778,8 @@ fn nobody_goes_back_while_an_agent_of_the_newer_orchard_works() {
         why.contains("Start the newer Orchard once, so that it ends them, and stop it again."),
         "{why}"
     );
+    let not_so = "start no older program with this data";
+    assert!(why.contains(not_so), "{why}");
     assert_eq!(shop.place.rows(number), newer);
     let notes = shop.place.data().join("private/plugin-notes/p3-1");
     assert!(lives(&agent) && notes.exists());
