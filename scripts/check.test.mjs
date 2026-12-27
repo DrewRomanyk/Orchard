@@ -1,7 +1,7 @@
 // node --test scripts/check.test.mjs
 // What check.mjs would run on each system, and what it makes of how its steps end. It really runs nothing here.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +9,8 @@ import { after as atEnd, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
+// These tests run inside a check themselves, whose settings are not theirs.
+const { ORCHARD_PAGES_ON: _1, ORCHARD_OTHERS_ON: _2, ORCHARD_PAGE_IS_BUILT: _3, RUST_TEST_THREADS: _4, ...own } = process.env;
 let root;
 const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" });
 
@@ -31,7 +33,7 @@ atEnd(() => rmSync(root, { recursive: true }));
 
 function list(system, ...args) {
   const as = `data:text/javascript,Object.defineProperty(process, "platform", { value: "${system}" })`;
-  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", as, "scripts/check.mjs", "--list", ...args], { cwd: root, encoding: "utf8" });
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", as, "scripts/check.mjs", "--list", ...args], { cwd: root, encoding: "utf8", env: own });
   const [steps, leftOut = ""] = stdout.split("\nLeft out, so this is not the whole suite:\n");
   return { status, stderr, said: stdout, leftOut, steps: Object.fromEntries([...steps.matchAll(/^would run {2}(.+?): (?=\S*(?:node|cargo|uv|env|pnpm) )(.+)$/gm)].map(([, name, command]) => [name, command])) };
 }
@@ -93,7 +95,12 @@ test("another change needs no Mac, and nobody says it does", () => {
 
 /** Runs it with a stand-in for each step. `ends` gives for a part of a command its exit code and its report. */
 function run(ends, ...args) {
-  const plan = root + "-plan.json", result = root + "-result.json";
+  return runWith({}, ends, ...args);
+}
+/** `began` has the command of each step in its order. The code of a step can be the part of another one that has to begin before it ends. */
+function runWith(more, ends, ...args) {
+  const plan = root + "-plan.json", result = root + "-result.json", log = root + "-began";
+  writeFileSync(log, "");
   writeFileSync(plan, JSON.stringify(ends));
   const preload = `data:text/javascript,${encodeURIComponent(`
     import cp from "node:child_process";
@@ -104,17 +111,23 @@ function run(ends, ...args) {
     cp.spawn = (command, args, options) => {
       const line = [command, ...args].join(" ");
       const [, code = 0, report] = plan.find(([part]) => line.includes(part)) ?? [];
+      fs.appendFileSync(${JSON.stringify(log)}, line + (options.env.ORCHARD_PAGE_IS_BUILT ? " [built]" : "") + "\\n");
       const file = options.env.PLAYWRIGHT_JSON_OUTPUT_FILE ?? args[args.indexOf("--write") + 1];
       if (report) fs.writeFileSync(file, JSON.stringify(report));
-      return real(process.execPath, ["-e", "process.exit(" + code + ")"], options);
+      const waits = "for (let n = 0; n < 3000; n++) { if (require('fs').readFileSync(" + JSON.stringify(${JSON.stringify(log)}) + ", 'utf8').includes(" + JSON.stringify(code) + ")) process.exit(0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); } process.exit(1)";
+      const child = real(process.execPath, ["-e", typeof code === "string" ? waits : "process.exit(" + code + ")"], options);
+      child.on("exit", () => fs.appendFileSync(${JSON.stringify(log)}, "ended: " + line + "\\n"));
+      return child;
     };
     syncBuiltinESMExports();`)}`;
-  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", preload, "scripts/check.mjs", "--browser", "--write", result, ...args], { cwd: root, encoding: "utf8" });
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["--import", preload, "scripts/check.mjs", "--browser", "--write", result, ...args], { cwd: root, encoding: "utf8", env: { ...own, ...more } });
   assert(existsSync(result), stdout + stderr);
+  const began = readFileSync(log, "utf8").trim().split("\n");
+  rmSync(log);
   const { passed, ...written } = JSON.parse(readFileSync(result, "utf8"));
   rmSync(plan);
   rmSync(result);
-  return { status, said: stdout + stderr, passed, ...written };
+  return { status, said: stdout + stderr, began, passed, ...written };
 }
 const head = () => git("rev-parse", "HEAD").trim();
 /** All that a whole check has, as if it had passed on this commit. */
@@ -161,6 +174,44 @@ test("a step whose tests cannot be told apart failed with all of them", () => {
     assert.equal(status, 1);
     assert(failed["crates/core/src/lib.rs"], JSON.stringify([code, report]));
   }
+});
+
+const LANE = { ORCHARD_PAGES_ON: "0-5", ORCHARD_OTHERS_ON: "6-13" };
+const isOfPages = line => /test:(browser|panel)|web\/scripts\/check/.test(line);
+test("in the lane the page tests run beside the Rust tests, on processors of their own and one after the other", () => {
+  // The Rust tests end only once the last of the page tests began.
+  const began = runWith(LANE, [["rust-tests.mjs --at-once", "test:panel"]]).began.filter(line => !line.startsWith("ended: "));
+  for (const line of began) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
+  assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 8 /);
+  assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:panel"]);
+  // The last one of its side, in a folder of its own, because Playwright empties that.
+  const others = began.filter(line => !isOfPages(line));
+  assert.match(others.at(-1), / test:host .* --output test-results\/host \[built\]$/);
+  for (const line of began.filter(line => line.includes(" test:"))) assert.match(line, / --reporter list,json --workers 4( --output \S+)? \[built\]$/);
+  // While one of them reads the page, no other one may build it.
+  assert.match(began[0], / env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built /);
+  const { notRun } = runWith(LANE, [["web built", 1]]);
+  for (const name of ["journeys/one-tap.rs", "Browser: test:host", "Web"]) assert(notRun.includes(name), name);
+});
+
+test("outside of the lane the page tests run alone", () => {
+  const { began } = run([]);
+  const first = began.findIndex(line => /^pnpm .* test:browser/.test(line));
+  assert(first > 0 && began.slice(0, first).filter(line => line.startsWith("ended: ")).length === first / 2, "all that began before them had ended");
+  assert(!began.some(line => /taskset|--workers|\[built\]/.test(line)));
+});
+
+test("a check that somebody stops ends as a shell says it, and not as one that failed", async () => {
+  mkdirSync(join(root, "slow"));
+  const cargo = execFileSync("which", ["cargo"], { encoding: "utf8", env: own }).trim();
+  writeFileSync(join(root, "slow/cargo"), `#!/bin/sh\n[ "$1" = metadata ] && exec "${cargo}" "$@"\ntouch "${root}/slow/began"\nexec sleep 64\n`, { mode: 0o755 });
+  const child = spawn(process.execPath, ["scripts/check.mjs", "--browser"], { cwd: root, env: { ...own, PATH: `${join(root, "slow")}:${own.PATH}` }, stdio: "ignore" });
+  const ends = new Promise(done => child.on("exit", code => done(code)));
+  const began = join(root, "slow/began");
+  while (!existsSync(began)) await new Promise(done => setTimeout(done, 20));
+  child.kill("SIGTERM");
+  assert.equal(await ends, 143);
+  rmSync(join(root, "slow"), { recursive: true });
 });
 
 test("what waited for a step that failed did not run", () => {
