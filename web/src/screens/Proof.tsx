@@ -1,4 +1,4 @@
-import { Component, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Component, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import type { Evidence, EvidenceFile } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -188,17 +188,22 @@ function Large({ all, one, n, run, onMove, onClose }: { all: Shows[]; one: Shows
   const [raw, setRaw] = useState<number>();
   const [ran, runs] = useState(run ? one.file.id : undefined);
   const { file, before, claim, method, observed, point } = one;
-  const keys = (event: KeyboardEvent) => {
-    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (!step || !all[n + step] || (event.target as Element).closest(OWN_ARROWS)) return;
-    event.preventDefault();
-    onMove(n + step);
-  };
+  // On the whole page, because this is on the screen a moment before it has the focus, and a key counts from then on.
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+      if (!step || !all[n + step] || (event.target as Element).closest(OWN_ARROWS)) return;
+      event.preventDefault();
+      onMove(n + step);
+    };
+    document.addEventListener("keydown", keys);
+    return () => document.removeEventListener("keydown", keys);
+  });
   const title = useRef<HTMLHeadingElement>(null);
   const hasRaw = file.sort === "table" || file.sort === "data" || file.sort === "text";
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent initialFocus={title} onKeyDown={keys} className="h-[calc(100dvh-2rem)] max-w-[min(100%-2rem,82rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-3">
+      <DialogContent initialFocus={title} className="h-[calc(100dvh-2rem)] max-w-[min(100%-2rem,82rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-3">
         <DialogTitle ref={title} tabIndex={-1} className="pr-10 outline-none"><Inert text={claim} /></DialogTitle>
         <div key={file.id} className="grid min-h-0 grid-cols-[minmax(0,1fr)] overflow-auto rounded-md border border-border bg-muted">
           {file.sort === "picture" ? (

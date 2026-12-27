@@ -491,8 +491,8 @@ test("the owner brings in exactly what they read about", async ({ page, orchard 
 });
 
 test("nothing is offered if nothing comes in, and it is said if nobody can tell", async ({ page, orchard }) => {
-  const { panel, bring, go } = await besideContinue(page, orchard, { error: "failed", message: "Git did not answer in time." });
-  await expect(panel).toContainText("Nobody knows whether they fit: Git did not answer in time.");
+  const { panel, bring, go } = await besideContinue(page, orchard, { error: "failed", message: "Git did not answer in time. Orchard goes on asking it, and the answer comes here." });
+  await expect(panel).toContainText("Nobody knows whether they fit: Git did not answer in time. Orchard goes on asking it, and the answer comes here.");
   await bring.check();
   await expect(go).toHaveAttribute("aria-disabled", "false");
   // Then there is nothing to choose either, and only the reason.

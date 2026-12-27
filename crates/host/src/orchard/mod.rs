@@ -192,6 +192,8 @@ pub struct Parts {
     looks: Mutex<HashMap<String, merges::Look>>,
     /// The last answer in each project.
     fits: Mutex<HashMap<String, (fits::Sides, fits::Fits)>>,
+    /// What git is asked about the newer base of each phase.
+    would_bring: Mutex<HashMap<String, newer::Asking>>,
     /// When a start of a task was tried for which a repository was too slow, until the next try.
     too_slow: Mutex<HashMap<(String, first::StartedBy), tokio::time::Instant>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
@@ -399,6 +401,7 @@ impl Orchard {
             offered: Mutex::default(),
             looks: Mutex::default(),
             fits: Mutex::default(),
+            would_bring: Mutex::default(),
             too_slow: Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),

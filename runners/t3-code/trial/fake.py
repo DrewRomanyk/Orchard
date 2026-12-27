@@ -57,7 +57,7 @@ class Fake:
             (self.folder / name).mkdir(parents=True)
         self.data.mkdir(mode=0o700)
         self.projects, self.threads, self.called, self.instead = [], [], [], {}
-        self.hangs_up = False
+        self.hangs_up, self.path = False, os.environ["PATH"]
         # T3 Code has these files open as long as it runs.
         self.notes, self.alone = self.home / "userdata/statev2.sqlite", threading.Lock()
         self.kept = sqlite3.connect(self.notes, check_same_thread=False)
@@ -255,7 +255,7 @@ class Fake:
             input=json.dumps({"call": call, **run, **more}).encode() + b"\n",
             stdout=subprocess.PIPE, timeout=60,
             env={
-                "PATH": os.environ["PATH"], "T3CODE_HOME": str(self.home),
+                "PATH": self.path, "T3CODE_HOME": str(self.home),
                 "ORCHARD_PLUGIN_DATA": str(self.data),
             },
         )

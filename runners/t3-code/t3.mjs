@@ -67,9 +67,6 @@ export const installation = () => label(read("userdata", "environment-id"));
 
 // A clock that was set moves the start of a process, by which ps tells it.
 const CLOCK = 60_000;
-// How long T3 Code takes at most to accept a connection.
-const ACCEPTS_WITHIN = 1000;
-
 /** After a crash the note stays, and somebody else could listen there and get the sign-in. So the
  * process that wrote it has to be there, and not a later one with the same number. A process of
  * another user fails too. */
@@ -130,8 +127,12 @@ async function toT3(place) {
   const { pid } = server(), socket = connect(place);
   await once(socket, "connect");
   socket.on("error", () => {}); // Whoever uses it hears of that, too.
-  for (const until = Date.now() + ACCEPTS_WITHIN; !holds(pid, socket); await sleep(20)) {
-    if (Date.now() < until) continue;
+  // A busy T3 Code takes the connection late. A look can be slow as well, so the last one begins only
+  // after all of that time.
+  for (const until = Date.now() + PATIENCE; ; await sleep(20)) {
+    const isLast = Date.now() >= until;
+    if (holds(pid, socket)) break;
+    if (!isLast) continue;
     socket.destroy();
     throw new Away("T3 Code cannot be reached for sure. Another program may have its address.");
   }
@@ -147,16 +148,23 @@ class Line extends Agent {
 const line = new Line({ keepAlive: true, maxSockets: 1 });
 
 /** Nothing goes to T3 Code but through here, so nothing leaves before its connection is checked.
- * `left` is how long all that is asked may still take together. */
+ * `left` is how long all that is asked may still take together. T3 Code's time for an answer begins
+ * after that check, because on a busy computer our own look can take longer than it. */
 export async function post(path, headers, body, left = Infinity) {
   const { origin } = json(read("userdata", "server-runtime.json")) ?? {};
   if (!URL.canParse(origin)) throw new Away("T3 Code does not run on this computer now.");
   if (left <= 0) throw new Slow(TOO_LONG);
-  const signal = AbortSignal.timeout(Math.min(PATIENCE, left));
+  const until = Date.now() + left, over = new AbortController(), { signal } = over;
+  let timer;
   try {
     const answer = await new Promise((done, fail) => {
       const asked = { method: "POST", agent: line, headers, signal };
-      request(origin + path, asked, done).on("error", fail).end(body);
+      const asks = request(origin + path, asked, done).on("error", fail);
+      asks.on("socket", () => {
+        left = until - Date.now();
+        timer = setTimeout(() => over.abort(), Math.min(PATIENCE, left));
+      });
+      asks.end(body);
     });
     return { status: answer.statusCode, headers: answer.headers, text: await whole(answer) };
   } catch (error) {
@@ -164,6 +172,8 @@ export async function post(path, headers, body, left = Infinity) {
     // Cut off by the end of all, not because this one hangs.
     if (signal.aborted && left < PATIENCE) throw new Slow(TOO_LONG);
     throw new Away("T3 Code does not answer. It may be closed.");
+  } finally {
+    clearTimeout(timer);
   }
 }
 

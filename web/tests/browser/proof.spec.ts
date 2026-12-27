@@ -135,6 +135,27 @@ test("a page runs only after a tap, and only in a closed frame", async ({ page, 
   await page.keyboard.press("Escape");
 });
 
+test("an arrow key counts as soon as the opened view is on the screen, also before it has the focus", async ({ page, orchard }) => {
+  await all(orchard, page);
+  const opens = one(page, "How long a save takes, in milliseconds").getByRole("button", { name: /^See it large/ });
+  // The focus comes with the next frame that is drawn, and a busy computer draws it late. Here it does not come until then.
+  await page.evaluate(() => {
+    const draws = window.requestAnimationFrame;
+    const late: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (then) => late.push(then);
+    Object.assign(window, { drawn: () => { window.requestAnimationFrame = draws; late.forEach((then) => draws(then)); } });
+  });
+  await opens.click();
+  await expect(large(page)).toBeVisible();
+  expect(await large(page).evaluate((view) => view.contains(document.activeElement)), "the focus is not there yet").toBe(false);
+  for (let n = 0; n < 3; n++) await page.keyboard.press("ArrowRight");
+  await expect(large(page)).toHaveAccessibleName("The whole report as a page");
+  await page.evaluate(() => (window as unknown as { drawn: () => void }).drawn());
+  await expect(large(page).getByRole("heading", { name: "The whole report as a page" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(large(page)).not.toHaveAccessibleName("The whole report as a page");
+});
+
 test("whatever a worker writes into it stays text", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-late-build");
   const nasty = "<img src=x onerror=\"document.title='ran'\">\u202E[link](https://evil.example/)";

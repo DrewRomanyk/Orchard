@@ -1584,6 +1584,19 @@ impl<'a> Shared<'a> {
         format!("/api/phases/{id}/newer-base?of={commit}&save={save}")
     }
 
+    /// As a page does: where git takes longer than a page waits, the answer comes later.
+    fn hears_what_comes(&self, commit: &str) -> Value {
+        let path = self.would_bring("Implement", commit);
+        let heard = std::cell::RefCell::new(Value::Null);
+        until("it is known what would come in", || {
+            let (code, said) = self.orchard.try_get(&path).unwrap();
+            assert!(code == 200 || goes_on_asking(&said), "{said}");
+            heard.replace(said);
+            code == 200
+        });
+        heard.into_inner()
+    }
+
     fn bring(&self, commit: &str) -> (String, Value) {
         let (path, mut body) = resume(&self.orchard.task(&self.task), "Implement");
         body["newerBase"] = commit.into();
@@ -1610,7 +1623,7 @@ impl<'a> Shared<'a> {
     fn goes_on_with(&self, commit: &str) -> String {
         self.reopen("Go on.");
         self.is_offered(commit);
-        let would = self.orchard.get(&self.would_bring("Implement", commit));
+        let would = self.hears_what_comes(commit);
         let (to, body) = self.bring(commit);
         self.orchard.tap(&to, &body);
         self.until_result();
@@ -1633,6 +1646,63 @@ impl<'a> Shared<'a> {
         self.until_result();
         self.rest();
     }
+}
+
+fn goes_on_asking(said: &Value) -> bool {
+    said["message"]
+        == "Git did not answer in time. Orchard goes on asking it, and the answer comes here."
+}
+
+/// On a busy computer git needs longer than a page waits. It is asked once all the same, and the page
+/// hears when it answered.
+#[test]
+fn what_would_come_in_is_told_later_if_git_is_slow() {
+    let place = Place::new();
+    let (there, github) = made_up_github(&place);
+    follows_its_branch(&there, &github);
+    works(&place, "write notes.txt Mine");
+    place.before_git("");
+    let limit = place.path("limit");
+    let limited = Some(("ORCHARD_PATIENCE", limit.to_str().unwrap()));
+    let orchard = Orchard::start_as(&place, limited);
+    let (project, task) = finished_task(&orchard, &place);
+    let task = Shared::new(&orchard, &place, &there, &github, &task);
+    let theirs = task.somebody_writes("notes.txt", "Theirs\n");
+    task.reopen("Quieter.");
+    task.is_offered(&theirs);
+
+    let (slow, merges) = (place.path("slow"), place.path("merges"));
+    std::fs::write(&slow, "").unwrap();
+    place.before_git(&format!(
+        "case \"$1\" in merge-tree) echo one >> '{}'; while [ -e '{}' ]; do sleep 0.1; done;; esac",
+        merges.display(),
+        slow.display()
+    ));
+    let path = task.would_bring("Implement", &theirs);
+    let asks = || orchard.try_get(&path).unwrap();
+    std::fs::write(&limit, "300").unwrap();
+    until("git is at work on it", || {
+        let (_, said) = asks();
+        assert!(goes_on_asking(&said), "{said}");
+        merges.exists()
+    });
+    let (_, said) = asks();
+    assert!(goes_on_asking(&said), "{said}");
+    let news = orchard.events();
+    std::fs::remove_file(slow).unwrap();
+    // Nothing else tells only of the project here.
+    let its = format!("\"projects\":[\"{project}\"]");
+    until("the page is told to look again", || {
+        news.try_iter().any(|line| line.contains(&its))
+    });
+    let (code, said) = asks();
+    assert_eq!(
+        (code, &said["conflicts"]),
+        (200, &json!(["notes.txt"])),
+        "{said}"
+    );
+    let merged = std::fs::read_to_string(merges).unwrap();
+    assert_eq!(merged.lines().count(), 1, "nobody began anew");
 }
 
 /// The base branch goes on while a task is open. The owner brings it in with Continue. The next
@@ -1662,7 +1732,7 @@ fn the_newest_base_branch_comes_into_open_work_when_the_owner_wants_it() {
     let name = "main at github.com/tide/timer";
     let said = json!({ "branch": name, "commits": 2, "conflicts": ["notes.txt"], "takenBack": [] });
     let would = task.would_bring("Implement", &theirs);
-    assert_eq!(orchard.get(&would), said);
+    assert_eq!(task.hears_what_comes(&theirs), said);
     let refuses = |path: &str| orchard.try_get(path).unwrap().0;
     assert_eq!(refuses(&format!("{would}1")), 409, "there is no such save");
     assert_eq!(refuses(&task.would_bring("Verify", &theirs)), 422);

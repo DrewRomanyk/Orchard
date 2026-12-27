@@ -689,6 +689,20 @@ class Answers(unittest.TestCase):
                 self.assertEqual(account["ready"]["is"], "no")
         self.assertEqual(self.t3.called, [])
 
+    def test_what_the_plugin_itself_looks_up_is_not_taken_for_silence_of_t3(self):
+        """On a busy computer `ps` can take longer than T3 Code may for an answer."""
+        own = self.t3.folder / "bin"
+        own.mkdir()
+        (own / "ps").write_text(f'#!/bin/sh\nsleep 6\nexec {shutil.which("ps")} "$@"\n')
+        (own / "ps").chmod(0o755)
+        self.t3.path = f"{own}:{os.environ['PATH']}"
+        self.assertEqual(self.t3.ask("describe")["accounts"][0]["ready"], {"is": "yes"})
+
+    def test_a_busy_t3_may_take_a_moment_before_it_takes_the_connection(self):
+        takes = self.t3.server.get_request
+        self.t3.server.get_request = lambda: (time.sleep(2), takes())[1]
+        self.assertEqual(self.t3.ask("describe")["accounts"][0]["ready"], {"is": "yes"})
+
     def test_a_program_that_took_the_address_of_t3_gets_no_sign_in(self):
         note = "t3/userdata/server-runtime.json"
         said = json.loads((self.t3.folder / note).read_text())
