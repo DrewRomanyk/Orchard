@@ -138,6 +138,25 @@ test("nothing on the page of a task moves once it is there, also if the inbox an
   await expect(page.getByRole("button", { name: "Read and decide" }).first()).toBeVisible();
   await page.waitForTimeout(400);
   expect(await top()).toBe(first);
+  // The question is at the pull request and not at a step, and the card of the phase says it all the same.
+  const build = page.getByRole("list", { name: "The way of this task" }).getByRole("listitem").filter({ has: page.getByRole("link", { name: "Build", exact: true }) });
+  await expect(build).toContainText("Needs you");
+});
+
+test("what Orchard sent back by itself is told calmly", async ({ page, orchard }) => {
+  const [build, task] = orchard.mock.phase("t-late-build");
+  Object.assign(build, { status: "working", run: { ...build.run!, startedAt: new Date().toISOString(), lastSign: new Date().toISOString() }, tries: { all: [{ n: 1, of: 3, generation: build.run!.generation, at: new Date().toISOString(), because: "Recovery journey failed", failed: [{ name: "Recovery journey", output: "It lost a save." }], from: "a41f09c2be70" }] } });
+  delete build.run!.endedAt;
+  delete build.run!.ending;
+  delete build.result;
+  await orchard.open(`tasks/${task.id}`);
+  await expect(standing(page)).toHaveText("Working");
+  await expect(step(page, "Build")).toHaveText(/Try 1 of 3, now$/);
+  await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText("Nothing needs you now.");
+  const tries = page.getByRole("region", { name: "Tries" });
+  await expect(tries).toContainText("Try 1 of 3: Recovery journey failed");
+  const colors = await page.locator("#main h1, [aria-label=Tries] p, [aria-label=Tries] summary").evaluateAll((all) => new Set(all.flatMap((one) => [one, ...one.querySelectorAll("span, b")]).map((one) => getComputedStyle(one).color)).size);
+  expect(colors, "one ink, as for the title").toBe(1);
 });
 
 for (const twice of [false, true]) {

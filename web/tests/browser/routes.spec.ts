@@ -88,8 +88,8 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
           await expect((await sidebar(page)).locator("[aria-current]")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
-        await opens();
         if (address.includes("show=changes")) await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");
+        await opens();
         await page.reload();
         await opens();
       });

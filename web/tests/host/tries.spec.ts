@@ -83,7 +83,7 @@ test("a check that fails goes back as often as the owner said, and each try can 
   await page.goBack();
 
   // Nothing is accepted without the owner.
-  await expect(step(page, "Implement")).toHaveText(/, now$/);
+  await expect(step(page, "Implement")).toHaveText(/, needs you$/);
   await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
 });
 

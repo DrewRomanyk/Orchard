@@ -49,7 +49,7 @@ export function Changes({ view, artifacts, bar, named, asked }: { view: TaskView
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
           {made.map((phase) => {
             // What waits for the owner is never folded, and neither is what they came for.
-            const open = phase === bar || phase === named || phase.result && !phase.result.decision || isLast(task, phase) || phase.review === true && !isOlder(task, phase) && phase.result?.review?.word === "findings";
+            const open = phase === named || phase.result && !phase.result.decision || isLast(task, phase) || phase.review === true && !isOlder(task, phase) && phase.result?.review?.word === "findings";
             return <li key={phase.id}><Step phase={phase} view={view} open={open} bar={phase === bar} above={phase === asked} /></li>;
           })}
         </ul>

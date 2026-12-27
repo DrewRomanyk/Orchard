@@ -162,17 +162,22 @@ export function returnToSpot(stayed: boolean): (() => void) | undefined {
     cancelAnimationFrame(frame);
     for (const sign of signs) removeEventListener(sign, stop, true);
   };
+  let placed = false;
   const look = () => {
-    if (document.querySelector("#main [aria-busy=true]") && Date.now() < until) {
+    const goesOn = Date.now() < until;
+    if (document.querySelector("#main [aria-busy=true]") && goesOn) {
       frame = requestAnimationFrame(look);
       return;
     }
-    stop();
+    // Something on it can still come, and only then there is room to go that far down.
+    if (document.documentElement.scrollHeight - innerHeight < spot.y - 1 && goesOn) frame = requestAnimationFrame(look);
+    else stop();
     const row = spot.link && [...document.querySelectorAll<HTMLAnchorElement>("#main a[href]")].find((a) => a.getAttribute("href") === spot.link);
     scrollTo(0, spot.y);
     if (!row) return;
     scrollBy(0, row.getBoundingClientRect().top - spot.top!);
-    focusUnlessBelow(row);
+    if (!placed) focusUnlessBelow(row);
+    placed = true;
   };
   for (const sign of signs) addEventListener(sign, stop, true);
   look();
