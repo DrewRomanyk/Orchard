@@ -103,7 +103,7 @@ test("the owner snoozes a thread until a usual time, and it comes back then by i
   await expect(choices(page)).toHaveCount(0);
   await tool(page, "Snooze").click();
   await choices(page).getByRole("button", { name: "Take it back now" }).click();
-  await expect(page.getByText(/^Snoozed until/)).toHaveCount(0);
+  await expect(page.getByText(/^Snoozed until .* before that\.$/)).toHaveCount(0);
   expect(awayOf(orchard)[2]).toEqual(expect.objectContaining({ away: false }));
   expect(awayOf(orchard)[2]).not.toHaveProperty("until");
 
@@ -148,7 +148,7 @@ test("a time of the owner's own is taken only if it is to come", async ({ page, 
   await field.fill(typed);
   await expect(choices(page).getByRole("alert")).toHaveCount(0);
   await page.keyboard.press("Enter");
-  await expect(page.getByText(/^Snoozed until/)).toBeVisible();
+  await expect(page.getByText(/^Snoozed until .* before that\.$/)).toBeVisible();
   expect(awayOf(orchard)).toEqual([expect.objectContaining({ away: true, until: at })]);
 });
 

@@ -181,6 +181,9 @@ export async function turnIntoTask(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: "Turn into a task" })).toBeVisible();
 }
 
+/** That panel. On a phone it takes the place of the page. */
+export const turning = (page: Page): Locator => page.getByRole("complementary", { name: "Turn into a task" }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: "Turn into a task" }) }));
+
 /** Opens the settings from the page of a project, the same way. */
 export async function toSettings(page: Page): Promise<void> {
   if (page.viewportSize()!.width >= 640) await page.getByRole("link", { name: "Settings of this project" }).click();

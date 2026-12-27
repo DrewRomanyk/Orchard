@@ -80,7 +80,7 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   await other.getByRole("radio", { name: /Stand-in/ }).check();
   await other.keyboard.press("Escape");
   await other.getByRole("button", { name: "Send", exact: true }).click();
-  const nav = page.getByRole("navigation", { name: "Orchard" });
+  const nav = await sidebar(page);
   const row = nav.getByRole("link", { name: /^Why is it slow\?/ });
   await expect(row).toBeVisible({ timeout: 5_000 });
   await expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible();
@@ -93,7 +93,10 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   orchard.dropStreams();
   await Promise.all([again, lost]);
   await expect(away).toHaveCount(0);
+  // Whatever the page has just heard has to stand there for a moment before a tap is meant for it too.
+  await other.waitForTimeout(1100);
   await other.getByRole("button", { name: "Settle", exact: true }).click();
+  await expect(other.getByText("Settled. A message brings it back.")).toBeVisible();
   await expect(row).toHaveCount(0, { timeout: 5_000 });
   await expect(nav.getByRole("button", { name: /^Settled/ })).toBeVisible();
 });

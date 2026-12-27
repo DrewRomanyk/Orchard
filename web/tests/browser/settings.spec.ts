@@ -200,7 +200,11 @@ test("projects in settings leads straight to each project's settings", async ({ 
 test("12 or 24 hours counts for every time, also in another tab", async ({ page, orchard }) => {
   await orchard.open("tasks/t-pays");
   const times = page.locator("time");
-  const all = async () => { await expect(times.first()).toBeVisible(); return times.allTextContents(); };
+  const all = async () => {
+    await expect(times.first()).toBeVisible(); 
+    // The sidebar shows only the day of what is older, and all of it in the tooltip.
+    return times.evaluateAll((all) => all.map((one) => (one.closest("nav") ? (one as HTMLElement).title : one.textContent!)));
+  };
   for (const time of await all()) expect(time).toMatch(/\d\d:\d\d$/);
   const other = await page.context().newPage();
   await other.goto(`${orchard.url}#/settings/appearance`);

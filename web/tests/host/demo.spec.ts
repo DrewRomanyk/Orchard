@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { needsYou, pick, sidebar, turnIntoTask } from "../browser/orchard.ts";
+import { needsYou, pick, sidebar, turning, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -90,7 +90,7 @@ test("a thread gets an answer and becomes a task", async ({ page, start }) => {
   await turnIntoTask(page);
   await page.getByRole("combobox", { name: "Project" }).selectOption("ridgeline-web");
   await page.getByLabel("What do you want from the Lead?").fill("Make a small first task of it.");
-  await page.getByRole("complementary", { name: "Turn into a task" }).getByRole("button", { name: "Send", exact: true }).click();
+  await turning(page).getByRole("button", { name: "Send", exact: true }).click();
   await expect(main.getByText("I left you a list with one new task: “Make a small first task of it”.")).toBeVisible();
 });
 

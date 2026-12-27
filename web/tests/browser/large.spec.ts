@@ -74,7 +74,7 @@ test("on a small phone with text twice as large, the bar names the page, and a d
   const until = page.getByRole("dialog", { name: "Snooze" }).getByRole("button", { name: /^Tomorrow morning/ });
   await expect(until).toBeInViewport({ ratio: 1 });
   await until.click();
-  await expect(page.getByText(/^Snoozed until/)).toBeVisible();
+  await expect(page.getByText(/^Snoozed until .* before that\.$/)).toBeVisible();
   await more.click();
   await tapRow(page.getByRole("menuitem", { name: "Settle" }));
   await expect(page.getByText("Settled. A message brings it back.")).toBeVisible();

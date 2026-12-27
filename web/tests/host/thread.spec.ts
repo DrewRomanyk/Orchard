@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
-import { about, turnIntoTask } from "../browser/orchard.ts";
+import { about, sidebar, turning, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const withStandIn = async (page: Page) => {
@@ -8,6 +8,8 @@ const withStandIn = async (page: Page) => {
   await page.getByRole("radio", { name: /Stand-in/ }).check();
   await page.keyboard.press("Escape");
 };
+
+const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
 
 /** So long an answer has to stand there before a tap is meant for it too. */
 const stood = (page: Page) => page.waitForTimeout(1100);
@@ -31,24 +33,28 @@ test("the owner asks something without any project, reads the answer and asks on
   await told;
 
   // The page showed both answers, so none of them is new.
-  const nav = page.getByRole("navigation", { name: "Orchard" });
+  const nav = await sidebar(page);
   const row = nav.getByRole("link", { name: /^Why is the export slow\?/ });
   await expect(row).toBeVisible();
   await expect(row).not.toHaveAccessibleName(/new answer/);
+  await closeDrawer(page);
 
   // Out of the way, until something is written in it again.
   await stood(page);
   await page.getByRole("button", { name: "Settle", exact: true }).click();
   await expect(page.getByText("Settled. A message brings it back.")).toBeVisible();
   await page.goto(`${orchard.url}#/settings`);
+  await sidebar(page);
   await expect(row).toHaveCount(0);
   await nav.getByRole("button", { name: /^Settled/ }).click();
   await row.click();
   await page.getByRole("textbox", { name: "Write back" }).fill("And then?");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(talk.getByText("Then it is fast again.")).toBeVisible();
+  await sidebar(page);
   await expect(nav.getByRole("list", { name: "Your turn" }).getByRole("link", { name: /^Why is the export slow\?/ })).toBeVisible();
   await expect(nav.getByRole("button", { name: /^Settled/ })).toHaveCount(0);
+  await closeDrawer(page);
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.locator("#needs")).toHaveText("Nothing needs you");
 });
@@ -64,11 +70,11 @@ test("a snoozed thread is snoozed on every device, and an answer brings it back 
   await stood(page);
   await page.getByRole("button", { name: "Snooze", exact: true }).click();
   await page.getByRole("dialog", { name: "Snooze" }).getByRole("button", { name: /^Tomorrow morning/ }).click();
-  await expect(page.getByText(/^Snoozed until/)).toBeVisible();
+  await expect(page.getByText(/^Snoozed until .* before that\.$/)).toBeVisible();
 
   const other = await context.newPage();
   await other.goto(await orchard.link());
-  const nav = other.getByRole("navigation", { name: "Orchard" });
+  const nav = await sidebar(other);
   const snoozed = nav.getByRole("button", { name: /^Snoozed/ });
   await expect(snoozed).toBeVisible();
   await snoozed.click();
@@ -117,7 +123,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
 
   await turnIntoTask(page);
   // Nothing is there yet, so all of it is made right beside the thread.
-  const panel = page.getByRole("complementary", { name: "Turn into a task" });
+  const panel = turning(page);
   await panel.getByRole("combobox", { name: "Project" }).selectOption({ label: "+ New project…" });
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");

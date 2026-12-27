@@ -1,11 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
-import { about, audit, expect, test, turnIntoTask, type Orchard } from "./orchard.ts";
+import { about, audit, expect, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks, or they write the task themselves.
 
 const PACK = "/api/projects/prj-pack/lead/messages";
-/** The panel beside the thread. On a phone it takes the place of the page. */
-const panel = (page: Page) => page.getByRole("complementary", { name: "Turn into a task" }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: "Turn into a task" }) }));
+const panel = turning;
 const project = (page: Page) => panel(page).getByRole("combobox", { name: "Project" });
 const initiative = (page: Page) => panel(page).getByRole("combobox", { name: "Initiative" });
 const chosen = (select: Locator) => select.locator("option:checked");
