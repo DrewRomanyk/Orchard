@@ -10,6 +10,7 @@ import { choose, useSettings } from "../ui/settings.ts";
 import { useKeepPlace, useRead, useWide } from "../ui/use.ts";
 import { count, stateWord, threadWord } from "../ui/words.ts";
 import { cn } from "cn";
+import { Demo } from "./Demo.tsx";
 import { Glyph, LeadSign, leadTitle, Logo, NeedsNumber, ThreadGlyph } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
@@ -236,8 +237,9 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
         {projects?.length === 0 && <a href={href(["projects", "new"])} className={cn(ROW, "mt-3")}><Plus className="size-4 shrink-0" />Add a project</a>}
         <Threads all={work.threads} here={here} />
       </div>
-      <div className="border-t border-border p-2">
-        {row(SETTINGS)}
+      <div className="flex flex-wrap items-center border-t border-border p-2">
+        <div className="min-w-max flex-1">{row(SETTINGS)}</div>
+        {!onFold && <Demo className="hidden max-[17rem]:flex" />}
       </div>
     </nav>
   );

@@ -71,7 +71,6 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
           }}
         >
           <DialogTitle className="sr-only">Orchard</DialogTitle>
-          <Demo className="absolute top-2 right-14 hidden max-[17rem]:flex" />
           {children}
         </DialogContent>
       </Dialog>

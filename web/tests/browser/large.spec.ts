@@ -40,7 +40,7 @@ test("on a small phone with text twice as large, a demo says so where there is r
   await orchard.open();
   await page.goto(`${orchard.url}#/tasks/t-guide`);
   const bar = page.locator("header[data-frame]");
-  await expect(bar.getByRole("button", { name: /^Next/ })).toBeVisible();
+  await expect(bar.getByRole("link", { name: /^Next/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   await bar.getByRole("button", { name: /^Open the sidebar/ }).click();
   const chip = page.getByRole("button", { name: "Demo", exact: true });
