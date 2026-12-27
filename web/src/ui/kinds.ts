@@ -1,4 +1,4 @@
-import type { ActionRule, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, Again, Condition, FieldType, How, FromYou, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, KindOverride, RuleHere, WhoMay } from "../api/types.ts";
+import type { ActionRule, Artifact, ArtifactSummary, ArtifactAction, ArtifactEntry, ArtifactField, Again, Condition, FieldType, How, FromYou, InputLimit, InputValue, Kind, KindAction, KindField, KindInput, KindOverride, RuleHere, WhoMay } from "../api/types.ts";
 import { timeNow } from "./settings.ts";
 import { list } from "./words.ts";
 
@@ -500,4 +500,15 @@ export function withWho(kind: Pick<Kind, "id" | "override">, action: string, { w
   if (place === undefined) all.defaults = put(all.defaults);
   else all.places = { ...all.places, [keyOf(all.places ?? {}, place)]: put(all.places?.[keyOf(all.places, place)]) };
   return JSON.stringify(all, null, 2);
+}
+
+/** What people call a thing, whichever tool it lives in. */
+const THINGS: Record<string, string> = { pull_request: "Pull request", flag: "Flag", ticket: "Ticket" };
+
+/** What a thing is, to stand before its title: "Flag", or "Pull request #212". Nothing if the title begins with it. */
+export function whatItIs({ icon, kind, link, title }: Pick<ArtifactSummary, "icon" | "kind" | "link" | "title">): string | undefined {
+  const thing = (icon !== undefined && Object.hasOwn(THINGS, icon) ? THINGS[icon] : undefined) ?? kind;
+  if (title.toLowerCase().startsWith(thing.toLowerCase())) return undefined;
+  const number = icon === "pull_request" ? /\/pull\/(\d+)$/.exec(link ?? "")?.[1] : undefined;
+  return number === undefined || title.includes(`#${number}`) ? thing : `${thing} #${number}`;
 }

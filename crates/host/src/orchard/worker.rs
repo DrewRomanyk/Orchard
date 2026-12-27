@@ -504,13 +504,14 @@ impl Orchard {
 
     async fn asking(&self, standing: &Standing, help: RequestHelp) -> Reply<Asking> {
         let task = standing.is_for.task().unwrap_or_default();
-        let current = format!("publication-{}", standing.publication);
+        let current = brief::subject_revision(standing.publication);
         if let Some(named) = help.subject_revision.as_ref().filter(|r| **r != current) {
             return Err(Refusal::new(
                 Problem::Outdated,
                 format!(
                     "`subjectRevision` is {named}, but you work from {current}. Nothing was \
-                     asked. Read the brief again, then ask about that one."
+                     asked. Call get_brief again. Copy `design.subjectRevision` if the \
+                     question still applies."
                 ),
             ));
         }
@@ -846,7 +847,8 @@ impl WorkerDesk for Orchard {
                 .flat_map(|pack| pack.workflows)
                 .map(offered)
                 .collect(),
-            // Each run on an account of a plugin needs a tap of its own.
+            // The owner looks at what a plugin's agent can reach before they choose it, so nobody
+            // proposes one. They can still choose it in the list.
             accounts: (accounts.into_iter())
                 .filter(|one| self.of_plugin(&one.id).is_none())
                 .map(|one| OfferedAccount {

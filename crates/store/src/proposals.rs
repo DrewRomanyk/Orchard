@@ -14,14 +14,15 @@ use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
     Store, Worker,
-    beforehand::{ByItself, StartsShown, add},
+    beforehand::{ByItself, Had, StartsShown, add},
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
     home::rank,
     initiatives::Found,
     leads::may_act,
-    projects::{kind_name, kind_named},
+    pauses::{PauseShown, is_same},
+    projects::{Agent, agent_of, kind_name, kind_named, starts_from},
     tasks::{NewPhase, NewTask, insert, publish},
     threads::{became, begins, was_given},
     values::{from_json, json, point_name, point_named, step_name, step_named},
@@ -156,8 +157,6 @@ pub enum Unfit {
     /// The workflow has no phase with this name.
     NoSuchPhase(String),
     NoSuchAccount,
-    /// Each run on an account of a plugin needs its own tap.
-    AccountOfPlugin,
     /// There is none with this ID in the project.
     NoSuchInitiative,
     InitiativeComplete(String),
@@ -170,7 +169,7 @@ pub enum Unfit {
     /// Its design cannot be approved with the list, because designing still waits for this task.
     DesignWaits(On),
     Wait(orchard_core::wait::Refused<On>),
-    /// Its design is a draft, or the list says nothing about starting it.
+    /// The tap does not approve its design, or the list names no phase for its start.
     CannotStart,
     /// The account that the owner chose does not allow it now.
     Start(Refusal),
@@ -216,8 +215,16 @@ pub struct Accept<'a> {
     pub accounts: &'a BTreeMap<&'a str, StartsOn<'a>>,
     /// See [`ProposalView::base`].
     pub base: &'a str,
+    /// As [`ByItself::starts_from`]. The base branch alone does not say where that is outside.
+    pub starts_from: &'a str,
     /// See [`ProposalView::flags`].
     pub flags: &'a BTreeMap<String, Option<String>>,
+    /// The project's agent on screen, if the page let a line start with the usual one. Inside it is
+    /// `None` if the project had none.
+    pub usual: Option<Option<&'a Agent>>,
+    /// The number of the pause on screen. Without one the page saw none. It counts only if something
+    /// starts.
+    pub pause: Option<i64>,
 }
 
 /// An account on which lines start by themselves.
@@ -282,6 +289,25 @@ pub struct Decision {
     pub starts: BTreeMap<String, String>,
     /// The task that each line became.
     pub tasks: BTreeMap<String, String>,
+}
+
+impl ProposalView {
+    /// The phases that start by themselves if the owner lets this line start: those that the Lead
+    /// named, or else all of them, as when the owner approves the design on the task's page. `None` if
+    /// accepting the list does not approve its design. Approving that stays a tap of its own.
+    pub fn may_start(&self, line: &Line) -> Option<Vec<String>> {
+        if !line.accept {
+            return None;
+        }
+        Some(match &line.starts {
+            Some(named) => named.phases.clone(),
+            None => {
+                let workflow = self.workflows.get(&line.workflow)?;
+                let phases = workflow.phases.iter();
+                phases.map(|phase| phase.name.clone()).collect()
+            }
+        })
+    }
 }
 
 impl Store {
@@ -393,15 +419,23 @@ impl Store {
             asks,
             accounts,
             base,
+            starts_from: from,
             flags,
+            usual,
+            pause,
         } = accept;
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
         let what = json(&("accept list", number, starts, kinds, base, flags));
-        // Without a choice it is stored as it always was, so that the tap can come again.
-        let what = match asks.is_empty() {
-            true => what,
-            false => json(&(what, asks)),
+        let what = json(&(what, asks, from));
+        // Without one a tap is stored as it always was, so that it can come again after an update.
+        let what = match usual {
+            Some(agent) => json(&(what, agent)),
+            None => what,
+        };
+        let what = match pause {
+            Some(number) => json(&(what, "pause", number)),
+            None => what,
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
@@ -411,9 +445,19 @@ impl Store {
             Ok(shown) => shown,
             Err(refusal) => return Ok(Ok(refusal.into())),
         };
-        if (&*shown.base, &shown.flags) != (base, flags)
+        let from_now = starts_from(&mut tx, space, &shown.project).await?;
+        if (&*shown.base, from_now.as_deref(), &shown.flags) != (base, Some(from), flags)
             || !are_as_shown(&mut tx, space, accounts).await?
         {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
+        if let Some(usual) = usual
+            && agent_of(&mut tx, space, &shown.project).await?.as_ref() != usual
+        {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
+        let pause = pause.unwrap_or(0);
+        if !starts.is_empty() && !is_same(&mut tx, space, &shown.project, pause).await? {
             return Ok(Ok(Refusal::Outdated.into()));
         }
         let changed = (shown.workflows.iter())
@@ -438,9 +482,9 @@ impl Store {
         if let Err(why) = fits(&mut tx, &shown.run, &shown.project, list, &shown.workflows).await? {
             return Ok(Err(NotAccepted::Misfit(why)));
         }
-        let can_start =
-            |key: &str| (list.tasks.iter()).any(|line| line.key == key && line.starts.is_some());
-        if let Some(key) = starts.keys().find(|key| !can_start(key)) {
+        let may_start = |line: &Line| Some((line.key.clone(), shown.may_start(line)?));
+        let may_start: BTreeMap<_, _> = list.tasks.iter().filter_map(may_start).collect();
+        if let Some(key) = starts.keys().find(|key| !may_start.contains_key(**key)) {
             return misfit(key, Unfit::CannotStart);
         }
 
@@ -476,7 +520,8 @@ impl Store {
             .bind(line.accept.then_some(1))
             .execute(&mut *tx)
             .await?;
-            let (Some(account), Some(what)) = (starts.get(&*line.key), &line.starts) else {
+            let (Some(account), Some(what)) = (starts.get(&*line.key), may_start.get(&line.key))
+            else {
                 continue;
             };
             let Some(on) = accounts.get(account) else {
@@ -484,8 +529,8 @@ impl Store {
             };
             let names = shown.workflows[&line.workflow].phases.iter();
             let of = names.zip(&phases[&line.key]);
-            let of = of.filter(|(phase, _)| what.phases.contains(&phase.name));
-            let of: Vec<_> = of.map(|(_, id)| id.clone()).collect();
+            let of = of.filter(|(phase, _)| what.contains(&phase.name));
+            let of: Vec<_> = of.map(|(_, id)| (id.clone(), 0)).collect();
             let by_itself = ByItself {
                 account,
                 phases: &of,
@@ -493,8 +538,11 @@ impl Store {
                 signed_in: on.signed_in,
                 before: StartsShown::default(),
                 asks: asks.get(&*line.key).unwrap_or(&Asks::NOTHING),
+                pause: PauseShown::default(),
+                keep: false,
+                starts_from: from,
             };
-            if let Err(why) = add(&mut tx, tap, task, by_itself).await? {
+            if let Err(why) = add(&mut tx, tap, task, by_itself, Had::Nobody).await? {
                 return misfit(&line.key, Unfit::Start(why));
             }
         }
@@ -565,6 +613,7 @@ impl Store {
             "SELECT project, message, max(number) AS newest, at FROM proposals WHERE space=?1
             GROUP BY project, message
             HAVING newest NOT IN (SELECT number FROM proposal_decisions WHERE space=?1)
+            AND project NOT IN (SELECT project FROM archived_projects WHERE space=?1)
             ORDER BY newest",
         )
         .bind(space)
@@ -591,6 +640,9 @@ async fn open(
     let Some(shown) = read(tx, space, number).await? else {
         return Ok(Err(Refusal::Missing));
     };
+    if let Some(why) = Touches::Project(&shown.project).refused(tx, space).await? {
+        return Ok(Err(why));
+    }
     let newest: i64 = sqlx::query_scalar(
         "SELECT max(number) FROM proposals WHERE space=? AND project=? AND message IS ?",
     )
@@ -967,18 +1019,14 @@ async fn fits(
         if let Some(name) = starts.phases.iter().find(|name| !has(name)) {
             return Ok(line.unfit(Unfit::NoSuchPhase(name.clone())));
         }
-        let of_plugin: Option<bool> = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM plugin_accounts p WHERE p.space=a.space AND p.account=a.id)
-            FROM accounts a WHERE a.space=? AND a.id=?",
-        )
-        .bind(space)
-        .bind(&starts.account)
-        .fetch_optional(&mut *tx)
-        .await?;
-        match of_plugin {
-            None => return Ok(line.unfit(Unfit::NoSuchAccount)),
-            Some(true) => return Ok(line.unfit(Unfit::AccountOfPlugin)),
-            Some(false) => {}
+        let is_there: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts WHERE space=? AND id=?)")
+                .bind(space)
+                .bind(&starts.account)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !is_there {
+            return Ok(line.unfit(Unfit::NoSuchAccount));
         }
     }
     Ok(Ok(()))

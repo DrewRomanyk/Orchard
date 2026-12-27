@@ -6,8 +6,6 @@ pub struct Fenced {
     /// It could reach outside without the Host, so the Host cannot know all it did.
     pub own_logins: bool,
     pub stopped: bool,
-    /// A person looked at what it did after it stopped.
-    pub reviewed: bool,
     /// The Host started it to replace another one, without asking.
     pub automatic: bool,
     /// The Host started a process for it, so it can still be running or have left edits.
@@ -21,9 +19,12 @@ pub struct Fenced {
 pub enum Asker {
     Owner,
     Host,
-    /// The news came that the last worker ended its run to wait for. That one said itself where it
-    /// stands, so nobody has to look at it first.
+    /// The news came that the last worker ended its run to wait for.
     News,
+    /// The owner, with the tap that answered the last worker's question.
+    Answer,
+    /// The owner, with the tap that approved a new design and the work on it.
+    Approval,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,7 +34,6 @@ pub enum Blocked {
     NotStopped,
     /// The next worker's clean copy would lose what the old one left.
     EditsNotKept,
-    NotReviewed,
     /// The agent of another phase of this task may still be working. The worker itself is fine.
     OtherPhaseRuns,
     AskOwner,
@@ -50,8 +50,6 @@ pub fn may_replace(old: Fenced, policy: Disposition, asker: Asker) -> Result<(),
         Err(Blocked::NotStopped)
     } else if old.had_process && !old.edits_kept {
         Err(Blocked::EditsNotKept)
-    } else if old.own_logins && !old.reviewed && asker != Asker::News {
-        Err(Blocked::NotReviewed)
     } else if policy == Disposition::Inbox || (old.automatic && asker == Asker::Host) {
         Err(Blocked::AskOwner)
     } else {
@@ -67,7 +65,6 @@ mod tests {
     const CLEAN: Fenced = Fenced {
         own_logins: false,
         stopped: false,
-        reviewed: false,
         automatic: false,
         had_process: false,
         edits_kept: false,
@@ -92,35 +89,14 @@ mod tests {
             stopped: true,
             ..logins
         };
-        let reviewed = Fenced {
-            reviewed: true,
-            ..stopped
-        };
-        for (old, blocked) in [
-            (logins, Blocked::NotStopped),
-            (stopped, Blocked::NotReviewed),
-        ] {
-            assert_eq!(
-                may_replace(old, Allowed, Asker::Owner),
-                Err(blocked),
-                "{old:?}"
-            );
+        for asker in [Asker::Owner, Asker::News, Asker::Answer, Asker::Approval] {
+            let may = |old, policy| may_replace(old, policy, asker);
+            assert_eq!(may(logins, Allowed), Err(Blocked::NotStopped), "{asker:?}");
+            // Nobody has to read first what it did.
+            assert_eq!(may(stopped, Allowed), Ok(()), "{asker:?}");
+            assert_eq!(may(stopped, Block), Err(Blocked::Denied), "{asker:?}");
+            assert_eq!(may(stopped, Inbox), Err(Blocked::AskOwner), "{asker:?}");
         }
-        assert_eq!(may_replace(reviewed, Allowed, Asker::Owner), Ok(()));
-        assert_eq!(
-            may_replace(reviewed, Block, Asker::Owner),
-            Err(Blocked::Denied)
-        );
-        // It ended its run itself, and what it left behind is still looked at.
-        assert_eq!(may_replace(stopped, Allowed, Asker::News), Ok(()));
-        assert_eq!(
-            may_replace(logins, Allowed, Asker::News),
-            Err(Blocked::NotStopped)
-        );
-        assert_eq!(
-            may_replace(stopped, Inbox, Asker::News),
-            Err(Blocked::AskOwner)
-        );
     }
 
     #[test]

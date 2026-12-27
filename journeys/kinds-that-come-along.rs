@@ -122,9 +122,46 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let panel = &artifact["panel"]["address"];
     assert!(panel.is_string(), "{artifact}");
 
+    place.script("implement", "hang\n");
+    let run = host.start_phase(&task, "Implement");
+    let run = phase(&run, "Implement");
+    let send = |tool, args: Value| call(&place, run, tool, &args).unwrap();
+    send("get_brief", json!({}));
+    send("take_messages", json!({}));
+    let reading = while_github(answers("life", 0), &|| {
+        send(
+            "read_artifact",
+            json!({"artifact":artifact["id"], "look":true}),
+        )
+    });
+    let outcomes = [
+        "checks_passed",
+        "checks_failed",
+        "checks_passed_some_skipped",
+    ];
+    let names = reading["events"].as_array().unwrap();
+    for event in outcomes {
+        assert!(names.iter().any(|one| one["event"] == event), "{names:?}");
+    }
+    send(
+        "wait_for",
+        json!({
+            "note":"Read the checks again before deciding.",
+            "on":[{"artifact":reading["artifact"],"reading":reading["reading"],"events":outcomes}]
+        }),
+    );
+    host.until_status(&task, "Implement", "waits");
+
     let artifact = while_github(answers("life", 2), &|| look(&host, &artifact));
     assert_eq!(*field(&artifact, "checks"), "failed");
     assert!(events(&artifact).contains(&"checks_failed"), "{artifact}");
+    // News settles for 30 seconds, which is the entire timeout of host.until.
+    let ended = until("the failed check ends the wait", || {
+        let view = host.task(&task);
+        let ended = phase(&view, "Implement")["waitsFor"]["ended"].is_string();
+        ended.then_some(view)
+    });
+    assert!(phase(&ended, "Implement")["waitsFor"]["needsTap"].is_string());
     let waiting = host.task(&task)["artifacts"][0]["waiting"].clone();
     assert!(!waiting.as_array().unwrap().is_empty());
 

@@ -1,0 +1,86 @@
+diff --git a/index.html b/index.html
+index 4ac131f..5885ff4 100644
+--- a/index.html
++++ b/index.html
+@@ -11,6 +11,7 @@
+ <main>
+   <h1>Classes this week</h1>
+   <p><label>Gym <select id="gym"><option value="">All gyms</option></select></label></p>
++  <p><input id="only-free" type="checkbox"> Only classes with free places</p>
+   <p id="says" role="status"></p>
+   <ul id="classes"></ul>
+ </main>
+diff --git a/src/bookings.js b/src/bookings.js
+index 49fce94..a44afb9 100644
+--- a/src/bookings.js
++++ b/src/bookings.js
+@@ -2,6 +2,13 @@ export function freePlaces({ id, places }, bookings) {
+   return places - bookings.filter(({ classId }) => classId === id).length;
+ }
+ 
++/** What stands beside a class. Few places are said as a number, so nobody has to hurry for the rest. */
++export function placesInWords(free) {
++  if (free < 1) return "Full";
++  if (free === 1) return "1 place left";
++  return free <= 3 ? `${free} places left` : "Places free";
++}
++
+ /** Adds the booking, or says why not. */
+ export function book(bookings, one, member) {
+   if (!one) throw new Error("There is no such class.");
+diff --git a/src/page.js b/src/page.js
+index 470bf93..285c1fb 100644
+--- a/src/page.js
++++ b/src/page.js
+@@ -1,8 +1,10 @@
++import { placesInWords } from "./bookings.js";
+ import { GYMS } from "./timetable.js";
+ 
+ const list = document.querySelector("#classes");
+ const gym = document.querySelector("#gym");
+ const says = document.querySelector("#says");
++const onlyFree = document.querySelector("#only-free");
+ const when = new Intl.DateTimeFormat("en", { weekday: "long", hour: "2-digit", minute: "2-digit", hour12: false });
+ 
+ async function ask(path, body) {
+@@ -28,17 +30,18 @@ function line(one) {
+     .then(show);
+   const element = part("li", "class", "");
+   element.append(part("time", "when", when.format(new Date(one.starts))), part("b", "title", one.title));
+-  element.append(part("span", "gym", one.gym));
++  element.append(part("span", "gym", `${one.gym} · ${placesInWords(one.free)}`));
+   element.append(button);
+   return element;
+ }
+ 
+ async function show() {
+   const classes = await ask("/api/classes");
+-  const shown = classes.filter((one) => !gym.value || one.gym === gym.value);
++  const shown = classes.filter((one) => (!gym.value || one.gym === gym.value) && (!onlyFree.checked || one.free > 0));
+   list.replaceChildren(...shown.map(line));
+ }
+ 
+ gym.append(...GYMS.map((name) => new Option(name)));
+ gym.onchange = show;
++onlyFree.onchange = show;
+ show();
+diff --git a/tests/bookings.test.js b/tests/bookings.test.js
+index 6df7e3e..bac5e58 100644
+--- a/tests/bookings.test.js
++++ b/tests/bookings.test.js
+@@ -1,6 +1,6 @@
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+-import { book, freePlaces } from "../src/bookings.js";
++import { book, freePlaces, placesInWords } from "../src/bookings.js";
+ 
+ const YOGA = { id: "yoga", places: 2 };
+ 
+@@ -19,3 +19,7 @@ test("a full class takes nobody", () => {
+   const bookings = [{ classId: "yoga", member: "ana" }, { classId: "yoga", member: "ben" }];
+   assert.throws(() => book(bookings, YOGA, "cleo"), /full/);
+ });
++
++test("only the last three places are counted", () => {
++  assert.deepEqual([12, 4, 3, 1, 0].map(placesInWords), ["Places free", "Places free", "3 places left", "1 place left", "Full"]);
++});

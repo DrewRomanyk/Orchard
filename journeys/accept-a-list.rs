@@ -15,7 +15,8 @@ use std::{
 use cuts::cut_short;
 use desk::*;
 use orchard_core::{
-    AccountKind, Budget,
+    AccountKind, Budget, RoutePolicy,
+    beforehand::Ended,
     handoff::Blocked,
     phase::{Blocker, Status},
     point::Point,
@@ -23,9 +24,10 @@ use orchard_core::{
     wait::{Refused, Step},
 };
 use orchard_store::{
-    Accept, Aim, Asks, Completing, Ending, LeadSaid, Line, LineWait, List, Misfit, NotAccepted, On,
-    OpenList, Order, Proposed, Refusal, Saving, Settings, StartsOn, Store, Suggested, TalkShown,
-    Tap, Tapped, Unfit, UpTo, Word, Worker, Workflow, WorkflowPhase,
+    Accept, Agent, Aim, Asks, Completing, Ending, LeadSaid, Line, LineWait, List, Misfit,
+    NotAccepted, On, OpenList, Order, ProjectView, Proposed, Refusal, Running, Saving, Settings,
+    StartsOn, Store, Suggested, TalkShown, Tap, Tapped, Unfit, UpTo, UpstreamView, Word, Worker,
+    Workflow, WorkflowPhase,
 };
 use sqlx::Result;
 
@@ -123,28 +125,40 @@ struct Screen {
     starts: Starts,
     asks: BTreeMap<&'static str, Asks>,
     kind: AccountKind,
+    policy: RoutePolicy,
     base: String,
+    from: String,
     flags: BTreeMap<String, Option<String>>,
+    usual: Option<Option<Agent>>,
+    pause: Option<i64>,
 }
 
 impl Screen {
     /// As it is now.
     async fn of(store: &Store, number: i64) -> Result<Self> {
         let view = store.proposal("home", number).await?;
-        let (base, flags) = view.map(|view| (view.base, view.flags)).unwrap_or_default();
+        let (project, base, flags) = view
+            .map(|view| (view.project, view.base, view.flags))
+            .unwrap_or_default();
+        let projects = store.projects("home").await?;
+        let its = projects.iter().find(|one| one.id == project);
         Ok(Self {
             starts: starts(),
             asks: BTreeMap::new(),
             kind: AccountKind::Codex,
+            policy: order().policy,
             base,
+            from: its.map_or_else(String::new, ProjectView::starts_from),
             flags,
+            usual: None,
+            pause: None,
         })
     }
 
     async fn accept(&self, store: &Store, tap: Tap<'_>, number: i64) -> Result<Accepted> {
         let on = StartsOn {
             kind: self.kind,
-            policy: order().policy,
+            policy: self.policy,
             signed_in: Some("drew"),
         };
         let accounts = self.starts.values().map(|account| (*account, on));
@@ -154,7 +168,10 @@ impl Screen {
             asks: &self.asks,
             accounts: &accounts.collect(),
             base: &self.base,
+            starts_from: &self.from,
             flags: &self.flags,
+            usual: self.usual.as_ref().map(Option::as_ref),
+            pause: self.pause,
         };
         store.accept_proposal(tap, accept, &today()).await
     }
@@ -310,19 +327,21 @@ async fn one_tap_creates_exactly_the_list_and_keeps_who_decided() -> Result<()> 
     Ok(())
 }
 
-/// The case that fails in the contract: the budget is gone in another window.
+/// The case that fails in the contract: the account cannot be used any more.
 #[tokio::test]
 async fn one_line_that_cannot_start_creates_nothing_until_it_asks_first() -> Result<()> {
     let desk = Desk::open().await?;
     let number = desk.sends(&desk.lead().await?, "c1", &example()).await?;
-    let budget = async |now, was| -> Result<()> {
-        done((desk.store.set_budget(tap(), "codex", now, was)).await?);
-        Ok(())
+    let screen = Screen {
+        policy: RoutePolicy {
+            grant_active: false,
+            ..order().policy
+        },
+        ..Screen::of(&desk.store, number).await?
     };
-    budget(Budget::NotSet, Budget::NoLimit).await?;
-    let refused = desk.accepts(tap(), number).await?;
-    let ask = Refusal::Handoff(Blocked::AskOwner);
-    assert_eq!(refused, unfit("format", Unfit::Start(ask)));
+    let refused = screen.accept(&desk.store, tap(), number).await?;
+    let denied = Refusal::Handoff(Blocked::Denied);
+    assert_eq!(refused, unfit("format", Unfit::Start(denied)));
     assert_eq!(
         desk.count().await?,
         0,
@@ -338,9 +357,186 @@ async fn one_line_that_cannot_start_creates_nothing_until_it_asks_first() -> Res
     let none = BTreeMap::new();
     let accept = desk.accepts_with(tap(), number, &none);
     let tasks = done(accept.await?.unwrap());
-    budget(Budget::NoLimit, Budget::NotSet).await?;
     assert!(desk.store.to_start("home").await?.is_empty());
     assert_eq!(desk.phases(&tasks["format"]).await?[0].1, Status::Ready);
+    Ok(())
+}
+
+/// Three tasks, and the Lead says of none that it starts by itself: one that nothing holds, one that
+/// waits for it, and one whose design is a draft.
+fn says_nothing_of_starts() -> List {
+    let accepted = |key, title| Line {
+        accept: true,
+        ..line(key, title)
+    };
+    List {
+        why: "Times can leave Tide as a file.".into(),
+        tasks: vec![
+            accepted("format", "Write a month as CSV"),
+            Line {
+                waits: vec![wait(new("format"), Point::Merged)],
+                ..accepted("button", "Export button")
+            },
+            line("draft", "Export a year"),
+        ],
+    }
+}
+
+/// The owner's tap approves the design, and so it can let the work start too.
+#[tokio::test]
+async fn an_approved_task_starts_when_ready_also_if_the_lead_said_nothing() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let list = says_nothing_of_starts();
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    let shown = store.proposal("home", number).await?.unwrap();
+    let may = (shown.list.tasks.iter()).map(|line| shown.may_start(line));
+    let every = Some(PHASES.map(str::to_owned).to_vec());
+    assert_eq!(Vec::from_iter(may), [every.clone(), every, None]);
+
+    // Approving the design stays a right of its own, whatever the tap says.
+    let all = BTreeMap::from([("format", "codex"), ("draft", "codex")]);
+    let refused = desk.accepts_with(tap(), number, &all).await?;
+    assert_eq!(refused, unfit("draft", Unfit::CannotStart));
+    assert_eq!(desk.count().await?, 0);
+
+    let both = BTreeMap::from([("format", "codex"), ("button", "codex")]);
+    let tasks = desk.accepts_with(named("yes"), number, &both).await?;
+    let tasks = done(tasks.unwrap());
+    let [format, button, draft] = ["format", "button", "draft"].map(|key| &tasks[key]);
+    let same = desk.accepts_with(named("yes"), number, &both).await?;
+    assert_eq!(same, Ok(Tapped::Repeat(number.to_string())));
+    assert_eq!(desk.count().await?, 3);
+    let approvals = "SELECT count(*) FROM beforehand";
+    let approvals: i64 = sqlx::query_scalar(approvals).fetch_one(&desk.raw).await?;
+    assert_eq!(approvals, 2, "one for each of the two, and none twice");
+
+    // Every phase in its turn, and nothing of the others.
+    for name in PHASES {
+        let ready = store.to_start("home").await?;
+        assert_eq!((ready.len(), &ready[0].task), (1, format));
+        let mut started = desk.start_approved().await?;
+        let (phase, handed) = started.pop().unwrap();
+        assert_eq!((&*phase, started.len()), (name, 0));
+        desk.finish(&handed).await?;
+    }
+    assert!(store.to_start("home").await?.is_empty());
+    desk.merged(format, true).await?;
+    let ready = store.to_start("home").await?;
+    assert_eq!((ready.len(), &ready[0].task), (1, button));
+    assert!(desk.phases(draft).await?.iter().all(|phase| phase.2 == 0));
+    // Its own approval lets nothing start that nobody was asked about.
+    desk.approve(draft).await?;
+    assert_eq!(store.to_start("home").await?.len(), 1);
+    Ok(())
+}
+
+/// "Accept, start later" pauses nothing. Each task is ready as soon as nothing holds it.
+#[tokio::test]
+async fn a_list_that_starts_later_waits_for_a_tap_on_each_task() -> Result<()> {
+    let desk = Desk::open().await?;
+    let list = says_nothing_of_starts();
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    let tasks = desk.accepts_with(tap(), number, &BTreeMap::new()).await?;
+    let tasks = done(tasks.unwrap());
+    let first = async |key: &str| -> Result<Status> { Ok(desk.phases(&tasks[key]).await?[0].1) };
+    assert_eq!(first("format").await?, Status::Ready);
+    assert_eq!(first("button").await?, Status::Blocked(Blocker::OtherTask));
+    assert!(matches!(first("draft").await?, Status::Blocked(_)));
+    desk.approve(&tasks["draft"]).await?;
+    assert_eq!(first("draft").await?, Status::Ready);
+    desk.accept_all(&tasks["format"]).await?;
+    desk.merged(&tasks["format"], true).await?;
+    assert_eq!(first("button").await?, Status::Ready);
+    assert!(desk.store.to_start("home").await?.is_empty());
+    Ok(())
+}
+
+/// A line that neither the Lead nor the owner gave an agent takes the project's. If that is another
+/// one by the time of the tap, the page showed something else than what would start.
+#[tokio::test]
+async fn the_usual_agent_is_the_one_on_screen() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let list = says_nothing_of_starts();
+    let number = desk.sends(&desk.lead().await?, "c1", &list).await?;
+    let agent = |model: Option<&str>| Agent {
+        account: "codex".into(),
+        asks: Asks {
+            model: model.map(str::to_owned),
+            effort: None,
+        },
+    };
+    let tapped = async |request, agent: Option<Agent>| {
+        let screen = Screen {
+            usual: Some(agent),
+            ..Screen::of(store, number).await?
+        };
+        screen.accept(store, named(request), number).await
+    };
+    let outdated = Ok(Tapped::Refused(Refusal::Outdated));
+    assert_eq!(tapped("early", Some(agent(None))).await?, outdated);
+    let project = &desk.project;
+    let six = agent(Some("six"));
+    done((store.choose_agent(tap(), project, Some(&six), None)).await?);
+    // It had none on screen, or one that asks for something else.
+    assert_eq!(tapped("none", None).await?, outdated);
+    assert_eq!(tapped("other", Some(agent(None))).await?, outdated);
+    assert_eq!(desk.count().await?, 0);
+
+    done(tapped("yes", Some(six.clone())).await?.unwrap());
+    // The same tap is known again also after the project took another one, and says one thing only.
+    done((store.choose_agent(tap(), project, None, Some(&six))).await?);
+    let same = tapped("yes", Some(six)).await?;
+    assert_eq!(same, Ok(Tapped::Repeat(number.to_string())));
+    let conflict = Ok(Tapped::Refused(Refusal::Conflict));
+    assert_eq!(tapped("yes", None).await?, conflict);
+    Ok(())
+}
+
+/// “Nothing starts before the project goes on” has to hold for as long as the page says it, and a
+/// page that shows no pause promises a start.
+#[tokio::test]
+async fn the_pause_is_the_one_on_screen() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (project, lead) = (&desk.project, desk.lead().await?);
+    let number = desk.sends(&lead, "c1", &example()).await?;
+    let tapped = async |request, number, pause, starts| {
+        let screen = Screen {
+            pause,
+            starts,
+            ..Screen::of(store, number).await?
+        };
+        screen.accept(store, named(request), number).await
+    };
+    let outdated = Ok(Tapped::Refused(Refusal::Outdated));
+    assert_eq!(tapped("early", number, Some(1), starts()).await?, outdated);
+    done(store.pause(tap(), project, 0, Running::MayFinish).await?);
+    // Also a page from before that says nothing of it.
+    assert_eq!(tapped("none", number, None, starts()).await?, outdated);
+    assert_eq!(tapped("other", number, Some(2), starts()).await?, outdated);
+    done(store.go_on(tap(), project, 1, &[]).await?);
+    assert_eq!(tapped("late", number, Some(1), starts()).await?, outdated);
+    assert_eq!(desk.count().await?, 0);
+
+    done(store.pause(tap(), project, 1, Running::MayFinish).await?);
+    let yes = tapped("yes", number, Some(2), starts()).await?;
+    done(yes.unwrap());
+    // The same tap is known again also after the project went on, and says one thing only.
+    let ready = store.starts_when_it_goes_on("home", project).await?;
+    let ready = Vec::from_iter(ready.into_iter().map(|one| (one.phase, one.approval)));
+    assert_eq!(ready.len(), 1, "it waited for the pause");
+    done(store.go_on(tap(), project, 2, &ready).await?);
+    let same = tapped("yes", number, Some(2), starts()).await?;
+    assert_eq!(same, Ok(Tapped::Repeat(number.to_string())));
+    let conflict = Ok(Tapped::Refused(Refusal::Conflict));
+    assert_eq!(tapped("yes", number, None, starts()).await?, conflict);
+
+    // Where nothing starts, a pause is no news.
+    let second = desk.sends(&lead, "c2", &example()).await?;
+    done(store.pause(tap(), project, 2, Running::MayFinish).await?);
+    done(tapped("later", second, None, Starts::new()).await?.unwrap());
     Ok(())
 }
 
@@ -424,7 +620,10 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
         asks: &BTreeMap::new(),
         accounts: &BTreeMap::new(),
         base: &screen.base,
+        starts_from: &screen.from,
         flags: &screen.flags,
+        usual: None,
+        pause: None,
     };
     for workflows in [later, BTreeMap::new()] {
         let refused = store.accept_proposal(tap(), accept, &workflows);
@@ -538,7 +737,6 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
             Unfit::DesignWaits(task(&there)),
         ),
         (starts("nobody", "Implement"), Unfit::NoSuchAccount),
-        (starts("plugged", "Implement"), Unfit::AccountOfPlugin),
         (starts("codex", "Paint"), Unfit::NoSuchPhase("Paint".into())),
         (waits(new("format"), merged), Unfit::Wait(Refused::Itself)),
         (
@@ -577,6 +775,12 @@ async fn a_list_that_does_not_fit_is_no_proposal() -> Result<()> {
         Unfit::Wait(Refused::Circle(circle)) if circle.len() == 2
     ));
     assert!(store.open_proposals("home").await?.is_empty());
+
+    // Its agent may also run through a plugin. The owner's yes to the list counts there too.
+    let mut plugged = example();
+    starts("plugged", "Implement")(&mut plugged);
+    let through = (store.propose(&lead, "plugged", None, &plugged, &workflows())).await?;
+    assert!(matches!(through, Proposed::Open(_)));
 
     // A list of nothing does not take the place of a good one.
     let good = desk.sends(&lead, "good", &example()).await?;
@@ -743,6 +947,21 @@ async fn a_tap_is_for_the_screen_it_was_made_on() -> Result<()> {
     done(store.change_project(tap(), &desk.project, now, was).await?);
     assert_eq!(tapped(screen).await?, outdated);
 
+    // The base branch keeps its name, but outside it is another one.
+    let screen = Screen::of(store, number).await?;
+    let place = UpstreamView {
+        host: "github.com".into(),
+        repository: "tide/timer".into(),
+        branch: "next".into(),
+        opens: None,
+    };
+    done(
+        store
+            .set_upstream(tap(), &desk.project, Some(&place), None)
+            .await?,
+    );
+    assert_eq!(tapped(screen).await?, outdated);
+
     // The same account is another tool now.
     let kind = async |kind| store.save_account("home", "codex", "Codex", kind).await;
     kind(AccountKind::Claude).await?;
@@ -751,11 +970,23 @@ async fn a_tap_is_for_the_screen_it_was_made_on() -> Result<()> {
     assert_eq!(desk.count().await?, 1);
     let tasks = done(tapped(Screen::of(store, number).await?).await?.unwrap());
 
-    // What only the owner can change later is their newest word, and takes nothing back.
+    // Another flag of the task that it waits for takes nothing back.
+    let holds = async || -> Result<bool> {
+        let format = store.task("home", &tasks["format"]).await?.unwrap();
+        Ok(format.summary.plan.starts_shown.holds)
+    };
     flag("three").await?;
+    assert!(holds().await?);
+    // Another base branch does. The work was to start from the one on the list.
     done(store.change_project(tap(), &desk.project, was, now).await?);
     let format = store.task("home", &tasks["format"]).await?.unwrap();
-    assert!(format.summary.plan.starts_shown.holds);
+    let starts = format.summary.plan.starts.unwrap();
+    let why = "It does not start by itself any more, because you changed where its project's work \
+               starts.";
+    assert_eq!(
+        (starts.ended, &*starts.says),
+        (Some(Ended::StartsFrom), why)
+    );
     Ok(())
 }
 
@@ -830,7 +1061,6 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
             generation: 1,
             working: true,
             newest: newest.last().map_or(0, |line| line.seq),
-            reviewed: false,
         };
         let says = Some(says.into());
         let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
@@ -881,7 +1111,6 @@ async fn a_newer_list_replaces_only_the_one_for_the_same_message() -> Result<()>
         generation: 1,
         working: false,
         newest: own,
-        reviewed: true,
     };
     let says = Some("Make the export smaller.".into());
     let wrote = store.write_to_lead(tap(), &desk.project, says, shown, "base", order());
@@ -1042,7 +1271,6 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
     let shown = TalkShown {
         generation: lead.generation,
         working: false,
-        reviewed: true,
         newest: said[0].seq,
     };
     let says = Some("And now?".into());
@@ -1088,7 +1316,6 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
         generation: lead.generation,
         working: true,
         newest: first,
-        ..nothing
     };
     assert!(hand(&short, shown).await?.is_none(), "it is at work");
 

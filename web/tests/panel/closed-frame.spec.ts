@@ -48,13 +48,18 @@ const NOTHING_TO_SEE: Record<string, string[]> = { chromium: ["preconnect", "spe
  */
 const GETS_OUT: Record<string, string[]> = { webkit: ["preconnect", "WebRTC of a frame's text"] };
 
-async function run(page: Page, code: string, open: boolean) {
+/** What reached the stranger, and how long that took. It waits `least`, and up to `most` as long as nothing came. */
+async function run(page: Page, code: string, open: boolean, least = 1200, most = least) {
   const stranger = await Stranger.open();
   const site = await serve(code.replaceAll("{S}", stranger.address).replaceAll("{P}", stranger.packets).replaceAll("{H}", "sha256-dpLDrTVAu4A8Ags67mbNiIcSMjTqDG5xQ8Ct1z/0Me0="), open);
   try {
     await page.goto(site.address, { waitUntil: "commit" });
-    await page.waitForTimeout(1200);
-    return stranger.seen;
+    const from = performance.now();
+    const past = () => performance.now() - from;
+    while (past() < most && !stranger.seen.length) await page.waitForTimeout(50);
+    const took = past();
+    await page.waitForTimeout(Math.max(0, least - took));
+    return { seen: stranger.seen, took };
   } finally {
     await page.goto("about:blank");
     stranger.close();
@@ -63,10 +68,14 @@ async function run(page: Page, code: string, open: boolean) {
 }
 
 test.describe("nothing gets out", () => {
+  test.describe.configure({ timeout: 45_000 });
   for (const [name, code] of Object.entries(OUT)) {
     test(name, async ({ page, browserName }) => {
-      const [control, seen] = [await run(page, code, true), await run(page, code, false)];
-      if (!NOTHING_TO_SEE[browserName]?.includes(name)) expect(control, "without walls it gets out").not.toEqual([]);
+      const visible = !NOTHING_TO_SEE[browserName]?.includes(name);
+      const control = await run(page, code, true, 1200, visible ? 10_000 : 1200);
+      if (visible) expect(control.seen, "without walls it gets out").not.toEqual([]);
+      // On a slow computer also the wall gets longer to fail.
+      const { seen } = await run(page, code, false, Math.max(1200, 2 * control.took));
       if (GETS_OUT[browserName]?.includes(name)) expect(seen, "still gets out").not.toEqual([]);
       else expect(seen).toEqual([]);
     });

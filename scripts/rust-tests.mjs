@@ -1,4 +1,5 @@
-// Runs the Rust tests in one queue, each in a process of its own, those that took the longest last time first:
+// Runs the Rust tests in one queue, each in a process of its own, those that took the longest last time first and
+// those of the demo one after the other:
 //
 //   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--verbose] -- <which, as for cargo test>
 //
@@ -103,8 +104,15 @@ for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     setTimeout(() => signal("SIGKILL"), 2000).unref();
   });
 }
+// Each fills up to four demos with work, which is more than a computer can do for several of these beside the others.
+const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
+function next() {
+  const isBusy = [...running.keys()].some(isDemo);
+  const at = waiting.findIndex(test => !(isBusy && isDemo(test)));
+  return at < 0 ? undefined : waiting.splice(at, 1)[0];
+}
 async function work() {
-  for (let test; (test = waiting.shift());) await run(test);
+  for (let test; (test = next());) await run(test);
 }
 
 function run(test) {

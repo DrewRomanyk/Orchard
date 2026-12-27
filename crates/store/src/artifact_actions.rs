@@ -3,7 +3,7 @@
 
 use orchard_core::{RunFor, artifact::Values};
 use serde::{Deserialize, Serialize};
-use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+use sqlx::{Executor, Result, Row, Sqlite, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
@@ -250,6 +250,8 @@ pub struct ActionView {
     pub task: Option<String>,
     /// That one, or else the first that its artifact is linked to.
     pub for_task: Option<String>,
+    /// It was for a task of a deleted project. Only the owner may read what it said.
+    pub task_gone: bool,
     pub why: Option<String>,
     pub at: i64,
     pub decided_by: Option<String>,
@@ -265,6 +267,30 @@ pub struct ActionView {
     pub request: Option<AskedView>,
 }
 
+impl ActionView {
+    /// Whether an agent of this task may read it.
+    pub fn is_for(&self, task: &str) -> bool {
+        !self.task_gone && self.for_task.as_deref() == Some(task)
+    }
+}
+
+async fn only_archived(
+    db: impl Executor<'_, Database = Sqlite>,
+    space: &str,
+    artifact: &str,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT count(*)>0 AND count(*)=count(j.project) FROM artifact_links l
+        JOIN tasks t ON t.space=l.space AND t.id=l.task
+        LEFT JOIN archived_projects j ON j.space=t.space AND j.project=t.project
+        WHERE l.space=? AND l.artifact=? AND l.ended IS NULL",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_one(db)
+    .await
+}
+
 impl Store {
     /// What this tap did before, if it did. That stays true whatever the action is called now, and also
     /// if there is none any more.
@@ -277,6 +303,12 @@ impl Store {
         let what = sent.what();
         let earlier = tap.earlier(&mut tx, &what, Touches::NoWork).await?;
         Ok(earlier.map(Into::into))
+    }
+
+    /// Whether every task that this artifact is linked to is in an archived project, so that nothing is
+    /// done there.
+    pub async fn only_archived(&self, space: &str, artifact: &str) -> Result<bool> {
+        only_archived(&self.0, space, artifact).await
     }
 
     /// The owner's yes. It is saved as running, and only then its program may start. There is no
@@ -304,6 +336,10 @@ impl Store {
         let Some((version, reading, gone, kind)) = found else {
             return Ok(Refusal::Missing.into());
         };
+        // A page from before the archive still shows the button.
+        if only_archived(&mut *tx, tap.space, new.artifact).await? {
+            return Ok(Refusal::ProjectArchived.into());
+        }
         let over = counts(&mut tx, tap.space, &kind).await?.unwrap_or(0);
         if gone || version != new.version || new.reading > reading || over != new.kind.over {
             return Ok(Refusal::Outdated.into());
@@ -635,40 +671,49 @@ impl Store {
     }
 
     pub async fn action(&self, space: &str, id: &str) -> Result<Option<ActionView>> {
-        let found = self.actions(space, "x.id=?2", id).await?;
+        let found = actions(&mut *self.0.acquire().await?, space, "x.id=?2", id).await?;
         Ok(found.into_iter().next())
-    }
-
-    /// The newest one first.
-    pub async fn actions_of(&self, space: &str, artifact: &str) -> Result<Vec<ActionView>> {
-        self.actions(space, "x.artifact=?2", artifact).await
     }
 
     /// Those that only the owner can bring on: drafts, those of which nobody knows whether they
     /// happened, and requests without an answer or a next try.
     pub async fn open_actions(&self, space: &str) -> Result<Vec<ActionView>> {
         let open = "x.id IN (SELECT o.id FROM actions_for_owner o WHERE o.space=?1) AND ?2=''";
-        self.actions(space, open, "").await
+        actions(&mut *self.0.acquire().await?, space, open, "").await
     }
+}
 
-    async fn actions(&self, space: &str, which: &str, of: &str) -> Result<Vec<ActionView>> {
-        let rows = sqlx::query(&format!(
-            "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs, coalesce(x.task, (SELECT l.task
-                FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
-                AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
-                ORDER BY l.ended IS NOT NULL, l.at, l.id LIMIT 1)) AS for_task
-            FROM artifact_actions x
-            JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
-            LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
-            WHERE x.space=?1 AND {which} ORDER BY x.at DESC, x.rowid DESC LIMIT ?3"
-        ))
-        .bind(space)
-        .bind(of)
-        .bind(MOST_ACTIONS)
-        .fetch_all(&self.0)
-        .await?;
-        rows.iter().map(view).collect()
-    }
+/// The newest one first.
+pub(crate) async fn actions_of(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Vec<ActionView>> {
+    actions(tx, space, "x.artifact=?2", artifact).await
+}
+
+async fn actions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    which: &str,
+    of: &str,
+) -> Result<Vec<ActionView>> {
+    let rows = sqlx::query(&format!(
+        "SELECT x.*, {COLUMNS}, a.title, a.kind, a.theirs, coalesce(x.task, (SELECT l.task
+            FROM artifact_links l WHERE l.space=x.space AND l.artifact=x.artifact
+            AND (l.ended IS NULL OR r.replaced=0 AND r.state='no_answer')
+            ORDER BY l.ended IS NOT NULL, l.at, l.id LIMIT 1)) AS for_task
+        FROM artifact_actions x
+        JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
+        LEFT JOIN action_requests r ON r.space=x.space AND r.action=x.id
+        WHERE x.space=?1 AND {which} ORDER BY x.at DESC, x.rowid DESC LIMIT ?3"
+    ))
+    .bind(space)
+    .bind(of)
+    .bind(MOST_ACTIONS)
+    .fetch_all(tx)
+    .await?;
+    rows.iter().map(view).collect()
 }
 
 /// Whether this action was done here since a reading that somebody decided on.
@@ -723,7 +768,8 @@ async fn keep_made(
     let tasks: Vec<String> = sqlx::query_scalar(
         "SELECT l.task FROM artifact_actions x JOIN artifact_links l
             ON l.space=x.space AND l.artifact=x.artifact AND l.ended IS NULL
-        WHERE x.space=? AND x.id=? AND (x.task IS NULL OR x.task=l.task) ORDER BY l.at, l.id",
+        WHERE x.space=? AND x.id=? AND x.task_gone=0 AND (x.task IS NULL OR x.task=l.task)
+        ORDER BY l.at, l.id",
     )
     .bind(space)
     .bind(action)
@@ -785,6 +831,7 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         by: ActionBy::named(row.try_get("by")?)?,
         task: row.try_get("task")?,
         for_task: row.try_get("for_task")?,
+        task_gone: row.try_get("task_gone")?,
         why: row.try_get("why")?,
         at: row.try_get("at")?,
         decided_by: row.try_get("decided_by")?,

@@ -1,0 +1,42 @@
+diff --git a/src/refunds.js b/src/refunds.js
+index a812cad..1876471 100644
+--- a/src/refunds.js
++++ b/src/refunds.js
+@@ -1,8 +1,8 @@
+ import { write } from "./ledger.js";
+ 
+-/** Puts the money on the member's credit, for the next class or pass. */
+-export function refund(ledger, charge, member, cents) {
++/** The money goes back to the card that paid. */
++export function refund(ledger, charge, cents) {
+   if (cents > charge.cents - charge.refunded) throw new Error("That is more than what is left of this payment.");
+   charge.refunded += cents;
+-  return write(ledger, { from: "gyms", to: `credit:${member}`, cents, why: `Refund of ${charge.why}` });
++  return write(ledger, { from: "gyms", to: `card:${charge.card}`, cents, why: `Refund of ${charge.why}` });
+ }
+diff --git a/tests/refunds.test.js b/tests/refunds.test.js
+index f22d103..6fdc25b 100644
+--- a/tests/refunds.test.js
++++ b/tests/refunds.test.js
+@@ -4,16 +4,16 @@ import { charge } from "../src/charges.js";
+ import { balance } from "../src/ledger.js";
+ import { refund } from "../src/refunds.js";
+ 
+-test("a refund is credit for the next class", () => {
++test("a refund goes back to the card that paid", () => {
+   const [ledger, charges] = [[], []];
+   const paid = charge(ledger, charges, { id: "p-1", card: "c-1", cents: 2400, why: "Lead climbing" });
+-  refund(ledger, paid, "m-204", 2400);
+-  assert.equal(balance(ledger, "credit:m-204"), 2400);
++  refund(ledger, paid, 2400);
++  assert.equal(balance(ledger, "card:c-1"), 0);
+ });
+ 
+ test("nobody gets back more than they paid", () => {
+   const [ledger, charges] = [[], []];
+   const paid = charge(ledger, charges, { id: "p-1", card: "c-1", cents: 2400, why: "Lead climbing" });
+-  refund(ledger, paid, "m-204", 2000);
+-  assert.throws(() => refund(ledger, paid, "m-204", 500), /more than what is left/);
++  refund(ledger, paid, 2000);
++  assert.throws(() => refund(ledger, paid, 500), /more than what is left/);
+ });

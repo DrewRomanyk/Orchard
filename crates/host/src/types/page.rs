@@ -150,6 +150,7 @@ fn the_page_has_the_types_of_the_host() {
     all.push(declared::<CheckCommand>(&cfg));
     all.push(declared::<AcceptBy>(&cfg));
     all.push(declared::<Again>(&cfg));
+    all.push(declared::<Agent>(&cfg));
     all.push(declared::<Asks>(&cfg));
     all.push(declared::<Condition>(&cfg));
     all.push(declared::<InputLimit>(&cfg));
@@ -199,9 +200,9 @@ const EXACT: u64 = (1 << 53) - 1;
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
 const COUNTED: &str = "added after approval asks attempt choice commits draft drafts everyHours \
-    files generation had holdsUp id message more n newest news number numbers onto openTasks others override pace \
-    pause plan plugins proposal publication questions reading removed revision rule run save setting steering \
-    tries unseen version wording wordings working";
+    files generation had holdsUp id message more n newest news number numbers onlyHere onto openTasks \
+    others override pace pause plan plugins proposal publication questions reading removed revision rule run save setting \
+    steering tasks tries unseen version wording wordings working";
 
 /// An agent can write any number here, so its contract has the bound.
 const WRITTEN: &str = "line";

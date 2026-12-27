@@ -29,8 +29,8 @@ export class Slack {
   joined = true;
   scopes = ["channels:history", "channels:read", "users:read", "chat:write", "reactions:write"];
 
-  constructor({ person = false, team = "T0ACME", host = "acme.slack.com", token = TOKEN, org } = {}) {
-    Object.assign(this, { team, host, org, accounts: { [token]: person } });
+  constructor({ person = false, team = "T0ACME", host = "acme.slack.com", token = TOKEN, org, root = ROOT } = {}) {
+    Object.assign(this, { team, host, org, root, accounts: { [token]: person } });
     this.channel = {
       id: "C0KITCHEN", name: "kitchen", is_channel: true, is_group: false, is_im: false, is_mpim: false, is_private: false, created: 1781000000, creator: "U0KIM",
       is_archived: false, is_frozen: false, is_general: false, is_member: true, is_shared: false, is_ext_shared: false, is_org_shared: false, is_pending_ext_shared: false,
@@ -38,15 +38,15 @@ export class Slack {
     const user = (id, name, more) => [id, { id, team_id: team, name: name.split(" ")[0].toLowerCase(), real_name: name, deleted: false, is_bot: false, profile: { real_name: name, display_name: name }, ...more }];
     this.people = Object.fromEntries([...PEOPLE.map(([id, name]) => user(id, name)), user("U0ORCH", "Orchard", { is_bot: true })]);
     this.bots = { B0ORCH: { id: "B0ORCH", deleted: false, name: "Orchard", app_id: "A0ORCH", user_id: "U0ORCH" }, B0STOVE: { id: "B0STOVE", deleted: false, name: "Stove alarm", app_id: "A0STOVE" } };
-    this.messages = [{ type: "message", user: "U0ANA", text: "Do we have a new menu?", ts: ROOT }];
+    this.messages = [{ type: "message", user: "U0ANA", text: "Do we have a new menu?", ts: this.root }];
   }
 
   /** What another person does there. */
   write(user, text, more = {}) {
     const ts = `${1782000060 + this.minute++ * 60}.000200`;
-    const one = { type: "message", ...(user && { user }), text, ts, thread_ts: ROOT, parent_user_id: "U0ANA", ...more };
+    const one = { type: "message", ...(user && { user }), text, ts, thread_ts: this.root, parent_user_id: "U0ANA", ...more };
     this.messages.push(one);
-    this.messages[0].thread_ts = ROOT;
+    this.messages[0].thread_ts = this.root;
     return one;
   }
   edit(message, text, user = message.user) {
@@ -56,7 +56,7 @@ export class Slack {
   remove(message) {
     const at = this.messages.indexOf(message);
     if (at) this.messages.splice(at, 1);
-    else this.messages[0] = { type: "message", subtype: "tombstone", user: "USLACKBOT", text: "This message was deleted.", hidden: true, ts: ROOT, thread_ts: ROOT };
+    else this.messages[0] = { type: "message", subtype: "tombstone", user: "USLACKBOT", text: "This message was deleted.", hidden: true, ts: this.root, thread_ts: this.root };
   }
 
   async listen() {
@@ -128,7 +128,7 @@ export class Slack {
     if (!this.joined) return no("not_in_channel");
     assert(Number(limit) >= 1 && Number(limit) <= 200);
     if (!this.messages.some((one) => one.ts === ts || one.thread_ts === ts)) return no("thread_not_found");
-    const answer = this.alone && ts !== ROOT && this.messages.find((one) => one.ts === ts);
+    const answer = this.alone && ts !== this.root && this.messages.find((one) => one.ts === ts);
     if (answer) return { ok: true, messages: [answer], has_more: false };
     const from = cursor ? Number(Buffer.from(cursor, "base64").toString().split(":")[1]) : 0;
     const to = from + Math.min(Number(limit), this.page);
@@ -154,7 +154,7 @@ export class Slack {
     if (this.channel.is_archived) return no("is_archived");
     if (!text) return no("no_text");
     assert(text.length <= 4000, "Slack makes several messages of it");
-    assert.equal(root, ROOT);
+    assert.equal(root, this.root);
     assert.match(metadata.event_type, /^[\w-]+$/);
     assert(!/<(?!!(here|channel|everyone)>)|&(?!(amp|lt|gt);)/.test(text), "It has marks that nobody asked for");
     const message = this.write(this.me, parsed(text), { app_id: "A0ORCH", ...(!this.person && { bot_id: "B0ORCH", bot_profile: { id: "B0ORCH", name: "Orchard" } }), metadata });

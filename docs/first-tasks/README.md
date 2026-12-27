@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 40 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
+| Rust tests, 41 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test archive-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -57,6 +57,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `right-repository` | The same |
 | `review-a-pull-request` | The same |
 | `build-on-others` | The same |
+| `one-tap` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `ask-to-open` | The same, and Node |
 | `private-tools` | The same |
@@ -128,4 +129,4 @@ UV_CACHE_DIR="$prepared/uv" mise exec -- uv run --python 3.13.12 --locked script
 
 Orchard copies that folder for each check. Cargo reads its downloads from your own `~/.cargo`, without writing there.
 
-A worker does not get that folder. It installs the web packages from pnpm's usual store, which the last but one command fills, and cannot run the contract check. The [skill](../../packs/orchard/skills/work-on-orchard/SKILL.md) for workers names the same seven commands, and the repository check compares the two lists.
+A worker does not get that folder. It installs the web packages from pnpm's usual store, which the last but one command fills, and cannot run the contract check. The [worker instructions](worker.md) list the same seven commands, and the repository check compares the two lists.

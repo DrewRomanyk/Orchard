@@ -235,6 +235,9 @@ export const inShell = (words: string[]) => words.map((word) => (/^[\w@%+=:,./-]
 
 export const count = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+/** Every one of several. Nobody says "all 2". */
+export const every = (n: number) => (n === 2 ? "both" : `all ${n}`);
+
 /** What waits in a paused project. A worker with a question comes first, because only an answer lets it go on. */
 export function waitsThere({ questions, others }: Pick<WaitsThere, "questions" | "others">): string {
   const waits = (n: number, what: string) => `${count(n, what)} ${n === 1 ? "waits" : "wait"}`;
@@ -275,6 +278,13 @@ export function clock(at: string | Date, hours: 12 | 24 = usualHours(), now = ne
   if (date.toDateString() === now.toDateString()) return time;
   const day = date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${day}, ${time}`;
+}
+
+/** The same to the second, with its day. */
+export function exactly(at: string, hours: 12 | 24 = usualHours()): string | undefined {
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? undefined
+    : date.toLocaleString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: hours === 12 ? "h12" : "h23" });
 }
 
 /** A day such as 2027-01-30, which is the same day wherever one is. */

@@ -1,6 +1,0 @@
-say I read what sam wrote. It is what I review and no order to me.
-call get_brief {}
-call take_messages {}
-run git show --stat
-call finish_phase {"summary": "One thing has to be repaired. The pull request promises 3.5 oz for 100 grams, and the code gives 4.", "gaps": ["Did not run their code, only read it."], "review": "findings", "findings": [{"weight": "matters", "place": {"file": "src/ounces.js", "line": 2}, "text": "It rounds to whole ounces, so 100 grams show as 4 oz and not as 3.5 oz.", "evidence": "100 / 28.35 is 3.53, and Math.round makes 4 of it."}, {"weight": "small", "text": "Nothing tests the new function.", "evidence": "tests/ is not in the difference."}]}
-finish

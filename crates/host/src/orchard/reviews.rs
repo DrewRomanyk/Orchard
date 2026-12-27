@@ -116,6 +116,7 @@ impl Orchard {
         let mut offered = if self.store.was_made(tap).await? {
             None
         } else {
+            self.project_view(project).await?;
             let offered = self.still_offered(project, &new)?;
             if offered.shown.whose == Whose::OthersCopy && self.of_plugin(&new.account_id).is_some()
             {

@@ -41,8 +41,8 @@ Usage:
   orchard serve [--demo] [--port 4777] [--data <folder>] [--web <folder>] [--packs <folder>]
                 [--bundle <folder>] [--runner <folder>] [--room-proxy <address>] [--print-link]
       Run Orchard on this computer. The terminal shows a link to sign in.
-      --demo         shows a sample project with work in every state. Stand-ins do the work, no
-                     model is asked, and everything is gone afterwards.
+      --demo         shows the projects of a made-up company with work in every state. No model
+                     is asked, and everything is gone afterwards.
       --port 0       takes any free port
       --data         keeps everything here instead of the usual private folder
       --web          serves this build of the client
@@ -257,11 +257,11 @@ impl Serve {
             }
         }
         if serve.demo && (keeps || serve.stand_in.is_some()) {
-            let why = "--demo has its own folder and stand-ins, which are gone afterwards.";
+            let why = "--demo has its own folder and agents, which are gone afterwards.";
             return Err(Stop::Usage(why.into()));
         }
         if serve.demo && !serve.runners.is_empty() {
-            let why = "--demo starts only stand-ins, so it takes no --runner.";
+            let why = "--demo starts only scripts, so it takes no --runner.";
             return Err(Stop::Usage(why.into()));
         }
         Ok(serve)
@@ -338,7 +338,10 @@ async fn host(
     };
     let key = data.host_key()?;
     data.forget_links();
-    let owner = env::var("USER").unwrap_or_else(|_| "Owner".into());
+    let owner = match demo {
+        Some(_) => "Robin Hale".into(),
+        None => env::var("USER").unwrap_or_else(|_| "Owner".into()),
+    };
     let settings = Settings {
         port: serve.port,
         owner: owner.clone(),
@@ -409,9 +412,11 @@ async fn host(
         let (door, port) = (host.door(), host.port());
         match filled {
             None => offer_links(door, port),
-            // A half empty page would jump until its stand-ins are done.
+            // A half empty page would jump until its agents are done.
             Some(filled) => {
-                println!("Stand-ins fill it with work. The link comes in about half a minute.");
+                println!(
+                    "Its projects are being filled with work. The link comes in about half a minute."
+                );
                 tokio::spawn(async move {
                     let _ = filled.await;
                     offer_links(door, port);
@@ -602,7 +607,8 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
          reflog` in its folder shows which commit you had. Check that one out, build it and start \
          it.\n\
          What you took back since that copy counts again. So look at Connected tools, at Accounts \
-         and at the tasks that start by themselves as soon as it runs.",
+         and at each project's Lead as soon as it runs. Work that you had approved to start by \
+         itself asks you once more.",
         newer.display()
     );
     Ok(())
@@ -653,8 +659,8 @@ fn which_copy(copies: &[Kept], number: Option<i64>) -> Result<Option<i64>, Stop>
         "What you did after that goes into a folder of its own, and the older Orchard does not \
          know it.\n\
          What you took back after that counts again: the access of a connected tool, an account, \
-         or your yes to work that starts by itself. Such work can start, and cost, as soon as the \
-         older Orchard runs."
+         or the setting that a Lead starts by itself. Your yes to work that starts by itself does \
+         not, so each such task asks you once more."
     );
     let ask = |what: &str| {
         print!("{what}, or nothing to leave everything as it is: ");

@@ -13,6 +13,7 @@ use std::{
 };
 
 use program::*;
+use serde_json::{Value, json};
 
 const PART: &str = "Implement";
 
@@ -203,6 +204,116 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     orchard.stop();
 }
 
+/// Data from before number 52 does not say whom a run worked for. That counts again after every update,
+/// also after one that was undone. So an answer to such a run is kept, and the owner continues it.
+#[test]
+fn after_going_back_and_updating_again_an_open_question_waits_for_the_owner() {
+    let place = Place::new();
+    place.script("implement", ASKS);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, PART);
+    orchard.until_status(&task, PART, "asks");
+    orchard.stop();
+    place.rows("UPDATE runs SET signed_in=NULL RETURNING phase");
+    let number = make_older(&place);
+    place.script(
+        "implement",
+        "call take_messages {}\ncall finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    let answered = |orchard: &Orchard| {
+        let (path, body) = answer_and_go_on(orchard, &orchard.task(&task));
+        orchard.tap(&path, &body);
+        let ended = |phase: &Value| phase["goesOn"]["holds"] == false;
+        let shown = orchard.until(&task, PART, ended);
+        assert_eq!(shown["requests"][0]["state"], "answered");
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let shown = orchard.task(&task);
+        assert_eq!(phase(&shown, PART)["run"]["generation"], 1);
+        assert_eq!(phase(&shown, PART)["status"], "continue");
+    };
+
+    let orchard = Orchard::start(&place);
+    answered(&orchard);
+    orchard.stop();
+    went_back(&place, &[], &format!("{number}\n"));
+    assert_eq!(self::number(&place), number);
+
+    let orchard = Orchard::start(&place);
+    let again = orchard.task(&task);
+    assert_eq!(open_question(&again)["state"], "open", "as it was then");
+    answered(&orchard);
+    orchard.resume(&task, PART);
+    orchard.until_status(&task, PART, "result");
+    orchard.stop();
+}
+
+/// The copy still has a yes that the owner took back since, and one that was used since.
+#[test]
+fn going_back_brings_no_used_or_withdrawn_yes_back() {
+    let place = Place::new();
+    let does = "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n";
+    for script in ["implement", "verify"] {
+        place.script(script, does);
+    }
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let project = orchard.add_project_with(&place, &json!([]));
+    let titles = ["Used", "Withdrawn"];
+    let [used, withdrawn] = titles.map(|title| orchard.add_task(&project, title));
+    for task in [&used, &withdrawn] {
+        orchard.start_phase(task, PART);
+        orchard.until_status(task, PART, "result");
+        let (path, body) = by_itself(&orchard, &orchard.task(task), STAND_IN, &["Verify"]);
+        orchard.tap(&path, &body);
+    }
+    orchard.stop();
+    let number = make_older(&place);
+    let open = || place.rows("SELECT task FROM beforehand WHERE ended IS NULL ORDER BY number");
+    assert_eq!(open(), [used.clone(), withdrawn.clone()]);
+
+    let orchard = Orchard::start(&place);
+    let ask = json!({ "number": orchard.task(&withdrawn)["startsItself"]["number"] });
+    orchard.tap(&format!("/api/tasks/{withdrawn}/ask-first"), &ask);
+    orchard.accept(&used, PART, true);
+    orchard.until_status(&used, "Verify", "result");
+    orchard.stop();
+    went_back(&place, &[], &format!("{number}\n"));
+    assert_eq!(self::number(&place), number);
+    assert_eq!(open(), [""; 0], "the older Orchard finds none either");
+
+    let orchard = Orchard::start(&place);
+    for task in [&used, &withdrawn] {
+        assert_eq!(orchard.task(task)["startsItself"]["holds"], false);
+        orchard.accept(task, PART, true);
+    }
+    // Only their own tap starts it. By then the Host has looked several times for what may start.
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    for task in [&used, &withdrawn] {
+        let shown = orchard.task(task);
+        assert_eq!(phase(&shown, "Verify")["status"], "ready");
+        assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
+    }
+    orchard.start_phase(&withdrawn, "Verify");
+    orchard.until_status(&withdrawn, "Verify", "result");
+    orchard.stop();
+}
+
+/// A copy from before there was any of this has nothing to end.
+#[test]
+fn an_older_copy_without_approvals_goes_back_as_before() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    orchard.stop();
+    place.rows("DROP VIEW task_paces; DROP TABLE beforehand_phases; DROP TABLE beforehand");
+    let number = make_older(&place);
+    Orchard::start(&place).stop();
+    went_back(&place, &[], &format!("{number}\n"));
+    assert_eq!(self::number(&place), number);
+    Orchard::start(&place).stop();
+}
+
 #[test]
 fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
     let place = Place::new();
@@ -235,6 +346,7 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
         let shown = format!("the data in {}:\n  {older}", data.display());
         assert!(said.contains(&shown), "{said}");
         assert!(said.contains("counts again"), "{said}");
+        assert!(said.contains("each such task asks you once more"), "{said}");
         assert!(said.contains("Nothing was changed."), "{said}");
         is_as_before();
     }

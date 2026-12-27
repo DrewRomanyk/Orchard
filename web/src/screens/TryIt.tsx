@@ -47,8 +47,8 @@ function Part({ phase, children }: { phase: Phase; children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   useHandsOver(box, `r-${phase.id}`);
   return (
-    <section ref={box} aria-labelledby={idOf(phase)} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 border-t border-border pt-3">
-      <h5 id={idOf(phase)} tabIndex={-1} className="font-semibold">Try it yourself</h5>
+    <section ref={box} aria-labelledby={idOf(phase)} className="grid grid-cols-[minmax(0,1fr)] gap-2.5 rounded-lg border border-border px-4 py-3">
+      <h3 id={idOf(phase)} tabIndex={-1} className="text-base font-semibold">Try it yourself</h3>
       {children}
     </section>
   );
@@ -65,15 +65,16 @@ function Tap({ how, newest, result, phase, busy, again }: { how: HowToTry; newes
   if (busy) return null;
   return (
     <ForNow phase={phase}>
-      <p>
-        Orchard starts the project’s program from commit <code>{short(result.commit)}</code> and gives you a link.
-        {" "}<b>This runs code that an agent wrote, on this computer.</b> It proves nothing and is no check.
-      </p>
-      <p className="text-sm text-muted-foreground">Runs <code><Inert text={joinCommand(how.command)} /></code></p>
-      <Act change={change} shown={shown} onAct={({ result, howToTry, newest }) =>
-        void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {
-          say: "It is starting", shows: paths.read.previews, focus: idOf(phase),
-        })}>{again ? "Try it again" : "Try it"}</Act>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+        <div className="min-w-0 flex-1 basis-60">
+          <p>This runs code that an agent wrote, on this computer, and gives you a link. <span className="text-muted-foreground">It is no check.</span></p>
+          <p className="truncate text-sm text-muted-foreground [&_*]:whitespace-nowrap" title={joinCommand(how.command)}>With <code><Inert text={joinCommand(how.command)} /></code></p>
+        </div>
+        <Act change={change} shown={shown} onAct={({ result, howToTry, newest }) =>
+          void change.send<Preview[], StartPreview>(`${paths.phase(phase.id)}/preview`, { ...result, howToTry, ...(newest !== undefined && { newest }) }, {
+            say: "It is starting", shows: paths.read.previews, focus: idOf(phase),
+          })}>{again ? "Try it again" : "Try it"}</Act>
+      </div>
     </ForNow>
   );
 }

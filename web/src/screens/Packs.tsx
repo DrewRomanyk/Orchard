@@ -21,13 +21,10 @@ export function PacksPage({ params }: { params: URLSearchParams }) {
     },
   };
   return (
-    <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
+    <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="grid gap-1">
         <Title name="Workflows" className="font-sans text-xl font-bold tracking-normal">Workflows</Title>
-        <p className="text-muted-foreground">
-          A pack brings workflows for new tasks and skills. A skill is a text for agents: a worker gets those of its phase, and always Orchard’s own “work-on-orchard” first. Here you see them word for word. They change on disk, not on this page.
-        </p>
-        <p className="text-muted-foreground">You accept the result of every phase, unless you let the Lead of a project do it. A workflow can only suggest that.</p>
+        <p className="text-muted-foreground">Workflows and skills are read from disk. A skill is a text for agents. You accept each phase unless you let the Lead do it.</p>
       </div>
       <Wait of={all} what="workflows">
         {({ packs, bundles }) => (

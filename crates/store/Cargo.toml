@@ -80,6 +80,10 @@ name = "pause-a-project"
 path = "../../journeys/pause-a-project.rs"
 
 [[test]]
+name = "archive-a-project"
+path = "../../journeys/archive-a-project.rs"
+
+[[test]]
 name = "talk-in-a-thread"
 path = "../../journeys/talk-in-a-thread.rs"
 

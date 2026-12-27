@@ -315,6 +315,8 @@ function merge(number) {
   gh("pr", "merge", number, "--merge", "--match-head-commit", headRefOid);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
   console.log(`#${number} is merged at ${short(headRefOid)}.`);
+  const folder = join(home, headRefName.slice("train/".length));
+  if (existsSync(folder)) console.log(`Its worktree can go: git worktree remove ${folder}`);
 }
 
 const [what, ...given] = process.argv.slice(2);

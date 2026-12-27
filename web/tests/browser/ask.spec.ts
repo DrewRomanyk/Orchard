@@ -47,9 +47,9 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.type("Say in one line when a council is worth it");
   // What it costs is known, so it does not stand in the way.
-  await expect(page.getByText(/^This starts an agent/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Claude Code", exact: true }).click();
-  await expect(page.getByText(/^This starts an agent, the Lead, on the account Claude Code\. Who pays: Your Claude plan/)).toBeVisible();
+  await expect(page.getByText(/^Paid by/)).toHaveCount(0);
+  await page.getByRole("button", { name: /^Claude Code, / }).click();
+  await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();
   await audit(page);
   await page.keyboard.press("Escape");
   await expect(wish(page)).toHaveValue("Say in one line when a council is worth it");
@@ -134,7 +134,7 @@ test("until the end of a tap is known, the prompt stays with its project and doe
 
 test("the prompt for a new task never stops what the Lead does", async ({ page, orchard }) => {
   expect(orchard.mock.project("prj-orchard").lead!.status).toBe("working");
-  for (const at of ["projects/prj-orchard/new", "needs-you", "threads/h1/task?project=prj-orchard"]) {
+  for (const at of ["projects/prj-orchard/new", "threads/h1/task?project=prj-orchard"]) {
     await orchard.open(at);
     await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "true");
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
@@ -170,7 +170,7 @@ test("what costs money for each use, and what is in the way, stands in front of 
   account.why = "Signed out.";
   await page.reload();
   await wish(page).fill("Ring only by day");
-  await wish(page).fill("Ring only by day");
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await expect(send(page)).toHaveAccessibleDescription(/Signed out\./);
 });
 

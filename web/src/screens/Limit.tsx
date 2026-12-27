@@ -4,6 +4,7 @@ import * as paths from "../api/paths.ts";
 import type { Account } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
 
 /** The longest that a browser can wait. Beyond that it would not wait at all. */
@@ -31,4 +32,11 @@ export function Limit({ account }: { account: Account }) {
       {account.limit.guessed && " The tool named no time, so this is a guess."}
     </p>
   );
+}
+
+/** What the owner still has to decide about the money before anything starts. Their yes is kept until then. */
+export function Unspent({ account: { name, budget } }: { account: Account }) {
+  if (budget === "not_set") return <p className="note">Nothing starts before you <a href={href(["accounts"])}>decide what <Inert text={name} /> may spend</a>.</p>;
+  if (budget === "spent") return <p className="note"><Inert text={name} /> has used up what you allowed. Nothing starts before you <a href={href(["accounts"])}>allow it more</a>.</p>;
+  return null;
 }

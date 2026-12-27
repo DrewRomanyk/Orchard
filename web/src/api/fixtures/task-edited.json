@@ -75,7 +75,6 @@
       "proof": "Every acceptance case has evidence on the exact commit, and the checks pass.",
       "readOnly": false,
       "baseMoved": false,
-      "needsReview": false,
       "history": [],
       "checks": [
         {
@@ -100,6 +99,7 @@
         "generation": 1,
         "accountId": "acc-codex",
         "startedAt": "2026-12-21T21:31:00.000Z",
+        "ownLogins": false,
         "publication": 1,
         "revision": 3,
         "endedAt": "2026-12-21T22:10:00.000Z",
@@ -123,7 +123,6 @@
       "proof": "Every finding names a file and a way to see the problem.",
       "readOnly": true,
       "baseMoved": false,
-      "needsReview": false,
       "history": [],
       "checks": [],
       "evidence": [],
@@ -140,6 +139,7 @@
       "state": "open",
       "with": "owner",
       "version": 1,
+      "generation": 1,
       "wordings": 1,
       "blocking": true,
       "attempts": [],
@@ -172,6 +172,7 @@
   "stage": "open",
   "pace": 0,
   "waits": [],
+  "followed": [],
   "waitedForBy": [],
   "onlyReads": false,
   "plan": {

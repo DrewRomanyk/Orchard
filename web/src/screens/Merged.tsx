@@ -19,7 +19,7 @@ const TITLE: Record<Outside, string> = { merged: "Merged", flag_some: "On for so
 const NOTED = "Orchard has noted it";
 
 /** Who said it, as the start of a sentence. */
-const Who = ({ word: { by, name } }: { word: Word }) => (by === "repository" ? "The base branch" : by === "owner" && name === undefined ? "You" : <Inert text={name ?? "Something outside"} />);
+const Who = ({ word: { by, name } }: { word: Word }) => (by === "repository" ? "The base branch" : by === "owner" ? "You" : <Inert text={name ?? "Something outside"} />);
 
 /** The proof of the base branch names whole commits. */
 const brief = ({ by, proof }: Word) => (by === "repository" ? proof.replace(/\b[0-9a-f]{40,64}\b/g, short) : proof);
@@ -55,24 +55,25 @@ function Known({ words, about, point }: { words: Word[]; about: About; point: Ou
   );
 }
 
-/** What is known about an accepted result outside Orchard, and the way to say it by hand. Orchard merges nothing itself. */
-export function Merged({ task }: { task: Task }) {
-  const resultId = delivered(task);
-  // Nobody merges a review, and the Host takes no word about it.
-  return resultId !== undefined && !task.onlyReads && <Accepted task={task} resultId={resultId} />;
+/** Whether something is known about an accepted result outside Orchard, or can be said. Nobody merges a review, and the Host takes no word about it. */
+export const saysMerged = (task: Task): boolean => delivered(task) !== undefined && !task.onlyReads;
+
+/** What is known about an accepted result outside Orchard, and the way to say it by hand. `bare` is without its title. Orchard merges nothing itself. */
+export function Merged({ task, bare = false }: { task: Task; bare?: boolean }) {
+  return saysMerged(task) && <Accepted task={task} resultId={delivered(task)!} bare={bare} />;
 }
 
-function Accepted({ task, resultId }: { task: Task; resultId: string }) {
+function Accepted({ task, resultId, bare }: { task: Task; resultId: string; bare: boolean }) {
   const id = useId();
   // It goes if the result is taken back, also in another window.
   const box = useRef<HTMLElement>(null);
-  useHandsOver(box, "overview");
+  useHandsOver(box, "title");
   // What the owner just said is no news to them, so the form begins again after it.
   const [taps, setTaps] = useState(0);
   const { words, flag } = task.plan;
   return (
-    <section ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby={id}>
-      <h3 id={id} tabIndex={-1} className="font-semibold">{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h3>
+    <section ref={box} className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby={id}>
+      <h2 id={id} tabIndex={-1} className={bare ? "sr-only" : "text-title font-semibold"}>{flag === undefined ? "Is it merged?" : "Is it merged and on?"}</h2>
       {flag !== undefined && <p>It ships behind the flag <code><Inert text={flag} /></code>.</p>}
       <dl className="grid grid-cols-[minmax(0,1fr)] gap-2">
         {outside(flag).map((point) => (

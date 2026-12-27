@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ViteDevServer } from "vite";
 import { Host } from "../../src/api/host.ts";
 import * as paths from "../../src/api/paths.ts";
-import type { HelpRequest, Task, Thread, ThreadMessage } from "../../src/api/types.ts";
+import type { HelpRequest, Inbox, Task, Thread, ThreadMessage } from "../../src/api/types.ts";
 import { pageLoader } from "./page.ts";
 import { tab } from "./tab.ts";
 
@@ -39,7 +39,7 @@ async function draw(file: string, name: string, props: object, watched: string[]
 const common = {
   "/api/session": sample("session"), [paths.read.projects]: sample("projects"), [paths.read.accounts]: sample("accounts"),
   [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.plugins]: sample("host/Plugins")[0], [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
-  [paths.read.initiatives]: sample("host/InitiativeSummary"),
+  [paths.read.initiatives]: sample("host/InitiativeSummary"), [paths.read.artifacts]: [],
 };
 
 for (const name of tasks) {
@@ -49,19 +49,23 @@ for (const name of tasks) {
       const html = await draw("Task", "TaskPage", { id: task.id, params: new URLSearchParams({ phase: phase.id }) },
         [paths.read.task(task.id), paths.read.projects, paths.read.accounts], { ...common, [paths.read.task(task.id)]: task });
       assert.match(html, /<h1/);
-      assert.match(html, /aria-expanded="true"/);
+      assert.match(html, /aria-current="page"/);
       assert.doesNotMatch(html, /undefined|NaN|\[object/);
       assert.doesNotMatch(html, /\bgeneration\b|\bpublication\b/i, "people do not know these words");
     }
   });
 }
 
+/** What the first rows of Home read, which it waits for. */
+const { items, proposals } = sample("inbox") as Inbox;
+const rows = [paths.read.artifacts, ...items.map(({ taskId }) => paths.read.task(taskId)), ...proposals.map(({ projectId }) => paths.read.proposals(projectId))];
+
 for (const [file, name, path] of [
-  ["Home", "HomePage", paths.read.inbox], ["Projects", "ProjectsPage", paths.read.projects],
+  ["Home", "HomePage", paths.read.inbox],
   ["Accounts", "AccountsPage", paths.read.accounts], ["Packs", "PacksPage", paths.read.packs], ["Work", "WorkPage", paths.read.allTasks],
 ] as const) {
   test(`${name} is drawn`, async () => {
-    const html = await draw(file, name, { params: new URLSearchParams() }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives], common);
+    const html = await draw(file, name, { params: new URLSearchParams() }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...rows], common);
     assert.match(html, /<h1/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });

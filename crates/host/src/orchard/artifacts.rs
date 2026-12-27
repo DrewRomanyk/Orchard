@@ -28,7 +28,7 @@ use tokio::{runtime::Handle, sync::OwnedMutexGuard};
 
 use super::{
     Orchard, Reply, SPACE,
-    acting::asked_state,
+    acting::{actions_here, asked_state},
     blocking, fault,
     kinds::{AllKinds, Known, actions, field_type, how, how_of, scalar, shown_fields},
     lock, nothing_here,
@@ -746,7 +746,7 @@ impl Orchard {
             can: known.map_or_else(Vec::new, |known| {
                 actions(known, known.actions_at(&whole.artifact))
             }),
-            actions: self.actions_here(known, there).await?,
+            actions: actions_here(known, there, &whole.actions),
             rules: self.rules_at(known, there).await?,
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
             place: there.place.place.clone(),
@@ -789,7 +789,15 @@ impl Orchard {
             let nobody = (task.phase_details.iter())
                 .all(|phase| matches!(phase.status, PhaseStatus::Done | PhaseStatus::LeftOut));
             let (mut held, mut waiting) = (all_of(&one.held), all_of(&one.waiting));
-            if nobody {
+            if matches!(task.summary.stage, TaskStage::Done | TaskStage::Dropped) {
+                // Only what failed still needs a person. The rest stands with the artifact, and waits
+                // for a phase that is opened again.
+                waiting.append(&mut held);
+                held.extend(waiting.extract_if(.., |news| {
+                    news.action_id.is_none() && news.event == orchard_core::artifact::FAILED
+                }));
+                waiting.sort_by_key(|news| news.id);
+            } else if nobody {
                 // What Orchard did itself asks nobody to look at it.
                 held.extend(waiting.extract_if(.., |news| news.action_id.is_none()));
                 held.sort_by_key(|news| news.id);

@@ -7,7 +7,7 @@ import { findTasks } from "../frame/find.ts";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Fields, useEdit } from "../ui/form.tsx";
-import { Act, Field, More, Wait } from "../ui/parts.tsx";
+import { Act, Field, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { isFinished, list } from "../ui/words.ts";
@@ -28,12 +28,8 @@ interface Plan { waits: Listed[] }
 const saved = (task: Task): Plan => ({ waits: task.plan.waits.map(({ on, step, phase, until, why }) => ({ on, step, ...(phase !== undefined && { phase }), until, why })) });
 const trimmed = ({ waits }: Plan): Plan => ({ waits: waits.map((wait) => ({ ...wait, why: wait.why.trim() })) });
 
-/** The way to change what a task that is not finished waits for. */
+/** Changes what a task that is not finished waits for. */
 export function ChangeWaits({ task }: { task: Task }) {
-  return <More title={task.plan.waits.length ? "Change what it waits for" : "Let it wait for another task"}>{() => <Change task={task} />}</More>;
-}
-
-function Change({ task }: { task: Task }) {
   const tasks = useRead(paths.read.allTasks);
   const projects = useRead(paths.read.projects).value;
   return <Wait of={tasks} what="the other tasks">{(all) => <Form task={task} all={all} projects={projects ?? []} />}</Wait>;

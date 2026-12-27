@@ -144,11 +144,11 @@ function Chooser({ artifact, kind, action, projectId, taskId, rules, close }: Ab
       </fieldset>
       <p className="rounded-md bg-muted px-3 py-2.5" role="status" aria-label="The whole rule"><Inert text={[ruleSaid({ fields: artifact.kindFields }, action, { ...chosen, conditions: [...action.always, ...others(ready?.conditions ?? []), ...chosen.conditions] }, place), chosen.who !== "owner" && action.unprotected, chosen.who !== "owner" && action.unsure && `${action.unsure} Until that is known, this rule does nothing here.`, alsoOrders(action, chosen.who)].filter(Boolean).join(" ")} /></p>
       {beyond && differs && <LookThenYes inDialog kind={kind} text={withWho(kind, action.name, chosen, chosen.scope === "place" ? place : undefined)} off={off} sent={key} say={says} done={() => { keep(undefined); close(); }}>{lets}</LookThenYes>}
-      {!beyond && (differs || isException) && <DialogFooter className="justify-start">
+      {!beyond && (differs || isException) && <DialogFooter>
+        {isException && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
         {differs && <Act change={change} shown={shown} off={off} look="go" onAct={(was) => send({
           who: chosen.who, conditions: chosen.conditions, input: chosen.input, ...(chosen.everyHours !== undefined && { everyHours: chosen.everyHours }), ...(chosen.when !== undefined && { when: chosen.when }), ...(chosen.again && { again: chosen.again }),
         }, was, says)}>{lets}</Act>}
-        {isException && <Act change={change} shown={shown} onAct={(was) => send({ conditions: [], input: [] }, was, "The exception is gone. The wider choice counts again.")}>Take this exception away</Act>}
       </DialogFooter>}
     </>
   );
@@ -233,8 +233,8 @@ function NewCondition({ fields, done }: { fields: KindField[]; done: (one: Condi
       {number && <select aria-label="Compared how" className="w-auto" value={how} onChange={(e) => set({ how: e.target.value as Half["how"] })}><option value="is">is</option><option value="atLeast">is at least</option><option value="atMost">is at most</option></select>}
       {number ? <Input aria-label="Value" type="number" className="w-24" value={value} onChange={(e) => set({ value: e.target.value })} />
         : <select aria-label="Value" className="w-auto" value={value} onChange={(e) => set({ value: e.target.value })}><option value="">is…</option>{(of.type === "yes_no" ? ["yes", "no"] : of.values).map((one) => <option key={one} value={one}>{of.type === "yes_no" ? valueSaid(undefined, one === "yes") : valueSaid(of, one)}</option>)}</select>}
-      <Button variant="outline" disabled={!ready} onClick={() => end({ field: of.name, [number ? how : "is"]: meant })}>Add</Button>
       <Button variant="ghost" onClick={() => end(undefined)}>Cancel</Button>
+      <Button variant="outline" disabled={!ready} onClick={() => end({ field: of.name, [number ? how : "is"]: meant })}>Add</Button>
     </div>
   );
 }

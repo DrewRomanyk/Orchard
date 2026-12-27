@@ -96,7 +96,7 @@ export function together<T extends object>(reads: { [Name in keyof T]: Loaded<T[
 }
 const isLog = (path: string) => path.endsWith("/log");
 /** The Host asks GitHub for it each time, so what happens in Orchard loads it no second time. Its page asks for that. */
-const asksOutside = (path: string) => /\/(pull-request(\/finish|\?link=.*)?|may-create)$/.test(path);
+const asksOutside = (path: string) => /\/(pull-request(\/finish|\?(link|result)=.*)?|may-create)$/.test(path);
 
 /**
  * A look at somebody else's pull request can take a minute, and the Host keeps only the last one of a project. So once
@@ -144,8 +144,6 @@ export class Host {
    * that ends every session. So the page is loaded again instead of going on with its old script.
    */
   #old = false;
-  /** Runs whose log the owner has had on screen up to its last line. */
-  #ends = new Set<string>();
   /** Changes on their way, by address. */
   #busy = new Set<string>();
   /** Taps whose result is unknown. Repeating one sends the same ID. */
@@ -229,17 +227,6 @@ export class Host {
   /** Drops a text that was sent, unless the owner has written more since. */
   dropDraft(key: string, sent: unknown): void {
     if (this.#drafts.get(key) === sent) this.setDraft(key, undefined);
-  }
-
-  /** The end of this run's log was on screen. */
-  sawEnd(run: string): void {
-    if (this.#ends.has(run)) return;
-    this.#ends.add(run);
-    this.#tell();
-  }
-
-  hasSeenEnd(run: string): boolean {
-    return this.#ends.has(run);
   }
 
   hasDrafts(): boolean {
@@ -520,8 +507,11 @@ export class Host {
         if (next && round === entry.round) {
           entry.loaded = next;
           this.#tell();
-        }
+        } else if (round !== entry.round && isLook(path)) entry.again = true; // Nothing else asks for a look again.
       } while (entry.again && entry.users > 0);
+      // At once, not when whoever waits hears of it: a change between the two would join a load that looks no more.
+      delete entry.loading;
+      entry.unanswered = false;
       return true;
     } catch {
       if (life === this.#life && line === this.#line) this.#lost();
@@ -642,7 +632,7 @@ export class Host {
     const loads: Promise<boolean>[] = [];
     for (const [path, entry] of this.#entries) {
       if (isLook(path) && entry.users > 0 && (entry.loading || entry.loaded !== NOTHING)) continue;
-      if (isLine(path) && entry.loaded.value !== undefined) continue;
+      if (isLine(path) && (entry.loading || entry.loaded.value !== undefined)) continue;
       if (discard && !isLog(path)) entry.round++;
       if (entry.users > 0 && asksOutside(path)) {
         // The Host is there, however long GitHub takes. So nothing waits for this.
@@ -767,7 +757,6 @@ export class Host {
     this.#line = new AbortController();
     this.#key = undefined;
     this.#entries.clear();
-    this.#ends.clear();
     this.#busy.clear();
     this.#unsure.clear();
     this.#renewed = this.#changes;

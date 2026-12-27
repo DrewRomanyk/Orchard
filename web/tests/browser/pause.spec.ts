@@ -1,10 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, needsYou, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, needsYou, pick, sidebar, standing, test, type Orchard, takes } from "./orchard.ts";
 
 // In a paused project only the owner's own taps start anything, and nothing in it asks them.
 
 /** The card of the pause, on the page of the project or of a task. */
 const card = (page: Page) => page.getByRole("region", { name: /paused$/i });
+const more = (page: Page) => page.getByRole("button", { name: "More", exact: true });
 const changed = (where: Page | Locator) => where.getByRole("status").filter({ hasText: "Changed while you were here:" });
 
 /** The project arrives well after the answer to a tap, as with a slow Host. The focus still ends where the owner goes on. */
@@ -23,11 +24,23 @@ function approved({ mock }: Orchard, id: string): void {
   task.startsBefore = { number: 1, holds: true };
 }
 
+/** The news came that the agent of its first phase waited for. */
+function heard({ mock }: Orchard, id: string, accountId = "acc-codex"): void {
+  const task = mock.task(id);
+  const [first] = task.phaseDetails;
+  const at = "2026-12-21T09:00:00Z";
+  Object.assign(first!, {
+    status: "continue", run: { generation: 1, accountId, ownLogins: false, startedAt: at, endedAt: at, ending: "finished", publication: 1, revision: 1 },
+    waitsFor: { on: [{ artifactId: "art-41", title: "#41", events: ["merged"] }], since: at, until: at, ended: "What it waited for has happened: “It was merged” at “#41”." },
+  });
+  task.requests = [];
+}
+
 test("the owner pauses a project and lets the workers finish, and nothing in it asks them", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.initiatives[0]!.state = "asks";
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("button", { name: "Pause this project" }).click();
+  await pick(page, "Pause");
   const ask = page.getByRole("region", { name: "Pause Orchard?" });
   await expect(ask.getByRole("heading")).toBeFocused();
   await expect(ask).toContainText("2 are at work now.");
@@ -44,14 +57,12 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
   const [{ path, body }] = orchard.sent() as [{ path: string; body: Record<string, unknown> }];
   expect(path).toBe("/api/projects/prj-orchard/pause");
   expect(body).toEqual({ requestId: expect.any(String), newest: 0 });
-  await expect(card(page)).toContainText("by Drew,");
+  await expect(card(page)).toContainText(/by you,/i);
   await expect(card(page)).toContainText("Still at work: Review of Show who pays before every start and the Lead.");
   await expect(card(page)).toContainText("2 workers wait for your answer, and 6 other things wait.");
   await expect(card(page)).toContainText("Nothing starts then.");
-  const rows = page.getByRole("region", { name: "Tasks" });
-  await expect(rows).toContainText("Waits, because its project is paused");
-  await expect(rows.locator("svg.text-needs")).toHaveCount(0);
-  await expect(rows.locator("svg.text-working")).not.toHaveCount(0);
+  await expect(page.getByRole("region", { name: /^Needs you/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Being worked on 2" }).getByRole("listitem")).toHaveCount(2);
   await audit(page);
   const nav = await sidebar(page);
   await expect(nav.getByRole("link", { name: "Orchard , Paused" })).toBeVisible();
@@ -70,7 +81,7 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
   // Nothing would start, so going on is one tap.
   await expect(card(page)).not.toContainText("as soon as you tap");
   await card(page).getByRole("button", { name: "Go on", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Pause this project" })).toBeFocused();
+  await expect(more(page)).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/go-on", body: { pause: 1, starts: [] } });
   await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 9);
@@ -80,7 +91,7 @@ test("the owner pauses a project and lets the workers finish, and nothing in it 
 test("the tap that stops the workers names those on screen, and one that began since is read first", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("button", { name: "Pause this project" }).click();
+  await pick(page, "Pause");
   const ask = page.getByRole("region", { name: "Pause Orchard?" });
   await ask.getByRole("radio", { name: /Stop them now/ }).check();
   const [phase] = mock.task("t-logs").phaseDetails;
@@ -124,7 +135,7 @@ test("going on lists what starts, and a list that changed shows at the same plac
   expect(mock.task("t-logs").phaseDetails[0]!.status).toBe("ready");
   await card(page).getByRole("button", { name: "I read what changed" }).click();
   await all.click();
-  await expect(page.getByRole("button", { name: "Pause this project" })).toBeFocused();
+  await expect(more(page)).toBeFocused();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ pause: 1, starts: [{ phaseId: "t-logs-build", approval: 1 }, { phaseId: "t-names-build", approval: 1 }] });
 });
@@ -137,11 +148,11 @@ test("of a long list the first five stand there, and the button counts and sends
   const lines = card(page).getByRole("listitem");
   await expect(card(page)).toContainText("8 agents start as soon as you tap,");
   await expect(lines).toHaveCount(5);
-  await card(page).getByText("and 3 more").click();
+  await card(page).getByText("and 3 more agents").click();
   await expect(lines).toHaveCount(8);
   await audit(page);
   await card(page).getByRole("button", { name: "Go on and start 8 agents" }).click();
-  await expect(page.getByRole("button", { name: "Pause this project" })).toBeFocused();
+  await expect(more(page)).toBeFocused();
   expect((orchard.sent()[0]!.body as { starts: unknown[] }).starts).toHaveLength(8);
 });
 
@@ -171,32 +182,21 @@ test("the button counts only what can start, and the rest stands there with its 
   await expect(card(page)).toContainText("Nothing starts right then. What is approved starts as soon as it can.");
   await expect(changed(card(page))).toHaveCount(0);
   await card(page).getByRole("button", { name: "Go on", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Pause this project" })).toBeFocused();
+  await expect(more(page)).toBeFocused();
   expect((orchard.sent()[0]!.body as { starts: unknown[] }).starts).toHaveLength(2);
-});
-
-test("with nobody at work, pausing asks nothing more", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack");
-  await page.getByRole("button", { name: "Pause this project" }).click();
-  const ask = page.getByRole("region", { name: "Pause Engineering pack?" });
-  await expect(ask.getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
-  await expect(ask.getByRole("radio")).toHaveCount(0);
-  await ask.getByRole("button", { name: "Not now" }).click();
-  await expect(page.getByRole("button", { name: "Pause this project" })).toBeFocused();
-  expect(orchard.sent()).toHaveLength(0);
 });
 
 test("a pause from another device lists what starts once the Host said so, and calls nothing changed", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("button", { name: "Pause this project" }).click();
+  await pick(page, "Pause");
   await expect(page.getByText("2 are at work now.")).toBeVisible();
   let answer = () => {};
   const late = new Promise<void>((resolve) => { answer = resolve; });
   await page.route("**/api/projects/prj-orchard/pause", async (route) => { await late; await route.continue(); });
   approved(orchard, "t-logs");
   mock.pause("prj-orchard");
-  await expect(card(page)).toContainText("by Drew,");
+  await expect(card(page)).toContainText(/by you,/i);
   await expect(card(page).getByRole("button", { name: /^Go on/ })).toHaveCount(0);
   answer();
   await expect(card(page).getByRole("button", { name: "Go on and start 1 agent" })).toBeEnabled();
@@ -210,11 +210,11 @@ test("a start in a paused project lets that task go on, until the owner holds it
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start).toContainText("Orchard is paused. With this tap this task goes on, and the others stay paused.");
   await expect(card(page)).toContainText("Nothing of this task starts by itself.");
-  await expect(page.locator("header").getByText("Waits, because its project is paused")).toBeVisible();
+  await expect(standing(page)).toContainText("Waits");
   await audit(page);
-  await start.getByRole("radio", { name: /Codex/ }).check();
-  await start.getByRole("button", { name: "Start with Codex" }).click();
-  await expect(page.getByRole("region", { name: "Worker of Build" })).toBeVisible();
+  await takes(start, /Codex/);
+  await dock(page).getByRole("button", { name: "Start with Codex" }).click();
+  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { pause: 1, pace: 0 } });
 
   const goes = page.getByRole("region", { name: "This task goes on" });
@@ -223,41 +223,105 @@ test("a start in a paused project lets that task go on, until the owner holds it
   await goes.getByRole("button", { name: "Hold it again" }).click();
   await expect(card(page).getByRole("heading")).toBeFocused();
   expect(orchard.sent()[1]).toMatchObject({ path: "/api/tasks/t-logs/hold", body: { pause: 1, pace: 1 } });
-  await expect(page.getByRole("region", { name: "Worker of Build" })).toBeVisible();
+  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
   await card(page).getByRole("button", { name: "Let this task go on" }).click();
   await expect(goes.getByRole("heading")).toBeFocused();
   expect(orchard.sent()[2]).toMatchObject({ path: "/api/tasks/t-logs/go-on", body: { pause: 1, pace: 2 } });
 
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
   await expect(card(page)).toContainText("Goes on all the same: Keep long logs readable.");
-  // Only a task that goes on may ask, so only its row can be amber.
-  const rows = page.getByRole("region", { name: "Tasks" }).getByRole("listitem");
-  const amber = rows.filter({ has: page.locator("svg.text-needs") });
-  await expect(rows.filter({ hasText: "Name branches the same way everywhere" })).toContainText("The Lead is looking at a question");
-  await expect(amber).toHaveCount(0);
+  // Only a task that goes on may ask.
+  const needs = page.getByRole("region", { name: /^Needs you/ });
+  await expect(needs).toHaveCount(0);
   Object.assign(mock.task("t-logs").phaseDetails[0]!, { status: "ready" });
   mock.changed(["t-logs"]);
-  await expect(amber).toHaveText(/^Keep long logs readable.*Build: ready to start/);
+  await expect(needs.getByRole("listitem")).toHaveText(/Keep long logs readable/);
+});
+
+test("the tap that lets a task go on names every agent that then goes on", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  approved(orchard, "t-logs");
+  mock.pause("prj-orchard");
+  await orchard.open("tasks/t-logs");
+  await expect(card(page)).toContainText("What you approved to start by itself then starts with Codex once it is ready.");
+  await expect(card(page)).not.toContainText("starts nothing");
+
+  await page.goto(`${orchard.url}#/tasks/t-aside`);
+  const go = card(page).getByRole("button", { name: "Let this task go on" });
+  await expect(card(page)).toContainText("That tap starts nothing.");
+  // Answered on another device while this page is open, so the tap means something else now.
+  const [phase] = mock.phase("t-aside-build");
+  Object.assign(phase, { status: "continue", goesOn: { number: 1001, accountId: "acc-claude", holds: true, says: "It goes on once the project does." } });
+  mock.changed(["t-aside"]);
+  await expect(card(page)).toContainText("Build then goes on with Claude Code.");
+  await expect(card(page)).not.toContainText("starts nothing");
+  await expect(changed(card(page))).toContainText("what goes on after your answer");
+  await expect(go).toHaveAttribute("aria-disabled", "true");
+  await audit(page);
+  phase.goesOn!.stuck = "Claude Code has reached its limit for now.";
+  mock.changed(["t-aside"]);
+  await expect(card(page)).toContainText("Build then goes on with Claude Code, once it can.");
+  await card(page).getByRole("button", { name: "I read what changed" }).click();
+  await go.click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-aside/go-on", body: { pause: 1 } });
+  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("goes");
+});
+
+test("an agent whose news came meanwhile stands beside the tap that lets it go on", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.pause("prj-orchard");
+  await orchard.open("projects/prj-orchard");
+  await expect(card(page)).toContainText("Nothing starts then.");
+  heard(orchard, "t-logs");
+  mock.changed(["t-logs"]);
+  await expect(card(page)).toContainText("What this agent waited for has happened, so it goes on then:");
+  await expect(card(page).getByRole("listitem")).toHaveText(["Build of Keep long logs readable, on Codex"]);
+  await expect(card(page)).not.toContainText("Nothing starts");
+  await expect(changed(card(page))).toContainText("what goes on then");
+  await expect(card(page).getByRole("button", { name: "Go on and start 1 agent" })).toHaveAttribute("aria-disabled", "true");
+  await audit(page);
+
+  // The same on the page of the task, and there the tap says it in the same words.
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  await expect(card(page)).toContainText("What Build waited for has happened, so it then goes on with Codex.");
+  await expect(card(page)).not.toContainText("starts nothing");
+  await audit(page);
+  await card(page).getByRole("button", { name: "Let this task go on" }).click();
+  await expect(page.getByRole("region", { name: "This task goes on" })).toBeVisible();
+  mock.startApproved(mock.task("t-logs"));
+  mock.changed(["t-logs"]);
+  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
+  expect(mock.task("t-logs").phaseDetails[0]!.run!.generation).toBe(2);
+});
+
+test("a tap is not said to start nothing before the Host answered whether an agent goes on", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  heard(orchard, "t-logs");
+  mock.pause("prj-orchard");
+  await page.route("**/api/projects/prj-orchard/pause", () => undefined);
+  await orchard.open("tasks/t-logs");
+  await expect(card(page).getByRole("button", { name: "Let this task go on" })).toBeVisible();
+  await expect(card(page)).not.toContainText("starts nothing");
 });
 
 test("a page from before a pause starts nothing until its owner read about the pause", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
-  await start.getByRole("radio", { name: /Codex/ }).check();
-  const tap = start.getByRole("button", { name: "Start with Codex" });
+  await takes(start, /Codex/);
+  const tap = dock(page).getByRole("button", { name: "Start with Codex" });
   await expect(tap).toBeEnabled();
   mock.pause("prj-orchard");
-  await expect(changed(start)).toContainText("that the project is paused now");
+  await expect(changed(dock(page))).toContainText("that the project is paused now");
   await expect(tap).toHaveAttribute("aria-disabled", "true");
-  await start.getByRole("button", { name: "I read what changed" }).click();
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
   // Held or let go on another device, it is another decision again.
   mock.task("t-logs").pace = 5;
   mock.changed(["t-logs"]);
-  await expect(changed(start)).toContainText("what you said about this task while its project is paused");
-  await start.getByRole("button", { name: "I read what changed" }).click();
+  await expect(changed(dock(page))).toContainText("what you said about this task while its project is paused");
+  await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await tap.click();
-  await expect(page.getByRole("region", { name: "Worker of Build" })).toBeVisible();
+  await expect(page.getByRole("region", { name: /at work since/ })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ pause: 1, pace: 5 });
 });
@@ -272,4 +336,15 @@ test("the owner still writes to the Lead of a paused project, and the tap says t
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { pause: 1, working: false } });
   expect(mock.project("prj-pack").lead!.status).toBe("working");
+});
+
+test("with nobody at work one tap in the menu pauses a project, and nobody is asked", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack");
+  await pick(page, "Pause");
+  await expect(card(page).getByRole("heading", { name: "Paused" })).toBeFocused();
+  expect(orchard.sent()).toMatchObject([{ path: "/api/projects/prj-pack/pause", body: { newest: 0 } }]);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("stops");
+  await more(page).click();
+  await expect(page.getByRole("menuitem", { name: "New initiative" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Pause" })).toHaveCount(0);
 });

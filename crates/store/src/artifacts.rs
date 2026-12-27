@@ -14,7 +14,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store,
     action_rules::settle_grounds,
-    artifact_actions::{ActionBy, ActionWords},
+    artifact_actions::{ActionBy, ActionView, ActionWords, actions_of},
     artifact_links::{self, Link, LinkView, UNREADABLE},
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
@@ -196,7 +196,7 @@ pub struct OwnAction {
     pub input: Values,
 }
 
-/// All that is known about one.
+/// All that is known about one, at one moment: what came of an action is never there without its news.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WholeArtifact {
     pub artifact: ArtifactView,
@@ -204,6 +204,8 @@ pub struct WholeArtifact {
     pub entries: Vec<EntryView>,
     /// The newest one first.
     pub news: Vec<ArtifactNewsView>,
+    /// The newest one first.
+    pub actions: Vec<ActionView>,
 }
 
 /// Something to look at, because it is linked to a task that is not finished.
@@ -253,6 +255,7 @@ impl Store {
             .fetch_all(&mut *tx)
             .await?;
         Ok(Some(WholeArtifact {
+            actions: actions_of(&mut tx, space, id).await?,
             artifact,
             entries: entries.iter().map(entry).collect::<Result<_>>()?,
             news: rows.iter().map(news).collect::<Result<_>>()?,
@@ -261,7 +264,8 @@ impl Store {
 
     /// Everything that some task still needs. Whoever looks decides how often. While something may
     /// happen by itself there, a finished task counts too, until nothing changes any more. So it does
-    /// until what failed there is asked for again. What waits for its answer needs no task at all.
+    /// until what failed there is asked for again. What waits for its answer needs no task at all. An
+    /// archived project needs nothing.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
             "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
@@ -281,7 +285,9 @@ impl Store {
                     AND (r.task IS NULL OR r.task=t.id) AND (r.artifact IS NULL OR r.artifact=a.id))
                     OR a.changed_at>?2 AND a.kind IN ({BY_ITSELF}))
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=l.space AND d.task=l.task
-                    AND d.taken_up IS NULL)))
+                    AND d.taken_up IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=t.space
+                    AND j.project=t.project)))
             ORDER BY coalesce(asked_at,0), id"
         ))
         .bind(space)

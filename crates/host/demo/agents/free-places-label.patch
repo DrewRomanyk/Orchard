@@ -1,0 +1,13 @@
+diff --git a/index.html b/index.html
+index 5885ff4..cd9a08b 100644
+--- a/index.html
++++ b/index.html
+@@ -11,7 +11,7 @@
+ <main>
+   <h1>Classes this week</h1>
+   <p><label>Gym <select id="gym"><option value="">All gyms</option></select></label></p>
+-  <p><input id="only-free" type="checkbox"> Only classes with free places</p>
++  <p><label><input id="only-free" type="checkbox"> Only classes with free places</label></p>
+   <p id="says" role="status"></p>
+   <ul id="classes"></ul>
+ </main>

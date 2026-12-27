@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
@@ -27,7 +27,7 @@ const died = (orchard: Orchard, id: string) => {
 
 test("the owner begins a thread, sees who pays, and reads the answer", async ({ page, orchard }) => {
   await orchard.open();
-  await (await newThings(page)).getByRole("menuitem", { name: "Thread" }).click();
+  await tapRow((await newThings(page)).getByRole("menuitem", { name: "Thread" }));
   await expect(page.locator("h1")).toHaveText("New thread");
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   // It goes on with the account of the last thread, and says so before anything starts.
@@ -125,7 +125,7 @@ test("a message to an agent at work starts nothing, and one that it left starts 
   await page.getByRole("button", { name: "Send it now" }).click();
   await works(page);
   const [, , last] = sentTo(orchard, "/h1/messages");
-  expect(last).toEqual(expect.objectContaining({ generation: 2, reviewed: true }));
+  expect(last).toEqual(expect.objectContaining({ generation: 2 }));
   expect(last).not.toHaveProperty("text");
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home8");
 });
@@ -161,11 +161,11 @@ test("the end of a run on another account is news to a tap that would then start
   startsElsewhere(orchard, "h2", "acc-claude");
   await works(page);
   await field(page).fill("The folder.");
-  await expect(page.getByRole("button", { name: "Claude Code", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Claude Code, / })).toBeVisible();
   orchard.mock.agentReplies("h2", "Then make it shorter.");
   await expect(page.getByRole("group", { name: /What changed/ })).toContainText("which account the agent starts on");
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(page.getByRole("button", { name: "Codex", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Codex, / })).toBeVisible();
   await page.getByRole("button", { name: "I read what changed" }).click();
   await send(page).click();
   await expect.poll(() => sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ text: "The folder.", accountId: "acc-codex", working: false })]);
@@ -213,7 +213,7 @@ test("the owner stops an agent, and what they wrote waits", async ({ page, orcha
 /** From another device: the owner writes in this thread, which starts an agent on that account. */
 const startsElsewhere = (orchard: Orchard, id: string, accountId: string) => {
   const one = orchard.mock.thread(id);
-  expect(orchard.mock.threads.write(one, { text: "From my phone.", accountId, generation: one.run.generation, working: false, newest: one.talk.at(-1)!.n, reviewed: false })).toBeUndefined();
+  expect(orchard.mock.threads.write(one, { text: "From my phone.", accountId, generation: one.run.generation, working: false, newest: one.talk.at(-1)!.n })).toBeUndefined();
   orchard.mock.changed([], [], [id]);
 };
 

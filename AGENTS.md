@@ -14,7 +14,7 @@ Orchard lets agents work on tasks whose design a person approved. Start from the
 ## Checks
 
 - While you work: `mise exec -- node scripts/near.mjs` checks the types and the nearest tests, which is quicker than what follows and no replacement for it.
-- Once: `mise exec -- pnpm --dir web install --frozen-lockfile`. Before handing off: `mise exec -- node scripts/check.mjs --changed`. It says what it left out. [When to run what](docs/first-tasks/README.md#when-to-run-what) has the whole rule. Inside an Orchard run neither can pass, so follow the skill `work-on-orchard`.
+- Once: `mise exec -- pnpm --dir web install --frozen-lockfile`. Before handing off: `mise exec -- node scripts/check.mjs --changed`. It says what it left out. [When to run what](docs/first-tasks/README.md#when-to-run-what) has the whole rule. Inside an Orchard run neither can pass, so follow [the worker checks](docs/first-tasks/worker.md).
 - Several agents share a computer. Run the full check, Cargo for the whole workspace and all browser tests one at a time: `lockf -k ~/.cache/orchard/heavy.lock <command>`, on Linux `flock`. `--changed` is no heavy job unless its first line says so.
 - After reporting an open pull request, preview your own caches with `node scripts/tidy.mjs --clear .` at the worktree root. Add `--go` to clear them once builds have stopped.
 - Stop only processes whose ID you noted, never by name.

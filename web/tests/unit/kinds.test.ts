@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActionRule, ArtifactEntry, ArtifactField, Kind, KindAction, KindField, KindInput } from "../../src/api/types.ts";
-import { actionOverride, actionPlaces, canEdit, changesSaid, clean, counting, editedAction, entriesFor, extraOverrideActions, fieldOverride, fieldTypeWord, firstFields, hiddenDefaultActions, holds, impossible, orderedFields, overridePlaces, possible, ruleSaid, starts, updateWords, valueSaid, whoIn, widerAction, withActionOverride, withFieldReset, withoutActionOverrides, withWho, wrong } from "../../src/ui/kinds.ts";
+import { actionOverride, actionPlaces, canEdit, changesSaid, clean, counting, editedAction, entriesFor, extraOverrideActions, fieldOverride, fieldTypeWord, firstFields, hiddenDefaultActions, holds, impossible, orderedFields, overridePlaces, possible, ruleSaid, starts, updateWords, valueSaid, whatItIs, whoIn, widerAction, withActionOverride, withFieldReset, withoutActionOverrides, withWho, wrong } from "../../src/ui/kinds.ts";
 
 const field = (name: string, value?: string | number | boolean): ArtifactField => ({ name, title: name, type: typeof value === "number" ? "number" : "choice", ...(value !== undefined && { value }) }) as ArtifactField;
 const fields = [field("checks", "passed"), field("percent", 15), field("approved")];
@@ -227,4 +227,14 @@ test("a form changes only what the owner touched, and gives nobody more than it 
   assert.deepEqual(widerAction(both, "merge", "there"), { hide: true, title: "All" });
   assert.equal(widerAction(both, "merge", undefined), undefined);
   assert.deepEqual([canEdit({}), canEdit(both), canEdit(written("{"))], [true, true, false]);
+});
+
+test("a thing says what it is before its name, without the name of its tool", () => {
+  assert.equal(whatItIs({ icon: "flag", kind: "Local flagd flag", title: "free-places" }), "Flag");
+  assert.equal(whatItIs({ icon: "ticket", kind: "Jira ticket", title: "WEB-142" }), "Ticket");
+  const pull = { icon: "pull_request", kind: "Pull request", link: "https://github.com/acme/site/pull/212" };
+  assert.equal(whatItIs({ ...pull, title: "Show free places" }), "Pull request #212");
+  assert.equal(whatItIs({ ...pull, title: "#212 Show free places" }), "Pull request");
+  assert.equal(whatItIs({ ...pull, title: "Pull request #212" }), undefined);
+  assert.equal(whatItIs({ icon: "constructor", kind: "Slack thread", title: "Hello" }), "Slack thread");
 });

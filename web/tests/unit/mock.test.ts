@@ -26,7 +26,7 @@ async function tap(change: (mock: Mock, tap: Tap) => void): Promise<{ mock: Mock
   const headers = { cookie: from.headers["set-cookie"]![0]!.split(";")[0]!, "x-orchard-page-key": pageKey };
   const path = "/projects/prj-orchard/proposals";
   const [list] = (await ask<Proposal[]>(path, headers)).answer;
-  const body: Tap = { proposal: list!.number, base: list!.base, flags: list!.flags, starts: [{ key: "format", accountId: "acc-codex", kind: "codex" }] };
+  const body: Tap = { proposal: list!.number, base: list!.base, startsFrom: mock.project("prj-orchard").startsFrom, flags: list!.flags, starts: [{ key: "format", accountId: "acc-codex", kind: "codex" }] };
   Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { budget: "no_limit" });
   const before = new Set(mock.world.tasks.map(({ id }) => id));
   change(mock, body);
@@ -41,10 +41,11 @@ const REFUSED: Record<string, [error: Refusal["error"], says: string, change: (m
     mock.world.proposals[0]!.state = "declined";
     mock.world.accounts.find(({ id }) => id === tap.starts[0]!.accountId)!.budget = "not_set";
   }],
+  "a list whose project starts from another branch by now": ["outdated", "This has changed", (_, tap) => (tap.startsFrom = "elsewhere")],
   "an unknown line": ["invalid", "This list has no such task", (_, tap) => (tap.starts[0]!.key = "none")],
   "a line named twice": ["invalid", "A task of the list is named twice.", (_, tap) => tap.starts.push(tap.starts[0]!)],
   "a start for a draft": ["blocked", "Nothing was created. “Export button” cannot start by itself, because", (_, tap) => (tap.starts[0]!.key = "button")],
-  "an account of a plugin": ["blocked", `${CANNOT} on this account of a plugin`, (mock) => Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { plugin: "t3-code" })],
+  "an account of a plugin that nobody confirmed": ["blocked", `${CANNOT}. This account cannot be used now.`, (mock) => Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { plugin: "t3-code", available: false })],
   "an account without a budget": ["blocked", `${CANNOT}. Decide first what Codex may spend.`, (mock) => (mock.world.accounts.find(({ id }) => id === "acc-codex")!.budget = "not_set")],
   "an initiative that is complete": ["blocked", "Nothing was created. “Name the kept edits in the export” cannot go into", (mock) => (mock.initiative("i-handoff").confirmedAt = "2026-12-23T20:00:00Z")],
   "a wait for a dropped task": ["blocked", "Nothing was created. “Export button” waits for “Refuse late saves", (mock) => (mock.task("t-late").stage = "dropped")],
@@ -63,4 +64,11 @@ test("the mock makes every task of the list with its flag", async () => {
   const { mock, error, says, made } = await tap(() => undefined);
   assert.equal(error, undefined, says);
   assert.deepEqual(made.map((id) => mock.task(id).plan.flag), [undefined, undefined, "export"]);
+});
+
+test("the owner can choose an account of a plugin for a task of the list, as in the Host", async () => {
+  const { mock, error, says, made } = await tap((mock) => Object.assign(mock.world.accounts.find(({ id }) => id === "acc-codex")!, { plugin: "t3-code" }));
+  assert.equal(error, undefined, says);
+  assert.equal(made.length, 3);
+  assert.ok(made.some((id) => mock.task(id).startsItself?.accountId === "acc-codex"));
 });

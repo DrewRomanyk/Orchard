@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { sidebar } from "../browser/orchard.ts";
+import { sidebar, tapRow } from "../browser/orchard.ts";
 import { expect, type Orchard, test } from "./orchard.ts";
 
 const add = (page: Page) => page.getByRole("button", { name: "Add project" });
@@ -14,8 +14,8 @@ async function hasOneProject(page: Page): Promise<void> {
 /** Everything about a new project, up to the tap. */
 async function fillIn(page: Page, orchard: Orchard): Promise<void> {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
 }
 
@@ -44,7 +44,7 @@ test("a slow change is under way on the page until the Host has it", async ({ pa
   const from = Date.now();
   await add(page).click();
   await expect.poll(() => orchard.sent().length).toBe(1);
-  await expect(title(page)).toHaveText("Add a project");
+  await expect(title(page)).toHaveText("Which repository?");
   await expect(title(page)).toHaveText("Bells");
   expect(Date.now() - from).toBeGreaterThanOrEqual(1000);
   expect(orchard.sent()).toHaveLength(1);
@@ -86,9 +86,13 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   await expect(other.getByRole("log").getByText(/^Working/)).toHaveCount(0);
 
   const again = page.waitForRequest((request) => request.url().endsWith("/api/events"));
+  // The other page loses its stream too, and until it is back it sends nothing.
+  const away = other.getByText("Orchard is not answering.");
+  const lost = away.waitFor();
   orchard.dropStreams();
-  await again;
+  await Promise.all([again, lost]);
+  await expect(away).toHaveCount(0);
   await other.getByRole("button", { name: "More about this thread" }).click();
-  await other.getByRole("menuitem", { name: "Put away" }).click();
+  await tapRow(other.getByRole("menuitem", { name: "Put away" }));
   await expect(row).toHaveCount(0, { timeout: 5_000 });
 });

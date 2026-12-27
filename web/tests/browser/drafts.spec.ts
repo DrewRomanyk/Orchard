@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
 import type { Mock } from "../../mock/server.ts";
-import { audit, expect, test } from "./orchard.ts";
+import { about as aboutTask, audit, expect, tapRow, test } from "./orchard.ts";
 
 const CLAUDE = { ...connected("e1", "Claude Code"), mayDraft: true, choice: 1 };
 
@@ -69,7 +69,7 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   await expect(back).toBeFocused();
   await expect(title).toHaveValue("Say why a check was skipped");
   await back.click();
-  await page.getByRole("button", { name: "Drop my changes" }).click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
   await expect(title).toHaveValue("Say in the log why a check was skipped");
   await expect(title).toBeFocused();
   await expect(back).toHaveCount(0);
@@ -77,8 +77,8 @@ test("the owner opens a draft of a tool, changes it and makes a task of it", asy
   await title.fill("Say why a check was skipped");
   await create.click();
   await expect(page.locator("h1")).toHaveText("Say why a check was skipped");
-  await expect(page.getByText("First written by Claude Code, a connected tool.")).toBeVisible();
-  await expect(page.getByText(/saved by Drew from a draft by Claude Code/)).toBeVisible();
+  await expect(await aboutTask(page)).toContainText("First written byClaude Code, a connected tool");
+  await page.getByRole("button", { name: "Close the panel" }).click();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/tasks", body: { draft: 1, title: "Say why a check was skipped" } });
   expect(mock.world.drafts).toEqual([]);
 });
@@ -141,7 +141,7 @@ test("a draft whose project is paused or gone can go to another one", async ({ p
   await page.getByLabel("Project", { exact: true }).selectOption({ value: other!.id });
   await page.getByRole("radio").first().check();
   await form(page).create.click();
-  await expect(page.getByText("First written by Claude Code, a connected tool.")).toBeVisible();
+  await expect(await aboutTask(page)).toContainText("First written byClaude Code, a connected tool");
   expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/projects/${other!.id}/tasks`, body: { draft: 2 } });
 });
 
@@ -165,7 +165,7 @@ test("a draft that goes while the owner writes keeps their words on the page and
   await expect(page.locator("h1")).toHaveText("This draft is not here any more");
   await expect(page.getByRole("region", { name: "What stood in your form" })).toContainText("My own words");
   await audit(page);
-  await page.getByRole("button", { name: "Discard my text" }).click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
   await expect(page.getByText("My own words")).toHaveCount(0);
   await expect(page.locator("h1")).toBeFocused();
 });
@@ -201,7 +201,7 @@ test("a lost answer to “Create task” says one thing once the draft is gone",
   await page.goBack();
   await expect(page.locator("h1")).toHaveText("This draft is not here any more");
   await expect(lost).toBeVisible();
-  await page.getByRole("button", { name: "Discard my text" }).click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
   await expect(lost).toHaveCount(0);
   await expect(page.getByText(/You used it or threw it away/)).toBeVisible();
 });
@@ -219,7 +219,7 @@ test("what went wrong with another tap stays beside a lost answer", async ({ pag
   await page.goto(`${orchard.url}#/tasks/t-council`);
   await page.getByRole("radio", { name: /Yes, always/ }).check();
   mock.slow = 400;
-  await page.getByRole("button", { name: "Record for r1" }).click();
+  await page.getByRole("button", { name: "Answer and continue" }).click();
   await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=1`);
   await expect(page.getByText(/The answer got lost, and the draft is gone/)).toBeVisible();
   const refused = page.getByRole("alert").filter({ hasText: "About the page you left: Your answer was not recorded." });
@@ -346,7 +346,7 @@ test("that a tool may leave drafts is a tap of its own, and taking it back says 
   await expect(page.getByRole("region", { name: "2 drafts for you" })).toBeVisible();
   await audit(page);
   await tool.getByRole("button", { name: "More actions for Claude Code" }).click();
-  await page.getByRole("menuitem", { name: "Disconnect" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Disconnect" }));
   await expect(tool).toContainText("Its 2 waiting drafts will be thrown away.");
   // One that comes while the question stands there was not read yet.
   leave(mock);

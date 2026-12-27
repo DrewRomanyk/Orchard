@@ -21,7 +21,7 @@ use super::{
     Orchard, Reply, SPACE,
     agents_outside::NOT_YOURS,
     artifacts::is_of_gh,
-    fault,
+    fault, lock,
     owner::{did, outdated, tap},
     runner,
     runs::now,
@@ -72,17 +72,15 @@ fn because(old: Old) -> &'static str {
     }
 }
 
-/// For a page that also says what is at GitHub already.
+/// For a page that also says that it did not finish, and what is at GitHub already.
 fn stopped(why: Stops) -> &'static str {
     match why {
-        Stops::Declined => "You said no to it, so Orchard did not open it.",
-        Stops::RuleEnded => {
-            "You took back the right that sent it, or gave another one. So Orchard did not open it."
-        }
-        Stops::Paused => "This project is paused, so Orchard did not open it.",
-        Stops::Changed => {
-            "Something about this task changed on the way, so Orchard did not open it."
-        }
+        Stops::Declined => "You stopped it.",
+        Stops::RuleEnded => "You took back the right that sent it, or gave another one.",
+        Stops::Paused => "This project was paused.",
+        Stops::Dropped => "You dropped this task.",
+        Stops::Elsewhere => "This project's work goes somewhere else now.",
+        Stops::Changed => "The result that it was for does not count any more.",
     }
 }
 
@@ -337,14 +335,20 @@ impl Orchard {
         })
     }
 
-    /// The one that the owner can send now with their own tap.
+    /// The one that the owner can send now with their own tap. With `accepting`, also one that only
+    /// waits until these files are accepted.
     pub(super) async fn wish_to_send(
         &self,
         view: &TaskView,
         project: &ProjectView,
+        accepting: Option<&str>,
     ) -> Reply<Option<WishView>> {
         let wish = self.store.wish(SPACE, &view.summary.id).await?;
-        let Some(wish) = wish.filter(|wish| wish.state == WishState::Asks) else {
+        let Some(wish) = wish.filter(|wish| match wish.state {
+            WishState::Asks => true,
+            WishState::Waits => accepting.is_some() && accepting == wish.files.as_deref(),
+            _ => false,
+        }) else {
             return Ok(None);
         };
         let old = self.is_old(&wish, project).await?;
@@ -732,6 +736,10 @@ impl Orchard {
             if self.is_closing() {
                 return;
             }
+            // The owner sends this one with the tap that accepted it.
+            if lock(&self.accepting).contains(&one.task) {
+                continue;
+            }
             fault::point("create chosen");
             let Err(refusal) = self.create_one(&one).await else {
                 tries.remove(&one.result);
@@ -789,7 +797,7 @@ impl Orchard {
         if wish.is_none() && (rule.right.who != Who::ByItself || !one.is_new) {
             return Ok(());
         }
-        let ready = self.ready_to_send(&one.task).await?;
+        let ready = self.ready_to_send(&one.task, None).await?;
         let becomes = ready.shown.sends.becomes.as_ref();
         let becomes = becomes.map(|one| (&one.kind_id, one.shown.as_ref()));
         if becomes != Some((&rule.kind, Some(&rule.digest))) {
@@ -847,25 +855,52 @@ impl Orchard {
         Ok(())
     }
 
-    /// Right before Orchard asks for the pull request. The push before this can have taken minutes, and
-    /// what the owner decided in that time counts. Their own tap goes on.
-    pub(super) async fn may_ask_for(
+    /// Right before the commit leaves. Since the token was taken, the looks at the place can have taken
+    /// minutes, and what the owner decided in that time counts.
+    pub(super) async fn may_push(
         &self,
         project: &str,
         one: &SendingView,
         held: Option<&Held>,
     ) -> Reply<()> {
+        fault::point("create pushes");
+        self.opener(project, &one.what).await?;
+        let turn = self.turn_of_right(project, one, held).await?;
+        let may = self.store.may_push(SPACE, (&one.id, one.tries)).await?;
+        drop(turn);
+        may.map_err(|why| blocked(stopped(why)))
+    }
+
+    /// The same right before Orchard asks for the pull request, because the push can have taken minutes too.
+    /// Gives what the owner set for the kind that opens it.
+    pub(super) async fn may_ask_for(
+        &self,
+        project: &str,
+        one: &SendingView,
+        held: Option<&Held>,
+    ) -> Reply<Values> {
         fault::point("create opens");
-        let turn = match held {
-            Some(_) => Some(self.still_allowed(project, &one.task, held).await?),
-            None => None,
-        };
+        let opener = self.opener(project, &one.what).await?;
+        let turn = self.turn_of_right(project, one, held).await?;
         // This comes last, because from here on it is too late for a no.
         let may = self.store.may_ask(SPACE, (&one.id, one.tries)).await?;
         drop(turn);
         may.map_err(|why| blocked(stopped(why)))?;
         fault::point("create may open");
-        Ok(())
+        Ok(opener.map(|(_, settings)| settings).unwrap_or_default())
+    }
+
+    /// Of what a right sends. The owner's own tap goes on without one.
+    async fn turn_of_right(
+        &self,
+        project: &str,
+        one: &SendingView,
+        held: Option<&Held>,
+    ) -> Reply<Option<tokio::sync::OwnedMutexGuard<()>>> {
+        Ok(match held {
+            Some(_) => Some(self.still_allowed(project, &one.task, held).await?),
+            None => None,
+        })
     }
 
     /// The right is still about the same place, readers, author, account and what then happens by itself.

@@ -136,7 +136,8 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
           <li><Inert text={action.protects} /></li>
         </ul>
       )}</More>
-      <DialogFooter className="justify-start">
+      <DialogFooter>
+        {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
             action: action.name, input: sent, version: was.version, reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }),
@@ -149,7 +150,6 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
               close();
             },
           })}><Inert text={action.title} /></Act>
-        {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
       </DialogFooter>
     </>
   );
@@ -236,9 +236,9 @@ export function Draft({ draft, artifact, kind, action, ask, tell, primary = true
       {long && <blockquote className="rounded-md bg-muted px-3 py-2.5 whitespace-pre-wrap wrap-anywhere"><Inert text={String(long.value)} /></blockquote>}
       {said && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={said} /></p>}
       <SameAs draft={draft} />
-      <div className="flex flex-wrap items-start gap-2.5">
-        {action && <Button variant={primary ? "default" : "outline"} onClick={() => ask({ action, input: draft.input, from: draft })}>Change or send…</Button>}
+      <div className="flex flex-wrap items-start justify-end gap-2">
         <Dismiss draft={draft} />
+        {action && <Button variant={primary ? "default" : "outline"} onClick={() => ask({ action, input: draft.input, from: draft })}>Change or send…</Button>}
       </div>
     </section>
   );
@@ -288,7 +288,8 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
       <Field label={isReply ? "Reply" : textField.title}>
         {(ids) => <Textarea {...ids} rows={3} value={textValue} readOnly={change.busy} onChange={(e) => setText(e.target.value)} />}
       </Field>
-      <div className="flex flex-wrap items-start gap-2.5">
+      <div className="flex flex-wrap items-start justify-end gap-2">
+        <Dismiss draft={draft} />
         <Act change={change} shown={shown} off={off} look={primary ? "go" : "plain"} sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
             action: action.name, input: sent, version: was.version, reading, shown: was.files, proposal: draft.id,
@@ -296,7 +297,6 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
             say: became, sent: key, focus: "artifact",
             done: (ended) => { tell(became(ended)); },
           })}>{isReply ? "Send reply" : <Inert text={action.title} />}</Act>
-        <Dismiss draft={draft} />
       </div>
     </section>
   );

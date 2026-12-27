@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
+import { about, tapRow, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const withStandIn = async (page: Page) => {
@@ -18,10 +19,13 @@ test("the owner asks something without any project, reads the answer and asks on
   await expect(talk.getByText("The cache is missing.")).toBeVisible();
   await expect(talk.getByText(/^Working/)).toHaveCount(0);
 
+  // Whoever leaves before the page has told Orchard may still see "New answer" (#516).
+  const told = page.waitForResponse((one) => one.url().endsWith("/seen") && one.ok() && one.request().postDataJSON().newest === 4);
   await page.getByRole("textbox", { name: "Write back" }).fill("How much is it?");
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(talk.getByText("One line is enough.")).toBeVisible();
   await expect(talk.getByText(/^Worked/)).toHaveCount(2);
+  await told;
 
   // The page showed both answers, so none of them is new.
   await page.goto(`${orchard.url}#/threads`);
@@ -32,7 +36,7 @@ test("the owner asks something without any project, reads the answer and asks on
   // Out of the way, until something is written in it again.
   await row.click();
   await page.getByRole("button", { name: "More about this thread" }).click();
-  await page.getByRole("menuitem", { name: "Put away" }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Put away" }));
   await expect(page.getByText("Put away. A message brings it back.")).toBeVisible();
   await page.goto(`${orchard.url}#/threads`);
   await expect(row).toHaveCount(0);
@@ -81,11 +85,10 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await expect(page.getByRole("log").getByText(/^Working/)).toHaveCount(0);
   const thread = page.url().split("/").at(-1)!;
 
-  await page.getByRole("button", { name: "More about this thread" }).click();
-  await page.getByRole("menuitem", { name: "Turn into a task" }).click();
+  await turnIntoTask(page);
   await page.getByRole("main").getByRole("link", { name: "Add a project" }).click();
-  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
@@ -103,11 +106,13 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
 
   const project = new URL(page.url().replace("#/", "")).pathname.replace(/\/lead$/, "");
   await page.goto(`${orchard.url}#${project}/proposal`);
-  await expect(page.getByText(/^From the thread/)).toHaveText("From the thread Why is the export slow?");
+  const line = page.getByRole("region", { name: "Cache the export" });
+  await line.getByText("Details", { exact: true }).click();
+  await expect(line.locator("dl > *").filter({ hasText: "From the thread" })).toContainText("Why is the export slow?");
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("link", { name: "Cache the export" }).first().click();
   await expect(page.locator("h1")).toHaveText("Cache the export");
-  await page.getByText(/^From the thread/).getByRole("link").click();
+  await (await about(page)).getByRole("link", { name: "Why is the export slow?" }).click();
   await expect(page.getByText(/^Became/)).toHaveText("Became Cache the export.");
   await expect(page.getByText(/^Handed to the Lead of Bells at/)).toBeVisible();
 });

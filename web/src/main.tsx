@@ -3,6 +3,7 @@ import { Host } from "./api/host.ts";
 import { inBrowser } from "./api/key.ts";
 import { App } from "./app.tsx";
 import { Pages } from "./routes.tsx";
+import { focusOnClick } from "./ui/focus.ts";
 import { openAddress } from "./ui/route.ts";
 import { openSettings } from "./ui/settings.ts";
 import { openWindow } from "./ui/window.ts";
@@ -10,6 +11,7 @@ import "./app.css";
 
 openSettings();
 openWindow();
+focusOnClick();
 const code = openAddress((later) => {
   if (host.status().phase.kind === "signed_in") void host.useUp(later);
   else void host.signIn(later);

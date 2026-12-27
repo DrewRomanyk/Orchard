@@ -1,0 +1,34 @@
+diff --git a/src/receipts.js b/src/receipts.js
+new file mode 100644
+index 0000000..73d8438
+--- /dev/null
++++ b/src/receipts.js
+@@ -0,0 +1,7 @@
++const euros = (cents) => `€${(cents / 100).toFixed(2)}`;
++
++/** The text of the mail. It names where the money goes, because that is what people ask at the desk. */
++export function receipt({ number, name, cents, why, to, days = 5 }) {
++  const goes = to === "card" ? `It is on your card within ${days} working days.` : "It is on your credit now.";
++  return { subject: `Your refund ${number}`, text: `Hi ${name},\n\nyou get ${euros(cents)} back for ${why}. ${goes}\n\nThe number of this refund is ${number}.\n\nRidgeline` };
++}
+diff --git a/tests/receipts.test.js b/tests/receipts.test.js
+new file mode 100644
+index 0000000..10aba30
+--- /dev/null
++++ b/tests/receipts.test.js
+@@ -0,0 +1,15 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { receipt } from "../src/receipts.js";
++
++const REFUND = { number: "R-2027-000412", name: "Ana", cents: 2400, why: "Lead climbing" };
++
++test("the mail says how much, for what and when it arrives", () => {
++  const { subject, text } = receipt({ ...REFUND, to: "card" });
++  assert.equal(subject, "Your refund R-2027-000412");
++  assert.match(text, /€24\.00 back for Lead climbing\. It is on your card within 5 working days\./);
++});
++
++test("credit is there at once", () => {
++  assert.match(receipt({ ...REFUND, to: "credit" }).text, /on your credit now/);
++});

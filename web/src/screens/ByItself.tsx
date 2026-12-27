@@ -1,193 +1,188 @@
 import { type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, AskFirst, ByItself, Id, Project, StartByItself, Task, WithoutMerge } from "../api/types.ts";
-import { cardVariants } from "../components/card.tsx";
-import { Choice, Choices, Tick } from "../components/choice.tsx";
+import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByItself, Task, Whose, WithoutMerge } from "../api/types.ts";
+import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { accountName, list } from "../ui/words.ts";
-import { Kept } from "./AskAgain.tsx";
-import { ChooseAsks, type Choosing, InWords, notNamed, sentAsks, useAsks } from "./Asks.tsx";
+import { accountName } from "../ui/words.ts";
+import { AgentLine, useAgent } from "./AgentLine.tsx";
+import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
-import { accountsChanged, approved, chosenAccount, designChanged, isHeld, notReady, terms, type Terms } from "./facts.ts";
-import { Limit } from "./Limit.tsx";
+import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
+import { Unread } from "./OlderChecks.tsx";
+import type { TaskView } from "./Task.tsx";
 
 /** What the owner chose so far. */
 interface Chosen {
-  accountId?: Id;
+  accountId?: Id | undefined;
   phaseIds: Id[];
 }
 
-/** Only a phase without a worker so far can start by itself. */
-const unstarted = (task: Task) => task.phaseDetails.filter((p) => !p.run).map(({ id, name }) => ({ id, name }));
+const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
+/** Only a phase without a worker so far can be let go later. */
+const unstarted = (task: Task) => task.phaseDetails.filter((p) => !p.run).map(named);
+/** With the approval of a design, also those that had one. They go on from their save. */
+const unfinished = (task: Task) => task.phaseDetails.filter((p) => p.status !== "done").map(named);
 
 /** What each of these phases would start without, in the Host's words. */
 interface Without extends WithoutMerge { id: Id }
-const without = (task: Task): Without[] => task.phaseDetails.flatMap(({ id, run, startsWithout }) => (run || !startsWithout ? [] : [{ id, ...startsWithout }]));
+const without = (task: Task): Without[] => task.phaseDetails.flatMap(({ id, startsWithout }) => (startsWithout ? [{ id, ...startsWithout }] : []));
+
+/** The agent that stands beside a start: the one that this phase or this task had last, or else the project's. */
+export function usualAgent(task: Task, project: Project | undefined, phase?: Phase): Agent | undefined {
+  const last = phase?.run ?? task.startsItself ?? task.phaseDetails.flatMap(({ run }) => run ?? []).sort((a, b) => a.startedAt.localeCompare(b.startedAt)).at(-1) ?? project?.agent;
+  return last && { accountId: last.accountId, ...(last.asks && { asks: last.asks }) };
+}
+
+/**
+ * The same, and where neither the task nor its project has one: the agent of the task in the project that changed last, or
+ * the only one that can start. A list of tasks does not say when each agent worked, and any change of a task counts as its
+ * last one, so this can be another agent than the one that worked last. While a tool has not answered yet, nobody knows
+ * whether another one is the only one. It stays what it was at first, because tasks change all the time while others work,
+ * and what stands beside a tap must not. `sure` says that nothing more has to load for that.
+ */
+export const useUsual = ({ task, ...view }: Pick<TaskView, "task" | "project" | "projectUnread" | "accounts">, whyNot: (account: Account) => ReactNode, phase?: Phase) =>
+  useUsualIn(task.projectId, { ...view, own: usualAgent(task, view.project, phase) }, whyNot);
+
+/** The same for work that is no task yet. `own` is the agent that it or its project has. */
+export function useUsualIn(projectId: Id, { own, project, projectUnread, accounts }: Pick<TaskView, "project" | "projectUnread" | "accounts"> & { own: Agent | undefined }, whyNot: (account: Account) => ReactNode): { usual: Agent | undefined; sure: boolean } {
+  const tasks = useRead(own ? undefined : paths.read.allTasks);
+  const [first, setFirst] = useState<{ accountId: Id | undefined }>();
+  if (!own && !first && accounts && (project || projectUnread) && (tasks.value || tasks.refusal)) {
+    const can = accounts.filter((a) => whyNot(a) === undefined);
+    const last = tasks.value?.filter((one) => one.projectId === projectId && accounts.some((a) => a.id === one.agent && (can.includes(a) || a.asking)))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.agent;
+    setFirst({ accountId: last ?? (can.length === 1 && !accounts.some(({ asking }) => asking) ? can[0]!.id : undefined) });
+  }
+  return { usual: own ?? (first?.accountId === undefined ? undefined : { accountId: first.accountId }), sure: own !== undefined || first !== undefined };
+}
 
 const NONE = { number: 0, holds: false };
 /** What is on screen beside the choice, for `useShown`. */
-export const startingFacts = (task: Task, accounts: Account[] | undefined) =>
-  ({ unstarted: unstarted(task), before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task) });
+export const startingFacts = (task: Task, project: Project | undefined, accounts: Account[] | undefined, agent: Agent | undefined, phases = unfinished(task)) =>
+  ({ phases, agent, before: task.startsBefore ?? NONE, accounts: accounts?.map(terms), without: without(task), pause: pauseFor(project, task), from: branchesOf(project) });
 
-/** How to say that one of these changed. While the owner chose nothing, none of it is news. */
-export const startingNames = (chosen: Chosen | undefined) => ({
-  unstarted: () => (chosen ? "which phases had no worker yet" : undefined),
-  before: () => (chosen ? "what you approved to start by itself" : undefined),
-  without: (was: Without[], now: Without[]) => (now.some(({ id, says, asksFirst }) => chosen?.phaseIds.includes(id) && !was.some((one) => one.id === id && one.says === says && one.asksFirst === asksFirst)) ? "which merged code it may not get" : undefined),
-  accounts: (was: Terms[] | undefined, now: Terms[] | undefined) => (chosen && was && now ? accountsChanged(was, now, chosen.accountId ?? "") : undefined),
+/** How to say that one of these changed. `picked` says whether the owner chose the agent themselves. */
+export const startingNames = (chosen: Chosen, picked: boolean) => ({
+  agent: agentChanged({ picked, accountId: chosen.accountId }),
+  phases: "which phases can start, or who worked on them", pause: pauseChanged, from: (was: unknown, now: unknown) => (was && now ? BRANCHES_CHANGED : undefined), before: "what you approved to start by itself",
+  without: (was: Without[], now: Without[]) => (now.some(({ id, says, asksFirst }) => chosen.phaseIds.includes(id) && !was.some((one) => one.id === id && one.says === says && one.asksFirst === asksFirst)) ? "which merged code it may not get" : undefined),
+  accounts: (was: Terms[] | undefined, now: Terms[] | undefined) => (was && now ? accountsChanged(was, now, chosen.accountId ?? "") : undefined),
 });
 
 /** What the tap sends, from what was read. */
 export function starting(was: ReturnType<typeof startingFacts>, chosen: Chosen, choosing: Choosing): ByItself | undefined {
   const { accountId } = chosen;
   const account = was.accounts?.find((a) => a.id === accountId);
-  if (!account || accountId === undefined) return undefined;
-  return { ...chosenAccount(account), ...sentAsks(choosing.of(accountId)), phaseIds: was.unstarted.flatMap(({ id }) => (chosen.phaseIds.includes(id) ? [id] : [])), before: was.before };
+  if (!account || accountId === undefined || !was.from) return undefined;
+  return { ...chosenAccount(account), ...sentAsks(choosing.of(accountId)), phases: was.phases.flatMap(({ id, generation }) => (chosen.phaseIds.includes(id) ? [{ phaseId: id, generation }] : [])), before: was.before, ...was.pause, ...was.from };
 }
 
-const PLUGIN = "Nothing starts by itself on an account of a plugin.";
-/** Why nothing can start by itself on an account now. */
-export const whyNotItself = (account: Account): string | undefined =>
-  account.plugin !== undefined ? PLUGIN : notReady(account) ?? (account.budget === "not_set" ? `First decide what ${account.name} may spend.`
-    : account.budget === "spent" ? "This account’s budget is used up."
+/** Why nothing can start by itself on an account now. What it may spend counts only once something would start. */
+export const whyNotItself = (account: Account, whose?: Whose): string | undefined =>
+  tooOpen(account, whose) ?? notReady(account)
     // Either the Host can tell people apart, or its sentence says that it cannot. If neither is there, the tool only did not answer that.
-    : account.signedIn === undefined && account.runsAs === undefined ? "This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start." : undefined);
+    ?? (account.signedIn === undefined && account.runsAs === undefined ? "This tool does not say who is signed in at the moment. So nothing can start by itself on it, only with a tap on Start." : undefined);
 
 /** Why nothing can start by itself with this choice. */
-export function whyNotStarting(task: Task, chosen: Chosen, accounts: Account[] | undefined, choosing: Choosing): string | undefined {
+export function whyNotStarting(task: Task, project: Project | undefined, chosen: Chosen, accounts: Account[] | undefined, choosing: Choosing): string | undefined {
   const account = accounts?.find((a) => a.id === chosen.accountId);
-  return !unstarted(task).some((p) => chosen.phaseIds.includes(p.id)) ? "Choose a phase first."
-    : !account ? "Choose an agent first." : whyNotItself(account) ?? notNamed(choosing.of(account.id));
+  return !project ? NO_BRANCHES : chosen.phaseIds.length === 0 ? "Choose a phase first."
+    : !account ? "Choose an agent first." : whyNotItself(account, task.review?.whose) ?? notNamed(choosing.of(account.id));
 }
 
-/** What the agents of a task that start by themselves are asked for. */
-export const useStartingAsks = (task: Task) => useAsks(`itself ${task.id}`);
+/** The owner's choice of who starts, over what usually does. `phaseIds` are all that can. */
+export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfinished(view.task)) {
+  const { task, project } = view;
+  const known = useUsual(view, (a) => whyNotItself(a, task.review?.whose));
+  const agent = useAgent(`itself ${task.id}`, known, project);
+  const [not, leaveOut] = useState<Id[]>([]);
+  const chosen: Chosen = { accountId: agent.accountId, phaseIds: phases.flatMap(({ id }) => (not.includes(id) ? [] : [id])) };
+  return { phases, chosen, agent, ...known, not, leaveOut };
+}
 
-export const all = (task: Task): Chosen => ({ phaseIds: unstarted(task).map((p) => p.id) });
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
 
-/** Which phases start by themselves and with which agent, and what that means. */
-export function Starting({ id, task, accounts, chosen, choose, choosing }: {
-  id: string; task: Task; accounts: Account[] | undefined; chosen: Chosen; choose: (next: Chosen) => void; choosing: Choosing;
+/** Who starts these phases by themselves, and what else the owner has to know before the tap. */
+export function Starting({ id, task, accounts, held, of: { chosen, agent } }: {
+  id: string; task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
 }) {
-  const phases = unstarted(task);
-  const account = accounts?.find((a) => a.id === chosen.accountId);
-  const names = phases.filter((p) => chosen.phaseIds.includes(p.id));
-  const held = isHeld(task, useRead(paths.read.projects).value?.find((one) => one.id === task.projectId));
   return (
     <>
-      {phases.length > 1 && (
-        <fieldset>
-          <legend className="font-semibold">Which phases?</legend>
-          {phases.map((p) => (
-            <Tick key={p.id} checked={chosen.phaseIds.includes(p.id)} onTick={(yes) => choose({ ...chosen, phaseIds: yes ? [...chosen.phaseIds, p.id] : chosen.phaseIds.filter((one) => one !== p.id) })}>
-              <Inert text={p.name} />
-            </Tick>
-          ))}
-        </fieldset>
-      )}
-      <fieldset>
-        <legend className="font-semibold">With which agent?</legend>
-        {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
-          : accounts.length === 0 ? <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p> : (
-          <Choices>
-            {accounts.map((a) => (
-              <Choice key={a.id} group={`itself ${id}`} checked={a.id === chosen.accountId} disabled={a.plugin !== undefined || notReady(a) !== undefined} onChoose={() => choose({ ...chosen, accountId: a.id })} title={<Inert text={a.name} />}>
-                {a.plugin !== undefined ? PLUGIN : <>{a.available && "Who pays: "}<Inert text={a.available ? a.pays : (a.why ?? "Not available")} /></>}
-              </Choice>
-            ))}
-          </Choices>
-        )}
-      </fieldset>
-      {account && names.length > 0 && (
-        <>
-          <p>
-            <b>This starts {names.length === 1 ? "an agent" : `${names.length} agents`} on <Inert text={account.name} /> without another tap,</b> for <Inert text={list(names.map((p) => p.name))} />.{" "}
-            {names.length === 1 ? "It" : "Each one"} starts once the phase before it is accepted and nothing else holds it back. {account.limit ? <>Not before <Inert text={account.name} /> is past its limit.</> : held ? "Not before the project goes on, because it is paused." : "That can be right after your tap."}
-            {account.starts === "ask" && " Anything you did not approve like this still asks you."}
-          </p>
-          <Facts rows={[["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]]} />
-          {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
-            <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>
-          ))}
-          {account.runsAs !== undefined && <p className="note"><Inert text={account.runsAs} /></p>}
-          <p className="text-sm text-muted-foreground">
-            If a phase fails, only that phase asks you again; later ones still start by themselves. All of it ends if the design, the flag, what this task waits for or the account changes.
-          </p>
-          <Limit account={account} />
-          <Kept account={account} />
-          <ChooseAsks alone group={`itself ${id}`} phase={task.phaseDetails.find((p) => p.id === names[0]!.id)} account={account} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />
-          {account.budget === "not_set" && <p className="note"><a href={href(["accounts"])}>Decide what <Inert text={account.name} /> may spend</a> first. Until then nothing starts by itself on it.</p>}
-          {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. <a href={href(["accounts"])}>Allow it more</a> first. Until then nothing starts by itself on it.</p>}
-        </>
-      )}
+      <AgentLine alone id={id} accounts={accounts} of={agent} phase={task.phaseDetails.find((p) => p.id === chosen.phaseIds[0])} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
+      {held && <p className="note">Nothing starts before the project goes on.</p>}
+      {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
+        <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>
+      ))}
     </>
   );
 }
 
-/** What starts by itself in an approved task, with the way back, or the offer to let its phases do so. */
-export function StartsItself({ task, project, accounts }: { task: Task; project: Project | undefined; accounts: Account[] | undefined }) {
-  const { startsItself: now } = task;
-  const { publication, edit } = task.design;
-  const offered = publication && !edit && canStart(task) && !now?.holds;
-  if (!now && !offered) return null;
-  const offer = offered && <More title={now ? "Let them start by themselves again" : "Let phases start by themselves"}>{() => <Arrange task={task} accounts={accounts} />}</More>;
-  if (!now) return offer;
+/** What the owner let start by itself, for a phase that did not yet, with the way back. */
+export function StartsItself({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
+  const now = task.startsItself;
+  if (!now?.holds) return null;
   return (
-    <section className={cardVariants({ tone: now.stuck && !isHeld(task, project) ? "needs" : "calm" })} aria-labelledby="itself">
-      <h3 id="itself" tabIndex={-1} className="text-lg font-semibold">{now.holds ? "Starts by itself" : "Asks you before each start"}</h3>
+    <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now.stuck && <p className="note"><b>It could not start yet:</b> <Inert text={now.stuck} /> Orchard tries again.</p>}
       <p><Inert text={now.says} /></p>
-      <Facts rows={[
-        ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
-        // Only the stand-in has no model.
-        ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
-          ? [["Asks for", <InWords asks={now.asks ?? {}} account={accountName(accounts, now.accountId)} />] as [string, ReactNode]] : []),
-        ["Approved", <>by <Inert text={now.by} />, <When at={now.at} /></>],
-      ]} />
-      {now.holds && <AskMeFirst task={task} number={now.number} />}
-      {offer}
+      <AskMeFirst task={task} number={now.number} focus="title" />
+      <More title="Who and what">{() => (
+        <Facts rows={[
+          ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
+          // Only the stand-in has no model.
+          ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
+            ? [["Asks for", <InWords asks={now.asks ?? {}} />] as [string, ReactNode]] : []),
+          ["Approved", <>by you, <When at={now.at} /></>],
+        ]} />
+      )}</More>
     </section>
   );
 }
 
-function AskMeFirst({ task, number }: { task: Task; number: number }) {
+/** Takes back what the owner approved to start by itself, or what their answer lets go on. */
+export function AskMeFirst({ task, number, focus }: { task: Task; number: number; focus: string }) {
   const change = useChange();
   const shown = useShown({ number, phases: unstarted(task) }, { number: "what you approved to start by itself", phases: "which phases have started" });
   return (
-    <>
-      <Act change={change} shown={shown} onAct={(was) =>
-        void change.send<Task, AskFirst>(paths.task(task.id) + "/ask-first", { number: was.number }, {
-          say: "Orchard asks you before each start again", shows: paths.read.task(task.id), focus: "itself",
-        })}>Ask me first</Act>
-      <p className="text-sm text-muted-foreground">What has started already goes on. You can stop it in its phase.</p>
-    </>
+    <Act change={change} shown={shown} onAct={(was) =>
+      void change.send<Task, AskFirst>(paths.task(task.id) + "/ask-first", { number: was.number }, {
+        say: "Orchard asks you first again", shows: paths.read.task(task.id), focus,
+      })}>Ask me first</Act>
   );
 }
 
-function Arrange({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
+export function Arrange({ view }: { view: TaskView }) {
+  const { task, project, projectUnread, accounts } = view;
   const change = useChange();
-  const [chosen, choose] = useState(() => all(task));
-  const choosing = useStartingAsks(task);
-  const facts = startingFacts(task, accounts);
-  const shown = useShown(accounts && { ...facts, design: approved(task), newest: task.design.latest.number, plan: task.plan.version }, {
-    ...startingNames(chosen), design: designChanged, newest: "the newest revision", plan: "what this task waits for",
+  const phases = unstarted(task);
+  const itself = useStarting(view, phases);
+  const { chosen, agent: { choosing, picked, keeps, receipt }, usual, sure, not, leaveOut } = itself;
+  const shown = useShown(accounts && sure && (project || projectUnread) ? { ...startingFacts(task, project, accounts, usual, phases), design: approved(task), newest: task.design.latest.number, plan: task.plan.version } : undefined, {
+    ...startingNames(chosen, picked), design: designChanged, newest: "the newest revision", plan: "what this task waits for",
   });
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      <Starting id={task.id} task={task} accounts={accounts} chosen={chosen} choose={choose} choosing={choosing} />
+      {phases.length > 1 && (
+        <fieldset>
+          <legend className="font-semibold">Which phases?</legend>
+          {phases.map((p) => (
+            <Tick key={p.id} checked={!not.includes(p.id)} onTick={(yes) => leaveOut(yes ? not.filter((one) => one !== p.id) : [...not, p.id])}><Inert text={p.name} /></Tick>
+          ))}
+        </fieldset>
+      )}
+      <Starting id={task.id} task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />
       <Plan task={task} />
-      <Act look="go" change={change} shown={shown} off={whyNotStarting(task, chosen, accounts, choosing)} onAct={(was) => {
+      {projectUnread && <Unread />}
+      <Act look="go" change={change} shown={shown} off={whyNotStarting(task, project, chosen, accounts, choosing)} onAct={(was) => {
         const starts = starting(was, chosen, choosing);
         if (!starts || !was.design) return;
-        void change.send<Task, StartByItself>(paths.task(task.id) + "/start-by-itself", { ...starts, publication: was.design.number, newest: was.newest, plan: was.plan }, {
-          say: (now) => now.startsItself?.says ?? "It has started", shows: paths.read.task(task.id), sent: choosing.draft, focus: "itself",
+        void change.send<Task, StartByItself>(paths.task(task.id) + "/start-by-itself", { ...starts, ...(keeps && { keep: true }), publication: was.design.number, newest: was.newest, plan: was.plan }, {
+          say: (now) => (now.startsItself?.says ?? "It has started.") + receipt(was.accounts?.find(({ id }) => id === chosen.accountId)?.name ?? ""), shows: paths.read.task(task.id), sent: choosing.draft, focus: "itself",
         });
-      }}>{unstarted(task).filter((p) => chosen.phaseIds.includes(p.id)).length === 1 ? "Let it start by itself" : "Let them start by themselves"}</Act>
+      }}>{chosen.phaseIds.length === 1 ? "Let it start by itself" : "Let them start by themselves"}</Act>
     </div>
   );
 }

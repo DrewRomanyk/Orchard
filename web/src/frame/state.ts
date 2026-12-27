@@ -1,4 +1,4 @@
-import type { InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
+import type { Inbox, InboxItem, InitiativeSummary, Project, TaskSummary } from "../api/types.ts";
 import { list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
 
 /** What the owner sees of a task at a glance. The first twelve need them. */
@@ -48,6 +48,12 @@ export function homeOf(task: TaskSummary, state: State, initiatives: InitiativeS
   return one && one.confirmedAt === undefined ? one.id : task.projectId;
 }
 
+/** Whether the Lead of a project needs the owner, which only the inbox says, or is at work. */
+export type LeadIs = "needs" | "working" | undefined;
+export const leadIs = ({ inbox, projects }: { inbox?: Pick<Inbox, "leads" | "proposals"> | undefined; projects?: Pick<Project, "id" | "lead">[] | undefined }, project: string): LeadIs =>
+  (inbox?.leads.includes(project) || inbox?.proposals.some(({ projectId }) => projectId === project) ? "needs"
+    : projects?.find(({ id }) => id === project)?.lead?.status === "working" ? "working" : undefined);
+
 /** The phases that the state of a task is about. */
 const phasesAt = ({ phases }: TaskSummary, state: State, about: InboxItem[]) => (state === "working" ? phases.filter((phase) => phase.status === "working")
   : isQuiet(state) ? [] : phases.filter((phase) => about.some((item) => item.section === "needs_you" && item.kind === state && item.phaseId === phase.id)));
@@ -76,6 +82,30 @@ export const needing = (about: InboxItem[]): Set<string | undefined> => new Set(
 
 export const phaseWordColor = ({ id }: { id: string }, needs: Set<string | undefined>): string => (needs.has(id) ? "text-needs" : "text-muted-foreground");
 
-/** The color of a phase's piece in a row of phases. Whoever uses it also writes the word. */
+/** The color of a phase's bar in the head of its task. Whoever uses it also writes the word. */
 export const phaseColor = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
   (needs.has(id) ? "bg-needs" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");
+
+const LATER = "border-input opacity-60";
+/** Its dot in a row of phases, which is a ring until something happens there. */
+export const phaseDot = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
+  (needs.has(id) ? "border-needs bg-needs-fill" : status === "done" ? "border-done bg-done" : status === "working" ? "border-working bg-working" : LATER);
+export const mergedColor = (merged: boolean): string => (merged ? "border-done bg-done" : LATER);
+
+/** Where a task stands in a list of work, in the order of the list. One that a Lead looks at is being worked on. */
+export const GROUPS = { needs: "Needs you", working: "Being worked on", on_its_way: "On its way", waiting: "Waits", done: "Done" };
+export type Group = keyof typeof GROUPS;
+
+export function groupOf(state: State, about: InboxItem[]): Group {
+  if (!isQuiet(state)) return "needs";
+  if (state === "dropped") return "done";
+  return state === "waiting" && about.some((item) => item.section === "waiting" && (item.kind === "question" || item.kind === "result")) ? "working" : state;
+}
+
+export const groupColor: Record<Group, string> = { needs: "text-needs", working: "text-working", on_its_way: "text-done", waiting: "", done: "text-done" };
+/** The edge of a card. */
+export const groupEdge = (group: Group): string => (group === "needs" ? "border-needs" : "border-border");
+
+/** The step that a task is at. While the inbox has not said what that is, it has no color. */
+export const stepColor = (state: State | undefined): string =>
+  (!state || state === "waiting" || state === "dropped" ? "bg-muted text-foreground" : state === "working" ? "bg-working-soft text-working" : isQuiet(state) ? "bg-done-soft text-done" : "bg-needs-soft text-needs");

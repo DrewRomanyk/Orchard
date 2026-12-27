@@ -796,6 +796,7 @@ const DOES: &[(&str, &str)] = &[
         "Drew throw_away_draft x 1",
     ),
     ("GET /api/repository", "repository c1"),
+    ("GET /api/folders", "folders Some(\"c1\")"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
         "GET /api/projects/:id/lead/log",
@@ -812,6 +813,14 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/pause", "pausing x"),
     ("POST /api/projects/:id/pause", "Drew pause x 1"),
     ("POST /api/projects/:id/go-on", "Drew go_on x 1"),
+    ("GET /api/projects/:id/archive", "archiving x"),
+    ("GET /api/archived-projects", ""),
+    ("POST /api/projects/:id/archive", "Drew archive_project x 1"),
+    (
+        "POST /api/projects/:id/bring-back",
+        "Drew bring_project_back x 1",
+    ),
+    ("POST /api/projects/:id/delete", "Drew delete_project x 1"),
     ("POST /api/tasks/:id/go-on", "Drew choose_task x 1"),
     ("POST /api/tasks/:id/hold", "Drew hold_task x 1"),
     (
@@ -825,7 +834,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
     ("GET /api/tasks/:id/review-text", "review_text x"),
-    ("GET /api/tasks/:id/pull-request", "pull_request x"),
+    ("GET /api/tasks/:id/pull-request", "pull_request x accepted"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
     ("GET /api/initiatives", ""),
     ("GET /api/initiatives/:id", "initiative x"),
@@ -873,6 +882,7 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/tasks/:id/checks", "Drew renew_checks x 1"),
     ("POST /api/projects/:id/tasks", "Drew add_task x 1"),
     ("POST /api/projects/:id/reviews", "Drew start_review x 1"),
+    ("POST /api/projects/:id/agent", "Drew set_agent x 1"),
     ("POST /api/projects/:id/lead", "Drew set_lead x 1"),
     ("POST /api/projects/:id/lead/stop", "Drew stop_lead x 1"),
     (
@@ -978,8 +988,11 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => json!(samples::empty_inbox()),
         "Pausing" => json!(samples::pausing()),
+        "Archiving" => json!(samples::archiving()),
+        "ArchivedProject" => json!(samples::archived_project()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
+        "Folders" => json!(samples::folders(None)),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
         "Task" => json!(samples::full_task()),

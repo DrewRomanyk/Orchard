@@ -9,8 +9,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Again, ArrowLeft, Build, Chart, MoreHorizontal, Outside, Page, PullRequest, Switch, Thing, Ticket } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
-import { Inert } from "../text/Text.tsx";
+import { Inert, Where } from "../text/Text.tsx";
 import { outcomeSaid, requestSaid } from "../ui/asked.ts";
+import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
@@ -19,11 +20,14 @@ import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "
 import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
 import { AskToAct, Draft, inputSaid, isOpen, keyOf, Unsure, type Question } from "./ActOn.tsx";
 import { CameOf } from "./CameOf.tsx";
+import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { beginForm } from "./NewTask.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
-import { parsePrData, prNextStep, prState, flagSummary, saidOfFlag } from "./pullRequestView.ts";
+import { mergeHelps, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
+import { Reopen } from "./Reopen.tsx";
+import { Window } from "./TaskBar.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
 const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, pull_request: PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, chart: Chart, metric: Chart };
@@ -61,7 +65,7 @@ export function Trouble({ of: { state, why, whySince, readAt } }: { of: Artifact
 export function ArtifactPage({ taskId, id }: { taskId: string; id: string }) {
   const task = useRead(paths.read.task(taskId));
   return (
-    <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-4 px-4 pt-5 pb-16 font-sans text-base sm:px-7">
+    <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <p><a href={href(["tasks", taskId])} className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-muted-foreground no-underline hover:text-foreground touch:min-h-touch"><ArrowLeft className="size-4" />{task.value ? <Inert text={task.value.title} /> : "Back to the task"}</a></p>
       <WaitPage of={task} name="task">{(now) => <ArtifactView id={id} task={now} page />}</WaitPage>
     </div>
@@ -81,6 +85,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const [choosing, choose] = useState<KindAction>();
   const [came, setCame] = useState<Came>();
   const [unlinking, setUnlinking] = useState(false);
+  const [reopening, setReopening] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -136,11 +141,13 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
     const rule = ruled(action);
     return rule && rule.who !== "owner" ? [{ action, rule }] : [];
   });
-  const nextAction = kind?.agreedAt !== undefined && artifact.state !== "gone"
+  const offered = kind?.agreedAt !== undefined && artifact.state !== "gone"
     ? listed.find((one) => impossible(one, artifact) === undefined && (!state || one.name === (state === "draft" ? "make_ready" : "merge")))
     : undefined;
-  // GitHub may still take a merge that is not ready, so it is there, and quiet.
-  const early = nextAction?.name === "merge" && fields.find(({ name }) => name === "merge")?.value !== "ready";
+  // As in the bar of the task: GitHub may take a merge that is not what helps next, and then it is in the menu.
+  const later = offered?.name === "merge" && !mergeHelps(artifact, pull) ? offered : undefined;
+  const nextAction = later ? undefined : offered;
+  const reopens = state === "open" && task.pullRequest?.artifactId === artifact.id && prWrong(artifact, pull) ? inPull(task) : undefined;
   const lines = linesOf(artifact);
   const freshLines = lines.filter(({ news }) => news.some(({ id, actionId }) => actionId === undefined && id > newest));
   const again = kind?.agreedAt === undefined || artifact.state === "gone" ? undefined : ask;
@@ -170,6 +177,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-5 font-sans text-base" id="artifact" tabIndex={-1} ref={box}>
       <Place id="artifact" />
+      <Holds box={box} />
 
       {/* The calm frame: head and one-line state first so the owner always knows what they are looking at. */}
       <section className="overflow-hidden rounded-lg border border-border bg-background" aria-label="Artifact overview">
@@ -179,20 +187,21 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
             {Heading ? <Heading name={title} className="font-sans text-lg font-bold tracking-tight wrap-anywhere sm:text-xl">{name}</Heading> : <h3 className="text-lg font-semibold wrap-anywhere">{name}</h3>}
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <Inert text={artifact.kind} />
-              {artifact.place && !artifact.title.includes(artifact.place) && <span className="wrap-anywhere"><Inert text={artifact.place} /></span>}
+              {artifact.place && !artifact.title.includes(artifact.place) && <span className="min-w-0"><Where text={artifact.place} /></span>}
               {artifact.readAt && <span>read <When at={artifact.readAt} /></span>}
             </p>
           </div>
           <span className="flex shrink-0 items-center gap-1">
             {artifact.link && (
               page
-                ? <Button variant="ghost" size="sm" aria-label="Open it outside" onClick={() => open(artifact.link)}><span className="max-sm:sr-only"><Inert text={artifact.kind} /></span><Outside /></Button>
-                : <Button variant="ghost" size="icon" aria-label="Open it outside" title="Open it outside" onClick={() => open(artifact.link)}><Outside /></Button>
+                ? <Button variant="ghost" size="sm" aria-label="Open outside" onClick={() => open(artifact.link)}><span className="max-sm:sr-only"><Inert text={artifact.kind} /></span><Outside /></Button>
+                : <Button variant="ghost" size="icon" aria-label="Open outside" title="Open outside" onClick={() => open(artifact.link)}><Outside /></Button>
             )}
             <Button variant="ghost" size="icon" aria-label="Look again" disabled={look.busy || kind?.agreedAt === undefined} focusableWhenDisabled onClick={lookAgain}><Again className={look.busy ? "animate-spin motion-reduce:animate-none" : ""} /></Button>
             <DropdownMenu>
               <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label={`More actions for ${plain(title)}`} title="More actions" />}><MoreHorizontal /></DropdownMenuTrigger>
               <DropdownMenuContent align="end" finalFocus={() => !document.getElementById("leave-artifact")}>
+                {later && <DropdownMenuItem onClick={() => ask({ action: later, input: starts(later, artifact.fields), from: "you" })}><span><Inert text={later.title} />…</span></DropdownMenuItem>}
                 <DropdownMenuItem onClick={beginTask}>Begin another task about this</DropdownMenuItem>
                 {kind && <DropdownMenuItem onClick={() => go(href(["kinds", kind.id]))}>Artifact type settings</DropdownMenuItem>}
                 {here && (
@@ -263,12 +272,20 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">
               {nextAction.says !== nextAction.title ? <Inert text={nextAction.says} /> : "Next action"}
             </p>
-            <Button variant={hasNeeds || early ? "outline" : "default"} onClick={() => ask({ action: nextAction, input: starts(nextAction, artifact.fields), from: "you" })}>
+            <Button variant={hasNeeds ? "outline" : "default"} onClick={() => ask({ action: nextAction, input: starts(nextAction, artifact.fields), from: "you" })}>
               <span><Inert text={nextAction.title} />…</span>
             </Button>
           </div>
         )}
+        {/* Beside the task, its bar can have the same as the filled button. */}
+        {reopens && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
+            <p className="min-w-0 flex-1 text-sm text-muted-foreground">Opens <Inert text={reopens.name} /> again, so an agent can work on it.</p>
+            <Button variant={hasNeeds || !page ? "outline" : "default"} onClick={() => setReopening(true)}>Ask for changes</Button>
+          </div>
+        )}
       </section>
+      {reopens?.result && <Window title={`Reopen ${reopens.name}?`} open={reopening} close={() => setReopening(false)}>{() => <Reopen phase={reopens} task={task} resultId={reopens.result!.id} />}</Window>}
 
       {page && <h2 className="sr-only">All about it</h2>}
       {/* What waits for the owner right below the overview, with at most one filled button on the screen. */}
@@ -291,7 +308,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         )}
         {can.length > 0 && (
           <div className="py-1.5">
-            <More title={<>All actions & permissions <span className="font-normal text-muted-foreground">({can.length})</span></>}>
+            <More title={<>All actions and permissions <span className="font-normal text-muted-foreground">({can.length})</span></>}>
               {() => (
                 <>
                   {listed.length > 0 ? doing(listed) : <p className="text-sm text-muted-foreground">Nothing available right now.</p>}
@@ -456,7 +473,7 @@ function OpenLink({ url, close }: { url: string | undefined; close: () => void }
           <DialogDescription render={<p />}>It opens in a new tab.</DialogDescription>
         </DialogHeader>
         <p className="rounded-md bg-muted px-3 py-2.5 font-mono text-sm wrap-anywhere"><Inert text={url ?? ""} /></p>
-        {url !== undefined && /^https?:\/\//.test(url) && <DialogFooter className="justify-start"><a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "no-underline")} onClick={() => setTimeout(close)}>Open it</a></DialogFooter>}
+        {url !== undefined && /^https?:\/\//.test(url) && <DialogFooter><a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "no-underline")} onClick={() => setTimeout(close)}>Open</a></DialogFooter>}
       </DialogContent>
     </Dialog>
   );
@@ -514,7 +531,7 @@ export function Entry({ entry: { by, byId, text, place, at, sort, link, edited, 
         <b className="font-semibold text-foreground">{by ? <Inert text={by} /> : "Somebody"}</b>{by && byId && by !== byId && <span>(<Inert text={byId} />)</span>}<Inert text={sort} />{place && <code className="wrap-anywhere"><Inert text={place} /></code>}{at && <When at={at} />}{edited && <span>edited</span>}{ours && <span>through Orchard</span>}{olderVersion && <span>about <code>{versionSaid(olderVersion)}</code>, an older version</span>}
       </p>
       <p className="whitespace-pre-wrap wrap-anywhere"><Inert text={text} /></p>
-      {link && open && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => open(link)}>Open it there<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
+      {link && open && <button type="button" className="link min-h-6 justify-self-start text-sm touch:min-h-touch" onClick={() => open(link)}>Open outside<span className="sr-only">: <Inert text={by ?? sort} /></span></button>}
     </div>
   );
 }
@@ -644,9 +661,9 @@ function Held({ at: { linkId, held, asksAgain }, artifact, task, primary = true 
         <p className="text-sm text-muted-foreground">{over ? "Every phase is finished, so this comes to you." : asksAgain ? "Ten times in a row this went on by itself, so Orchard asks you again." : "Somebody else wrote it. An agent reads it as information, and only if you send it."}</p>
       </div>
       <ul className="grid list-none gap-3">{held.map((one) => <li key={one.id}>{one.entry ? <Entry entry={one.entry} /> : <p><Inert text={one.says} /></p>}</li>)}</ul>
-      <div className="flex flex-wrap items-start gap-2.5">
+      <div className="flex flex-wrap items-start justify-end gap-2">
+        <Act change={change} shown={shown} look={over && primary ? "go" : "plain"} onAct={handle(false)}>Dismiss</Act>
         {!over && <Act change={change} shown={shown} look={primary ? "go" : "plain"} onAct={handle(true)}>Send it to the agent</Act>}
-        <Act change={change} shown={shown} look={over && primary ? "go" : "plain"} onAct={handle(false)}>{over ? "I read it" : "Nobody needs it"}</Act>
       </div>
       {!over && people.length > 0 && <More title="Send it without asking next time">{() => people.map(([id, name]) => <Trust key={id} kindId={artifact.kindId} person={id} name={name} />)}</More>}
     </section>

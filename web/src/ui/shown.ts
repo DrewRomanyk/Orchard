@@ -73,3 +73,14 @@ export function useConfirmed(shown: Shown<object>): [boolean, (yes: boolean) => 
   const [round, set] = useState<number>();
   return [round === shown.round && !shown.changed.length, (yes) => set(yes ? shown.round : undefined)];
 }
+
+/** One tap that rests on two things, each of which loads and changes on its own. */
+export function both<A extends object, B extends object>(a: Shown<A>, b: Shown<B>): Shown<A & B> {
+  return {
+    facts: a.facts && b.facts && { ...a.facts, ...b.facts },
+    changed: [...a.changed, ...b.changed],
+    round: a.round + b.round,
+    // Both only go up, so the same sum is the same round of each.
+    read: (round) => { if (round === a.round + b.round) { a.read(a.round); b.read(b.round); } },
+  };
+}

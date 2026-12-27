@@ -1,4 +1,4 @@
-import { memo, useId, useRef, type ReactNode } from "react";
+import { Fragment, memo, useId, useRef, type ReactNode } from "react";
 import { cn } from "cn";
 import { Button } from "../components/button.tsx";
 import { useCopy } from "../ui/copy.ts";
@@ -17,6 +17,11 @@ export const Inert = memo(function Inert({ text }: { text: string }) {
   return <span className="inert" dir="auto"><Marks text={text} /></span>;
 });
 
+/** Where something is, such as `github.com/tide/timer`. A line ends behind a slash, and within a name only if that is longer than a line. */
+export const Where = ({ text }: { text: string }) => (
+  <span className="inert wrap-break-word" dir="auto">{text.split(/(?<=\/)/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}<Marks text={part} /></Fragment>)}</span>
+);
+
 /** The name of a file or of anything else that a stranger may have named. It is never more than one line of text. */
 export const OneName = ({ text }: { text: string }) => <span className="inert" dir="auto"><Marks text={text} of={inName} /></span>;
 
@@ -26,10 +31,10 @@ export function OneLine({ text, className }: { text: string; className?: string 
 }
 
 /** The Lead's face. While it `asks` the owner for a decision its eyes are open, and one leaf is a ripe fruit. The label beside it says who it is. */
-export function LeadFace({ asks }: { asks: boolean }) {
+export function LeadFace({ asks, className = "size-7" }: { asks: boolean; className?: string }) {
   const eyes = asks ? "M29 59a5.5 6 0 0 1 11 0v8a5.5 6 0 0 1-11 0ZM59 59a5.5 6 0 0 1 11 0v8a5.5 6 0 0 1-11 0Z" : "M33 60h4a6 4 0 0 1 0 8h-4a6 4 0 0 1 0-8ZM63 60h4a6 4 0 0 1 0 8h-4a6 4 0 0 1 0-8Z";
   return (
-    <svg viewBox="0 0 100 100" aria-hidden="true" data-lead={asks ? "asks" : "says"} className="size-7 shrink-0">
+    <svg viewBox="0 0 100 100" aria-hidden="true" data-lead={asks ? "asks" : "says"} className={`shrink-0 ${className}`}>
       <path fillRule="evenodd" d={`M35 34h30a27 27 0 0 1 27 27v4a27 27 0 0 1-27 27H35A27 27 0 0 1 8 65v-4A27 27 0 0 1 35 34Z${eyes}`} className="fill-[light-dark(#10593d,#dbfae4)]" />
       <path d="M46 28Q17 30 16 7Q43 4 46 28Z" className="fill-[light-dark(#40a26b,#55c987)]" />
       {asks ? <circle cx="67" cy="16" r="13" className="fill-needs-fill" /> : <path d="M53 28Q51 3 79 4Q79 27 53 28Z" className="fill-[light-dark(#40a26b,#55c987)]" />}
@@ -37,9 +42,10 @@ export function LeadFace({ asks }: { asks: boolean }) {
   );
 }
 
-/** Words of a worker or the Lead. The frame, its label and the Lead's face are Orchard's, so nothing inside can pass for them. */
-export function Said({ by, lead, children }: { by: string; lead?: "says" | "asks" | undefined; children: ReactNode }) {
+/** Words of a worker or the Lead. The frame, its label and the Lead's face are Orchard's, so nothing inside can pass for them. `plain` has no frame, for what the page is about. */
+export function Said({ by, lead, plain = false, children }: { by: string; lead?: "says" | "asks" | undefined; plain?: boolean; children: ReactNode }) {
   const id = useId();
+  if (plain) return <div className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-1.5 text-[1rem]/[1.6] [&_*]:max-w-none [&_ul]:pl-4.5" role="group" aria-labelledby={id}><p className="text-sm text-muted-foreground" id={id}>{by}</p>{children}</div>;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5 border-l-3 border-input py-0.5 pl-3.5 [&_ul]:pl-4.5" role="group" aria-labelledby={id}>
       <p className="flex items-center gap-2 text-sm font-semibold text-muted-foreground" id={id}>{lead && <LeadFace asks={lead === "asks"} />}<span className="min-w-0">{by}</span></p>

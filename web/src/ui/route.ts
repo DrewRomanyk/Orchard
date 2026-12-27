@@ -24,10 +24,14 @@ export const NEEDS_YOU = href(["home"]);
 /** What stands at the right beside a page, such as "lead.prj-1". routes.tsx says what each one is. */
 const PANEL = "panel";
 
+/** Says that the panel has the place of the page too. */
+const FULL = "full";
+export const isFull = ({ query }: Place): boolean => query.has(FULL);
+
 /** An address with this in the panel at the right, or with none. */
 export function withPanel(hash: string, panel?: string): string {
   const { path, query } = parse(hash);
-  return href(path, { ...Object.fromEntries(query), [PANEL]: panel });
+  return href(path, { ...Object.fromEntries(query), [PANEL]: panel, [FULL]: undefined });
 }
 
 /** Home is also at the addresses it had before. */
@@ -119,7 +123,8 @@ export function openAddress(later: (code: string) => void): string | undefined {
   const first = takeCode();
   arrive();
   addEventListener("click", (event) => {
-    link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]") ?? undefined;
+    // One of the frame can lead to where a link of the page leads too, and is not there to come back to.
+    link = (event.target as Element | null)?.closest<HTMLAnchorElement>("#main a[href]") ?? undefined;
   }, true);
   addEventListener("popstate", () => {
     leave();
@@ -203,10 +208,8 @@ export const opensElsewhere = (event: { metaKey: boolean; ctrlKey: boolean; shif
 
 /** Opens something in the panel, or puts it in the place of what is open there. */
 export const openPanel = (panel: string): void => go(withPanel(place.hash, panel), place.query.has(PANEL) ? { replace: true } : { opened: true });
-export const closePanel = (): void => back(withPanel(place.hash), true);
-
-/** Goes back if the owner came from there, so that their place is kept. */
-export function returnTo(to: string): void {
-  if (entry.from !== undefined && same(entry.from) === same(to)) history.back();
-  else go(to);
+/** Gives the panel the place of the page, or takes it back. It is the same step, so Back closes the panel either way. */
+export function fillWithPanel(full: boolean): void {
+  go(href(place.path, { ...Object.fromEntries(place.query), [FULL]: full ? 1 : undefined }), { replace: true });
 }
+export const closePanel = (): void => back(withPanel(place.hash), true);

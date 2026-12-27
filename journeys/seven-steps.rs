@@ -372,13 +372,10 @@ fn wait_for_owner(orchard: &Orchard, task: &str) -> Value {
 fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     let orchard = Orchard::demo();
     let began = Instant::now();
-    let needs_you = || {
-        let inbox = orchard.get("/api/inbox");
-        let items = inbox["items"].as_array().unwrap().iter();
-        items.filter(|item| item["section"] == "needs_you").count()
-    };
-    // The link comes once the stand-ins are done, so nothing on the first page moves any more.
-    assert_eq!(needs_you(), 5);
+    // The link comes once everything stands where it is meant to, so the first page moves no more.
+    let inbox = orchard.get("/api/inbox");
+    let lines = inbox["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 8, "{lines:#?}");
     let project = orchard.get("/api/projects")[0].clone();
     let repo = PathBuf::from(text(&project["repo"]));
     assert_eq!(orchard.get("/api/session")["demo"], true);
@@ -393,8 +390,8 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
         .collect();
     assert_eq!(
         names,
-        [STAND_IN, "stand-in-with-a-limit"],
-        "a demo offers nothing that costs something"
+        ["antigravity", "claude", "codex"],
+        "nobody meets the word stand-in"
     );
     let mine = Place::new();
     let untouched = mine.untouched_part();
@@ -405,22 +402,83 @@ fn the_demo_is_full_of_work_and_all_of_it_can_be_finished() {
     assert_eq!(status, 422, "{why}");
     assert!(why.contains("demo"), "{why}");
     let tasks = orchard.get(&format!("/api/projects/{}/tasks", text(&project["id"])));
-    let tasks = tasks.as_array().unwrap();
-    assert!(tasks.len() >= 4);
-    for task in tasks {
-        let id = text(&task["id"]);
-        while let Some(name) = next_phase(&orchard.task(id)) {
-            assert!(began.elapsed().as_secs() < 300, "{id} {name}");
-            if !move_on(&orchard, id, &name) {
-                sleep(Duration::from_millis(100));
-            }
+    let ids: Vec<_> = (tasks.as_array().unwrap().iter())
+        .map(|task| text(&task["id"]).to_owned())
+        .collect();
+    assert!(ids.len() >= 10);
+    // Pages and pictures of the demo name its owner, and not whoever is signed in at this computer.
+    let sent = demo_task(&orchard, "Send a reminder the evening before a class");
+    assert_eq!(orchard.task(&sent)["leftOut"]["by"], "Robin Hale");
+    // One works for minutes, so that there is something to watch. Nobody has to wait for it.
+    let watched = demo_task(&orchard, "Members can move a booking to another day");
+    let working = orchard.until_status(&watched, "Implement", "working");
+    let working = phase(&working, "Implement");
+    let stop = json!({ "generation": working["run"]["generation"] });
+    orchard.tap(&format!("/api/phases/{}/stop", text(&working["id"])), &stop);
+    // One waits until this one is merged.
+    let mut sells = Some(demo_task(&orchard, "Sell day passes to guests"));
+    loop {
+        assert!(began.elapsed().as_secs() < 300, "{ids:?}");
+        if let Some(task) = sells.take_if(|task| next_phase(&orchard.task(task)).is_none()) {
+            send_and_merge(&orchard, &task);
+        }
+        let mut left = ids
+            .iter()
+            .filter_map(|id| Some((id, next_phase(&orchard.task(id))?)));
+        let Some(first) = left.next() else {
+            break;
+        };
+        let moved = std::iter::once(first).chain(left);
+        if moved
+            .filter(|(id, name)| move_on(&orchard, id, name))
+            .count()
+            == 0
+        {
+            sleep(Duration::from_millis(100));
         }
     }
     let branches = git(&repo, &["branch", "--list", "orchard/*"]);
-    assert_eq!(branches.lines().count(), tasks.len(), "{branches}");
+    assert_eq!(branches.lines().count(), ids.len(), "{branches}");
     mine.assert_untouched(&untouched);
     assert!(orchard.stop().success());
     assert!(!repo.exists(), "it leaves nothing behind");
+}
+
+/// Opens its pull request at the demo's GitHub, waits for the checks there and merges it.
+fn send_and_merge(orchard: &Orchard, task: &str) {
+    let path = format!("/api/tasks/{task}/pull-request");
+    let mut shown = orchard.get(&path);
+    let mut send = json!({});
+    for field in ["sends", "title", "text", "draft"] {
+        send[field] = shown[field].take();
+    }
+    orchard.tap(&path, &send);
+    let began = Instant::now();
+    loop {
+        assert!(began.elapsed().as_secs() < 60, "nobody can merge it");
+        sleep(Duration::from_millis(200));
+        let task = orchard.task(task);
+        let mut all = task["artifacts"].as_array().unwrap().iter();
+        let Some(pull) = all.find(|one| one["artifact"]["version"].is_string()) else {
+            continue;
+        };
+        let at = format!("/api/artifacts/{}", text(&pull["artifact"]["id"]));
+        orchard.tap(&format!("{at}/look"), &json!({}));
+        let now = orchard.get(&at);
+        let mut fields = now["fields"].as_array().unwrap().iter();
+        if !fields.any(|one| one["name"] == "merge" && one["value"] == "ready") {
+            continue;
+        }
+        let mut can = now["can"].as_array().unwrap().iter();
+        let merge = can.find(|one| one["name"] == "merge").unwrap();
+        let tap = json!({
+            "action": "merge",
+            "input": [{ "name": "method", "value": "squash" }, { "name": "base", "value": "main" }],
+            "version": now["version"], "reading": now["reading"], "shown": merge["shown"],
+        });
+        assert_eq!(orchard.tap(&format!("{at}/act"), &tap)["state"], "did");
+        return;
+    }
 }
 
 /// A demo that was killed cannot remove its folder, so the next one does. It takes no other one: a
@@ -457,7 +515,7 @@ fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
         copy("orchard-demo-prepared", ""),
         copy("orchard-demo-0A1B2C3D", ""),
         copy("orchard-demo-0a1b2c3", ""),
-        copy("orchard-demo-00000001", "tide"),
+        copy("orchard-demo-00000001", "ridgeline-web"),
         copy("orchard-demo-00000002", "scripts"),
         // It only starts.
         copy("orchard-demo-00000003", "data/private/host.key"),
@@ -477,22 +535,13 @@ fn a_new_demo_removes_only_the_folders_of_demos_that_are_gone() {
 #[test]
 fn the_demo_has_things_outside_that_really_change() {
     let orchard = Orchard::demo();
-    let id = demo_task(&orchard, "Show hours in long durations");
     let began = Instant::now();
-    let artifacts = loop {
-        let task = orchard.task(&id);
-        let artifacts = task["artifacts"].as_array().unwrap();
-        let read = |one: &&Value| one["artifact"]["version"].is_string();
-        if artifacts.iter().filter(read).count() == 2 {
-            break artifacts.clone();
-        }
-        assert!(began.elapsed().as_secs() < 60, "{artifacts:?}");
-        sleep(Duration::from_millis(100));
-    };
-    let of = |kind: &str| {
-        let mut all = artifacts.iter().map(|one| &one["artifact"]);
-        let one = all.find(|one| one["kindId"] == kind).unwrap();
-        format!("/api/artifacts/{}", text(&one["id"]))
+    let of = |title: &str, kind: &str| {
+        let task = orchard.task(&demo_task(&orchard, title));
+        let mut all = task["artifacts"].as_array().unwrap().iter();
+        let one = all.find(|one| one["artifact"]["kindId"] == kind);
+        let one = one.unwrap_or_else(|| panic!("{task:#}"));
+        format!("/api/artifacts/{}", text(&one["artifact"]["id"]))
     };
     let field = |artifact: &Value, name: &str| {
         let mut fields = artifact["fields"].as_array().unwrap().iter();
@@ -512,7 +561,7 @@ fn the_demo_has_things_outside_that_really_change() {
     };
 
     // The owner switches the flag on, and their rule takes the next step by itself.
-    let flag = of("orchard/flag-file");
+    let flag = of("Show free places before signing in", "orchard/flag-file");
     act(
         &flag,
         "switch",
@@ -530,18 +579,21 @@ fn the_demo_has_things_outside_that_really_change() {
         sleep(Duration::from_millis(100));
     }
     let share =
-        json!([{ "name": "variant", "value": "hours" }, { "name": "percent", "value": 40 }]);
+        json!([{ "name": "variant", "value": "shown" }, { "name": "percent", "value": 40 }]);
     let after = act(&flag, "set_share", share, None);
     assert_eq!(field(&after, "percent"), 40.0, "{after}");
     let repo = orchard.get("/api/projects")[0]["repo"].clone();
     let file = Path::new(text(&repo)).with_file_name("flags/flags.json");
     let flags: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-    let rule = flags["flags"]["long-times"]["targeting"].to_string();
-    assert!(rule.contains(r#"["hours",40]"#), "{rule}");
+    let rule = flags["flags"]["free-places"]["targeting"].to_string();
+    assert!(rule.contains(r#"["shown",40]"#), "{rule}");
 
-    // The worker leaves an answer as a draft. Sent, it settles the only open conversation, and the
+    // The Lead left an answer as a draft. Sent, it settles the only open conversation, and the
     // approval comes with it.
-    let pull = of("orchard/pull-request");
+    let pull = of(
+        "Send a reminder the evening before a class",
+        "orchard/pull-request",
+    );
     let draft = loop {
         let artifact = orchard.get(&pull);
         let mut actions = artifact["actions"].as_array().unwrap().iter();
@@ -679,12 +731,11 @@ finish
 
     let ask = json!({
         "version": question["version"], "generation": 0, "working": false, "waiting": [],
-        "reviewed": false,
     });
     let id = text(&question["id"]);
     refused((format!("/api/requests/{id}/ask-lead"), ask));
     let write = json!({
-        "text": "Where are we?", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+        "text": "Where are we?", "generation": 0, "working": false, "newest": 0,
     });
     refused((format!("/api/projects/{project}/lead/messages"), write));
     assert_eq!(lead()["run"], Value::Null);
@@ -777,7 +828,7 @@ fn the_owner_chooses_the_model_of_the_lead() {
     assert_eq!(orchard.tap(&path, &new)["lead"]["asks"], new["asks"]);
     let write = json!({
         "accountId": "codex", "signedIn": orchard.signed_in("codex"), "text": "Where are we?",
-        "generation": 0, "working": false, "newest": 0, "reviewed": false,
+        "generation": 0, "working": false, "newest": 0,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
     assert_eq!(lead()["run"]["asks"], new["asks"]);
@@ -828,12 +879,11 @@ fn a_tap_starts_nothing_for_somebody_the_page_did_not_know() {
     only_for_the_one_shown(&path, body);
     // The made-up tool fails at once.
     orchard.until_status(&task, "Implement", "stopped");
-    let (path, mut body) = resume(&orchard.task(&task), "Implement");
-    body["reviewed"] = true.into();
+    let (path, body) = resume(&orchard.task(&task), "Implement");
     only_for_the_one_shown(&path, body);
 
     let write = json!({
-        "text": "Where are we?", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+        "text": "Where are we?", "generation": 0, "working": false, "newest": 0,
     });
     only_for_the_one_shown(&format!("/api/projects/{project}/lead/messages"), write);
     let began = Instant::now();
@@ -846,7 +896,6 @@ fn a_tap_starts_nothing_for_somebody_the_page_did_not_know() {
     let question = orchard.until_status(&asks, "Implement", "asks")["requests"][0].clone();
     let ask = json!({
         "version": question["version"], "generation": 1, "working": false, "waiting": [],
-        "reviewed": true,
     });
     let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
     only_for_the_one_shown(&path, ask);
@@ -928,7 +977,7 @@ fn a_lead_never_starts_for_somebody_who_signs_in_during_the_tap() {
         assert!(ran.lines().all(|line| line == "auth"), "{path}: {ran}");
     };
     let write = json!({
-        "text": "Where are we?", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+        "text": "Where are we?", "generation": 0, "working": false, "newest": 0,
     });
     never_starts(&format!("/api/projects/{project}/lead/messages"), write, 1);
     let task = orchard.add_task(&project, "Alarms");
@@ -936,7 +985,6 @@ fn a_lead_never_starts_for_somebody_who_signs_in_during_the_tap() {
     let question = orchard.until_status(&task, "Implement", "asks")["requests"][0].clone();
     let ask = json!({
         "version": question["version"], "generation": 1, "working": false, "waiting": [],
-        "reviewed": true,
     });
     let path = format!("/api/requests/{}/ask-lead", text(&question["id"]));
     never_starts(&path, ask, 2);
@@ -952,7 +1000,7 @@ fn a_question_reaches_a_lead_at_work_whoever_is_signed_in() {
     let project = orchard.add_project_with(&place, &json!([]));
     let lead = json!({ "accountId": STAND_IN, "startsItself": false });
     orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
-    let mut ask = json!({ "generation": 0, "working": false, "waiting": [], "reviewed": false });
+    let mut ask = json!({ "generation": 0, "working": false, "waiting": [] });
     orchard.choose(&mut ask, STAND_IN);
     for title in ["Quiet hours", "Alarms"] {
         let task = orchard.add_task(&project, title);
@@ -1004,7 +1052,7 @@ finish
     let mut write = json!({
         "text": "Where are we?", "accountId": "claude",
         "signedIn": orchard.signed_in("claude"), "generation": 0, "working": false,
-        "newest": 0, "reviewed": false,
+        "newest": 0,
     });
     orchard.tap(&path, &write);
     let run = |orchard: &Orchard| orchard.get("/api/projects")[0]["lead"]["run"].clone();
@@ -1043,7 +1091,6 @@ finish
     orchard.choose(&mut write, "claude");
     write["generation"] = 1.into();
     write["newest"] = 1.into();
-    write["reviewed"] = true.into();
     orchard.tap(&path, &write);
     assert_eq!(run(&orchard)["generation"], 2);
 }
@@ -1169,11 +1216,11 @@ fn a_tool_that_fails_once_keeps_its_good_answer_and_starts_nothing() {
 /// another way: a closed terminal, a request of the system and Ctrl-C. None leaves anything.
 #[test]
 fn the_demo_does_what_the_owner_answered() {
-    let own = json!({ "note": "Show tenths of a second." });
+    let own = json!({ "note": "Half of the money." });
     let answers = [
-        (Some(1), "Math.floor(", "-HUP"),
-        (Some(0), "Math.ceil(", "-TERM"),
-        (None, "timer.endsAt - now)", "-INT"),
+        (Some(1), "there is no money back", "-HUP"),
+        (Some(0), "you get the class as credit", "-TERM"),
+        (None, "The desk tells you", "-INT"),
     ];
     std::thread::scope(|scope| {
         for (option, code, signal) in answers {
@@ -1209,95 +1256,95 @@ fn decide_and_ask_the_lead(order: [&str; 4]) {
     let orchard = Orchard::demo();
     let project = text(&orchard.get("/api/projects")[0]["id"]).to_owned();
     let at = |what: &str| format!("/api/projects/{project}{what}");
-    let talk = || {
-        orchard
-            .get(&at("/lead/messages"))
-            .as_array()
-            .unwrap()
-            .clone()
-    };
-    // Each message that brings a list has its own, and the owner's yes to one leaves the others.
-    let mut lists = 0;
-    let mut ask = |says: &str, thread: Option<Value>| {
-        let handed = thread.is_some();
-        let lead = orchard.get("/api/projects")[0]["lead"].clone();
-        let before = talk();
-        let mut body = json!({
-            "text": says, "accountId": STAND_IN, "signedIn": STAND_IN,
-            "generation": lead["run"]["generation"].as_i64().unwrap_or(0), "working": false,
-            "newest": before.last().map_or(json!(0), |one| one["n"].clone()), "reviewed": false,
-        });
-        if let Some(thread) = thread {
-            body["thread"] = thread;
-        }
-        orchard.tap(&at("/lead/messages"), &body);
+    let list = |what: &str| orchard.get(&at(what)).as_array().unwrap().clone();
+    // A decision can wake it before it is asked.
+    let at_rest = || {
         let began = Instant::now();
-        let run = loop {
+        loop {
             let lead = orchard.get("/api/projects")[0]["lead"].clone();
-            if lead["status"] != "working" && lead["run"]["closing"] != true {
+            if lead["status"] != "working" && lead["isEnding"] != true {
                 break lead["run"].clone();
             }
             assert!(began.elapsed().as_secs() < 60, "{order:?}: {lead:#}");
             sleep(Duration::from_millis(100));
-        };
-        let now = talk();
-        assert_eq!(
-            now.len(),
-            before.len() + 2,
-            "{order:?}, {says}: {run:#} {now:#?}"
-        );
+        }
+    };
+    // The answer begins like this, and brings that many lists.
+    let ask = |says: &str, begins: &str, brings: usize, thread: Option<Value>| {
+        let run = at_rest();
+        let (before, lists) = (list("/lead/messages"), list("/proposals"));
+        let mut body = json!({
+            "text": says, "generation": run["generation"], "working": false,
+            "newest": before.last().unwrap()["n"],
+        });
+        orchard.choose(&mut body, DEMO_ACCOUNT);
+        if let Some(thread) = thread {
+            body["thread"] = thread;
+        }
+        orchard.tap(&at("/lead/messages"), &body);
+        let run = at_rest();
+        let now = list("/lead/messages");
+        let whole = (now.len(), before.len() + 2);
+        assert_eq!(whole.0, whole.1, "{order:?}, {says}: {run:#} {now:#?}");
         let answer = text(&now.last().unwrap()["text"]);
-        let begins = match (handed, before.is_empty()) {
-            (true, _) => "I left you a list with one new task: “Do it”.",
-            (false, true) => "Two things are missing in Tide",
-            (false, false) => "I am a stand-in and follow a script",
-        };
         assert!(answer.starts_with(begins), "{order:?}, {says}: {answer}");
-        lists += usize::from(handed || before.is_empty());
-        let now = orchard.get(&at("/proposals"));
-        assert_eq!(now.as_array().unwrap().len(), lists, "{order:?}: {now:#}");
+        let now = list("/proposals");
+        assert_eq!(now.len(), lists.len() + brings, "{order:?}: {now:#?}");
+    };
+    let mut asked = false;
+    let mut ask_on = || match std::mem::replace(&mut asked, true) {
+        false => ask("What is missing?", "Two things are open", 1, None),
+        true => ask("And now?", "I do not know that", 0, None),
     };
     for decision in order {
         match decision {
             "a design" => {
-                let id = demo_task(&orchard, "Announce the last ten seconds");
+                let id = demo_task(&orchard, "Name classes so that beginners find theirs");
                 let approval = approval(&orchard.task(&id));
                 orchard.tap(&format!("/api/tasks/{id}/approve"), &approval);
             }
             "a result" => {
-                let id = demo_task(&orchard, "Show hours in long durations");
+                let id = demo_task(&orchard, "Show free places before signing in");
                 orchard.accept(&id, "Implement", true);
             }
             "the list" => {
-                if talk().is_empty() {
-                    ask("What is missing?", None);
-                }
-                let list = orchard.get(&at("/proposals"))[0].clone();
+                let open = list("/proposals");
+                let open = open.iter().find(|list| list["state"] == "open").unwrap();
                 let accept = json!({
-                    "proposal": list["number"], "base": list["base"], "flags": [], "starts": [],
+                    "proposal": open["number"], "base": open["base"], "flags": [], "starts": [],
+                    "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
                 });
                 orchard.tap(&at("/proposals/accept"), &accept);
             }
             _ => {
-                let begin = json!({ "text": "How?", "accountId": STAND_IN, "signedIn": STAND_IN });
+                let mut begin = json!({ "text": "How?" });
+                orchard.choose(&mut begin, DEMO_ACCOUNT);
                 let thread = orchard.tap("/api/threads", &begin);
                 let id = text(&thread["id"]);
                 let began = Instant::now();
-                while orchard.get(&format!("/api/threads/{id}"))["newest"] != 2 {
-                    assert!(
-                        began.elapsed().as_secs() < 60,
-                        "{order:?}: no answer in the thread"
-                    );
+                // The numbers go on from the thread that the demo begins with.
+                let newest = loop {
+                    let thread = orchard.get(&format!("/api/threads/{id}"));
+                    if thread["run"]["ending"] == "finished" {
+                        break thread["newest"].clone();
+                    }
+                    assert!(began.elapsed().as_secs() < 60, "{order:?}: {thread:#}");
                     sleep(Duration::from_millis(100));
-                }
-                ask("Do it.", Some(json!({ "threadId": id, "newest": 2 })));
+                };
+                let thread = json!({ "threadId": id, "newest": newest });
+                ask(
+                    "Do it.",
+                    "I left you a list with one new task",
+                    1,
+                    Some(thread),
+                );
             }
         }
-        ask("And now?", None);
+        ask_on();
     }
 }
 
-/// The Lead already answered this one, so the stand-in must not go on as if that still held.
+/// The Lead already answered this one, so the next worker must not go on as if that still held.
 #[test]
 fn the_demo_heeds_a_corrected_answer_of_the_lead() {
     std::thread::scope(|scope| {
@@ -1309,7 +1356,7 @@ fn the_demo_heeds_a_corrected_answer_of_the_lead() {
 
 fn correct_the_lead(after_the_work: bool) {
     let orchard = Orchard::demo();
-    let id = demo_task(&orchard, "Sort timers by their end");
+    let id = demo_task(&orchard, "Open on the gym somebody chose last");
     let seen = orchard.until(&id, "Implement", |phase| phase["status"] == "continue");
     let question = seen["requests"][0].clone();
     assert_eq!(question["answer"]["kind"], "interpretation");
@@ -1320,28 +1367,37 @@ fn correct_the_lead(after_the_work: bool) {
         body["note"] = words.into();
         orchard.tap(&path, &body);
         orchard.until_status(&id, "Implement", "continue");
-        orchard.resume(&id, "Implement");
+        resume_in_demo(&orchard, &id);
         orchard.until_status(&id, "Implement", "result")
     };
     if after_the_work {
         orchard.until_status(&id, "Implement", "continue");
-        orchard.resume(&id, "Implement");
+        resume_in_demo(&orchard, &id);
         let done = orchard.until_status(&id, "Implement", "result");
         assert_eq!(phase(&done, "Implement")["result"]["gaps"], json!([]));
     }
 
-    let done = correct("In a file of its own.");
+    let done = correct("In the address of the page.");
     let implement = phase(&done, "Implement");
     let gaps = implement["result"]["gaps"].to_string();
-    assert!(gaps.contains("stand-in"), "{gaps}");
+    assert!(gaps.contains("not built yet"), "{gaps}");
     let commit = text(&implement["result"]["commit"]);
     let path = format!("/api/phases/{}/changes?of={commit}", text(&implement["id"]));
     let changes = orchard.get(&path)["files"].to_string();
-    assert!(changes.contains("tests/sort.test.js"), "{changes}");
+    assert!(changes.contains("README.md"), "{changes}");
     let done = orchard.until_checked(&id, "Implement");
     for check in phase(&done, "Implement")["checks"].as_array().unwrap() {
         assert_eq!(check["state"], "pass", "{check:#}");
     }
+}
+
+/// Whose name a script has in the demo.
+const DEMO_ACCOUNT: &str = "codex";
+
+fn resume_in_demo(orchard: &Orchard, task: &str) {
+    let (path, mut body) = resume(&orchard.task(task), "Implement");
+    orchard.choose(&mut body, DEMO_ACCOUNT);
+    orchard.tap(&path, &body);
 }
 
 /// The task of the demo with this title, once it is there.
@@ -1369,7 +1425,7 @@ fn demo_task(orchard: &Orchard, title: &str) -> String {
 }
 
 fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str) {
-    let id = demo_task(orchard, "Say how long is left");
+    let id = demo_task(orchard, "Cancel a booking up to two hours before");
     let asks = orchard.until_status(&id, "Implement", "asks");
     let question = open_question(&asks).clone();
     let (path, mut body) = answer(&asks, &question);
@@ -1382,7 +1438,7 @@ fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str)
     }
     orchard.tap(&path, &body);
     orchard.until_status(&id, "Implement", "continue");
-    orchard.resume(&id, "Implement");
+    resume_in_demo(orchard, &id);
     for again in [false, true] {
         let done = orchard.until_status(&id, "Implement", "result");
         let implement = phase(&done, "Implement").clone();
@@ -1392,11 +1448,12 @@ fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str)
         assert!(changes.contains(code), "{option:?}: {changes}");
         let gaps = implement["result"]["gaps"].to_string();
         // It says so when it cannot do what was asked.
-        assert_eq!(
-            gaps.contains("stand-in"),
-            again || option.is_none(),
-            "{gaps}"
-        );
+        let says = match (again, option) {
+            (true, _) => "I could not tell from the note",
+            (false, None) => "Your answer is not a rule in the code yet",
+            (false, Some(_)) => "[]",
+        };
+        assert!(gaps.contains(says), "{option:?}, {again}: {gaps}");
         let done = orchard.until_checked(&id, "Implement");
         for check in phase(&done, "Implement")["checks"].as_array().unwrap() {
             assert_eq!(check["state"], "pass", "{option:?}: {check:#}");
@@ -1406,14 +1463,15 @@ fn demo_after(orchard: &Orchard, option: Option<usize>, own: &Value, code: &str)
             back["note"] = "Say it in the README too.".into();
             orchard.tap(&path, &back);
             orchard.until_status(&id, "Implement", "continue");
-            orchard.resume(&id, "Implement");
+            resume_in_demo(orchard, &id);
         }
     }
 }
 
 fn next_phase(task: &Value) -> Option<String> {
     let phases = task["phaseDetails"].as_array().unwrap();
-    let next = phases.iter().find(|phase| phase["status"] != "done")?;
+    let next =
+        (phases.iter()).find(|phase| phase["status"] != "done" && phase["status"] != "left_out")?;
     Some(text(&next["name"]).into())
 }
 
@@ -1421,11 +1479,13 @@ fn next_phase(task: &Value) -> Option<String> {
 fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
     let task = orchard.task(id);
     let phase = phase(&task, name);
-    let (path, body) = match text(&phase["status"]) {
+    let (path, mut body) = match text(&phase["status"]) {
         "blocked" => (format!("/api/tasks/{id}/approve"), approval(&task)),
         _ if phase.get("handoffBlocked").is_some() => return false,
         "ready" => start(&task, name),
-        "continue" => resume(&task, name),
+        // Orchard looks at the repository right before a start. Until somebody merged, it says no.
+        "waits" => start(&task, name),
+        "continue" | "stopped" => resume(&task, name),
         "asks" if open_question(&task)["with"] == "owner" => answer(&task, open_question(&task)),
         "result" => {
             let (path, mut body) = decide(&task, name, "accept");
@@ -1435,9 +1495,16 @@ fn move_on(orchard: &Orchard, id: &str, name: &str) -> bool {
         "working" | "asks" => return false,
         other => panic!("{name} of {id} is {other}: {}", orchard.log_text(phase)),
     };
+    if body.get("accountId").is_some() {
+        orchard.choose(&mut body, DEMO_ACCOUNT);
+    }
     // A check may end between the look and the tap. Then the page asks to look again.
     let (status, answer) = orchard.try_tap(&path, &body).expect("Orchard answers");
-    assert!([200, 409].contains(&status), "{path} {body}: {answer}");
+    let is_early = phase["status"] == "waits" && status == 422;
+    assert!(
+        [200, 409].contains(&status) || is_early,
+        "{path} {body}: {answer}"
+    );
     status == 200
 }
 

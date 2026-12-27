@@ -1,0 +1,49 @@
+diff --git a/src/waiting.js b/src/waiting.js
+new file mode 100644
+index 0000000..eb20a54
+--- /dev/null
++++ b/src/waiting.js
+@@ -0,0 +1,17 @@
++const TWO_HOURS = 2 * 60 * 60_000;
++
++/** Whoever came first is first. Asking twice keeps the first place in the line. */
++export function waitFor(line, classId, member) {
++  const mine = line.find((one) => one.classId === classId && one.member === member);
++  if (mine) return mine;
++  const one = { classId, member };
++  line.push(one);
++  return one;
++}
++
++/** A place got free. Gives who gets it, or nobody if too little time is left to come. */
++export function nextInLine(line, classId, starts, now) {
++  if (starts - now < TWO_HOURS) return undefined;
++  const at = line.findIndex((one) => one.classId === classId);
++  return at < 0 ? undefined : line.splice(at, 1)[0].member;
++}
+diff --git a/tests/waiting.test.js b/tests/waiting.test.js
+new file mode 100644
+index 0000000..9e5c061
+--- /dev/null
++++ b/tests/waiting.test.js
+@@ -0,0 +1,20 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { nextInLine, waitFor } from "../src/waiting.js";
++
++const HOUR = 60 * 60_000;
++
++test("whoever came first gets the place", () => {
++  const line = [];
++  for (const member of ["ana", "ben", "ana"]) waitFor(line, "yoga", member);
++  assert.equal(nextInLine(line, "yoga", 5 * HOUR, 0), "ana");
++  assert.equal(nextInLine(line, "yoga", 5 * HOUR, 0), "ben");
++  assert.equal(nextInLine(line, "yoga", 5 * HOUR, 0), undefined);
++});
++
++test("nobody is called to a class that begins in an hour", () => {
++  const line = [];
++  waitFor(line, "yoga", "ana");
++  assert.equal(nextInLine(line, "yoga", 1 * HOUR, 0), undefined);
++  assert.equal(line.length, 1);
++});

@@ -8,6 +8,7 @@ use std::{
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
     accept::Need,
+    beforehand::Ended,
     delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
     document,
     handoff::Blocked,
@@ -227,10 +228,12 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
                 says: says.clone(),
             })
             .collect(),
+        followed: task.followed.clone(),
         waited_for_by: task.waited_for_by.clone(),
         only_reads: task.only_reads,
         priority: ranked(task.ranked),
         initiative_id: task.initiative.clone(),
+        agent: task.agent.clone(),
     }
 }
 
@@ -786,8 +789,18 @@ fn phase(
             .filter(|_| newer::can_get(view, position))
             .cloned(),
         base_commit,
-        needs_review: full.needs_review,
         went_ahead: full.went_ahead,
+        goes_on: goes_on(&view.summary, &line.id).map(|one| GoesOn {
+            number: one.number,
+            account_id: one.account.clone(),
+            holds: one.ended.is_none(),
+            says: match one.ended {
+                Some(why) => goes_no_more(why),
+                None if view.summary.plan.held => "It goes on once the project does.".into(),
+                None => format!("It goes on with {}.", around.account(&one.account)),
+            },
+            stuck: around.stuck(&line.id).filter(|_| one.ended.is_none()),
+        }),
         run: runs.next(),
         history: runs.collect(),
         save: full.save.as_ref().map(|save| Save {
@@ -840,7 +853,7 @@ fn phase(
         chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
-            .map(message)
+            .map(waiting)
             .collect(),
         taken_up: full.taken_up.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
@@ -875,7 +888,9 @@ pub fn run(run: &store::RunView) -> Run {
     Run {
         generation: run.generation,
         account_id: run.account.clone(),
+        signed_in: run.signed_in.clone(),
         started_at: run.started_at.clone(),
+        own_logins: run.own_logins,
         last_sign: None,
         ended_at: run.ended_at.clone(),
         ending: run.ending.map(|ending| match ending {
@@ -1050,6 +1065,21 @@ pub fn message(message: &store::MessageView) -> Message {
         kind,
         text,
         at: message.at.clone(),
+        check: None,
+    }
+}
+
+/// The same for the owner's page, where a check says how it ended without a commit in front.
+fn waiting(message: &store::MessageView) -> Message {
+    let check = (message.kind == CHECK_CHANGED).then(|| CheckNews {
+        name: message.about.clone(),
+        state: check_state(store::CheckState::named(&message.text)),
+        commit: message.commit.clone(),
+        output: message.output.clone(),
+    });
+    Message {
+        check,
+        ..self::message(message)
     }
 }
 
@@ -1144,6 +1174,7 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
         id: request.id.clone(),
         task_id: request.task.clone(),
         phase_id: request.phase.clone(),
+        generation: request.generation,
         state: match request.state {
             State::Open => HelpState::Open,
             State::Interpreted | State::Decided => HelpState::Answered,
@@ -1360,7 +1391,6 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
 
 pub fn project(
     project: &store::ProjectView,
-    needs_review: bool,
     asked: &Asked,
     prepared: &Path,
     unseen: Vec<String>,
@@ -1399,6 +1429,11 @@ pub fn project(
             title: now.task.1,
             started_at: now.since,
         }),
+        starts_from: project.starts_from(),
+        agent: project.agent.as_ref().map(|agent| Agent {
+            account_id: agent.account.clone(),
+            asks: asks::shown(&agent.asks),
+        }),
         lead: project.lead.as_ref().map(|lead| Lead {
             account_id: lead.account.clone(),
             starts_itself: lead.starts_itself,
@@ -1410,7 +1445,6 @@ pub fn project(
             },
             is_ending: lead.is_ending,
             had: lead.had,
-            needs_review,
             waiting: lead.waiting.iter().map(message).collect(),
             run: lead.run.as_ref().map(run),
             detail: lead.skip.map(|skip| skip.words().into()),
@@ -1445,32 +1479,78 @@ pub fn at_work(
     running.collect()
 }
 
-/// `starts` has the reason of each one that cannot start at once. `tasks` are all of the project.
+/// `tasks` are all of the project.
+pub fn archiving(now: store::Archiving, tasks: &[store::TaskLine]) -> Archiving {
+    let title = |(task_id, title)| TaskTitle { task_id, title };
+    let requests = now.pull_requests.into_iter().map(|one| OpenRequest {
+        url: super::reviews::link(&one.host, &one.repository, &one.number.to_string()),
+        task_id: one.task,
+        title: one.title,
+        number: one.number,
+    });
+    Archiving {
+        newest: now.newest,
+        running: at_work(now.running, tasks, &[]),
+        open_tasks: now.open_tasks,
+        pull_requests: requests.collect(),
+        waited_for_by: now.waited_for_by.into_iter().map(title).collect(),
+        half_sent: now.half_sent.into_iter().map(title).collect(),
+    }
+}
+
+pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
+    ArchivedProject {
+        id: one.id,
+        name: one.name,
+        repo: one.repo,
+        base: one.base,
+        open_tasks: one.open_tasks,
+        tasks: one.tasks,
+        only_here: one.only_here,
+        pause: one.pause,
+        at: moment(one.at),
+        by: one.by,
+    }
+}
+
+/// `starts` and `goes_on` have the reason of each one that cannot start at once. `tasks` are all of the
+/// project.
 pub fn pausing(
     pause: &store::PauseView,
     running: Vec<store::AtWork>,
     starts: Vec<(store::ToStart, Option<String>)>,
+    goes_on: Vec<(store::ToContinue, Option<String>)>,
     tasks: &[store::TaskLine],
 ) -> Pausing {
     let title = |id: &str| title_of(tasks, id);
-    let starts = starts.into_iter().map(|(one, detail)| {
+    let name = |id: &str| {
         let mut phases = tasks.iter().flat_map(|task| &task.phases);
-        let phase = phases.find(|phase| phase.id == one.phase);
-        StartsThen {
-            title: title(&one.task),
-            task_id: one.task,
-            name: phase.map(|phase| phase.name.clone()).unwrap_or_default(),
-            phase_id: one.phase,
-            account_id: one.account,
-            approval: one.approval,
-            at: moment(one.at),
-            detail,
-        }
+        let phase = phases.find(|phase| phase.id == id);
+        phase.map(|phase| phase.name.clone()).unwrap_or_default()
+    };
+    let starts = starts.into_iter().map(|(one, detail)| StartsThen {
+        title: title(&one.task),
+        task_id: one.task,
+        name: name(&one.phase),
+        phase_id: one.phase,
+        account_id: one.account,
+        approval: one.approval,
+        at: moment(one.at),
+        detail,
+    });
+    let goes_on = goes_on.into_iter().map(|(one, detail)| GoesOnThen {
+        title: title(&one.task),
+        task_id: one.task,
+        name: name(&one.phase),
+        phase_id: one.phase,
+        account_id: one.account,
+        detail,
     });
     Pausing {
         newest: pause.number,
         running: at_work(running, tasks, &[]),
         starts: starts.collect(),
+        goes_on: goes_on.collect(),
     }
 }
 
@@ -1590,9 +1670,6 @@ pub fn blocked(why: Blocked) -> &'static str {
              computer."
         }
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
-        Blocked::NotReviewed => {
-            "The last worker had its own logins. Look at what it did and say so first."
-        }
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
              before that is settled. The log of that phase says why. If nobody can prove that it \
@@ -1970,6 +2047,15 @@ fn may_go_on(task: &store::TaskSummary) -> bool {
     task.plan.stage == Stage::OnItsWay && !merged
 }
 
+/// How much of it waits for the owner, and since when. Once the task is over, nothing is left to
+/// decide about what happens outside, unless something failed that was asked for.
+fn asks_for(news: &store::ForOwner, stage: Stage) -> Option<(i64, i64)> {
+    match stage {
+        Stage::Done | Stage::Dropped => news.failed,
+        Stage::Open | Stage::OnItsWay => Some((news.many, news.since)),
+    }
+}
+
 fn item(task: &store::TaskSummary) -> InboxItem {
     InboxItem {
         id: task.id.clone(),
@@ -2063,6 +2149,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
         });
     }
     for news in around.news.iter().filter(|news| news.task == task.id) {
+        let Some((many, since)) = asks_for(news, task.plan.stage) else {
+            continue;
+        };
         items.push(InboxItem {
             id: format!("{}:news:{}", task.id, news.artifact),
             section: Section::NeedsYou,
@@ -2071,12 +2160,12 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
                 true => "News from outside".into(),
                 false => format!("News about {}", news.title),
             },
-            detail: match news.many {
+            detail: match many {
                 1 => "One piece of news waits for you.".into(),
                 many => format!("{many} pieces of news wait for you."),
             },
             artifact_id: Some(news.artifact.clone()),
-            at: moment(news.since),
+            at: moment(since),
             ..item(task)
         });
     }
@@ -2152,6 +2241,27 @@ fn ready_since(
     waits.chain(approved).chain(before.map(Into::into)).max()
 }
 
+/// What the owner's answer lets go on, if nothing started since.
+fn goes_on<'a>(task: &'a store::TaskSummary, phase: &str) -> Option<&'a store::GoesOnView> {
+    let mut all = task.plan.goes_on.iter();
+    all.find(|(id, _)| id == phase).map(|(_, one)| one)
+}
+
+fn goes_no_more(why: Ended) -> String {
+    format!(
+        "It does not go on by itself any more, because {}.",
+        why.words()
+    )
+}
+
+/// Whether the owner said already that this phase starts or goes on by itself.
+fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
+    let holds = |ended: Option<Ended>| ended.is_none();
+    goes_on(task, phase).is_some_and(|one| holds(one.ended))
+        || (task.plan.starts.as_ref())
+            .is_some_and(|one| holds(one.ended) && one.phases.contains(phase))
+}
+
 fn phase_item(
     task: &store::TaskSummary,
     position: usize,
@@ -2169,6 +2279,15 @@ fn phase_item(
     };
     let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
     let left = ended.unwrap_or_else(|| "It ended without a result.".into());
+    let can = matches!(
+        phase.status,
+        Status::Ready | Status::Continue | Status::Stopped | Status::Waits
+    );
+    // It is about to go on. If it cannot, the owner has to know.
+    let stuck = match can && is_about_to(task, &phase.id) {
+        true => Some(around.stuck(&phase.id)?),
+        false => None,
+    };
     Some(match phase.status {
         Status::Blocked(_) | Status::Done | Status::LeftOut => return None,
         Status::Asks => {
@@ -2210,9 +2329,12 @@ fn phase_item(
         Status::Continue => {
             let over = around.news_waits.get(&phase.id);
             let why = over.and_then(|wait| wait.why.clone());
+            let ended = goes_on(task, &phase.id).and_then(|one| one.ended);
             InboxItem {
                 kind: InboxKind::Continue,
-                detail: why
+                detail: stuck
+                    .or(ended.map(goes_no_more))
+                    .or(why)
                     .or_else(|| around.stuck(&phase.id))
                     .unwrap_or_else(|| "Something waits for the next worker.".into()),
                 // What came while the last worker was there waits only since it ended.
@@ -2232,12 +2354,10 @@ fn phase_item(
         },
         Status::Ready => {
             let approved = task.publication.as_ref()?.revision;
-            let detail = match task.plan.starts.as_ref() {
-                Some(one) if one.ended.is_some() => one.says.clone(),
-                // It is about to start. If it cannot, the owner has to know.
-                Some(one) if one.phases.contains(&phase.id) => around.stuck(&phase.id)?,
-                _ => format!("Design r{approved} is approved."),
-            };
+            let ended = task.plan.starts.as_ref().filter(|one| one.ended.is_some());
+            let detail = stuck
+                .or_else(|| ended.map(|one| one.says.clone()))
+                .unwrap_or_else(|| format!("Design r{approved} is approved."));
             InboxItem {
                 kind: InboxKind::Start,
                 detail,
@@ -2276,6 +2396,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn news_of_a_task_that_is_over_asks_for_nothing_unless_something_failed() {
+        let news = |failed| store::ForOwner {
+            task: "t".into(),
+            artifact: "a".into(),
+            title: "A pull request".into(),
+            many: 3,
+            since: 10,
+            failed,
+        };
+        for stage in [Stage::Done, Stage::Dropped] {
+            assert_eq!(asks_for(&news(None), stage), None);
+            assert_eq!(asks_for(&news(Some((1, 20))), stage), Some((1, 20)));
+        }
+        // An accepted task whose pull request was closed without a merge is still on its way.
+        for stage in [Stage::Open, Stage::OnItsWay] {
+            assert_eq!(asks_for(&news(None), stage), Some((3, 10)));
+        }
+    }
+
+    #[test]
     fn a_step_is_the_first_line_of_what_was_said() {
         let of = |text: &str| {
             latest_step(&store::Step {
@@ -2308,6 +2448,32 @@ mod tests {
         };
         assert_eq!(phases[0].accept, Some(expected));
         assert_eq!((phases[1].review, &phases[1].accept), (Some(true), &None));
+    }
+
+    #[test]
+    fn the_page_gets_how_a_check_ended_and_an_agent_the_commit_too() {
+        let ended = store::MessageView {
+            id: 1,
+            kind: CHECK_CHANGED.into(),
+            about: "Accessibility".into(),
+            text: "fail".into(),
+            consequence: String::new(),
+            commit: "cd7405edda1234".into(),
+            output: "2 fields without a label".into(),
+            outdated: false,
+            author: "orchard".into(),
+            at: String::new(),
+        };
+        let agent = message(&ended);
+        assert_eq!(agent.text, "Accessibility: fail, on commit cd7405edda12");
+        assert_eq!(agent.check, None);
+        let check = waiting(&ended).check.unwrap();
+        assert_eq!(
+            (&*check.name, check.state),
+            ("Accessibility", CheckState::Fail)
+        );
+        assert_eq!(check.commit, "cd7405edda1234");
+        assert_eq!(check.output, "2 fields without a label");
     }
 
     #[test]

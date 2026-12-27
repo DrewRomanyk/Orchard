@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
-import type { Account, Asks, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
+import type { Account, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
 import { ArrowUp, ChevronDown, Square } from "../components/icons.tsx";
@@ -17,7 +17,8 @@ import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { isWaiting } from "./steps.ts";
-import { ToolSign } from "./ToolSign.tsx";
+import { Agent } from "./Agent.tsx";
+import type { Knows } from "./models.ts";
 import type { Line, Partner } from "./Conversation.tsx";
 
 // Where the owner writes to an agent. The Lead of a project and the agent of a thread go by the same rules, so there is
@@ -29,7 +30,6 @@ export interface Answers extends Partner {
   talk: Read<Line[]>;
   /** What the Host answers with to the owner's words. */
   answers: Read<unknown>;
-  needsReview: boolean;
   /** Where to end the run, and what the Host answers with. */
   stop: { path: string; shows?: Read<unknown> };
 }
@@ -96,6 +96,9 @@ export const ranAs = (run: Run | undefined) =>
 /** Until then the Host refuses another run. */
 export const CLEANS_UP = "Orchard still cleans up after the last run. That takes a moment.";
 
+/** What a message does while an agent works. The Host lets none finish that has not read it. */
+export const READS = <span className="px-2">It gets to this before it ends.</span>;
+
 /** The field that `Note` and `Tool` stand in, and whether a tap would send something. */
 const In = createContext({ id: "", ready: false });
 /** What the owner should know before a tap, such as what it costs. The button names those that `notesOf` finds. */
@@ -158,7 +161,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const below = send.without === undefined && send.thread === undefined;
   return (
     <section aria-label={`Write to the ${to.is}`}>
-      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={tools} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
+      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={below && to.atWork ? <>{tools}{READS}</> : tools} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
         {below && to.atWork && !text.trim() && !told ? <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />
           : <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} {...(done && { done })} {...send} />}
@@ -200,7 +203,7 @@ interface Sending {
  */
 export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, reads, thread, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
   const { account } = payer;
-  const { run, needsReview, atWork } = to;
+  const { run, atWork } = to;
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
   const starts = !atWork;
   const text = written.text.trim();
@@ -208,11 +211,11 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   const idle = !text && (without !== undefined || thread !== undefined || !(starts && talk.some(isWaiting)));
   const silent = () => undefined;
   const shown = useShown(account ? {
-    payer: payer.facts, needsReview, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },
+    payer: payer.facts, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },
   } : undefined, {
     payer: (was, now) => (idle ? undefined : payer.changed(was, now, starts)),
     // How the last run ended stands in the conversation.
-    needsReview: silent, run: silent, newest: silent,
+    run: silent, newest: silent,
     // A tap here starts only this one.
     pause: silent,
     // What was sent goes out again as it was, and the page names what is newer beside it. If the Host refuses that, the newer
@@ -230,7 +233,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const by = payer.of(was.payer);
       if (!by) return;
       const told = written.told ?? {
-        ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, reviewed: was.needsReview, ...was.pause,
+        ...(text && { text }), ...chosenAccount(by), ...(starts && payer.more), generation: was.run.generation ?? 0, working: was.run.working, newest: was.newest, ...was.pause,
         ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }),
       };
       const over = () => written.tell(undefined);
@@ -243,15 +246,13 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
 }
 
 /** Who answers, in one line below the field. A tap shows what there is to know of it, and in `children` what else one can choose. */
-export function Tool({ account, asks, who, disabled = false, children }: { account: Account | undefined; asks?: Asks | undefined; who: "Lead" | "thread"; disabled?: boolean; children: ReactNode }) {
+export function Tool({ account, of, who, disabled = false, children }: { account: Account | undefined; of?: Knows | undefined; who: "Lead" | "thread"; disabled?: boolean; children: ReactNode }) {
   const { ready } = useContext(In);
-  const chosen = [asks?.model, asks?.effort].filter((one) => one !== undefined && one !== "").join(" · ");
   return (
     <>
       <Dialog>
         <DialogTrigger render={<Button variant="ghost" size="sm" className="font-normal text-muted-foreground data-disabled:border-transparent" focusableWhenDisabled disabled={disabled} />}>
-          <ToolSign kind={account?.kind} />
-          <span className="min-w-0 truncate">{account ? <Inert text={account.name} /> : "Choose who answers"}{chosen && <> · <Inert text={chosen} /></>}</span>
+          <span className="min-w-0 truncate">{account ? <Agent account={account} of={of ?? {}} /> : "Choose who answers"}</span>
           <ChevronDown />
         </DialogTrigger>
         <DialogContent className="max-w-lg">

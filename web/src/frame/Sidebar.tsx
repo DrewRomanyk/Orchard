@@ -1,20 +1,21 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Folder, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
-import { OneLine } from "../text/Text.tsx";
+import { Inert, OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useKeepPlace, useRead, useWide } from "../ui/use.ts";
-import { stateWord, threadWord } from "../ui/words.ts";
+import { count, stateWord, threadWord } from "../ui/words.ts";
 import { cn } from "cn";
-import { Glyph, Logo, NeedsNumber, ThreadGlyph } from "./Glyph.tsx";
+import { Demo } from "./Demo.tsx";
+import { Glyph, LeadSign, leadTitle, Logo, NeedsNumber, ThreadGlyph } from "./Glyph.tsx";
 import { New } from "./New.tsx";
 import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
 import { PanelLink } from "./SidePanel.tsx";
-import { homeOf, isQuiet, live, QUIET, statesOf, type State } from "./state.ts";
+import { homeOf, isQuiet, leadIs, live, QUIET, statesOf, type LeadIs, type State } from "./state.ts";
 
 /** Where the owner is, as far as the sidebar knows it. */
 export interface Here {
@@ -78,11 +79,11 @@ const projectOf = ({ projects, tasks, initiatives }: Work, here: Here): string |
   return projects?.find((project) => project.id === near)?.id;
 };
 
-/** That project, or else the first one. Until it is known where the owner is, there is none, or a task would begin in another project. */
+/** That project, or else the first one whose Lead can begin. Until it is known where the owner is, there is none, or a task would begin in another project. */
 export const newTaskIn = (work: Work, here: Here): string | undefined => {
   const { tasks, all, initiatives } = work;
   const open = (here.task !== undefined && !tasks && !all.refusal) || (here.initiative !== undefined && !initiatives.value && !initiatives.refusal);
-  return open ? undefined : projectOf(work, here) ?? work.projects?.[0]?.id;
+  return open ? undefined : projectOf(work, here) ?? (work.projects?.find(({ lead, paused }) => lead && !paused) ?? work.projects?.[0])?.id;
 };
 
 const ROW = "flex min-h-8.25 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";
@@ -133,7 +134,7 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
   const open = here.task === undefined ? undefined : states?.get(here.task);
   const box = useRef<HTMLDivElement>(null);
   const home = here.task === undefined ? undefined : homes?.get(here.task);
-  const fold = open && isQuiet(open) && home !== undefined && !work.early(here.task) ? foldOf(home, open) : undefined;
+  const fold = open && isQuiet(open) && home !== undefined && !work.early(here.task) ? home : undefined;
   // What has no row of its own any more is marked at its project.
   const over = initiatives.find((one) => one.id === here.initiative && (one.confirmedAt !== undefined || folded.includes(one.projectId)))?.projectId
     ?? (homes && (home === undefined || work.tasks?.some((task) => task.id === here.task && folded.includes(task.projectId))) ? work.tasks?.find((task) => task.id === here.task)?.projectId : undefined);
@@ -175,8 +176,7 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
       const place = homes?.get(task);
       const state = states?.get(task);
       if (place !== undefined && state !== undefined && isQuiet(state)) {
-        const key = foldOf(place, state);
-        const button = [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.getAttribute("data-fold") === key);
+        const button = [...list.querySelectorAll<HTMLElement>("button[data-fold]")].find((el) => el.getAttribute("data-fold") === place);
         if (button) return button;
       }
       const current = work.tasks?.find((one) => one.id === task);
@@ -222,10 +222,10 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
             <ul aria-labelledby="in-projects" className="list-none">
               {projects.map((one) => (
                 <li key={one.id}>
-                  <ProjectRow project={one} needs={needsIn(one.id)} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
+                  <ProjectRow project={one} lead={leadIs(work, one.id)} needs={needsIn(one.id)} near={one.id === near} current={here.project === one.id && here.page === "projects" ? "page" : over === one.id ? "true" : undefined} />
                   {states && homes && !folded.includes(one.id) && (
                     <div className="ml-4 border-l border-border pl-1">
-                      <Tasks of={one.id} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />
+                      <Tasks of={one.id} name={one.name} tasks={listed(one.id)} states={states} here={here.task} folds={folds} />
                       <Initiatives all={live(initiatives).filter(({ projectId }) => projectId === one.id)} work={work} states={states} here={here} folds={folds} />
                     </div>
                   )}
@@ -237,8 +237,9 @@ export function Sidebar({ work, here, folds, onSearch, onFold }: { work: Work; h
         {projects?.length === 0 && <a href={href(["projects", "new"])} className={cn(ROW, "mt-3")}><Plus className="size-4 shrink-0" />Add a project</a>}
         <Threads all={work.threads} here={here} />
       </div>
-      <div className="border-t border-border p-2">
-        {row(SETTINGS)}
+      <div className="flex flex-wrap items-center border-t border-border p-2">
+        <div className="min-w-max flex-1">{row(SETTINGS)}</div>
+        {!onFold && <Demo className="hidden max-[17rem]:flex" />}
       </div>
     </nav>
   );
@@ -274,15 +275,18 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
     <ul className="list-none">
       {all.map(({ id, name }) => {
         const tasks = work.at(id);
-        const accepted = tasks.filter(({ stage }) => stage === "on_its_way" || stage === "done").length;
+        const asks = work.inbox?.asks.includes(id) ?? false;
+        const done = tasks.filter(({ stage }) => stage === "done").length;
         return (
           <li key={id} className="pt-1">
             <a data-initiative={id} href={href(["initiatives", id])} aria-current={here.initiative === id ? "page" : undefined} className={cn(ROW, "font-semibold")}>
-              <OneLine text={name} className="flex-1" />
-              {work.inbox?.asks.includes(id) ? <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>
-                : tasks.length > 0 && <span className="text-xs font-normal text-muted-foreground">{accepted} of {tasks.length}<span className="sr-only"> accepted</span></span>}
+              <span className="grid min-w-0 flex-1 leading-tight">
+                <OneLine text={name} />
+                {!asks && tasks.length > 0 && <span className="truncate text-xs font-normal text-muted-foreground">{done} of {count(tasks.length, "task")} done</span>}
+              </span>
+              {asks && <><span className="sr-only">, ready to complete</span><Glyph state="complete" /></>}
             </a>
-            <Tasks of={id} tasks={tasks} states={states} here={here.task} folds={folds} />
+            <Tasks of={id} name={name} tasks={tasks} states={states} here={here.task} folds={folds} />
           </li>
         );
       })}
@@ -291,7 +295,7 @@ function Initiatives({ all, work, states, here, folds }: { all: InitiativeSummar
 }
 
 /** Where the owner is `near`, the project's Lead is one tap away, beside whatever is open. A folded one still says how many of its tasks and initiatives need them. */
-function ProjectRow({ project, needs, near, current }: { project: Project; needs: number | undefined; near: boolean; current: "page" | "true" | undefined }) {
+function ProjectRow({ project, lead, needs, near, current }: { project: Project; lead: LeadIs; needs: number | undefined; near: boolean; current: "page" | "true" | undefined }) {
   const folded = useSettings().folded ?? [];
   const shut = folded.includes(project.id);
   const Chevron = shut ? ChevronRight : ChevronDown;
@@ -302,24 +306,22 @@ function ProjectRow({ project, needs, near, current }: { project: Project; needs
         {shut && needs ? <><span className="sr-only">, needs you: </span><NeedsNumber n={needs} /></> : null}
         {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
       </a>
-      {near && project.lead && <PanelLink panel={`lead.${project.id}`} aria-label="Ask the Lead" title="Ask the Lead" className={cn(ROW, "w-auto shrink-0 px-1.75 text-muted-foreground touch:min-w-touch touch:justify-center")}><Talk className="size-4" /></PanelLink>}
+      {near && project.lead && <PanelLink panel={`lead.${project.id}`} title={leadTitle(lead)} className={cn(ROW, "w-auto shrink-0 gap-1 px-1.75 text-muted-foreground touch:min-w-touch touch:justify-center")}><Talk className="size-4" /><span className="sr-only">Ask the Lead</span><LeadSign is={lead} /></PanelLink>}
       <button type="button" aria-expanded={!shut} aria-label={`Tasks of ${project.name}`} title={shut ? "Unfold" : "Fold"} onClick={() => choose({ folded: shut ? folded.filter((id) => id !== project.id) : [...folded, project.id] })}
         className={cn(ROW, "w-auto shrink-0 cursor-pointer px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Chevron className="size-4" /></button>
     </div>
   );
 }
 
-const foldOf = (group: string, state: State) => `${group} ${state}`;
-
-/** The tasks of one group. Those that need the owner are always listed. Each quiet state has its own fold. */
-function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
+/** The tasks of one group. Those that need the owner are always listed. The rest unfold from one "N more" row, with counts by state in its tooltip and what is at work in sight. A single one stands there itself, in the place that this row would take. */
+function Tasks({ of, name, tasks, states, here, folds: [open, setOpen] }: {
   of: string;
+  name: string;
   tasks: TaskSummary[];
   states: Map<string, State>;
   here: string | undefined;
   folds: Folds;
 }) {
-  const id = useId();
   const line = (task: TaskSummary) => {
     const state = states.get(task.id)!;
     return (
@@ -331,29 +333,25 @@ function Tasks({ of, tasks, states, here, folds: [open, setOpen] }: {
       </li>
     );
   };
-  const quiet = QUIET.map((state) => ({ state, key: foldOf(of, state), list: tasks.filter((task) => states.get(task.id) === state) })).filter(({ list }) => list.length);
-  const needs = tasks.filter((task) => !isQuiet(states.get(task.id)!));
+  const quiet = QUIET.map((state) => ({ state, list: tasks.filter((task) => states.get(task.id) === state) })).filter(({ list }) => list.length);
+  const all = quiet.flatMap(({ list }) => list);
+  const rest = all.length > 1 ? all : [];
+  const listed = [...tasks.filter((task) => !isQuiet(states.get(task.id)!)), ...(all.length === 1 ? all : [])];
+  const working = rest.filter((task) => states.get(task.id) === "working").length;
+  const expanded = open.has(of);
+  const breakdown = quiet.map(({ state, list }) => `${list.length} ${stateWord[state].toLowerCase()}`).join(", ");
   return (
     <>
-      {needs.length > 0 && <ul className="list-none">{needs.map(line)}</ul>}
-      {quiet.length > 0 && (
-        <div className="flex flex-wrap gap-0.75 pt-0.5 pb-1 pl-0.5">
-          {quiet.map(({ state, key, list }) => (
-            <button key={key} type="button" data-fold={key} aria-expanded={open.has(key)} aria-label={`${stateWord[state]}, ${list.length}`} title={stateWord[state]}
-              aria-current={!open.has(key) && list.some((task) => task.id === here) ? "true" : undefined}
-              onClick={() => setOpen(key, !open.has(key))}
-              className="flex min-h-6 cursor-pointer items-center gap-1.25 rounded-md border border-transparent px-1.5 text-xs text-muted-foreground hover:bg-border/50 aria-[current]:border-border aria-[current]:bg-background aria-expanded:border-border aria-expanded:bg-background aria-expanded:text-foreground touch:min-h-touch touch:min-w-touch touch:justify-center">
-              <Glyph state={state} />{list.length}
-            </button>
-          ))}
-        </div>
+      {listed.length > 0 && <ul className="list-none">{listed.map(line)}</ul>}
+      {rest.length > 0 && expanded && <ul aria-label="More tasks" className="list-none">{rest.map(line)}</ul>}
+      {rest.length > 0 && (
+        <button type="button" data-fold={of} aria-expanded={expanded} title={breakdown}
+          aria-current={!expanded && rest.some((task) => task.id === here) ? "true" : undefined}
+          onClick={() => setOpen(of, !expanded)}
+          className={cn(ROW, "cursor-pointer pl-8 text-xs text-muted-foreground")}>
+          <span>{expanded ? "Show fewer" : `${count(rest.length, "more task")}${working ? ` · ${working} working` : ""}`}<span className="sr-only"> of <Inert text={name} /></span></span>
+        </button>
       )}
-      {quiet.filter(({ key }) => open.has(key)).map(({ state, key, list }) => (
-        <div key={key}>
-          <p className="pt-1 pl-2 text-xs text-muted-foreground" id={id + state}>{stateWord[state]}</p>
-          <ul aria-labelledby={id + state} className="list-none">{list.map(line)}</ul>
-        </div>
-      ))}
     </>
   );
 }

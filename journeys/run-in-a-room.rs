@@ -363,8 +363,7 @@ impl Workshop {
     }
 
     fn go_on(&self, task: &str) {
-        let (path, mut body) = self.on_it(resume(&self.host.task(task), "Implement"));
-        body["reviewed"] = true.into();
+        let (path, body) = self.on_it(resume(&self.host.task(task), "Implement"));
         self.host.tap(&path, &body);
     }
 
@@ -373,8 +372,7 @@ impl Workshop {
         let view = self.host.task(task);
         let run = &phase(&view, "Implement")["run"];
         assert_eq!(run["closing"], true, "{view:#}");
-        let (path, mut body) = self.on_it(resume(&view, "Implement"));
-        body["reviewed"] = true.into();
+        let (path, body) = self.on_it(resume(&view, "Implement"));
         self.host.refused(&path, &body);
         let kept = |folder: &str| self.place.data().join(folder).read_dir().unwrap().count();
         assert_eq!((kept("private/plugin-notes"), kept("private/runs")), (1, 1));
@@ -580,7 +578,7 @@ fn a_lead_works_in_a_closed_room() {
     let account = json!({ "accountId": shop.account, "startsItself": false });
     shop.host.tap(&path, &account);
     let message = json!({
-        "text": "Hello.", "generation": 0, "working": false, "newest": 0, "reviewed": false,
+        "text": "Hello.", "generation": 0, "working": false, "newest": 0,
     });
     let (path, body) = shop.on_it((format!("{path}/messages"), message));
     shop.host.tap(&path, &body);
@@ -1424,7 +1422,7 @@ hang
 
     let mut more = json!({
         "text": "Since when?", "generation": first["run"]["generation"], "working": false,
-        "newest": first["newest"], "reviewed": false,
+        "newest": first["newest"],
     });
     shop.host.choose(&mut more, &shop.account);
     shop.host.tap(&at("/messages"), &more);
