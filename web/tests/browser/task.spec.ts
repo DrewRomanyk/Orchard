@@ -604,6 +604,8 @@ test("what stays undecided, and a check that goes on, are named before and after
   await expect(main.getByRole("article")).toContainText(question!.ask);
   await expect(main.getByRole("radio")).toHaveCount(0);
   await expect(main.getByRole("textbox")).toHaveCount(0);
+  // While it closes, its heading is already empty.
+  await expect(window).toHaveCount(0);
   await audit(page);
 
   // Nothing that waits for this one builds on what was merged already.

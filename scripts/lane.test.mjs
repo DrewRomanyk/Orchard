@@ -1,0 +1,203 @@
+// node --test scripts/lane.test.mjs
+// What lane.mjs and light do with short jobs, in a home of their own, so never in the lane or the places that others use.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpus, tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test as aTest } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { split } from "./lane.mjs";
+
+// Everywhere else nothing starts the lane.
+const test = (name, ...rest) => aTest(name, { skip: process.platform !== "linux" && "Only Linux has the lane", ...(rest.length > 1 && process.platform === "linux" && rest[0]) }, rest.at(-1));
+const LANE = fileURLToPath(new URL("lane.mjs", import.meta.url)), LIGHT = fileURLToPath(new URL("light", import.meta.url));
+let home, started;
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "lane-"));
+  mkdirSync(join(home, ".cache/orchard"), { recursive: true });
+  started = [];
+});
+afterEach(async () => {
+  for (const one of started) one.child.kill("SIGTERM");
+  await Promise.all(started.map(one => one.ends));
+  rmSync(home, { recursive: true, force: true });
+});
+
+const COMMIT = Object.fromEntries(["a", "b", "c"].map(one => [one, one.repeat(40)]));
+function start(command, args, env = {}) {
+  const child = spawn(command, args, { env: { ...process.env, HOME: home, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const one = { child, said: "" };
+  for (const from of [child.stdout, child.stderr]) from.on("data", part => one.said += part);
+  // Not "close": what is left behind would hold it open, which is a fault to find here.
+  one.ends = new Promise(done => child.on("exit", (code, signal) => pause(50).then(() => done(code ?? signal))));
+  started.push(one);
+  return one;
+}
+const lane = (branch, commit, script, env) => start(process.execPath, [LANE, "--branch", branch, "--commit", COMMIT[commit], "--", "bash", "-c", script], env);
+const file = (name) => join(home, name);
+const says = (name) => existsSync(file(name)) ? readFileSync(file(name), "utf8").trim() : "";
+async function until(what, why) {
+  for (const end = performance.now() + 20_000; !what(); await pause(20)) assert(performance.now() < end, `It never came: ${why}`);
+}
+const there = (name) => until(() => says(name), name);
+const lives = (pid) => existsSync(`/proc/${pid}`) && !/^State:\tZ/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+const lastLine = (one) => one.said.trim().split("\n").at(-1);
+
+test("one command says once how it ended, in words and by its code", async () => {
+  for (const [script, code, words] of [
+    ["exit 0", 0, /^Lane: x at aaaaaaa: passed, /],
+    ["exit 3", 3, /: FAILED with 3, /],
+    // Its own codes would say something else.
+    ["exit 75", 1, /: FAILED with 75, /],
+    ["exit 76", 1, /: FAILED with 76, /],
+    ["kill -KILL $$", 76, /: cut by SIGKILL, /],
+    ["bash -c 'kill -KILL $$'; exit $?", 76, /: cut by signal 9, /],
+  ]) {
+    const one = lane("x", "a", script);
+    assert.equal(await one.ends, code, one.said);
+    assert.match(lastLine(one), words);
+  }
+});
+
+test("without a systemd that runs for somebody nothing runs, and that is no result", async () => {
+  const one = lane("x", "a", "echo ran > $HOME/ran", { XDG_RUNTIME_DIR: home, DBUS_SESSION_BUS_ADDRESS: `unix:path=${home}/none` });
+  assert.equal(await one.ends, 76, one.said);
+  assert.match(lastLine(one), /could not start/);
+  assert.equal(says("ran"), "");
+});
+
+test("a check has its processors, says which are for the pages, and weighs more than others", async () => {
+  const one = lane("x", "a", 'taskset -cp $$ | sed "s/.* //"; echo "$ORCHARD_PAGES_ON $ORCHARD_OTHERS_ON"; cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.weight');
+  assert.equal(await one.ends, 0, one.said);
+  const parts = split();
+  assert.deepEqual(one.said.split("\n").slice(1, 4), [parts?.lane ?? `0-${cpus().length - 1}`, `${parts?.pages ?? ""} ${parts?.others ?? ""}`, "10000"]);
+  assert.deepEqual([split(8), split(16)], [undefined, { pages: "0-5", others: "6-13", lane: "0-13", free: "14,15" }]);
+});
+
+test("checks of different branches run one after the other, in their order", async () => {
+  const all = [lane("one", "a", "echo ran > $HOME/one; until [ -e $HOME/go ]; do sleep 0.05; done")];
+  await there("one");
+  for (const name of ["two", "three", "four"]) {
+    all.push(lane(name, "a", `echo ${name} begins >> $HOME/line; sleep 0.2; echo ${name} ends >> $HOME/line`));
+    // Each has to stand in line before the next one comes.
+    await until(() => / waits, /.test(all.at(-1).said), name);
+  }
+  assert.equal(says("line"), "");
+  writeFileSync(file("go"), "");
+  assert.deepEqual(await Promise.all(all.map(one => one.ends)), [0, 0, 0, 0]);
+  assert.deepEqual(says("line").split("\n"), ["two", "three", "four"].flatMap(name => [`${name} begins`, `${name} ends`]));
+});
+
+test("a newer check of a branch replaces the older one, with all that it started, and no other branch", async () => {
+  const other = lane("other", "a", "echo $$ > $HOME/other; until [ -e $HOME/go ]; do sleep 0.05; done");
+  await there("other");
+  const waiting = lane("x", "a", "echo ran > $HOME/waiting");
+  await until(() => / waits, /.test(waiting.said), "it waits");
+  const running = lane("x", "b", "setsid sleep 60 & echo $! > $HOME/left; trap 'exit 0' TERM; echo ran > $HOME/running; while :; do sleep 0.1; done");
+  assert.equal(await waiting.ends, 75);
+  assert(lives(other.child.pid), "it does not wait for the one before it");
+  assert.match(lastLine(waiting), new RegExp(`x at aaaaaaa: replaced by ${COMMIT.b}`));
+  writeFileSync(file("go"), "");
+  assert.equal(await other.ends, 0, other.said);
+  await there("running");
+  const newest = lane("x", "c", "cat $HOME/left | xargs -I% test ! -e /proc/%");
+  // It ended well when it was asked to stop, and that is no pass.
+  assert.equal(await running.ends, 75, running.said);
+  assert.match(lastLine(running), new RegExp(`replaced by ${COMMIT.c}`));
+  assert.equal(await newest.ends, 0, newest.said);
+  assert.equal(says("waiting"), "");
+  assert(!lives(says("left")));
+});
+
+test("what a check leaves behind is named and stopped, and holds nobody up", async () => {
+  const one = lane("x", "a", "setsid sleep 61 & echo $! > $HOME/left; exit 0");
+  assert.equal(await one.ends, 0, one.said);
+  assert.match(one.said, new RegExp(`still there at the end.*\\n {2}${says("left")} sleep 61\\n`));
+  assert(!lives(says("left")));
+});
+
+test("a check that is killed leaves nothing that runs and no lock", async () => {
+  const one = lane("x", "a", "setsid sleep 62 & echo $! > $HOME/left; echo $$ > $HOME/own; wait");
+  await there("own");
+  one.child.kill("SIGKILL");
+  await until(() => !lives(says("left")) && !lives(says("own")), "both are gone");
+  const next = lane("y", "b", "true");
+  assert.equal(await next.ends, 0, next.said);
+});
+
+test("one that is killed while it waits leaves nobody in the line", async () => {
+  const first = lane("x", "a", "echo ran > $HOME/ran; until [ -e $HOME/go ]; do sleep 0.05; done");
+  await there("ran");
+  const waiting = lane("y", "a", "true");
+  await until(() => / waits, /.test(waiting.said), "it waits");
+  const [lock] = readFileSync(`/proc/${waiting.child.pid}/task/${waiting.child.pid}/children`, "utf8").trim().split(" ");
+  assert.match(readFileSync(`/proc/${lock}/cmdline`, "utf8"), /^flock\0/);
+  waiting.child.kill("SIGKILL");
+  await until(() => !lives(lock), "the end of its lock");
+  assert(lives(first.child.pid));
+});
+
+test("a check ends with whoever holds its input, if it was told to", async () => {
+  const child = spawn(process.execPath, [LANE, "--with-input", "--branch", "x", "--commit", COMMIT.a, "--", "bash", "-c", "echo $$ > $HOME/own; sleep 64"], { env: { ...process.env, HOME: home }, stdio: ["pipe", "ignore", "inherit"] });
+  const ends = new Promise(done => child.on("exit", done));
+  await there("own");
+  child.stdin.destroy();
+  assert.equal(await ends, 76);
+  assert(!lives(says("own")));
+});
+
+test("a check that somebody stops has no result", async () => {
+  const one = lane("x", "a", "trap 'exit 0' TERM; echo ran > $HOME/ran; while :; do sleep 0.1; done");
+  await there("ran");
+  one.child.kill("SIGTERM");
+  assert.equal(await one.ends, 76, one.said);
+  assert.match(lastLine(one), /stopped by SIGTERM/);
+});
+
+test("the lane ends only what is in a scope of its own", async () => {
+  const stranger = start("bash", ["-c", "exec sleep 63"]);
+  // What a computer that started again finds: the name of a scope that is gone.
+  mkdirSync(file(".cache/orchard/lane"), { recursive: true });
+  writeFileSync(file(".cache/orchard/lane/last-group"), "/sys/fs/cgroup/user.slice/orchard-lane-1-1.scope");
+  const one = lane("x", "a", "true");
+  assert.equal(await one.ends, 0, one.said);
+  assert(lives(stranger.child.pid));
+});
+
+test("light has two places, the third waits, and one inside another takes none", async () => {
+  const env = { LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0" };
+  const both = ["one", "two"].map(name => start(LIGHT, ["bash", "-c", `echo ran > $HOME/${name}; until [ -e $HOME/go ]; do sleep 0.05; done; ${LIGHT} true`], env));
+  await Promise.all(["one", "two"].map(there));
+  const third = start(LIGHT, ["bash", "-c", "echo $CARGO_BUILD_JOBS > $HOME/three"], env);
+  await pause(600);
+  assert.equal(says("three"), "");
+  writeFileSync(file("go"), "");
+  assert.deepEqual(await Promise.all([...both, third].map(one => one.ends)), [0, 0, 0]);
+  assert.equal(says("three"), "4");
+});
+
+test("light keeps to the processors that the lane leaves free, and only while a check runs", { skip: !split() && "Too few processors" }, async () => {
+  const env = { LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0" };
+  // From others than the free ones, because whoever runs these tests can be there already.
+  const where = async () => {
+    const one = start("taskset", ["-c", "0,1", LIGHT, "bash", "-c", "taskset -cp $$"], env);
+    assert.equal(await one.ends, 0, one.said);
+    return one.said.trim().split(" ").at(-1);
+  };
+  assert.equal(await where(), "0,1");
+  const one = lane("x", "a", "echo ran > $HOME/ran; until [ -e $HOME/go ]; do sleep 0.05; done");
+  await there("ran");
+  assert.equal(await where(), split().free);
+  one.child.kill("SIGKILL");
+  await one.ends;
+  // Nobody was left to clear away what says that a check runs.
+  await until(() => !existsSync(says(".cache/orchard/lane/last-group").split("\n")[0]), "the end of the scope");
+  assert.equal(await where(), "0,1");
+});
+
+test("light does nothing if the disk is too full", () => {
+  const env = { LIGHT_MOST_USED: "100000" };
+  assert.equal(spawnSync(LIGHT, ["true"], { env: { ...process.env, HOME: home, ...env, LIGHT_LEAST_FREE: "1000000" } }).status, 73);
+});
