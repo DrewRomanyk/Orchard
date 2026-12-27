@@ -2,7 +2,8 @@
 //
 //   node scripts/join.mjs status                     what is open, what stands on what, what conflicts
 //   node scripts/join.mjs make <name> <number…>      joins them in this order, as the branch train/<name>
-//   node scripts/join.mjs check <name> [--whole]     tests it on this computer and writes down the result
+//   node scripts/join.mjs check <name> [--whole]     tests it on this computer and writes down the result.
+//                                                    GitHub starts this on Linux by itself, with --here for its own copy
 //   node scripts/join.mjs open <name> [more text]    opens its pull request, or writes its text anew
 //   node scripts/join.mjs merge <number>             merges it, if both computers passed their part of exactly this commit
 //
@@ -18,11 +19,12 @@
 // and writes nothing down.
 // Worktrees and logs are in ~/.cache/orchard/join. With its build, each worktree takes some 6 GB.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NO_RESULT, REPLACED } from "./lane.mjs";
+import { last, read } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(homedir(), ".cache/orchard");
@@ -45,7 +47,9 @@ function ask(command, args, { cwd = root, ...more } = {}) {
 }
 const gh = (...args) => ask("gh", args);
 const git = (...args) => ask("git", args);
-const remote = (...args) => git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", ...args);
+/** Over HTTPS, also in a copy that was made over SSH, which hung on Athena several times (2026-12). */
+const HTTPS = ["git@github.com:", "ssh://git@github.com/"].flatMap(ssh => ["-c", `url.https://github.com/.insteadOf=${ssh}`]);
+const remote = (...args) => git(...HTTPS, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", ...args);
 
 /** What a branch is at GitHub now, which its pull request sometimes learns later. */
 function branches() {
@@ -194,39 +198,6 @@ function locked(folder, log, command, lane) {
   });
 }
 
-const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
-
-/** What the output of `check.mjs --verbose` says. */
-function read(log) {
-  const at = log.lastIndexOf("\nWhat ran: ");
-  const [table, leftOut = ""] = at < 0 ? [""] : log.slice(at).split("\nLeft out, so this is not the whole suite:\n");
-  const steps = [...table.matchAll(/^(pass   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
-    is = is.trim();
-    const from = log.indexOf(`\n== ${name}: `);
-    const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is} ${took}  ${name}\n`, from));
-    return { is, name, said, ...count(said) };
-  });
-  const sum = (what) => steps.reduce((all, one) => all + one[what], 0);
-  const ran = /^\nWhat ran: (.+), [\d.]+ s:$/m.exec(table)?.[1];
-  return { steps, ran, passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
-}
-
-/** The tests in the output of cargo, node, playwright and unittest. */
-function count(said) {
-  const sum = (...patterns) => patterns.flatMap(pattern => [...said.matchAll(pattern)]).reduce((all, [, number]) => all + Number(number), 0);
-  const failed = sum(/^test result: .*; (\d+) failed;/gm, /^(?:# )?fail (\d+)$/gm, /^ +(\d+) failed$/gm);
-  const skipped = sum(/^test result: .*; (\d+) ignored;/gm, /^(?:# )?skipped (\d+)$/gm, /^ +(\d+) skipped$/gm);
-  const passed = sum(/^test result: \w+\. (\d+) passed;/gm, /^(?:# )?pass (\d+)$/gm, /^ +(\d+) passed \(/gm);
-  const python = {
-    ran: sum(/^Ran (\d+) tests? in /gm),
-    failed: sum(/^FAILED \(.*\bfailures=(\d+)/gm, /^FAILED \(.*\berrors=(\d+)/gm),
-    skipped: sum(/^(?:OK|FAILED) \(.*\bskipped=(\d+)/gm),
-  };
-  // It counts a skipped part of a test too, so this can be too few and never too many.
-  const ran = Math.max(0, python.ran - python.failed - python.skipped);
-  return { passed: passed + ran, failed: failed + python.failed, skipped: skipped + python.skipped };
-}
-
 /** The result as check.mjs wrote it, hidden in the comment. No name of a test may end that early. */
 const hidden = (result) => `<!-- result ${JSON.stringify(result).replaceAll(">", "\\u003e")} -->`;
 /** GitHub takes 65536 letters. If a whole page of tests fails, only the names of the files stay. */
@@ -292,23 +263,27 @@ const CHANGED = 78;
 
 async function check(name, ...flags) {
   const branch = branchOf(name);
-  if (flags.some(one => one !== "--whole")) refuse("After the name, check only takes --whole.");
+  if (flags.some(one => !["--whole", "--here"].includes(one))) refuse("After the name, check only takes --whole and --here.");
+  /** In the copy that this file belongs to, which github/checks.mjs keeps for that. Its logs stay there too. */
+  const isHere = flags.includes("--here");
   if (!computer) refuse("The two results that a merge needs are from a Mac and from Linux.");
   const commit = branches()[branch] ?? refuse(`There is no ${branch} at GitHub.`);
   fetch(commit);
-  const folder = join(home, name);
-  mkdirSync(home, { recursive: true });
+  const folder = isHere ? root : join(home, name), logs = isHere ? join(root, "target/join") : home;
+  if (isHere && git("rev-parse", "HEAD") !== commit) refuse(`${branch} is at ${short(commit)}, and this copy is not. Nothing was written down.`, NO_RESULT);
+  if (isHere) rmSync(logs, { recursive: true, force: true });
+  mkdirSync(logs, { recursive: true });
   if (!existsSync(folder)) git("worktree", "add", "--quiet", "--detach", folder, commit);
 
   // Of this run alone, because another check of the same commit can begin while this one still reads its own.
-  const log = join(home, `${name}-${short(commit)}-${process.pid}.log`), written = `${log}.json`, before = `${log}.before.json`, end = `${log}.end`;
+  const log = join(logs, `${name}-${short(commit)}-${process.pid}.log`), written = `${log}.json`, before = `${log}.before.json`, end = `${log}.end`;
   console.log(`${branch} is at ${short(commit)}. The log: ${log}`);
   const earlier = flags.includes("--whole") ? undefined : lastResult(commit);
   if (earlier) {
     writeFileSync(before, JSON.stringify(earlier));
     console.log(`Goes on from the result of ${short(earlier.commit)}: only what failed there, and what can differ since. With --whole everything runs.`);
   }
-  if (branches()[branch] !== commit) refuse(`${branch} moved on from ${short(commit)} meanwhile. Check it again.`);
+  if (branches()[branch] !== commit) refuse(`${branch} moved on from ${short(commit)} meanwhile. Check it again.`, isHere ? NO_RESULT : 1);
   // All of it in its turn, because before and after that another check of this branch can use the folder.
   const code = await locked(folder, log, `[ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && `
     + "mise exec -- pnpm --dir web install --frozen-lockfile && "

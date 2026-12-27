@@ -164,7 +164,7 @@ beforeEach(() => {
   write(join(repo, "shared.txt"), "first\n");
   write(join(repo, "types.txt"), "types\n");
   mkdirSync(join(repo, "scripts"));
-  for (const name of ["join.mjs", "lane.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
+  for (const name of ["join.mjs", "lane.mjs", "what-ran.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), join(repo, "scripts", name));
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
   git("push", "--quiet", "origin", "next");
@@ -245,6 +245,17 @@ test("status says what stands on what and what conflicts", () => {
   assert.match(lines[3], /^#2 .* conflicts .* #1 +Part 2$/);
   assert.match(lines[5], /^#3 .* joins .* draft .* #2 +Part 3$/);
   assert(!lines.some(line => line.startsWith("#4")), "it goes into main");
+});
+
+test("it asks GitHub over HTTPS, also in a copy that was made over SSH", () => {
+  for (const url of ["git@github.com:somebody/some.git", "ssh://git@github.com/somebody/some.git"]) {
+    git("config", "remote.origin.url", url);
+    // Nobody listens there, so nothing leaves this computer.
+    git("config", "http.proxy", "http://127.0.0.1:9");
+    git("config", "core.sshCommand", `touch "${root}/ssh"; false`);
+    refuses(/https:\/\/github\.com\/somebody\/some\.git/, "check", "one");
+    assert(!existsSync(join(root, "ssh")));
+  }
 });
 
 test("make joins the present heads in their order, with the types that belong to all of them", () => {
@@ -424,6 +435,18 @@ test("a check of a branch that moved on meanwhile does not begin", () => {
   program("gh", `#!/bin/sh\ncd "${repo}" && [ "$(git ls-remote origin refs/heads/train/one | cut -f1)" = ${now} ] && git push --quiet --force origin origin/next:train/one\nexec "${root}/bin/gh-real" "$@"\n`);
   refuses(/moved on/, "check", "one");
   assert.deepEqual(hub().statuses, []);
+});
+
+test("GitHub checks in its own copy, and only the commit that the branch has now", { skip: here === "Mac" && "GitHub starts nothing on a Mac" }, () => {
+  const sha = train();
+  refusesWith(76, /this copy is not/, "check", "one", "--here");
+  assert.deepEqual(hub().statuses, []);
+  git("checkout", "--quiet", "--detach", sha);
+  rmSync(join(home, ".cache/orchard/join/one"), { recursive: true });
+  write(join(repo, ".git/info/exclude"), "target\n");
+  works("check", "one", "--here");
+  assert.deepEqual([hub().statuses[0].context, hub().statuses[0].state, resultOf(0).commit], ["join/Linux: the whole", "success", sha]);
+  assert(!existsSync(join(home, ".cache/orchard/join/one")));
 });
 
 test("merge needs a passed result of both computers", () => {

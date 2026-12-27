@@ -76,6 +76,12 @@ test("a check has its processors, says which are for the pages, and weighs more 
   assert.deepEqual([split(8), split(16)], [undefined, { pages: "0-5", others: "6-13", lane: "0-13", free: "14,15" }]);
 });
 
+test("a check gets nothing that a job of GitHub adds", async () => {
+  const one = lane("x", "a", 'echo "<$GH_TOKEN$GITHUB_TOKEN$ACTIONS_RUNTIME_TOKEN$RUNNER_TEMP$CI$ORCHARD_OWN>"', { GH_TOKEN: "a", GITHUB_TOKEN: "b", ACTIONS_RUNTIME_TOKEN: "c", RUNNER_TEMP: "d", CI: "true", ORCHARD_OWN: "own" });
+  assert.equal(await one.ends, 0, one.said);
+  assert.match(one.said, /^<own>$/m);
+});
+
 test("checks of different branches run one after the other, in their order", async () => {
   const all = [lane("one", "a", "echo ran > $HOME/one; until [ -e $HOME/go ]; do sleep 0.05; done")];
   await there("one");
