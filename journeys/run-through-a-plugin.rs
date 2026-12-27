@@ -104,6 +104,12 @@ def go():
         # The worst moment: the agent works, and no note says so yet.
         (PLACE / "begun.new").write_text(str(agent.pid))
         (PLACE / "begun.new").rename(PLACE / "begun")
+        while not (PLACE / "looked").exists():
+            time.sleep(0.02)
+        if product["stuck"] == "fails":
+            sys.exit(3)
+        if product["stuck"] == "talks":
+            sys.stdout.write("x" * (17 << 20))
         time.sleep(600)
     note({**notes(), "agent": agent.pid})
     return {"is": "started"}
@@ -1735,6 +1741,7 @@ fn begun_only(shop: &Workshop) -> String {
         if let Ok(agent) = fs::read_to_string(shop.place.path("begun")) {
             assert!(lives(&agent));
             assert!(shop.notes()["agent"].is_null());
+            fs::write(shop.place.path("looked"), "").unwrap();
             return agent;
         }
         assert!(began.elapsed().as_secs() < 40, "it never began");
@@ -1747,7 +1754,7 @@ fn begun_only(shop: &Workshop) -> String {
 #[test]
 fn an_agent_whose_start_was_not_over_ends_with_the_host() {
     for dies in [false, true] {
-        let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": true }), "hang");
+        let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": "waits" }), "hang");
         let task = shop.begin();
         let agent = begun_only(&shop);
         if dies {
@@ -1772,10 +1779,12 @@ fn an_agent_whose_start_was_not_over_ends_with_the_host() {
     }
 }
 
-/// Nobody else ended that agent, so nobody else gets the blame.
-#[test]
-fn an_agent_whose_start_takes_too_long_ends_and_is_not_started_again() {
-    let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": true }), "hang");
+/// However the start breaks off, no note names that agent. So it has to end, or the next one would work
+/// beside it. And nobody else gets the blame.
+fn a_start_breaks_off(how: &str) {
+    let product = |blind: bool| json!({ "proves": "yes", "stuck": how, "blind": blind });
+    let script = "call get_brief {}\nhang";
+    let mut shop = Workshop::like(&product(true), script);
     shop.host.stop();
     shop.host = Orchard::start_as(&shop.place, Some(("ORCHARD_LIMITS", "go=8000")));
     let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
@@ -1783,13 +1792,31 @@ fn an_agent_whose_start_takes_too_long_ends_and_is_not_started_again() {
     let task = shop.begin();
     let agent = begun_only(&shop);
     shop.until_said(&task, "gave no clear answer to the start");
-    assert!(!lives(&agent), "it goes on after its start was cut");
+    assert!(!lives(&agent), "it goes on after its start broke off");
+    // Some looks bring nothing, and the agent may have called Orchard before.
+    shop.until_said(&task, "cannot see this agent now");
+    behaves(&shop.place, &product(false));
     let view = shop.host.until_status(&task, "Implement", "stopped");
     let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
-    assert!(why.contains("Its start took too long"), "{why}");
+    assert!(why.contains("Its start gave no clear answer"), "{why}");
     shop.until_clean();
     assert_eq!(shop.starts(), 1);
     shop.host.stop();
+}
+
+#[test]
+fn an_agent_whose_start_takes_too_long_ends_with_it() {
+    a_start_breaks_off("waits");
+}
+
+#[test]
+fn an_agent_whose_start_fails_ends_with_it() {
+    a_start_breaks_off("fails");
+}
+
+#[test]
+fn an_agent_whose_start_says_too_much_ends_with_it() {
+    a_start_breaks_off("talks");
 }
 
 /// It died right before it asked for the start. Nobody knows that, so nobody asks again.

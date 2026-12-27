@@ -2,8 +2,8 @@
 //! this guard watches its parent. Unlike a worker it never has to be found again by number.
 //!
 //! If the Host is gone or gives a command up, everything ends that the command started. If the command
-//! ends by itself, the caller decides what goes on: nothing, what [`leave_detached`] allows, or all of
-//! it with [`leave_background`].
+//! ends by itself, the caller decides what goes on: nothing, what [`leave_detached`] or
+//! [`leave_detached_if_it_succeeds`] allows, or all of it with [`leave_background`].
 
 use std::{
     env,
@@ -111,6 +111,14 @@ pub(crate) fn leave_background(command: &mut Command) {
 pub(crate) fn leave_detached(command: &mut Command) {
     if HOST.get().is_some() {
         command.env(AFTER, "group");
+    }
+}
+
+/// The same, and nothing goes on if the command fails. It may not have noted yet what it started, and
+/// then nobody else knows of it.
+pub(crate) fn leave_detached_if_it_succeeds(command: &mut Command) {
+    if HOST.get().is_some() {
+        command.env(AFTER, "group if good");
     }
 }
 
@@ -231,8 +239,9 @@ fn run() -> io::Result<u8> {
         let _ = kill_process_group(group, Signal::KILL);
     }
     let status = child.wait()?;
+    let failed = after == "group if good" && !status.success();
     #[cfg(not(target_os = "linux"))]
-    if parent_id() != parent || force.load(Ordering::Relaxed) {
+    if failed || parent_id() != parent || force.load(Ordering::Relaxed) {
         while !tree
             .stop_others(&mut || {})
             .is_ok_and(|left| left.is_empty())
@@ -240,10 +249,11 @@ fn run() -> io::Result<u8> {
             thread::sleep(Duration::from_millis(100));
         }
     }
-    // Only Linux gives this process what detached itself. On a Mac nobody can tell any more whose it
-    // was once its parent has ended, so there it goes on.
+    // Only Linux gives this process what detached itself. On a Mac nobody can tell any more whose it was
+    // once its parent has ended, unless it is still in this session. Finding that takes a list of all
+    // processes, which not every command that ends well can wait for, so there it goes on.
     #[cfg(target_os = "linux")]
-    if interrupted || after.is_empty() {
+    if interrupted || failed || after.is_empty() {
         crate::below::finish_children();
     }
     if let Some(signal) = status.signal() {

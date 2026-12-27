@@ -139,7 +139,7 @@ impl Call {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // An agent that this call starts in a group of its own is wanted, and the plugin ends it later.
-        crate::guard::own::leave_detached(&mut command);
+        crate::guard::own::leave_detached_if_it_succeeds(&mut command);
         let child = spawning(crate::guard::own::separate(&mut command))?;
         Ok(Self {
             child,
