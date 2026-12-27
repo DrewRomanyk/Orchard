@@ -213,7 +213,7 @@ for (const goesOn of [false, true]) {
     const may = new Promise<void>((done) => (read = done));
     await page.route(`**${PACK}`, async (route) => { await may; await route.continue(); });
     await orchard.open("threads/h2/task?project=prj-pack");
-    await takes(page, /^Codex/);
+    await takes(panel(page), /^Codex/);
     const reads = page.waitForRequest(`**${PACK}`);
     await page.getByRole("button", { name: "Make it the Lead" }).click();
     await reads;

@@ -192,10 +192,16 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   await page.reload();
   await expect(in_(field)).toHaveText("Claude Code chose the model");
   await expect(in_(field).locator(".sr-only")).toHaveCount(0);
-  // The tool says which one it takes when nobody chose.
+});
+
+test("an agent whose model nobody chose has the name of the one that its tool says it takes", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-pays-review");
+  Object.assign(phase.run!, { asks: undefined, models: [] });
+  mock.world.accounts.push({ ...mock.world.accounts.find(({ id }) => id === "acc-claude")!, id: "acc-work", name: "Claude at work" });
   mock.offers.get("acc-claude")!.find(({ name }) => name === "opus")!.isDefault = true;
-  await page.reload();
-  await expect(in_(field)).toHaveText("Claude Code · Opus 9");
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+  await expect(page.locator("[data-slot=decide]").locator('span[title="Claude Code"]').first()).toHaveText("Claude Code · Opus 9");
 });
 
 test("a new run says in one line whether the same agent goes on, or why a new one took over", async ({ page, orchard }) => {

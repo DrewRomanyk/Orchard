@@ -126,7 +126,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
-  await takes(page, /^Stand-in/);
+  await takes(panel, /^Stand-in/);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
   await panel.getByRole("combobox", { name: "Initiative" }).selectOption({ label: "+ New initiative…" });
   await panel.getByRole("textbox", { name: "Name" }).fill("A fast export");
