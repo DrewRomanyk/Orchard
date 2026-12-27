@@ -586,7 +586,8 @@ fn marked_models_are_kept_and_data_from_before_them_can_be_upgraded_and_restored
     let place = Place::new();
     let orchard = Orchard::start(&place);
     orchard.stop();
-    place.sql("DROP TABLE favorites; PRAGMA user_version = 56;");
+    place.rows("DROP TABLE favorites");
+    assert_eq!(make_older(&place), 56);
 
     let orchard = Orchard::start(&place);
     assert_eq!(number(&place), orchard_store::VERSION);

@@ -51,8 +51,13 @@ Orchard keeps no list, because it would get old. It asks the tool when the owner
 
 **The owner chooses model and effort with the tap that starts a worker,** and the page says beside the button what is chosen.
 
-- At first nothing is chosen, and the page says "Default". A tool does not say which model that is. A choice never goes along to another account.
-- **Orchard never puts another model in the place of the chosen one.** At a usage limit the work waits. A name that is not in the list goes to the tool as it is. An effort that the list does not give to the model starts nothing, because Claude Code would go on without it.
+- **There is one place to choose,** the same on every page ([`ModelPicker`](../../web/src/screens/ModelPicker.tsx)). It opens at its button and asks every tool that can start for its list, side by side. So a tool can be asked a little earlier than before, when the owner opens the picker or the settings of a start, and not only for the chosen account. One that hangs holds up only its own lines.
+- **Nobody reads "default model".** If the tool says which model it takes by itself, the page names that one and sends that name with the tap, so that an approval has the exact model. If that changes while the owner reads, it is a change of what they saw. If the tool does not say it, the page says that the tool chooses the model, and nothing is sent.
+- **A short name such as "opus" is sent in full** if the list says what it stands for, because it can stand for a newer model by the time something starts. A setting keeps what the owner chose, and each start shows what that means then.
+- **A favorite permits nothing** and stands for no choice. The Host keeps it by the name that the tool lists. One that is gone keeps its line, cannot be taken, and is not replaced.
+- What is left of a plan is the number of the tool, or "nobody knows". Where a tool has groups of models, a line takes the group whose name it has, and else says whose number it is.
+- A choice never goes along to another account.
+- **Orchard never puts another model in the place of the chosen one.** At a usage limit the work waits. A name that is not in the list goes to the tool as it is, but only after a tap that says so, and not where it would start while nobody looks on. An effort that the list does not give to the model starts nothing, because Claude Code would go on without it.
 - A start that nobody taps needs the model in a list of at most a minute. If it is gone, the start waits with that reason, and Orchard looks again only after ten minutes, because nothing is asked often in the background on a plan.
 - **What was asked for is no proof of what answered.** The page names a model as the one that worked only if the tool did.
 
