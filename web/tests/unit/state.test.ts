@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, InitiativeSummary, PhaseStatus, TaskSummary } from "../../src/api/types.ts";
-import { groupOf, homeOf, inWords, leadIs, statesOf, unseenIn } from "../../src/frame/state.ts";
+import { groupOf, homeOf, inWords, leadIs, phaseDot, statesOf, unseenIn } from "../../src/frame/state.ts";
 
 const task = (...statuses: PhaseStatus[]): TaskSummary => ({
   id: "t", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
@@ -84,4 +84,10 @@ test("what goes back by itself is never called a ready result, and needs nobody"
   assert.equal(state(of, ...items), "waiting");
   assert.equal(inWords(of, "waiting", items), says);
   assert.equal(groupOf("waiting", items), "working");
+});
+
+test("each dot of a task has a shape of its own, so its color is never the only difference", () => {
+  const shape = (status: "done" | "working" | "waits", needs = false) => phaseDot({ id: "p", status } as Parameters<typeof phaseDot>[0], new Set(needs ? ["p"] : [])).replace(/-(done|working|needs)\b(-fill)?/g, "");
+  const all = [shape("done"), shape("working"), shape("waits"), shape("done", true)];
+  assert.equal(new Set(all).size, all.length, all.join(" | "));
 });

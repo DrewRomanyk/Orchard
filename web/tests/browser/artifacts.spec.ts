@@ -31,6 +31,8 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
   const pull = part(page, "Changes").getByRole("region", { name: "Pull request #482 Show who pays before every start", exact: true });
   await expect(pull).toContainText("Needs you");
   await expect(pull.getByRole("listitem")).toHaveText([/^Ready for review.*, reached$/, /^Checks.*, not reached$/, /^Reviews.*, reached$/, /^Merged.*, not reached$/]);
+  // A check stands at what is reached, so its color is not all that says so.
+  for (const [i, signs] of [1, 0, 1, 0].entries()) await expect(pull.getByRole("listitem").nth(i).locator("svg")).toHaveCount(signs);
   await expect(pull.getByRole("link", { name: "Pull request #482 Show who pays before every start", exact: true })).toBeVisible();
   const list = part(page, "Rollout");
   await expect(list.getByRole("link", { name: "Flag who-pays", exact: true })).toBeVisible();

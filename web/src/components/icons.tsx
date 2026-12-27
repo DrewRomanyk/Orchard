@@ -49,4 +49,7 @@ export const Square = (props: Props) => <Icon {...props}><rect x="4" y="4" width
 export const Terminal = (props: Props) => <Icon {...props}><rect x="1.8" y="3" width="12.4" height="10" rx="1.5" /><path d="m4.5 6 2 2-2 2M8.2 10.2h3" /></Icon>;
 export const Again = (props: Props) => <Icon {...props}><path d="M12.8 8a4.8 4.8 0 1 1-1.5-3.5M12.9 2.6v2.7h-2.7" /></Icon>;
 export const Pause = (props: Props) => <Icon {...props}><path d="M6 4v8M10 4v8" /></Icon>;
+export const Snoozed = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="5.8" /><path d="M8 4.8V8l2.2 1.6" /></Icon>;
+export const Settled = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="5.8" /><path d="m5.5 8.2 1.8 1.8 3.3-3.7" /></Icon>;
+export const ToTask = (props: Props) => <Icon {...props}><path d="M7.5 13.5H4v-11h5l3 3v2M11.3 9.3v4.4M9.1 11.5h4.4" /></Icon>;
 export const Archive = (props: Props) => <Icon {...props}><path d="M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9.2h3" /></Icon>;

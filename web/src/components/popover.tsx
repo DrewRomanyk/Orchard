@@ -29,14 +29,14 @@ function StaysThere({ keep }: { keep: (side: "top" | "bottom" | undefined) => vo
  * Give it an `aria-label`. For a list of things to do take the menu, which has the keys for that. `first` gets the focus, or
  * else the window itself.
  */
-export function PopoverContent({ align = "start", side = "bottom", sideOffset = 4, first, className, children, ...props }: Styled<Omit<PopoverPrimitive.Popup.Props, "initialFocus" | "ref">> & { first?: (by: string) => HTMLElement | null } & Pick<PopoverPrimitive.Positioner.Props, "align" | "side" | "sideOffset">) {
+export function PopoverContent({ align = "start", side = "bottom", sideOffset = 4, anchor, first, className, children, ...props }: Styled<Omit<PopoverPrimitive.Popup.Props, "initialFocus" | "ref">> & { first?: (by: string) => HTMLElement | null } & Pick<PopoverPrimitive.Positioner.Props, "align" | "side" | "sideOffset" | "anchor">) {
   const [stays, keep] = useState<"top" | "bottom">();
   const box = useRef<HTMLDivElement>(null);
   // It has no place yet, so the page would scroll to wherever it still is.
   const focuses = (by: string) => { (first?.(by) ?? box.current)?.focus({ preventScroll: true }); return false; };
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Positioner className="isolate z-50 outline-none" collisionPadding={8} side={stays ?? side} collisionAvoidance={{ side: "flip", fallbackAxisSide: "none" }} {...{ align, sideOffset }}>
+      <PopoverPrimitive.Positioner className="isolate z-50 outline-none" collisionPadding={8} side={stays ?? side} collisionAvoidance={{ side: "flip", fallbackAxisSide: "none" }} {...{ align, sideOffset, anchor }}>
         <PopoverPrimitive.Popup ref={box} data-slot="popover-content" initialFocus={focuses} className={cn(popup, "max-h-(--available-height) max-w-(--available-width) overflow-y-auto outline-none", className)} {...props}>
           <LeavesFocus />
           <StaysThere keep={keep} />

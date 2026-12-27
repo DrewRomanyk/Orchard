@@ -11,7 +11,7 @@ const names = (path: string, of = work, kinds?: { id: string; title: string }[])
 test("the bar on top names the way to each page, and only somebody's own words are drawn as such", () => {
   for (const [path, way] of [
     ["", "Home"], ["answers", "Home / The Lead’s answers"], ["tasks/t", "Tide / Bells"], ["tasks/alone", "Tide"], ["initiatives/i", "Tide / Bells"], ["initiatives/i/change", "Tide / Bells / Change"],
-    ["projects/p", "Tide"], ["projects/p/write", "Tide / New task"], ["projects/new", "Projects / New project"], ["threads/h/task", "Threads / Why? / Turn into a task"], ["packs", "Settings / Workflows"],
+    ["projects/p", "Tide"], ["projects/p/write", "Tide / New task"], ["projects/new", "Projects / New project"], ["threads/h", "Why?"], ["threads", "New thread"], ["threads/new", "New thread"], ["packs", "Settings / Workflows"],
     ["kinds", "Settings / Artifact types"],
     // An address that leads nowhere, or whose name has not loaded, promises no way.
     ["tasks", ""], ["tasks/gone", ""], ["projects/gone/lead", ""], ["projects/p/constructor", "Tide"], ["constructor", ""], ["nowhere", ""],
