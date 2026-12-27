@@ -9,7 +9,7 @@ use std::{
 };
 
 use program::*;
-use serde_json::json;
+use serde_json::{Value, json};
 
 const FIX_A_BUG: &str = "engineering/fix-a-bug";
 const FIRST: &str = "Reproduce";
@@ -88,11 +88,24 @@ impl Story {
         (agent.into(), orchard.log_text(step))
     }
 
-    /// “Continue”, once nothing is left of the last run.
+    fn sends_back(&self, orchard: &Orchard, step: &str, note: &str) {
+        let (path, mut body) = decide(&orchard.task(&self.task), step, "send_back");
+        body["note"] = note.into();
+        orchard.tap(&path, &body);
+    }
+
     fn goes_on(&self, orchard: &Orchard, step: &str) {
+        self.goes_on_with(orchard, step, &Value::Null);
+    }
+
+    /// “Continue”, once nothing is left of the last run.
+    fn goes_on_with(&self, orchard: &Orchard, step: &str, asks: &Value) {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let (path, body) = resume(&orchard.task(&self.task), step);
+            let (path, mut body) = resume(&orchard.task(&self.task), step);
+            if !asks.is_null() {
+                body["asks"] = asks.clone();
+            }
             let (status, said) = orchard.try_tap(&path, &body).unwrap();
             if status == 200 {
                 return;
@@ -229,10 +242,7 @@ fn hears_what_the_first_one_was_told(first: &str) {
     let (story, orchard) = Story::new();
     story.place.script("reproduce", first);
     story.does(&orchard, FIRST);
-    let task = orchard.task(&story.task);
-    let (path, mut body) = decide(&task, FIRST, "send_back");
-    body["note"] = "The bells of the church stay.".into();
-    orchard.tap(&path, &body);
+    story.sends_back(&orchard, FIRST, "The bells of the church stay.");
     story.goes_on(&orchard, FIRST);
     story.after(&orchard, FIRST, "result");
     orchard.accept(&story.task, FIRST, true);
@@ -250,6 +260,19 @@ fn hears_what_the_first_one_was_told(first: &str) {
     assert!(before.contains("\"kind\": \"note\""), "{before}");
     // Nobody goes on with the first one any more.
     story.until_kept(1);
+
+    // What this step itself took up stands with it, and not once more.
+    for (note, model) in [("The clock too.", "bigger"), ("And the phone.", "biggest")] {
+        story.sends_back(&orchard, NEXT, note);
+        story.goes_on_with(&orchard, NEXT, &json!({ "model": model }));
+        story.after(&orchard, NEXT, "result");
+    }
+    let (_, log) = story.after(&orchard, NEXT, "result");
+    let (_, last) = log.rsplit_once("I remember").unwrap();
+    let (own, before) = last.split_once("\"toldBefore\"").unwrap();
+    assert!(own.contains("The clock too."), "{own}");
+    assert!(before.contains("The bells of the church stay."), "{before}");
+    assert!(!before.contains("The clock too."), "{before}");
     orchard.accept(&story.task, NEXT, true);
 
     let (_, log) = story.does(&orchard, OWN);
@@ -264,6 +287,9 @@ fn hears_what_the_first_one_was_told(first: &str) {
 fn a_step_that_is_opened_again_gets_a_new_agent_if_later_work_is_undone() {
     let (story, orchard) = Story::with_the_first_step();
     story.does(&orchard, NEXT);
+    story.sends_back(&orchard, NEXT, "Also in the barn.");
+    story.goes_on(&orchard, NEXT);
+    story.after(&orchard, NEXT, "result");
     orchard.accept(&story.task, NEXT, true);
     story.reopen(&orchard, FIRST);
     story.goes_on(&orchard, FIRST);
@@ -273,6 +299,7 @@ fn a_step_that_is_opened_again_gets_a_new_agent_if_later_work_is_undone() {
         a_new_one("the last one still had work in mind that is undone now")
     );
     assert!(log.contains("I remember: run 2\n"), "{log}");
+    assert!(!log.contains("toldBefore"), "that work is undone: {log}");
     orchard.accept(&story.task, FIRST, true);
     story.goes_on(&orchard, NEXT);
     let (agent, log) = story.after(&orchard, NEXT, "result");

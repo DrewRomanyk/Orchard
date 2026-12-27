@@ -1822,6 +1822,17 @@ fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
     }
 }
 
+/// A bridge can say it of an earlier brief, while a newer one is still on its way.
+#[test]
+fn only_the_brief_that_was_sent_last_can_arrive() {
+    let (live, worker) = (Live::default(), run_of("p1"));
+    let _told = live.add(&worker);
+    assert!(!live.sent_brief_with(&worker, "a"));
+    live.sent_brief(&worker, Some("a".into()));
+    assert!(!live.sent_brief_with(&worker, "b"));
+    assert!(live.sent_brief_with(&worker, "a"));
+}
+
 #[cfg(test)]
 fn run_of(phase: &str) -> Worker {
     Worker {

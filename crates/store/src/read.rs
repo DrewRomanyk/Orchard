@@ -1408,7 +1408,7 @@ async fn lead(
 }
 
 impl Store {
-    /// What the agent of this step's phase heard in the steps up to this one, with the name of each.
+    /// What the agent of this step's phase heard and what still counts, with the name of each step.
     pub async fn told_before(&self, worker: &Worker) -> Result<Vec<(String, MessageView)>> {
         let rows = sqlx::query(TOLD_BEFORE)
             .bind(&worker.space)
@@ -1964,7 +1964,8 @@ const TAKEN_UP: &str = concat!(
 );
 
 /// The same for an agent that takes over the work of another one in the middle of a phase of the
-/// workflow: what that one heard in the steps up to this one, also if a result was accepted since. An agent
+/// workflow: what that one heard in all its steps, also if a result was accepted since. What it heard for
+/// work that is undone now is outdated. An agent
 /// can work by what it got and never name it as handled, and nobody hands it out again once its step is over.
 /// This step itself does that. A step with an agent of its own gets nothing of this.
 const TOLD_BEFORE: &str = concat!(
@@ -1972,7 +1973,6 @@ const TOLD_BEFORE: &str = concat!(
     said!(),
     "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
     AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
-    AND p.position<=(SELECT position FROM phases WHERE space=?1 AND id=?2)
     ORDER BY d.seq) WHERE outdated=0"
 );
 
