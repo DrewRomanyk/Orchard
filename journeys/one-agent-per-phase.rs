@@ -416,14 +416,21 @@ fn a_step_that_waited_when_orchard_closed_still_has_its_agent() {
     orchard.stop();
     let slow = WORKS.replace("finish\n", "wait 50\nfinish\n");
     story.place.script("reproduce", &slow);
-    let limits = "last words=60000|last calls=1000";
-    let orchard = Orchard::start_as(&story.place, Some(("ORCHARD_LIMITS", limits)));
+    let (at, hold) = Hold::at(&story.place, "model looked up");
+    let variables = [
+        ("ORCHARD_LIMITS", "last words=60000|last calls=1000"),
+        ("ORCHARD_HOLD_AT", &*at),
+    ];
+    let program = own(env!("CARGO_BIN_EXE_orchard"));
+    let orchard = Orchard::start_with(&program, &story.place, &variables);
     orchard.start_phase(&story.task, FIRST);
     orchard.until(&story.task, FIRST, |step| step["status"] == "result");
     orchard.accept(&story.task, FIRST, true);
     orchard.start_phase(&story.task, NEXT);
     std::thread::sleep(Duration::from_millis(500));
+    hold.on();
     orchard.stop();
+    assert!(hold.is_wanted(), "it asked a tool while Orchard closed");
     goes_on_after_closing(&story);
 }
 

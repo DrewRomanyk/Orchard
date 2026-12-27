@@ -137,9 +137,19 @@ impl Store {
     /// then on the conversation is this run's, and no other one gets it before this one is over: whoever
     /// comes next asks whether the end of this one is proven, also in a later step.
     ///
-    /// `None` if the run is over already or this was decided before.
-    pub async fn decide_agent(&self, worker: &Worker, now: Now<'_>) -> Result<Option<WhoGoesOn>> {
+    /// `None` if the run is over already or this was decided before. Also if it `is_to_end`, or closing
+    /// Orchard would take the conversation from a step that only waited. That is asked last, because
+    /// everything before can take a while, also the place in the line of those who write.
+    pub async fn decide_agent(
+        &self,
+        worker: &Worker,
+        now: Now<'_>,
+        is_to_end: impl Fn() -> bool + Send,
+    ) -> Result<Option<WhoGoesOn>> {
         let mut tx = self.write().await?;
+        if is_to_end() {
+            return Ok(None);
+        }
         let own = sqlx::query("SELECT * FROM runs WHERE space=? AND phase=? AND generation=?")
             .bind(&worker.space)
             .bind(&worker.phase)

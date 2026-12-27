@@ -50,6 +50,8 @@ pub struct Desk {
     pub has_brief: Mutex<Vec<Option<String>>>,
     /// While set, a brief waits this long before it is there.
     pub slow_brief: Mutex<Duration>,
+    /// So many letters more are in a brief.
+    pub long_brief: Mutex<usize>,
     /// So many calls find the Host too busy before one is taken.
     pub busy: Mutex<u32>,
     /// Counts the edits in the worker's folder.
@@ -556,7 +558,10 @@ impl WorkerDesk for Desk {
             let slow = *self.slow_brief.lock().unwrap();
             tokio::time::sleep(slow).await;
         }
-        let text = text.unwrap_or_default().into();
+        let mut text = text.unwrap_or_default().to_owned();
+        if tool == Tool::GetBrief {
+            text += &"x".repeat(*self.long_brief.lock().unwrap());
+        }
         Ok(AnswerPart { text, part, of: 1 })
     }
 

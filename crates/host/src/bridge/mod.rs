@@ -227,7 +227,9 @@ impl Bridge {
         {
             // This only drops the answer. A call that already reached the Host happens there, and
             // the next one waits for it as before.
-            self.requests().remove(&id.to_string());
+            if self.requests().remove(&id.to_string()).is_none() {
+                self.arrived.forget();
+            }
         }
     }
 
@@ -357,10 +359,6 @@ impl Bridge {
             };
             return Ok(self.problem(&never, name));
         };
-        if !self.requests().values().any(|open| *open == number) {
-            // It was cancelled while it waited, and nobody reads this.
-            return Err(error(INVALID_REQUEST, "This request was cancelled."));
-        }
         let over = Failure::Ended {
             perhaps_done: false,
         };
@@ -374,6 +372,10 @@ impl Bridge {
             Ok(_) => {
                 let session = session(params);
                 let (call, has_brief) = (random::<16>(), self.arrived.named(before).await);
+                if !self.requests().values().any(|open| *open == number) {
+                    // It was cancelled while it waited, and nobody reads this.
+                    return Err(error(INVALID_REQUEST, "This request was cancelled."));
+                }
                 let ids = Ids {
                     session: session.as_deref(),
                     call: Some(&call),
@@ -425,7 +427,11 @@ impl Bridge {
                 open.remove(&key);
                 let mut leaves = lock(&bridge.leaves);
                 let brief = leaves.take_if(|(request, _)| *request == number);
-                bridge.reply_with(id, answer, brief.map(|(_, call)| call));
+                let brief = brief.map(|(_, call)| call);
+                if let Some(call) = &brief {
+                    bridge.arrived.comes(call);
+                }
+                bridge.reply_with(id, answer, brief);
             }
         });
     }

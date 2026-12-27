@@ -54,6 +54,10 @@ fn new_id() -> String {
     )
 }
 
+fn is_to_end(told: &watch::Receiver<Option<Told>>) -> bool {
+    told.borrow().is_some()
+}
+
 impl Orchard {
     /// Decides it for this run, right before its agent gets ready. `who` is what the tool said about
     /// itself. `None` if the run is over.
@@ -76,24 +80,22 @@ impl Orchard {
             self.until_last_is_over(worker, told).await?;
         }
         let had = match last {
-            Some(last) => {
+            // Asking a tool can take as long as closing Orchard may.
+            Some(last) if !is_to_end(told) => {
                 let (adapter, last) = (adapter.clone(), self.as_kept(&last, true));
-                blocking(move || adapter.model_of(&last)).await?
+                let model = blocking(move || adapter.model_of(&last)).await?;
+                fault::point("model looked up");
+                model
             }
-            None => None,
+            _ => None,
         };
-        fault::point("model looked up");
-        // Both can take a while. If this run is to end by now, nothing is decided about its agent, or closing
-        // Orchard would take the conversation from a step that only waited.
-        if told.borrow().is_some() {
-            return Ok(None);
-        }
         let now = Now {
             keeps,
             person: person.as_deref(),
             had: had.as_deref(),
         };
-        let Some(decided) = self.store.decide_agent(worker, now).await? else {
+        let decided = self.store.decide_agent(worker, now, || is_to_end(told));
+        let Some(decided) = decided.await? else {
             return Ok(None);
         };
         let talk = self.talk(worker, adapter, decided, person).await?;

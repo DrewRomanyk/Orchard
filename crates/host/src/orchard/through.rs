@@ -204,7 +204,10 @@ impl Orchard {
         fault::point("copied");
         if standing.is_for.task().is_some() {
             // The contract for plugins cannot say it yet, so each run has a new agent.
-            self.store.decide_agent(worker, Now::default()).await?;
+            let is_to_end = || patience.told.borrow().is_some();
+            self.store
+                .decide_agent(worker, Now::default(), is_to_end)
+                .await?;
             let (orchard, folder) = (self.clone(), assignment.folder.clone());
             let strange = standing.before.is_some();
             let tools = move || {
