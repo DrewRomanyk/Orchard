@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Again, ArrowLeft, Build, Chart, Deployed, MoreHorizontal, Outside, Page, PullRequest, Switch, Thing, Ticket } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
-import { outcomeSaid, requestSaid } from "../ui/asked.ts";
+import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
 import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
@@ -575,7 +575,7 @@ function UpdateLine({ line: { at, news, action }, fresh, badge = true, artifact,
   const said = others.length || action ? others : versions;
   return (
     <li className="grid grid-cols-[.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 text-sm">
-      <span aria-hidden="true" className={cn("size-2 rounded-full", action ? toneOf(action) : fresh ? "bg-working" : "bg-border")} />
+      <span aria-hidden="true" className={cn("size-2 rounded-full", action ? actionColor(action) : fresh ? "bg-working" : "bg-border")} />
       <div className="grid min-w-0 gap-1">
         {action && <Did action={action} of={of(action.action)} artifact={artifact} kind={kind} open={open} again={again} />}
         {said.map((one, i) => (
@@ -627,9 +627,6 @@ function Happened({ open, setOpen, artifact, kind, openLink, newest, of, again, 
 const ENDED: Record<Exclude<ArtifactAction["state"], "asks">, string> = {
   running: "is at work", asked: "was asked for", did: "", refused: "was refused", unsure: "may have happened", did_not: "did not happen", declined: "was dismissed", outdated: "was not sent in time",
 };
-
-/** Blue as long as somebody is at work on it, and green only for what happened. */
-const toneOf = ({ state, request }: ArtifactAction): string => (state === "did" || request?.state === "happened" ? "bg-primary" : state === "asked" && (request?.state === "asked" || request?.state === "running") ? "bg-working" : "bg-destructive");
 
 function Did({ action, of, artifact, kind, open, again }: { action: ArtifactAction; of: KindAction | undefined; artifact: Artifact; kind: Kind | undefined; open: (url: string) => void; again: ((question: Question) => void) | undefined }) {
   const { state, title, says, why } = action;

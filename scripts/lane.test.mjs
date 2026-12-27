@@ -42,7 +42,15 @@ async function until(what, why) {
   for (const end = performance.now() + 20_000; !what(); await pause(20)) assert(performance.now() < end, `It never came: ${why}`);
 }
 const there = (name) => until(() => says(name), name);
-const lives = (pid) => existsSync(`/proc/${pid}`) && !/^State:\tZ/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+/** It can end at any moment, also between two looks. So this takes only one. */
+function lives(pid) {
+  try {
+    return !/^State:\tZ/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+  } catch (error) {
+    if (["ENOENT", "ESRCH"].includes(error.code)) return false;
+    throw error;
+  }
+}
 const lastLine = (one) => one.said.trim().split("\n").at(-1);
 
 test("one command says once how it ended, in words and by its code", async () => {
@@ -74,6 +82,12 @@ test("a check has its processors, says which are for the pages, and weighs more 
   const parts = split();
   assert.deepEqual(one.said.split("\n").slice(1, 4), [parts?.lane ?? `0-${cpus().length - 1}`, `${parts?.pages ?? ""} ${parts?.others ?? ""}`, "10000"]);
   assert.deepEqual([split(8), split(16)], [undefined, { pages: "0-5", others: "6-13", lane: "0-13", free: "14,15" }]);
+});
+
+test("a check gets nothing that a job of GitHub adds", async () => {
+  const one = lane("x", "a", 'echo "<$GH_TOKEN$GITHUB_TOKEN$ACTIONS_RUNTIME_TOKEN$RUNNER_TEMP$CI$ORCHARD_OWN>"', { GH_TOKEN: "a", GITHUB_TOKEN: "b", ACTIONS_RUNTIME_TOKEN: "c", RUNNER_TEMP: "d", CI: "true", ORCHARD_OWN: "own" });
+  assert.equal(await one.ends, 0, one.said);
+  assert.match(one.said, /^<own>$/m);
 });
 
 test("checks of different branches run one after the other, in their order", async () => {

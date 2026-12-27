@@ -102,6 +102,7 @@ impl Host {
             workflow: "one",
             snapshot: "{}",
             phases: &[only],
+            initiative: None,
         };
         let task = done(self.create_task(tap(3), task, None).await?);
         let approve = Approve {
