@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Host, Loaded, Read } from "../api/host.ts";
 import type { Command } from "../api/types.ts";
-import { arrive, placing, title, writesElsewhere } from "./focus.ts";
+import { arrive, closed, placing, title, writesElsewhere } from "./focus.ts";
 import { parse } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
 
@@ -56,6 +56,36 @@ export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   const loaded = useSyncExternalStore(host.subscribe, snapshot, snapshot);
   useEffect(() => (path === undefined ? undefined : host.watch(path)), [host, path]);
   return loaded;
+}
+
+export interface File {
+  /** For a picture or a video. It is gone with what shows it. */
+  url?: string;
+  /** For everything that is text. */
+  text?: string;
+  failed: boolean;
+  again: () => void;
+}
+
+/** What a worker attached. It asks once more by itself when Orchard answers again. */
+export function useFile(id: number): File {
+  const host = useHost();
+  const { online } = useStatus();
+  const [tries, again] = useState(0);
+  const [got, take] = useState<{ id: number; url?: string; text?: string; failed: boolean }>();
+  useEffect(() => {
+    if (!online) return;
+    let url: string | undefined;
+    let gone = false;
+    void host.file(id).then(async (blob) => {
+      const text = blob?.type.startsWith("text/plain") ? await blob.text() : undefined;
+      if (gone) return;
+      if (blob && text === undefined) url = URL.createObjectURL(blob);
+      take({ id, failed: !blob, ...(url !== undefined && { url }), ...(text !== undefined && { text }) });
+    });
+    return () => { gone = true; if (url !== undefined) URL.revokeObjectURL(url); };
+  }, [host, id, online, tries]);
+  return { ...(got?.id === id ? got : { failed: false }), again: () => { take(undefined); again(tries + 1); } };
 }
 
 /** Whether each of these was answered or refused, for what has to appear in one piece. */
@@ -201,31 +231,30 @@ export function useSending(at: string): boolean {
 }
 
 /**
- * Moves the focus once the page has caught up with a change, unless a tap took it somewhere else before that. With a
- * `host` it also waits for something that is drawn only after more reads, however long these take.
+ * Moves the focus once the page has caught up with a change and what lay above it is gone, unless a tap took it somewhere
+ * else before that. With a `host` it also waits for something that is drawn only after more reads, however long these take.
+ * If the owner was writing in `was`, they go on at the same place in the text.
  */
-export function focusOn(id: string | readonly string[], host?: Host): void {
+export function focusOn(id: string | readonly string[], host?: Host, was?: Element | null): void {
   const find = () => [id].flat().map((one) => document.getElementById(one)).find((el) => el?.checkVisibility());
   const from = document.activeElement;
   let before: Element | null | undefined;
   const tap = () => { before = document.activeElement; };
   addEventListener("pointerdown", tap, { capture: true, once: true });
-  setTimeout(() => {
+  void closed().then(() => {
     removeEventListener("pointerdown", tap, true);
     const now = document.activeElement;
     if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
     const el = find();
     if (el) arrive(el, {});
-    else if (host) void focusLater(find, host);
-  }, 60);
+    if (el instanceof HTMLTextAreaElement && was instanceof HTMLTextAreaElement) el.setSelectionRange(was.selectionStart, was.selectionEnd);
+    if (!el && host) void focusLater(find, host);
+  });
 }
 
 /** Whatever the owner does meanwhile says that they went on, and then the focus stays with them. */
 async function focusLater(find: () => HTMLElement | null | undefined, host: Host): Promise<void> {
   const [from, at] = [document.activeElement, location.hash];
-  // A menu that is still closing moves the focus by itself, at the end to its button.
-  const closing = document.querySelector("[role=menu]:not([data-open])") !== null;
-  const byItself = (now: Element | null) => now === document.body || now === title() || (closing && !!now?.closest("[role=menu], [aria-haspopup=menu]"));
   let wentOn = false;
   // A key that is still held down belongs to the tap before.
   const acts = (event: Event) => { if (!(event instanceof KeyboardEvent && event.repeat)) wentOn = true; };
@@ -235,7 +264,7 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
     while (await host.nextArrived()) {
       const now = document.activeElement;
       // The title of a page takes the focus as it comes, which is no step of the owner.
-      if (wentOn || location.hash !== at || (now !== from && !byItself(now))) return;
+      if (wentOn || location.hash !== at || (now !== from && now !== document.body && now !== title())) return;
       const el = find();
       if (el) return arrive(el, {});
     }
@@ -248,7 +277,7 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
 export function useHandsOver(box: RefObject<HTMLElement | null>, to: string | readonly string[]): void {
   useLayoutEffect(() => {
     const own = box.current;
-    return () => { if (own?.contains(document.activeElement)) focusOn(to); };
+    return () => { if (own?.contains(document.activeElement)) focusOn(to, undefined, document.activeElement); };
   }, [box, to]);
 }
 

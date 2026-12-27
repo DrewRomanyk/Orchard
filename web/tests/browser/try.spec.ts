@@ -231,6 +231,38 @@ test("a page that loads again finds the one that runs, and without Orchard there
   await expect(link(page)).toBeVisible({ timeout: 15_000 });
 });
 
+test("what a worker proposes is taken over with one tap", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const howToTry = { command: ["node", "serve.js"], opens: "/needs", note: "<b>Sample</b>" };
+  delete project(orchard).howToTry;
+  project(orchard).proposedToTry = { howToTry, taskId: "t-late", title: "Refuse late saves from a stopped worker" };
+  await orchard.open("tasks/t-late");
+  await expect(card(page)).toContainText("A worker proposes how you can open this project’s page. You can agree in the settings of the project.");
+  await expect(part(page), "and nothing runs before the owner agreed").toHaveCount(0);
+  await audit(page);
+  await card(page).getByRole("link", { name: "the settings of the project" }).click();
+  await expect(page.getByRole("main")).toContainText("A worker proposes how. Nothing runs before you agree.");
+  await page.getByRole("button", { name: "Change how a result is tried" }).click();
+  const proposed = page.getByRole("region", { name: "A worker proposes this" });
+  await expect(proposed).toContainText("node serve.js");
+  await expect(proposed).toContainText("<b>Sample</b>");
+  await audit(page);
+
+  // Another worker proposes something else while the owner reads.
+  const other = { ...howToTry, command: ["node", "other.js"] };
+  project(orchard).proposedToTry = { howToTry: other, taskId: "t-late", title: "Refuse late saves from a stopped worker" };
+  mock.changed([], ["prj-orchard"]);
+  await expect(proposed).toContainText("Changed while you were here: what the worker proposes");
+  await proposed.getByRole("button", { name: "I read what changed" }).click();
+  await proposed.getByRole("button", { name: "Use this" }).click();
+  await expect(proposed).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Trying a result" })).toBeFocused();
+  await expect(page.getByLabel("Command that serves the page")).toHaveValue("node other.js");
+  expect(orchard.sent()).toMatchObject([{ path: "/api/projects/prj-orchard/how-to-try", body: { howToTry: other } }]);
+  await page.goBack();
+  await expect(go(page)).toBeVisible();
+});
+
 test("a project that does not say how leads to its settings, and an open question is no reason against it", async ({ page, orchard }) => {
   const { mock } = orchard;
   const had = structuredClone(project(orchard).howToTry!);
@@ -257,7 +289,8 @@ test("a tap on Stop never decides about the result, however late it comes", asyn
   await go(page).click();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
-  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
+  // Also while a picture that one of these taps opened covers the page.
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true, includeHidden: true });
   await expect(accept).toHaveAttribute("aria-disabled", "false");
   await stop(page).scrollIntoViewIfNeeded();
   const at = (await stop(page).boundingBox())!;

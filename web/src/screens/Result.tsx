@@ -20,6 +20,7 @@ import { Delivery } from "./Delivery.tsx";
 import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
+import { Proof, showsOf } from "./Proof.tsx";
 import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, GoesOnWith } from "./Question.tsx";
 import { CheckSign, checksFor, ended, ToMade, WaitsForCheck } from "./Shown.tsx";
@@ -40,6 +41,7 @@ export function Result({ result, phase, view, bar = true }: {
   const current = task.design.publication?.number === result.publication;
   const overtaken = ["working", "stopped", "continue", "left_out"].includes(phase.status);
   const open = !result.decision;
+  const shows = showsOf(phase.evidence.filter((one) => one.commit === result.commit && (one.current || (result.decision && one.resultId === result.id))));
   const [testing, setTesting] = useState(false);
   const waits = open && current && !overtaken && task.stage !== "dropped";
   const withLead = waits && result.offer?.with === "lead";
@@ -60,6 +62,11 @@ export function Result({ result, phase, view, bar = true }: {
           {result.steered.word === "yes" && <>{" "}<ToMade what="talk" phase={phase} beside={view.beside} className="font-semibold text-primary">See the log</ToMade></>}
         </p>
       )}
+      {/* Before anything technical. What an earlier result showed is no proof of this one. */}
+      {result.decision?.kind !== "sent_back" ? <Proof evidence={shows} />
+        // How the phase goes on has to be on the screen then.
+        : shows.length > 0 && <More title="What the worker showed">{() => <Proof evidence={shows} />}</More>}
+      <TryIt result={result} phase={phase} view={view} waits={waits} />
       {found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} older={!waits && isOlder(task, phase)} />}
       {result.gaps.length > 0 && (
         <div className={waits ? "note grid grid-cols-[minmax(0,1fr)] gap-2" : ""}>
@@ -70,7 +77,6 @@ export function Result({ result, phase, view, bar = true }: {
           )}
         </div>
       )}
-      <TryIt result={result} phase={phase} view={view} waits={waits} />
       <div>
         <MadeRows phase={phase} commit={result.commit} view={view} />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1 pt-2 text-sm text-muted-foreground empty:hidden">
@@ -261,7 +267,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     result: { id: result.id, commit: result.commit, publication: result.publication, summary: result.summary, gaps: result.gaps, findings: result.findings },
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
-    claims: phase.evidence.map(({ claim, observed, commit, current }) => ({ claim, observed, commit, current })),
+    claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
     steered: result.steered, branch: phase.branch, ...commands,
     run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, plan: task.plan.version, account: account && terms(account),
     newest: task.design.latest.number, without: phase.startsWithout?.says, pause: loaded ? { now: pauseFor(project, task) } : undefined, from: loaded ? branchesOf(project) : undefined,

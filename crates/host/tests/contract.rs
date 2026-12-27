@@ -211,7 +211,25 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Save", vec![json(&full_phase().save)]);
     add("WithoutMerge", vec![json(&full_phase().starts_without)]);
     add("Check", checks().iter().map(json).collect());
-    add("Evidence", vec![json(&full_phase().evidence[0])]);
+    let shown = &full_phase().evidence[0];
+    let said = Evidence {
+        result_id: None,
+        point: None,
+        file: None,
+        before: None,
+        chart: None,
+        ..shown.clone()
+    };
+    add("Evidence", vec![json(shown), json(&said)]);
+    let files = all(EvidenceSort::ALL, |sort| json(&evidence_file(sort)));
+    add("EvidenceFile", files);
+    let mut charts = all(ChartKind::ALL, |kind| json(&Chart { kind, ..chart() }));
+    charts.push(json(&Chart {
+        before: None,
+        ..chart()
+    }));
+    add("Chart", charts);
+    add("ProposedToTry", vec![json(&proposed_to_try())]);
     let decided = all(ResultVerdict::ALL, |kind| json(&result(Some(kind))));
     add("PhaseResult", [vec![json(&result(None))], decided].concat());
     let deliveries = |state| {

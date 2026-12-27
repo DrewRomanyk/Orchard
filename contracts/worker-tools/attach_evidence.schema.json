@@ -3,13 +3,33 @@
   "title": "Orchard attach_evidence input",
   "type": "object",
   "additionalProperties": false,
-  "required": ["claim", "method", "observed"],
+  "required": ["claim"],
   "properties": {
-    "claim": { "$ref": "#/$defs/text", "description": "One thing that is true of the last save." },
+    "claim": { "$ref": "#/$defs/text", "description": "One thing that is true of the last save. With a `file`, one short sentence on what it shows." },
     "method": { "$ref": "#/$defs/text", "description": "How you checked it, such as the exact command." },
-    "observed": { "$ref": "#/$defs/text", "description": "What you saw, including anything unexpected." }
+    "observed": { "$ref": "#/$defs/text", "description": "What you saw, including anything unexpected. It stands beside the `file`, such as 420 ms, before 1.2 s." },
+    "file": { "$ref": "#/$defs/path", "description": "What the owner can look at, by its path from the top of your folder. Put it into .orchard-proof/, which is never saved. A PNG, JPEG, WebP or GIF up to 10 MB, an MP4 or WebM up to 30 MB, one HTML page up to 5 MB that needs nothing from elsewhere, or a Markdown, CSV or JSON file up to 1 MB. No links, no SVG. Orchard keeps it as it is now." },
+    "before": { "$ref": "#/$defs/path", "description": "A picture of the same thing before your change, if `file` is one of now. The owner compares the two." },
+    "point": { "description": "The case in `acceptance` of your brief that this shows, counted from 1.", "type": "integer", "minimum": 1, "maximum": 1000 },
+    "chart": {
+      "description": "Only for a CSV: draws these columns, by their names in its first line.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "x", "y"],
+      "properties": {
+        "kind": { "description": "`line` for what goes on, such as time. `bar` for single things or runs.", "enum": ["line", "bar"] },
+        "x": { "$ref": "#/$defs/column" },
+        "y": { "description": "Columns that hold only numbers of the same unit.", "type": "array", "items": { "$ref": "#/$defs/column" }, "minItems": 1, "maxItems": 3, "uniqueItems": true },
+        "before": { "description": "The one of `y` that shows how it was before your change.", "$ref": "#/$defs/column" }
+      }
+    }
   },
+  "dependentRequired": { "before": ["file"], "chart": ["file"] },
+  "if": { "not": { "required": ["file"] } },
+  "then": { "required": ["method", "observed"] },
   "$defs": {
-    "text": { "type": "string", "pattern": "\\S", "maxLength": 1200 }
+    "text": { "type": "string", "pattern": "\\S", "maxLength": 1200 },
+    "path": { "type": "string", "pattern": "\\S", "maxLength": 1024 },
+    "column": { "type": "string", "pattern": "\\S", "maxLength": 200 }
   }
 }
