@@ -34,7 +34,7 @@ use crate::{
     private::RunFolder,
     run::Launch,
     sandbox::{real, still_there},
-    step::{Step, short},
+    step::{Does, Step, StepState, short},
     text::{folded, one_line},
 };
 
@@ -391,6 +391,13 @@ impl Reset {
     }
 }
 
+/// What the agent got from one of Orchard's tools.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub tool: String,
+    pub text: String,
+}
+
 /// Turns one tool's output into log lines and an ending. Lines arrive without their line break.
 pub trait Reader: Send {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine>;
@@ -407,8 +414,20 @@ pub trait Reader: Send {
     fn asks_for(&mut self) -> Option<String> {
         None
     }
-    /// Whether it is certain that no answer of a model came: nothing was said, and nothing done. A
-    /// reader that cannot tell says no.
+    /// What one of Orchard's tools answered, if this line of its own says that such a call went well. As
+    /// the tool printed it, so whoever compares it knows whether it arrived whole.
+    fn heard(&self, line: &LogLine) -> Option<Heard> {
+        let step = line.step.as_ref()?;
+        let went_well = step.does == Does::Call && step.state == StepState::Done;
+        let tool = line.text.strip_prefix("orchard ")?;
+        Some(Heard {
+            tool: tool.into(),
+            text: step.got.clone()?,
+        })
+        .filter(|_| went_well && line.kind == LineKind::Orchard)
+    }
+    /// Whether it is certain that no model was asked for anything. A line that the reader does not know
+    /// makes it uncertain. A reader that cannot tell says no.
     fn did_nothing(&self) -> bool {
         false
     }

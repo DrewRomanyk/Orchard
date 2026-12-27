@@ -13,6 +13,18 @@ use serde_json::{Value, json};
 pub fn in_place_of_a_model(
     next: impl Fn(&Value) -> Value + Send + 'static,
 ) -> (String, Receiver<Value>) {
+    answered_by("", next)
+}
+
+/// The same, and the server says in its head that this model answers instead.
+pub fn answered_by(
+    model: &'static str,
+    next: impl Fn(&Value) -> Value + Send + 'static,
+) -> (String, Receiver<Value>) {
+    let named = match model {
+        "" => String::new(),
+        model => format!("OpenAI-Model: {model}\r\n"),
+    };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let (send, asked) = channel();
@@ -46,7 +58,7 @@ pub fn in_place_of_a_model(
             };
             let _ = write!(
                 stream.get_mut(),
-                "HTTP/1.1 {status} So\r\nContent-Type: text/event-stream\r\n\
+                "HTTP/1.1 {status} So\r\nContent-Type: text/event-stream\r\n{named}\
                  Connection: close\r\nContent-Length: {}\r\n\r\n{said}",
                 said.len()
             );

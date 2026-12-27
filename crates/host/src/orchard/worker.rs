@@ -714,6 +714,7 @@ impl WorkerDesk for Orchard {
             Answer::Part { text, of } => {
                 if tool == Tool::GetBrief && self.live.left(&holder, tool).is_empty() {
                     self.store.read_its_brief(&holder).await?;
+                    fault::point("brief given");
                 }
                 return Ok(AnswerPart { text, part, of });
             }

@@ -224,7 +224,6 @@ fn a_failed_check_goes_back_until_it_passes() {
         (left["tries"].as_i64(), left["triesUsed"].as_i64()),
         (Some(3), Some(2))
     );
-    orchard.accept(&task, "Implement", false);
     world.place.script(
         "verify",
         &format!(
@@ -232,6 +231,7 @@ fn a_failed_check_goes_back_until_it_passes() {
             hands_in_nothing_new("Read it")
         ),
     );
+    orchard.accept(&task, "Implement", false);
     until_run(&orchard, &task, "Verify", 2);
     let verified = orchard.until_status(&task, "Verify", "result");
     let verify = phase(&verified, "Verify");

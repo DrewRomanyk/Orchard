@@ -107,8 +107,8 @@ async fn in_parts<D: WorkerDesk>(
     }
     Ok(Said {
         text: format!(
-            "{text}\n\nThis was only part {part} of {of}. Call {} with `part`: {} for the next one \
-             before you do anything else.",
+            "{text}{} Call {} with `part`: {} for the next one before you do anything else.",
+            only_part(part, of),
             tool.name(),
             part + 1
         ),
@@ -116,10 +116,27 @@ async fn in_parts<D: WorkerDesk>(
     })
 }
 
+fn only_part(part: usize, of: usize) -> String {
+    format!("\n\nThis was only part {part} of {of}.")
+}
+
+/// Whether `answer`, as the agent's tool showed it, is this part whole. Orchard's own words after it say
+/// which part it is, and that nothing of it was cut.
+pub(crate) fn is_part(answer: &str, text: &str, part: usize, of: usize) -> bool {
+    let after = match part == of {
+        true => NEXT.into(),
+        false => only_part(part, of),
+    };
+    (answer.strip_prefix(text)).is_some_and(|rest| rest.starts_with(&after))
+}
+
 /// The prompt can be lost in the same summary as the brief, so the tools that a run calls again and
 /// again say this too.
 const BRIEF_AGAIN: &str = "If the exact text of your brief is gone, for example after a summary \
     of this conversation, call get_brief again before you go on.";
+
+/// Begins what stands after the last part of an answer that comes in parts.
+const NEXT: &str = "\n\nNext: ";
 
 /// Adds what the store never sees, so that a repeat still gets the same words.
 fn said(told: String, tool: Tool, role: Role) -> Said {

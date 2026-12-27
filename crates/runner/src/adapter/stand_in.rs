@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::{
     Adapter, Antigravity, Assignment, Availability, Claude, Codex, Conversation, Ending, Exit,
-    Kind, LineKind, LogLine, Person, Reader, Stream, WhyNot, at, check, environment, text,
+    Heard, Kind, LineKind, LogLine, Person, Reader, Stream, WhyNot, at, check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -143,6 +143,16 @@ impl Reader for StandInReader {
 
     fn conversation(&mut self) -> Option<String> {
         self.conversation.take()
+    }
+
+    fn heard(&self, line: &LogLine) -> Option<Heard> {
+        let called = line.text.strip_prefix("orchard ")?;
+        let (tool, text) = called.split_once(": ")?;
+        Some(Heard {
+            tool: tool.into(),
+            text: text.into(),
+        })
+        .filter(|_| line.kind == LineKind::Orchard)
     }
 
     fn did_nothing(&self) -> bool {

@@ -91,7 +91,8 @@ pub const GOES_ON: &str = concat!(
     "You go on as the same Orchard worker on the same task phase, in a new run. Your last run is \
      over. ",
     the_tools!(),
-    " At first get_brief tells only what is new. Work only in this folder. It is a new one with \
+    " At first get_brief tells only what is new, or everything if Orchard is not certain that \
+     you have it. Work only in this folder. It is a new one with \
      your last save: the one before is gone, and so are edits that you had not saved. Only what \
      this run lets you read, write and call counts, whatever stands earlier in this conversation. \
      Checkpoint with save_progress. End as before with finish_phase, request_help or wait_for. \
@@ -464,6 +465,25 @@ impl Live {
         reading.map(Reading::missing).unwrap_or_default()
     }
 
+    /// The agent's tool says that this one of Orchard's tools answered it with `text`.
+    fn answer_arrives(&self, worker: &Worker, tool: &str, text: &str) {
+        let mut live = lock(&self.0);
+        let answers = live.get_mut(&key(worker)).map(|run| &mut run.answers);
+        for (known, reading) in answers.into_iter().flatten() {
+            if known.name() == tool {
+                reading.arrives(text);
+            }
+        }
+    }
+
+    /// Whether every part of the last answer of this tool arrived.
+    fn is_here(&self, worker: &Worker, tool: Tool) -> bool {
+        let live = lock(&self.0);
+        let run = live.get(&key(worker));
+        run.and_then(|run| run.answers.get(&tool))
+            .is_some_and(Reading::is_here)
+    }
+
     /// Whether this run never asked this tool for its answer. What is not here is for the store to
     /// decide.
     pub fn never_got(&self, worker: &Worker, tool: Tool) -> bool {
@@ -812,7 +832,7 @@ impl Orchard {
             self.live.gets_whole(worker, LONGEST_ANSWER);
         }
         self.live
-            .goes_on(worker, talk.is_some_and(|talk| talk.goes_on));
+            .goes_on(worker, talk.is_some_and(|talk| talk.has_brief));
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {
@@ -1074,7 +1094,18 @@ impl Orchard {
                         eprintln!("The model of a conversation was lost: {error}");
                     }
                 }
-                Event::Ended(end) => ended = Some(end),
+                Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
+                Event::Ended(end) => {
+                    // Its last request had everything that came before, and its tool kept that. After any
+                    // other end nobody knows.
+                    if end.ending == Exit::Finished
+                        && self.live.is_here(worker, Tool::GetBrief)
+                        && let Err(error) = self.store.brief_arrived(worker).await
+                    {
+                        eprintln!("That a brief arrived was lost: {error}");
+                    }
+                    ended = Some(end);
+                }
             }
         }
         if gave_sign && self.live.gave_sign(worker, now(), !lines.is_empty()) {

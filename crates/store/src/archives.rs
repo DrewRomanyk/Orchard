@@ -393,6 +393,7 @@ impl Store {
             began,
             account,
             session,
+            has_brief: false,
             model: None,
         };
         let read = |(project, runs, conversations): (String, String, String)| {

@@ -17,6 +17,8 @@ pub(super) struct Talk {
     pub kept: Option<Conversation>,
     /// It goes on with it.
     pub goes_on: bool,
+    /// Its agent surely has its whole assignment there, so its brief tells only what is new.
+    pub has_brief: bool,
     /// The model that it had. The tool does not take the same one by itself.
     pub model: Option<String>,
     /// Who was signed in when this was decided, as a hash.
@@ -147,6 +149,7 @@ impl Orchard {
     ) -> Reply<Talk> {
         let goes_on = decided.agent == Agent::Same;
         let model = decided.conversation.as_ref();
+        let has_brief = goes_on && model.is_some_and(|one| one.has_brief);
         let model = model.and_then(|one| one.model.clone());
         let mut kept = (decided.conversation.as_ref()).map(|one| self.as_kept(one, goes_on));
         if let Some(new) = kept.as_mut().filter(|_| !goes_on && adapter.takes_an_id()) {
@@ -158,6 +161,7 @@ impl Orchard {
         Ok(Talk {
             kept,
             goes_on,
+            has_brief,
             model: model.filter(|_| goes_on),
             person,
         })

@@ -69,6 +69,7 @@ impl Hosts {
         // The first name holds, so nobody can lead a later run to another conversation.
         self.one.name_conversation(worker, "another").await?;
         self.one.read_its_brief(worker).await?;
+        self.one.brief_arrived(worker).await?;
         self.one.conversation_asks_for(worker, "big").await?;
         Ok(())
     }
@@ -137,6 +138,7 @@ async fn one_run_at_a_time_has_a_conversation() -> Result<()> {
         account: "any".into(),
         session: Some("talk-1".into()),
         model: Some("big".into()),
+        has_brief: true,
     };
     assert_eq!(goes_on.conversation, Some(its));
     assert!(hosts.two.goes_on_in_one(&next).await?);
@@ -306,6 +308,40 @@ async fn a_conversation_without_an_id_or_a_person_is_left() -> Result<()> {
         let next = hosts.next(&first).await?;
         let decided = hosts.one.decide_agent(&next, ME).await?;
         assert_eq!(why(decided), expected);
+    }
+    Ok(())
+}
+
+/// Orchard sent the last part of the brief, and then nobody knows whether it arrived. The same agent goes
+/// on, and gets all of it.
+#[tokio::test]
+async fn only_a_brief_that_surely_arrived_is_known_there() -> Result<()> {
+    for (given, arrived) in [(true, false), (true, true), (false, true)] {
+        let hosts = Hosts::open().await?;
+        let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
+        hosts.one.decide_agent(&first, ME).await?.unwrap();
+        hosts.one.name_conversation(&first, "talk-1").await?;
+        hosts.one.conversation_asks_for(&first, "big").await?;
+        if given {
+            hosts.one.read_its_brief(&first).await?;
+        }
+        if arrived {
+            hosts.one.brief_arrived(&first).await?;
+        }
+        if given && arrived {
+            // Asking for it again takes nothing away.
+            hosts.one.read_its_brief(&first).await?;
+        }
+        hosts.over(&first, Ending::Stopped).await?;
+        let next = hosts.next(&first).await?;
+        let decided = hosts.one.decide_agent(&next, ME).await?;
+        if given {
+            let decided = decided.unwrap();
+            assert_eq!(decided.agent, Agent::Same);
+            assert_eq!(decided.conversation.unwrap().has_brief, arrived);
+        } else {
+            assert_eq!(why(decided), Why::NotKept);
+        }
     }
     Ok(())
 }

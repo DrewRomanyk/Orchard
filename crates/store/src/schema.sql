@@ -784,8 +784,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     -- The model that the tool said it asks for, when the conversation began. Not one that only answered
     -- for once, or beside it.
     model TEXT,
-    -- Its agent got every part of its assignment there.
-    read_brief INTEGER NOT NULL DEFAULT 0 CHECK (read_brief IN (0, 1)),
+    -- Whether the agent has its whole assignment there. `given` says only that Orchard sent every part.
+    brief TEXT NOT NULL DEFAULT 'none' CHECK (brief IN ('none', 'given', 'arrived')),
     -- Nothing goes on with one that `leaves`: Orchard removes what is kept of it, also after a crash.
     state TEXT NOT NULL DEFAULT 'kept' CHECK (state IN ('kept', 'leaves', 'gone')),
     PRIMARY KEY (space, phase, began),

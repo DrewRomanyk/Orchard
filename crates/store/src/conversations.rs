@@ -2,7 +2,11 @@
 //! goes on in which one. What was said lies with the tool or in Orchard's private folder, never here.
 
 use orchard_core::same_agent::{self, Agent, Facts, Why};
-use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+use sqlx::{
+    Result, Row, Sqlite, SqliteConnection,
+    query::Query,
+    sqlite::{SqliteArguments, SqliteRow},
+};
 
 use crate::{
     Store,
@@ -24,6 +28,8 @@ pub struct Conversation {
     pub session: Option<String>,
     /// The model that its tool asks for, if the tool said it.
     pub model: Option<String>,
+    /// It is certain that its agent has its whole assignment there.
+    pub has_brief: bool,
 }
 
 /// What is true of the run that begins now.
@@ -45,7 +51,7 @@ pub struct WhoGoesOn {
 }
 
 /// The run before this one that got as far as having an agent. One that never did changed nothing.
-const LAST: &str = "SELECT r.*, c.person, c.state='kept' AND c.read_brief=1
+const LAST: &str = "SELECT r.*, c.person, c.state='kept' AND c.brief<>'none'
             AND c.session IS NOT NULL AS is_kept,
         c.session, p.redo_after>=r.generation AS begins_anew, w.stopped=1
             AND (r.aside_files IS NOT NULL OR r.process_group IS NULL) AS is_over,
@@ -53,7 +59,7 @@ const LAST: &str = "SELECT r.*, c.person, c.state='kept' AND c.read_brief=1
             AND coalesce(r.reason,'') NOT IN ('limit','signed_out','connection')
             AND NOT EXISTS (SELECT 1 FROM reached e WHERE e.space=r.space AND e.phase=r.phase
                 AND e.generation=r.generation) AS was_stuck,
-c.model AS had,
+        c.model AS had, coalesce(c.brief='arrived',0) AS has_brief,
         (SELECT coalesce(sum(min(length(l.text),?4)+min(length(coalesce(l.whole,l.step,'')),?4)),0)
             FROM log_lines l JOIN runs o USING(space,phase,generation)
             WHERE o.space=r.space AND o.phase=r.phase AND o.conversation=r.conversation) AS length
@@ -80,6 +86,7 @@ fn conversation(row: &SqliteRow, model: &str) -> Result<Conversation> {
         account: row.try_get("account")?,
         session: row.try_get("session")?,
         model: row.try_get(model)?,
+        has_brief: row.try_get("has_brief")?,
     })
 }
 
@@ -231,15 +238,17 @@ impl Store {
         Ok(())
     }
 
-    /// The agent got every part of its whole assignment in this conversation, so the next run can leave
-    /// out what it knows. Whoever never got it has nothing to go on with.
+    /// The agent asked for every part of its whole assignment in this conversation. Whoever never did has
+    /// nothing to go on with. Whether the last part arrived is not known yet.
     pub async fn read_its_brief(&self, worker: &Worker) -> Result<()> {
-        let read = sqlx::query(
-            "UPDATE conversations SET read_brief=1 WHERE space=?1 AND phase=?2 AND read_brief=0
-            AND began=(SELECT conversation FROM runs WHERE space=?1 AND phase=?2 AND generation=?3)",
-        );
-        let read = read.bind(&worker.space).bind(&worker.phase);
-        self.change(read.bind(worker.generation)).await?;
+        self.change(brief_is(worker, "given", "none")).await?;
+        Ok(())
+    }
+
+    /// It is certain that all of it is in this conversation, so the next run can leave out what its agent
+    /// knows.
+    pub async fn brief_arrived(&self, worker: &Worker) -> Result<()> {
+        self.change(brief_is(worker, "arrived", "given")).await?;
         Ok(())
     }
 
@@ -282,7 +291,8 @@ impl Store {
             self.change(sqlx::query(&leave).bind(space)).await?;
         }
         let rows = sqlx::query(
-            "SELECT space, phase, began AS conversation, account, session, NULL AS had
+            "SELECT space, phase, began AS conversation, account, session, NULL AS had,
+                0 AS has_brief
             FROM conversations WHERE space=? AND state='leaves' ORDER BY rowid",
         )
         .bind(space)
@@ -300,6 +310,22 @@ impl Store {
         self.change(gone).await?;
         Ok(())
     }
+}
+
+fn brief_is<'q>(
+    worker: &'q Worker,
+    now: &'q str,
+    before: &'q str,
+) -> Query<'q, Sqlite, SqliteArguments<'q>> {
+    sqlx::query(
+        "UPDATE conversations SET brief=?4 WHERE space=?1 AND phase=?2 AND brief=?5
+        AND began=(SELECT conversation FROM runs WHERE space=?1 AND phase=?2 AND generation=?3)",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .bind(now)
+    .bind(before)
 }
 
 fn is_same<'r, T>(one: &'r SqliteRow, other: &'r SqliteRow, column: &str) -> Result<bool>
@@ -346,6 +372,7 @@ async fn begin(
         account,
         session: None,
         model: None,
+        has_brief: false,
     };
     Ok(WhoGoesOn {
         agent,
