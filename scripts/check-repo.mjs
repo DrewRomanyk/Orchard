@@ -166,6 +166,7 @@ function checkChoice() {
     [["contracts/waits/cases.json"], all, ["contracts"]],
     [["scripts/callers.mjs"], [], ["callers"], []],
     [["scripts/join.test.mjs"], [], ["join"], []],
+    [["scripts/tidy.test.mjs"], [], ["tidy"], []],
     [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
     [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
@@ -177,11 +178,11 @@ function checkChoice() {
     [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
     [["web/src/api/generated.ts"], [], ["page", "web"], EVERY_SPEC],
     ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
-      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"], EVERY_SPEC, EVERY_KIND]),
+      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"], EVERY_SPEC, EVERY_KIND]),
   ]) {
     const need = whatToCheck(files, uses);
     assert.deepEqual(need.rust, rust, files.join());
-    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"].filter(name => need[name]), others, files.join());
+    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"].filter(name => need[name]), others, files.join());
     assert.deepEqual(need.kinds, kinds.toSorted(), files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }

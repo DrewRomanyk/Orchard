@@ -43,14 +43,18 @@ fn branch_of(orchard: &Orchard, place: &Place, task: &str) -> String {
 fn until_it_starts(orchard: &Orchard, what: &str, task: &str) {
     let began = Instant::now();
     loop {
-        let (path, body) = start(&orchard.task(task), "Implement");
+        let page = orchard.task(task);
+        let (path, body) = start(&page, "Implement");
         let (status, answer) = orchard.try_tap(&path, &body).expect("Orchard answers");
         if status == 200 {
             return;
         }
         assert!(
             began.elapsed() < Duration::from_secs(30),
-            "{what}: refused with {status} {answer}"
+            "{what}: refused with {status} {answer} after {:?}. POST {path} {body}. Base problem: {}. Waits: {}",
+            began.elapsed(),
+            phase(&page, "Implement")["baseProblem"],
+            page["plan"]["waits"]
         );
         sleep(Duration::from_millis(40));
     }
@@ -2764,10 +2768,20 @@ fn a_commit_that_is_gone_hides_no_other_merge() {
     assert_eq!(orchard.task(&chimes)["stage"], "on_its_way");
 }
 
+fn before_fetch(place: &Place, project: &str, does: &str) {
+    place.before_git(&format!(
+        r#"case "$GIT_DIR" in */projects/{project}.git)
+            case " $* " in *" --update-shallow "*) {does};; esac;;
+        esac"#
+    ));
+}
+
 /// Git takes as long as it likes to read one of two repositories.
 #[test]
 fn a_slow_repository_holds_up_only_what_waits_for_it() {
-    let (place, other) = (Place::new(), Place::new());
+    // Both paths contain the slow project's ID, as a random folder name sometimes does.
+    let place = Place::at(tempfile::Builder::new().prefix("j1").tempdir().unwrap());
+    let other = Place::new();
     scripts(&place);
     scripts(&other);
     place.before_git("");
@@ -2775,6 +2789,7 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     let limited = Some(("ORCHARD_PATIENCE", limit.to_str().unwrap()));
     let orchard = Orchard::start_as(&place, limited);
     let slow = orchard.add_project_with(&place, &json!([]));
+    assert_eq!(slow, "j1");
     let alarms = orchard.add_task(&slow, "Alarms");
     let quick = orchard.add_project_with(&other, &json!([]));
     let [bells, chimes, doors] =
@@ -2788,12 +2803,11 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
 
     let marker = place.path("slow");
     std::fs::write(&marker, "").unwrap();
-    place.before_git(&format!(
-        "case \"$GIT_DIR $*\" in *{slow}*--update-shallow*)
-            while [ -e {} ]; do sleep 0.1; done;;
-        esac",
-        marker.display()
-    ));
+    before_fetch(
+        &place,
+        &slow,
+        &format!("while [ -e '{}' ]; do sleep 0.1; done", marker.display()),
+    );
     // This one asks the slow repository, and goes on asking after it was refused.
     let (path, body) = start(&orchard.task(&doors), "Implement");
     let began = Instant::now();
@@ -2855,11 +2869,11 @@ impl Slow {
     }
 
     fn each_read(&self, place: &Place, does: &str) {
-        place.before_git(&format!(
-            "case \"$GIT_DIR $*\" in *{}*--update-shallow*) echo read >> '{}'; {does};; esac",
-            self.project,
-            self.reads.display(),
-        ));
+        before_fetch(
+            place,
+            &self.project,
+            &format!("echo read >> '{}'; {does}", self.reads.display()),
+        );
     }
 
     fn count(&self) -> usize {
