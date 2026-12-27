@@ -1,16 +1,21 @@
 //! Whether the agent of a run goes on in its own conversation, and what goes when that is over. The
 //! rule is in [`orchard_core::same_agent`], and the store decides by it once for each run.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use orchard_core::same_agent::{Agent, Why};
 use orchard_runner::{Adapter, Conversation, Ended, Ending as Exit, Failure, Person as Said};
 use orchard_store::{Conversation as Kept, Now, WhoGoesOn, Worker};
 
-use tokio::sync::watch;
+use tokio::{sync::watch, time::Instant};
 
-use super::{Orchard, Reply, SPACE, blocking, runner, runs::Why as Told};
+use super::{Orchard, Reply, SPACE, blocking, fault, runner, runs::Why as Told};
 use crate::secret::{hash, random};
+
+/// How long a step waits until the run before is over. That one can talk for half a minute after its
+/// result and needs a moment to end, and then Orchard puts its last edits aside.
+const LAST_RUN: Duration = Duration::from_secs(60);
+const LOOK_AGAIN: Duration = Duration::from_millis(200);
 
 /// What one start of an agent has to know about it.
 #[derive(Clone, Debug)]
@@ -19,6 +24,8 @@ pub(super) struct Talk {
     pub kept: Option<Conversation>,
     /// It goes on with it.
     pub goes_on: bool,
+    /// Its agent worked on this step there before. Otherwise it knows the task from an earlier step.
+    pub began_step: bool,
     /// Its agent surely has its whole assignment there, so its brief tells only what is new.
     pub has_brief: bool,
     /// The model that it had. The tool does not take the same one by itself.
@@ -49,6 +56,10 @@ fn new_id() -> String {
     )
 }
 
+fn is_to_end(told: &watch::Receiver<Option<Told>>) -> bool {
+    told.borrow().is_some()
+}
+
 impl Orchard {
     /// Decides it for this run, right before its agent gets ready. `who` is what the tool said about
     /// itself. `None` if the run is over.
@@ -58,6 +69,7 @@ impl Orchard {
         account: &str,
         who: Option<&String>,
         adapter: &Arc<dyn Adapter>,
+        told: &mut watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
         let keeps = adapter.goes_on();
         let person = match keeps {
@@ -66,23 +78,48 @@ impl Orchard {
         };
         let last = self.store.last_conversation(worker).await?;
         let last = last.filter(|last| keeps && last.account == account);
+        if last.is_some() {
+            self.until_last_is_over(worker, told).await?;
+        }
         let had = match last {
-            Some(last) => {
+            // Asking a tool can take as long as closing Orchard may.
+            Some(last) if !is_to_end(told) => {
                 let (adapter, last) = (adapter.clone(), self.as_kept(&last, true));
-                blocking(move || adapter.model_of(&last)).await?
+                let model = blocking(move || adapter.model_of(&last)).await?;
+                fault::point("model looked up");
+                model
             }
-            None => None,
+            _ => None,
         };
         let now = Now {
             keeps,
             person: person.as_deref(),
             had: had.as_deref(),
         };
-        let Some(decided) = self.store.decide_agent(worker, now).await? else {
+        let decided = self.store.decide_agent(worker, now, || is_to_end(told));
+        let Some(decided) = decided.await? else {
             return Ok(None);
         };
         let talk = self.talk(worker, adapter, decided, person).await?;
         Ok(Some(talk))
+    }
+
+    /// The next step can begin right after the owner accepted a result, and its agent may still say its last
+    /// words then. Two must never talk in one conversation, so this waits, but not for ever: later a new
+    /// agent begins. Nor does it wait once this run is to end.
+    async fn until_last_is_over(
+        &self,
+        worker: &Worker,
+        told: &mut watch::Receiver<Option<Told>>,
+    ) -> Reply<()> {
+        let until = Instant::now() + fault::limit("last run", LAST_RUN);
+        while !self.store.last_is_over(worker).await? && Instant::now() < until {
+            tokio::select! {
+                () = tokio::time::sleep(LOOK_AGAIN) => {}
+                _ = told.wait_for(Option::is_some) => break,
+            }
+        }
+        Ok(())
     }
 
     /// The same run with a new agent, if its tool could not go on and did nothing. `None` if that is not
@@ -137,8 +174,7 @@ impl Orchard {
         (why, now): (Why, Now<'_>),
         told: &watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
-        let is_to_end = || told.borrow().is_some();
-        let decided = self.store.begin_anew(worker, why, now, is_to_end);
+        let decided = self.store.begin_anew(worker, why, now, || is_to_end(told));
         let Some(decided) = decided.await? else {
             return Ok(None);
         };
@@ -157,6 +193,10 @@ impl Orchard {
         let model = decided.conversation.as_ref();
         let has_brief = goes_on && model.is_some_and(|one| one.has_brief);
         let model = model.and_then(|one| one.model.clone());
+        let began_step = match goes_on {
+            true => (self.store.known(worker).await?).is_some_and(|known| known.began_step),
+            false => false,
+        };
         let mut kept = (decided.conversation.as_ref()).map(|one| self.as_kept(one, goes_on));
         if let Some(new) = kept.as_mut().filter(|_| !goes_on && adapter.takes_an_id()) {
             // Known before the agent starts, so nothing of it is ever kept without a name.
@@ -167,6 +207,7 @@ impl Orchard {
         Ok(Talk {
             kept,
             goes_on,
+            began_step,
             has_brief,
             model: model.filter(|_| goes_on),
             person,

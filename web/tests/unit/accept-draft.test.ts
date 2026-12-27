@@ -63,5 +63,7 @@ test("where a text changed is said in words, and a name from a pack cannot pass 
   assert.equal(at("workflow", "phases", "constructor"), "constructor");
   assert.equal(at("skills", "review", "text"), "The skill review");
   assert.equal(at("workflow", "phases", "order"), "the phases and their order");
+  assert.equal(at("workflow", "phases", "Fix", "phase"), "Fix, which phase it belongs to");
+  assert.equal(at("workflow", "phases", "Verify", "ownAgent"), "Verify, whether it gets a new agent");
   assert.equal(at("workflow"), "The workflow");
 });

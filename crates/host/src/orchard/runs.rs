@@ -101,6 +101,19 @@ pub const GOES_ON: &str = concat!(
      After success end your turn."
 );
 
+/// For the same agent when it begins the next step of its phase.
+pub const NEXT_STEP: &str = concat!(
+    "You go on as the same Orchard worker on the same task, now with another step of it, in a new run. \
+     Your last run is over. ",
+    the_tools!(),
+    " At first get_brief tells which step this is and only what is new to you, or everything if Orchard \
+     is not certain that you have the rest. Work only in this folder. It is a new one with the work \
+     that was accepted: the one before is gone, and so are edits that you had not saved. Only what \
+     this run lets you read, write and call counts, whatever stands earlier in this conversation. \
+     Checkpoint with save_progress. End as before with finish_phase, request_help or wait_for. \
+     After success end your turn."
+);
+
 pub const LEAD: &str = concat!(
     "You are the Lead of one Orchard project. ",
     the_tools!(),
@@ -647,7 +660,12 @@ enum Started {
 
 fn talking(assignment: Assignment, talk: &Talk) -> Assignment {
     Assignment {
-        task: if talk.goes_on { GOES_ON } else { WORKER }.into(),
+        task: match (talk.goes_on, talk.began_step) {
+            (true, true) => GOES_ON,
+            (true, false) => NEXT_STEP,
+            (false, _) => WORKER,
+        }
+        .into(),
         model: assignment.model.or_else(|| talk.model.clone()),
         conversation: talk.kept.clone(),
         ..assignment
@@ -877,7 +895,7 @@ impl Orchard {
         let mut talk = None;
         if standing.is_for.task().is_some() {
             talk = self
-                .who_goes_on(worker, account, who.as_ref(), &adapter)
+                .who_goes_on(worker, account, who.as_ref(), &adapter, told)
                 .await?;
             if talk.is_none() {
                 return Ok(None);
@@ -1234,6 +1252,8 @@ impl Orchard {
                     }
                 }
                 Event::AsksFor(model) => {
+                    // The page shows it, and a gateway could repeat a token here.
+                    let model = self.tokens.hide(&model);
                     if let Err(error) = self.store.conversation_asks_for(worker, &model).await {
                         eprintln!("The model of a conversation was lost: {error}");
                     }
@@ -1297,6 +1317,7 @@ impl Orchard {
         });
     }
 
+    /// Losing it must not change anything else.
     async fn name_model(&self, worker: &Worker, answered: Answered) {
         let asked = answered.instead_of.map(|model| (model, false));
         for (model, answered) in asked.into_iter().chain([(answered.model, true)]) {
@@ -2036,6 +2057,27 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
 #[allow(dead_code)]
 pub(super) mod older_store;
 
+#[test]
+fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
+    let (live, worker) = (Live::default(), run_of("p1"));
+    assert!(!live.gave_sign(&worker, 1, false), "it does not run");
+    let _told = live.add(&worker);
+    assert!(live.last_signs().is_empty());
+    assert!(!live.gave_sign(&worker, 2, true), "the line tells them");
+    assert!(
+        !live.gave_sign(&worker, 3, false),
+        "they heard a moment ago"
+    );
+    assert_eq!(live.last_signs()[&key(&worker)], 3);
+    let mut now = 4;
+    for until in [Deadline::after(Duration::ZERO), Deadline::slept_through()] {
+        lock(&live.0).get_mut(&key(&worker)).unwrap().told_until = Some(until);
+        assert!(live.gave_sign(&worker, now, false));
+        assert!(!live.gave_sign(&worker, now + 1, false));
+        now += 2;
+    }
+}
+
 /// A tool can shorten a long conversation before its agent asks for anything, or while the brief is on its way.
 #[test]
 fn a_brief_with_only_news_says_nothing_about_what_was_shortened() {
@@ -2068,27 +2110,6 @@ fn a_brief_with_only_news_says_nothing_about_what_was_shortened() {
     live.goes_on(&worker, true);
     live.is_shortened(&worker);
     assert!(!live.gets_only_news(&worker, 1), "nothing was asked before");
-}
-
-#[test]
-fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
-    let (live, worker) = (Live::default(), run_of("p1"));
-    assert!(!live.gave_sign(&worker, 1, false), "it does not run");
-    let _told = live.add(&worker);
-    assert!(live.last_signs().is_empty());
-    assert!(!live.gave_sign(&worker, 2, true), "the line tells them");
-    assert!(
-        !live.gave_sign(&worker, 3, false),
-        "they heard a moment ago"
-    );
-    assert_eq!(live.last_signs()[&key(&worker)], 3);
-    let mut now = 4;
-    for until in [Deadline::after(Duration::ZERO), Deadline::slept_through()] {
-        lock(&live.0).get_mut(&key(&worker)).unwrap().told_until = Some(until);
-        assert!(live.gave_sign(&worker, now, false));
-        assert!(!live.gave_sign(&worker, now + 1, false));
-        now += 2;
-    }
 }
 
 #[cfg(test)]

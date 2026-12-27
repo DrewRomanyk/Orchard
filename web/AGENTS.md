@@ -25,7 +25,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 ## The page of a task
 
 - It keeps one shape from the first question to the end: the timeline, what is asked, the design, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
-- Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). No other place may assume it, because the workflow will say it one day.
+- Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). The workflow says it (`partOf`), and a flat list is one phase. Whose agent goes on with a step only the Host knows (`sameAgent`). Never work that out from `sharesAgent` or the last run.
 - The steps of an artifact's bar come from its kind (`steps` in `kind.json`) and the Host says which are reached. The page knows none by name.
 - The conversation of a reviewer is not offered, because what counts is what it found. An address that names it still opens it.
 - Without room for both, a panel has the place of the page and the task stays behind it, unseen ([`routes.tsx`](src/routes.tsx)). What the owner read there still counts, so a newer result has to be read. Its effects are off, and tests see its elements unless they ask for visible ones.
@@ -42,7 +42,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 
 - Draw every text that Orchard did not write with `Inert`, or `Doc` for a design. Never set HTML, never make a link of it, and never use it as a card's title.
 - The Host serves a strict content policy: no inline styles or scripts, no `style` props, nothing from another address.
-- Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner and comes with `Sign` or `Glyph` from [`Glyph.tsx`](src/frame/Glyph.tsx), blue is being worked on. A theme changes no color with a meaning. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
+- Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner and comes with `Sign` or `Glyph` from [`Glyph.tsx`](src/frame/Glyph.tsx), blue is being worked on. A theme changes no color with a meaning. Only `data-states` does, for owners who see red and green alike: there done is blue and working violet. So every state takes its color from `theme.css` and has a sign or a word too. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
 - Write a time with `When` or `useClock`, and words for states in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication".
 - An address is a promise. Never take one away from [`routes.tsx`](src/routes.tsx). Change the page only with `href` and `go`.
 - [`look.ts`](src/ui/look.ts) runs before anything is drawn, so it imports nothing.

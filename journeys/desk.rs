@@ -141,6 +141,8 @@ impl Desk {
             proof: "",
             read_only: false,
             review: false,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {
@@ -151,6 +153,7 @@ impl Desk {
             workflow: "feature",
             snapshot: "{}",
             phases: &PHASES.map(phase),
+            initiative: None,
         };
         self.store.create_task(tap(), task, began).await
     }

@@ -1,6 +1,6 @@
 #!/bin/bash
-# light <command>: runs a small job beside others, in one of four places. While a check runs in the lane
-# there are three, and only one while less than 5 GB of memory is available. Waits if all are taken, and
+# light <command>: runs a small job beside others, in one of six places. While a check runs in the lane
+# or less than 7 GB of memory is available there are three, and below 5 GB only one. Waits if all are taken, and
 # whoever came first is first.
 #   scripts/light mise exec -- cargo test --locked -p orchard-host --test sign-in
 # For single test files, one crate and a review's own cases. All browser tests and Cargo for the whole
@@ -20,7 +20,7 @@ room() {
 inside() {
   local pid=$$
   while [ "${pid:-0}" -gt 1 ]; do
-    [ -z "$(find "/proc/$pid/fd" -lname "$here/light-[1-4].lock" -print -quit 2>/dev/null)" ] || return 0
+    [ -z "$(find "/proc/$pid/fd" -lname "$here/light-[1-6].lock" -print -quit 2>/dev/null)" ] || return 0
     pid=$(sed -n 's/^PPid:\t//p' /proc/"$pid"/status 2>/dev/null)
   done
   return 1
@@ -30,18 +30,19 @@ lane() { { read -r group && { read -r free || true; }; } 2>/dev/null < "$here/la
 # grow. One place always stays, so that nobody waits for memory that something else keeps.
 allowed() {
   local name size
-  most=4
-  ! lane || most=3
+  most=6
   while read -r name size _; do [ "$name" != MemAvailable: ] || break; done < /proc/meminfo
+  ! lane && [ "$size" -ge $((${LIGHT_MUCH_MEMORY:-7} * 1024 * 1024)) ] || most=3
   [ "$size" -ge $((${LIGHT_LEAST_MEMORY:-5} * 1024 * 1024)) ] || most=1
 }
-# Copies of this script from before 2026-12-27 know only places 1 and 2, and count nothing. So this takes the
-# highest one that is free, which leaves those to them, and 3 or 4 only if so many are allowed.
+# Copies of this script from before 2026-12-27 know only places 1 and 2, and count nothing. Those of that day know
+# and count 1 to 4. So this takes the highest one that is free, which leaves the others to them, and one above 2
+# only if so many are allowed.
 take() {
   local held=0 one
   allowed
   n=
-  for one in 1 2 3 4; do
+  for one in 1 2 3 4 5 6; do
     exec 7>"$here/light-$one.lock"
     if ! flock -n 7; then held=$((held + 1))
     elif [ "$one" -le 2 ] || [ "$one" -le "$most" ]; then exec 9>&7; n=$one

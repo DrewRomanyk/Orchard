@@ -221,8 +221,8 @@ if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
 else leftOut.push("The tests of scripts/tidy.mjs");
-if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs", "scripts/lane.test.mjs"]);
-else leftOut.push("The tests of scripts/join.mjs");
+if (need.join) step("Script: join", [process.execPath, "--test", "scripts/join.test.mjs", "scripts/lane.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs"])]);
+else leftOut.push("The tests of scripts/join.mjs, lane.mjs and github");
 
 if (need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
   step("Rust: what reads the page", ["cargo", "test", "--locked", "--all-features", ...READS_THE_PAGE]);

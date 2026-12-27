@@ -34,13 +34,15 @@ pub fn workflows(list: &ProposeTasks, own: &Pack, packs: &[Pack]) -> Workflows {
     let named = list.tasks.iter().filter_map(|line| {
         let id = &line.workflow;
         let kept = packs.iter().find_map(|pack| brief::kept(pack, id, own))?;
-        let phases = kept.workflow.phases.into_iter().map(|phase| WorkflowPhase {
-            name: phase.name,
-            purpose: phase.purpose,
-            proof: phase.proof,
-            read_only: phase.read_only,
-            review: phase.review == Some(true),
-            skills: phase.skills,
+        let phases = kept.workflow.steps.into_iter().map(|step| WorkflowPhase {
+            review: step.is_review(),
+            shares_agent: step.shares_agent(),
+            name: step.name,
+            part_of: step.phase,
+            purpose: step.purpose,
+            proof: step.proof,
+            read_only: step.read_only,
+            skills: step.skills,
         });
         let workflow = Workflow {
             name: kept.workflow.name,
@@ -207,6 +209,8 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         proof: phase.proof.clone(),
         read_only: phase.read_only,
         skills: phase.skills.clone(),
+        part_of: phase.part_of.clone(),
+        shares_agent: phase.shares_agent.then_some(true),
         review: phase.review.then_some(true),
         // A list keeps nothing of it.
         accept: None,

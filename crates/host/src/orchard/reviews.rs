@@ -155,7 +155,7 @@ impl Orchard {
         };
         let own = self.own_pack().await?;
         let kept = kept(&own).ok_or_else(|| nothing_here("workflow for a review"))?;
-        let phases: Vec<_> = (kept.workflow.phases.iter()).map(new_phase).collect();
+        let phases: Vec<_> = (kept.workflow.steps.iter()).map(new_phase).collect();
 
         let _turn = self.owner_turn.lock().await;
         // Another tap can have used the look meanwhile, and so can this one, sent twice.
@@ -198,6 +198,7 @@ impl Orchard {
                 workflow: &kept.workflow.name,
                 snapshot: &kept.text,
                 phases: &phases,
+                initiative: None,
             };
             (task, one.review(!new.checks.is_empty()))
         });
@@ -289,8 +290,8 @@ fn not_offered() -> Refusal {
 fn kept(own: &Pack) -> Option<brief::Kept> {
     let mut pack = own.clone();
     let one = pack.workflows.iter_mut().find(|one| one.id == WORKFLOW)?;
-    for phase in &mut one.phases {
-        phase.review = Some(true);
+    for step in &mut one.steps {
+        step.review = Some(true);
     }
     brief::kept(&pack, WORKFLOW, own)
 }

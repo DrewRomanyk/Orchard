@@ -5,8 +5,8 @@ import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
-import { Glyph, NeedsNumber } from "../frame/Glyph.tsx";
-import { isQuiet, type State } from "../frame/state.ts";
+import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
+import { groupColor, isQuiet, type State } from "../frame/state.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Summary, Title, Wait } from "../ui/parts.tsx";
@@ -18,8 +18,10 @@ import { clock, stateWord, usualHours } from "../ui/words.ts";
 import { AccountsSection } from "./Accounts.tsx";
 import { ArchivedProjects } from "./Archived.tsx";
 import { ConnectedToolsSection } from "./ConnectedTools.tsx";
+import { Size } from "./Files.tsx";
 import { KindsSection } from "./Kinds.tsx";
 import { PacksSection } from "./Packs.tsx";
+import { Wrong } from "./Wrong.tsx";
 
 export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "projects";
 
@@ -34,6 +36,7 @@ const SECTIONS: { label: string; to: string; section: Section }[] = [
 ];
 
 const SCHEMES = { system: "System", light: "Light", dark: "Dark" };
+const STATES = { standard: "Standard", "blue-orange": "Blue and orange" };
 const TEXT_SIZES = { small: "Small", default: "Default", large: "Large" };
 const MOTIONS = { system: "System", reduce: "Reduce" };
 const THEMES = [
@@ -45,6 +48,8 @@ const THEMES = [
   ["dusk", "Dusk"],
   ["plum", "Plum"],
 ] as const;
+
+const CHANGED = { files: [], more: [{ path: "", added: 15, removed: 2 }] };
 
 /** One miniature page of Orchard in a theme and scheme, drawn from the same tokens as the pages. */
 function Preview({ scheme, title, project, state, needs }: {
@@ -72,6 +77,13 @@ function Preview({ scheme, title, project, state, needs }: {
         <span className="flex flex-col gap-1 px-2.5 py-1.5">
           <span className="max-w-[85%] self-end truncate rounded-md rounded-br-sm bg-muted px-2 py-0.5 text-foreground">Ready to ship?</span>
           <span className="truncate text-foreground">Tests pass. Ready for you.</span>
+        </span>
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
+          <span className={groupColor.done}><Sign state="done">Merged</Sign></span>
+          <Sign state="question">Needs you</Sign>
+          <span className="font-semibold"><Wrong>Failed</Wrong></span>
+          <span className={groupColor.working}><Sign state="working">Working</Sign></span>
+          <span className="text-muted-foreground"><Size of={CHANGED} /></span>
         </span>
       </span>
     </span>
@@ -101,23 +113,29 @@ function hourChoices(): Record<"12" | "24", string> {
   return { 12: clock(at, 12, at), 24: clock(at, 24, at) };
 }
 
-function Setting({ name, children }: { name: string; children: (names: { "aria-labelledby": string }) => ReactNode }) {
+function Setting({ name, about, children }: { name: string; about?: string; children: (names: { "aria-labelledby": string; "aria-describedby"?: string }) => ReactNode }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 py-4 first:pt-0">
-      <h2 id={id} className="text-sm font-semibold">{name}</h2>
-      {children({ "aria-labelledby": id })}
+      <div className="min-w-0 max-w-96">
+        <h2 id={id} className="text-sm font-semibold">{name}</h2>
+        {about && <p id={`${id}-about`} className="text-sm text-muted-foreground">{about}</p>}
+      </div>
+      {children({ "aria-labelledby": id, ...(about && { "aria-describedby": `${id}-about` }) })}
     </section>
   );
 }
 
 function Appearance() {
-  const { scheme, theme = "orchard", text, motion, hours } = useSettings();
+  const { scheme, theme = "orchard", states, text, motion, hours } = useSettings();
   const group = useId();
   return (
     <div className="grid divide-y divide-border">
       <Setting name="Light or dark">
         {(names) => <Segmented {...names} options={SCHEMES} value={scheme ?? "system"} onValueChange={(next) => choose({ scheme: next === "system" ? undefined : next })} />}
+      </Setting>
+      <Setting name="Colors for states" about="Blue and orange is for people who see red and green alike. The signs stay the same.">
+        {(names) => <Segmented {...names} options={STATES} value={states ?? "standard"} onValueChange={(next) => choose({ states: next === "standard" ? undefined : next })} />}
       </Setting>
       <Setting name="Theme">
         {(names) => (

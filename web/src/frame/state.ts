@@ -93,9 +93,9 @@ export const phaseColor = ({ id, status }: TaskSummary["phases"][number], needs:
   (needs.has(id) ? "bg-needs" : status === "done" ? "bg-done" : status === "working" ? "bg-working" : "bg-border");
 
 const LATER = "border-input opacity-60";
-/** Its dot in a row of phases, which is a ring until something happens there. */
+/** Its dot in a row of phases, which is a ring until something happens there. The shape says the same as the color: half is at work, a corner up needs the owner. */
 export const phaseDot = ({ id, status }: TaskSummary["phases"][number], needs: Set<string | undefined>): string =>
-  (needs.has(id) ? "border-needs bg-needs-fill" : status === "done" ? "border-done bg-done" : status === "working" ? "border-working bg-working" : LATER);
+  (needs.has(id) ? "rotate-45 rounded-none border-needs bg-needs-fill" : status === "done" ? "border-done bg-done" : status === "working" ? "border-working bg-linear-to-r from-working from-50% to-transparent to-50%" : LATER);
 export const mergedColor = (merged: boolean): string => (merged ? "border-done bg-done" : LATER);
 
 /** Where a task stands in a list of work, in the order of the list. What a Lead looks at, and what was accepted and is not finished yet, is being worked on too. */

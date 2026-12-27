@@ -8,9 +8,10 @@ mod desk;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
-    Asks, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid, LeadStatus, NO_RESET,
-    NewFolder, Order, Process, Progress, Reach, ReadAt, Refusal, Reported, Role, Saving, TalkShown,
-    TalkState, TalkView, Tapped, ThreadForLead, ThreadView, UpTo, Word, Worker,
+    Aim, Asks, Away, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid,
+    LeadStatus, NO_RESET, NewFolder, Order, Process, Progress, Reach, ReadAt, Refusal, Reported,
+    Role, Saving, TalkShown, TalkState, TalkView, Tapped, ThreadForLead, ThreadPlace, ThreadView,
+    UpTo, WishedIn, Word, Worker,
 };
 use sqlx::Result;
 
@@ -690,6 +691,7 @@ async fn a_lead_reads_a_thread_as_far_as_the_owner_handed_it_over() -> Result<()
     let hand = |says, thread, newest| Word {
         says,
         thread: Some(UpTo { thread, newest }),
+        initiative: None,
     };
     let write = async |tap, word, shown| {
         let wrote = store.write_to_lead(tap, project, Some(word), shown, "base", order());
@@ -772,6 +774,7 @@ async fn a_thread_handed_over_again_reaches_as_far_as_it_ever_did() -> Result<()
             thread: &id,
             newest,
         }),
+        initiative: None,
     };
     let shown = TalkShown::default();
     let wrote = store.write_to_lead(tap(), project, Some(hand(late)), shown, "base", order());
@@ -803,19 +806,26 @@ async fn a_thread_that_was_put_away_comes_back_by_a_tap_or_with_the_next_message
     let store = &desk.store;
     let (id, agent) = desk.begin("One", order()).await?;
     let (other, _) = desk.begin("Two", order()).await?;
-    let put = async |tap, newest, away| store.put_away(tap, &id, newest, away).await;
+    let settled = Some(Away::Settled);
+    let put = async |tap, newest, away| {
+        let on_page = TalkShown {
+            newest,
+            ..shown(&desk.thread(&id).await?)
+        };
+        store.put_away(tap, &id, on_page, away).await
+    };
     let is_away = async || -> Result<bool> { Ok(desk.thread(&id).await?.away.is_some()) };
     let asked = desk.thread(&id).await?.newest;
-    assert_eq!(put(tap(), asked, true).await?, Refusal::Outdated.into());
+    assert_eq!(put(tap(), asked, settled).await?, Refusal::Outdated.into());
     desk.answers(&agent, "First").await?;
     desk.finishes(&agent).await?;
     desk.is_gone(&agent).await?;
-    assert_eq!(put(tap(), asked, true).await?, Refusal::Outdated.into());
+    assert_eq!(put(tap(), asked, settled).await?, Refusal::Outdated.into());
     let newest = desk.thread(&id).await?.newest;
     let before = desk.thread(&id).await?;
 
     let cursor = store.changes("home", None).await?.cursor;
-    done(put(named("away"), newest, true).await?);
+    done(put(named("away"), newest, settled).await?);
     assert!(is_away().await?);
     let changes = store.changes("home", Some(cursor)).await?;
     assert_eq!(
@@ -823,14 +833,14 @@ async fn a_thread_that_was_put_away_comes_back_by_a_tap_or_with_the_next_message
         (vec![id.clone()], false)
     );
     assert!(desk.thread(&other).await?.away.is_none());
-    done(put(tap(), newest, false).await?);
+    done(put(tap(), newest, None).await?);
     assert_eq!(desk.thread(&id).await?, before, "nothing else changed");
     // The first tap arrives once more, and it is an old one.
-    let again = put(named("away"), newest, true).await?;
+    let again = put(named("away"), newest, settled).await?;
     assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
     assert!(!is_away().await?);
 
-    done(put(tap(), newest, true).await?);
+    done(put(tap(), newest, settled).await?);
     let next = done(desk.write(&id, Some("Another one")).await?)
         .unwrap()
         .worker;
@@ -839,9 +849,213 @@ async fn a_thread_that_was_put_away_comes_back_by_a_tap_or_with_the_next_message
     store.end_run(&next, Ending::Lost, "", None).await?;
     desk.is_gone(&next).await?;
     let view = desk.thread(&id).await?;
-    done(put(tap(), view.newest, true).await?);
+    done(put(tap(), view.newest, settled).await?);
     assert_eq!(desk.thread(&id).await?.waits, view.waits);
-    let missing = store.put_away(tap(), "h9", newest, true).await?;
+    // A page that shows an earlier run, or this one still at work, does not know how it ended.
+    let on_page = shown(&view);
+    let (earlier, at_work) = (
+        TalkShown {
+            generation: on_page.generation - 1,
+            ..on_page
+        },
+        TalkShown {
+            working: true,
+            ..on_page
+        },
+    );
+    done(put(tap(), view.newest, None).await?);
+    for behind in [earlier, at_work] {
+        let not = store.put_away(tap(), &id, behind, settled).await?;
+        assert_eq!(not, Refusal::Outdated.into(), "{behind:?}");
+    }
+    let missing = store.put_away(tap(), "h9", on_page, settled).await?;
     assert_eq!(missing, Refusal::Missing.into());
+    Ok(())
+}
+
+/// What the page needs to group its list, and what makes a thread come back. The time is played.
+#[tokio::test]
+async fn a_snoozed_thread_comes_back_in_time_or_with_the_next_word() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (id, agent) = desk.begin("One", order()).await?;
+    let (other, second) = desk.begin("Two", order()).await?;
+    desk.answers(&second, "Yes").await?;
+    desk.finishes(&second).await?;
+    desk.is_gone(&second).await?;
+    let place = async |now| -> Result<ThreadPlace> { Ok(desk.thread(&id).await?.place(now)) };
+    assert_eq!(place(0).await?, ThreadPlace::Working);
+    desk.answers(&agent, "First").await?;
+    assert_eq!(place(0).await?, ThreadPlace::Working, "it may say more");
+    desk.finishes(&agent).await?;
+    desk.is_gone(&agent).await?;
+    assert_eq!(place(0).await?, ThreadPlace::Yours);
+
+    let on_page = shown(&desk.thread(&id).await?);
+    let snooze = Some(Away::Snoozed(100));
+    done(
+        store
+            .put_away(named("snooze"), &id, on_page, snooze)
+            .await?,
+    );
+    assert_eq!(place(99).await?, ThreadPlace::Snoozed(100));
+    assert_eq!(place(100).await?, ThreadPlace::Yours, "also before a sweep");
+    let running = desk.thread(&id).await?.run.generation;
+    let longer = Some(Away::Snoozed(200));
+    let beside = shown(&desk.thread(&other).await?);
+    done(store.put_away(tap(), &other, beside, longer).await?);
+    let cursor = store.changes("home", None).await?.cursor;
+    assert!(!store.wake_threads("home", 99).await?);
+    assert_eq!(place(99).await?, ThreadPlace::Snoozed(100));
+    assert!(store.wake_threads("home", 100).await?);
+    assert!(!store.wake_threads("home", 100).await?, "only once");
+    let changes = store.changes("home", Some(cursor)).await?;
+    assert_eq!(
+        changes.threads,
+        std::slice::from_ref(&id),
+        "open pages hear of it"
+    );
+    assert_eq!(desk.thread(&other).await?.away, longer, "not over yet");
+    done(store.put_away(tap(), &other, beside, None).await?);
+    // Somebody sets the clock back. It has been back already.
+    assert_eq!(place(5).await?, ThreadPlace::Yours);
+    let view = desk.thread(&id).await?;
+    assert_eq!(view.run.generation, running, "nothing starts");
+    // Newer ones can stand above it, so it says that it is back until a page showed it.
+    assert_eq!((view.back, view.unread), (Some(100), true));
+    assert!(store.see_thread("home", &id, on_page.newest - 1).await?);
+    assert_eq!(desk.thread(&id).await?.back, Some(100));
+    assert!(store.see_thread("home", &id, on_page.newest).await?);
+    assert_eq!(desk.thread(&id).await?.back, None);
+    assert_eq!(place(5).await?, ThreadPlace::Yours);
+    // The tap arrives once more, and it is an old one.
+    let again = store
+        .put_away(named("snooze"), &id, on_page, snooze)
+        .await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    assert_eq!(place(5).await?, ThreadPlace::Yours);
+
+    // Each choice takes the place of the one before. What is settled waits for no time.
+    let put = async |away| store.put_away(tap(), &id, on_page, away).await;
+    done(put(snooze).await?);
+    done(put(Some(Away::Snoozed(300))).await?);
+    assert_eq!(place(200).await?, ThreadPlace::Snoozed(300));
+    done(put(Some(Away::Settled)).await?);
+    assert!(!store.wake_threads("home", i64::MAX).await?);
+    assert_eq!(place(i64::MAX).await?, ThreadPlace::Settled);
+    assert_eq!(desk.thread(&other).await?.away, None);
+
+    // The owner writes in it, and the agent ends without a word. That must not stay out of sight.
+    done(put(Some(Away::Snoozed(300))).await?);
+    let next = done(desk.write(&id, Some("Go on")).await?).unwrap().worker;
+    assert_eq!(place(0).await?, ThreadPlace::Working);
+    store.end_run(&next, Ending::Lost, "", None).await?;
+    desk.is_gone(&next).await?;
+    assert_eq!(place(0).await?, ThreadPlace::Yours);
+    // They put that away too and ask for another try, which writes no message at all.
+    for away in [Away::Snoozed(300), Away::Settled] {
+        let on_page = shown(&desk.thread(&id).await?);
+        done(store.put_away(tap(), &id, on_page, Some(away)).await?);
+        let next = done(desk.write(&id, None).await?).unwrap().worker;
+        assert_eq!(place(0).await?, ThreadPlace::Working);
+        store.end_run(&next, Ending::Failed, "", None).await?;
+        desk.is_gone(&next).await?;
+        assert_eq!(place(0).await?, ThreadPlace::Yours, "{away:?}");
+        // On another device the page still shows how the run before it ended.
+        let late = store.put_away(tap(), &id, on_page, Some(away)).await?;
+        assert_eq!(late, Refusal::Outdated.into(), "{away:?}");
+    }
+    Ok(())
+}
+
+/// What the owner had put away is settled now, and what they snooze from then on is kept. But a run
+/// that began in it later can have failed, and number 57 said that to nobody.
+#[tokio::test]
+async fn data_of_number_57_keeps_what_was_put_away() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let (id, agent) = desk.begin("One", order()).await?;
+    desk.answers(&agent, "First").await?;
+    desk.finishes(&agent).await?;
+    desk.is_gone(&agent).await?;
+    let (failed, agent) = desk.begin("Two", order()).await?;
+    desk.store.end_run(&agent, Ending::Failed, "", None).await?;
+    desk.is_gone(&agent).await?;
+    let next = done(desk.write(&failed, None).await?).unwrap().worker;
+    desk.store.end_run(&next, Ending::Failed, "", None).await?;
+    desk.is_gone(&next).await?;
+    let on_page = shown(&desk.thread(&id).await?);
+    let settled = Some(Away::Settled);
+    done(desk.store.put_away(tap(), &id, on_page, settled).await?);
+    let also = shown(&desk.thread(&failed).await?);
+    done(desk.store.put_away(tap(), &failed, also, settled).await?);
+    let before = "UPDATE runs SET started_at='2999' WHERE generation=2;
+        DROP TRIGGER threads_away_update; ALTER TABLE threads_away DROP COLUMN back;
+        ALTER TABLE threads_away DROP COLUMN until; DROP TABLE wished_in;
+        PRAGMA user_version = 57;";
+    sqlx::raw_sql(before).execute(&desk.raw).await?;
+    desk.restart().await?;
+    let version = sqlx::query_scalar("PRAGMA user_version");
+    let version: i64 = version.fetch_one(&desk.raw).await?;
+    assert!(
+        version > 57,
+        "an Orchard of number 57 would show it as settled"
+    );
+    assert_eq!(desk.thread(&id).await?.place(0), ThreadPlace::Settled);
+    assert_eq!(desk.thread(&failed).await?.place(0), ThreadPlace::Yours);
+    let snooze = Some(Away::Snoozed(9));
+    done(desk.store.put_away(tap(), &id, on_page, snooze).await?);
+    assert_eq!(desk.thread(&id).await?.place(0), ThreadPlace::Snoozed(9));
+    Ok(())
+}
+
+/// The owner says with their wish in which initiative they want it. The Lead reads that, and
+/// nothing is in it before they accept a task there.
+#[tokio::test]
+async fn a_wish_names_the_initiative_that_the_owner_chose_for_it() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let project = &desk.project;
+    done((store.set_lead(tap(), project, Some("codex"), false, None, None)).await?);
+    let aim = Aim {
+        name: "Quiet nights",
+        goal: "",
+        reached_when: "",
+        wanted_by: None,
+    };
+    let it = done(store.create_initiative(tap(), project, aim).await?);
+    let elsewhere = new_project(store).await?;
+    let foreign = done(store.create_initiative(tap(), &elsewhere, aim).await?);
+    let wish = |says, initiative| Word {
+        says,
+        thread: None,
+        initiative: Some(initiative),
+    };
+    let nothing = TalkShown::default();
+    let write = async |tap, word| {
+        let wrote = store.write_to_lead(tap, project, Some(word), nothing, "base", order());
+        wrote.await
+    };
+    for (says, initiative, why) in [
+        (" ", &*it, Refusal::NoteNeeded),
+        ("Do it", "i99", Refusal::Missing),
+        ("Do it", &*foreign, Refusal::Missing),
+    ] {
+        assert_eq!(write(tap(), wish(says, initiative)).await?, why.into());
+    }
+    assert_eq!(store.talk_before("home", project, None, 9).await?, []);
+    let lead = done(write(named("wish"), wish("Do it", &it)).await?);
+    let again = write(named("wish"), wish("Do it", &it)).await?;
+    assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+    let other = write(named("wish"), "Do it".into()).await?;
+    assert!(matches!(other, Tapped::Refused(_)), "{other:?}");
+    let talk = store.talk_for_lead(&lead.unwrap().worker, 20).await?;
+    let wished = talk.unwrap().lines[0].initiative.clone();
+    let named = WishedIn {
+        initiative: it.clone(),
+        name: "Quiet nights".into(),
+    };
+    assert_eq!(wished, Some(named));
+    let view = store.initiative("home", &it).await?.unwrap();
+    assert!(view.tasks.is_empty());
     Ok(())
 }

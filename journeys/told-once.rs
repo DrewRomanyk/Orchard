@@ -99,6 +99,8 @@ impl Desk {
             proof: "",
             read_only,
             review: false,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {
@@ -109,6 +111,7 @@ impl Desk {
             workflow: "w",
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
+            initiative: None,
         };
         let task = done(one.create_task(tap(), task, None).await?);
         let shown = Approve {
