@@ -1743,12 +1743,16 @@ fn a_host_that_goes_leaves_no_agent_behind() {
 }
 
 /// The agent of a call to `go` that is not over yet. Only the program of that call knows it.
-fn begun_only(shop: &Workshop) -> String {
+fn begun_only(shop: &Workshop) -> Begun {
     let began = Instant::now();
     loop {
         if let Ok(agent) = fs::read_to_string(shop.place.path("begun")) {
             assert!(lives(&agent));
             assert!(shop.notes()["agent"].is_null());
+            let agent = Begun {
+                started: started(&agent),
+                agent,
+            };
             fs::write(shop.place.path("looked"), "").unwrap();
             return agent;
         }
@@ -1824,7 +1828,6 @@ fn a_start_breaks_off(how: &str) {
         let task = shop.host.task(&task);
         assert_eq!(phase(&task, "Implement")["run"]["generation"], 1);
         assert_eq!(shop.starts(), 1);
-        end_what_is_left(&agent);
         shop.host.stop();
         return;
     }
@@ -1862,9 +1865,8 @@ fn an_agent_whose_start_was_refused_ends_with_it() {
     let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
     let says = "The plugin workshop did not start the agent. It says: It has no room.";
     assert!(why.contains(says), "{why}");
-    match cfg!(target_os = "macos") {
-        true => end_what_is_left(&agent),
-        false => assert!(!lives(&agent), "it goes on after its start was refused"),
+    if !cfg!(target_os = "macos") {
+        assert!(!lives(&agent), "it goes on after its start was refused");
     }
     shop.until_clean();
     assert_eq!(shop.starts(), 1);
@@ -2475,14 +2477,38 @@ fn nobody_goes_back_while_an_agent_of_the_newer_orchard_works() {
     assert_eq!(shop.place.rows(number), [older.to_string()]);
 }
 
-/// Only what the test itself was told of, if a Mac let it go on.
-fn end_what_is_left(agent: &str) {
-    if lives(agent) {
-        let done = std::process::Command::new("kill")
-            .args(["-KILL", agent])
-            .status();
-        assert!(done.unwrap().success());
+/// The agent of a start that broke off. It ends with the test, also with one that fails.
+struct Begun {
+    agent: String,
+    /// Another process can have its number later.
+    started: String,
+}
+
+impl std::ops::Deref for Begun {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.agent
     }
+}
+
+impl Drop for Begun {
+    fn drop(&mut self) {
+        if !self.started.is_empty() && started(&self.agent) == self.started {
+            let kill = ["-KILL", &self.agent];
+            let _ = std::process::Command::new("kill").args(kill).status();
+        }
+    }
+}
+
+/// Nothing if it has ended, or if nobody can tell.
+fn started(process: &str) -> String {
+    let asked = std::process::Command::new("ps")
+        .args(["-o", "lstart=", "-p", process])
+        .output();
+    asked.map_or(String::new(), |said| {
+        String::from_utf8_lossy(&said.stdout).trim().into()
+    })
 }
 
 fn lives(process: &str) -> bool {
