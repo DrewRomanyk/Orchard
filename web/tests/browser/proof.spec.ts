@@ -43,6 +43,9 @@ test("nothing moves while pictures are on their way, and one that does not come 
   await page.route("**/api/evidence/*", async (route) => { await held; await route.continue(); });
   await orchard.open("tasks/t-late");
   const below = card(page).getByRole("link", { name: /^Changes/ });
+  await expect(below).toBeVisible();
+  // Until it is connected, "Try it" says so in a line of its own.
+  await expect(card(page)).not.toContainText("Off until Orchard answers again");
   const before = await below.boundingBox();
   go();
   await expect.poll(() => widths(page)).toEqual([1120, 1120]);

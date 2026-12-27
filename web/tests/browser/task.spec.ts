@@ -346,8 +346,10 @@ test("a review belongs to the version that it looked at, and its findings fold o
   await audit(page);
   // One that saved something itself has another commit than the work, and still looked at the newest.
   const line = page.getByRole("listitem").filter({ has: page.locator("#made-t-index-review") });
-  review.save = { ...build.save, commit: review.result!.commit };
   build.save.commit = "0c0c0c0c0c0c";
+  mock.changed([task.id]);
+  await expect(line, "it saved nothing").toContainText("An earlier version");
+  review.save = { ...build.save, commit: review.result!.commit };
   mock.changed([task.id]);
   await expect(line).toContainText("1 open finding");
   build.save.at = new Date(Date.parse(build.save.at) + 60_000).toISOString();

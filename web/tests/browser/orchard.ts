@@ -210,6 +210,13 @@ export async function made(page: Page, name: string): Promise<Locator> {
   return one;
 }
 
+/** The same after a tap on this, once the decision is there. Until then the result is still open, and folds a moment later. */
+export async function madeAfter(tap: Locator, name: string): Promise<Locator> {
+  await tap.click();
+  await expect(tap).toHaveCount(0);
+  return made(tap.page(), name);
+}
+
 /** What stands beside the task, and on a phone in its place. */
 export const beside = (page: Page, name: "Conversation" | "Changes" | "Checks" | "This task" | "Thread"): Locator =>
   page.getByRole("complementary", { name }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) }) }));

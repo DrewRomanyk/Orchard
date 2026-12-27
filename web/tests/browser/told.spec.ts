@@ -1,4 +1,4 @@
-import { audit, beside, dock, expect, more, reads, test, made } from "./orchard.ts";
+import { audit, beside, dock, expect, more, reads, test, madeAfter } from "./orchard.ts";
 
 // What the page says is what happened, also when it went wrong.
 
@@ -8,8 +8,7 @@ test("a branch that Git refused is never said to be there, and can be tried agai
   orchard.mock.noBranch = LOCKED;
   orchard.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
   await orchard.open("tasks/t-late?phase=t-late-build");
-  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
-  await made(page, "Build");
+  await madeAfter(dock(page).getByRole("button", { name: "Accept", exact: true }), "Build");
   const card = page.getByRole("region", { name: "Result of Build" });
   // The name can exist there, so the page speaks of the commit and never of the branch.
   await expect(card).toContainText(/The accepted commit \w{7} is not in your repository yet. Orchard still has it/);
@@ -45,8 +44,7 @@ test("something in the way of the branch can stay, and the commit gets another n
   phase.checks.forEach((c) => (c.state = "pass"));
   orchard.mock.noBranch = why;
   await orchard.open("tasks/t-late?phase=t-late-build");
-  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
-  await made(page, "Build");
+  await madeAfter(dock(page).getByRole("button", { name: "Accept", exact: true }), "Build");
   const card = page.getByRole("region", { name: "Result of Build" });
   // The mock has it once the tap arrived there.
   await expect(card).toContainText(why);
