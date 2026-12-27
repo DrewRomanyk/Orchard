@@ -52,7 +52,7 @@ export function FieldValue({ field }: { field: ArtifactField }) {
 }
 
 /** Why what stands here can be old. */
-export function Trouble({ of: { state, why, whySince, readAt } }: { of: ArtifactSummary }) {
+export function Trouble({ of: { state, why, whySince, readAt } }: { of: Pick<ArtifactSummary, "state" | "why" | "whySince" | "readAt"> }) {
   if (state === "known") return null;
   return (
     <p className="note" role="status">

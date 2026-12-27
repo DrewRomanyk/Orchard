@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { arrive as focusUnlessBelow } from "./focus.ts";
 
 // Addresses live after the "#", so the Host only has to serve one page. routes.tsx says what each one opens.
 
@@ -59,6 +60,8 @@ interface Entry {
   from?: string;
   /** A step that Back should undo, such as opening a tab of a task. */
   opened?: boolean;
+  /** Where the owner was when they opened what Back takes away again. */
+  spot?: Spot;
 }
 
 /** Where the owner was on a page, and which link they left it by. */
@@ -72,6 +75,9 @@ const spots = new Map<string, Spot>();
 const listeners = new Set<() => void>();
 let place = parse("");
 let entry: Entry = { key: "", at: 0 };
+let returned = false;
+/** Whether the owner came to this address by Back or Forward. The page is put where it was then. */
+export const cameBack = (): boolean => returned;
 /** The step that Forward ends at. */
 let last = 0;
 /** After loading the page again only the browser knows whether there is one, if it is new enough to say so. */
@@ -129,10 +135,11 @@ export function openAddress(later: (code: string) => void): string | undefined {
   addEventListener("popstate", () => {
     leave();
     const old = known();
+    returned = old !== undefined;
     entry = old ?? { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash };
     if (!old || browser()?.canGoForward === false) last = entry.at;
     if (!old) history.replaceState(entry, "");
-    goal = old && spots.get(old.key);
+    goal = old && (spots.get(old.key) ?? old.spot);
     const code = takeCode();
     const { path } = place;
     // Back to a page that was left before it was loaded again also starts at the top.
@@ -155,17 +162,22 @@ export function returnToSpot(stayed: boolean): (() => void) | undefined {
     cancelAnimationFrame(frame);
     for (const sign of signs) removeEventListener(sign, stop, true);
   };
+  let placed = false;
   const look = () => {
-    if (document.querySelector("#main [aria-busy=true]") && Date.now() < until) {
+    const goesOn = Date.now() < until;
+    if (document.querySelector("#main [aria-busy=true]") && goesOn) {
       frame = requestAnimationFrame(look);
       return;
     }
-    stop();
+    // Something on it can still come, and only then there is room to go that far down.
+    if (document.documentElement.scrollHeight - innerHeight < spot.y - 1 && goesOn) frame = requestAnimationFrame(look);
+    else stop();
     const row = spot.link && [...document.querySelectorAll<HTMLAnchorElement>("#main a[href]")].find((a) => a.getAttribute("href") === spot.link);
     scrollTo(0, spot.y);
     if (!row) return;
     scrollBy(0, row.getBoundingClientRect().top - spot.top!);
-    row.focus({ preventScroll: true });
+    if (!placed) focusUnlessBelow(row);
+    placed = true;
   };
   for (const sign of signs) addEventListener(sign, stop, true);
   look();
@@ -175,12 +187,14 @@ export function returnToSpot(stayed: boolean): (() => void) | undefined {
 /** `opened` marks a step that Back should undo. While the page stays the same, so does the panel beside it, unless it is what `closes`. */
 export function go(to: string, { replace = false, opened, closes = false }: { replace?: boolean; opened?: boolean; closes?: boolean } = {}): void {
   const [beside, next] = [place.query.get(PANEL), parse(to)];
+  returned = false;
   if (beside !== null && !closes && !next.query.has(PANEL) && next.path.join("/") === place.path.join("/")) to = withPanel(to, beside);
   if (replace) {
     entry = { ...entry, ...(opened === undefined ? {} : { opened }) };
     history.replaceState(entry, "", to);
   } else {
     leave();
+    if (opened) history.replaceState({ ...entry, spot: spots.get(entry.key) }, "");
     entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}) };
     last = entry.at;
     history.pushState(entry, "", to);

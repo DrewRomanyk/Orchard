@@ -15,7 +15,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "kinds", "settings/projects"]) {
       await page.goto(`${orchard.url}#/${address}`);
-      await expect(page.locator("#main h1")).toBeVisible();
+      await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();
       // The list stays beside each of them. A phone has room for one of the two.
       if (!phone()) await expect(nav.locator("[aria-current=page]")).toHaveAttribute("href", `#/${address}`);
       await audit(page);
@@ -176,8 +176,8 @@ for (const theme of OTHER_THEMES) {
       await page.getByRole("radio", { name: theme }).check();
       for (const address of ["settings", "settings/notifications", "connected-tools", "needs-you", "projects/new", "projects/prj-orchard", "tasks/t-late?show=changes", "tasks/t-aside", "tasks/t-replay?show=design"]) {
         await page.goto(`${orchard.url}#/${address}`);
-        await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
-        await expect(page.locator("#main h1")).toBeVisible();
+        await expect(page.locator("#main [aria-busy=true]").filter({ visible: true })).toHaveCount(0);
+        await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();
         await audit(page);
       }
     });

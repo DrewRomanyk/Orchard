@@ -48,7 +48,7 @@ function Gate({ pages }: { pages: ReactNode }) {
 export function Shell({ panel, children }: { panel: Panel | undefined; children: ReactNode }) {
   const [said, setSaid] = useState({ text: "", n: 0 });
   const voice = useMemo<Voice>(() => ({ say: (text) => setSaid((last) => ({ text, n: last.n + 1 })), troubles: new Troubles() }), []);
-  const { hash, path, query } = usePlace();
+  const { hash, path } = usePlace();
   const place = path.join("/");
   const here = useMemo(() => placeOf(path), [place]);
   const folds = useFolds();
@@ -56,8 +56,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
   const kinds = useRead(path[0] === "kinds" && path[1] !== undefined ? read.kinds : undefined).value;
-  const show = query.get("show") ?? query.get("beside");
-  const steps = whereIs(path, work, show, kinds?.attached);
+  const steps = whereIs(path, work, kinds?.attached);
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);
@@ -92,7 +91,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         {/* As high as the window at least. A page that fills it takes with `grow` whatever is left below what stands above it. */}
         <div inert={full} className={`stage col-start-2 flex flex-col ${full ? "invisible" : ""}`}>
-          {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work, show)} />}
+          {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work)} />}
           <Offline />
           <Old />
           {!panel && walk && <BarEnd><span className="-order-1">{walk}</span></BarEnd>}

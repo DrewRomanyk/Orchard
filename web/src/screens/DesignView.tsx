@@ -9,7 +9,7 @@ import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
+import { useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { Approve } from "./Approve.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -34,9 +34,12 @@ interface Reading {
   revision: number;
 }
 
-/** The design, and what the owner decides about it, or its `exact` text. What is being read keeps its place, so that no other revision takes it unseen. */
-export function DesignView({ view, revision, exact }: { view: TaskView; revision: number | undefined; exact: boolean }) {
-  const { task, show } = view;
+/**
+ * The design, and what the owner decides about it, or its `exact` text. What is being read keeps its place, so that no other revision
+ * takes it unseen. Something else can have the `bar`, and then this is only for reading.
+ */
+export function DesignView({ view, revision, exact, bar }: { view: TaskView; revision: number | undefined; exact: boolean; bar: boolean }) {
+  const { task } = view;
   const { design } = task;
   const { latest, publication, edit } = design;
   const dropped = task.stage === "dropped";
@@ -60,16 +63,15 @@ export function DesignView({ view, revision, exact }: { view: TaskView; revision
   const read = (n: number) => {
     setAt({ ...at, revision: n });
     setFull(0);
-    show("design", { rev: n, ...(exact && { read: "exact" }) });
+    view.design({ rev: n, ...(exact && { read: "exact" }) });
   };
   const write = () => {
     if (!draft) setDraft({ after: latest.number, text: latest.text });
     setAt({ ...at, revision: latest.number });
-    show("design");
-    focusOn(HEAD);
+    view.design();
   };
 
-  if (draft && revision === undefined) {
+  if (draft && revision === undefined && bar) {
     return <Editor task={task} draft={draft} setDraft={setDraft} saved={read} view={view} />;
   }
 
@@ -79,8 +81,7 @@ export function DesignView({ view, revision, exact }: { view: TaskView; revision
   const waits = mode === "changes" ? before : fetched;
   const off = mode === "changes" && !rows ? "Off until both revisions have loaded." : cut && "Show the whole text first.";
   return (
-    <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
-      <h2 id={HEAD} tabIndex={-1} className="sr-only">Design</h2>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       {(design.revisions.length > 1 || approved || !isLatest) && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm text-muted-foreground">
           <p>
@@ -123,7 +124,7 @@ export function DesignView({ view, revision, exact }: { view: TaskView; revision
           {edit.otherSections.length > 0 && <>{edit.protectedSections.length ? "Also changed" : "Changed"}: <Inert text={list(edit.otherSections)} />. </>}
         </p>
       )}
-      {mode === "exact" ? <p className="text-muted-foreground">This is its exact text, every sign as it is stored. <button type="button" className="link" onClick={() => show("design", revision === undefined ? {} : { rev: revision })}>Read it as usual</button></p>
+      {mode === "exact" ? <p className="text-muted-foreground">This is its exact text, every sign as it is stored. <button type="button" className="link" onClick={() => view.design(revision === undefined ? {} : { rev: revision })}>Read it as usual</button></p>
         : since !== undefined && <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{ changes: `What changed since r${since}`, all: `All of r${shown}` }} />}
       {mode === "changes" ? (rows ? <Compared rows={cut ? rows.slice(0, MOST) : rows} /> : <Wait of={waits} what={`r${since}`}>{() => null}</Wait>)
         : text === undefined ? <Wait of={waits} what={`r${shown}`}>{() => null}</Wait>
@@ -135,9 +136,10 @@ export function DesignView({ view, revision, exact }: { view: TaskView; revision
           <Button variant="outline" className="mt-2" onClick={() => setFull(shown)}>Show all of it</Button>
         </div>
       )}
-      {isLatest && !approved && !dropped && <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />}
+      {isLatest && !approved && !dropped && !bar && <p><Button variant="outline" onClick={() => view.design()}>Decide about r{shown}</Button></p>}
+      {isLatest && !approved && !dropped && bar && <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />}
       {isLatest && approved && !dropped && !draft && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
-    </section>
+    </div>
   );
 }
 
@@ -179,8 +181,8 @@ function Editor({ task, draft, setDraft, saved, view }: {
   // One from before there was an end can still be corrected, but not grow.
   const long = tooLong("The design", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
   return (
-    <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
-      <h2 id={HEAD} tabIndex={-1} className="text-title font-semibold">Editing r{draft.after}</h2>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
+      <h3 className="text-title font-semibold">Editing r{draft.after}</h3>
       <Place id="design" />
       {behind && (
         <div className="note" role="status">
@@ -208,6 +210,6 @@ function Editor({ task, draft, setDraft, saved, view }: {
           })}>Save as a new revision</Act>
       </Decide>
       <p className="text-sm text-muted-foreground">Saving does not approve it. {task.design.publication ? "Work continues on the approved revision." : "No work can start before you approve a revision."}</p>
-    </section>
+    </div>
   );
 }
