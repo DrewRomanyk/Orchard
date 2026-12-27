@@ -140,8 +140,7 @@ step("Script: choice", [process.execPath, "--test", "scripts/first-wrong.test.mj
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
 // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
-// The lane leaves two processors to the steps beside them.
-const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : isSplit ? countOf(othersOn) - 2 : long ? availableParallelism() : 9;
+const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : isSplit ? countOf(othersOn) : long ? availableParallelism() : 9;
 const rustTests = (name, ...args) => [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), "--write", reportOf(name), ...(flags.verbose ? ["--verbose"] : []), ...args];
 /** Each program of tests as a part of a step. */
 const programParts = (programs) => programs.map(one => ({ name: one.source, file: one.source, program: one, reached: need => reachesProgram(need, one) }));

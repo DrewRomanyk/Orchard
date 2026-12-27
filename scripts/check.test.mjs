@@ -182,7 +182,7 @@ test("in the lane the page tests run beside the Rust tests, on processors of the
   // The Rust tests end only once the last of the page tests began.
   const began = runWith(LANE, [["rust-tests.mjs --at-once", "test:panel"]]).began.filter(line => !line.startsWith("ended: "));
   for (const line of began) assert(line.startsWith(`taskset -c ${isOfPages(line) ? "0-5" : "6-13"} `), line);
-  assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 6 /);
+  assert.match(began.find(line => line.includes("rust-tests.mjs --at-once")), / --at-once 8 /);
   assert.deepEqual(began.filter(isOfPages).map(line => / (web\/scripts|test:\w+)/.exec(line)[1]), ["web/scripts", "test:browser", "test:panel"]);
   // The last one of its side, in a folder of its own, because Playwright empties that.
   const others = began.filter(line => !isOfPages(line));
