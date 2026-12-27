@@ -14,7 +14,7 @@ use orchard_core::{
     },
 };
 use orchard_store::{
-    self as store, ArtifactView, FlagMove, Looked, MayMove, MoveView, OfKind, RolloutEnd,
+    self as store, ArtifactView, AtPlace, FlagMove, Looked, MayMove, MoveView, OfKind, RolloutEnd,
     RolloutTap, RolloutView, Tap,
 };
 
@@ -650,7 +650,7 @@ impl Orchard {
     async fn move_flag(&self, id: &str) -> Reply<()> {
         // Nobody else waits for this one, so whoever has it can wait for the turn of an artifact.
         let _own = self.artifacts.turn(&format!("rollout {id}")).await;
-        let mut place = None;
+        let mut place = AtPlace::NotYet;
         for _ in 0..IN_ONE_GO {
             if self.is_closing() {
                 return Ok(());
@@ -717,8 +717,13 @@ impl Orchard {
                     drop(turn);
                     let Some(at) = &one.place else { return Ok(()) };
                     let turn = self.artifacts.turn(at).await;
-                    // Without an answer it stands still, and the next time asks again.
-                    place = Some(self.look_with(&turn, &all, at).await?);
+                    place = match self.look_with(&turn, &all, at).await {
+                        Ok(look) => AtPlace::Looked(look),
+                        Err(refusal) => {
+                            eprintln!("Nobody could look at a place: {}", refusal.message);
+                            AtPlace::Failed
+                        }
+                    };
                     continue;
                 }
                 FlagMove::Now {

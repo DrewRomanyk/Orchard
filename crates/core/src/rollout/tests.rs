@@ -160,7 +160,21 @@ fn what_is_unknown_old_or_little_holds_the_step() {
         next(&schedule(), &now(&[])).1,
         Next::Stands(Why::NumberUnknown(0))
     );
-    // The step was seen for the first time just now, and nobody could ask for its numbers before.
+    // Many sources know the first number of a step only a little later.
+    for (over, why) in [
+        (FRESH, Why::Watching { over: 0, of: DAY }),
+        (FRESH + 1, Why::NumberUnknown(0)),
+    ] {
+        let began = Now {
+            at: At {
+                since: NOW - over,
+                read_to: NOW - over,
+                ..at()
+            },
+            ..now(&[None])
+        };
+        assert_eq!(next(&schedule(), &began).1, Next::Stands(why));
+    }
     let begins = Now {
         at: At { share: 0.0, ..at() },
         tried: Some(tried(0.0, 10.0, Ended::Did)),

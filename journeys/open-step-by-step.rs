@@ -22,9 +22,9 @@ use orchard_core::{
     rollout::{Ask, Hold, Next, Why},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Approve, FlagMove, Kept, Looked, MayMove, NewLink,
-    NewPhase, NewTask, OfKind, Refusal, RolloutEnd, RolloutTap, RolloutView, Running, Seen, Tapped,
-    Way,
+    About, ActionEnd, ActionState, ActionWords, Approve, AtPlace, FlagMove, Kept, Looked, MayMove,
+    NewLink, NewPhase, NewTask, OfKind, Refusal, RolloutEnd, RolloutTap, RolloutView, Running,
+    Seen, Tapped, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -296,12 +296,12 @@ impl Menu {
     }
 
     /// One decision after a look at everything, as the Host makes it.
-    async fn decide(&self, turn: i64, place: Option<i64>) -> Result<FlagMove> {
+    async fn decide(&self, turn: i64, place: AtPlace) -> Result<FlagMove> {
         let look = self.look_at_flag().await?;
         self.decide_after(turn, look, place).await
     }
 
-    async fn decide_after(&self, turn: i64, flag: i64, place: Option<i64>) -> Result<FlagMove> {
+    async fn decide_after(&self, turn: i64, flag: i64, place: AtPlace) -> Result<FlagMove> {
         let one = self.view().await?;
         let numbers = [match one.at.share > 0.0 {
             true => self.measured(one.at.read_to),
@@ -373,13 +373,13 @@ impl Menu {
 
     /// Everything that the Host does at one time: look, move, and look again until nothing is to do.
     async fn tick(&mut self) -> Result<Next> {
-        let mut place = None;
+        let mut place = AtPlace::NotYet;
         for _ in 0..4 {
             let turn = self.view().await?.turn;
             match self.decide(turn, place).await? {
                 FlagMove::Stands => break,
                 FlagMove::Stale => {}
-                FlagMove::LookAtPlace => place = Some(self.look_at_place().await?),
+                FlagMove::LookAtPlace => place = AtPlace::Looked(self.look_at_place().await?),
                 moved => {
                     let FlagMove::Now { id, .. } = &moved else {
                         unreachable!()
@@ -511,7 +511,7 @@ async fn it_goes_up_by_its_steps_and_then_ends() -> Result<()> {
     assert_eq!(menu.later(2 * DAY).await?, watching(0, DAY));
     let turn = menu.view().await?.turn;
     menu.now += DAY;
-    assert_eq!(menu.decide(turn, None).await?, FlagMove::Stands);
+    assert_eq!(menu.decide(turn, AtPlace::NotYet).await?, FlagMove::Stands);
     let view = menu.view().await?;
     assert_eq!(view.ended.unwrap().0, RolloutEnd::Done);
     assert_eq!(menu.wrote, [10.0, 50.0, 100.0]);
@@ -536,10 +536,19 @@ async fn a_change_that_is_not_there_any_more_holds_the_flag() -> Result<()> {
         menu.tick().await?,
         Next::Stands(Why::CannotTellLive(_))
     ));
-    // The time in which it was away does not count.
+    // Nobody else has to look there for it, and the time in which it was away does not count.
     menu.runs = Contains::Yes;
-    menu.look_at_place().await?;
     assert_eq!(menu.later(HOUR).await?, watching(HOUR, DAY));
+
+    // The yes from before is no yes if nobody can look now.
+    menu.now += DAY;
+    let turn = menu.view().await?.turn;
+    let moved = menu.decide(turn, AtPlace::NotYet).await?;
+    assert_eq!(moved, FlagMove::LookAtPlace);
+    let moved = menu.decide(turn, AtPlace::Failed).await?;
+    assert_eq!(moved, FlagMove::Stands);
+    let said = menu.says().await?;
+    assert!(matches!(said, Next::Stands(Why::CannotTellLive(_))));
     Ok(())
 }
 
@@ -550,7 +559,7 @@ async fn whoever_is_cut_off_moves_it_once() -> Result<()> {
     let mut moved = None;
     for _ in 0..Cuts::TRIES {
         let turn = menu.view().await?.turn;
-        let place = Some(menu.look_at_place().await?);
+        let place = AtPlace::Looked(menu.look_at_place().await?);
         let flag = menu.look_at_flag().await?;
         let one = cut_short(cuts.pauses, menu.decide_after(turn, flag, place)).await;
         // A call that was cut short may still be committing. What is read after this is final.
@@ -577,7 +586,7 @@ async fn whoever_is_cut_off_moves_it_once() -> Result<()> {
 async fn of_two_hosts_one_moves_it() -> Result<()> {
     let menu = Menu::open().await?;
     let turn = menu.view().await?.turn;
-    let place = Some(menu.look_at_place().await?);
+    let place = AtPlace::Looked(menu.look_at_place().await?);
     let flag = menu.look_at_flag().await?;
     let both = tokio::try_join!(
         menu.decide_after(turn, flag, place),
@@ -595,7 +604,7 @@ async fn of_two_hosts_one_moves_it() -> Result<()> {
 async fn a_lost_answer_is_neither_done_again_nor_taken_for_done() -> Result<()> {
     // It did it, and then the answer was lost.
     let mut menu = Menu::open().await?;
-    let place = Some(menu.look_at_place().await?);
+    let place = AtPlace::Looked(menu.look_at_place().await?);
     let moved = menu.decide(menu.view().await?.turn, place).await?;
     menu.write(&moved);
     menu.ends(&moved, ActionState::Unsure).await?;
@@ -604,7 +613,7 @@ async fn a_lost_answer_is_neither_done_again_nor_taken_for_done() -> Result<()> 
 
     // It did not, and nobody can know that it never will.
     let mut menu = Menu::open().await?;
-    let place = Some(menu.look_at_place().await?);
+    let place = AtPlace::Looked(menu.look_at_place().await?);
     let moved = menu.decide(menu.view().await?.turn, place).await?;
     menu.ends(&moved, ActionState::Unsure).await?;
     let asks = Next::Asks(Ask::Unsure);
@@ -621,7 +630,7 @@ async fn a_lost_answer_is_neither_done_again_nor_taken_for_done() -> Result<()> 
 async fn what_does_not_work_is_tried_three_times() -> Result<()> {
     let mut menu = Menu::open().await?;
     for tries in 1..=3 {
-        let place = Some(menu.look_at_place().await?);
+        let place = AtPlace::Looked(menu.look_at_place().await?);
         let moved = menu.decide(menu.view().await?.turn, place).await?;
         menu.ends(&moved, ActionState::Refused).await?;
         let says = menu.tick().await?;
@@ -733,13 +742,17 @@ async fn off_comes_again_until_the_flag_shows_it() -> Result<()> {
     let mut menu = Menu::at_ten().await?;
     menu.worst = 0.5;
     for _ in 0..5 {
-        let moved = menu.decide(menu.view().await?.turn, None).await?;
+        let moved = menu
+            .decide(menu.view().await?.turn, AtPlace::NotYet)
+            .await?;
         menu.ends(&moved, ActionState::Refused).await?;
         menu.now += 2 * HOUR;
     }
     let there = menu.outside.clone();
     menu.outside.share = None;
-    let moved = menu.decide(menu.view().await?.turn, None).await?;
+    let moved = menu
+        .decide(menu.view().await?.turn, AtPlace::NotYet)
+        .await?;
     menu.outside = there;
     menu.write(&moved);
     menu.ends(&moved, ActionState::Unsure).await?;
@@ -799,7 +812,7 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
     assert_eq!(leave().await?, Tapped::Repeat(id.clone()));
     let turn = menu.view().await?.turn;
     assert_eq!(
-        menu.decide(turn, None).await?,
+        menu.decide(turn, AtPlace::NotYet).await?,
         FlagMove::Stale,
         "it is over"
     );
@@ -812,7 +825,7 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
 async fn a_tap_stops_what_did_not_write_yet() -> Result<()> {
     for wants in [RolloutTap::Pause, RolloutTap::Off, RolloutTap::Leave] {
         let menu = Menu::open().await?;
-        let place = Some(menu.look_at_place().await?);
+        let place = AtPlace::Looked(menu.look_at_place().await?);
         let moved = menu.decide(menu.view().await?.turn, place).await?;
         let FlagMove::Now { id, .. } = &moved else {
             panic!("{moved:?}")

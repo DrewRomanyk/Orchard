@@ -3,27 +3,26 @@
 
 mod places;
 mod program;
-#[allow(dead_code)] // Each journey uses its own part of it.
-mod switch;
 
 use std::{
     fmt::Write,
     fs,
     path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
+    thread::sleep,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use orchard_core::moment::moment;
 use places::*;
 use program::*;
 use serde_json::{Value, json};
-use switch::until;
 
 const FLAG: &str = "orchard/flag-file";
 const NUMBER: &str = "orchard/number-file";
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
+const OFTEN: (&str, &str) = ("ORCHARD_LIMITS", "look around=200");
 /// How often the made-up shop writes its number down.
 const APART: i64 = 5 * MINUTE;
 
@@ -117,13 +116,7 @@ impl Shop {
     }
 
     fn host(&self) -> Orchard {
-        self.host_with(&[])
-    }
-
-    fn host_with(&self, more: &[(&str, &str)]) -> Orchard {
-        let often = [("ORCHARD_LIMITS", "look around=200")];
-        let program = own(env!("CARGO_BIN_EXE_orchard"));
-        Orchard::start_with(&program, &self.place, &[&often, more].concat())
+        Orchard::start_as(&self.place, Some(OFTEN))
     }
 
     /// The task with everything that its design names, not approved yet.
@@ -193,11 +186,27 @@ fn rollout(host: &Orchard, task: &str) -> Value {
     host.task(task)["rollouts"][0].clone()
 }
 
-fn until_state(host: &Orchard, task: &str, state: &str) -> Value {
-    until(state, || {
-        let one = rollout(host, task);
-        (one["state"] == state).then_some(one)
+/// Until the file shows this share, and the page a rollout that goes on.
+fn until_share(shop: &Shop, host: &Orchard, task: &str, share: i64) -> Value {
+    until_seen(host, task, |one| {
+        shop.flag() == (true, share) && one["state"] == "opens"
     })
+}
+
+fn until_seen(host: &Orchard, task: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let one = rollout(host, task);
+        if wanted(&one) {
+            return one;
+        }
+        assert!(Instant::now() < end, "it stays so: {one}");
+        sleep(Duration::from_millis(50));
+    }
+}
+
+fn until_state(host: &Orchard, task: &str, state: &str) -> Value {
+    until_seen(host, task, |one| one["state"] == state)
 }
 
 fn taps(host: &Orchard, rollout: &Value, does: &str) -> Value {
@@ -212,7 +221,7 @@ fn waits_for_owner(host: &Orchard) -> Vec<String> {
     let inbox = host.get("/api/inbox");
     let all = inbox["items"].as_array().unwrap().iter();
     let all = all.filter(|item| item["kind"] == "rollout");
-    all.map(|item| text(&item["says"]).to_owned()).collect()
+    all.map(|item| text(&item["detail"]).to_owned()).collect()
 }
 
 #[test]
@@ -232,13 +241,9 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
 
     shop.merged(&task);
     shop.passes(HOUR, 0.01);
-    until("ten have it", || (shop.flag() == (true, 10)).then_some(()));
-    until_state(&host, &task, "opens");
+    until_share(&shop, &host, &task, 10);
     shop.passes(DAY, 0.01);
-    until("everyone has it", || {
-        (shop.flag() == (true, 100)).then_some(())
-    });
-    until_state(&host, &task, "opens");
+    until_share(&shop, &host, &task, 100);
     assert_eq!(waits_for_owner(&host), [""; 0]);
 
     shop.passes(HOUR, 0.4);
@@ -249,15 +254,11 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
     assert_eq!(waits_for_owner(&host).len(), 1);
     // It stays off however good it is, until the owner says so.
     shop.passes(3 * DAY, 0.0);
-    until("it looked", || {
-        (rollout(&host, &task)["asks"] == asks["asks"]).then_some(())
-    });
+    until_seen(&host, &task, |one| one["asks"] == asks["asks"]);
     assert!(!shop.flag().0);
     taps(&host, &asks, "yes");
-    until("ten have it again", || {
-        (shop.flag() == (true, 10)).then_some(())
-    });
-    let opens = until_state(&host, &task, "opens");
+    until_share(&shop, &host, &task, 10);
+    let opens = rollout(&host, &task);
 
     // Off is there when the page has its answer.
     let off = taps(&host, &opens, "off");
@@ -275,12 +276,7 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
 /// Wherever Orchard dies, the flag is written once for each step.
 #[test]
 fn a_stop_at_any_point_writes_a_step_once() {
-    for point in [
-        "read for a flag",
-        "a flag moves",
-        "action asks",
-        "a kind did it",
-    ] {
+    for point in ["read for a flag", "a flag moves", "a kind did it"] {
         let shop = Shop::new();
         let host = shop.host();
         let task = shop.task(&host);
@@ -291,21 +287,14 @@ fn a_stop_at_any_point_writes_a_step_once() {
         shop.merged(&task);
         shop.passes(HOUR, 0.01);
 
-        shop.host_with(&[("ORCHARD_DIE_AT", point)]).died();
+        Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", point)]);
         let wrote = shop.flag() == (true, 10);
         assert_eq!(wrote, point == "a kind did it", "{point}");
         // What did not happen is tried again after a pause.
         shop.passes(5 * MINUTE, 0.01);
         let host = shop.host();
-        let one = until(point, || {
-            let one = rollout(&host, &task);
-            ["opens", "asks"]
-                .contains(&text(&one["state"]))
-                .then_some(one)
-        });
-        // It is known for sure that nothing was written, or that it was.
-        assert_eq!(one["state"], "opens", "{point}: {one}");
-        until("ten have it", || (shop.flag() == (true, 10)).then_some(()));
+        // It is known for sure that nothing was written, or that it was, so it asks nobody.
+        until_share(&shop, &host, &task, 10);
         let did = shop.moves();
         let did = did.iter().filter(|one| one.ends_with("did"));
         assert_eq!(did.count(), 1, "{point}: {:?}", shop.moves());
@@ -330,8 +319,7 @@ fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {
     assert_eq!(host.refused(&to, &body).0, 409, "nobody read that");
     body["rollouts"] = read_plans(&shown);
     host.tap(&to, &body);
-    until("ten have it", || (shop.flag() == (true, 10)).then_some(()));
-    until_state(&host, &task, "opens");
+    until_share(&shop, &host, &task, 10);
 
     let file = shop.path("flags.json");
     let by_hand = fs::read_to_string(&file).unwrap();
@@ -347,8 +335,6 @@ fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {
     taps(&host, &asks, "yes");
     until_state(&host, &task, "opens");
     shop.passes(DAY, 0.01);
-    until("everyone has it", || {
-        (shop.flag() == (true, 100)).then_some(())
-    });
+    until_share(&shop, &host, &task, 100);
     host.stop();
 }

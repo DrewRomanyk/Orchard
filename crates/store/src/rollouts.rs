@@ -114,6 +114,15 @@ pub struct MoveView {
     pub says: Option<String>,
 }
 
+/// The look at the place where the change has to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtPlace {
+    NotYet,
+    Looked(i64),
+    /// Nobody could look, so what is known of it counts for nothing now.
+    Failed,
+}
+
 /// Everything that was read outside for one decision.
 #[derive(Clone, Copy)]
 pub struct Looked<'a> {
@@ -122,8 +131,7 @@ pub struct Looked<'a> {
     pub turn: i64,
     /// The look at the flag that was made for this. `None` if nobody could look.
     pub flag: Option<i64>,
-    /// And the one at the place, if there was one.
-    pub place: Option<i64>,
+    pub place: AtPlace,
     pub measured: &'a [Option<Measured>],
     /// `None` if its kind cannot do it any more.
     pub way: Option<Way<'a>>,
@@ -979,7 +987,10 @@ impl Store {
             return Ok(FlagMove::Stale);
         };
         let schedule = schedule_of(row.try_get("schedule")?)?;
-        let (live, _) = live(&mut tx, &row).await?;
+        let (mut live, _) = live(&mut tx, &row).await?;
+        if looked.place == AtPlace::Failed && live == Live::Yes {
+            live = Live::CannotTell("Nobody could look there now.".into());
+        }
         let last = last_move(&mut tx, space, looked.rollout).await?;
         let given = Now {
             now,
@@ -992,7 +1003,12 @@ impl Store {
             tried: last.map(|(_, tried)| tried),
         };
         let (at, said) = next(&schedule, &given);
-        if matches!(said, Next::Up(_)) && !place_is_fresh(&mut tx, &row, looked.place).await? {
+        // Whoever waits for the change asks for it as well, or it would wait for a look by chance.
+        let needs_place = matches!(
+            said,
+            Next::Up(_) | Next::Stands(Why::NotLive(_) | Why::CannotTellLive(_))
+        );
+        if needs_place && !place_is_fresh(&mut tx, &row, looked.place).await? {
             return Ok(FlagMove::LookAtPlace);
         }
         // Only a reading says that it happened. Off is that as well.
@@ -1223,9 +1239,12 @@ fn open_now(row: &SqliteRow) -> Result<f64> {
 async fn place_is_fresh(
     tx: &mut SqliteConnection,
     row: &SqliteRow,
-    looked: Option<i64>,
+    looked: AtPlace,
 ) -> Result<bool> {
-    let Some(place) = row.try_get::<Option<&str>, _>("place")? else {
+    let (Some(place), false) = (
+        row.try_get::<Option<&str>, _>("place")?,
+        looked == AtPlace::Failed,
+    ) else {
         return Ok(true);
     };
     let kept: i64 = sqlx::query_scalar("SELECT kept FROM artifacts WHERE space=? AND id=?")
@@ -1233,7 +1252,7 @@ async fn place_is_fresh(
         .bind(place)
         .fetch_one(tx)
         .await?;
-    Ok(looked == Some(kept))
+    Ok(looked == AtPlace::Looked(kept))
 }
 
 async fn close(

@@ -1015,6 +1015,13 @@ impl Orchard {
         self.program.wait().unwrap()
     }
 
+    /// It dies by itself, maybe before anybody can sign in.
+    pub fn dies(place: &Place, variables: &[(&str, &str)]) {
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        let mut command = Self::command(&program, place, variables);
+        wait_for_death(&mut command.stdout(Stdio::null()).spawn().unwrap());
+    }
+
     /// It stopped answering, which only SIGKILL explains.
     pub fn died(mut self) {
         wait_for_death(&mut self.program);
