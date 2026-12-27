@@ -5,7 +5,7 @@ import { groupEdge, GROUPS } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
 import { draw, type Placed, type Tie } from "../ui/graph.ts";
 import { Summary } from "../ui/parts.tsx";
-import { ProjectName } from "../ui/project.tsx";
+import { ProjectName, TaskName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { count, list } from "../ui/words.ts";
 import { cn } from "cn";
@@ -158,7 +158,7 @@ function Card({ one, tasks }: { one: Shown; tasks: Map<string, TaskSummary> }) {
         <Glyph state={state} />
       </div>
       <p className="sr-only">{GROUPS[group]}.{waits.length > 0 && <Inert text={` Waits for ${list(waits.map((title) => `“${title}”`))}.`} />}</p>
-      {!quiet && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span className="truncate">{short(one)}</span><Dots one={one} /></div>}
+      {!quiet && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span className="truncate"><TaskName of={task} /> {short(one)}</span><Dots one={one} /></div>}
     </div>
   );
 }

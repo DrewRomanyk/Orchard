@@ -153,3 +153,17 @@ test("a form names its project with its icon, and the keyboard picks another", a
   await pickProject(page, "Orchard");
   await expect(projectChoice(page).locator("[data-mark=leaf]")).toBeVisible();
 });
+
+test("the path above a task leaves its project a name, also on a narrow phone", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  const name = page.getByRole("navigation", { name: "Where you are" }).locator("[data-project-name] > :last-child");
+  await expect(name).toHaveText("Orchard");
+  expect((await name.boundingBox())!.width).toBeGreaterThan(30);
+});
+
+test("every list on Home and of the work calls a task by its name", async ({ page, orchard }) => {
+  await orchard.open("home");
+  await expect(page.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: /^ORC-\d+ / })).toHaveCount(2);
+  await page.goto(`${orchard.url}#/work?view=graph`);
+  await expect(page.locator("#main [role=listitem]", { hasText: "Refuse late saves" }).locator("[data-task-name]").first()).toHaveText("ORC-2");
+});

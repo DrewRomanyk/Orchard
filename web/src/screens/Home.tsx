@@ -356,31 +356,31 @@ function AtWork({ work: { inbox, tasks, states }, artifacts }: { work: Work; art
       <Table name={GROUPS.working} heads={["State", "Task", "What happens now", "Who", "Since"]}>
         {items.map((item) => {
           const task = tasks?.find((one) => one.id === item.taskId);
-          return <Running key={item.id} item={item} title={task?.title ?? item.title} agent={task?.agent} ticket={ticketOf(item.taskId, artifacts)} />;
+          return <Running key={item.id} item={item} task={task} title={task?.title ?? item.title} agent={task?.agent} ticket={ticketOf(item.taskId, artifacts)} />;
         })}
         {accepted.map((task) => (
-          <AtWorkRow key={task.id} to={href(["tasks", task.id])} ticket={ticketOf(task.id, artifacts)} title={task.title} since={task.updatedAt} now={<OnItsWay task={task} artifacts={artifacts} />} />
+          <AtWorkRow key={task.id} to={href(["tasks", task.id])} task={task} ticket={ticketOf(task.id, artifacts)} title={task.title} since={task.updatedAt} now={<OnItsWay task={task} artifacts={artifacts} />} />
         ))}
       </Table>
     </section>
   );
 }
 
-function Running({ item, title, agent, ticket }: { item: InboxItem; title: string; agent: string | undefined; ticket: string | undefined }) {
+function Running({ item, task, title, agent, ticket }: { item: InboxItem; task: TaskSummary | undefined; title: string; agent: string | undefined; ticket: string | undefined }) {
   const lead = item.section === "waiting";
   const phase = useRead(lead ? undefined : paths.read.task(item.taskId)).value?.phaseDetails.find(({ id }) => id === item.phaseId);
   const account = useRead(lead ? undefined : paths.read.accounts).value?.find((one) => one.id === (phase?.run?.accountId ?? agent));
   return (
-    <AtWorkRow to={href(["tasks", item.taskId], { phase: item.phaseId })} ticket={ticket} title={title} since={item.at} now={<Now item={item} />}
+    <AtWorkRow to={href(["tasks", item.taskId], { phase: item.phaseId })} task={task} ticket={ticket} title={title} since={item.at} now={<Now item={item} />}
       who={!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.startsWith("On ") ? item.detail.slice(3) : ""} />)} />
   );
 }
 
-function AtWorkRow({ to, ticket, title, now, who, since }: { to: string; ticket: string | undefined; title: string; now: ReactNode; who?: ReactNode; since: string }) {
+function AtWorkRow({ to, task, ticket, title, now, who, since }: { to: string; task: TaskSummary | undefined; ticket: string | undefined; title: string; now: ReactNode; who?: ReactNode; since: string }) {
   return (
     <tr role="row" className={cn(ROW, RUNS)}>
       <td role="cell" className="flex p-0"><Glyph state="working" /></td>
-      <td role="cell" className="p-0"><a href={to} className={COVERS}><Ticket name={ticket} /><Inert text={title} /></a></td>
+      <td role="cell" className="p-0">{task && <><TaskName of={task} /> </>}<a href={to} className={COVERS}><Ticket name={ticket} /><Inert text={title} /></a></td>
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">{now}</p></td>
       <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">{who}</td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={since} /></td>
