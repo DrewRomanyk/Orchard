@@ -321,8 +321,22 @@ impl Store {
     }
 
     /// The tool replaced a part of the conversation with a summary. Nobody knows of which step that was.
+    /// Whoever only fears it for a run whose end is proven by now is too late, because its Host heard
+    /// everything.
     pub async fn brief_may_be_gone(&self, worker: &Worker) -> Result<()> {
         let mut tx = self.write().await?;
+        let can_still_talk: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workers
+                WHERE space=? AND phase=? AND generation=? AND stopped=0)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !can_still_talk {
+            return Ok(());
+        }
         for gone in [
             format!(
                 "UPDATE runs SET read_step=0 WHERE space=?1 AND read_step=1

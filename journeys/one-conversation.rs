@@ -373,6 +373,8 @@ async fn only_a_brief_that_surely_arrived_is_known_there() -> Result<()> {
             hosts.one.read_its_brief(&first).await?;
         }
         hosts.over(&first, Ending::Stopped).await?;
+        // A sweep that read this run before its end was proven comes too late.
+        hosts.two.brief_may_be_gone(&first).await?;
         let next = hosts.next(&first).await?;
         let decided = hosts.one.decide_agent(&next, ME, STAYS).await?;
         if given {
