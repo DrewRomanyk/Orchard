@@ -26,7 +26,7 @@ export type Knows = Partial<Pick<Run, "models" | "asks" | "startedAt" | "endedAt
 /** Whether it takes, or just took, what its tool says is the default. For an older run that can have been another one. */
 export const takesDefault = ({ next, startedAt, endedAt }: Knows): boolean => next === true || (startedAt !== undefined && endedAt === undefined);
 
-/** The last model that answered, else the first that its tool named, else the one that the owner chose. They come in the order in which they were named. */
+/** The last model that answered, else the first that its tool named, else the one that the owner chose. They come in the order in which they were named, or answered last. */
 export const modelOf = ({ models, asks }: Knows): string | undefined =>
   models?.findLast(({ answered }) => answered)?.name ?? models?.[0]?.name ?? (asks?.model || undefined);
 
@@ -40,9 +40,9 @@ export const defaultOf = (list: OfferedModel[] | undefined): string | undefined 
   return usual && modelName(usual.standsFor ?? usual.name);
 };
 
-/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in does not count. */
+/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in does not count. Without a choice the tool takes its default, and that can be another one by now. */
 export function nextAs(asks: Asks | undefined, last: Run | undefined): Knows {
-  const models = last && same(asks ?? {}, last.asks ?? {}) ? last.models : undefined;
+  const models = last && asks?.model !== undefined && same(asks ?? {}, last.asks ?? {}) ? last.models : undefined;
   const model = models?.find(({ answered }) => !answered) ?? models?.[0];
   return { next: true, ...(asks && { asks }), ...(model && { models: [model] }) };
 }

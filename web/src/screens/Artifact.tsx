@@ -24,7 +24,7 @@ import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { beginForm } from "./NewTask.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
-import { mergeHelps, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
+import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
 import { Reopen } from "./Reopen.tsx";
 import { Window } from "./TaskBar.tsx";
@@ -226,7 +226,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         <div className="border-b border-border bg-hover px-4 py-2.5">
           {artifact.state !== "known" ? <Trouble of={artifact} /> : state || nextLine !== undefined ? (
             <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm font-medium" role="status">
-              {state && <PrBadge state={state} />}{nextLine !== undefined && <span className="min-w-0 wrap-anywhere">{state === "open" && prWrong(artifact, pull) ? <Wrong><Inert text={nextLine} /></Wrong> : <Inert text={nextLine} />}</span>}
+              {state && <PrBadge state={state} />}{nextLine !== undefined && <span className="min-w-0 wrap-anywhere">{nextIsWrong(artifact, pull) && !activeBot(artifact.actions) ? <Wrong><Inert text={nextLine} /></Wrong> : <Inert text={nextLine} />}</span>}
             </p>
           ) : (
             <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">

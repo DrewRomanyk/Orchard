@@ -28,6 +28,9 @@ test("the model that answered counts, then the one that was asked for, and witho
   assert.equal(modelOf(nextAs({ model: "opus", effort: "high" }, last)), "claude-opus-5-6");
   assert.equal(modelOf(nextAs({ model: "haiku" }, last)), "haiku");
   assert.equal(modelOf(nextAs(undefined, last)), undefined);
+  // Nobody chose one, so the tool takes its default, and that can have changed.
+  assert.equal(modelOf(nextAs(undefined, { ...last, asks: undefined } as unknown as typeof last)), undefined);
+  assert.equal(modelOf(nextAs({ effort: "high" }, { ...last!, asks: { effort: "high" } })), undefined);
   // Another model stepped in, but the next run is asked for the first one again.
   const fell = { asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
   assert.equal(modelOf(fell!), "claude-sonnet-5-6");

@@ -300,6 +300,11 @@ test("onItsWay reports live pull request or flag status when known, and nothing 
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "failed" }])]), { says: "A check failed", wrong: true });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "review", value: "needed" }])]), { says: "Waiting for approval" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }])]), { says: "Not ready for review yet" });
+  // Red only stands beside words that name what failed.
+  const failed = { name: "checks", value: "failed" };
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "draft", value: true }, failed])]), { says: "Not ready for review yet" });
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "in_queue", value: true }, failed])]), { says: "In merge queue" });
+  assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "conflicts", value: true }, failed])]), { says: "Has merge conflicts" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "merge", value: "ready" }])]), { says: "Checks passed, not merged" });
   assert.deepEqual(onItsWay("t1", [pr([{ name: "state", value: "open" }])]), { says: "Open pull request" });
   assert.equal(onItsWay("t1", [pr([{ name: "state", value: "open" }, { name: "checks", value: "waiting" }], "unknown")]), undefined);

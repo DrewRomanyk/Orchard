@@ -17,7 +17,7 @@ const STATUS: Record<T.Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
 };
 
-const NOT_CONFIRMED = "You took back your yes to this account. Nothing starts on it before you confirm it again on the Accounts page.";
+const NOT_CONFIRMED = "You took back your yes to this account. Nothing starts on it before you confirm it again on the Agents and plans page.";
 
 class Refused extends Error {
   readonly error: T.Refusal["error"];
@@ -678,7 +678,7 @@ export class Mock {
     }
     this.#takenBack += 1;
     const why = kind === "accounts" ? NOT_CONFIRMED
-      : `You took back your yes to the plugin ${id}. Agree to it again on the Accounts page first, and then confirm this account again. Nothing starts on it before.`;
+      : `You took back your yes to the plugin ${id}. Agree to it again on the Agents and plans page first, and then confirm this account again. Nothing starts on it before.`;
     for (const account of accounts) {
       Object.assign(account, { available: false, budget: "not_set", pays: "", reach: "", why });
       for (const gone of ["confirmedAt", "signedIn", "risk"] as const) delete account[gone];

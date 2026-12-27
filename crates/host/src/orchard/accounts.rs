@@ -2116,6 +2116,17 @@ mod tests {
         };
         let is_news = orchard.store.name_model(&worker, &again).await.unwrap();
         assert!(!is_news, "it is kept already");
+
+        // Whoever answers again after another one is the last one again.
+        let mut news = Vec::new();
+        for model in ["opus", "haiku", "opus", "opus", "haiku"] {
+            let named = Named {
+                model: model.into(),
+                answered: true,
+            };
+            news.push(orchard.store.name_model(&worker, &named).await.unwrap());
+        }
+        assert_eq!(news, [true, true, true, false, true]);
     }
 
     #[tokio::test]

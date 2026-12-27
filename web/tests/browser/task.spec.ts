@@ -9,6 +9,8 @@ const wide = () => test.info().project.name === "desktop";
 
 for (const [address, at, by] of [
   ["t-late", "Result ready", "Codex"], ["t-pays", "Working", undefined],
+  // The Lead looks at its question, so nothing below says who goes on.
+  ["t-names", "The Lead is looking at a question", "Codex"],
   ["t-guide", "Design to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Claude Code"],
 ] as const) {
   test(`the head of ${address} says what it is at and who worked on it last`, async ({ page, orchard }) => {

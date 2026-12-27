@@ -315,7 +315,7 @@ test("the owner takes back a plugin that has changed, with its account, and says
   await expect(card).not.toContainText("It is not what you agreed to before");
   await expect(card.getByRole("button", { name: /Take back/ })).toHaveCount(0);
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: account.name, level: 2 }) });
-  await expect(row).toContainText("You took back your yes to the plugin t3-code. Agree to it again on the Accounts page first, and then confirm this account again.");
+  await expect(row).toContainText("You took back your yes to the plugin t3-code. Agree to it again on the Agents and plans page first, and then confirm this account again.");
   await audit(page);
 
   await card.getByRole("button", { name: "Let Orchard run t3-code" }).click();

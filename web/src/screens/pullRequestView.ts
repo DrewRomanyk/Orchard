@@ -154,7 +154,7 @@ export function prState(artifact: Pick<Artifact, "fields">): PrState | undefined
   return undefined;
 }
 
-const activeBot = (actions: ArtifactAction[]): ArtifactAction | undefined =>
+export const activeBot = (actions: ArtifactAction[]): ArtifactAction | undefined =>
   actions.find((one) => one.state === "asked" && one.request && ["sending", "asked", "running"].includes(one.request.state));
 
 /** Whether something stands in red: a check failed, required or not, or somebody wants changes. */
@@ -162,6 +162,10 @@ export function prWrong(artifact: Pick<Artifact, "fields">, data: PrData | undef
   const changes = fieldOf(artifact, "changes_requested");
   return fieldOf(artifact, "checks") === "failed" || (typeof changes === "number" && changes > 0) || data?.checks.some((one) => one.state === "failed") === true;
 }
+
+/** Whether `prNextStep` names something that stands in red. For a draft, in the queue and with a conflict it says something else. */
+export const nextIsWrong = (artifact: Pick<Artifact, "fields">, data: PrData | undefined): boolean =>
+  prState(artifact) === "open" && fieldOf(artifact, "in_queue") !== true && fieldOf(artifact, "conflicts") !== true && prWrong(artifact, data);
 
 /** Whether a merge is what helps next. GitHub may take one also while a check is red or somebody wants changes, and then other work helps first. */
 export const mergeHelps = (artifact: Pick<Artifact, "fields">, data: PrData | undefined): boolean =>
@@ -282,7 +286,7 @@ export function onItsWay(taskId: string, artifacts: ArtifactSummary[] | undefine
     // A summary has no actions, so a merge can be under way already.
     const ready = pr.fields.some(({ name, value }) => name === "merge" && value === "ready");
     const step = prNextStep({ fields: ready ? pr.fields.filter(({ name }) => name !== "merge") : pr.fields, actions: [], rules: [] }, undefined);
-    return { says: step?.replace(/\.$/, "") ?? (ready ? "Checks passed, not merged" : "Open pull request"), ...(prWrong(pr, undefined) && { wrong: true }) };
+    return { says: step?.replace(/\.$/, "") ?? (ready ? "Checks passed, not merged" : "Open pull request"), ...(nextIsWrong(pr, undefined) && { wrong: true }) };
   }
   const [flag, ...more] = linked.filter((one) => one.kindId === "orchard/flag-file");
   const live = flag?.state === "known" && more.length === 0 ? flagSummary({ fields: flag.fields, news: [], rules: [] }) : undefined;

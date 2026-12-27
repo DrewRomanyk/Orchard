@@ -656,7 +656,7 @@ test("what is accepted but not merged is on its way, and never called done or op
   await expect(main.getByRole("region", { name: /^Working/ })).toContainText("Refuse late saves");
   await expect(main).toContainText("Under way, 1 of 3 tasks done");
   await pick(page, "Complete it");
-  await expect(main).toContainText("One task is still open, and one task is accepted and still on the way:");
+  await expect(main).toContainText("One task is still open, and one task is accepted and not finished yet:");
   await expect(main).toContainText("“Refuse late saves from a stopped worker” is accepted and not merged. Its result is kept.");
   await audit(page);
   await page.goto(`${orchard.url}#/work?state=working`);

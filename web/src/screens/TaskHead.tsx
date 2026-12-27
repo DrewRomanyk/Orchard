@@ -11,6 +11,7 @@ import { count, stateWord } from "../ui/words.ts";
 import { type At, nextIn, wayOf, type WayStep } from "../ui/way.ts";
 import { goesOnWithOlder } from "./facts.ts";
 import { begins, nextOf } from "./Next.tsx";
+import { decides } from "./Question.tsx";
 import { CannotSee } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
 import { useHeldBy } from "./Waits.tsx";
@@ -34,7 +35,9 @@ export function namedOnTop(task: Task): Run | undefined {
   const next = nextOf(task);
   if (next && !next.run) return undefined;
   const last = task.phaseDetails.filter(({ run }) => run).reduce<Phase | undefined>((a, b) => (a && a.run!.startedAt > b.run!.startedAt ? a : b), undefined);
-  return last?.run?.endedAt === undefined || begins(last) || last.status === "asks" ? undefined : last.run;
+  if (last?.run?.endedAt === undefined || begins(last)) return undefined;
+  // Beside the owner's answer stands who goes on with it. While the Lead looks at the question, nobody else is named.
+  return task.requests.some((request) => request.phaseId === last.id && decides(request, last, task, false)) ? undefined : last.run;
 }
 
 /** What a task is at, who works on it, what it is about, and its way. */

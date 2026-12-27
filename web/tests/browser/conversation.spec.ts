@@ -394,3 +394,14 @@ test("a short conversation fills the window below the bar, which says that it is
     expect(page.viewportSize()!.height - y - height, address).toBeLessThan(110);
   }
 });
+
+test("the words of a second worker stand below its own name, also if the field names it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-pays-review");
+  const now = { ...phase.run!, generation: 2 };
+  Object.assign(phase, { run: now, history: [{ ...now, generation: 1, accountId: "acc-codex", endedAt: now.startedAt, ending: "lost" }] });
+  mock.world.logs.set(phase.id, [{ ...says(1, "The first one."), run: 1 }, { ...says(2, "The second one."), run: 2 }]);
+  await orchard.open("tasks/t-pays");
+  const log = page.getByRole("log");
+  await expect(log).toContainText(/Codex.*The first one\..*Claude Code.*The second one\./s);
+});

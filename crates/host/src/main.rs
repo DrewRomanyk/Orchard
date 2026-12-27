@@ -628,7 +628,7 @@ fn say_what_runs(
                 runs.join("\n  ")
             ),
             "Start the newer Orchard once, so that it ends them, and stop it again. If one went \
-             through a plugin that waits for your yes, first agree to that plugin on the Accounts \
+             through a plugin that waits for your yes, first agree to that plugin on the Agents and plans \
              page, because only it can end the agent. If the newer Orchard cannot do that any \
              more, end their agents yourself.",
         ),
