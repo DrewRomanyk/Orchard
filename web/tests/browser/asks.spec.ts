@@ -247,7 +247,7 @@ test("a model that its tool does not list any more is named beside the start, an
 test("a start of the Lead, an answer, and a tap at a usage limit say too that the model is not listed", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [codex, project] = [mock.world.accounts.find(({ id }) => id === "acc-codex")!, mock.project("prj-orchard")];
-  project.lead!.asks = { model: "gpt-old" };
+  Object.assign(project.lead!, { asks: { model: "gpt-old" }, status: "idle" });
   await orchard.open("projects/prj-orchard/lead");
   await expect(page.getByRole("main")).toContainText("Codex does not list gpt-old now.");
   const [r] = mock.request("req-cut");

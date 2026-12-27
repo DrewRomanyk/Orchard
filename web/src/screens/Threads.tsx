@@ -134,7 +134,7 @@ function Begin({ last }: { last: Thread | undefined }) {
   return (
     <section aria-label="Your first message" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <Field id="new-thread" label="What do you want to think over?" placeholder="Think something over with an agent…" busy={closed} tap={tap} written={{ text: draft.text, told: undefined, set: (text = "") => set({ text }) }}
-        tools={<ThreadTool accounts={accounts} of={paying} again={told !== undefined} disabled={closed} />}>
+        tools={<ThreadTool accounts={accounts} of={paying} sent={told !== undefined} disabled={closed} />}>
         <Act look="go" {...(tries ? { size: "sm" as const } : { className: ROUND })} button={tap} hush={!text} change={change} shown={shown} off={off} {...askingFirst(account)} {...((told ? told.folder : folder.path) && COPYING)} about={[notesOf("new-thread", account), reading && FOLDER_SAYS].filter(Boolean).join(" ")} onAct={(was) => {
           const by = payer.of(was.payer);
           if (!by) return;
@@ -159,12 +159,12 @@ function Begin({ last }: { last: Thread | undefined }) {
 }
 
 /** Who answers in a thread. The owner can choose another account, model or effort for each message. */
-function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, again, disabled }: { accounts: Account[] | undefined; of: Paying; /** What was sent goes out again as it was, also without a model. */ again: boolean; disabled: boolean }) {
+function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sent, disabled }: { accounts: Account[] | undefined; of: Paying; /** It is out already, or goes out again as it was. So the tap adds no model. */ sent: boolean; disabled: boolean }) {
   if (!accounts) return <span>The accounts have not loaded.</span>;
   if (!accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Accounts</a>.</span>;
   return (
     <Tool account={account}>
-      <ModelPicker quiet setting={again} called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled}>
+      <ModelPicker quiet setting={sent} called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled}>
         {account && <><Pays account={account} /><Known account={account} who="thread" /></>}
       </ModelPicker>
       {account && <NotListed brief account={account} asks={agent?.asks} />}
@@ -292,7 +292,7 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
     <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} {...(starts && { done: paying.choosing.drop })}
       tools={<>
-        <ThreadTool accounts={accounts} of={paying} again={written.told !== undefined} disabled={works || change.busy || written.told !== undefined} />
+        <ThreadTool accounts={accounts} of={paying} sent={works || written.told !== undefined} disabled={works || change.busy || written.told !== undefined} />
         {reads && <span id={FOLDER_SAYS} title="The last commit of whichever branch is checked out there">Reads <code className="wrap-anywhere"><Inert text={reads.folder} /></code><span className="sr-only">. <Goes account={paying.payer.account} /></span></span>}
         {away !== undefined && <span>Put away. A message brings it back.</span>}
       </>} />

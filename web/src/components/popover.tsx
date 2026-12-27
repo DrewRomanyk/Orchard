@@ -30,7 +30,7 @@ export function PopoverContent({ align = "start", side = "bottom", sideOffset = 
   const [stays, keep] = useState<"top" | "bottom">();
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Positioner className="isolate z-50 outline-none" collisionPadding={8} side={stays ?? side} collisionAvoidance={{ side: stays ? "none" : "flip", fallbackAxisSide: "none" }} {...{ align, sideOffset }}>
+      <PopoverPrimitive.Positioner className="isolate z-50 outline-none" collisionPadding={8} side={stays ?? side} collisionAvoidance={{ side: "flip", fallbackAxisSide: "none" }} {...{ align, sideOffset }}>
         <PopoverPrimitive.Popup data-slot="popover-content" className={cn(popup, "max-h-(--available-height) max-w-(--available-width) overflow-y-auto outline-none", className)} {...props}>
           <LeavesFocus />
           <StaysThere keep={keep} />

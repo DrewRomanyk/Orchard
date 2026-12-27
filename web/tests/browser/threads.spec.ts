@@ -294,20 +294,26 @@ test("an agent at work is named with its own model, and the choice for the next 
   await expect(chosen(page)).toHaveAccessibleName("Who answers: Claude Code, Haiku 9");
 });
 
-test("what goes out again without a model is not called one that the list names by now", async ({ page, orchard }) => {
+test("what went out without a model is not called one that the list names by now", async ({ page, orchard }) => {
   const { mock } = orchard;
   Object.assign(mock.thread("h2").run, { accountId: "acc-codex", asks: undefined, models: undefined });
   mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true }]);
   mock.keepsQuiet.add("acc-codex");
   await orchard.open("threads/h2");
   await field(page).fill("The folder.");
-  mock.loseAnswers = true;
+  // It never arrives.
+  await page.route("**/h2/messages", (route) => route.abort());
   await send(page).click();
-  await expect.poll(() => sentTo(orchard, "/h2/messages").length).toBeGreaterThan(0);
-  mock.loseAnswers = false;
+  await expect(page.getByText("It is not known whether")).toBeVisible();
   mock.keepsQuiet.delete("acc-codex");
   await page.reload();
-  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex chooses the model (now GPT Large)");
+  const now = "Who answers: Codex chooses the model (now GPT Large)";
+  await expect(chosen(page)).toHaveAccessibleName(now);
+  await page.unroute("**/h2/messages");
+  await send(page).click();
+  await works(page);
+  expect(sentTo(orchard, "/h2/messages")[0]).not.toHaveProperty("asks");
+  await expect(chosen(page)).toHaveAccessibleName(now);
 });
 
 test("the first tap stops the agent that the owner just started", async ({ page, orchard }) => {

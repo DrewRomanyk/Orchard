@@ -163,7 +163,7 @@ function Inside({ accounts, chosen, onPick, onEffort, whyNot, alone = false, bef
           onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); const [first] = found.filter((one) => one.off === undefined); if (first) onPick(taken(first, chosen?.asks)); } }} />
         <Effort chosen={chosen} accounts={accounts} list={said.list} asking={said.isAsking} onEffort={onEffort} />
       </div>
-      <div ref={scroller} data-scroller className={cn("relative min-h-0 overflow-y-auto overscroll-contain px-1.5 pb-1.5", full && "max-h-88 in-data-[side=top]:h-88")}>
+      <div ref={scroller} data-scroller className={cn("relative min-h-0 overflow-y-auto [overflow-anchor:none] overscroll-contain px-1.5 pb-1.5", full && "max-h-88 in-data-[side=top]:h-88")}>
         {text ? (
           <>
             <p role="status" className="sr-only">{found.length === 1 ? "1 model fits" : `${found.length} models fit`}</p>
