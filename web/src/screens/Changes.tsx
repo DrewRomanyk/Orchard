@@ -12,9 +12,10 @@ import { count, isRunning, short } from "../ui/words.ts";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { Notes, Others } from "./Asked.tsx";
+import { delivered } from "./Drop.tsx";
 import { OutsideCard } from "./OutsideCard.tsx";
 import { Part } from "./Part.tsx";
-import { addressOf, standsOf, WhatWasSent } from "./PullRequest.tsx";
+import { addressOf, PullRequestPart, standsOf, WhatWasSent } from "./PullRequest.tsx";
 import { PrBadge } from "./PullState.tsx";
 import { ChangesRow, isOlder, MadeRows, Result } from "./Result.tsx";
 import { Reviews } from "./Review.tsx";
@@ -40,6 +41,8 @@ export function Changes({ view, artifacts, bar, named, asked }: { view: TaskView
     <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={made.length === 0 && "Nothing yet"}>
       {task.review && <Reviews of={task.review} projectId={task.projectId} />}
       {sent && <There sent={sent} view={view} artifacts={artifacts} />}
+      {/* While it is what the task is at, it stands above with the next tap. Later it only says what became of it. */}
+      {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet looking={undefined} look={() => undefined} next={undefined} />}
       {pullsOf(task).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />)}
       {made.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : "Work begins after you approve the design."}</p>}
       {made.length > 0 && (
@@ -60,19 +63,21 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
   const { result, save } = phase;
   // The work can have gone on after the result was sent back.
   const newer = save && save.commit !== result?.commit ? save : undefined;
-  return (
-    <More key={`${phase.id} ${open}`} open={open} title={<span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>}>{() => (
-      <Made phase={phase}>
-        {newer && !result && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : "It did not get to a result."} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
-        {newer && <MadeRows phase={phase} commit={newer.commit} view={view} />}
-        {/* What it does now stands above, and with it what it tried before. */}
-        {["result", "done", "left_out"].includes(phase.status) && <Tried phase={phase} view={view} />}
-        {result && <Result result={result} phase={phase} view={view} bar={bar} />}
-        {!above && view.task.stage !== "dropped" && <Notes phase={phase} />}
-        {!above && <Others of={view.task.requests.filter(({ phaseId }) => phaseId === phase.id)} task={view.task} />}
-      </Made>
-    )}</More>
+  const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
+  const body = () => (
+    <Made phase={phase}>
+      {newer && !result && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : "It did not get to a result."} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
+      {newer && <MadeRows phase={phase} commit={newer.commit} view={view} />}
+      {/* What it does now stands above, and with it what it tried before. */}
+      {["result", "done", "left_out"].includes(phase.status) && <Tried phase={phase} view={view} />}
+      {result && <Result result={result} phase={phase} view={view} bar={bar} />}
+      {!above && view.task.stage !== "dropped" && <Notes phase={phase} />}
+      {!above && <Others of={view.task.requests.filter(({ phaseId }) => phaseId === phase.id)} task={view.task} />}
+    </Made>
   );
+  // It has the bar at the bottom, which would go away with it. So nobody can fold it before they decided.
+  if (bar) return <><div className="flex min-h-8 items-center text-base font-semibold *:flex-1 touch:min-h-touch">{title}</div><div className="pt-1 pb-3">{body()}</div></>;
+  return <More key={`${phase.id} ${open}`} open={open} title={title}>{body}</More>;
 }
 
 /** It folds once it is decided, also by a tap elsewhere. Its line then has the focus. */

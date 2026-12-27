@@ -31,7 +31,7 @@ export function AtWork({ phase, view: { task, accounts } }: { phase: Phase; view
           <Inert text={account && !account.plugin ? toolWord[account.kind] : name} /> at work on <Inert text={phase.name} /> since <When at={run.startedAt} />
         </h2>
         {/* The conversation has it for every other worker. This page does not offer that of a reviewer. */}
-        {isReviewer(task, phase) && <Stop phase={phase} task={task} />}
+        {isReviewer(task, phase) && <Stop phase={phase} task={task} word />}
       </div>
       <Unseen phase={phase} task={task} />
       {run.lastSign && <Silence of={name} lastSign={run.lastSign} />}
@@ -79,15 +79,15 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   );
 }
 
-/** One tap, as in the other conversations. The menu of the task says more and asks once more. */
-function Stop({ phase, task }: { phase: Phase; task: Task }) {
+/** One tap, as in the other conversations. The menu of the task says more and asks once more. On the page it is a quiet `word`. */
+function Stop({ phase, task, word = false }: { phase: Phase; task: Task; word?: boolean }) {
   const change = useChange(`phase ${phase.id}`);
   const { generation, accountId } = phase.run!;
   const shown = useShown({ run: { generation, accountId } }, { run: "which worker this is" });
   return (
-    <Act look="go" className={ROUND} title={phase.save ? "Stop. Everything up to its last save is kept" : "Stop. It has not saved anything yet"} change={change} shown={shown} onAct={(was) =>
+    <Act {...(word ? { size: "sm" } : { look: "go", className: ROUND })} title={phase.save ? "Stop. Everything up to its last save is kept" : "Stop. It has not saved anything yet"} change={change} shown={shown} onAct={(was) =>
       void change.send(`${paths.phase(phase.id)}/stop`, { generation: was.run.generation }, { say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: ["talk", "title"] })}>
-      <Square className="fill-current" /><span className="sr-only">Stop</span>
+      <Square className="fill-current" /><span className={word ? "" : "sr-only"}>Stop</span>
     </Act>
   );
 }

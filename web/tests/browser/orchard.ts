@@ -202,9 +202,10 @@ export const part = (page: Page, name: "Design" | "Changes" | "Review" | "Rollou
 
 /** Opens what a step made, if it is folded, and gives it. */
 export async function made(page: Page, name: string): Promise<Locator> {
-  const one = page.getByRole("region", { name: /^(Changes|Review)$/ }).getByRole("listitem").filter({ has: page.locator("summary").getByText(name, { exact: true }) }).first();
+  const one = page.getByRole("region", { name: /^(Changes|Review)$/ }).getByRole("listitem").filter({ has: page.locator("[id^=made-]").getByText(name, { exact: true }) }).first();
   await expect(one).toBeVisible();
-  if (!await one.locator("details").first().evaluate((el: HTMLDetailsElement) => el.open)) await one.locator("summary").first().click();
+  // What waits for the owner cannot be folded.
+  if (!await one.getByRole("region", { name: `Result of ${name}` }).isVisible()) await one.locator("summary").first().click();
   return one;
 }
 

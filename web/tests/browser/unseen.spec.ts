@@ -39,7 +39,7 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   await expect(worker).toContainText(ADVICE);
   await expect(standing(page)).toContainText(UNSEEN);
   // The step that is now is amber, because it needs the owner.
-  await expect(step(page, "Review").locator("> span")).toHaveClass(/needs/);
+  await expect(step(page, "Review")).toHaveText(/, needs you$/);
   await expect(worker.getByRole("button", { name: "Stop" })).toBeEnabled();
   await audit(page);
   await expect((await sidebar(page)).getByRole("link", { name: /^Show who pays before every start ?, worker not seen$/ })).toBeVisible();
@@ -52,7 +52,7 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   await expect(page.locator('section[aria-labelledby^="work-"]')).not.toContainText("Not seen");
   await expect(page.getByRole("button", { name: "Stop now" })).toBeEnabled();
   await page.getByRole("button", { name: "Close" }).click();
-  await expect(step(page, "Review").locator("> span")).not.toHaveClass(/needs/);
+  await expect(step(page, "Review")).toHaveText(/, now$/);
   await expect(standing(page)).not.toContainText("cannot see");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("table", { name: "Needs you" })).toBeVisible();

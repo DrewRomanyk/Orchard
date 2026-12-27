@@ -5,7 +5,7 @@ import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
 import { hasRollout, phasesOf } from "../ui/phases.ts";
 import { cameBack, go, href, withPanel, type Params } from "../ui/route.ts";
-import { focusOn, useAnswered, useDraft, useRead, useWide } from "../ui/use.ts";
+import { focusOn, useAnswered, useDraft, useRead, useStatus, useWide } from "../ui/use.ts";
 import { placeIn } from "../ui/way.ts";
 import { ArtifactPage } from "./Artifact.tsx";
 import { ArtifactsPart, BesideArtifact, type Opens } from "./Artifacts.tsx";
@@ -54,15 +54,17 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   );
 }
 
-/** What these say stands above the rest of a task, so that would jump if they came after it. They are in the way for no longer than this. */
+/** What these say, and that a button cannot be used yet, moves the rest of a task. So it begins with them, unless they take longer than this. */
 function useWhole(): boolean {
   const answered = useAnswered([paths.read.inbox, paths.read.projects, paths.read.accounts]);
-  const [late, setLate] = useState(false);
+  const { online } = useStatus();
+  const [whole, begin] = useState(false);
+  if (answered && online && !whole) begin(true);
   useEffect(() => {
-    const timer = setTimeout(() => setLate(true), 1_000);
+    const timer = setTimeout(() => begin(true), 1_000);
     return () => clearTimeout(timer);
   }, []);
-  return answered || late;
+  return whole;
 }
 
 const useRoom = () => useWide("(min-width: 67.5rem)");

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { arrive as focusUnlessBelow } from "./focus.ts";
 
 // Addresses live after the "#", so the Host only has to serve one page. routes.tsx says what each one opens.
 
@@ -171,7 +172,7 @@ export function returnToSpot(stayed: boolean): (() => void) | undefined {
     scrollTo(0, spot.y);
     if (!row) return;
     scrollBy(0, row.getBoundingClientRect().top - spot.top!);
-    row.focus({ preventScroll: true });
+    focusUnlessBelow(row);
   };
   for (const sign of signs) addEventListener(sign, stop, true);
   look();

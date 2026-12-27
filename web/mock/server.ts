@@ -2149,6 +2149,7 @@ export class Mock {
     else {
       const { asks } = run;
       phase.history.unshift(run);
+      this.#keepWhoWrote(phase);
       if (phase.result?.decision?.kind !== "accepted") delete phase.result;
       this.#begin(phase, task, account);
       if (asks) phase.run!.asks = asks;

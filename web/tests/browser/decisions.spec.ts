@@ -149,7 +149,7 @@ const CASES: Record<string, Case> = {
     sends: { generation: 2, save: 3, setAside: "refs/orchard/aside/t-drafts-build/12" },
   },
   stop: {
-    at: "tasks/t-pays?show=log&phase=t-pays-review", ready: (page) => expect(beside(page, "Conversation").getByLabel("Tell the worker something")).toBeVisible(), button: "Stop",
+    at: "tasks/t-pays", button: "Stop",
     change: (o) => o.mock.phase("t-pays-review")[0].run!.generation++, says: /worker/, sends: { generation: 2 },
   },
   approve: {
