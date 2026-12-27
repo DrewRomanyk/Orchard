@@ -1641,7 +1641,7 @@ test("one tap approves a design and lets its phases start, with the agent that s
   await takes(approve, /Claude Code/);
   await expect(approve).toContainText("Claude Code, on your Claude plan · Change");
   // It is for this task. More than that is another yes.
-  await expect(approve.getByRole("checkbox", { name: "Take this agent for new work in Orchard" })).not.toBeChecked();
+  await expect(approve.getByRole("checkbox", { name: "Use for all new tasks in this project" })).not.toBeChecked();
   // Nothing is spent before the owner decided that, and the approval waits for it.
   await expect(approve).toContainText("Nothing starts before you decide what Claude Code may spend.");
   await expect(tap).toHaveAttribute("aria-disabled", "false");
@@ -1690,14 +1690,14 @@ for (const [where, id] of [["with the approval", "t-guide"], ["with a start", "t
     if (where === "with what starts by itself") await more(page, "Let phases start by themselves…");
     const part = where === "with the approval" ? page.getByRole("region", { name: /^Approve r/ }) : where === "with a start" ? page.getByRole("region", { name: "Start Build" }) : page.getByRole("dialog");
     await takes(part, /Claude Code/);
-    const keep = part.getByRole("checkbox", { name: "Take this agent for new work in Orchard" });
+    const keep = part.getByRole("checkbox", { name: "Use for all new tasks in this project" });
     await expect(keep).not.toBeChecked();
     // Right under the agents, so that nobody ticks what they have not seen.
     const model = (await part.getByRole("region", { name: "Model and effort" }).elementHandle())!;
     expect(await keep.evaluate((tick, model) => tick.compareDocumentPosition(model as Node) & Node.DOCUMENT_POSITION_FOLLOWING, model)).toBeTruthy();
     await keep.check();
     await page.getByRole("button", { name: where === "with the approval" ? "Approve and start with Claude Code" : where === "with a start" ? "Start with Claude Code" : "Let them start by themselves", exact: true }).click();
-    await expect(page.getByText("Orchard takes Claude Code for new work from now on.")).toBeAttached();
+    await expect(page.getByText("New tasks in Orchard use Claude Code from now on.")).toBeAttached();
     expect(project.agent).toEqual({ accountId: "acc-claude" });
   });
 }
@@ -1750,7 +1750,7 @@ test("without an agent that worked in the project, the only one that can start s
   await page.keyboard.press("Space");
   await expect(tap).toHaveText("Approve and start with Claude Code");
   await expect(own).toBeFocused();
-  await expect(approve.getByRole("checkbox", { name: "Take this agent for new work in Orchard" })).toBeChecked();
+  await expect(approve.getByRole("checkbox", { name: "Use for all new tasks in this project" })).toBeChecked();
 
   delete mock.phase("t-pays-review")[0].run;
   // Nobody knows yet whether one of these can start too.
@@ -1807,7 +1807,7 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-logs/start-by-itself", body: { publication: 1, newest: 1, plan: 0, before: { number: 0, holds: false } } });
   // Also if the owner chose nothing. Only the stand-in has no model.
   await itself.getByText("Who and what").click();
-  await expect(itself).toContainText("Asks forthe model and effort that Codex takes by itself");
+  await expect(itself).toContainText("Asks forthe default model and effort");
   task.startsItself!.accountId = "acc-demo";
   mock.changed([task.id]);
   await expect(itself).toContainText("AgentStand-in");

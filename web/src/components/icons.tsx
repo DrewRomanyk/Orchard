@@ -25,6 +25,8 @@ export const MoreHorizontal = (props: Props) => <Icon {...props}><circle cx="3.5
 export const Plus = (props: Props) => <Icon {...props}><path d="M8 3.5v9M3.5 8h9" /></Icon>;
 export const Search = (props: Props) => <Icon {...props}><circle cx="7" cy="7" r="4.2" /><path d="m10.2 10.2 3.3 3.3" /></Icon>;
 export const SidePanel = (props: Props) => <Icon {...props}><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M9.8 3v10" /></Icon>;
+export const Widen = (props: Props) => <Icon {...props}><path d="M9.5 3H13v3.5M13 3 9 7M6.5 13H3V9.5M3 13l4-4" /></Icon>;
+export const Narrow = (props: Props) => <Icon {...props}><path d="M12.5 7H9V3.5M9 7l4-4M3.5 9H7v3.5M7 9l-4 4" /></Icon>;
 export const Sidebar = (props: Props) => <Icon {...props}><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M6.2 3v10" /></Icon>;
 export const Home = (props: Props) => <Icon {...props}><path d="M2.8 7.6 8 3l5.2 4.6M4.3 6.6v6.2h7.4V6.6" /></Icon>;
 export const List = (props: Props) => <Icon {...props}><path d="M6 4.5h7M6 8h7M6 11.5h7M3 4.5h.1M3 8h.1M3 11.5h.1" /></Icon>;

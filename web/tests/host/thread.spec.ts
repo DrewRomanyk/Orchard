@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
-import { about, tapRow } from "../browser/orchard.ts";
+import { about, tapRow, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const withStandIn = async (page: Page) => {
@@ -82,8 +82,7 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await expect(page.getByRole("log").getByText(/^Working/)).toHaveCount(0);
   const thread = page.url().split("/").at(-1)!;
 
-  await page.getByRole("button", { name: "More about this thread" }).click();
-  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
+  await turnIntoTask(page);
   await page.getByRole("main").getByRole("link", { name: "Add a project" }).click();
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");

@@ -1,6 +1,7 @@
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
+import { cn } from "cn";
+import { Button, buttonVariants } from "../components/button.tsx";
 import { DropdownMenuItem, DropdownMenuLink } from "../components/dropdown-menu.tsx";
 import { Archive, Gear, Pause, Plus, PullRequest } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
@@ -46,12 +47,14 @@ function Whole({ project, work }: { project: Project; work: Work }) {
       <Title name={project.name} className="sr-only"><Inert text={project.name} /></Title>
       <BarEnd>
         <PriorityMenu of="project" id={id} priority={project.priority} last={<DropdownMenuItem onClick={archiving.archive}><Archive />Archive</DropdownMenuItem>}>
-          <DropdownMenuLink href={href(["projects", id, "settings"])}><Gear />Settings</DropdownMenuLink>
+          {/* A phone has no room for the button. */}
+          <DropdownMenuLink className="hidden max-sm:flex" href={href(["projects", id, "settings"])}><Gear />Settings</DropdownMenuLink>
           {!project.paused && <DropdownMenuItem onClick={pausing.pause}><Pause />Pause</DropdownMenuItem>}
           <DropdownMenuLink href={href(["projects", id, "new-initiative"])}><Plus />New initiative</DropdownMenuLink>
           {/* Only at its place on GitHub can somebody have opened one. */}
           {project.upstream && <DropdownMenuLink href={href(["projects", id, "review"])}><PullRequest />Review a pull request</DropdownMenuLink>}
         </PriorityMenu>
+        <a href={href(["projects", id, "settings"])} aria-label="Settings of this project" title="Settings of this project" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground max-sm:hidden")}><Gear /></a>
         <LeadButton project={id} is={leadIs(work, id)} />
       </BarEnd>
       <ArchiveArea project={project} back="more" {...archiving} />

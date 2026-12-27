@@ -345,6 +345,6 @@ test("with nobody at work one tap in the menu pauses a project, and nobody is as
   expect(orchard.sent()).toMatchObject([{ path: "/api/projects/prj-pack/pause", body: { newest: 0 } }]);
   expect(orchard.sent()[0]!.body).not.toHaveProperty("stops");
   await more(page).click();
-  await expect(page.getByRole("menuitem", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "New initiative" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Pause" })).toHaveCount(0);
 });

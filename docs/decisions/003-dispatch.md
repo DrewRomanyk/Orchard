@@ -51,7 +51,7 @@ Orchard keeps no list, because it would get old. It asks the tool when the owner
 
 **The owner chooses model and effort with the tap that starts a worker,** and the page says beside the button what is chosen.
 
-- At first nothing is chosen, and the tool takes what it takes by itself. A choice never goes along to another account.
+- At first nothing is chosen, and the page says "Default". A tool does not say which model that is. A choice never goes along to another account.
 - **Orchard never puts another model in the place of the chosen one.** At a usage limit the work waits. A name that is not in the list goes to the tool as it is. An effort that the list does not give to the model starts nothing, because Claude Code would go on without it.
 - A start that nobody taps needs the model in a list of at most a minute. If it is gone, the start waits with that reason, and Orchard looks again only after ten minutes, because nothing is asked often in the background on a plan.
 - **What was asked for is no proof of what answered.** The page names a model as the one that worked only if the tool did.

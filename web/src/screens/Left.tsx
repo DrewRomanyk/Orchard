@@ -11,7 +11,7 @@ const LOOK = 60_000;
 
 /**
  * What is left of an account's limits, by the Host's clock. Nothing says that a reading gets older or that a limit
- * starts again, so this looks at the clock by itself, and asks the Host once more after a limit started again.
+ * starts again, so this looks at the clock by itself, and asks the Host once more when the reading is old or a limit started again.
  */
 function useLeft(account: Account | undefined) {
   const host = useHost();
@@ -29,7 +29,8 @@ function useLeft(account: Account | undefined) {
       const timer = setTimeout(look, 2000);
       return () => clearTimeout(timer);
     }
-    const again = askedAfter.current === readAt ? undefined : looksAgain(value);
+    // Nobody looks at a page in the background, so it asks no tool.
+    const again = askedAfter.current === readAt || document.hidden ? undefined : looksAgain(value);
     const older = LOOK + 50 - (Math.max(0, now - Date.parse(readAt)) % LOOK);
     const timer = setTimeout(() => {
       const at = host.time();
@@ -49,10 +50,10 @@ const Share = ({ limit: { name, left, resets } }: { limit: LeftOf }) => (
   <><Inert text={name} /> {left}% left{resets !== undefined && <>, starts again <When at={resets} /></>}</>
 );
 
+/** Only an old reading says its age. While nobody knows the time, it can be old, so it says when it was. */
 function Age({ readAt, now }: { readAt: string; now: number | undefined }) {
-  if (now === undefined) return <>Read at <When at={readAt} />.</>;
-  const { ago, old } = age(readAt, now);
-  return old ? <b>Read {ago}, so it can be different now.</b> : <>Read {ago}.</>;
+  const ago = now === undefined ? <>at <When at={readAt} /></> : age(readAt, now);
+  return ago !== undefined && <span className="text-sm text-muted-foreground">Read {ago}.</span>;
 }
 
 /** Why there is no number. Never 0% or 100% for that. */
@@ -102,7 +103,7 @@ export function AllLeft({ account }: { account: Account }) {
         </ul>
       ) : <>Unknown. <Unknown value={value} /> </>}
       {all.length > 0 && value.more && <p>{MORE}</p>}
-      {readAt !== undefined && <span className="text-sm text-muted-foreground"><Age readAt={readAt} now={now} /></span>}
+      {readAt !== undefined && <Age readAt={readAt} now={now} />}
     </>
   );
 }
