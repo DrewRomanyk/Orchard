@@ -28,6 +28,7 @@ import { mergeHelps, parsePrData, prNextStep, prState, prWrong, flagSummary, sai
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
 import { Reopen } from "./Reopen.tsx";
 import { Window } from "./TaskBar.tsx";
+import { Wrong } from "./Wrong.tsx";
 import { ChooseWhoMay, WhoMayLine } from "./WhoMay.tsx";
 
 const ICONS: Record<string, typeof Thing> = { "pull-request": PullRequest, pull_request: PullRequest, switch: Switch, flag: Switch, ticket: Ticket, issue: Ticket, page: Page, document: Page, build: Build, check: Build, chart: Chart, metric: Chart };
@@ -225,7 +226,7 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
         <div className="border-b border-border bg-hover px-4 py-2.5">
           {artifact.state !== "known" ? <Trouble of={artifact} /> : state || nextLine !== undefined ? (
             <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm font-medium" role="status">
-              {state && <PrBadge state={state} />}{nextLine !== undefined && <span className="min-w-0 wrap-anywhere"><Inert text={nextLine} /></span>}
+              {state && <PrBadge state={state} />}{nextLine !== undefined && <span className="min-w-0 wrap-anywhere">{state === "open" && prWrong(artifact, pull) ? <Wrong><Inert text={nextLine} /></Wrong> : <Inert text={nextLine} />}</span>}
             </p>
           ) : (
             <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">

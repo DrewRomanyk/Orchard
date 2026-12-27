@@ -1,5 +1,5 @@
 import { read } from "../api/paths.ts";
-import type { InboxItem, ListWaits, TaskSummary } from "../api/types.ts";
+import type { ArtifactSummary, InboxItem, ListWaits, TaskSummary } from "../api/types.ts";
 import type { Waiting } from "../frame/lines.ts";
 import type { State } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
@@ -7,7 +7,9 @@ import { updateWords } from "../ui/kinds.ts";
 import { Quote } from "../ui/parts.tsx";
 import { useClock } from "../ui/settings.ts";
 import { useMinute, useRead } from "../ui/use.ts";
-import { count, howLong } from "../ui/words.ts";
+import { count, howLong, withoutOf } from "../ui/words.ts";
+import { onItsWay } from "./pullRequestView.ts";
+import { Wrong } from "./Wrong.tsx";
 import type { ReactNode } from "react";
 
 // What a task, or something else that waits for the owner, is at in one line. Home and every list of work say it with these.
@@ -96,4 +98,11 @@ export function Now({ item: { section, kind, step, detail } }: { item: InboxItem
   if (section === "waiting") return <>The Lead looks at its {kind}</>;
   if (!step) return "Begins";
   return step.kind === "ran" ? <>Runs <Inert text={step.text} /></> : step.kind === "edited" ? <>Changes <Inert text={step.text} /></> : <><Inert text={detail.replace(/^On /, "")} />: <Quote text={step.text} /></>;
+}
+
+/** What happens with a task that is accepted and not finished yet, such as "Checks running". */
+export function OnItsWay({ task, artifacts }: { task: TaskSummary; artifacts: ArtifactSummary[] | undefined }) {
+  const now = onItsWay(task.id, artifacts);
+  if (!now) return <>Accepted<Inert text={withoutOf(task.phases)} /></>;
+  return now.wrong ? <Wrong><Inert text={now.says} /></Wrong> : <Inert text={now.says} />;
 }

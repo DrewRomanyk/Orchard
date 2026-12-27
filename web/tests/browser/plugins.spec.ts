@@ -127,7 +127,7 @@ test("a plugin that holds an agent needs the owner, and says where", async ({ pa
   await expect(waits).toContainText("The plugin t3-code waits for your agreement.");
   await needsYou(page, 9);
   await audit(page);
-  await waits.getByRole("link", { name: "Accounts" }).click();
+  await waits.getByRole("link", { name: "Agents and plans" }).click();
   const card = page.getByRole("article", { name: "t3-code" });
   await expect(card).toContainText("An agent that it started may still be working.");
   await card.getByRole("button", { name: "Let Orchard run t3-code" }).click();
@@ -196,7 +196,7 @@ test("a plugin that is broken or missing says what to do, also if nobody can rea
   await page.route("**/api/plugins", (route) => route.fulfill({ status: 500, json: { error: "failed", message: "It cannot be read." } }));
   await page.reload();
   await expect(waits).toContainText("plugins wait for you.");
-  await expect(waits.getByRole("link", { name: "Accounts" })).toBeVisible();
+  await expect(waits.getByRole("link", { name: "Agents and plans" })).toBeVisible();
 });
 
 test("an accepted risk that somebody changes meanwhile turns no button round unseen", async ({ page, orchard }) => {

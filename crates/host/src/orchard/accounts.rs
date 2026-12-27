@@ -675,6 +675,12 @@ impl Tools {
         self.models_if(id, |_| true)
     }
 
+    /// The full name of the model that this account takes if nobody asks for one, as far as its tool
+    /// says. Asks it like [`Self::models`]. Blocks.
+    pub fn default_model(&self, id: &str) -> Option<String> {
+        full_default(&self.models(id).models)
+    }
+
     /// The same right before a start that nobody taps. `unfit` says why it could not go with these.
     pub fn models_for_a_start(
         &self,
@@ -831,19 +837,23 @@ impl Tools {
         }
     }
 
-    /// `task`, `phase` and what the owner answered last there choose the stand-in's script.
+    /// `task`, `phase` and what the owner answered last there choose the stand-in's script. `asked` is
+    /// the model that the owner chose, which one in a demo then says that it is.
     pub fn adapter(
         &self,
         id: &str,
         task: &str,
         phase: &str,
         answer: Option<&str>,
+        asked: Option<&str>,
     ) -> Option<Arc<dyn Adapter>> {
         match &self.find(id)?.how {
             How::Installed(adapter) => Some(adapter.clone()),
             How::Missing { .. } | How::Refused(_) => None,
             How::Script {
-                program, scripts, ..
+                program,
+                scripts,
+                says,
             } => {
                 let (task, phase) = (show::slug(task, 60), show::slug(phase, 60));
                 let answered = answer.map(|answer| show::slug(answer, 60));
@@ -859,6 +869,7 @@ impl Tools {
                     program: program.clone(),
                     args: vec!["stand-in".into()],
                     script,
+                    model: says.as_ref().and_then(|says| played(&says.models, asked)),
                 }))
             }
         }
@@ -1153,11 +1164,13 @@ impl Tool {
     }
 
     fn named(&self) -> Vec<OfferedModel> {
-        let named = self.named.iter().map(|name| OfferedModel {
+        // Orchard itself asks for the first one if the owner chooses none.
+        let named = self.named.iter().enumerate().map(|(i, name)| OfferedModel {
             name: name.clone(),
             title: None,
             stands_for: None,
             efforts: None,
+            is_default: (i == 0).then_some(true),
         });
         named.collect()
     }
@@ -1190,6 +1203,22 @@ impl Tool {
     }
 }
 
+/// The full name of the default, in the list of a tool.
+fn full_default(models: &[OfferedModel]) -> Option<String> {
+    let one = models.iter().find(|one| one.is_default == Some(true))?;
+    Some(one.stands_for.as_ref().unwrap_or(&one.name).clone())
+}
+
+/// What a real one of this name would answer with.
+fn played(models: &[OfferedModel], asked: Option<&str>) -> Option<String> {
+    let Some(asked) = asked else {
+        return full_default(models);
+    };
+    let listed = models.iter().find(|one| one.name == asked);
+    let full = listed.and_then(|one| one.stands_for.clone());
+    Some(full.unwrap_or_else(|| asked.into()))
+}
+
 /// What such an account says in a demo about who pays, what is left and which models it has.
 fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     let limit = |of: Option<&str>, name: &str, left, hours: i64| orchard_runner::LeftOf {
@@ -1204,9 +1233,10 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             title: Some(title.into()),
             stands_for: stands_for.map(Into::into),
             efforts: Some(efforts.iter().map(|one| (*one).into()).collect()),
+            is_default: None,
         };
     const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
-    let (pays, limits, models) = match kind {
+    let (pays, limits, mut models) = match kind {
         Plan::Claude => (
             "Your Claude Max plan, within its limits. It starts by itself only where you approved \
              that beforehand.",
@@ -1247,6 +1277,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             ],
         ),
     };
+    models[0].is_default = Some(true);
     let left = orchard_runner::WhatIsLeft {
         limits,
         more: false,
@@ -1352,6 +1383,7 @@ mod tests {
             assert_eq!(demo.sign_in(&tool.id), None);
             assert!(!demo.ask(&tool.id, Ask::Often, AT), "nobody is asked");
             assert!(demo.models(&tool.id).models.len() > 1);
+            assert!(demo.default_model(&tool.id).is_some(), "it names a model");
             let left = demo.left(&tool.id, AT).unwrap().last.unwrap();
             assert!(!left.found.unwrap().limits.is_empty());
         }
@@ -1441,7 +1473,7 @@ mod tests {
         assert!(why.contains(path), "{why}");
         assert!(why.ends_with("a folder somewhere else."), "{why}");
         assert_eq!(tools.why_not_start("antigravity"), Some(why));
-        assert!(tools.adapter("antigravity", "t", "p", None).is_none());
+        assert!(tools.adapter("antigravity", "t", "p", None, None).is_none());
         assert_eq!(tools.why_not(STAND_IN), None, "it only follows a script");
         let tools = Tools::new(
             path,
@@ -1450,7 +1482,7 @@ mod tests {
             Path::new("/orchard"),
             &All::default(),
         );
-        assert!(tools.adapter("antigravity", "t", "p", None).is_some());
+        assert!(tools.adapter("antigravity", "t", "p", None, None).is_some());
     }
 
     /// Says what it is told to, and counts how many ask at a time.
@@ -1669,9 +1701,11 @@ mod tests {
             title: "Big".into(),
             stands_for: None,
             efforts: vec!["low".into()],
+            is_default: true,
         }]);
         for _ in 0..2 {
             assert_eq!(names(), (vec!["big".into()], None));
+            assert_eq!(tools.default_model("codex").as_deref(), Some("big"));
             assert_eq!(times(), 2);
         }
         // It does not say who is signed in, so that can have changed unseen.
@@ -1701,6 +1735,7 @@ mod tests {
                 title: name.into(),
                 stands_for: None,
                 efforts: vec![],
+                is_default: false,
             }]);
         };
         let older = |age: Duration| {

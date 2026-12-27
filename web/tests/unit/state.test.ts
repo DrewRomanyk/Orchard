@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, InitiativeSummary, PhaseStatus, TaskSummary } from "../../src/api/types.ts";
-import { homeOf, inWords, leadIs, statesOf, unseenIn } from "../../src/frame/state.ts";
+import { groupOf, homeOf, inWords, leadIs, statesOf, unseenIn } from "../../src/frame/state.ts";
 
 const task = (...statuses: PhaseStatus[]): TaskSummary => ({
   id: "t", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
@@ -56,7 +56,7 @@ test("a task stands under its initiative, and under its project if that is compl
   assert.equal(homeOf(its, "done", undefined), undefined);
 });
 
-test("a task that needs nothing is working, on its way, waiting or done, and only the Host says that it is done", () => {
+test("a task that needs nothing is working, accepted and not finished, waiting or done, and only the Host says that it is done", () => {
   assert.equal(state(task("done", "working"), item("working", "working")), "working");
   assert.equal(state(task("asks", "blocked"), item("question", "waiting")), "waiting", "the Lead looks at it");
   assert.equal(state(task("done", "blocked")), "waiting");
@@ -64,6 +64,7 @@ test("a task that needs nothing is working, on its way, waiting or done, and onl
   const accepted = (stage: TaskSummary["stage"]) => state({ ...task("done", "done"), stage }, item("done", "settled"), item("lead_answered", "settled"));
   assert.equal(accepted("on_its_way"), "on_its_way", "nobody said that it is merged");
   assert.equal(accepted("done"), "done");
+  assert.deepEqual([groupOf("on_its_way", []), groupOf("working", []), groupOf("waiting", [])], ["working", "working", "waiting"], "both are listed as working");
 });
 
 test("only the inbox says that a Lead needs the owner, and that comes before its work", () => {

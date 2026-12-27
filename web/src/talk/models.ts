@@ -18,22 +18,31 @@ export function modelName(id: string): string {
 }
 
 /** What is known of the model of a run, or of one that is still to come. */
-export type Knows = Partial<Pick<Run, "models" | "asks">>;
+export type Knows = Partial<Pick<Run, "models" | "asks" | "startedAt" | "endedAt">> & {
+  /** It did not start yet. */
+  next?: true;
+};
 
-/**
- * The first model that answered, else the first that its tool named, else the one that the owner chose. The list has them in the
- * order in which they were named, and a tool also names the small ones that help it, such as Haiku beside Opus.
- */
+/** Whether it takes, or just took, what its tool says is the default. For an older run that can have been another one. */
+export const takesDefault = ({ next, startedAt, endedAt }: Knows): boolean => next === true || (startedAt !== undefined && endedAt === undefined);
+
+/** The last model that answered, else the first that its tool named, else the one that the owner chose. They come in the order in which they were named. */
 export const modelOf = ({ models, asks }: Knows): string | undefined =>
-  models?.find(({ answered }) => answered)?.name ?? models?.[0]?.name ?? (asks?.model || undefined);
+  models?.findLast(({ answered }) => answered)?.name ?? models?.[0]?.name ?? (asks?.model || undefined);
 
 /** What a short name such as "opus" stands for, if the tool's list says so. */
 export const inFull = (name: string, list: OfferedModel[] | undefined): string =>
   modelName(list?.find((one) => one.name === name)?.standsFor ?? name);
 
-/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in or helped does not count. */
+/** What a tool takes if nobody asks for a model, if its list says so. */
+export const defaultOf = (list: OfferedModel[] | undefined): string | undefined => {
+  const usual = list?.find((one) => one.isDefault);
+  return usual && modelName(usual.standsFor ?? usual.name);
+};
+
+/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in does not count. */
 export function nextAs(asks: Asks | undefined, last: Run | undefined): Knows {
   const models = last && same(asks ?? {}, last.asks ?? {}) ? last.models : undefined;
   const model = models?.find(({ answered }) => !answered) ?? models?.[0];
-  return { ...(asks && { asks }), ...(model && { models: [model] }) };
+  return { next: true, ...(asks && { asks }), ...(model && { models: [model] }) };
 }

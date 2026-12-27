@@ -1803,6 +1803,8 @@ sent! {
         /// How hard it can think, from little to much, in the tool's words. Absent if nobody knows,
         /// and empty if there is nothing to choose.
         efforts: Vec<String>,
+        /// The tool takes this one if nobody asks for one. Absent if nobody knows.
+        is_default: bool,
     }
 
     /// What an account's tool says about its limits. Orchard keeps it in memory only.

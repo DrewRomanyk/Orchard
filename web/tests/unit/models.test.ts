@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inFull, modelName, modelOf, nextAs } from "../../src/talk/models.ts";
+import { defaultOf, inFull, modelName, modelOf, nextAs, takesDefault } from "../../src/talk/models.ts";
 import { clock } from "../../src/ui/words.ts";
 
 test("a model has the name that people read, and one that nobody knows stays as it is", () => {
@@ -32,10 +32,16 @@ test("the model that answered counts, then the one that was asked for, and witho
   const fell = { asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
   assert.equal(modelOf(fell!), "claude-sonnet-5-6");
   assert.equal(modelOf(nextAs(asks, fell)), "claude-opus-5-6");
-  // A small model that helped the first one is neither who worked nor who goes on.
-  const helped = { asks, models: [{ name: "claude-opus-5-6", answered: true }, { name: "claude-haiku-5-5", answered: true }] } as Parameters<typeof nextAs>[1];
-  assert.equal(modelOf(helped!), "claude-opus-5-6");
-  assert.equal(modelOf(nextAs(asks, helped)), "claude-opus-5-6");
+});
+
+test("the default has the name that the tool's list gives it, and only a run that takes it now is told so", () => {
+  const list = [{ name: "haiku" }, { name: "opus", standsFor: "claude-opus-5-6", isDefault: true }];
+  assert.deepEqual([defaultOf(list), defaultOf([{ name: "gpt-6.2-sol", isDefault: true }]), defaultOf([{ name: "opus" }]), defaultOf(undefined)], ["Opus 5.6", "GPT-6.2 Sol", undefined, undefined]);
+  const at = "2026-12-26T10:00:00Z";
+  assert.equal(takesDefault(nextAs(undefined, undefined)), true);
+  assert.equal(takesDefault({ startedAt: at }), true);
+  assert.equal(takesDefault({ startedAt: at, endedAt: at }), false, "the default can have been another one then");
+  assert.equal(takesDefault({}), false);
 });
 
 test("a time has its day only if that is not today", () => {

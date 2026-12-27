@@ -194,8 +194,8 @@ function Ends({ project, paused, starts, goesOn }: { project: Project; paused: P
       <Act look="go" change={change} shown={shown} onAct={(was) =>
         void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
           pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
-        }, { say: `${project.name} goes on`, focus: MORE })}>
-        Go on{agents > 0 && ` and start ${count(agents, "agent")}`}
+        }, { say: `${project.name} resumed`, focus: MORE })}>
+        Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
       </Act>
       {agents === 0 && <p className="text-sm text-muted-foreground">{later.length + goesOn.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
     </>
@@ -227,16 +227,16 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
     <section ref={box} className={cardVariants()} aria-labelledby="task-paused">
       <h2 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><Inert text={project.name} /> is paused</> : "This task goes on"}</h2>
       {held
-        ? <p>Paused by you, <When at={paused.at} />. Nothing of this task starts by itself. You can let this one go on while the others stay paused.
+        ? <p>Paused by you, <When at={paused.at} />. Nothing of this task starts by itself. You can resume this one while the others stay paused.
             {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <Inert text={accountName(accounts, accountId)} />{stuck && ", once it can"}.</Fragment>)}
             {starts && <> What you approved to start by itself then starts with <Inert text={accountName(accounts, starts.accountId)} /> once it is ready.</>}
             {heard?.map(({ phaseId, name, accountId, detail }) => <Fragment key={phaseId}> What <Inert text={name} /> waited for has happened, so it then goes on with <Inert text={accountName(accounts, accountId)} />{detail !== undefined && ", once it can"}.</Fragment>)}
             {!goes.length && !starts && !waited && " That tap starts nothing."}</p>
-        : <p><Inert text={project.name} /> is paused, but not for this task. You let it go on, or you started something in it.</p>}
+        : <p><Inert text={project.name} /> is paused, but not for this task. You resumed it, or you started something in it.</p>}
       <Act change={change} shown={shown} onAct={({ pause, pace }) =>
         void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace }, {
-          say: held ? "This task goes on" : "This task is held again", shows: paths.read.task(task.id), focus: "task-paused",
-        })}>{held ? "Let this task go on" : "Hold it again"}</Act>
+          say: held ? "This task resumed" : "This task is held again", shows: paths.read.task(task.id), focus: "task-paused",
+        })}>{held ? "Resume this task" : "Hold it again"}</Act>
       {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.</p>}
     </section>
   );

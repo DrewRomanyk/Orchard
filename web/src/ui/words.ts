@@ -48,7 +48,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   working: "Working",
   waiting: "Waiting",
   lead_answered: "The Lead answered",
-  on_its_way: "Accepted, on its way",
+  on_its_way: "Accepted, not finished yet",
   done: "Done",
   branch: "Not in your repository",
   pull_request: "Pull request not finished",

@@ -50,7 +50,7 @@ test("the first page is whole from the start and stays as it is", async ({ page,
   const rows = main.getByRole("table", { name: "Needs you" }).getByRole("link");
   const first = await rows.allTextContents();
   await project(page, "ridgeline-web");
-  await expect(main.getByRole("region", { name: /^On its way/ }).getByRole("link", { name: "Sell day passes to guests" })).toBeVisible();
+  await expect(main.getByRole("region", { name: /^Working/ }).getByRole("link", { name: "Sell day passes to guests" })).toBeVisible();
   await expect(main.getByRole("region", { name: /^Waits/ }).getByRole("link", { name: "Show the day pass as a code for the door" })).toBeVisible();
   await go("needs-you");
   await needsYou(page, 8);

@@ -105,6 +105,7 @@ fn tools() -> [Box<dyn Adapter>; 4] {
         Box::new(claude()),
         Box::new(antigravity()),
         Box::new(StandIn {
+            model: None,
             program: program(),
             args: Vec::new(),
             script: "/script".into(),
@@ -1447,6 +1448,11 @@ fn claude_names_the_model_of_each_answer() {
     assert_eq!(said(opus, &[dated, small]), [dated, small].map(one));
     let near = "claude-opus-5-6-fast";
     assert_eq!(said(opus, &[near]), [other(near)]);
+    // A helper is no model of the run, also if it answers first.
+    let mut helped = answer(small);
+    helped["parent_tool_use_id"] = "t1".into();
+    let lines = [start(opus), helped.clone(), answer(opus), helped];
+    assert_eq!(models(&claude, &lines), [one(opus)]);
     // No name at all, and none that a page could show.
     let long = "x".repeat(201);
     assert_eq!(said(opus, &["", "two words", &long]), []);

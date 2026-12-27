@@ -27,7 +27,7 @@ import { ReviewTextPart } from "./ReviewText.tsx";
 import { ChangesPage, ChecksPage } from "./Shown.tsx";
 import { TaskBar } from "./TaskBar.tsx";
 import { Details } from "./TaskFacts.tsx";
-import { Head } from "./TaskHead.tsx";
+import { Head, namedOnTop } from "./TaskHead.tsx";
 import { Sent } from "./TaskSent.tsx";
 import { DidSoFar, Works } from "./TaskWork.tsx";
 import { TaskWaits } from "./Waits.tsx";
@@ -224,7 +224,7 @@ export function PhaseBody({ phase, view, log, question, correct, about: rest }: 
         : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this"
         : phase.status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Waiting for the next worker"} />}
       <Others of={others} task={task} result={named && own && phase} />
-      {quiet && <DidSoFar phase={phase} open={log} alone={!first && !result && !starts} />}
+      {quiet && <DidSoFar phase={phase} open={log} alone={!first && !result && !starts} named={namedOnTop(task) === phase.run} />}
       {!working && rest?.(false)}
     </div>
   );

@@ -31,6 +31,14 @@ const LEAD: &str = "codex";
 /// Little is left of its week, so an approval in [`WEB`] shows what the page says about that.
 const USUAL: &str = "codex";
 
+/// Whoever works says a real model, so that the owner sees what stands there with agents of their own.
+fn asks(model: &str, effort: &str) -> Asks {
+    Asks {
+        model: Some(model.into()),
+        effort: Some(effort.into()),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Story {
@@ -88,6 +96,8 @@ struct ToDo {
     ask: Option<String>,
     /// Who works on it.
     account: String,
+    /// What its workers are asked for. Without it the account takes its own default.
+    asks: Option<Asks>,
     /// The owner went on after its first phase, without those that look at it once more.
     #[serde(default)]
     is_small: bool,
@@ -368,6 +378,11 @@ impl Visitor {
         Ok((projects, all))
     }
 
+    /// The one account of the tests has no models.
+    fn asks(&self, asks: Option<Asks>) -> Option<Asks> {
+        asks.filter(|_| self.only.is_none())
+    }
+
     fn account<'a>(&self, told: &'a str) -> &'a str {
         self.only.unwrap_or(told)
     }
@@ -454,7 +469,7 @@ impl Visitor {
             request_id: Self::tap(),
             account_id: Some(self.account(LEAD).into()),
             starts_itself: true,
-            asks: None,
+            asks: self.asks(Some(asks("gpt-6.2-sol", "high"))),
             was: None,
             working: None,
         };
@@ -468,7 +483,7 @@ impl Visitor {
             request_id: Self::tap(),
             agent: Some(Agent {
                 account_id: self.account(USUAL).into(),
-                asks: None,
+                asks: self.asks(Some(asks("gpt-6.2-sol", "medium"))),
             }),
             was: None,
         };
@@ -531,11 +546,12 @@ impl Visitor {
             return Ok(());
         }
         let account = self.account(&told.account);
-        let task = self.approve(task, account, to == Stand::Approved).await?;
+        let asks = self.asks(told.asks.clone());
+        let task = (self.approve(task, account, &asks, to == Stand::Approved)).await?;
         if to == Stand::Approved {
             return Ok(());
         }
-        self.start(&task, 0, account).await?;
+        self.start(&task, 0, account, &asks).await?;
         if to == Stand::Working {
             let begun = |phase: &Phase| match phase.status {
                 PhaseStatus::Working => phase.save.is_some(),
@@ -544,11 +560,11 @@ impl Visitor {
             let now = self.wait(&task, 0, begun).await?;
             let phase = &now.phase_details[0];
             return match phase.status {
-                PhaseStatus::Continue => self.go_on(&now, phase, account).await,
+                PhaseStatus::Continue => self.go_on(&now, phase, account, &asks).await,
                 _ => Ok(()),
             };
         }
-        let asks = |phase: &Phase| {
+        let asks_or_ends = |phase: &Phase| {
             let answered = phase.status == PhaseStatus::Continue;
             phase.handoff_blocked.is_none()
                 && (answered || phase.status == PhaseStatus::Asks || is_proposed(phase))
@@ -559,10 +575,10 @@ impl Visitor {
             self.handed_in.send_modify(|now| *now += 1);
         }
         loop {
-            let now = self.wait(&task, 0, asks).await?;
+            let now = self.wait(&task, 0, asks_or_ends).await?;
             let phase = &now.phase_details[0];
             if phase.status == PhaseStatus::Continue && to > Stand::Continue {
-                match self.go_on(&now, phase, account).await {
+                match self.go_on(&now, phase, account, &asks).await {
                     Err(refusal) if is_for_now(&refusal) => {}
                     done => done?,
                 }
@@ -577,7 +593,7 @@ impl Visitor {
         for position in 0..task.phase_details.len() {
             if position > 0 {
                 let now = self.orchard.task(&task.summary.id).await?;
-                self.start(&now, position, account).await?;
+                self.start(&now, position, account, &asks).await?;
             }
             let done = self.wait(&task, position, is_proposed).await?;
             self.accept(&done.phase_details[position]).await?;
@@ -602,7 +618,13 @@ impl Visitor {
         task.requests.iter().any(open)
     }
 
-    async fn approve(&self, task: &Task, account: &str, by_itself: bool) -> Reply<Task> {
+    async fn approve(
+        &self,
+        task: &Task,
+        account: &str,
+        asks: &Option<Asks>,
+        by_itself: bool,
+    ) -> Reply<Task> {
         let project = &task.summary.project_id;
         let first = ByItself {
             starts_from: self.orchard.project_view(project).await?.starts_from(),
@@ -619,7 +641,7 @@ impl Visitor {
                 number: 0,
                 holds: false,
             },
-            asks: None,
+            asks: asks.clone(),
         };
         let approval = Approval {
             request_id: Self::tap(),
@@ -639,7 +661,13 @@ impl Visitor {
 
     /// Another task can be merged meanwhile, and then this one starts from something newer. A busy
     /// computer can also be too slow for the look at what is merged, and Orchard says to try again.
-    async fn start(&self, task: &Task, position: usize, account: &str) -> Reply<()> {
+    async fn start(
+        &self,
+        task: &Task,
+        position: usize,
+        account: &str,
+        asks: &Option<Asks>,
+    ) -> Reply<()> {
         let mut begun = Err(too_slow());
         for _ in 0..10 {
             let task = self.orchard.task(&task.summary.id).await?;
@@ -656,7 +684,7 @@ impl Visitor {
                 waiting: phase.waiting.iter().map(|one| one.id.clone()).collect(),
                 pause: None,
                 pace: None,
-                asks: None,
+                asks: asks.clone(),
                 keep: None,
             };
             begun = self.orchard.start(&self.owner, &phase.id, start).await;
@@ -669,7 +697,13 @@ impl Visitor {
     }
 
     /// The next worker takes the Lead's answer.
-    async fn go_on(&self, task: &Task, phase: &Phase, account: &str) -> Reply<()> {
+    async fn go_on(
+        &self,
+        task: &Task,
+        phase: &Phase,
+        account: &str,
+        asks: &Option<Asks>,
+    ) -> Reply<()> {
         let run = phase.run.as_ref();
         let resume = Continue {
             request_id: Self::tap(),
@@ -685,7 +719,7 @@ impl Visitor {
             set_aside: None,
             pause: None,
             pace: None,
-            asks: None,
+            asks: asks.clone(),
             newer_base: None,
         };
         self.orchard.resume(&self.owner, &phase.id, resume).await?;
@@ -831,6 +865,7 @@ impl Visitor {
     async fn talk(&self, texts: &[String]) -> Reply<()> {
         let (desk, owner) = (&self.orchard, &*self.owner);
         let account = "claude";
+        let asks = Some(asks("sonnet", "medium"));
         let signed_in = desk.tools.who(account);
         let mut thread: Option<Thread> = None;
         for text in texts {
@@ -841,7 +876,7 @@ impl Visitor {
                         text: text.clone(),
                         account_id: account.into(),
                         signed_in: signed_in.clone(),
-                        asks: None,
+                        asks: asks.clone(),
                         folder: None,
                         git: None,
                         commit: None,
@@ -854,7 +889,7 @@ impl Visitor {
                         text: Some(text.clone()),
                         account_id: account.into(),
                         signed_in: signed_in.clone(),
-                        asks: None,
+                        asks: asks.clone(),
                         generation: before.run.generation,
                         working: false,
                         newest: before.newest,

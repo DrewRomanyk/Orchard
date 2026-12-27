@@ -198,7 +198,7 @@ test("Home and the work name the model of whoever is at work", async ({ page, or
   const { mock } = orchard;
   Object.assign(mock.phase("t-pays-review")[0].run!, { asks: { effort: "high" }, models: [{ name: "claude-opus-5-6", answered: true }] });
   await orchard.open("");
-  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: "Show who pays" }).getByTitle("Claude Code")).toHaveText("Claude Code, Opus 5.6 · high");
+  await expect(page.getByRole("table", { name: "Working" }).getByRole("row").filter({ hasText: "Show who pays" }).getByTitle("Claude Code")).toHaveText("Claude Code, Opus 5.6 · high");
   await page.goto(`${orchard.url}#/work`);
   const row = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title });
   await expect(row("Show who pays").getByTitle("Claude Code", { exact: true })).toHaveText("Claude Code, Opus 5.6 · high");

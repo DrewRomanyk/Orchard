@@ -35,6 +35,8 @@ export interface Partner {
   run: Run | undefined;
   /** The runs before it, if the Host names them. */
   before?: Run[];
+  /** `Run.generation` of the one that the page names somewhere else already, so that no agent stands there twice. */
+  namedElsewhere?: number | undefined;
 }
 
 const NOTHING: LogLine[] = [];
@@ -193,7 +195,7 @@ function OneRow({ row, to, accounts, project, opened, newest }: { row: Row<Line>
   const { run } = to;
   switch (row.kind) {
     case "owner": return <Owner message={row.message} />;
-    case "who": return <Who row={row} to={to} accounts={accounts} newest={newest} />;
+    case "who": return row.run !== undefined && row.run === to.namedElsewhere ? null : <Who row={row} to={to} accounts={accounts} newest={newest} />;
     case "said": return <Message text={row.text} at={row.at} />;
     case "problem": return <div className="grid gap-0.5 py-1.5"><p className="text-sm text-destructive"><Inert text={row.text} /></p><Time at={row.at} /></div>;
     case "answer": return (
