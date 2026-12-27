@@ -741,8 +741,10 @@ async fn last_move(
     space: &str,
     rollout: &str,
 ) -> Result<Option<(i64, Tried)>> {
+    // How long its program took comes from the clock of the actions, which a demo does not turn.
     let row = sqlx::query(
-        "SELECT m.number, m.was, m.becomes, m.tries, coalesce(x.ended_at,m.at) AS at, x.state
+        "SELECT m.number, m.was, m.becomes, m.tries, x.state,
+            m.at+max(0,coalesce(x.ended_at-x.decided_at,0)) AS at
         FROM rollout_moves m JOIN artifact_actions x ON x.space=m.space AND x.id=m.action
         WHERE m.space=? AND m.rollout=? AND m.closed=0",
     )

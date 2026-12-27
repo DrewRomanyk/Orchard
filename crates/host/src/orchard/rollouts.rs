@@ -578,11 +578,11 @@ pub(super) fn asks_owner(one: &RolloutView, titles: &BTreeMap<String, String>) -
 }
 
 impl Orchard {
-    /// The time that counts for a rollout. A demo can turn it forward, because nobody waits for days
-    /// there.
+    /// The time that counts for a rollout. A demo and a test can turn it forward by the milliseconds in
+    /// this file, because nobody waits for days there. Without stand-ins there is no such file.
     fn clock(&self) -> i64 {
-        let turned = self.options.demo.as_ref();
-        let turned = turned.and_then(|demo| fs::read_to_string(demo.join("clock")).ok());
+        let turned = self.options.stand_in.as_ref();
+        let turned = turned.and_then(|place| fs::read_to_string(place.join("clock")).ok());
         now()
             + turned
                 .and_then(|text| text.trim().parse().ok())

@@ -163,6 +163,10 @@ name = "merged-is-live"
 path = "../../journeys/merged-is-live.rs"
 
 [[test]]
+name = "open-a-flag"
+path = "../../journeys/open-a-flag.rs"
+
+[[test]]
 name = "ask-to-open"
 path = "../../journeys/ask-to-open.rs"
 

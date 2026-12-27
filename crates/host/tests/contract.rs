@@ -124,6 +124,49 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
     add("LeftOut", vec![json(&full.left_out)]);
+    let quiet = Rollout {
+        since: None,
+        asks: None,
+        not_enough: None,
+        ..rollout(RolloutState::Waits)
+    };
+    let states = all(RolloutState::ALL, |state| json(&rollout(state)));
+    add("Rollout", [vec![json(&quiet)], states].concat());
+    let enough = RolloutPlan {
+        not_enough: None,
+        ..rollout_plan()
+    };
+    add("RolloutPlan", vec![json(&rollout_plan()), json(&enough)]);
+    let readable = RolloutPlans {
+        wrong: None,
+        ..rollout_plans()
+    };
+    add(
+        "RolloutPlans",
+        vec![json(&rollout_plans()), json(&readable)],
+    );
+    let mut steps = vec![json(&rollout_step(None))];
+    steps.extend(all(StepIs::ALL, |is| json(&rollout_step(Some(is)))));
+    add("RolloutStep", steps);
+    let unknown = RolloutNumber {
+        value: None,
+        ..rollout_number(NumberIs::Unknown)
+    };
+    let numbers = all(NumberIs::ALL, |is| json(&rollout_number(is)));
+    add("RolloutNumber", [vec![json(&unknown)], numbers].concat());
+    let plain = RolloutMove {
+        why: None,
+        ..rollout_move()
+    };
+    add("RolloutMove", vec![json(&rollout_move()), json(&plain)]);
+    let only_there = RolloutAsks {
+        yes: None,
+        ..rollout_asks()
+    };
+    add(
+        "RolloutAsks",
+        vec![json(&rollout_asks()), json(&only_there)],
+    );
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
@@ -883,6 +926,8 @@ fn the_host_reads_what_the_client_sends() {
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
+            "LetMove" => reads::<LetMove>(name, &body, required),
+            "MoveRollout" => reads::<MoveRollout>(name, &body, required),
             "SeenRequest" => reads::<SeenRequest>(name, &body, required),
             "SeenWorker" => reads::<SeenWorker>(name, &body, required),
             "SeenSave" => reads::<SeenSave>(name, &body, required),
