@@ -213,6 +213,8 @@ pub struct Contained {
     pub link: Option<String>,
     /// The last yes or no that anybody could give. News compares with that.
     pub last: Option<bool>,
+    /// Whether the last look asked about it. A look asks about a few only.
+    pub asked: bool,
 }
 
 impl Contained {
@@ -223,6 +225,7 @@ impl Contained {
             says: says.into(),
             link: None,
             last: None,
+            asked: true,
         }
     }
 

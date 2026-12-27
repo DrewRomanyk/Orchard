@@ -18,6 +18,7 @@ struct Stored {
     says: String,
     link: Option<String>,
     last: Option<bool>,
+    asked: bool,
 }
 
 /// A change of a task that was merged, which something else can contain.
@@ -28,22 +29,29 @@ pub struct Change {
     pub version: String,
 }
 
-/// The tasks that are not done come first, and then the newest merge. `?1` is the space and `?2` the
-/// artifact.
+/// The tasks that are not done come first, and then the newest merge. Of finished ones those come
+/// later whose last clear answer was a yes, so each gets its turn until then. `?1` is the space and
+/// `?2` the artifact.
 const CHANGES: &str = "SELECT l.task, s.merged_as FROM artifact_links l
     JOIN sendings s ON s.space=l.space AND s.task=l.task AND s.merged_as IS NOT NULL
     LEFT JOIN plans p ON p.space=l.space AND p.task=l.task
     WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL
-    GROUP BY l.task, s.merged_as ORDER BY p.done IS NOT NULL, max(s.merge) DESC, max(s.rowid) DESC";
+    GROUP BY l.task, s.merged_as ORDER BY p.done IS NOT NULL,
+        p.done IS NOT NULL AND EXISTS (SELECT 1 FROM artifacts a, json_each(a.contains) c
+            WHERE a.space=?1 AND a.id=?2 AND c.value->>'version'=s.merged_as
+            AND c.value->>'last'=1),
+        max(s.merge) DESC, max(s.rowid) DESC";
 
 /// Part of the condition of [`Store::to_look`]: the task `l.task` is finished, and nobody says now
 /// that the artifact `a` contains its change, or that is still new. `?2` is how old it can be then.
+/// One that had its yes and is left out since then counts as said, because no look would ask about it.
 /// Nobody knows whether one can tell it that nobody ever read.
 pub(crate) const STILL_WANTED: &str = "(a.contains IS NOT NULL OR a.digest='')
     AND EXISTS (SELECT 1 FROM sendings s
     WHERE s.space=l.space AND s.task=l.task AND s.merged_as IS NOT NULL
     AND (a.changed_at>?2 OR a.gone OR a.why IS NOT NULL OR NOT EXISTS (SELECT 1 FROM json_each(a.contains) c
-        WHERE c.value->>'version'=s.merged_as AND c.value->>'is'='yes')))";
+        WHERE c.value->>'version'=s.merged_as AND (c.value->>'is'='yes'
+            OR c.value->>'asked'=0 AND c.value->>'last'=1))))";
 
 pub(crate) fn to_text(all: Option<&[Contained]>) -> Option<String> {
     let stored = |one: &Contained| Stored {
@@ -52,6 +60,7 @@ pub(crate) fn to_text(all: Option<&[Contained]>) -> Option<String> {
         says: one.says.clone(),
         link: one.link.clone(),
         last: one.last,
+        asked: one.asked,
     };
     Some(json(&all?.iter().map(stored).collect::<Vec<_>>()))
 }
@@ -70,6 +79,7 @@ pub(crate) fn of(row: &SqliteRow) -> Result<Option<Vec<Contained>>> {
             says: one.says,
             link: one.link,
             last: one.last,
+            asked: one.asked,
         })
     };
     all.into_iter().map(read).collect::<Result<_>>().map(Some)
@@ -99,6 +109,7 @@ pub(crate) async fn left_out(
             let known = before.iter().find(|one| one.version == version);
             all.push(Contained {
                 last: known.and_then(|one| one.last),
+                asked: false,
                 ..Contained::cannot_tell(&version, "The last look did not ask about it.")
             });
         }

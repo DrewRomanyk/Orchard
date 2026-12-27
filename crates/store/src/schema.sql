@@ -1975,6 +1975,7 @@ CREATE TABLE IF NOT EXISTS members (
 -- goes on with such a one once by itself, and after `rule_ended` only the owner does. `stopped` is how many
 -- of the `tries` ended because of what the owner did meanwhile, such as a pause. They are not that once.
 -- `merge` counts up with each merge that Orchard notices, because the one sent last is not the one merged last.
+-- Those from before it was there got theirs from `words`.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,

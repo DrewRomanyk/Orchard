@@ -177,12 +177,12 @@ Merged is not live. Some artifacts carry the changes of others: a deployment, a 
 "contains": [{ "version": "9c1d…", "is": "yes", "says": "Deployment 7 with commit 4e2a… is there, and its history has this change.", "link": "https://…" }]
 ```
 
-- **What Orchard asks about** are the commits that the merges of the linked tasks made, those of open tasks first and the newest first, 16 at most. It asks nothing as long as nothing is merged. A finished task is looked at until the answer is yes, and for 7 days after the last change.
+- **What Orchard asks about** are the commits that the merges of the linked tasks made, those of open tasks first and the newest first, 16 at most. A finished task comes later once it had its yes, so that the others get their turn. It asks nothing as long as nothing is merged. A finished task is looked at until the answer is yes, and for 7 days after the last change.
 - **`yes` and `no` need proof.** Compare the content or the history, never the time: something newer can lack a change. If several things may be there, a yes holds for each of them and a no for each of them. Everything else is `cannot_tell`, with the reason in `says`. **Whoever acts on a yes treats `cannot_tell` like a no.**
 - `says` names what the answer rests on. It is text of others, so the owner reads it and no agent gets it.
 - **It is a part of the reading and no question of its own,** so an answer never belongs to another state than the fields beside it, and it has the number of that reading. It counts for that look only. If a later look cannot read the artifact, or it is gone, each answer becomes `cannot_tell`. Whoever wants to act looks anew before that.
 - A change that the program leaves out is `cannot_tell`. An answer about one that nobody asked about, or two about the same one, make the reading unusable.
-- A change beyond the 16 is `cannot_tell` too, and the last clear answer about it stays for the next comparison.
+- A change beyond the 16 is `cannot_tell` too, and the last clear answer about it stays for the next comparison. Such a one asks for no look of its own any more once it had its yes.
 
 | Event | `suggests` | When |
 |---|---|---|

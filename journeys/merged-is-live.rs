@@ -129,8 +129,8 @@ fn a_place_says_whether_the_merge_of_a_task_is_there() {
     let sent = merge(&desk, &orchard, &task);
     let merged = desk.head("main");
     assert_ne!(sent["commit"], json!(merged));
-    until("the merge is known", || {
-        orchard.get(&place)["contains"] != json!([])
+    until("the merge is known, and the task done", || {
+        orchard.get(&place)["contains"] != json!([]) && orchard.task(&task)["stage"] == "done"
     });
     let before = orchard.get(&place);
     // Without another look nobody can tell.
@@ -148,7 +148,8 @@ fn a_place_says_whether_the_merge_of_a_task_is_there() {
     runs("v2", &[&merged]);
     assert_eq!(contains(&look()), of_task("yes"));
     // The task is finished, so this waits beside it and asks nobody for anything.
-    assert_eq!(news(&orchard.task(&task), "waiting"), ["change.arrived"]);
+    let done = orchard.task(&task);
+    assert_eq!(news(&done, "waiting"), ["change.arrived"], "{done:#}");
     assert_eq!(news(&orchard.task(&task), "held"), [""; 0]);
     for list in ["waiting", "held"] {
         assert_eq!(news(&orchard.task(&other), list), [""; 0], "not theirs");
@@ -185,7 +186,7 @@ fn an_agent_reads_only_what_is_there_of_its_own_task() {
     link_place(&orchard, at, &other);
     for (task, commit) in [(&mine, "c1"), (&other, "c2")] {
         desk.place.sql(&format!(
-            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+            "PRAGMA foreign_keys = 0; INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as)
             VALUES((SELECT space FROM tasks LIMIT 1),'{commit}','{task}','r','github','github.com','cafe/shop',0,'main',
                 'b','p','[]','Kim','A','','',1,'Kim','w','opened','yes',1,'merged','{commit}')"

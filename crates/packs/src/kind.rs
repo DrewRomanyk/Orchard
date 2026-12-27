@@ -1252,6 +1252,7 @@ impl Kind {
                 says: one_line(&says(one.get("says").unwrap_or(&Json::Null))?),
                 link: link_of(one.get("link"))?,
                 last: None,
+                asked: true,
             };
             ensure(answers.insert(version, contained).is_none(), || {
                 "contains has the same change twice".into()
