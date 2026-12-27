@@ -583,7 +583,7 @@ mod tests {
                 Store::open(file).await.unwrap().0.close().await;
                 let mut data = there(file).foreign_keys(false).connect().await.unwrap();
                 for sql in ACCEPTED.iter().chain(&before).chain(more) {
-                    sqlx::query(*sql).execute(&mut data).await.unwrap();
+                    sqlx::query(sql).execute(&mut data).await.unwrap();
                 }
                 data.close().await.unwrap();
             }
