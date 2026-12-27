@@ -27,34 +27,47 @@ export function Became({ fate, written, run, atWork }: { fate: Fate; written: st
 /** Where a change of the owner's words goes, and what the Host answers with. */
 export interface Rewords { path: string; shows?: Read<unknown> | undefined }
 
+interface Mine { message: string; text: string; fate: Fate; to: Rewords }
+
 /** Another wording, or none, for as long as no agent got it. A wording that comes too late stays with the owner. */
-export function Reword({ message, text, fate, to: { path, shows } }: { message: string; text: string; fate: Fate; to: Rewords }) {
+export function Reword(mine: Mine) {
+  const { message, fate, to } = mine;
   const id = useId();
-  const [draft, set] = useDraft<string>(`change ${path} ${message}`);
+  const [draft, set] = useDraft<string>(`change ${to.path} ${message}`);
   const [open, turn] = useState(draft !== undefined);
-  const change = useChange();
-  const shown = useShown({ text }, { text: "your message" });
-  const close = () => { turn(false); set(undefined); };
-  const send = (was: { text: string }, now?: string) => void change.send<unknown, ChangeWords>(path, { message, was: was.text, ...(now !== undefined && { text: now }) }, {
-    say: now === undefined ? "You took your message back" : "Your message has its new words", ...(shows && { shows }), done: close,
-  });
-  if (open) {
-    const says = (draft ?? text).trim();
-    return (
-      <div className="grid w-full max-w-4/5 grid-cols-[minmax(0,1fr)] gap-1.5">
-        <Textarea id={id} rows={2} aria-label="Your message" value={draft ?? text} disabled={change.busy} onChange={(event) => set(event.target.value)} className="max-h-[40dvh]" />
-        <div className="flex flex-wrap items-start justify-end gap-1.5">
-          <Button variant="outline" size="sm" onClick={close}>Leave it as it was</Button>
-          <Act size="sm" look="go" change={change} shown={shown} onAct={(was) => send(was, says)}
-            off={!fate.mayChange ? "An agent has the earlier words already. Copy these into a new message." : !says ? "Write something, or take the message back." : says === text ? "These are the same words." : tooLong("The message", says, LONGEST_MESSAGE)}>Change it</Act>
-        </div>
-      </div>
-    );
-  }
+  if (open) return <Editor {...mine} id={id} draft={draft} set={set} close={() => { turn(false); set(undefined); }} />;
   return (fate.mayChange || fate.mayTakeBack) && (
     <div className="flex flex-wrap justify-end gap-1.5">
-      {fate.mayChange && <Button variant="ghost" size="sm" onClick={() => { turn(true); focusOn(id); }}>Change</Button>}
-      {fate.mayTakeBack && <Act size="sm" change={change} shown={shown} onAct={(was) => send(was)}>Take back</Act>}
+      {fate.mayChange && <Button variant="outline" size="sm" onClick={() => { turn(true); focusOn(id); }}>Change</Button>}
+      {fate.mayTakeBack && <TakeBack {...mine} />}
+    </div>
+  );
+}
+
+function TakeBack({ message, text, to: { path, shows } }: Mine) {
+  const change = useChange();
+  // The words stand right above it. Those that the owner just gave them come a moment later and must not stop it.
+  const shown = useShown({ text }, { text: () => undefined });
+  return (
+    <Act size="sm" change={change} shown={shown} onAct={(was) =>
+      void change.send<unknown, ChangeWords>(path, { message, was: was.text }, { say: "You took your message back", ...(shows && { shows }) })}>Take back</Act>
+  );
+}
+
+function Editor({ message, text, fate, to: { path, shows }, id, draft = text, set, close }: Mine & { id: string; draft: string | undefined; set: (text: string) => void; close: () => void }) {
+  const change = useChange();
+  const shown = useShown({ text }, { text: "your message" });
+  const says = draft.trim();
+  const off = !fate.mayChange ? "An agent has the earlier words already. Copy these into a new message."
+    : !says ? "Write something, or take the message back." : says === text ? "These are the same words." : tooLong("The message", says, LONGEST_MESSAGE);
+  return (
+    <div className="grid w-full max-w-4/5 grid-cols-[minmax(0,1fr)] gap-1.5">
+      <Textarea id={id} rows={2} aria-label="Your message" value={draft} disabled={change.busy} onChange={(event) => set(event.target.value)} className="max-h-[40dvh]" />
+      <div className="flex flex-wrap items-start justify-end gap-1.5">
+        <Button variant="outline" size="sm" onClick={close}>Leave it as it was</Button>
+        <Act size="sm" look="go" change={change} shown={shown} off={off} onAct={(was) =>
+          void change.send<unknown, ChangeWords>(path, { message, was: was.text, text: says }, { say: "Your message has its new words", ...(shows && { shows }), done: close })}>Change it</Act>
+      </div>
     </div>
   );
 }

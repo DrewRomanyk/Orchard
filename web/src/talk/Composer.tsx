@@ -175,7 +175,7 @@ function Stop({ to: { is, run, stop }, focus }: { to: Answers; focus: string }) 
   const change = useChange(undefined, true);
   const shown = useShown(run && { generation: run.generation }, { generation: "which run this is" });
   return (
-    <Act className={ROUND} change={change} shown={shown} onAct={(was) =>
+    <Act className={ROUND} hush="all" change={change} shown={shown} onAct={(was) =>
       void change.send(stop.path, was, { say: `The ${is} was stopped`, focus, ...(stop.shows && { shows: stop.shows }) })}><Square className="fill-current" /><span className="sr-only">Stop</span></Act>
   );
 }

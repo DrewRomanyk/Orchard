@@ -527,7 +527,7 @@ test("a message to the Lead that waits goes out without more words, and the page
   await orchard.open("projects/prj-pack/lead");
   const talk = page.getByRole("log");
   await expect(talk).toContainText(/It was stopped at .*\. You stopped it\./);
-  await expect(talk.getByRole("group", { name: "You" })).toContainText("Not read. The agent was stopped");
+  await expect(talk.getByRole("group", { name: "You" })).toContainText("Not read yet");
   await page.getByRole("button", { name: "Send it now" }).click();
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);

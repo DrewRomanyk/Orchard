@@ -180,7 +180,7 @@ test("an agent is the sign of its tool, its model and its effort, and its accoun
   await expect(page.getByRole("log")).toContainText(/\w/);
   for (const elsewhere of [page.getByRole("log"), page.locator("#main header")]) await expect(elsewhere.locator('span[title="Claude Code"]')).toHaveCount(0);
   // It cannot be another one in the middle of its work, and says why.
-  await expect(field.getByRole("button")).toHaveCount(1);
+  await expect(field.getByRole("button")).toHaveText(["Stop", "Send"]);
   await expect(field.getByTitle("To take another agent, stop this one first.")).toBeVisible();
   // What was chosen by a short name is said in full, if the tool's list knows it.
   Object.assign(phase.run!, { asks: { model: "opus" }, models: [] });
@@ -205,7 +205,7 @@ test("a new run says in one line whether the same agent goes on, or why a new on
   phase.history = [{ ...first, ending: "stopped", endedAt: first.startedAt }];
   phase.run = { ...first, generation: 2, agent: "The same agent goes on." };
   mock.world.logs.set(phase.id, [says(1, "I looked at half of it"), says(2, "Now the other half", { run: 2 })]);
-  await orchard.open("tasks/t-pays");
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
   const log = page.getByRole("log");
   await expect(log.getByText("Now the other half")).toBeVisible();
   // Nobody was there before the first one.
@@ -414,9 +414,9 @@ test("a short conversation fills the window below the bar, which says that it is
     // In place of the page it is there without a tap, as on a page of its own.
     await expect(page.getByRole("button", { name: "Demo", exact: true }), address).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => [scrollY, document.documentElement.scrollHeight - innerHeight]), address).toEqual([0, 0]);
-    const { y, height } = (await box.boundingBox())!;
+    const { y, height } = (await page.getByRole("region", { name: /^Write to the/ }).last().boundingBox())!;
     // The field stands at the end of the window all the same.
-    expect(page.viewportSize()!.height - y - height, address).toBeLessThan(110);
+    expect(page.viewportSize()!.height - y - height, address).toBeLessThan(40);
   }
 });
 

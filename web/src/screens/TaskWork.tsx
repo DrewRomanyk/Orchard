@@ -87,7 +87,7 @@ function Stop({ phase, task, word = false }: { phase: Phase; task: Task; word?: 
   const { generation, accountId } = phase.run!;
   const shown = useShown({ run: { generation, accountId } }, { run: "which worker this is" });
   return (
-    <Act {...(word ? { size: "sm" } : { className: ROUND })} title={phase.save ? "Stop. Everything up to its last save is kept" : "Stop. It has not saved anything yet"} change={change} shown={shown} onAct={(was) =>
+    <Act {...(word ? { size: "sm" } : { className: ROUND, hush: "all" })} title={phase.save ? "Stop. Everything up to its last save is kept" : "Stop. It has not saved anything yet"} change={change} shown={shown} onAct={(was) =>
       void change.send(`${paths.phase(phase.id)}/stop`, { generation: was.run.generation }, { say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: ["talk", "title"] })}>
       <Square className="fill-current" /><span className={word ? "" : "sr-only"}>Stop</span>
     </Act>

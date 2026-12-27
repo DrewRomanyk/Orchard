@@ -246,7 +246,7 @@ function Owner({ message, to: { atWork, run, rewords } }: { message: Line; to: P
         <p><Inert text={message.text} /></p>
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
       </div>
-      <p className="text-sm text-muted-foreground">{fate ? <><Became fate={fate} written={message.at} run={run} atWork={atWork} /> · </> : waits && `${atWork ? "Waits in line" : "Not read yet"} · `}<Time at={message.at} /></p>
+      <p className="text-sm text-muted-foreground">{waits && <>{fate ? <Became fate={fate} written={message.at} run={run} atWork={atWork} /> : atWork ? "Waits in line" : "Not read yet"} · </>}<Time at={message.at} />{!waits && fate && <> · <Became fate={fate} written={message.at} run={run} atWork={atWork} /></>}</p>
       {fate && rewords && <Reword message={message.id ?? `${message.n}`} text={message.text} fate={fate} to={rewords} />}
     </div>
   );
