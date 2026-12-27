@@ -18,7 +18,7 @@ use rustix::{
     process::{Pid, WaitId, WaitIdOptions, geteuid, waitid},
 };
 
-use super::{Answer, Ask, LONGEST_LINE, Limit, NoAnswer, Request, Started, rules};
+use super::{Answer, Ask, LONGEST_LINE, Limit, NoAnswer, Request, rules};
 use crate::{group::spawning_heard, text::plain};
 
 /// How long it takes at most to notice that a call was given up or that its program ended.
@@ -63,7 +63,7 @@ impl Ask for Bridge {
             return Err(rules::ANOTHER_CALL);
         }
         // Whoever says that nothing was started leaves nothing.
-        if call.waits && !matches!(answer, Answer::Go(Started::Refused { .. })) {
+        if call.waits && !answer.is_refused() {
             call.let_go();
             self.succeeded(&mut call)?;
         }
