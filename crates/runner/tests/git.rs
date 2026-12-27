@@ -73,6 +73,112 @@ fn a_copy_can_go_only_if_the_owner_has_every_commit_of_it() {
     assert!(!is_all_in().unwrap());
 }
 
+/// Git leaves out what it cannot read of the copy, and still says that all went well.
+#[test]
+fn a_copy_that_git_cannot_read_whole_stays() {
+    let damage = |file: &Path, at: usize| {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+        let mut bytes = fs::read(file).unwrap();
+        bytes[at..at + 4].copy_from_slice(b"xxxx");
+        fs::write(file, bytes).unwrap();
+    };
+    let close = |file: &Path| fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
+    for wrong in [
+        "nothing",
+        "damaged index",
+        "closed index",
+        "no index",
+        "damaged pack",
+        "closed packs",
+        "closed folder",
+        "damaged object",
+    ] {
+        let desk = Desk::new();
+        let copy = desk.root().join("private/project.git");
+        let packs = copy.join("objects/pack");
+        let files = || {
+            let entries = fs::read_dir(&packs).unwrap();
+            let files: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+            files
+        };
+        git(&copy, &["repack", "-qad"]);
+        let before = files();
+        fs::write(desk.owner.join("b.txt"), "More").unwrap();
+        git(&desk.owner, &["add", "b.txt"]);
+        git(&desk.owner, &["commit", "-qm", "more"]);
+        let lost = git(&desk.owner, &["rev-parse", "HEAD"]).trim().to_owned();
+        desk.project.fetch_base(&desk.owner, "main").unwrap();
+        // Of the two packs only this one is damaged. Git can still read the commit in the other one.
+        let new = |end: &str| {
+            let mut found = files().into_iter();
+            let is_new =
+                |file: &PathBuf| !before.contains(file) && file.extension().unwrap() == end;
+            found.find(is_new).unwrap()
+        };
+        if ["closed folder", "damaged object"].contains(&wrong) {
+            let pack = desk.root().join("away.pack");
+            fs::remove_file(new("idx")).unwrap();
+            fs::rename(new("pack"), &pack).unwrap();
+            let mut unpack = Command::new("git");
+            unpack.arg("-C").arg(&copy).args(["unpack-objects", "-q"]);
+            let input = fs::File::open(pack).unwrap();
+            assert!(unpack.stdin(input).status().unwrap().success());
+        }
+        git(&desk.owner, &["reset", "-q", "--hard", "HEAD~1"]);
+        git(&desk.owner, &["reflog", "expire", "--expire=now", "--all"]);
+        git(&desk.owner, &["prune", "--expire=now"]);
+        let folder = copy.join("objects").join(&lost[..2]);
+        match wrong {
+            "nothing" => {}
+            "damaged index" => damage(&new("idx"), 8),
+            "closed index" => close(&new("idx")),
+            "no index" => fs::remove_file(new("idx")).unwrap(),
+            "damaged pack" => damage(&new("pack"), 40),
+            "closed packs" => close(&packs),
+            "closed folder" => close(&folder),
+            _ => damage(&folder.join(&lost[2..]), 0),
+        }
+        let said = desk.project.is_all_in(&*desk.owner);
+        assert!(!matches!(said, Ok(true)), "{wrong}: {said:?}");
+        for folder in [packs, folder] {
+            _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+        }
+    }
+}
+
+/// Only a branch of a server has the commit. The next `git fetch --prune` can take that away.
+#[test]
+fn a_copy_stays_if_only_a_branch_of_a_server_has_its_commit() {
+    let desk = Desk::new();
+    git(
+        &desk.owner,
+        &["commit", "-q", "--allow-empty", "-m", "theirs"],
+    );
+    desk.project.fetch_base(&desk.owner, "main").unwrap();
+    let theirs = "refs/remotes/origin/feature";
+    git(&desk.owner, &["update-ref", theirs, "HEAD"]);
+    git(&desk.owner, &["reset", "-q", "--hard", "HEAD~1"]);
+    assert!(!desk.project.is_all_in(&*desk.owner).unwrap());
+    git(&desk.owner, &["branch", "mine", theirs]);
+    assert!(desk.project.is_all_in(&*desk.owner).unwrap());
+}
+
+/// Git names a folder that it cannot open in a line of its own, and this name has a line break.
+#[test]
+fn a_closed_folder_with_an_odd_name_is_not_lost() {
+    for name in ["odd\nname", "odd': name"] {
+        let desk = Desk::new();
+        desk.write(&format!("{name}/work.txt"), "Valuable");
+        let folder = desk.folder.join(name);
+        let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0);
+        let discarded = desk.project.discard(&desk.folder, &desk.base);
+        assert!(folder.exists(), "{name:?} is gone");
+        mode(0o700);
+        refused(discarded);
+    }
+}
+
 #[test]
 fn a_copy_with_more_history_than_the_owner_has_now_stays() {
     let desk = Desk::new();

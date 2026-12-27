@@ -948,6 +948,53 @@ fn nothing_goes_that_could_be_the_only_copy() {
     git(&copy, &["fsck", "--full", "--strict"]);
 }
 
+/// The owner puts a file beside prepared downloads after the look that let them go. Once more it does
+/// not matter when: before they are moved, or after that where they stood.
+#[test]
+fn a_file_that_comes_beside_the_downloads_at_the_last_moment_stays() {
+    for also_there in [false, true] {
+        let mut world = World::new(PLENTY);
+        let project = world.project();
+        world.stop();
+        let prepared = world.data("prepared");
+        let own = prepared.join(&project);
+        fs::create_dir_all(own.join("orchard")).unwrap();
+        fs::write(own.join("orchard/bun.lock"), "0".repeat(40)).unwrap();
+        fs::create_dir_all(own.join("bun")).unwrap();
+        let points = "downloads looked at|downloads set aside";
+        let (at, hold) = Hold::at(&world.place, points);
+        let limits = at_once();
+        hold.on();
+        world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
+        hold.until_there();
+        fs::write(own.join("by-hand"), "Valuable").unwrap();
+        if also_there {
+            let here = || all(&world.place.path("hold.here"));
+            let first = here().remove(0);
+            hold.on();
+            fs::remove_file(&first).unwrap();
+            until("they are set aside", || !hold.is_wanted());
+            fs::create_dir(&own).unwrap();
+            fs::write(own.join("another"), "Valuable").unwrap();
+        }
+        hold.go_on();
+        cleaned();
+        let whole = || {
+            let places = all(&prepared).into_iter();
+            let mut places = places.filter(|one| one.join("by-hand").is_file());
+            places.any(|one| one.join("orchard/bun.lock").is_file())
+        };
+        assert!(whole(), "{:?}", all(&prepared));
+        assert_eq!(own.join("by-hand").is_file(), !also_there);
+        assert_eq!(own.join("another").is_file(), also_there);
+        // Also the next Orchard takes it for nothing to remove.
+        world.stop();
+        world.start(&[("ORCHARD_LIMITS", &limits)]);
+        cleaned();
+        assert!(whole(), "{:?}", all(&prepared));
+    }
+}
+
 /// Somebody else has the copies just as one was compared. If Orchard waited for its turn, the owner could
 /// delete the branch meanwhile.
 #[test]

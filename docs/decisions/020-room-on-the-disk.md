@@ -6,8 +6,8 @@ What Orchard keeps in its data folder:
 
 | What | How large | When it goes | What is lost with it |
 |---|---|---|---|
-| Work folder, scratch, readable copy and notes of a run | A checkout with its history, and all that was built in it | Once the run ended and its edits are saved. If that fails, Orchard tries again every minute | Nothing |
-| Folders of checks and tries | The same, and on Linux the downloads once more | When they end, or when the next Orchard starts | Nothing |
+| Work folder, scratch, readable copy and notes of a run | A checkout with its history, and all that was built in it | Once the run ended and its edits are saved. If that fails, Orchard tries again every minute | What the project ignores. Also what an agent put aside in that folder's own Git, by a stash or on another branch ([#648](https://github.com/DrewRomanyk/Orchard/issues/648)) |
+| Folders of checks and tries | The same, and on Linux the downloads once more | When they end, or when the next Orchard starts | Nothing of Orchard's. What the owner puts into such a folder of Orchard's goes too ([#649](https://github.com/DrewRomanyk/Orchard/issues/649)) |
 | Looks at pull requests | 200 MB each | After an hour, or if all of them take more than 1 GB | One has to look again |
 | What tools wrote about bad ends | 512 KB each | After 7 days, or over 50 MB | Clues |
 | Copies of folders that threads read | The history of a repository | After 30 days, or over a fiftieth of the disk (1 to 10 GB) | A minute, when a thread reads that folder again |
@@ -20,7 +20,8 @@ What Orchard keeps in its data folder:
 
 **What goes**
 
-- **It stays if anything is uncertain.** A copy that threads read goes only if branches or tags of the owner's repository hold every one of its commits. One that merely lies there can go with the next `git gc`. Downloads go only if nothing is there but what a noted command of Orchard's put there, because only then the settings say how to have them again. A whole file of evidence that no row names stays too.
+- **It stays if anything is uncertain.** A copy that threads read goes only if branches or tags of the owner's repository hold every one of its commits. One that merely lies there can go with the next `git gc`, and one that only a branch of a server holds with the next `git fetch --prune`. Downloads go only if nothing is there but what a noted command of Orchard's put there, because only then the settings say how to have them again. A whole file of evidence that no row names stays too.
+- **A short answer is no answer.** Git leaves out a pack or a folder that it cannot read, and still says that all went well. So before a copy goes, Orchard lets Git read all of it, and an empty list counts as uncertain. In the same way a folder that Git could not open keeps the work folder, and on a Mac a list of processes in which Orchard itself is missing counts as none.
 - **Age and size, the longest unused first.** What was used within a day (copies) or two weeks (downloads) stays also over the size.
 - **Nothing behind a link is removed.** If one of Orchard's own folders was replaced by a link, it says so and removes nothing there.
 - **Everything is moved to a name of its own first and removed then.** So a crash leaves the whole or a half with that name, and no name of a half fits anything else. Two Orchards on one computer have two data folders, and none looks outside of its own.

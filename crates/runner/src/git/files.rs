@@ -245,7 +245,8 @@ impl Project {
         let closed = said
             .lines()
             .filter_map(|l| l.strip_prefix("warning: could not open directory '"))
-            .filter_map(|l| l.split_once("': ").map(|(path, _)| path.to_owned()))
+            // The rest of a name with a line break stands in the next line.
+            .map(|l| l.rsplit_once("': ").map_or(l, |(path, _)| path).to_owned())
             .collect();
         Ok((output.stdout, closed))
     }

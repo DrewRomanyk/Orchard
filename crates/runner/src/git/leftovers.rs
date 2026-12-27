@@ -130,20 +130,37 @@ pub fn sweep_unnamed(bare: &Path, older: Duration) -> usize {
 
 impl Project {
     /// Whether the owner's branches and tags hold every commit that is here, so that this copy can be
-    /// made again without loss. One that merely lies there still can go with the next `git gc`. False
-    /// if nobody can tell. Reads only.
+    /// made again without loss. One that merely lies there still can go with the next `git gc`, and one
+    /// that only a branch of a server holds with the next `git fetch --prune`. False if nobody can tell.
+    /// Reads only.
     pub fn is_all_in<'a>(&self, owner: impl Into<Chosen<'a>>) -> Result<bool> {
         let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
+        // The look at all of it can take long, so it comes only if it matters. The owner can delete a
+        // branch meanwhile.
+        Ok(self.compared(&owner)? && self.is_whole()? && self.compared(&owner)?)
+    }
+
+    fn compared(&self, owner: &Repository) -> Result<bool> {
         let all = self
             .git()
             .args(["cat-file", "--batch-all-objects", "--unordered"])
             .arg("--batch-check=%(objecttype) %(objectname)")
             .run(b"")?;
         let all = String::from_utf8_lossy(&all).into_owned();
-        let commits = all.lines().filter_map(|line| line.strip_prefix("commit "));
-        let commits: Vec<Commit> = commits.map(Commit::parse).collect::<Result<_>>()?;
+        let mut commits = vec![];
+        for line in all.lines() {
+            match line.split_once(' ') {
+                Some(("commit", commit)) => commits.push(Commit::parse(commit)?),
+                Some(("tree" | "blob" | "tag", _)) => {}
+                // Such as one that is there and cannot be read.
+                _ => return Ok(false),
+            }
+        }
+        if commits.is_empty() {
+            return Ok(false);
+        }
         let asked: String = commits.iter().map(|one| format!("{one}\n")).collect();
-        self.beside(&owner, |window| {
+        self.beside(owner, |window| {
             // A history that was cut off since has fewer files than its commits say.
             if window.join("shallow").exists() && !self.is_cut_off() {
                 return Ok(false);
@@ -158,11 +175,38 @@ impl Project {
             }
             // The second `--not` ends the first, for every version of git.
             let loose = Git::at(window)
-                .args(["rev-list", "--max-count=1", "--not", "--all", "--not"])
-                .arg("--stdin")
+                .args(["rev-list", "--max-count=1", "--not", "--branches", "--tags"])
+                .args(["--not", "--stdin"])
                 .run(asked.as_bytes())?;
             Ok(loose.is_empty())
         })
+    }
+
+    /// Whether git can read all that is here. It leaves out a pack whose index is damaged, gone or
+    /// closed, and a folder that it cannot open, and still says that all went well.
+    fn is_whole(&self) -> Result<bool> {
+        let objects = self.dir.join("objects");
+        let mut packs = vec![];
+        for folder in fs::read_dir(&objects)? {
+            let folder = folder?.path();
+            if !folder.is_dir() {
+                continue;
+            }
+            for file in fs::read_dir(&folder)? {
+                let file = file?.path();
+                if file.extension().is_some_and(|end| end == "pack") {
+                    packs.push(file.with_extension("idx"));
+                }
+            }
+        }
+        // So few that they fit into one command.
+        for some in packs.chunks(100) {
+            let read = self.git().arg("verify-pack").arg("--").args(some);
+            if !read.output(b"")?.status.success() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 

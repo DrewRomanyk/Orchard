@@ -8,7 +8,7 @@
 use std::{
     collections::BTreeSet,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{PoisonError, RwLock},
     time::{Duration, SystemTime},
 };
@@ -275,10 +275,11 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
         if Size::of(folder).ok() != *size {
             continue;
         }
-        let old = move_away(folder);
+        super::fault::point("downloads looked at");
+        let old = set_aside(folder);
         super::fault::point("downloads moved away");
         if matches!(old, Ok(Some(_))) {
-            let notes = folder.join(NOTES);
+            let notes = own_place(folder).join(NOTES);
             _ = fs::create_dir_all(&notes).and_then(|()| fs::write(notes.join(CLEARED), ""));
         }
         drop(alone);
@@ -287,6 +288,40 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
             eprintln!("Old downloads of a project are still there: {error}");
         }
     }
+}
+
+/// The end of a name that no clean-up takes for something to remove.
+const ASIDE: &str = ".aside";
+
+/// Moves them away to be removed. `None` if they stay, because the owner put something beside them
+/// since the last look. Where they stood nobody can do that any more.
+fn set_aside(folder: &Path) -> orchard_runner::Result<Option<PathBuf>> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let mut aside = own_place(folder).into_os_string();
+    aside.push(format!(".{}{ASIDE}", now.unwrap_or_default().as_nanos()));
+    let aside = PathBuf::from(aside);
+    fs::rename(folder, &aside)?;
+    super::fault::point("downloads set aside");
+    if can_come_back(&aside) {
+        return move_away(&aside);
+    }
+    if let Err(error) = fs::rename(&aside, folder) {
+        eprintln!(
+            "What stood in {} is in {} now, with something that Orchard did not put there: {error}",
+            folder.display(),
+            aside.display()
+        );
+    }
+    Ok(None)
+}
+
+/// Where the downloads of the project belong, also if a crash left these set aside.
+fn own_place(folder: &Path) -> PathBuf {
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let own = name
+        .strip_suffix(ASIDE)
+        .and_then(|name| name.split_once('.'));
+    own.map_or(folder.to_owned(), |(own, _)| folder.with_file_name(own))
 }
 
 fn say_changed(mut files: Vec<String>) -> Option<String> {
@@ -416,6 +451,18 @@ mod tests {
             &["orchard/bun.lock", "orchard/deep/cleared", "bun/a"],
         ] {
             assert!(!of(stays), "{stays:?}");
+        }
+    }
+
+    #[test]
+    fn what_a_crash_left_set_aside_still_belongs_to_its_project() {
+        for (name, own) in [
+            ("j1", "j1"),
+            ("j1.123.aside", "j1"),
+            ("my.folder", "my.folder"),
+        ] {
+            let place = own_place(&Path::new("/prepared").join(name));
+            assert_eq!(place, Path::new("/prepared").join(own));
         }
     }
 
