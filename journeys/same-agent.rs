@@ -448,6 +448,10 @@ fn a_tool_that_does_not_say_who_is_signed_in_costs_the_conversation_and_no_tap()
         assert_eq!(log.matches("I remember").count(), run - 1, "{log}");
         story.only_send_back(&orchard);
     }
+    // Now it answers all the time, but nobody is sure whose the last conversation is.
+    signs_in("kim");
+    go_on(&orchard, &story.task, |_| {});
+    assert_eq!(story.after(&orchard, "result").0, unknown);
     orchard.stop();
 }
 
