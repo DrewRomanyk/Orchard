@@ -59,7 +59,8 @@ fn die_soon(name: &str) {
 }
 
 /// `ORCHARD_HOLD_AT` is one or more points and a file, as in `asked|saved=/tmp/hold`. Whoever comes to
-/// one of them while the file is there renames it to `/tmp/hold.here` and goes on once that is gone.
+/// one of them while the file is there renames it to `/tmp/hold.here` and goes on once that is gone, or
+/// is another one's, with other words in it.
 #[cfg(debug_assertions)]
 fn hold(name: &str) {
     let held = std::env::var("ORCHARD_HOLD_AT").unwrap_or_default();
@@ -69,9 +70,12 @@ fn hold(name: &str) {
     };
     let here = std::path::PathBuf::from(format!("{file}.here"));
     if std::fs::rename(file, &here).is_ok() {
+        let Ok(own) = std::fs::read(&here) else {
+            return;
+        };
         // The rest of the Host goes on.
         tokio::task::block_in_place(|| {
-            while here.exists() {
+            while std::fs::read(&here).is_ok_and(|now| now == own) {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         });

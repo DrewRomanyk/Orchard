@@ -2,7 +2,6 @@ use std::{
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -149,7 +148,7 @@ fn working(may: &[Seen]) -> io::Result<Option<String>> {
         return Ok(Some(String::new()));
     }
     let output = listed(
-        Command::new("/usr/sbin/lsof")
+        crate::guard::own::command("/usr/sbin/lsof")
             // With its whole name, one fact in a line.
             .args(["-w", "-a", "-d", "cwd", "+c", "0", "-F", "cn"])
             .args(["-p", &ids(may)])
@@ -177,7 +176,7 @@ fn ids(of: &[Seen]) -> String {
 /// The command of each, and with `-E` its environment after that.
 fn told(of: &[Seen], more: &[&str]) -> io::Result<Told> {
     let output = listed(
-        Command::new("/bin/ps")
+        crate::guard::own::command("/bin/ps")
             .args(more)
             .args(["-ww", "-o", "pid=,command=", "-p", &ids(of)])
             .env_clear()

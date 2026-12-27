@@ -59,6 +59,11 @@ impl DataFolder {
                 fs::TryLockError::Error(error) => return Err(error),
             }
         }
+        // Guards open this themselves. No lock of the Host passes to their programs.
+        let programs = path.join("programs.lock");
+        let old = private::open_lock(&programs)?;
+        private::check(&programs, &old.metadata()?)?;
+        old.lock()?;
         Ok(Self { path, _lock: lock })
     }
 

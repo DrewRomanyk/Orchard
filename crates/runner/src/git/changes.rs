@@ -186,7 +186,7 @@ impl Project {
             line.clear();
         }
         if early {
-            let _ = child.kill();
+            crate::guard::own::force(&child);
         }
         let complete = child.wait()?.success();
         if early != more || (!early && !complete) || patches.len() != expected {
