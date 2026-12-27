@@ -22,6 +22,14 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 - Put a `Place` beside anything that can be refused.
 - What takes the focus by itself, such as a page or an answer, goes through [`focus.ts`](src/ui/focus.ts). Else the owner types into nothing. Only a tap moves it directly.
 
+## The page of a task
+
+- It keeps one shape from the first question to the end: the timeline, what is asked, the design, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
+- Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). No other place may assume it, because the workflow will say it one day.
+- The steps of an artifact's bar come from its kind (`steps` in `kind.json`) and the Host says which are reached. The page knows none by name.
+- The conversation of a reviewer is not offered, because what counts is what it found. An address that names it still opens it.
+- Without room for both, a panel has the place of the page and the task stays behind it, unseen ([`routes.tsx`](src/routes.tsx)). What the owner read there still counts, so a newer result has to be read. Its effects are off, and tests see its elements unless they ask for visible ones.
+
 ## A conversation
 
 [`talk`](src/talk/Conversation.tsx) is one component for a thread, the Lead and the log of a phase, on a page and in a panel.

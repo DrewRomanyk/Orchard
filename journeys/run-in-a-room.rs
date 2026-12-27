@@ -23,7 +23,7 @@ use program::*;
 use serde_json::{Value, json};
 
 const PLUGIN: &str = r#"
-import json, os, secrets, sqlite3, stat, sys, time
+import json, os, secrets, sqlite3, stat, subprocess, sys, time
 from pathlib import Path
 
 PLACE = Path("PLACE")
@@ -180,7 +180,16 @@ def stop():
     return {"left": "nothing"}
 
 
-print(json.dumps({"call": ask["call"], **globals()[ask["call"]]()}), flush=True)
+def refuses():
+    helper = subprocess.Popen(
+        ["sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, start_new_session=True)
+    add("helpers", str(helper.pid))
+    return {"is": "refused", "why": "It does not want to"}
+
+
+does = refuses if product.get("refuses") == ask["call"] else globals()[ask["call"]]
+print(json.dumps({"call": ask["call"], **does()}), flush=True)
 "#;
 
 const PROGRAM: &str = r#"
@@ -903,6 +912,33 @@ fn nothing_starts_in_a_room_that_the_owner_did_not_confirm() {
     let log = shop.log(&task);
     assert!(!log.contains("I am up."), "{log}");
     shop.host.stop();
+}
+
+/// Also what it started in a session of its own ends with the call.
+fn a_refusal_leaves_nothing(call: &str) {
+    let (shop, hold, task) = Workshop::at("copied", "", HANGS);
+    behaves(&shop.place, &json!({ "refuses": call }));
+    hold.go_on();
+    let ended = shop.ended(&task);
+    assert!(ended.contains("It does not want to"), "{ended}");
+    let helpers = fs::read_to_string(shop.place.path("helpers")).unwrap();
+    for helper in helpers.lines() {
+        let lives = Path::new("/proc").join(helper).exists();
+        assert!(!lives, "{helper} goes on after {call} was refused");
+    }
+    assert_eq!(shop.count("asked"), 0);
+    shop.until_clean();
+    shop.host.stop();
+}
+
+#[test]
+fn a_plugin_that_refuses_to_say_its_room_leaves_nothing() {
+    a_refusal_leaves_nothing("room");
+}
+
+#[test]
+fn a_plugin_that_refuses_to_prepare_leaves_nothing() {
+    a_refusal_leaves_nothing("prepare");
 }
 
 /// Nothing is wrong when the owner taps, and then something is missing.

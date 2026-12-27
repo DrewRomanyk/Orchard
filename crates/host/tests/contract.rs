@@ -574,6 +574,10 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         tone: None,
         ..artifact_field()
     };
+    let step = ArtifactStep {
+        shows: None,
+        ..artifact_step()
+    };
     let entry = ArtifactEntry {
         by: None,
         by_id: None,
@@ -658,6 +662,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ),
         ("Artifact", vec![json(&artifact()), json(&bare)]),
         ("ArtifactField", vec![json(&artifact_field()), json(&field)]),
+        ("ArtifactStep", vec![json(&artifact_step()), json(&step)]),
         ("ArtifactEntry", vec![json(&artifact_entry()), json(&entry)]),
         ("ArtifactNews", vec![json(&artifact_news()), json(&news)]),
         ("MadeBy", vec![json(&made_by())]),
