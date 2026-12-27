@@ -346,10 +346,14 @@ impl Visitor {
             let (many, mut handed_in) = (before(told), self.handed_in.subscribe());
             let there = handed_in.wait_for(|now| *now >= many).await;
             drop(there.expect("this one sends it"));
-            let links = told.links.iter().map(|link| self.link(task, link));
+            // On the heap, or all of it at once is more than the stack of a thread holds without optimizations.
+            let links = told
+                .links
+                .iter()
+                .map(|link| Box::pin(self.link(task, link)));
             tokio::try_join!(try_join_all(links), self.bring(task, told, told.to))?;
             if !told.rollout.is_empty() {
-                self.let_its_flag_move(task).await?;
+                Box::pin(self.let_its_flag_move(task)).await?;
             }
             match &told.ask {
                 Some(text) => self.ask_lead(&task.summary.project_id, text).await,
@@ -357,7 +361,7 @@ impl Visitor {
             }
         };
         let tasks = all.iter().map(async |(task, told)| {
-            let done = bring(task, told).await;
+            let done = Box::pin(bring(task, told)).await;
             done.map_err(|why| Refusal::new(why.error, format!("{}: {}", told.title, why.message)))
         });
         let questions = story.asked.iter();

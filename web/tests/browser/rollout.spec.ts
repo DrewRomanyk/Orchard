@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, more, part, startLater, step, test } from "./orchard.ts";
+import { audit, dock, expect, part, startLater, step, test } from "./orchard.ts";
 
 const flag = (page: Page): Locator => part(page, "Rollout").getByRole("region", { name: "who-pays" });
 
@@ -66,7 +66,8 @@ test("an open flag shows its step, and pausing and turning it off are one tap aw
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-t-index", body: { does: "yes", asks: "again 10%" } });
   await expect(asks).toHaveCount(0);
 
-  await (await more(page, "Moves and what you agreed to")).getByRole("button", { name: "Move it myself" }).click();
+  await flag(page).getByText("Moves and what you agreed to").click();
+  await flag(page).getByRole("button", { name: "Move it myself" }).click();
   await expect(flag(page)).toContainText("You move this flag yourself now.");
   await expect(flag(page).getByRole("button", { name: /Pause|Turn off/ })).toHaveCount(0);
 });
@@ -75,7 +76,7 @@ test("a flag that waits for the owner stands in the inbox and leads to its quest
   const { mock } = orchard;
   mock.rolls(mock.task("t-index"), { state: "asks", now: "Somebody else moved it to 60%. Shall Orchard go on from there?", asks: { id: "moved_by_hand 60%", yes: "Go on from 60%" }, can: ["yes", "off", "leave"] });
   await orchard.open("needs-you");
-  await page.getByRole("main").getByRole("link", { name: /who-pays/ }).click();
+  await page.getByRole("main").getByRole("link", { name: /Somebody else moved it to 60%/ }).click();
   await expect(page.getByRole("button", { name: "Go on from 60%" })).toBeVisible();
   // It moved once more, so the old question is none any more.
   mock.rolls(mock.task("t-index"), { state: "asks", now: "Somebody else moved it to 70%. Shall Orchard go on from there?", asks: { id: "moved_by_hand 70%", yes: "Go on from 70%" }, can: ["yes", "off", "leave"] });

@@ -40,11 +40,11 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 
 | | Then |
 |---|---|
-| The change is not merged, or the place where it has to run does not say that it has it | Stands still. "Cannot tell" is no yes. |
+| The change is not merged, or the place where it has to run does not say that it has it | Stands still. "Cannot tell" is no yes. Orchard asks the place itself each time it looks at the flag. |
 | The design names no place | The owner is asked once for each merge |
 | Every number was good for the whole time of the step, and there is enough data | The next step, and never more than one |
 | A number is not good, but its limit is not crossed | The time begins again |
-| A number is unknown, too old, has a gap or too little data | Holds, and says so |
+| A number is unknown, too old, has a gap or too little data | Holds, and says so. For its first 15 minutes a step needs no number, because many sources know the first one only later. |
 | The design names no number | The owner is asked after the time of each step |
 | A limit is crossed | Off at once. Going up again needs the owner and begins with the first step. |
 | What ran does not have the change any more, or nobody can tell | Stands still, and the time begins again once it is there |
@@ -62,8 +62,7 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 - **A lost answer** is looked up once with the question of the kind. If nobody can tell, the owner decides. Only turning off is tried again without that, because off twice is off.
 - **A step needs its whole time in the data and not on the clock.** The source says from when to when it knows a number without a gap, and only that counts. So after a sleep of two days Orchard reads the time that it missed. A clock that jumped ahead moves nothing, because the data does not reach that far.
 - **A clock that went back** makes the time of the step begin again.
-
-- **A program that has not written yet asks once more.** So a pause, "off" or a yes that ended in between still stops it.
+- **A program whose kind [asks before it writes](../../contracts/artifact/README.md) hears a tap until then.** So a pause, "off" or a yes that ended in between still stops it.
 - **Only stand-ins turn the clock.** With them a file called `clock` in their folder adds milliseconds to the time of a rollout. No other build and no other start reads it.
 
 ## What the contract got
