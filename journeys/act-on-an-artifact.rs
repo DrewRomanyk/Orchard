@@ -917,6 +917,24 @@ fn a_file_open_in_the_host_does_not_reach_git() {
     assert_eq!(fs::read_to_string(file).unwrap(), "");
 }
 
+/// Only Linux can still start a program whose file is gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_update_that_takes_the_program_away_does_not_stop_git() {
+    let place = Place::new();
+    let program = place.path("orchard-before");
+    // Not by this process: a test beside it could inherit the open file, and then it cannot start.
+    let copied = std::process::Command::new("cp")
+        .arg(env!("CARGO_BIN_EXE_orchard"))
+        .arg(&program)
+        .status();
+    assert!(copied.unwrap().success());
+    let host = Orchard::start_build(&program, &place, None);
+    fs::remove_file(&program).unwrap();
+    host.add_project(&place);
+    host.stop();
+}
+
 #[test]
 fn recovery_waits_for_the_last_guard() {
     use orchard_host::data::DataFolder;

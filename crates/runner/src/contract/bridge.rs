@@ -204,7 +204,6 @@ impl Call {
     /// Ends all of it for good. Its number is only safe to signal until its status is collected.
     fn end(&mut self) -> io::Result<ExitStatus> {
         self.end_group();
-
         self.collected = true;
         self.child.wait()
     }

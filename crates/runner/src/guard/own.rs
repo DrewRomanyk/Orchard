@@ -33,7 +33,7 @@ static LOCK: OnceLock<PathBuf> = OnceLock::new();
 pub fn install() -> io::Result<()> {
     close_inherited();
     signal_hook::flag::register(SIGCHLD, Arc::new(AtomicBool::new(false)))?;
-    HOST.set(env::current_exe()?)
+    HOST.set(crate::limits::this_program()?)
         .map_err(|_| io::Error::other("already serving"))
 }
 
