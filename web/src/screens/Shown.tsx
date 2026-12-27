@@ -23,14 +23,15 @@ const Which = ({ on, choose, children }: { on: boolean; choose: () => void; chil
 );
 
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
-export function ChangesPage({ phase, of, view: { task, show } }: { phase: Phase; of: string | undefined; view: TaskView }) {
+export function ChangesPage({ phase, of, since, view: { task, show } }: { phase: Phase; of: string | undefined; since: string | undefined; view: TaskView }) {
   const reviewed = task.review !== undefined;
   const runs = [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [run] : []));
   const aside = runs.find((run) => run.setAside!.ref === of);
   const newest = phase.save;
   const wanted = of ?? newest?.commit;
+  const tried = since === undefined ? undefined : phase.tries?.all.find((one) => one.from === since && one.to === of);
   const saved = wanted !== undefined && !aside;
-  const changes = useRead(wanted === undefined ? undefined : paths.read.changes(phase.id, wanted));
+  const changes = useRead(wanted === undefined ? undefined : paths.read.changes(phase.id, wanted, since));
   return (
     <>
       {runs.length > 0 && (
@@ -40,7 +41,8 @@ export function ChangesPage({ phase, of, view: { task, show } }: { phase: Phase;
         </div>
       )}
       {aside && <p className="note">Unfinished edits from after the last save. They may be half done. They are not part of any save, result or check, and the next worker does not get them.</p>}
-      {saved && newest && wanted !== newest.commit && (
+      {since !== undefined && <p className="note" role="status">This is only what {tried ? `try ${tried.n} of ${tried.of}` : "one try"} changed. <button type="button" className="link" onClick={() => show("changes", { of })}>See all changes up to there</button></p>}
+      {since === undefined && saved && newest && wanted !== newest.commit && (
         <p className="note" role="status">
           This is not the newest save. <button type="button" className="link" onClick={() => show("changes")}>See save {newest.number}</button>
         </p>
@@ -51,7 +53,7 @@ export function ChangesPage({ phase, of, view: { task, show } }: { phase: Phase;
             <>
               <p className="font-sans text-base text-muted-foreground">
                 From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}
-                {saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
+                {since === undefined && saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
               </p>
               {answer.files.length ? <Files changes={answer} reviewed={reviewed && !aside} /> : <p>No file changed.</p>}
             </>

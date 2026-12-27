@@ -732,14 +732,16 @@ impl<'a> Look<'a> {
     /// What the owner approved to start by itself, for the next phase that it is about.
     fn starts(&self, known: &Known) -> Option<StartsView> {
         let one = known.beforehand.as_ref()?;
-        let position = one.phases.first()?.position;
+        let next = one.phases.first();
+        let position = next.or(one.may_try())?.position;
         let place = position as usize - 1;
         let says = match one.ended {
             Some(why) => {
-                let mut says = format!(
-                    "It does not start by itself any more, because {}.",
-                    why.words()
-                );
+                let what = match next {
+                    Some(_) => "It does not start by itself any more",
+                    None => "Orchard does not send it back by itself any more",
+                };
+                let mut says = format!("{what}, because {}.", why.words());
                 if let (Ended::TakenBack, Some(phase)) = (why, &one.working) {
                     says += &format!(" {phase} has already started. Stop it there.");
                 }
@@ -754,10 +756,13 @@ impl<'a> Look<'a> {
                 let before = before.map(|phase| &*phase.name);
                 let phases = one.phases.iter();
                 let mut steps = phases.map(|at| &*known.phases[at.position as usize - 1].name);
-                let step = steps.next()?;
-                let later: Vec<_> = steps.collect();
                 let title = |id: &String| self.title(id);
-                let mut says = wait::starts(step, &one.name, before, &holding, &later, title);
+                let starts = steps.next().map(|step| {
+                    let later: Vec<_> = steps.collect();
+                    wait::starts(step, &one.name, before, &holding, &later, title)
+                });
+                let parts: Vec<_> = starts.into_iter().chain(one.says_tries()).collect();
+                let mut says = parts.join(" ");
                 if one.signed_in.is_none() {
                     says += &format!(" {}", runs_as(&one.name));
                 }
@@ -781,8 +786,15 @@ impl<'a> Look<'a> {
             phases: one.phases.iter().map(|phase| phase.id.clone()).collect(),
             asks: one.asks.clone(),
             ended: one.ended,
+            tries: one.tries,
+            used: one.used,
             says,
         })
+    }
+
+    /// The newest yes to its design, also if it has ended.
+    pub fn beforehand(&self, task: &str) -> Option<&Beforehand> {
+        self.board.find(task)?.beforehand.as_ref()
     }
 
     pub fn view(&self, known: &Known) -> PlanView {

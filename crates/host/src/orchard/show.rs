@@ -18,6 +18,7 @@ use orchard_core::{
     priority::{self, Turn, held_up},
     question::{Kind, State},
     review::Word as Says,
+    tries::{Next, No, capital},
     wait::{Step, accepted},
 };
 use orchard_packs as packs;
@@ -512,10 +513,13 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             by: one.by.clone(),
             at: moment(one.at),
             holds: one.ended.is_none(),
+            tries: one.tries,
+            tries_used: one.used,
             says: one.says.clone(),
-            stuck: (one.phases.iter())
+            stuck: (design.phases.iter())
+                .filter(|phase| phase.tries.is_due() || one.phases.contains(&phase.id))
                 .filter(|_| one.ended.is_none())
-                .find_map(|phase| around.stuck(phase)),
+                .find_map(|phase| around.stuck(&phase.id)),
         }),
         pace: design.plan.pace,
         drafted_by: view.drafted_by.clone(),
@@ -801,6 +805,7 @@ fn phase(
             },
             stuck: around.stuck(&line.id).filter(|_| one.ended.is_none()),
         }),
+        tries: tries(line),
         run: runs.next(),
         history: runs.collect(),
         save: full.save.as_ref().map(|save| Save {
@@ -857,6 +862,77 @@ fn phase(
             .collect(),
         taken_up: full.taken_up.iter().map(message).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
+    }
+}
+
+fn tries(phase: &store::PhaseSummary) -> Option<Tries> {
+    let tries = &phase.tries;
+    let next = next_try(phase);
+    if tries.all.is_empty() && next.is_none() {
+        return None;
+    }
+    let all = tries.all.iter().map(|one| Try {
+        n: one.n,
+        of: one.of,
+        generation: one.generation,
+        at: one.at.clone(),
+        because: capital(&one.no.words()),
+        failed: match &one.no {
+            No::NoResult => vec![],
+            No::Checks(failed) => {
+                let failed = failed.iter().map(|one| FailedCheck {
+                    name: one.name.clone(),
+                    attempt: one.attempt,
+                    output: one.output.clone(),
+                });
+                failed.collect()
+            }
+        },
+        from: one.from.clone(),
+        to: one.to.clone(),
+        summary: one.summary.clone(),
+    });
+    Some(Tries {
+        all: all.collect(),
+        next: next.map(|(is, says)| NextTry { is, says }),
+    })
+}
+
+/// The one that the newest run belongs to, if that has no result yet.
+pub fn within(tries: &store::TriesView) -> Option<&store::TryView> {
+    tries.all.last().filter(|one| one.summary.is_none())
+}
+
+fn next_try(phase: &store::PhaseSummary) -> Option<(TryStep, String)> {
+    let tries = &phase.tries;
+    let (n, of) = (tries.used + 1, tries.allowed);
+    match &tries.next {
+        Next::Later => Some((
+            TryStep::Later,
+            format!(
+                "Its checks have not all ended. If one fails, Orchard sends the work back by itself. \
+                 That would be try {n} of {of}."
+            ),
+        )),
+        Next::Again(no) => Some((
+            TryStep::Again,
+            format!(
+                "{}. Orchard sends the work back by itself, for try {n} of {of}.",
+                capital(&no.words())
+            ),
+        )),
+        Next::Owner(why, no) => Some((TryStep::Owner, why.words(no, of))),
+        Next::Nothing => {
+            let stopped = matches!(phase.status, Status::Stopped | Status::Continue);
+            let one = within(tries).filter(|_| stopped)?;
+            Some((
+                TryStep::Interrupted,
+                format!(
+                    "Try {} of {} was interrupted. If you continue it, that is still the same try.",
+                    one.n, one.of
+                ),
+            ))
+        }
     }
 }
 
@@ -2257,6 +2333,11 @@ fn goes_no_more(why: Ended) -> String {
 /// Whether the owner said already that this phase starts or goes on by itself.
 fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
     let holds = |ended: Option<Ended>| ended.is_none();
+    let mut phases = task.phases.iter();
+    let goes_back = phases.any(|one| one.id == *phase && one.tries.is_due());
+    if goes_back {
+        return true;
+    }
     goes_on(task, phase).is_some_and(|one| holds(one.ended))
         || (task.plan.starts.as_ref())
             .is_some_and(|one| holds(one.ended) && one.phases.contains(phase))
@@ -2279,9 +2360,38 @@ fn phase_item(
     };
     let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
     let left = ended.unwrap_or_else(|| "It ended without a result.".into());
+    // Orchard looks at it before the owner has to, unless it cannot go on.
+    if let Next::Later | Next::Again(_) = &phase.tries.next
+        && (!phase.tries.is_due() || around.stuck(&phase.id).is_none())
+    {
+        let result = phase.result.as_ref().map(|result| result.at.clone());
+        let ended = run.and_then(|run| run.ended_at.clone());
+        let held = task.plan.held && phase.tries.is_due();
+        return Some(InboxItem {
+            section: match held {
+                true => Section::Waiting,
+                false => Section::Working,
+            },
+            kind: InboxKind::Waiting,
+            detail: match (&phase.tries.next, held) {
+                (Next::Again(no), true) => format!(
+                    "{}. The work goes back by itself once the project goes on.",
+                    capital(&no.words())
+                ),
+                (Next::Again(no), false) => {
+                    format!("{}. The work goes back by itself.", capital(&no.words()))
+                }
+                _ => "Its checks run. If one fails, the work goes back by itself.".into(),
+            },
+            at: ended.max(result).unwrap_or(base.at),
+            ..base
+        });
+    }
+    let asks = next_try(phase).filter(|(is, _)| *is == TryStep::Owner);
+    let asks = asks.map(|(_, says)| says);
     let can = matches!(
         phase.status,
-        Status::Ready | Status::Continue | Status::Stopped | Status::Waits
+        Status::Ready | Status::Continue | Status::Stopped | Status::Waits | Status::Result
     );
     // It is about to go on. If it cannot, the owner has to know.
     let stuck = match can && is_about_to(task, &phase.id) {
@@ -2315,14 +2425,14 @@ fn phase_item(
                     Some(offer) if offer.with_lead => Section::Waiting,
                     _ => Section::NeedsYou,
                 },
-                detail: result.summary.clone(),
+                detail: stuck.or(asks).unwrap_or_else(|| result.summary.clone()),
                 at: result.at.clone(),
                 ..base
             }
         }
         Status::Stopped => InboxItem {
             kind: InboxKind::Stopped,
-            detail: left,
+            detail: stuck.or(asks).unwrap_or(left),
             at: run.and_then(|r| r.ended_at.clone()).unwrap_or(base.at),
             ..base
         },
@@ -2335,6 +2445,7 @@ fn phase_item(
                 detail: stuck
                     .or(ended.map(goes_no_more))
                     .or(why)
+                    .or(asks)
                     .or_else(|| around.stuck(&phase.id))
                     .unwrap_or_else(|| "Something waits for the next worker.".into()),
                 // What came while the last worker was there waits only since it ended.
@@ -2383,7 +2494,12 @@ fn phase_item(
             InboxItem {
                 section: Section::Working,
                 kind: InboxKind::Working,
-                detail: format!("On {}", around.account(&run.account)),
+                detail: match within(&phase.tries) {
+                    Some(one) => {
+                        format!("Try {} of {}: {}", one.n, one.of, capital(&one.no.words()))
+                    }
+                    None => format!("On {}", around.account(&run.account)),
+                },
                 at: run.started_at.clone(),
                 ..base
             }

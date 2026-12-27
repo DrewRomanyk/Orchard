@@ -1,0 +1,41 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/charges.js
+say The day is the first part of the time, so this is a short function. I write down the evenings that are hard as tests.
+apply day
+call save_progress {"note": "Each payment has its day, and the days add up.", "handled": "$ids"}
+call finish_phase {"summary": "The takings of each day stand together, and they add up to all that was paid.", "gaps": ["I wrote tests for summer evenings, and I did not run them."]}
+finish
+
+== run 2
+say A check failed on what I handed in. I look at what it printed.
+call get_brief {}
+call take_messages {}
+say In summer the clocks of the gyms are an hour ahead, so half past midnight still counted for the day before.
+apply day-hour
+call save_progress {"note": "Counts with the hour of summer.", "handled": "$ids"}
+call finish_phase {"summary": "A payment at half past midnight in summer now counts for the new day.", "gaps": ["I looked only at summer."]}
+finish
+
+== run 3
+say A check failed again, and this time in winter. I look at what it printed.
+call get_brief {}
+call take_messages {}
+say The hour belongs only to the months in which the clocks are ahead.
+apply day-months
+call save_progress {"note": "The hour counts from April to October.", "handled": "$ids"}
+call finish_phase {"summary": "From April to October a day begins an hour earlier. In winter it is as before.", "gaps": ["The clocks change on a Sunday inside a month, and I count whole months."]}
+finish
+
+== run 4
+say I read what you wrote and what failed each time.
+call get_brief {}
+call take_messages {}
+say I counted hours by hand three times. The computer knows when the clocks of a place change, so I ask it instead.
+apply day-zone
+run node --test
+call save_progress {"note": "The day comes from the time zone of the gyms.", "handled": "$ids"}
+call attach_evidence {"claim": "Summer, winter and the Sunday between them are right", "method": "node --test", "observed": "All 8 tests pass"}
+call finish_phase {"summary": "Each payment counts for the day that the clocks in the gym show, also when they change.", "gaps": []}
+finish

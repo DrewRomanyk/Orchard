@@ -254,6 +254,7 @@ async fn going_on_starts_only_what_was_approved_on_a_claude_plan() -> Result<()>
             pause: desk.sees(&approved).await?,
             keep: false,
             starts_from: &from,
+            tries: 0,
         },
         publication: 1,
         newest: 1,

@@ -24,6 +24,7 @@ pub mod review;
 mod run_for;
 pub mod stack;
 pub mod touched;
+pub mod tries;
 pub mod wait;
 
 pub use run_for::RunFor;

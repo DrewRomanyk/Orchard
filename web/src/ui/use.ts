@@ -228,6 +228,9 @@ export function focusOn(id: string | readonly string[], host?: Host): void {
 /** Whatever the owner does meanwhile says that they went on, and then the focus stays with them. */
 async function focusLater(find: () => HTMLElement | null | undefined, host: Host): Promise<void> {
   const [from, at] = [document.activeElement, location.hash];
+  // A menu that is still closing moves the focus by itself, at the end to its button.
+  const closing = document.querySelector("[role=menu]:not([data-open])") !== null;
+  const byItself = (now: Element | null) => now === document.body || now === title() || (closing && !!now?.closest("[role=menu], [aria-haspopup=menu]"));
   let wentOn = false;
   // A key that is still held down belongs to the tap before.
   const acts = (event: Event) => { if (!(event instanceof KeyboardEvent && event.repeat)) wentOn = true; };
@@ -237,7 +240,7 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
     while (await host.nextArrived()) {
       const now = document.activeElement;
       // The title of a page takes the focus as it comes, which is no step of the owner.
-      if (wentOn || location.hash !== at || (now !== from && now !== document.body && now !== title())) return;
+      if (wentOn || location.hash !== at || (now !== from && !byItself(now))) return;
       const el = find();
       if (el) {
         arrive(el, {});
