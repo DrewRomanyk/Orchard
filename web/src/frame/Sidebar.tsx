@@ -79,11 +79,11 @@ const projectOf = ({ projects, tasks, initiatives }: Work, here: Here): string |
   return projects?.find((project) => project.id === near)?.id;
 };
 
-/** That project, or else the first one. Until it is known where the owner is, there is none, or a task would begin in another project. */
+/** That project, or else the first one whose Lead can begin. Until it is known where the owner is, there is none, or a task would begin in another project. */
 export const newTaskIn = (work: Work, here: Here): string | undefined => {
   const { tasks, all, initiatives } = work;
   const open = (here.task !== undefined && !tasks && !all.refusal) || (here.initiative !== undefined && !initiatives.value && !initiatives.refusal);
-  return open ? undefined : projectOf(work, here) ?? work.projects?.[0]?.id;
+  return open ? undefined : projectOf(work, here) ?? (work.projects?.find(({ lead, paused }) => lead && !paused) ?? work.projects?.[0])?.id;
 };
 
 const ROW = "flex min-h-8.25 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";

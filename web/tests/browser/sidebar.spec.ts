@@ -245,6 +245,15 @@ test("without a project there is no way to a task yet", async ({ page, orchard }
   await expect((await newThings(page)).getByRole("menuitem")).toHaveText(["Thread", "Project"]);
 });
 
+test("a new task from Home goes to a project whose Lead can begin", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  mock.project("prj-pack").lead = structuredClone(mock.project("prj-orchard").lead)!;
+  mock.project("prj-orchard").paused = { number: 1, at: new Date().toISOString(), by: "Drew", goesOn: [] };
+  await orchard.open("");
+  await (await sidebar(page)).getByRole("button", { name: "New", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /^Task/ })).toHaveAttribute("href", "#/projects/prj-pack/new");
+});
+
 test("each initiative stands under its project with its tasks, and leaves the sidebar once it is complete", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [one] = mock.initiatives;
@@ -283,6 +292,7 @@ test("each initiative stands under its project with its tasks, and leaves the si
   one!.state = "asks";
   mock.changed();
   await expect(row).toHaveAccessibleName(/^Nothing is lost when a worker stops ?, ready to complete$/);
+  await expect(page.locator("main")).toContainText("1 of 1 task done");
   one!.state = "completed";
   one!.confirmedAt = new Date().toISOString();
   mock.changed();

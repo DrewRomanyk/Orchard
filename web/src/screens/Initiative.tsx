@@ -49,6 +49,7 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
   const [asked, ask] = useState(false);
   const project = work.projects?.find(({ id }) => id === initiative.projectId);
   const done = tasks.filter(({ stage }) => stage === "done").length;
+  const kept = tasks.filter(({ stage }) => stage !== "dropped").length;
   const ends = !over && (state === "asks" || asked);
   return (
     <Page>
@@ -63,7 +64,7 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
       <div className="grid max-w-(--col-reading) gap-1">
         <p><span className="sr-only">Goal: </span><Inert text={goal} /></p>
         <p className="text-sm text-muted-foreground">Reached when: <Inert text={reachedWhen} /></p>
-        <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground"><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}{tasks.length > 0 && !over && `, ${done} of ${count(tasks.length, "task")} done`}</Sign>{wantedBy !== undefined && <span>Wanted by {dayOf(wantedBy)}</span>}</p>
+        <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground"><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}{kept > 0 && !over && `, ${done} of ${count(kept, "task")} done`}</Sign>{wantedBy !== undefined && <span>Wanted by {dayOf(wantedBy)}</span>}</p>
       </div>
       {over && <Over initiative={initiative} />}
       {ends && (
