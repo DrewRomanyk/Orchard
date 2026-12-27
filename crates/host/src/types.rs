@@ -1433,6 +1433,8 @@ sent! {
         check: CheckNews,
         /// Only for a note, and only on the owner's page.
         fate: Fate,
+        /// The ID that a note had before the owner gave it other words. Only on the owner's page.
+        first: Id,
     }
 
     /// `output` is the end of what it printed, and empty once a later run on that commit replaced it.

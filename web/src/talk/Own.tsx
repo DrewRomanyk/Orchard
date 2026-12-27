@@ -27,22 +27,23 @@ export function Became({ fate, written, run, atWork }: { fate: Fate; written: st
 /** Where a change of the owner's words goes, and what the Host answers with. */
 export interface Rewords { path: string; shows?: Read<unknown> | undefined }
 
-interface Mine { message: string; text: string; fate: Fate; to: Rewords }
+/** `first` is the ID that the message had before it got other words, if those gave it another one. */
+interface Mine { message: string; first?: string | undefined; text: string; fate: Fate; to: Rewords }
 
-/** What the owner is writing in place of one message. There is one at a time for each address, so it is found again whatever becomes of the message. */
+/** What the owner is writing in place of one message, by the first ID of that. There is one at a time for each address, so it is found again whatever becomes of the message. */
 interface Draft { message: string; was: string; text: string }
 const useRewording = ({ path }: Rewords) => useDraft<Draft>(`change ${path}`);
 
 /** Another wording, or none, for as long as no agent got it. */
 export function Reword(mine: Mine) {
-  const { message, text, fate, to } = mine;
+  const { message, first = message, text, fate, to } = mine;
   const id = useId();
   const [draft, set] = useRewording(to);
-  if (draft?.message === message) return <Editor id={id} draft={draft} set={set} text={text} to={to} late={!fate.mayChange && TOO_LATE} />;
+  if (draft?.message === first) return <Editor id={id} message={message} draft={draft} set={set} text={text} to={to} late={!fate.mayChange && TOO_LATE} />;
   return (fate.mayChange || fate.mayTakeBack) && (
     <div className="flex flex-wrap justify-end gap-1.5">
       {/* What the owner began to write elsewhere is not thrown away for this. */}
-      {fate.mayChange && !draft && <Button variant="outline" size="sm" onClick={() => { set({ message, was: text, text }); focusOn(id); }}>Change</Button>}
+      {fate.mayChange && !draft && <Button variant="outline" size="sm" onClick={() => { set({ message: first, was: text, text }); focusOn(id); }}>Change</Button>}
       {fate.mayTakeBack && <TakeBack {...mine} />}
     </div>
   );
@@ -50,11 +51,11 @@ export function Reword(mine: Mine) {
 
 const TOO_LATE = "An agent has the earlier words already. Copy these into a new message.";
 
-/** A new wording whose message is not `here` any more, because it was handled, changed or taken back meanwhile. */
+/** A new wording whose message is not `here` any more, because it was handled or taken back meanwhile. */
 export function LateWording({ to, here }: { to: Rewords; here: string[] }) {
   const id = useId();
   const [draft, set] = useRewording(to);
-  return draft && !here.includes(draft.message) && <Editor id={id} draft={draft} set={set} text={draft.was} to={to} late="The message that you were changing does not wait any more. Copy these words into a new one." />;
+  return draft && !here.includes(draft.message) && <Editor id={id} message={draft.message} draft={draft} set={set} text={draft.was} to={to} late="The message that you were changing does not wait any more. Copy these words into a new one." />;
 }
 
 function TakeBack({ message, text, to: { path, shows } }: Mine) {
@@ -68,9 +69,9 @@ function TakeBack({ message, text, to: { path, shows } }: Mine) {
 }
 
 /** `late` is why these words cannot take the place of the others any more. They stay until the owner lets go of them. */
-function Editor({ id, draft, set, text, to: { path, shows }, late }: { id: string; draft: Draft; set: (draft: Draft | undefined) => void; text: string; to: Rewords; late: string | false }) {
+function Editor({ id, message, draft, set, text, to: { path, shows }, late }: { id: string; message: string; draft: Draft; set: (draft: Draft | undefined) => void; text: string; to: Rewords; late: string | false }) {
   const change = useChange();
-  const shown = useShown({ text }, { text: "your message" });
+  const shown = useShown({ text }, { text: "your message" }, { text: draft.was });
   const says = draft.text.trim();
   const off = late || (!says ? "Write something, or take the message back." : says === text ? "These are the same words." : tooLong("The message", says, LONGEST_MESSAGE));
   return (
@@ -79,7 +80,7 @@ function Editor({ id, draft, set, text, to: { path, shows }, late }: { id: strin
       <div className="flex flex-wrap items-start justify-end gap-1.5">
         <Button variant="outline" size="sm" focusableWhenDisabled disabled={change.busy} onClick={() => set(undefined)}>{late ? "Throw these away" : "Leave it as it was"}</Button>
         <Act size="sm" look="go" change={change} shown={shown} off={off} onAct={(was) =>
-          void change.send<unknown, ChangeWords>(path, { message: draft.message, was: was.text, text: says }, { say: "Your message has its new words", sent: `change ${path}`, ...(shows && { shows }) })}>Change it</Act>
+          void change.send<unknown, ChangeWords>(path, { message, was: was.text, text: says }, { say: "Your message has its new words", sent: `change ${path}`, ...(shows && { shows }) })}>Change it</Act>
       </div>
     </div>
   );

@@ -485,7 +485,7 @@ pub(crate) async fn read_for_lead(
             lines.push(line);
         }
         lines.reverse();
-        if !lines.is_empty() {
+        if let Some(oldest) = lines.first().map(|line| line.seq) {
             sqlx::query(
                 "INSERT OR IGNORE INTO thread_given(space,phase,generation,thread) VALUES (?,?,?,?)",
             )
@@ -499,10 +499,11 @@ pub(crate) async fn read_for_lead(
             sqlx::query(
                 "UPDATE thread_messages SET given=strftime('%Y-%m-%dT%H:%M:%fZ','now')
                 WHERE space=?1 AND phase=(SELECT phase FROM threads WHERE space=?1 AND id=?2)
-                AND speaker='owner' AND seq<=?3 AND given IS NULL AND answer IS NULL",
+                AND speaker='owner' AND seq BETWEEN ?3 AND ?4 AND given IS NULL AND answer IS NULL",
             )
             .bind(&lead.space)
             .bind(&with.thread)
+            .bind(oldest)
             .bind(newest)
             .execute(&mut *tx)
             .await?;

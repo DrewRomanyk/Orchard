@@ -25,7 +25,7 @@ use crate::{
     initiatives::{asking, members},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
-    own_words::{Fate, note_fate},
+    own_words::{Fate, note_fate, place},
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{Agent, budget_named, kind_named},
@@ -591,6 +591,8 @@ pub struct MessageView {
     pub at: String,
     /// What became of a note of the owner. `None` for everything else.
     pub fate: Option<Fate>,
+    /// The ID that it had before the owner gave it other words.
+    pub first: Option<i64>,
 }
 
 /// A question as its worker or the Lead put it.
@@ -1479,7 +1481,7 @@ async fn lead(
     .await?;
     let waiting = sqlx::query(
         "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence,
-        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given
+        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given, d.first
         FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
@@ -2012,7 +2014,7 @@ const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.a
         WHERE l.space=d.space AND l.phase=d.phase AND l.seq>d.seq
         AND n.connection IS NULL AND n.kind=e.kind AND n.key=e.key))
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
-    ORDER BY e.kind='check_changed', d.seq");
+    ORDER BY e.kind='check_changed', ", place!());
 
 const JOINED: &str = "SELECT j.*,
     EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
@@ -2045,7 +2047,8 @@ const TAKEN_UP: &str = concat!(
             WHERE b.space=p.space AND b.task=p.task))
     AND NOT (e.kind='interpretation' AND EXISTS (SELECT 1 FROM answers n
         WHERE n.space=d.space AND n.request=e.artifact AND n.kind='decision'))
-    ORDER BY d.seq"
+    ORDER BY ",
+    place!()
 );
 
 async fn with_files(
@@ -2237,6 +2240,7 @@ impl MessageView {
                 Some(fate) => Some(Fate::named(fate, row.try_get("given")?)),
                 None => None,
             },
+            first: row.try_get("first")?,
         })
     }
 }

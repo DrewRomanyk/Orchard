@@ -647,6 +647,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
         ("deliveries", "given", "TEXT"),
+        ("deliveries", "first", "INTEGER"),
         ("lead_messages", "given", "TEXT"),
         ("thread_messages", "given", "TEXT"),
         (

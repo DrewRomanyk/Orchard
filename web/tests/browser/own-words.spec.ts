@@ -73,13 +73,18 @@ test("words that come too late stay with the owner, and the message stays as the
   expect(orchard.sent()).toEqual([]);
 });
 
-test("a message that another tab changed is read again before it gets other words", async ({ page, orchard }) => {
+for (const elsewhere of [false, true]) test(`a message that another tab changed ${elsewhere ? "while the owner was elsewhere " : ""}is read again before it gets other words`, async ({ page, orchard }) => {
   const one = begun(orchard);
   await orchard.open("threads/h3");
   await mine(page, "Think long").getByRole("button", { name: "Change", exact: true }).click();
   await page.getByRole("textbox", { name: "Your message" }).fill("Think short about this");
+  if (elsewhere) {
+    await page.goto(`${orchard.url}#/threads/h1`);
+    await expect(page.locator("h1")).toHaveText(/^Should a finished task/);
+  }
   one.talk[0]!.text = "Think twice about this";
   orchard.mock.changed([], [], [one.id]);
+  if (elsewhere) await page.goto(`${orchard.url}#/threads/h3`);
   await expect(page.getByRole("group", { name: "What changed" })).toContainText("your message");
   await expect(page.getByRole("button", { name: "Change it" })).toHaveAttribute("aria-disabled", "true");
   await page.getByRole("button", { name: "I read what changed" }).click();
@@ -118,7 +123,7 @@ test("Interrupt stays chosen as long as the words, and becomes a start only if t
   await expect(page.getByRole("radio", { name: "Interrupt" })).toBeChecked();
   orchard.mock.threads.ends(one, "finished");
   orchard.mock.changed([], [], [one.id]);
-  await expect(page.getByText("You chose Interrupt, and the agent has ended.")).toBeVisible();
+  await expect(page.getByText("You chose Interrupt, and no agent is at work here now.")).toBeVisible();
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await box.press("Enter");
   await audit(page);
@@ -171,4 +176,21 @@ test("an older message that is not among the newest is never said to be read", a
     await expect(mine(page, "Think long")).toBeVisible({ timeout: 500 });
   }).toPass();
   await expect(mine(page, "Think long")).not.toContainText("Read");
+});
+
+test("a new wording whose answer was lost is not asked for again", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-pays-review");
+  phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: { state: "waits", mayChange: true, mayTakeBack: true } }];
+  await orchard.open("tasks/t-pays");
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const wording = page.getByRole("textbox", { name: "Your message" });
+  await wording.fill("Softer");
+  // It arrived, and only the answer did not.
+  Object.assign(phase.waiting[0]!, { id: "m9", first: "m7", text: "Softer" });
+  orchard.mock.changed(["t-pays"]);
+  await expect(page.getByRole("button", { name: "Change it" })).toBeVisible();
+  await expect(page.getByText("Copy these words into a new one.")).toHaveCount(0);
+  await page.getByRole("button", { name: "I read what changed" }).click();
+  await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("These are the same words.");
+  await expect(wording).toHaveCount(1);
 });

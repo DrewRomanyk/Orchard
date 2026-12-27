@@ -1125,7 +1125,7 @@ export class Mock {
       // Another wording is another note, or a tap that starts a worker could rest on the old one.
       const { message, text } = body as T.ChangeWords;
       phase.waiting = phase.waiting.filter(({ fate }) => fate?.state !== "taken_back");
-      if (!repeat && text !== undefined) phase.waiting = phase.waiting.map((one) => (one.id === message ? { ...one, id: randomUUID() } : one));
+      if (!repeat && text !== undefined) phase.waiting = phase.waiting.map((one) => (one.id === message ? { ...one, id: randomUUID(), first: one.first ?? one.id } : one));
       return this.#full(task);
     }
     if (kind === "previews" || kind === "phases" && part === "preview") return this.#preview(kind === "phases" ? id : undefined, body);

@@ -54,7 +54,7 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 /** The messages that a phase's worker has not dealt with yet. */
 export const Waiting = ({ phase, task, title }: { phase: Phase; task: Task; title: string }) => {
   const rewords = notesOf(phase, task);
-  return <><Told messages={phase.waiting} title={title} of={phase} rewords={rewords} /><LateWording to={rewords} here={phase.waiting.map(({ id }) => id)} /></>;
+  return <><Told messages={phase.waiting} title={title} of={phase} rewords={rewords} /><LateWording to={rewords} here={phase.waiting.map(({ id, first = id }) => first)} /></>;
 };
 
 /** What was said to a phase, whole and in order. */
@@ -70,7 +70,7 @@ function Told({ messages, title, of, rewords, children }: { messages: Message[];
 
 const Messages = ({ all, of, rewords }: { all: Message[]; of: Phase; rewords?: Rewords | undefined }) => (
   <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}{m.fate && rewords && <><p className="text-sm text-muted-foreground"><Became fate={m.fate} written={m.at} run={of.run} atWork={isRunning(of)} /></p><Reword message={m.id} text={m.text} fate={m.fate} to={rewords} /></>}</li>)}
+    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}{m.fate && rewords && <><p className="text-sm text-muted-foreground"><Became fate={m.fate} written={m.at} run={of.run} atWork={isRunning(of)} /></p><Reword message={m.id} first={m.first} text={m.text} fate={m.fate} to={rewords} /></>}</li>)}
   </ul>
 );
 

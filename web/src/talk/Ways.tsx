@@ -26,7 +26,7 @@ export function useWays(key: string, account: Account | undefined, atWork: boole
   useEffect(() => { if (over && !words) set(undefined); }, [over, words, set]);
   if (over && words) {
     return { off: "Say first that this may start an agent.", ways: (
-      <p role="status" className="px-2 text-sm">You chose {NAMES[way]}, and the agent has ended. <button type="button" className="link" onClick={() => choose("queue")}>Send it as a new message</button></p>
+      <p role="status" className="px-2 text-sm">You chose {NAMES[way]}, and no agent is at work here now. <button type="button" className="link" onClick={() => choose("queue")}>Send it as a new message</button></p>
     ) };
   }
   const off = way === "queue" ? undefined : account ? account.cannot[way] : "Off until it is known what this agent can do.";

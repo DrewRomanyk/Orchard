@@ -8,7 +8,6 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
-    events::HostEvent,
     talk::Talk,
     values::json,
 };
@@ -155,6 +154,14 @@ impl Store {
     }
 }
 
+/// The place of the delivery `d` among the others.
+macro_rules! place {
+    () => {
+        "coalesce((SELECT f.seq FROM deliveries f WHERE f.id=d.first), d.seq)"
+    };
+}
+pub(crate) use place;
+
 /// The words of this message of the owner, and what became of it.
 async fn in_talk(
     tx: &mut SqliteConnection,
@@ -210,7 +217,8 @@ async fn reword(
 }
 
 /// What became of a note to a phase, as a query says it of the delivery `d` and its event `e`.
-/// Everything else in there is not the owner's to change, and gets `NULL`.
+/// Everything else in there is not the owner's to change, and gets `NULL`. Beside it stands when it was
+/// given, and which delivery it took the place of.
 macro_rules! note_fate {
     () => {
         "iif(e.kind='note' AND e.connection IS NULL, CASE
@@ -219,7 +227,7 @@ macro_rules! note_fate {
             WHEN d.state='leased' AND EXISTS (SELECT 1 FROM workers v WHERE v.space=d.space
                 AND v.phase=d.phase AND v.generation=d.generation AND v.state='active') THEN 'got'
             WHEN d.state='leased' OR d.given IS NOT NULL THEN 'unsure'
-            WHEN e.key<>'' THEN 'stays' ELSE 'waits' END, NULL) AS fate, d.given"
+            WHEN e.key<>'' THEN 'stays' ELSE 'waits' END, NULL) AS fate, d.given, d.first"
     };
 }
 pub(crate) use note_fate;
@@ -230,7 +238,7 @@ async fn in_phase(
     phase: &str,
     message: i64,
 ) -> Result<Option<(String, Fate)>> {
-    let found: Option<(String, String, Option<String>)> = sqlx::query_as(concat!(
+    let found: Option<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(concat!(
         "SELECT e.value, ",
         note_fate!(),
         " FROM deliveries d JOIN events e USING(space,seq)
@@ -242,11 +250,12 @@ async fn in_phase(
     .bind(NOTE)
     .fetch_optional(tx)
     .await?;
-    Ok(found.map(|(says, fate, given)| (says, Fate::named(&fate, given))))
+    Ok(found.map(|(says, fate, given, _)| (says, Fate::named(&fate, given))))
 }
 
-/// Another wording is another note. A tap that starts a worker names the notes that were on screen, so
-/// one from a page with the old words is refused.
+/// Another wording is another note at the same place, so an agent still reads them in their order. A tap
+/// that starts a worker names the notes that were on screen, so one from a page with the old words is
+/// refused.
 async fn note_again(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
@@ -254,23 +263,27 @@ async fn note_again(
     delivery: i64,
     says: &str,
 ) -> Result<()> {
-    let (artifact, revision): (String, String) = sqlx::query_as(
-        "SELECT e.artifact, e.revision FROM deliveries d JOIN events e USING(space,seq)
-        WHERE d.space=? AND d.id=?",
+    let seq: i64 = sqlx::query_scalar(
+        "INSERT INTO events(space,artifact,kind,revision,key,value,required,author,at)
+        SELECT e.space, e.artifact, e.kind, e.revision, e.key, ?, e.required, ?, e.at
+        FROM deliveries d JOIN events e USING(space,seq) WHERE d.space=? AND d.id=? RETURNING seq",
     )
+    .bind(says)
+    .bind(tap.owner)
     .bind(tap.space)
     .bind(delivery)
     .fetch_one(&mut *tx)
     .await?;
-    let note = HostEvent {
-        artifact: &artifact,
-        kind: NOTE,
-        revision: &revision,
-        key: "",
-        value: says,
-        author: tap.owner,
-    };
-    note.send(tx, tap.space, phase).await
+    sqlx::query(
+        "INSERT INTO deliveries(space,phase,seq,state,first)
+        SELECT space, ?, ?, 'pending', coalesce(first,id) FROM deliveries WHERE id=?",
+    )
+    .bind(phase)
+    .bind(seq)
+    .bind(delivery)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The key of a note that says why the owner decided something. It is on record with the decision, so it
@@ -302,11 +315,8 @@ pub(crate) async fn given_before(tx: &mut SqliteConnection, table: &str) -> Resu
         "lead_messages" => {
             "UPDATE lead_messages SET given='' WHERE speaker='owner' AND generation IS NOT NULL"
         }
-        _ => {
-            "UPDATE thread_messages SET given='' WHERE speaker='owner' AND (generation IS NOT NULL
-            OR EXISTS (SELECT 1 FROM thread_handovers h WHERE h.space=thread_messages.space
-                AND h.phase=thread_messages.phase AND h.newest>=thread_messages.seq))"
-        }
+        // A Lead can have got each of them with its thread, and what says so goes with its project.
+        _ => "UPDATE thread_messages SET given='' WHERE speaker='owner' AND generation IS NOT NULL",
     })
     .execute(tx)
     .await?;

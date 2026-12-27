@@ -25,7 +25,7 @@ import { Time } from "./Time.tsx";
 // field as the log of a task's phase. See docs/decisions/017-threads.md.
 
 /** A note to the worker of a task has an ID and no number. */
-export type Line = (LeadMessage | ThreadMessage) & { id?: string };
+export type Line = (LeadMessage | ThreadMessage) & { id?: string; first?: string };
 
 /** With whom the owner writes, or whose log this is. */
 export interface Partner {
@@ -129,7 +129,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
               {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
               {!list.length && !atWork && !waiting.length && <p className="text-muted-foreground">Nothing yet.</p>}
               {waiting.map((one) => <Owner key={one.id ?? one.n} message={one} to={to} />)}
-              {to.rewords && <LateWording to={to.rewords} here={said.all.flatMap((one) => (one.fate && one.fate.state !== "taken_back" ? [one.id ?? `${one.n}`] : []))} />}
+              {to.rewords && <LateWording to={to.rewords} here={said.all.flatMap((one) => (one.fate && one.fate.state !== "taken_back" ? [one.first ?? one.id ?? `${one.n}`] : []))} />}
             </div>
             {room.length > 0 && (
               <Fold open={run?.ending === "failed" || run?.ending === "lost"} title={`What the program in the closed room printed (${allLines ? "" : "the last "}${count(room.length, "line")})`}>
@@ -252,7 +252,7 @@ function Owner({ message, to: { atWork, run, rewords } }: { message: Line; to: P
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
       </div>
       <p className="text-sm text-muted-foreground">{waits && <>{fate ? <Became fate={fate} written={message.at} run={run} atWork={atWork} /> : atWork ? "Waits in line" : "Not read yet"} · </>}<Time at={message.at} />{!waits && fate && <> · <Became fate={fate} written={message.at} run={run} atWork={atWork} /></>}</p>
-      {fate && rewords && <Reword message={message.id ?? `${message.n}`} text={message.text} fate={fate} to={rewords} />}
+      {fate && rewords && <Reword message={message.id ?? `${message.n}`} first={message.first} text={message.text} fate={fate} to={rewords} />}
     </div>
   );
 }

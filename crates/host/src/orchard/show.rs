@@ -1158,6 +1158,7 @@ pub fn message(message: &store::MessageView) -> Message {
         at: message.at.clone(),
         check: None,
         fate: None,
+        first: None,
     }
 }
 
@@ -1173,6 +1174,7 @@ fn for_owner(message: &store::MessageView) -> Message {
     Message {
         check,
         fate: message.fate.clone().map(fate),
+        first: message.first.map(message_id),
         ..self::message(message)
     }
 }
@@ -2604,6 +2606,7 @@ mod tests {
             author: "orchard".into(),
             at: String::new(),
             fate: None,
+            first: None,
         };
         let agent = message(&ended);
         assert_eq!(agent.text, "Accessibility: fail, on commit cd7405edda12");
@@ -2632,6 +2635,7 @@ mod tests {
                 author: "Drew".into(),
                 at: String::new(),
                 fate: None,
+                first: None,
             })
             .text
         };

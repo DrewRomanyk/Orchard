@@ -344,6 +344,39 @@ async fn words_that_a_lead_read_with_their_thread_stay() -> Result<()> {
     Ok(())
 }
 
+/// A thread that is too long for the Lead comes without its oldest messages.
+#[tokio::test]
+async fn words_that_a_lead_had_no_room_for_can_still_change() -> Result<()> {
+    let thread = InThread::begin("Why is it slow?").await?;
+    let store = &thread.desk.store;
+    let project = &thread.desk.project;
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let short = thread.write(tap(), Some("Only at night")).await?;
+    let long = "x".repeat(4000);
+    let mut newest = short;
+    for _ in 0..15 {
+        newest = thread.write(tap(), Some(&long)).await?;
+    }
+    let word = Word {
+        says: "Plan it",
+        thread: Some(UpTo {
+            thread: &thread.id,
+            newest,
+        }),
+    };
+    let shown = TalkShown::default();
+    let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
+    let lead = done(wrote.await?).unwrap();
+    let read = store.talk_for_lead(&lead.worker, 20).await?.unwrap();
+    let oldest = read.threads[0].lines[0].seq;
+    assert!(read.threads[0].left_out >= 2 && oldest > short);
+    let refused = thread.changes(oldest, &long, None).await?;
+    assert_eq!(refused, Refusal::AlreadyGiven.into());
+    done(thread.changes(short, "Only at night", None).await?);
+    Ok(())
+}
+
 struct OnTask {
     desk: Desk,
     task: String,
@@ -423,11 +456,25 @@ async fn a_note_can_change_until_the_worker_gets_it() -> Result<()> {
     // A tap that starts a worker names what was on screen, so other words need another name.
     let new = on.messages().await?.0[0].id;
     assert_ne!(new, id);
+    let first = id;
     let id = new;
     let second = on.note("And twice", 1, true).await?;
     done(on.change(second, "And twice", None).await?);
     let refused = on.change(second, "And twice", Some("Back")).await?;
     assert_eq!(refused, Refusal::Outdated.into(), "it is gone for good");
+
+    // It keeps its place and its time, so a correction that came later still comes after it.
+    let later = on.note("No, just as it is", 1, true).await?;
+    let before = on.messages().await?.0[0].at.clone();
+    done(on.change(id, "Softer", Some("softer")).await?);
+    let waits = on.messages().await?.0;
+    assert_eq!((&*waits[0].text, &waits[0].at), ("softer", &before));
+    assert_eq!((waits[0].first, waits[1].id), (Some(first), later));
+    done(on.change(waits[0].id, "softer", Some("Softer")).await?);
+    done(on.change(later, "No, just as it is", None).await?);
+    let last = &on.messages().await?.0[0];
+    assert_eq!(last.first, Some(first));
+    let id = last.id;
 
     assert_eq!(on.gets(&worker).await?, ["Softer"]);
     assert_eq!(on.fate().await?, (FateState::Got, false, false));
@@ -603,7 +650,8 @@ async fn data_of_number_57_never_claims_that_nobody_got_a_message() -> Result<()
     };
     assert_eq!(to_waits(&of(first)), (FateState::Got, false, false));
     assert_eq!(of(first).at, None, "nobody wrote that down");
-    assert_eq!(to_waits(&of(second)), WAITS);
+    // A Lead can have got it with its thread, and what said so can be deleted with the project.
+    assert_eq!(to_waits(&of(second)), (FateState::Waits, false, false));
     let waiting = on.messages().await?.0;
     let of = |id| {
         let note = waiting.iter().find(|note| note.id == id).unwrap();
@@ -612,5 +660,21 @@ async fn data_of_number_57_never_claims_that_nobody_got_a_message() -> Result<()
     assert_eq!(of(got), (FateState::Unsure, false, false));
     // It can be why a result went back. Those notes had no mark then.
     assert_eq!(of(new), (FateState::Waits, false, false));
+    Ok(())
+}
+
+/// Threads came some numbers before one could hand them over.
+#[tokio::test]
+async fn data_from_before_a_thread_could_be_handed_over_opens() -> Result<()> {
+    let thread = InThread::begin("One").await?;
+    let seq = thread.shown().await?.newest;
+    thread.reads(&thread.agent).await?;
+    let before = "ALTER TABLE thread_messages DROP COLUMN given; DROP TABLE thread_handovers;
+        PRAGMA user_version = 33;";
+    sqlx::raw_sql(before).execute(&thread.desk.raw).await?;
+    let store = Store::open(&thread.desk.file).await?;
+    let line = &store.thread_before("home", &thread.id, None, 9).await?[0];
+    let fate = line.fate.as_ref().unwrap();
+    assert_eq!((line.seq, fate.state), (seq, FateState::Got));
     Ok(())
 }

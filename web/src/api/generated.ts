@@ -2409,6 +2409,8 @@ export type Message = {
   check?: CheckNews,
   /** Only for a note, and only on the owner's page. */
   fate?: Fate,
+  /** The ID that a note had before the owner gave it other words. Only on the owner's page. */
+  first?: string,
 };
 
 /** `artifact` is news of a linked artifact, in the words of its kind and of others. */
