@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   statuses: write
+  checks: write
 # A newer push of a pull request stops the check of the older one. On next one goes on to its end, and only the newest waits.
 concurrency:
   group: ${{ github.event_name == 'push' && 'next' || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}

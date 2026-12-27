@@ -52,8 +52,8 @@ fi
 # What a job left that was cut, and what the runner writes about itself.
 for left in "${ORCHARD_LEFT_IN:-/tmp}"/orchard-from-github-*; do
   [ -d "$left" ] && [ ! -L "$left" ] || continue
-  # Tests leave folders that nobody may open.
-  chmod -R u+rwX "$left"
+  # Tests leave folders that nobody may open. Only folders, because a file can have a second name elsewhere.
+  find "$left" -type d ! -perm -700 -exec chmod u+rwx {} \;
   rm -rf "$left"
 done
 [ ! -d "$home/runner/_diag" ] || find "$home/runner/_diag" -type f -mtime +7 -delete

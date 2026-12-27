@@ -11,7 +11,7 @@
 // difference can reach. check.mjs decides that. `--whole` runs everything again.
 //
 // Results are kept at GitHub, on the commit: a status with the verdict, and a comment with the details, which
-// the status names. It says of each step on which commit it ran, and `merge` looks there. They prove that somebody
+// the status names. Where GitHub started the check, a check has the details. It says of each step on which commit it ran, and `merge` looks there. They prove that somebody
 // who may write to this repository said so about this commit. They do not prove that the tests ran.
 //
 // `make` takes the lock for heavy jobs itself, and so does `check` on a Mac. Behind it, they would wait forever.
@@ -206,19 +206,20 @@ const fitting = (result) => JSON.stringify(result).length < 30_000 ? result
 /** Only the last thing in a comment, because what a test says stands above it and could look the same. */
 const HIDDEN = /\n\n<!-- result ([^\n>]*) -->\s*$/;
 
-/** What the present status of a computer on a commit says, with the result in the comment that it names. */
+/** What the present status of a computer on a commit says, with the result in the comment or the check that it names. */
 function resultOn(commit, computer) {
   const { statuses } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/status?per_page=100`)));
   const status = statuses.find(one => one.context === statusOf(computer));
-  const [, id] = /#commitcomment-(\d+)$/.exec(status?.target_url ?? "") ?? [];
-  if (!id) return { status };
-  const { body } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/comments/${id}`)));
+  const [, comment, check] = /(?:#commitcomment-(\d+)|\/runs\/(\d+))$/.exec(status?.target_url ?? "") ?? [];
+  if (!comment && !check) return { status };
+  const its = JSON.parse(again(() => gh("api", comment ? `repos/{owner}/{repo}/comments/${comment}` : `repos/{owner}/{repo}/check-runs/${check}`)));
+  const body = (comment ? its.body : its.output?.text) ?? "", said = body.replace(HIDDEN, "");
   try {
     const result = JSON.parse(HIDDEN.exec(body)[1]);
     const isWhole = result.commit === commit && result.what === computer.runs && [result.passed, result.failed, result.notRun].every(Boolean);
-    return { status, result: isWhole ? result : undefined };
+    return { status, said, result: isWhole ? result : undefined };
   } catch {
-    return { status };
+    return { status, said };
   }
 }
 
@@ -323,11 +324,19 @@ async function check(name, ...flags) {
   console.log(`\n${text}\n`);
   const body = result ? `${text.slice(0, 30_000)}\n\n${hidden(fitting(result))}` : text.slice(0, 60_000);
 
-  const { html_url } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/comments`, "-f", `body=${body}`)));
+  const url = isHere ? putAsCheck(computer, commit, good, numbers, body)
+    : JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/comments`, "-f", `body=${body}`))).html_url;
   again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "-f", `context=${statusOf(computer)}`,
-    "-f", `state=${good ? "success" : "failure"}`, "-f", `description=${numbers}`, "-f", `target_url=${html_url}`));
-  console.log(`Written down: ${html_url}`);
+    "-f", `state=${good ? "success" : "failure"}`, "-f", `description=${numbers}`, "-f", `target_url=${url}`));
+  console.log(`Written down: ${url}`);
   if (!good) process.exitCode = 1;
+}
+
+/** A job of GitHub may write no comment unless it may also push, so its result is the text of a check. */
+function putAsCheck(computer, commit, good, numbers, body) {
+  const { id } = JSON.parse(again(() => gh("api", "repos/{owner}/{repo}/check-runs", "-f", `name=Details of ${statusOf(computer)}`, "-f", `head_sha=${commit}`,
+    "-f", `conclusion=${good ? "success" : "failure"}`, "-f", `output[title]=${numbers}`, "-f", "output[summary]=What join.mjs merge reads", "-f", `output[text]=${body}`)));
+  return `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/runs/${id}`;
 }
 
 const isComplete = ({ passed, failed, notRun }) =>
@@ -356,7 +365,8 @@ function open(name, ...more) {
   const said = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/comments?per_page=100`)).map(one => one.body.replace(HIDDEN, ""));
   const results = Object.values(COMPUTERS).flatMap((one) => {
     const own = said.filter(text => text.startsWith(begins(one, commit)));
-    return own.length > 0 ? own : [`**${one.name}, ${one.runs}:** no result for ${short(commit)} yet.`];
+    const { said: put } = own.length > 0 ? {} : resultOn(commit, one);
+    return own.length > 0 ? own : put?.startsWith(begins(one, commit)) ? [put] : [`**${one.name}, ${one.runs}:** no result for ${short(commit)} yet.`];
   });
   const text = [
     `${contains.length} pull requests joined into one commit, so that they are tested once together.`,

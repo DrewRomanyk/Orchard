@@ -93,8 +93,9 @@ async function run() {
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, stop);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs, train, said }) }));
-  // Last, because nothing here says how the check ended. Tests leave folders that nobody may open.
-  execFileSync("sh", ["-c", 'chmod -R u+rwX "$1"; rm -rf "$1"', "sh", own], { stdio: "inherit" });
+  // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
+  // a file can have a second name elsewhere. before-job.sh takes what still stays.
+  execFileSync("sh", ["-c", 'find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \\;; rm -rf "$1" || true', "sh", own], { stdio: "inherit" });
 }
 
 function say() {

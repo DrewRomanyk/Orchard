@@ -91,7 +91,13 @@ function gitHub(path) {
   const answer = (what) => console.log(typeof what === "string" ? what : JSON.stringify(what));
   const [group, what] = args;
   const [, comment] = /\/comments\/(\d+)$/.exec(what) ?? [];
+  const [, check] = /\/check-runs\/(\d+)$/.exec(what) ?? [];
   if (comment) answer(now.comments[comment]);
+  else if (check) answer(now.checks[check]);
+  else if (what.endsWith("/check-runs")) {
+    now.checks.push({ sha: fields.head_sha, name: fields.name, conclusion: fields.conclusion, output: { title: fields["output[title]"], text: fields["output[text]"] } });
+    answer({ id: now.checks.length - 1 });
+  }
   else if (group === "api") {
     const [, sha, kind] = /(\w{40})\/?(\w*)/.exec(what);
     if (what.includes("/statuses/")) now.statuses.unshift({ sha, ...fields });
@@ -170,7 +176,7 @@ beforeEach(() => {
   git("push", "--quiet", "origin", "next");
   git("fetch", "--quiet", "origin");
 
-  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [] }));
+  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], comments: [], checks: [] }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
   for (const name of ["lockf", "flock"]) {
     program(name, `#!/bin/sh\ncase "$1" in -k|-o) shift ;; esac\nshift\necho $PPID > "${root}/asked-by"\nexec "$@"\n`);
@@ -195,7 +201,7 @@ esac
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 function run(...args) {
-  const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: join(root, "shared"), PLAYWRIGHT_BROWSERS_PATH: undefined, PATH: [join(root, "bin"), process.env.PATH].join(delimiter) };
+  const env = { ...process.env, HOME: home, CARGO_TARGET_DIR: join(root, "shared"), PLAYWRIGHT_BROWSERS_PATH: undefined, GITHUB_SERVER_URL: "https://example.test", GITHUB_REPOSITORY: "a/b", PATH: [join(root, "bin"), process.env.PATH].join(delimiter) };
   const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/join.mjs", ...args], { cwd: repo, env, encoding: "utf8" });
   return { code: status, out: stdout, error: stderr };
 }
@@ -445,8 +451,25 @@ test("GitHub checks in its own copy, and only the commit that the branch has now
   rmSync(join(home, ".cache/orchard/join/one"), { recursive: true });
   write(join(repo, ".git/info/exclude"), "target\n");
   works("check", "one", "--here");
-  assert.deepEqual([hub().statuses[0].context, hub().statuses[0].state, resultOf(0).commit], ["join/Linux: the whole", "success", sha]);
+  const [{ context, state, target_url }] = hub().statuses, [{ name, conclusion }] = hub().checks;
+  assert.deepEqual([context, state, target_url, name, conclusion], ["join/Linux: the whole", "success", "https://example.test/a/b/runs/0", "Details of join/Linux: the whole", "success"]);
+  assert.deepEqual(hub().comments, []);
   assert(!existsSync(join(home, ".cache/orchard/join/one")));
+
+  // The text and the merge take it like a comment, and only if it says all that a comment has to.
+  works("open", "one");
+  assert.match(hub().text, /\*\*Linux, the whole, at \w+: passed\.\*\*/);
+  passedOn(other, sha);
+  const { text } = hub().checks[0].output, changed = (from, to) => change(now => now.checks[0].output.text = text.replace(from, to));
+  for (const [from, to] of [[/<!-- result .*$/s, ""], [`"commit":"${sha}"`, `"commit":"${"1".repeat(40)}"`], ['"notRun":[]', '"notRun":["Web"]'], ['"what":"the whole"', '"what":"only what the changes need"']]) {
+    assert(text.replace(from, to) !== text);
+    changed(from, to);
+    refuses(/does not say of every step/, "merge", "9");
+  }
+  assert(!isMerged());
+  changed("", "");
+  works("merge", "9");
+  assert(isMerged());
 });
 
 test("merge needs a passed result of both computers", () => {
