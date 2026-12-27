@@ -53,6 +53,7 @@ const TABLE = [
   [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
+  [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
   [/^scripts\/join(\.test)?\.mjs$/, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
@@ -81,7 +82,7 @@ export const changedFiles = (folder, since) => [
  * programs of tests a file of a journey is part of, see `rust-files.mjs`.
  */
 export function whatToCheck(files, uses, testsWith = () => []) {
-  const need = { unknown: [], tests: [], contracts: false, runners: false, pack: false, callers: false, join: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
+  const need = { unknown: [], tests: [], contracts: false, runners: false, pack: false, callers: false, join: false, tidy: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
   for (const file of files) {
     // Only the programs that it is part of can break.
     const tests = file.startsWith("journeys/") && file.endsWith(".rs") ? testsWith(file) : [];
@@ -102,7 +103,7 @@ export function whatToCheck(files, uses, testsWith = () => []) {
     browser.forEach(name => need.browser.add(name));
   }
   if (need.unknown.length > 0) {
-    need.contracts = need.runners = need.pack = need.callers = need.join = need.web = need.page = need.killed = true;
+    need.contracts = need.runners = need.pack = need.callers = need.join = need.tidy = need.web = need.page = need.killed = true;
     need.kinds = new Set(EVERY_KIND);
     need.rust = new Set(Object.keys(uses));
     need.browser = new Set(EVERY_SPEC);
