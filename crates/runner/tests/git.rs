@@ -53,10 +53,10 @@ fn a_copy_can_go_only_if_the_owner_has_every_commit_of_it() {
     git(&desk.owner, &["commit", "-qm", "more"]);
     desk.project.fetch_base(&desk.owner, "main").unwrap();
     git(&desk.owner, &["reset", "-q", "--hard", "HEAD~1"]);
-    assert!(
-        is_all_in().unwrap(),
-        "it is still in there, without a branch"
-    );
+    assert!(!is_all_in().unwrap(), "only until the next `git gc`");
+    git(&desk.owner, &["tag", "kept", "ORIG_HEAD"]);
+    assert!(is_all_in().unwrap());
+    git(&desk.owner, &["tag", "-d", "kept"]);
     git(&desk.owner, &["reflog", "expire", "--expire=now", "--all"]);
     git(&desk.owner, &["prune", "--expire=now"]);
     assert!(!is_all_in().unwrap());

@@ -294,6 +294,8 @@ finish
 
         shown.tap();
         shown.until_printed(says);
+        free(400);
+        shown.until_printed(&says.replace("has 5 GB", "has 0.4 GB"));
         free(200_000);
         let open = shown.until("open", 60);
         assert!(!open.to_string().contains("GB free"), "{open:#}");

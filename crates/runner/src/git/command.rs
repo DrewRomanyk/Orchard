@@ -133,7 +133,13 @@ pub(super) fn said(stderr: &[u8], limit: usize) -> String {
 fn is_for_room(stderr: &[u8]) -> bool {
     let ends = |line: &str| {
         let line = line.trim_end();
-        line.ends_with("No space left on device") || line.ends_with("Disk quota exceeded")
+        // The last one is all that it says about the index and about loose objects.
+        let ends = [
+            "No space left on device",
+            "Disk quota exceeded",
+            "write error. Out of diskspace",
+        ];
+        ends.iter().any(|end| line.ends_with(end))
     };
     String::from_utf8_lossy(stderr).lines().any(ends)
 }
@@ -361,6 +367,7 @@ mod tests {
         for full in [
             "fatal: write error: No space left on device\n",
             "error: unable to write file x: Disk quota exceeded\nfatal: it failed",
+            "fatal: sha1 file '/x/index.lock' write error. Out of diskspace\n",
         ] {
             assert!(is_for_room(full.as_bytes()), "{full}");
         }

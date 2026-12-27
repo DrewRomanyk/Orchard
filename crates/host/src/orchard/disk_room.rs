@@ -162,12 +162,13 @@ impl Orchard {
         told: &mut watch::Receiver<Option<Why>>,
     ) -> Door {
         let note = self.places.waits(worker);
-        let mut waited = note.exists();
-        let mut said = waited;
+        // By the last Host, which wrote it into the log too.
+        let mut said = note.exists();
+        let mut noted = false;
         let mut anew: Option<Instant> = None;
         loop {
             if let Some(why) = *told.borrow_and_update() {
-                if why == Why::Closing && waited {
+                if why == Why::Closing && note.exists() {
                     return Door::Later;
                 }
                 self.forget_wait(worker);
@@ -191,13 +192,13 @@ impl Orchard {
                 }
                 Err(lack) => lack,
             };
-            if !waited {
+            if !noted {
                 let waiting = Waiting {
                     account: account.into(),
                     who: who.cloned(),
                 };
                 match self.note_wait(&note, &waiting) {
-                    Ok(()) => waited = true,
+                    Ok(()) => noted = true,
                     // It waits all the same, but ends if Orchard is closed.
                     Err(why) => eprintln!("That a run waits was not written down: {why}"),
                 }

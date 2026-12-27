@@ -43,6 +43,8 @@ struct Tool {
     name: &'static str,
     /// The end of the file name by which one knows it.
     file: &'static str,
+    /// What `prepare` puts into `{P}`. Orchard clears nothing else there.
+    fills: &'static [&'static str],
     /// `{P}` is the folder for this project, `{F}` the file.
     prepare: &'static str,
     /// A check that finds those downloads.
@@ -55,6 +57,7 @@ const TOOLS: [Tool; 9] = [
     Tool {
         name: "pnpm",
         file: "pnpm-lock.yaml",
+        fills: &["pnpm", "pnpm-store"],
         prepare: "XDG_CACHE_HOME={P} pnpm fetch --store-dir {P}/pnpm-store",
         check: "XDG_RUNTIME_DIR=\"$TMPDIR\" pnpm install --offline --frozen-lockfile \
                 --store-dir \"$XDG_CACHE_HOME/pnpm-store\" && pnpm test",
@@ -62,48 +65,56 @@ const TOOLS: [Tool; 9] = [
     Tool {
         name: "npm",
         file: "package-lock.json",
+        fills: &[],
         prepare: "npm ci",
         check: "npm ci && npm test",
     },
     Tool {
         name: "Bun",
         file: "bun.lock",
+        fills: &["bun"],
         prepare: "BUN_INSTALL_CACHE_DIR={P}/bun bun install --frozen-lockfile",
         check: "bun install --frozen-lockfile && bun test",
     },
     Tool {
         name: "Bun",
         file: "bun.lockb",
+        fills: &["bun"],
         prepare: "BUN_INSTALL_CACHE_DIR={P}/bun bun install --frozen-lockfile",
         check: "bun install --frozen-lockfile && bun test",
     },
     Tool {
         name: "Cargo",
         file: "Cargo.lock",
+        fills: &[],
         prepare: "cargo fetch --locked",
         check: "cargo test --locked",
     },
     Tool {
         name: "uv",
         file: "uv.lock",
+        fills: &["uv"],
         prepare: "UV_CACHE_DIR={P}/uv uv sync --locked",
         check: "uv run --offline --locked pytest",
     },
     Tool {
         name: "Go",
         file: "go.sum",
+        fills: &["go/mod"],
         prepare: "GOMODCACHE={P}/go/mod go mod download",
         check: "go test ./...",
     },
     Tool {
         name: ".NET",
         file: ".sln",
+        fills: &["nuget"],
         prepare: "NUGET_PACKAGES={P}/nuget dotnet restore {F}",
         check: DOTNET,
     },
     Tool {
         name: ".NET",
         file: ".slnx",
+        fills: &["nuget"],
         prepare: "NUGET_PACKAGES={P}/nuget dotnet restore {F}",
         check: DOTNET,
     },
@@ -180,6 +191,50 @@ fn has_notes(prepared: &Path) -> bool {
         .any(|name| name != CLEARED)
 }
 
+/// Whether nothing is in there but what the noted commands put there. The owner can also have put
+/// something beside it by hand, and nobody can bring that back.
+fn can_come_back(prepared: &Path) -> bool {
+    let Some(files) = noted(&prepared.join(NOTES)) else {
+        return false;
+    };
+    let tools = files.iter().filter_map(|name| Tool::of(name));
+    let fills: Vec<_> = tools.flat_map(|tool| tool.fills).map(Path::new).collect();
+    !files.is_empty() && holds_only(prepared, Path::new(""), &fills)
+}
+
+/// The names of the lock files that have a note, in whatever folder. `None` if that cannot be read.
+fn noted(notes: &Path) -> Option<Vec<String>> {
+    let mut files = Vec::new();
+    let mut open = vec![notes.to_owned()];
+    while let Some(folder) = open.pop() {
+        for entry in fs::read_dir(folder).ok()? {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            match entry.file_type().ok()?.is_dir() {
+                true => open.push(entry.path()),
+                false if name != CLEARED => files.push(name),
+                false => {}
+            }
+        }
+    }
+    Some(files)
+}
+
+/// `at` is below `prepared`. Nobody looks into what a tool filled.
+fn holds_only(prepared: &Path, at: &Path, fills: &[&Path]) -> bool {
+    let Ok(entries) = fs::read_dir(prepared.join(at)) else {
+        return false;
+    };
+    entries.into_iter().all(|entry| {
+        let Ok(entry) = entry else { return false };
+        let one = at.join(entry.file_name());
+        let leads_on = fills.iter().any(|fill| fill.starts_with(&one));
+        one == Path::new(NOTES)
+            || fills.contains(&&*one)
+            || leads_on && is_folder(&entry.path()) && holds_only(prepared, &one, fills)
+    })
+}
+
 /// A check is about to use them. Losing this only makes them look older.
 pub(super) fn used(prepared: &Path) {
     let folder = fs::File::open(prepared);
@@ -205,7 +260,7 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
             let kept = Kept {
                 bytes: size.map_or(0, |size| size.bytes),
                 unused: size.map_or(Duration::ZERO, |size| ago(size.touched, now)),
-                stays: size.is_none() || !has_notes(&entry.path()),
+                stays: size.is_none() || !can_come_back(&entry.path()),
             };
             (entry.path(), size, kept)
         })
@@ -321,6 +376,43 @@ mod tests {
         let files = files.iter().map(|&file| file.into()).collect();
         let prepared = Path::new("/Users/tide/Library/Application Support/Orchard/prepared/j1");
         downloads(files, Path::new("/code/bells"), prepared)
+    }
+
+    #[test]
+    fn only_what_a_noted_command_brings_back_may_go() {
+        let of = |files: &[&str]| {
+            let place = tempfile::tempdir().unwrap();
+            for file in files {
+                let file = place.path().join(file);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, "").unwrap();
+            }
+            can_come_back(place.path())
+        };
+        assert!(of(&["orchard/bun.lock", "bun/a", "bun/deep/b"]));
+        assert!(of(&[
+            "orchard/apps/web/pnpm-lock.yaml",
+            "pnpm-store/a",
+            "pnpm/b"
+        ]));
+        assert!(of(&[
+            "orchard/go.sum",
+            "orchard/uv.lock",
+            "go/mod/a",
+            "uv/b"
+        ]));
+        for stays in [
+            &["bun/a"][..],
+            &["orchard/cleared", "bun/a"],
+            &["orchard/bun.lock", "bun/a", "by-hand"],
+            &["orchard/bun.lock", "bun/a", "nuget/b"],
+            &["orchard/go.sum", "go/mod/a", "go/by-hand"],
+            &["orchard/go.sum", "go/mod/a", "go/mod-by-hand/b"],
+            &["orchard/Cargo.lock", "registry/a"],
+            &["orchard/notes.txt", "bun/a"],
+        ] {
+            assert!(!of(stays), "{stays:?}");
+        }
     }
 
     #[test]

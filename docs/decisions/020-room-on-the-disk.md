@@ -20,7 +20,7 @@ What Orchard keeps in its data folder:
 
 **What goes**
 
-- **It stays if anything is uncertain.** A copy that threads read goes only if the owner's repository has every one of its commits at that moment. Downloads go only if a command of Orchard's prepared them, because only then the settings say how to have them again. A whole file of evidence that no row names stays too.
+- **It stays if anything is uncertain.** A copy that threads read goes only if branches or tags of the owner's repository hold every one of its commits. One that merely lies there can go with the next `git gc`. Downloads go only if nothing is there but what a noted command of Orchard's put there, because only then the settings say how to have them again. A whole file of evidence that no row names stays too.
 - **Age and size, the longest unused first.** What was used within a day (copies) or two weeks (downloads) stays also over the size.
 - **Nothing behind a link is removed.** If one of Orchard's own folders was replaced by a link, it says so and removes nothing there.
 - **Everything is moved to a name of its own first and removed then.** So a crash leaves the whole or a half with that name, and no name of a half fits anything else. Two Orchards on one computer have two data folders, and none looks outside of its own.

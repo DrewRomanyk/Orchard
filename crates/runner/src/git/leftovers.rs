@@ -129,8 +129,9 @@ pub fn sweep_unnamed(bare: &Path, older: Duration) -> usize {
 }
 
 impl Project {
-    /// Whether the owner's repository has every commit that is here, so that this copy can be made
-    /// again without loss. False if nobody can tell. Reads only.
+    /// Whether the owner's branches and tags hold every commit that is here, so that this copy can be
+    /// made again without loss. One that merely lies there still can go with the next `git gc`. False
+    /// if nobody can tell. Reads only.
     pub fn is_all_in<'a>(&self, owner: impl Into<Chosen<'a>>) -> Result<bool> {
         let owner = Repository::chosen(owner.into(), "refs/heads/orchard-")?;
         let all = self
@@ -152,7 +153,15 @@ impl Project {
                 .run(asked.as_bytes())?;
             let there = String::from_utf8_lossy(&there).into_owned();
             let found = there.lines().filter(|line| *line == "commit").count();
-            Ok(found == commits.len())
+            if found != commits.len() {
+                return Ok(false);
+            }
+            // The second `--not` ends the first, for every version of git.
+            let loose = Git::at(window)
+                .args(["rev-list", "--max-count=1", "--not", "--all", "--not"])
+                .arg("--stdin")
+                .run(asked.as_bytes())?;
+            Ok(loose.is_empty())
         })
     }
 }

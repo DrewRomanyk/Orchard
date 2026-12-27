@@ -589,41 +589,54 @@ fn a_full_disk_while_an_agent_works_loses_no_save_and_says_what_happened() {
     host.until_status(&id, BUILD, "result");
 }
 
-/// Git says that the disk is full when the edits of a run should be kept. They wait in their folder,
-/// and are not moved to where the owner has to look after them.
+/// Git says that the disk is full when the edits of a run should be kept, or only that something went
+/// wrong while it is. They wait in their folder, and are not moved to where the owner has to look
+/// after them.
 #[test]
 fn edits_that_find_no_room_are_kept_a_little_later() {
-    let world = World::new(PLENTY);
-    let full = world.place.path("full");
-    world.place.before_git(&format!(
-        "if [ -e '{}' ]; then for one in \"$@\"; do case $one in add|hash-object|write-tree|\
-         commit-tree) echo 'fatal: write error: No space left on device' >&2; exit 128;; esac; \
-         done; fi",
-        full.display()
-    ));
-    let host = world.host();
-    world.place.script(
-        "implement",
-        "call get_brief {}\nwrite only-here.txt Valuable.\nfinish\n",
-    );
-    let task = host.add_task(&world.project(), "Quiet hours");
-    fs::write(&full, "").unwrap();
-    host.start_phase(&task, BUILD);
-    let one = || phase(&host.task(&task), BUILD).clone();
-    until("the log says so", || {
-        host.log_text(&one()).contains("nearly full")
-    });
-    sleep(Duration::from_secs(2));
-    let log = host.log_text(&one());
-    assert_eq!(log.matches("nearly full").count(), 1, "{log}");
-    let work = all(&world.data("work"));
-    assert!(work[0].join("only-here.txt").is_file());
-    assert!(all(&world.data("kept")).is_empty());
+    for (free, says) in [
+        (PLENTY, "write error: No space left on device"),
+        (
+            PLENTY,
+            "sha1 file 'index.lock' write error. Out of diskspace",
+        ),
+        (NOTHING, "it went wrong"),
+    ] {
+        let world = World::new(PLENTY);
+        let full = world.place.path("full");
+        world.place.before_git(&format!(
+            "if [ -e '{}' ]; then for one in \"$@\"; do case $one in read-tree|add|hash-object|\
+             write-tree|commit-tree) echo \"fatal: {says}\" >&2; exit 128;; esac; done; fi",
+            full.display()
+        ));
+        let host = world.host();
+        let leaves = "write only-here.txt Valuable.\nfinish\n";
+        let script = format!("call get_brief {{}}\n{}{leaves}", world.until_go());
+        world.place.script("implement", &script);
+        let task = host.add_task(&world.project(), "Quiet hours");
+        host.start_phase(&task, BUILD);
+        until("it works", || !all(&world.data("private/runs")).is_empty());
+        host.until(&task, BUILD, |phase| !host.log_text(phase).is_empty());
+        fs::write(&full, "").unwrap();
+        world.free(free);
+        world.go();
+        let one = || phase(&host.task(&task), BUILD).clone();
+        until("the log says so", || {
+            host.log_text(&one()).contains("nearly full")
+        });
+        sleep(Duration::from_secs(2));
+        let log = host.log_text(&one());
+        assert_eq!(log.matches("nearly full").count(), 1, "{log}");
+        let work = all(&world.data("work"));
+        assert!(work[0].join("only-here.txt").is_file(), "{says}");
+        assert!(all(&world.data("kept")).is_empty(), "{says}");
 
-    fs::remove_file(&full).unwrap();
-    until("they are kept", || one()["run"]["setAside"]["files"] == 1);
-    until("the folder goes", || world.made().is_empty());
-    assert!(all(&world.data("kept")).is_empty());
+        fs::remove_file(&full).unwrap();
+        world.free(PLENTY);
+        until("they are kept", || one()["run"]["setAside"]["files"] == 1);
+        until("the folder goes", || world.made().is_empty());
+        assert!(all(&world.data("kept")).is_empty(), "{says}");
+    }
 }
 
 /// The database or a folder can refuse for a moment. Orchard comes back to it by itself, and still
@@ -699,7 +712,8 @@ fn what_only_makes_orchard_faster_goes_and_comes_back() {
     let prepare = || {
         fs::create_dir_all(prepared.join("orchard")).unwrap();
         fs::write(prepared.join("orchard/bun.lock"), "0".repeat(40)).unwrap();
-        fs::write(prepared.join("large"), "Downloads").unwrap();
+        fs::create_dir_all(prepared.join("bun")).unwrap();
+        fs::write(prepared.join("bun/large"), "Downloads").unwrap();
     };
     prepare();
     // Within their limits everything stays.
@@ -707,7 +721,7 @@ fn what_only_makes_orchard_faster_goes_and_comes_back() {
     world.start(&[]);
     cleaned();
     assert_eq!(
-        (all(&copies).len(), prepared.join("large").exists()),
+        (all(&copies).len(), prepared.join("bun/large").exists()),
         (1, true)
     );
 
@@ -729,7 +743,7 @@ fn what_only_makes_orchard_faster_goes_and_comes_back() {
         });
     }
     assert!(all(&copies).is_empty(), "{:?}", all(&copies));
-    assert!(!prepared.join("large").exists());
+    assert!(!prepared.join("bun/large").exists());
 
     // The thread gets its copy again, and a check says why it may miss something.
     let path = format!("/api/threads/{}", text(&thread["id"]));
@@ -747,7 +761,7 @@ fn what_only_makes_orchard_faster_goes_and_comes_back() {
     prepare();
     let limits = at_once();
     world.start(&[("ORCHARD_LIMITS", &limits)]);
-    until("they are cleared", || !prepared.join("large").exists());
+    until("they are cleared", || !prepared.join("bun/large").exists());
     let trials = format!("/api/projects/{project}/trials");
     let check = json!({ "name": "Trial", "command": ["sh", "-c", "exit 1"] });
     world
@@ -777,24 +791,24 @@ fn nothing_goes_that_could_be_the_only_copy() {
     host.start_phase(&task, BUILD);
     host.until_status(&task, BUILD, "stopped");
     until("it is kept", || !all(&world.data("kept")).is_empty());
-    // A commit that the owner took out of their repository since is only in the copy that threads read.
+    // A commit that no branch of the owner has any more. It still lies there, until the next `git gc`.
     world
         .place
         .git(&["commit", "--quiet", "--no-verify", "--message=Lost"]);
     read_a_folder(&world);
     world.place.git(&["reset", "--quiet", "--soft", "HEAD~1"]);
-    world
-        .place
-        .git(&["reflog", "expire", "--expire=now", "--all"]);
-    world.place.git(&["prune", "--expire=now"]);
     world.stop();
 
-    // Downloads without a note of Orchard's command: nobody knows how they came here.
+    // Downloads without a note of Orchard's command, and some with more beside them: nobody knows how
+    // that came here.
     let own = world.data("prepared").join(&project);
     fs::create_dir_all(&own).unwrap();
     // And what no part of this version writes in this test.
     let mut stays_there = vec![
-        own.join("large"),
+        world.data("prepared/without-a-note/large"),
+        own.join("orchard/bun.lock"),
+        own.join("bun/large"),
+        own.join("by-hand"),
         world.data("private/before/55/orchard.db"),
         world.data("private/before/55/projects/p1.git/HEAD"),
         world.data("private/notes/p1.git/notes.md"),

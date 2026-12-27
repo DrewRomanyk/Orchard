@@ -340,7 +340,9 @@ impl Orchard {
             }
             // The owner decides nothing between this look and the link.
             let turn = (look == Look::Open).then(|| here.block_on(self.owner_turn.lock()));
-            look = here.block_on(self.not_wanted(wanted)).unwrap_or(look);
+            let full = || self.is_crowded().then(|| Look::Over(NO_ROOM.into()));
+            let over = here.block_on(self.not_wanted(wanted)).or_else(full);
+            look = over.unwrap_or(look);
             let next = course.after(look, began.ago());
             let turns = matches!(next, Next::Show | Next::Hide);
             let opens = next == Next::Show;
@@ -383,9 +385,6 @@ impl Orchard {
     async fn not_wanted(&self, wanted: &Wanted) -> Option<Look> {
         if self.is_called_off(&wanted.stop) {
             return Some(Look::Over(BY_OWNER.into()));
-        }
-        if self.is_crowded() {
-            return Some(Look::Over(NO_ROOM.into()));
         }
         let waits = (self.store).waits_for_owner(SPACE, &wanted.result, wanted.commit.as_str());
         match waits.await {

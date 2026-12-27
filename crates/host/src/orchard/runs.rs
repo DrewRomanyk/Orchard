@@ -1366,6 +1366,7 @@ impl Orchard {
             places::name(&worker.phase)?,
             worker.generation.unsigned_abs(),
         );
+        let orchard = self.clone();
         let work = move || {
             if fs::symlink_metadata(&folder).is_err() {
                 return Ok(Edits::default());
@@ -1389,7 +1390,11 @@ impl Orchard {
                 }
                 // The folder can be read, so it is no loss, only later. This frees the room of all that
                 // was built in there, which the folder would keep for good if it was moved.
-                Err(orchard_runner::Error::NoRoom(_)) => {
+                // Not every program says that this was why.
+                Err(error)
+                    if matches!(error, orchard_runner::Error::NoRoom(_))
+                        || orchard.is_crowded() =>
+                {
                     // The same words each time, so that the log has them once.
                     let why = "The disk of this computer is nearly full. What it left unsaved stays \
                                in its folder until there is room, and Orchard tries again every \
