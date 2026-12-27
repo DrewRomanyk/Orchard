@@ -688,7 +688,7 @@ fn a_yes_that_ended_while_its_phase_was_accepted_stays_ended() {
     assert_ne!(reopened["startsItself"]["holds"], true);
     orchard.resume(id, "Implement");
     orchard.until(id, "Implement", |phase| {
-        phase["run"]["generation"] == 2 && phase["status"] == "stopped"
+        phase["run"]["generation"] == 2 && phase["run"]["ending"] == "failed"
     });
     stays_with(&orchard, &world, id, 2);
     orchard.stop();

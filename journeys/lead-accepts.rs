@@ -576,7 +576,8 @@ async fn the_lead_accepts_what_the_owner_lets_it() -> Result<()> {
 async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
     let trial = Trial::open().await?;
     let store = &trial.desk.store;
-    for (tries, offered) in [(0, 1), (2, 0)] {
+    // A run that nobody knows the person of is not theirs who the yes names.
+    for (tries, known, offered) in [(0, true, 1), (2, true, 0), (2, false, 1)] {
         let task = trial.task(DESIGN).await?;
         let from = store.projects("home").await?.remove(0).starts_from();
         let starts = ByItself {
@@ -599,7 +600,9 @@ async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
         };
         done(store.start_by_itself(tap(), &task, shown).await?);
         let worker = trial.start(&task, 0).await?;
-        store.runs_for(&worker, "drew").await?;
+        if known {
+            store.runs_for(&worker, "drew").await?;
+        }
         trial.end(&worker, &task, &[], Word::Clear).await?;
         trial.check(CheckState::Pass).await?;
         // It passed when Orchard looked, and failed before the Lead had it.
@@ -609,10 +612,10 @@ async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
             .execute(&trial.desk.raw)
             .await?;
         let found = store.results_to_offer("home", &trial.project).await?;
-        assert_eq!(found.len(), offered, "{tries}");
+        assert_eq!(found.len(), offered, "{tries} {known}");
         assert!(!trial.offer_this(&new, &nothing()).await?);
         let told = store.result_offer("home", &new.result).await?;
-        assert_eq!(told.is_some(), offered == 1, "{tries}");
+        assert_eq!(told.is_some(), offered == 1, "{tries} {known}");
     }
     Ok(())
 }
