@@ -39,7 +39,7 @@ export function Reword(mine: Mine) {
   const { message, first = message, text, fate, to } = mine;
   const id = useId();
   const [draft, set] = useRewording(to);
-  if (draft?.message === first) return <Editor id={id} message={message} draft={draft} set={set} text={text} to={to} late={!fate.mayChange && TOO_LATE} />;
+  if (draft?.message === first) return <Editor id={id} message={message} draft={draft} set={set} text={text} to={to} late={!fate.mayChange && (draft.text.trim() === text ? HAS_THEM : TOO_LATE)} />;
   return (fate.mayChange || fate.mayTakeBack) && (
     <div className="flex flex-wrap justify-end gap-1.5">
       {/* What the owner began to write elsewhere is not thrown away for this. */}
@@ -50,12 +50,16 @@ export function Reword(mine: Mine) {
 }
 
 const TOO_LATE = "An agent has the earlier words already. Copy these into a new message.";
+/** The change arrived and only its answer was lost. Nobody may be told to send the words again. */
+const HAS_THEM = "Your message has these words already.";
+const AWAY = "The message that you were changing does not wait any more. Look whether an agent got these words before you copy them into a new one.";
 
-/** A new wording whose message is not `here` any more, because it was handled or taken back meanwhile. */
-export function LateWording({ to, here }: { to: Rewords; here: string[] }) {
+/** A new wording whose message is not `here` any more, because it was handled or taken back meanwhile. `handled` are those that the page still knows. */
+export function LateWording({ to, here, handled = [] }: { to: Rewords; here: string[]; handled?: { id: string; first?: string; text: string }[] }) {
   const id = useId();
   const [draft, set] = useRewording(to);
-  return draft && !here.includes(draft.message) && <Editor id={id} message={draft.message} draft={draft} set={set} text={draft.was} to={to} late="The message that you were changing does not wait any more. Copy these words into a new one." />;
+  const hasThem = draft && handled.some(({ id, first = id, text }) => first === draft.message && text === draft.text.trim());
+  return draft && !here.includes(draft.message) && <Editor id={id} message={draft.message} draft={draft} set={set} text={draft.was} to={to} late={hasThem ? HAS_THEM : AWAY} />;
 }
 
 function TakeBack({ message, text, to: { path, shows } }: Mine) {

@@ -54,7 +54,7 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 /** The messages that a phase's worker has not dealt with yet. */
 export const Waiting = ({ phase, task, title }: { phase: Phase; task: Task; title: string }) => {
   const rewords = notesOf(phase, task);
-  return <><Told messages={phase.waiting} title={title} of={phase} rewords={rewords} /><LateWording to={rewords} here={phase.waiting.map(({ id, first = id }) => first)} /></>;
+  return <><Told messages={phase.waiting} title={title} of={phase} rewords={rewords} /><LateWording to={rewords} here={phase.waiting.map(({ id, first = id }) => first)} handled={phase.takenUp} /></>;
 };
 
 /** What was said to a phase, whole and in order. */

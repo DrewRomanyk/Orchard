@@ -148,7 +148,7 @@ test("a new wording stays with the owner when its message is taken back elsewher
   orchard.mock.changed([], [], [one.id]);
   await expect(page.getByText(/^You took a message back/)).toBeVisible();
   await expect(wording).toHaveValue("Never mind the slow tests");
-  await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("The message that you were changing does not wait any more. Copy these words into a new one.");
+  await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("The message that you were changing does not wait any more. Look whether an agent got these words before you copy them into a new one.");
   await page.getByRole("button", { name: "Throw these away" }).click();
   await expect(wording).toHaveCount(0);
 
@@ -189,8 +189,20 @@ test("a new wording whose answer was lost is not asked for again", async ({ page
   Object.assign(phase.waiting[0]!, { id: "m9", first: "m7", text: "Softer" });
   orchard.mock.changed(["t-pays"]);
   await expect(page.getByRole("button", { name: "Change it" })).toBeVisible();
-  await expect(page.getByText("Copy these words into a new one.")).toHaveCount(0);
+  await expect(page.getByText(/ into a new /)).toHaveCount(0);
   await page.getByRole("button", { name: "I read what changed" }).click();
   await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("These are the same words.");
   await expect(wording).toHaveCount(1);
+  // Nor when an agent got the new words, or dealt with them, before the page heard of it.
+  const [note] = phase.waiting;
+  for (const [state, waiting, takenUp] of [["got", [note!], []], ["read", [], [note!]]] as const) {
+    note!.fate = { state, at: new Date().toISOString(), mayChange: false, mayTakeBack: false };
+    Object.assign(phase, { waiting, takenUp });
+    orchard.mock.changed(["t-pays"]);
+    if (state === "read") await expect(page.getByText(/The agent got it/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("Your message has these words already.");
+    await expect(page.getByText(/ into a new /)).toHaveCount(0);
+  }
+  await wording.fill("Softer still");
+  await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription(/^The message that you were changing does not wait any more\. Look whether/);
 });
