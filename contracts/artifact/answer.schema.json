@@ -444,7 +444,8 @@
           "const": true
         }
       }
-    }
+    },
+    { "type": "object", "additionalProperties": false, "required": ["mayI"], "properties": { "mayI": { "const": true } } }
   ],
   "$defs": {
     "text": {

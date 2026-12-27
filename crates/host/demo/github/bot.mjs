@@ -115,7 +115,7 @@ export function graphql(query, { id, number = Number(id?.split("_").at(-1)) }, l
     write(all);
   }
   const node = shown(number, all[number], like);
-  return { viewer: { login: "you" }, repository: { pullRequest: node }, node: { ...node, reviewThreads: node.threads } };
+  return { viewer: { login: "you", id: "demo-you" }, repository: { pullRequest: node }, node: { ...node, reviewThreads: node.threads } };
 }
 
 /** What a program asks for at this repository, or nothing if it is about another one. */

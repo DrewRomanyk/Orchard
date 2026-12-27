@@ -1,5 +1,5 @@
 // One question on standard input, one JSON line for each answer, and `done` at the end.
-import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 import { act, didIt, propose } from "./act.mjs";
 import { create } from "./create.mjs";
 import { graphql, signedIn, signIn } from "./github.mjs";
@@ -7,7 +7,22 @@ import { look } from "./look.mjs";
 
 // Half of a character, such as from a text that was cut, is no JSON for others.
 const say = (line) => process.stdout.write(JSON.stringify(line, (_, value) => (typeof value === "string" ? value.toWellFormed() : value)) + "\n");
-const asked = JSON.parse(readFileSync(0, "utf8"));
+const input = createInterface({ input: process.stdin });
+const lines = input[Symbol.asyncIterator]();
+const asked = JSON.parse((await lines.next()).value);
+
+async function permission() {
+  say({ mayI: true });
+  const timeout = setTimeout(() => input.close(), 10_000);
+  try {
+    const line = await lines.next();
+    if (line.done) throw new Error("Orchard gave no answer.");
+    const answer = JSON.parse(line.value);
+    if (answer.yes !== true || Object.keys(answer).length !== 1) throw new Error(answer.no ?? "Orchard did not say yes.");
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 async function find(text) {
   const [, name, owner, repository, number] = text.match(/^(?:https:\/\/)?([a-z0-9][a-z0-9.-]*)\/([^/\s]+)\/([^/\s]+)\/pull\/(\d{1,9})(?:[/?#]|$)/i) ?? [];
@@ -50,7 +65,7 @@ switch (asked.question) {
     }
     break;
   case "act":
-    say(await act(...place(asked.artifact), asked));
+    say(await act(...place(asked.artifact), asked, permission));
     break;
   case "did_it":
     say(await didIt(...place(asked.artifact), asked));
@@ -62,4 +77,5 @@ switch (asked.question) {
     say({ proposals: await propose(...place(asked.artifact), asked) });
     break;
 }
+input.close();
 say({ done: true });

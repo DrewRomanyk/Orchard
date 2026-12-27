@@ -354,7 +354,12 @@ impl<'a> Play<'a> {
         let mut env = self.env.clone();
         env.push(("ORCHARD_OUTSIDE".into(), outside.address()));
         let stop = AtomicBool::new(false);
-        let said = self.kind.ask(
+        let asks = ask["question"] == "act"
+            && ask["action"]
+                .as_str()
+                .is_some_and(|name| self.kind.asks_before.contains(name));
+        let mut yes = || Ok(());
+        let said = self.kind.ask_with(
             Ask {
                 env: &env,
                 stop: &stop,
@@ -362,6 +367,7 @@ impl<'a> Play<'a> {
                 hide: &|text| text.into(),
             },
             &ask,
+            if asks { Some(&mut yes) } else { None },
         );
         // Often the reason for what the program says, so this comes first.
         let differs = outside.close();

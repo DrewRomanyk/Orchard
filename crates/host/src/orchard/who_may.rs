@@ -20,7 +20,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::{
     Orchard, Reply, SPACE,
-    acting::{Asked, can_happen, operation, words},
+    acting::{Asked, Last, account_of, can_happen, operation, words},
     artifacts::LookAs,
     fault,
     kinds::{AllKinds, Known, number, scalar, value},
@@ -561,13 +561,29 @@ impl Orchard {
             operation: &operation,
             words: &said,
         };
-        let (id, version, input) = match self.store.begin_by_rule(SPACE, wanted, now()).await? {
-            Allowed::Now { id, version, input } => (id, version, input),
-            Allowed::No(_) => return Ok(()),
+        let (id, version, input, last) = if known.kind.asks_before.contains(&action.runs) {
+            let Some(plan) = self.store.prepare_action(SPACE, wanted, now()).await? else {
+                return Ok(());
+            };
+            (
+                String::new(),
+                plan.version.clone(),
+                plan.input.clone(),
+                Last::Rule(Box::new(plan)),
+            )
+        } else {
+            let Allowed::Now { id, version, input } =
+                self.store.begin_by_rule(SPACE, wanted, now()).await?
+            else {
+                return Ok(());
+            };
+            fault::point("a rule began");
+            (id, version, input, Last::Already)
         };
-        fault::point("a rule began");
         let asked = Asked {
             id,
+            last,
+            account: account_of(&there),
             theirs: there.theirs,
             version,
             runs: action.runs.clone(),

@@ -89,7 +89,16 @@ impl Call<'_> {
         log: &mut Log,
         line: &mut dyn FnMut(&str) -> Result<(), String>,
     ) -> Result<(), Why> {
-        let (mut group, output) = self.start().map_err(Why::NotStarted)?;
+        self.converse(log, None, line)
+    }
+
+    pub fn converse(
+        self,
+        log: &mut Log,
+        reply: Option<Receiver<String>>,
+        line: &mut dyn FnMut(&str) -> Result<(), String>,
+    ) -> Result<(), Why> {
+        let (mut group, output) = self.start(reply).map_err(Why::NotStarted)?;
         let mut lines = Lines {
             size: 0,
             partial: vec![],
@@ -132,7 +141,7 @@ impl Call<'_> {
         .map_err(Why::Unfinished)
     }
 
-    fn start(&self) -> Result<(Group, Receiver<Chunk>), String> {
+    fn start(&self, reply: Option<Receiver<String>>) -> Result<(Group, Receiver<Chunk>), String> {
         ensure(cfg!(unix), || {
             "programs of others run only on macOS and Linux so far".into()
         })?;
@@ -168,7 +177,15 @@ impl Call<'_> {
             let text = self.input.clone();
             // A program that does not read its input must not block this one. What it then says is
             // checked like anything else.
-            thread::spawn(move || input.write_all(text.as_bytes()));
+            thread::spawn(move || {
+                input.write_all(text.as_bytes())?;
+                if let Some(reply) = reply
+                    && let Ok(line) = reply.recv()
+                {
+                    input.write_all(line.as_bytes())?;
+                }
+                Ok::<_, std::io::Error>(())
+            });
         }
         Ok((group, receive))
     }

@@ -45,7 +45,8 @@ mod words;
 mod workers;
 
 pub use action_rules::{
-    Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, RulesFor, ToActFor,
+    Allowed, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace, RuleView,
+    RulesFor, ToActFor,
 };
 pub use archives::{ArchivedProject, Archiving, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
@@ -273,6 +274,17 @@ impl Store {
 
     /// Every write takes the lock first, so what it checked still holds when it commits. Nothing
     /// has happened if this fails.
+    /// Serialize the last local check and its receipt with owner decisions. No remote reads here.
+    async fn before_request<T>(
+        &self,
+        check: impl AsyncFnOnce(&mut SqliteConnection) -> Result<T>,
+    ) -> Result<T> {
+        let mut tx = self.write().await?;
+        let answer = check(&mut tx).await?;
+        tx.commit().await?;
+        Ok(answer)
+    }
+
     async fn write(&self) -> Result<Transaction<'static, Sqlite>> {
         let latest = Instant::now() + IN_LINE;
         let asked = UNTIL.try_with(|until| *until).ok();

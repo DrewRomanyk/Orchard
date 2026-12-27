@@ -26,7 +26,20 @@ use super::{
 use crate::{secret, types::*};
 
 /// One yes, on its way to the program.
+pub(super) enum Last {
+    Rule(Box<store::PreparedAction>),
+    Tap(Box<store::OfKind>),
+    Already,
+}
+
+pub(super) fn account_of(there: &store::ArtifactView) -> Option<String> {
+    let data: serde_json::Value = serde_json::from_str(&there.data).ok()?;
+    data["account"].as_str().map(str::to_owned)
+}
+
 pub(super) struct Asked {
+    pub last: Last,
+    pub account: Option<String>,
     pub id: String,
     pub theirs: String,
     pub version: String,
@@ -144,6 +157,8 @@ impl Orchard {
         };
         let asked = Asked {
             id: id.clone(),
+            last: Last::Tap(Box::new(of_kind.clone())),
+            account: account_of(&there),
             theirs: there.theirs,
             version: new.version,
             only_asks: action.only_asks(),
@@ -173,7 +188,11 @@ impl Orchard {
             let kept = orchard.run_action(&known, asked).await;
             drop(turn);
             let made = match kept {
-                Ok(made) => made,
+                Ok(Some(made)) => made,
+                Ok(None) => {
+                    orchard.changed();
+                    return;
+                }
                 Err(refusal) => {
                     eprintln!("What came of an action was not kept: {}", refusal.message);
                     None
@@ -194,11 +213,48 @@ impl Orchard {
 
     /// Runs the program for a yes that is saved, and keeps how it ended. The answer is another
     /// artifact that came of it.
-    async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Option<String>> {
-        let (id, only_asks) = (asked.id.clone(), asked.only_asks);
+    async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Option<Option<String>>> {
+        let (old, only_asks) = (asked.id.clone(), asked.only_asks);
+        let host = tokio::runtime::Handle::current();
+        let orchard = self.clone();
         let ran = self.ask_kind(known, move |kind, ask| {
-            let (acted, _) = kind.act(ask, &asked.of());
-            match acted {
+            let mut id = asked.id.clone();
+            let mut decide = || {
+                fault::point("action asks");
+                (ask.may_start)()?;
+                if orchard.is_closing() {
+                    return Err("Orchard is stopping.".into());
+                }
+                match &asked.last {
+                    Last::Rule(plan) => {
+                        id = host
+                            .block_on(orchard.store.send_prepared(SPACE, plan, now()))
+                            .map_err(|e| e.to_string())??;
+                        fault::point("a rule began");
+                    }
+                    Last::Tap(of_kind) => {
+                        if !host
+                            .block_on(orchard.store.send_tapped(
+                                SPACE,
+                                &id,
+                                &asked.operation,
+                                of_kind,
+                                now(),
+                            ))
+                            .map_err(|e| e.to_string())?
+                        {
+                            return Err(
+                                "The approval or work changed before it could be sent.".into()
+                            );
+                        }
+                    }
+                    Last::Already => return Err("No pending approval.".into()),
+                }
+                Ok(())
+            };
+            let (acted, _) =
+                kind.act_checked(ask, &asked.of(), asked.account.as_deref(), &mut decide);
+            let end = match acted {
                 Acted::Unsure(why) if asked.did_it => {
                     let (known, _) = kind.did_it(ask, &asked.of());
                     match known {
@@ -207,12 +263,15 @@ impl Orchard {
                     }
                 }
                 acted => acted,
-            }
+            };
+            (id, end)
         });
-        // Then its program did not start.
-        let acted = ran.await.unwrap_or_else(Acted::Refused);
+        let (id, acted) = ran.await.unwrap_or_else(|why| (old, Acted::Refused(why)));
+        if id.is_empty() {
+            return Ok(None);
+        }
         fault::point("a kind did it");
-        self.keep_end(&id, acted, only_asks).await
+        self.keep_end(&id, acted, only_asks).await.map(Some)
     }
 
     async fn keep_end(&self, id: &str, acted: Acted, only_asks: bool) -> Reply<Option<String>> {
@@ -281,6 +340,8 @@ impl Orchard {
             let _turn = self.artifacts.turn(&one.artifact).await;
             let asked = Asked {
                 id: one.id.clone(),
+                last: Last::Already,
+                account: None,
                 theirs: one.theirs,
                 version: one.version,
                 runs: one.runs,

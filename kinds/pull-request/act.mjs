@@ -6,6 +6,12 @@ const NOW = `id number state isDraft headRefOid baseRefName isInMergeQueue isMer
   repository { nameWithOwner mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod }`;
 const ask = async (host, id, what) => (await graphql(host, `query($id: ID!) { node(id: $id) { ... on PullRequest { ${what} } } }`, { id })).node;
 
+async function checked(host, id, account) {
+  const { viewer, node } = await graphql(host, `query($id: ID!) { viewer { id } node(id: $id) { ... on PullRequest { ${NOW} } } }`, { id });
+  if (viewer?.id !== account) no("The signed-in account changed. Check again.");
+  return node;
+}
+
 const WHY_NOT = {
   BEHIND: "The repository wants it to take in the newest changes of its target branch first.",
   BLOCKED: "The repository does not allow it yet. A check or an approval is missing, or a conversation is open.",
@@ -14,13 +20,16 @@ const WHY_NOT = {
   UNKNOWN: "GitHub is still finding out if it can be merged. Try again in a minute.",
 };
 
+let permission;
 let written = false;
-function write(...request) {
+async function write(...request) {
+  await permission();
   written = true;
   return send(...request);
 }
 
-function mutate(...request) {
+async function mutate(...request) {
+  await permission();
   written = true;
   return graphql(...request);
 }
@@ -96,12 +105,15 @@ const actions = {
   },
 };
 
-export async function act(host, id, { artifact: { version }, action, input, operation }) {
+export async function act(host, id, { artifact: { version }, action, input, operation, account }, mayI) {
+  permission = mayI;
   try {
-    const pr = await ask(host, id, NOW);
+    const pr = account ? await checked(host, id, account) : await ask(host, id, NOW);
     if (pr.headRefOid !== version) no("Somebody changed it since you looked.");
     const path = `/repos/${pr.repository.nameWithOwner}`;
-    return { did: await actions[action]({ ...input, host, pr, path, version, operation }) };
+    const did = await actions[action]({ ...input, host, pr, path, version, operation });
+    if (!written) await permission();
+    return { did };
   } catch (error) {
     return written && !(error instanceof Refused) ? { unsure: error.message } : { refused: error.message };
   }

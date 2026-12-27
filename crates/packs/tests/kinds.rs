@@ -805,3 +805,29 @@ fn only_a_kind_that_has_settings_hears_of_them() {
         assert_eq!(holds["settings"], json!({"column": "QA"}), "{line}");
     }
 }
+
+#[test]
+fn a_kind_cannot_report_success_without_asking() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        for action in kind["actions"].as_array_mut().unwrap() {
+            action["asksBefore"] = true.into();
+        }
+    });
+    fs::write(
+        folder.path().join("main.mjs"),
+        r#"console.log('{"did":{"says":"Sent."}}\n{"done":true}')"#,
+    )
+    .unwrap();
+    let kind = Kind::load(folder.path()).unwrap();
+    let act = Act {
+        artifact: "a",
+        version: "1",
+        action: "set_percent",
+        input: &Values::new(),
+        operation: "op-1",
+        settings: &Values::new(),
+    };
+    let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("never asked")));
+    assert!(matches!(acted,Acted::Refused(why) if why.contains("never asked")));
+}
