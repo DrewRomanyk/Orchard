@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { needsYou, pick, sidebar, turnIntoTask, takes } from "../browser/orchard.ts";
+import { needsYou, pick, sidebar, turnIntoTask, asksFor } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -173,7 +173,7 @@ test("somebody else's pull request gets a review", async ({ page, start }) => {
   await project(page, "ridgeline-web");
   await pick(page, "Review a pull request");
   await page.getByLabel("Pull request link").fill("https://github.com/ridgeline/web/pull/205");
-  await takes(page, /^Codex/);
+  await asksFor(page, "GPT-6.2 Sol");
   await tap(page, "Review #205 with Codex");
   await expect(main.getByText("It rounds to whole euros, so €15.50 shows as €16")).toBeVisible();
 });
