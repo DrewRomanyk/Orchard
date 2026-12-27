@@ -2,8 +2,8 @@
 //! this guard watches its parent. Unlike a worker it never has to be found again by number.
 //!
 //! If the Host is gone or gives a command up, everything ends that the command started. If the command
-//! ends by itself, the caller decides what goes on: nothing, what [`leave_detached`] or
-//! [`leave_detached_if_it_succeeds`] allows, or all of it with [`leave_background`].
+//! ends by itself, the caller decides what goes on: nothing, what [`leave_detached`] allows, or
+//! all of it with [`leave_background`]. With [`ask_first`] it decides that only after the end.
 
 use std::{
     env,
@@ -23,7 +23,7 @@ use std::{
 };
 
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
-use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGTERM, SIGUSR1};
+use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGTERM, SIGUSR1, SIGUSR2};
 
 /// At entry to the Host, before any threads or pipes exist.
 fn close_inherited() {
@@ -114,12 +114,18 @@ pub(crate) fn leave_detached(command: &mut Command) {
     }
 }
 
-/// The same, and nothing goes on if the command fails. It may not have noted yet what it started, and
-/// then nobody else knows of it.
-pub(crate) fn leave_detached_if_it_succeeds(command: &mut Command) {
+/// The same, but only if the command succeeds and the Host then says [`let_go`]. What it started may be
+/// known to nobody else, so without that word nothing goes on. Start it with
+/// [`crate::group::spawning_heard`], whose pipe says when the command has succeeded.
+pub(crate) fn ask_first(command: &mut Command) {
     if HOST.get().is_some() {
-        command.env(AFTER, "group if good");
+        command.env(AFTER, "ask");
     }
+}
+
+/// Only after the pipe has said that the command succeeded.
+pub(crate) fn let_go(child: &Child) {
+    let _ = kill_process(Pid::from_child(child), Signal::USR2);
 }
 
 /// Report only a definite failure to start. A guard that dies without replying may already
@@ -127,13 +133,13 @@ pub(crate) fn leave_detached_if_it_succeeds(command: &mut Command) {
 pub(crate) fn starting(
     command: &mut Command,
     one: std::sync::MutexGuard<'_, ()>,
-) -> io::Result<Child> {
+) -> io::Result<(Child, Option<io::PipeReader>)> {
     if HOST
         .get()
         .is_none_or(|host| host.as_os_str() != command.get_program())
         || command.get_args().next() != Some(OsStr::new("guard-own"))
     {
-        return command.spawn();
+        return Ok((command.spawn()?, None));
     }
     let (mut read, write) = io::pipe()?;
     rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::empty())?;
@@ -145,7 +151,7 @@ pub(crate) fn starting(
         let _ = child.wait();
         return Err(io::Error::from_raw_os_error(i32::from_ne_bytes(bytes)));
     }
-    Ok(child)
+    Ok((child, Some(read)))
 }
 
 pub fn main() -> ExitCode {
@@ -197,6 +203,8 @@ fn run() -> io::Result<u8> {
         signal_hook::flag::register(signal, stop.clone())?;
     }
     signal_hook::flag::register(SIGUSR1, force.clone())?;
+    let kept = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(SIGUSR2, kept.clone())?;
     signal_hook::flag::register(SIGCHLD, Arc::new(AtomicBool::new(false)))?;
     #[cfg(target_os = "linux")]
     rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
@@ -212,7 +220,6 @@ fn run() -> io::Result<u8> {
             .unwrap_or(0);
         let _ = pipe.write_all(&error.to_ne_bytes());
     }
-    drop(report);
     let mut child = started?;
     let group = Pid::from_child(&child);
     let mut delay = Duration::from_micros(250);
@@ -239,9 +246,22 @@ fn run() -> io::Result<u8> {
         let _ = kill_process_group(group, Signal::KILL);
     }
     let status = child.wait()?;
-    let failed = after == "group if good" && !status.success();
+    let mut refused = after == "ask" && !status.success();
+    if after == "ask" && !interrupted && !refused {
+        // Its group is gone, so nothing of that can still write.
+        let _ = report.iter_mut().try_for_each(|pipe| pipe.write_all(b"."));
+        while !kept.load(Ordering::Relaxed) {
+            if parent_id() != parent || force.load(Ordering::Relaxed) {
+                refused = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
     #[cfg(not(target_os = "linux"))]
-    if failed || parent_id() != parent || force.load(Ordering::Relaxed) {
+    if refused
+        || !kept.load(Ordering::Relaxed) && (parent_id() != parent || force.load(Ordering::Relaxed))
+    {
         while !tree
             .stop_others(&mut || {})
             .is_ok_and(|left| left.is_empty())
@@ -253,7 +273,7 @@ fn run() -> io::Result<u8> {
     // once its parent has ended, unless it is still in this session. Finding that takes a list of all
     // processes, which not every command that ends well can wait for, so there it goes on.
     #[cfg(target_os = "linux")]
-    if interrupted || failed || after.is_empty() {
+    if interrupted || refused || after.is_empty() {
         crate::below::finish_children();
     }
     if let Some(signal) = status.signal() {

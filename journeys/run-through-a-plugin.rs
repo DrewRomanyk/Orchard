@@ -108,6 +108,10 @@ def go():
             time.sleep(0.02)
         if product["stuck"] == "fails":
             sys.exit(3)
+        if product["stuck"] == "is silent":
+            sys.exit(0)
+        if product["stuck"] == "refuses":
+            return {"is": "refused", "why": "It has no room"}
         if product["stuck"] == "talks":
             sys.stdout.write("x" * (17 << 20))
         time.sleep(600)
@@ -1815,8 +1819,64 @@ fn an_agent_whose_start_fails_ends_with_it() {
 }
 
 #[test]
+fn an_agent_whose_start_says_nothing_ends_with_it() {
+    a_start_breaks_off("is silent");
+}
+
+/// The plugin says that nothing was started, and that has to be so.
+#[test]
+fn an_agent_whose_start_was_refused_ends_with_it() {
+    let shop = Workshop::like(&json!({ "proves": "yes", "stuck": "refuses" }), "hang");
+    let task = shop.begin();
+    let agent = begun_only(&shop);
+    let view = shop.host.until_status(&task, "Implement", "stopped");
+    let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
+    assert!(why.contains("did not start the agent"), "{why}");
+    assert!(!lives(&agent), "it goes on after its start was refused");
+    shop.until_clean();
+    assert_eq!(shop.starts(), 1);
+    shop.host.stop();
+}
+
+#[test]
 fn an_agent_whose_start_says_too_much_ends_with_it() {
     a_start_breaks_off("talks");
+}
+
+/// The call is over, and the Host dies before it has read the answer. This is the guard alone, because
+/// nobody can stop a whole Host there. A Mac cannot find such an agent any more.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_whose_start_was_never_heard_ends_with_the_host() {
+    let place = Place::new();
+    let file = place.path("agent");
+    let call = format!(
+        "setsid sleep 60 </dev/null >/dev/null 2>&1 & echo $! > '{0}.new'; sleep 0.5; \
+         mv '{0}.new' '{0}'",
+        file.display()
+    );
+    let mut host = Command::new("/bin/sh")
+        .args(["-c", "\"$0\" guard-own $$ '' /bin/sh sh -c \"$1\" & wait"])
+        .arg(own(env!("CARGO_BIN_EXE_orchard")))
+        .arg(call)
+        .env("ORCHARD_GUARD_AFTER", "ask")
+        .spawn()
+        .unwrap();
+    let began = Instant::now();
+    while !file.exists() {
+        assert!(began.elapsed().as_secs() < 40, "it never began");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let agent = fs::read_to_string(file).unwrap().trim().to_owned();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(lives(&agent), "nobody has said yet that it has to end");
+    host.kill().unwrap();
+    host.wait().unwrap();
+    let began = Instant::now();
+    while lives(&agent) {
+        assert!(began.elapsed().as_secs() < 20, "it goes on");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// It died right before it asked for the start. Nobody knows that, so nobody asks again.
