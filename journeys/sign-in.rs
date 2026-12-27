@@ -1044,6 +1044,7 @@ fn sample_of(answer: &str) -> Value {
         "HelpRequest" => json!(samples::request()),
         "Account" => json!(samples::an_account()),
         "Models" => json!(samples::models()),
+        "Favorite" => json!(samples::favorite()),
         "WhatIsLeft" => json!(samples::what_is_left()),
         "ToolAnswer" => json!(samples::tool_answer()),
         "Pack" => json!(samples::pack()),
@@ -1183,6 +1184,8 @@ fn every_tap_says_what_it_is_compared_with() {
             // It is about one draft, which nobody can change.
             "POST /api/drafts/:id/opened",
             "POST /api/drafts/:id/throw-away",
+            // It says what the owner wants, starts nothing and gives no right.
+            "POST /api/accounts/:id/favorite",
             // Neither decides anything about the work, and an answer that was looked at stays so.
             "POST /api/inbox/sorted",
             "POST /api/inbox/looked-at",

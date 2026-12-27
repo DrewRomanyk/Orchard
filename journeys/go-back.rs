@@ -613,7 +613,7 @@ fn marked_models_are_kept_and_data_from_before_them_can_be_upgraded_and_restored
     );
 
     let (status, why) = orchard.refused(&path, &set(&new_id(), "--model", true));
-    assert_eq!(status, 422, "{why}");
+    assert_eq!(status, 400, "{why}");
     let nobody = "/api/accounts/nobody/favorite";
     assert_eq!(
         orchard.refused(nobody, &set(&new_id(), "opus", true)).0,
