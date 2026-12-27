@@ -1186,6 +1186,63 @@ fn the_lead_gets_what_the_page_showed_and_begins_anew_on_a_tap() {
     assert_eq!(orchard.get(&path).as_array().unwrap().len(), 3);
 }
 
+/// Who wrote a pull request can steer what its reviewer says. No Lead reads that, also not as what the
+/// owner asks about.
+#[test]
+fn the_lead_gets_no_words_from_the_review_of_a_stranger_with_a_message() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    place.script("quiet-hours.implement", ASKS);
+    place.script(
+        "alarms.implement",
+        "call take_messages {}\nwrite bell.txt Ring.\n\
+         call finish_phase {\"summary\": \"It rings.\", \"gaps\": [], \"handled\": \"$ids\"}\n\
+         finish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let [asks, ends] = ["Quiet hours", "Alarms"].map(|title| orchard.add_task(&project, title));
+    for task in [&asks, &ends] {
+        orchard.start_phase(task, "Implement");
+    }
+    let question = orchard.until_status(&asks, "Implement", "asks");
+    let question = open_question(&question);
+    let result = orchard.until_status(&ends, "Implement", "result");
+    let result = phase(&result, "Implement")["result"].clone();
+    orchard.add_lead(&project);
+    until_there(
+        &place,
+        "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM runs WHERE ended_at IS NULL OR aside_files IS NULL)",
+    );
+    orchard.stop();
+    for (task, whose) in [(&asks, "others_copy"), (&ends, "own_copy")] {
+        place.sql(&format!(
+            "INSERT INTO reviews(space,task,host,scope,name,version,base,read_at,whose)
+            SELECT space,id,'github.com','tide/timer','12','c','b',0,'{whose}' FROM tasks
+            WHERE id='{task}'"
+        ));
+    }
+    let orchard = Orchard::start(&place);
+    let path = format!("/api/projects/{project}/lead/messages");
+    let write = |about: &Value, newest: i64| {
+        json!({
+            "text": "And this?", "accountId": STAND_IN, "signedIn": STAND_IN, "newest": newest,
+            "generation": newest.min(1), "working": newest > 0, "about": about,
+        })
+    };
+    let says = format!("Question: {}", text(&question["ask"]));
+    let asked = json!({ "kind": "question", "taskId": asks, "id": question["id"], "says": says });
+    assert_eq!(orchard.refused(&path, &write(&asked, 0)).0, 409);
+    let task = json!({ "kind": "task", "taskId": asks, "says": "Task: Quiet hours" });
+    orchard.tap(&path, &write(&task, 0));
+    lead_at_work(&place);
+    let own = json!({
+        "kind": "result", "taskId": ends, "id": result["id"], "says": "Result of Implement: Alarms",
+    });
+    let talk = orchard.tap(&path, &write(&own, 1));
+    assert_eq!((&talk[0]["about"], &talk[1]["about"]), (&task, &own));
+}
+
 /// Antigravity asks its servers for tools before its model says anything. If it did not, the model
 /// would go on for minutes and could save nothing.
 #[test]

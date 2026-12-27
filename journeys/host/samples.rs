@@ -648,7 +648,7 @@ pub fn lead_mark(what: MarkKind) -> LeadMark {
             account_id: s("codex"),
             asks: Some(asks()),
         }),
-        ended: Some(2),
+        ended: changed.then_some(2),
     }
 }
 

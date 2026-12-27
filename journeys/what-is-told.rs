@@ -1680,6 +1680,20 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             }
             wrong
         }
+        // Without what it is about the words stand alone, as the owner can want them.
+        Value::Object(about) if about.contains_key("says") => {
+            let other = ["kind", "taskId", "id", "says"].into_iter().map(|part| {
+                let mut other = right.clone();
+                let new = if part == "kind" {
+                    "artifact"
+                } else {
+                    "another"
+                };
+                other[part] = new.into();
+                other
+            });
+            other.collect()
+        }
         Value::Object(shown) if shown.contains_key("holds") => {
             let (number, holds) = (shown["number"].as_i64().unwrap(), &shown["holds"]);
             vec![

@@ -9,6 +9,19 @@ export const LONGEST_MESSAGE = 4000;
 /** A Lead gets no more characters of all threads together. The oldest messages are missing then. */
 export const LONGEST_FOR_LEAD = 60000;
 
+/** What a message to a Lead is about. */
+export type About = {
+  kind: AboutKind,
+  taskId: string,
+  /** Of the question, the result or the artifact. Absent for the task itself. */
+  id?: string,
+  /**
+   * The words on screen. The Lead gets the same ones. If they are other ones now, the tap is
+   * outdated.
+   */
+  says: string,
+};
+
 /** What the owner had before them when they wrote to a Lead. */
 export type AboutKind = "task" | "question" | "result" | "artifact";
 
@@ -5041,6 +5054,7 @@ export type WriteToLead = {
 
 /** The words of each state, and what holds one. For `known.ts`. */
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
+  About: { kind: "AboutKind" },
   AboutKind: ["task", "question", "result", "artifact"],
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],

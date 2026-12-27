@@ -27,6 +27,7 @@ async function fromTask(page: Page): Promise<void> {
   if (!phone()) return page.locator("#bar-end").getByRole("link", { name: /^Lead\b/ }).click();
   await page.getByRole("button", { name: "More about this task" }).click();
   await tapRow(page.getByRole("menuitem", { name: "Ask the Lead" }));
+  await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
 test("the Lead opens from a task with what it is about, and gets the very same words", async ({ page, orchard }) => {
@@ -39,9 +40,10 @@ test("the Lead opens from a task with what it is about, and gets the very same w
   await audit(page);
   await field(page).fill("Is this still needed?");
   await expect(send(page)).toHaveAccessibleDescription(new RegExp(`About ${LATE}`));
+  // Its address says it too. The browser asks before it forgets words.
   await page.reload();
-  await expect(field(page)).toHaveValue("Is this still needed?");
   await expect(chip(page)).toContainText(LATE);
+  await field(page).fill("Is this still needed?");
   expect(orchard.sent()).toEqual([]);
   await send(page).click();
   await expect(talk(page).getByRole("group", { name: "You" }).last()).toContainText(`About ${LATE}`);
@@ -216,9 +218,10 @@ test("the owner chooses another Lead where they write to it, and a line says fro
   await window.getByRole("radio", { name: /^Claude Code\b/ }).check();
   await audit(page);
   await window.getByRole("button", { name: /^Save/ }).click();
-  await expect(line(page, "The Lead was changed")).toHaveText(/^You changed the Lead at .*, from .*Codex.* to .*Claude Code.*\.$/);
+  await expect(window.getByRole("button", { name: "Change the Lead" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(window).toHaveCount(0);
+  await expect(line(page, "The Lead was changed")).toHaveText(/^You changed the Lead at .*, from .*Codex.* to .*Claude Code.*\.$/);
   await expect(field(page)).toHaveValue("Begin with the logs.");
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/lead"]);
   expect(mock.project("prj-orchard").lead!.status).toBe("idle");

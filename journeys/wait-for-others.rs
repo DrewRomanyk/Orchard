@@ -1045,6 +1045,11 @@ async fn the_owner_lets_the_lead_begin_anew() -> Result<()> {
         let wrote = store.write_to_lead(tap(), project, Some(says.into()), shown, "base", order());
         wrote.await
     };
+    let starts = async || {
+        let order = order();
+        let start = store.start_lead("home", project, "base", order.policy, order.reach);
+        start.await
+    };
     let newest = async || -> Result<(i64, Vec<orchard_store::Mark>)> {
         let last = store.talk_before("home", project, None, 1).await?.remove(0);
         Ok((last.seq, last.marks))
@@ -1091,10 +1096,12 @@ async fn the_owner_lets_the_lead_begin_anew() -> Result<()> {
         .await?;
     assert_ne!(late, LeadSaid::Kept(4), "it is cut off");
     // As after Stop: the question is the owner's, and only their tap starts a Lead for the message.
+    let ended = store.end_run(&first, Ending::Stopped, "You stopped it.", None);
+    assert!(ended.await?);
+    store.confirm_stopped(&first).await?;
     let question = store.request("home", &asked).await?.unwrap();
     assert!(!question.with_lead);
-    store.confirm_stopped(&first).await?;
-    assert_eq!(store.leads_to_start("home").await?, []);
+    assert_eq!(starts().await?, LeadStarted::NothingWaits);
     let (last, marks) = newest().await?;
     assert_eq!((last, marks.len(), marks[0].ended), (3, 1, Some(1)));
     assert_eq!(marks[0].what, orchard_store::MarkKind::Refreshed);
@@ -1139,7 +1146,7 @@ async fn the_owner_lets_the_lead_begin_anew() -> Result<()> {
         ..nothing
     };
     assert_eq!(done(store.refresh_lead(tap(), project, rests).await?), None);
-    assert_eq!(store.leads_to_start("home").await?, []);
+    assert_eq!(starts().await?, LeadStarted::NothingWaits);
     let (_, marks) = newest().await?;
     let seen = TalkShown {
         mark: marks[0].number,
@@ -1189,7 +1196,8 @@ async fn another_lead_is_one_line_across_the_conversation() -> Result<()> {
         *was.borrow_mut() = next;
         Ok(())
     };
-    let marks = async || -> Result<Vec<(Option<String>, Option<String>, Option<i64>)>> {
+    type Line = (Option<String>, Option<String>, Option<i64>);
+    let marks = async || -> Result<Vec<Line>> {
         let last = store.talk_before("home", project, None, 1).await?.remove(0);
         let name = |lead: Option<orchard_store::MarkedLead>| {
             lead.map(|lead| lead.account + &lead.model.map_or(String::new(), |m| format!(" {m}")))
@@ -1217,12 +1225,12 @@ async fn another_lead_is_one_line_across_the_conversation() -> Result<()> {
     let lead = done(wrote.await?).unwrap().worker;
     assert_eq!(marks().await?, [], "there was nothing to divide");
 
-    choose(Some("codex"), Some("large"), None).await?;
+    choose(Some("codex"), Some("large"), Some(1)).await?;
     assert_eq!(
         marks().await?,
         [is(Some("codex"), Some("codex large"), None)]
     );
-    choose(Some("codex"), None, None).await?;
+    choose(Some("codex"), None, Some(1)).await?;
     assert_eq!(marks().await?, [], "it is what it was");
     // It is at work, so another account stops it, and that is said also if they come back.
     choose(Some("other"), None, Some(1)).await?;
@@ -1267,7 +1275,7 @@ async fn a_message_says_what_it_is_about() -> Result<()> {
         thing: Some("q1".into()),
         says: "Question: Ring louder?".into(),
     };
-    let write = async |tap, says, about: &orchard_store::MessageAbout| {
+    let write_in = async |project: &str, tap, says, about: &orchard_store::MessageAbout| {
         let word = Word {
             about: Some(about),
             ..Word::from(says)
@@ -1276,11 +1284,17 @@ async fn a_message_says_what_it_is_about() -> Result<()> {
         let wrote = store.write_to_lead(tap, project, Some(word), shown, "base", order());
         wrote.await
     };
+    let write = async |tap, says, about: &_| write_in(project, tap, says, about).await;
     let gone = about("gone");
     let refused = write(tap(), "Yes?", &gone).await?;
     assert_eq!(refused, Tapped::Refused(Refusal::Missing));
     assert_eq!(store.talk_before("home", project, None, 9).await?, []);
     let one = about(&desk.ready("Alarms").await?);
+    let elsewhere = new_project(store).await?;
+    let lead = store.set_lead(tap(), &elsewhere, Some("codex"), false, None, None);
+    done(lead.await?);
+    let refused = write_in(&elsewhere, tap(), "Yes?", &one).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::Missing));
     assert_eq!(
         write(tap(), " ", &one).await?,
         Tapped::Refused(Refusal::NoteNeeded)

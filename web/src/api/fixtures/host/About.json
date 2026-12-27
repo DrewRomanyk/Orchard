@@ -1,0 +1,25 @@
+[
+  {
+    "kind": "task",
+    "says": "Question: Ring louder?",
+    "taskId": "t-1"
+  },
+  {
+    "id": "q-1",
+    "kind": "question",
+    "says": "Question: Ring louder?",
+    "taskId": "t-1"
+  },
+  {
+    "id": "q-1",
+    "kind": "result",
+    "says": "Question: Ring louder?",
+    "taskId": "t-1"
+  },
+  {
+    "id": "q-1",
+    "kind": "artifact",
+    "says": "Question: Ring louder?",
+    "taskId": "t-1"
+  }
+]

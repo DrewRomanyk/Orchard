@@ -12,9 +12,9 @@ import { leadIs } from "../frame/state.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { nextWords, NextWords } from "../frame/Walk.tsx";
 import { Inert } from "../text/Text.tsx";
-import { isField, onTop } from "../ui/focus.ts";
+import { closed, isField, onTop } from "../ui/focus.ts";
 import { placeOf } from "../ui/notices.ts";
-import { go, href, withPanel } from "../ui/route.ts";
+import { go, href, openPanel, opensElsewhere, withPanel } from "../ui/route.ts";
 import { DoneContext, useChange, useDraft } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
@@ -145,14 +145,26 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
           ))}
           <DropdownMenuSeparator />
           {/* A phone has no room for the button. */}
-          {view.project?.lead && <DropdownMenuLink className="hidden max-sm:flex" href={withPanel(location.hash, leadPanel(task.projectId, { kind: "task", taskId: task.id }))}>Ask the Lead</DropdownMenuLink>}
-          <DropdownMenuLink className="hidden max-[17rem]:flex" href={withPanel(location.hash, `task.${task.id}`)}>About this task</DropdownMenuLink>
+          {view.project?.lead && <PanelItem className="hidden max-sm:flex" panel={leadPanel(task.projectId, { kind: "task", taskId: task.id })}>Ask the Lead</PanelItem>}
+          <PanelItem className="hidden max-[17rem]:flex" panel={`task.${task.id}`}>About this task</PanelItem>
           <DropdownMenuLink href={href(["projects", task.projectId])}>{view.project?.paused ? "The project is paused" : "Pause its project"}</DropdownMenuLink>
         </DropdownMenuContent>
       </DropdownMenu>
       <Window title={open?.title ?? ""} open={open !== undefined} close={close} wide={open?.wide === true}>{() => open?.draw?.(close)}</Window>
       {merge?.question}
     </>
+  );
+}
+
+/** Leads from the menu to a panel. On a phone that hides the page, and a menu of a hidden page never finishes closing. So the panel comes after it. */
+function PanelItem({ panel, className, children }: { panel: string; className: string; children: string }) {
+  return (
+    <DropdownMenuLink className={className} href={withPanel(location.hash, panel)} onClick={(event) => {
+      if (opensElsewhere(event)) return;
+      event.preventDefault();
+      const at = location.hash;
+      void closed().then(() => { if (location.hash === at) openPanel(panel); });
+    }}>{children}</DropdownMenuLink>
   );
 }
 

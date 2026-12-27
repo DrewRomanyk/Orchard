@@ -186,7 +186,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
 function Chip({ id, says, take }: { id: string; says: string | undefined; take?: () => void }) {
   return (
     <p className="flex max-w-full items-center gap-1 justify-self-start rounded-md bg-muted pl-2.5 text-sm">
-      <span id={id} className="min-w-0 py-1"><span className="text-muted-foreground">About</span> <span className="line-clamp-3">{says === undefined ? "…" : <Inert text={says} />}</span></span>
+      <span id={id} className="my-1 line-clamp-2 min-w-0"><span className="text-muted-foreground">About</span> {says === undefined ? "…" : <Inert text={says} />}</span>
       {take ? <Button variant="ghost" size="icon" className="size-7 shrink-0 touch:size-touch" aria-label="Do not send what it is about" title="Do not send what it is about" onClick={take}><Close /></Button> : <span className="w-1.5" />}
     </p>
   );
