@@ -109,7 +109,9 @@ export function MadeRows({ phase, commit, view }: { phase: Phase; commit: string
 export function isOlder(task: Task, phase: Phase): boolean {
   if (!isReviewer(task, phase) || !phase.result) return false;
   const work = task.phaseDetails.slice(0, task.phaseDetails.indexOf(phase)).findLast((one) => !isReviewer(task, one) && one.save);
-  return work !== undefined && work.save!.commit !== phase.result.commit;
+  if (!work || work.save!.commit === phase.result.commit) return false;
+  // One that also saved something itself looked at that, unless the work went on since.
+  return phase.save?.commit !== phase.result.commit || work.save!.at > phase.save.at;
 }
 
 const WORST: Check["state"][] = ["fail", "running", "waiting", "cancelled", "skipped", "unknown", "pass"];
@@ -297,7 +299,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const says = result.offer?.because || own || tested.old || (last && !back && !only);
 
   // The address can have led to another step, or the page can be scrolled to one.
-  const exact = <><Inert text={phase.name} />, commit <code>{short(result.commit)}</code></>;
+  const exact = <><span><Inert text={phase.name} />,</span><span>commit <code>{short(result.commit)}</code></span></>;
   let dock: ReactNode;
   if (back) {
     dock = (

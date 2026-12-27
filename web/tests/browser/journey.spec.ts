@@ -542,9 +542,10 @@ test("text from a worker stays text", async ({ page, orchard }) => {
     await expect(page.getByRole("heading", { level: 1 })).toContainText(heading!);
     await expect(page.getByText("[U+202E]evorppa").first()).toBeVisible();
     await audit(page);
-    // Only the page around the bar has a style of its own, which is the height of the bar.
-    expect(await page.locator("img, iframe, a[href*=evil], [style]:not(:has(> #dock, > #dock-beside))").count()).toBe(0);
-    for (const style of await page.locator("[style]").evaluateAll((all) => all.map((one) => one.getAttribute("style")))) expect(style).toMatch(/^--dock: \d+px;$/);
+    // Only the page around the bar has a style of its own, which is the height of the bar. React hides a page behind a panel with one too.
+    const hides = '[style="display: none !important;"]';
+    expect(await page.locator(`img, iframe, a[href*=evil], [style]:not(:has(> #dock, > #dock-beside), ${hides})`).count()).toBe(0);
+    for (const style of await page.locator(`[style]:not(${hides})`).evaluateAll((all) => all.map((one) => one.getAttribute("style")))) expect(style).toMatch(/^--dock: \d+px;$/);
     expect(await page.content()).not.toMatch(/[\u202E\u0000\u001b]/);
   }
   expect(page.url()).toContain(orchard.url);

@@ -8,7 +8,7 @@ import { audit, dock, expect, sidebar, test, type Orchard } from "./orchard.ts";
 test.use({ serviceWorkers: "block" });
 
 const phone = () => test.info().project.name === "phone";
-const title = (page: Page) => page.locator("#main h1");
+const title = (page: Page) => page.locator("#main h1").filter({ visible: true });
 const field = (page: Page) => page.getByRole("combobox", { name: "Search" });
 const LATE = "Refuse late saves from a stopped worker";
 

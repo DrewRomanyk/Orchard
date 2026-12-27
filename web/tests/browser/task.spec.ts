@@ -344,6 +344,15 @@ test("a review belongs to the version that it looked at, and its findings fold o
   await expect(says.getByRole("heading", { name: "What the reviewer found (1)" })).toBeVisible();
   await expect(says.getByText("The index misses one journey.")).toBeVisible();
   await audit(page);
+  // One that saved something itself has another commit than the work, and still looked at the newest.
+  const line = page.getByRole("listitem").filter({ has: page.locator("#made-t-index-review") });
+  review.save = { ...build.save, commit: review.result!.commit };
+  build.save.commit = "0c0c0c0c0c0c";
+  mock.changed([task.id]);
+  await expect(line).toContainText("1 open finding");
+  build.save.commit = review.result!.commit;
+  delete review.save;
+  mock.changed([task.id]);
   // Nobody knows which of them still hold, so none of them is called repaired.
   build.save = { ...build.save, number: 10, commit: "9f8e7d6c5b4a" };
   mock.changed([task.id], []);
@@ -440,10 +449,10 @@ test("the bar names the exact step and version, also while the page shows anothe
   delete review.result!.decision;
   review.status = "result";
   orchard.mock.changed(["t-index"]);
-  const exact = `Review, commit ${review.result!.commit.slice(0, 7)}`;
-  await expect(dock(page).getByText(exact)).toBeVisible();
+  const exact = dock(page).getByRole("paragraph").filter({ hasText: `Review,commit ${review.result!.commit.slice(0, 7)}` });
+  await expect(exact).toBeVisible();
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
-  await expect(dock(page).getByText(exact)).toBeVisible();
+  await expect(exact).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-guide`);
   await expect(dock(page).getByText("Design r1", { exact: true })).toBeVisible();
 });
@@ -482,7 +491,7 @@ test("what a step tried before stays there to read after its task is dropped", a
   build.status = "stopped";
   task.stage = "dropped";
   await orchard.open("tasks/t-late?phase=t-late-build");
-  await expect(await made(page, "Build")).toContainText("Recovery journey");
+  await expect((await made(page, "Build")).getByRole("region", { name: "Tries" })).toContainText("Recovery journey failed");
 });
 
 test("a task opens at a design that waits, and one tap below the text decides about it", async ({ page, orchard }) => {

@@ -112,21 +112,22 @@ function draw({ hash, path, query }: Place): ReactNode {
 export function Pages() {
   const place = usePlace();
   const [panel, room] = [panelIn(place), useRoomForPanel()];
-  const last = useRef<string>(undefined);
+  const [last, seen] = [useRef<string>(undefined), useRef<string>(undefined)];
+  const instead = panel !== undefined && !room;
   // Runs after the new page took the focus, so a row the owner comes back to gets it.
   useEffect(() => {
     const page = withPanel(place.hash);
     const stayed = room && last.current === page;
     last.current = page;
+    if (!instead) seen.current = place.path.join("/");
     return returnToSpot(stayed);
   }, [place]);
-  const instead = panel !== undefined && !room;
-  // A task stays there behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would
+  // A task that was there stays behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would
   // begin again with a new page. The panel stands first, so that whatever looks for the title finds the one that is seen.
   return (
     <Shell panel={panel}>
       {instead && <PanelPage key={panel.at} panel={panel} walk={<Walk brief />} />}
-      {(!instead || place.path[0] === "tasks") && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}
+      {(!instead || place.path[0] === "tasks" && seen.current === place.path.join("/")) && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}
     </Shell>
   );
 }

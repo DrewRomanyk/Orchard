@@ -6,7 +6,7 @@ import { audit, dock, expect, standing, startLater, step, tapRow, test, type Orc
 const passing = (o: Orchard) => o.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
 const accept = (page: Page) => dock(page).getByRole("button", { name: /^Accept/ }).first();
 const said = (page: Page) => page.locator("p.unseen[role=status]");
-const title = (page: Page) => page.locator("#main h1");
+const title = (page: Page) => page.locator("#main h1").filter({ visible: true });
 /** The page is at this step, and the keyboard at its beginning. */
 async function isAt(page: Page, name: string): Promise<void> {
   await expect(step(page, name)).toHaveAttribute("aria-current", "step");

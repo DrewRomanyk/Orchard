@@ -77,8 +77,12 @@ export function Decide({ about, next, above, children }: { about?: ReactNode; ne
       <div className="mx-auto grid max-w-216 grid-cols-[minmax(0,1fr)] gap-3" data-slot="decide">
         {!covered && above}
         <div className={`flex items-center justify-end gap-2 @max-xl:flex-wrap-reverse @max-xl:items-start @max-xl:*:min-h-11 @max-xl:*:[button]:flex-auto ${ACTS}`}>
-          {!covered && about && <p className="self-center text-sm @max-3xl:order-last @max-3xl:min-h-0! @max-3xl:basis-full @max-3xl:text-center">{about}</p>}
-          {next && <p className="flex-1 self-center text-sm text-muted-foreground @max-3xl:hidden">{next}</p>}
+          {(next || !covered && about) && (
+            <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] self-center text-sm @max-3xl:order-last @max-3xl:min-h-0! @max-3xl:basis-full @max-3xl:empty:hidden">
+              {!covered && about && <p className="flex min-w-0 gap-1 whitespace-nowrap @max-3xl:justify-center [&>:first-child]:truncate">{about}</p>}
+              {next && <p className="text-muted-foreground @max-3xl:hidden">{next}</p>}
+            </div>
+          )}
           {covered ? <Button onClick={covered.leave}>{covered.back}</Button> : children}
         </div>
       </div>
