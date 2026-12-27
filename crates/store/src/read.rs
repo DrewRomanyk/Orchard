@@ -1930,7 +1930,7 @@ const JOINED: &str = "SELECT j.*,
     JOIN phases p ON p.space=j.space AND p.id=j.phase
     WHERE j.space=?1 AND p.task=?2 ORDER BY j.save";
 
-/// Whatever a worker marked as handled and what still counts of it.
+/// What was said to a worker, and whether it still counts.
 macro_rules! said {
     () => {
         "SELECT d.phase, p.name, d.id, e.kind, e.key, e.value, e.author, e.at,
@@ -1942,7 +1942,7 @@ macro_rules! said {
     LEFT JOIN requests q ON q.space=d.space AND q.id=e.artifact
     LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
-    WHERE d.space=?1 AND d.state='done' AND e.connection IS NULL
+    WHERE d.space=?1 AND e.connection IS NULL
     AND (e.kind='note' OR e.kind IN ('decision','interpretation') AND q.generation>p.redo_after
         AND q.publication=(SELECT max(b.number) FROM publications b
             WHERE b.space=p.space AND b.task=p.task))
@@ -1958,18 +1958,20 @@ macro_rules! said {
 /// wrong now. An answer that decides nothing any more is left out, and an old note is marked.
 const TAKEN_UP: &str = concat!(
     said!(),
-    "AND p.task=?2 AND d.generation > coalesce((SELECT max(r.generation) FROM results r
+    "AND p.task=?2 AND d.state='done' AND d.generation > coalesce((SELECT max(r.generation) FROM results r
         WHERE r.space=d.space AND r.phase=d.phase AND r.decision='accepted'),0)
     ORDER BY d.seq"
 );
 
 /// The same for an agent that takes over the work of another one in the middle of a phase of the
-/// workflow: what that one heard in the steps up to this one, also if a result was accepted since. A step
-/// with an agent of its own gets nothing of this.
+/// workflow: what that one heard in the steps up to this one, also if a result was accepted since. An agent
+/// can work by what it got and never name it as handled, and nobody hands it out again once its step is over.
+/// This step itself does that. A step with an agent of its own gets nothing of this.
 const TOLD_BEFORE: &str = concat!(
     "SELECT * FROM (",
     said!(),
-    "AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+    "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
+    AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
     AND p.position<=(SELECT position FROM phases WHERE space=?1 AND id=?2)
     ORDER BY d.seq) WHERE outdated=0"
 );

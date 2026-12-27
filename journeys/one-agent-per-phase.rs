@@ -217,10 +217,17 @@ fn the_agent_of_a_phase_goes_on_with_its_next_step() {
 }
 
 /// It knows nothing of the first step but what Orchard kept, and hears that whole, with whose words they
-/// are. A step with an agent of its own hears only results.
+/// are, also if the first one never said that it heard them. A step with an agent of its own hears only
+/// results.
 #[test]
 fn another_model_gets_a_new_agent_that_hears_what_the_first_one_was_told() {
+    hears_what_the_first_one_was_told(WORKS);
+    hears_what_the_first_one_was_told(&WORKS.replace("\"$ids\"", "[]"));
+}
+
+fn hears_what_the_first_one_was_told(first: &str) {
     let (story, orchard) = Story::new();
+    story.place.script("reproduce", first);
     story.does(&orchard, FIRST);
     let task = orchard.task(&story.task);
     let (path, mut body) = decide(&task, FIRST, "send_back");
