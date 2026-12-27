@@ -264,6 +264,8 @@ export async function startLater(page: Page): Promise<Locator> {
 export async function audit(page: Page): Promise<void> {
   // A page that still loads has no heading yet, while the sidebar beside it is already there.
   await expect(page.locator("h1:not([inert] *)").first(), "a page needs an h1").toBeVisible();
+  // One that is still closing has lost its words already.
+  await expect(page.locator("[role=dialog][data-closed]")).toHaveCount(0);
   const found = await page.evaluate(async () => {
     // A question that is still opening is a little smaller, and so is everything in it. What turns for ever is no opening.
     const opening = document.getAnimations().filter((one) => one instanceof CSSTransition);
