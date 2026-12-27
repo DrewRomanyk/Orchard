@@ -26,8 +26,8 @@ pub use check::{Fits, Misfit, check_kind_of_artifact};
 pub use extension::{Extension, Item, Request, load_extensions};
 pub use kind::{
     Act, Acted, Ask, AtMoment, CREATE, Create, Find, Finds, Follow, Kind, KindAction, KindEvent,
-    MOST_ASKED, MOST_FOLLOWED, Moment, Named, Parts, PlaceOfKind, Proposed, Seen, ToLook, Tone,
-    is_plain, json_of, load_kinds, to_json, value_of,
+    MOST_ASKED, MOST_CHANGES, MOST_FOLLOWED, Moment, Named, Parts, PlaceOfKind, Proposed, Seen,
+    ToLook, Tone, is_plain, json_of, load_kinds, to_json, value_of,
 };
 pub use r#override::{NoFit, parse_override, read_override, rests};
 pub use pack::{

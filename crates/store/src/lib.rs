@@ -8,6 +8,7 @@ mod beforehand;
 mod board;
 mod checks;
 mod commands;
+mod contained;
 mod copy;
 mod drafts;
 mod drops;
@@ -67,6 +68,7 @@ pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsVi
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
+pub use contained::Change;
 pub use copy::{
     NotStopped, copy_data, data_number, end_what_was_allowed, not_stopped, now_on_the_clock,
     on_the_clock,
@@ -185,7 +187,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 56;
+pub const VERSION: i64 = 57;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -566,6 +568,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (json_valid(request))",
         ),
         ("artifacts", "parts", "TEXT CHECK (json_valid(parts))"),
+        ("artifacts", "contains", "TEXT CHECK (json_valid(contains))"),
         (
             "artifact_actions",
             "read",

@@ -37,6 +37,7 @@ export const PullRequest = (props: Props) => <Icon {...props}><circle cx="4.5" c
 export const Switch = (props: Props) => <Icon {...props}><rect x="1.8" y="4.5" width="12.4" height="7" rx="3.5" /><circle cx="10.7" cy="8" r="1.5" fill="currentColor" /></Icon>;
 export const Ticket = (props: Props) => <Icon {...props}><path d="M2.5 4.5h11v2.2a1.4 1.4 0 0 0 0 2.6v2.2h-11V9.3a1.4 1.4 0 0 0 0-2.6zM9.5 6.5v3" /></Icon>;
 export const Page = (props: Props) => <Icon {...props}><path d="M4 2.5h5L12 5.5v8H4zM6.3 8h3.4M6.3 10.5h3.4" /></Icon>;
+export const Deployed = (props: Props) => <Icon {...props}><rect x="2.5" y="9.5" width="11" height="4" rx="1" /><path d="M8 7.2V2.5M5.8 4.5 8 2.3l2.2 2.2M5 11.5h.1" /></Icon>;
 export const Build = (props: Props) => <Icon {...props}><path d="M5 3.2 12 8l-7 4.8z" /></Icon>;
 export const Chart = (props: Props) => <Icon {...props}><path d="M2.8 13.2h10.4M4.5 10.8V8.5M8 10.8V4.2M11.5 10.8V6.5" /></Icon>;
 export const Thing = (props: Props) => <Icon {...props}><path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5zM2.8 5 8 7.9 13.2 5M8 7.9v5.9" /></Icon>;

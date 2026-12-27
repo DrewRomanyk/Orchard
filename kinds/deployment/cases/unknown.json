@@ -1,0 +1,251 @@
+{
+  "why": "A limit, a missing right and a deleted place leave the last reading, and a commit that GitHub lost is no yes and no no",
+  "steps": [
+    {
+      "ask": {"question":"look","artifacts":[{"id":"github.com/R_kgDOShop/production","contains":["2222222222222222222222222222222222222222"]}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"id":"R_kgDOShop","place":"production","places":["production"],"after":null}},
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": {"login":"kim"},
+              "node": {
+                "name": "shop",
+                "nameWithOwner": "cafe/shop",
+                "url": "https://github.com/cafe/shop",
+                "environment": {"name":"production"},
+                "deployments": {
+                  "totalCount": 1,
+                  "pageInfo": {"hasNextPage":false,"endCursor":"1"},
+                  "nodes": [
+                    {
+                      "databaseId": 9001,
+                      "commitOid": "3333333333333333333333333333333333333333",
+                      "createdAt": "2026-12-20T08:00:00Z",
+                      "task": "deploy",
+                      "latestEnvironment": "production",
+                      "description": null,
+                      "creator": {"__typename":"User","login":"kim","databaseId":7},
+                      "statuses": {"totalCount":1,"nodes":[{"state":"SUCCESS","createdAt":"2026-12-20T08:01:00Z","environmentUrl":""}]}
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/compare/2222222222222222222222222222222222222222...3333333333333333333333333333333333333333?per_page=1&page=2",
+          "status": 200,
+          "body": {"status":"ahead","files":[]}
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/R_kgDOShop/production",
+          "reading": {
+            "title": "production of shop",
+            "link": "https://github.com/cafe/shop/deployments/production",
+            "place": "github.com/cafe/shop",
+            "version": "3333333333333333333333333333333333333333",
+            "fields": {
+              "state": "runs",
+              "commit": "3333333333333333333333333333333333333333",
+              "since": "2026-12-20T08:01:00Z",
+              "address": null,
+              "went_back": null,
+              "newest": "succeeded",
+              "environment": "production",
+              "repository": "cafe/shop"
+            },
+            "contains": [
+              {
+                "version": "2222222222222222222222222222222222222222",
+                "is": "yes",
+                "says": "Deployment 9001 with commit 3333333 is there, and its history has this change.",
+                "link": "https://github.com/cafe/shop/compare/2222222222222222222222222222222222222222...3333333333333333333333333333333333333333"
+              }
+            ],
+            "entries": [
+              {
+                "id": "deployment-9001",
+                "type": "deployment",
+                "by": {"name":"kim","id":"github.com/7"},
+                "text": "Succeeded: 3333333",
+                "at": "2026-12-20T08:00:00Z",
+                "about": "3333333333333333333333333333333333333333",
+                "link": "https://github.com/cafe/shop/commit/3333333333333333333333333333333333333333"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"github.com/R_kgDOShop/production","contains":["2222222222222222222222222222222222222222"]}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"id":"R_kgDOShop","place":"production","places":["production"],"after":null}},
+          "status": 403,
+          "headers": {"date":"Fri, 25 Dec 2026 09:00:00 GMT","x-ratelimit-remaining":"0","x-ratelimit-reset":"1798191000"},
+          "body": {"message":"API rate limit exceeded for user ID 7."}
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/R_kgDOShop/production",
+          "unknown": "GitHub answers this account no more questions for a while, because there were too many.",
+          "notBefore": "2026-12-25T09:30:00.000Z"
+        }
+      ]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"github.com/R_kgDOShop/production","contains":["2222222222222222222222222222222222222222"]}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"id":"R_kgDOShop","place":"production","places":["production"],"after":null}},
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": {"login":"kim"},
+              "node": {"name":"shop","nameWithOwner":"cafe/shop","url":"https://github.com/cafe/shop","environment":{"name":"production"},"deployments":null}
+            },
+            "errors": [{"type":"FORBIDDEN","path":["node","deployments"],"message":"Resource not accessible by personal access token"}]
+          }
+        }
+      ],
+      "answers": [{"id":"github.com/R_kgDOShop/production","unknown":"GitHub does not show the deployments of this repository. This account may not read them."}]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"github.com/R_kgDOShop/production","contains":["2222222222222222222222222222222222222222"]}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"id":"R_kgDOShop","place":"production","places":["production"],"after":null}},
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": {"login":"kim"},
+              "node": {
+                "name": "shop",
+                "nameWithOwner": "cafe/shop",
+                "url": "https://github.com/cafe/shop",
+                "environment": null,
+                "deployments": {
+                  "totalCount": 1,
+                  "pageInfo": {"hasNextPage":false,"endCursor":"1"},
+                  "nodes": [
+                    {
+                      "databaseId": 9001,
+                      "commitOid": "3333333333333333333333333333333333333333",
+                      "createdAt": "2026-12-20T08:00:00Z",
+                      "task": "deploy",
+                      "latestEnvironment": "production",
+                      "description": null,
+                      "creator": {"__typename":"User","login":"kim","databaseId":7},
+                      "statuses": {"totalCount":1,"nodes":[{"state":"SUCCESS","createdAt":"2026-12-20T08:01:00Z","environmentUrl":""}]}
+                    }
+                  ]
+                }
+              }
+            },
+            "errors": [{"type":"NOT_FOUND","path":["node","environment"],"message":"Could not resolve to an Environment with the name production"}]
+          }
+        }
+      ],
+      "answers": [{"id":"github.com/R_kgDOShop/production","unknown":"GitHub does not show this place any more. It was deleted, or this account may not see it."}]
+    },
+    {
+      "ask": {"question":"look","artifacts":[{"id":"github.com/R_kgDOShop/production","contains":["2222222222222222222222222222222222222222"]}]},
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {"variables":{"id":"R_kgDOShop","place":"production","places":["production"],"after":null}},
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": {"login":"kim"},
+              "node": {
+                "name": "shop",
+                "nameWithOwner": "cafe/shop",
+                "url": "https://github.com/cafe/shop",
+                "environment": {"name":"production"},
+                "deployments": {
+                  "totalCount": 1,
+                  "pageInfo": {"hasNextPage":false,"endCursor":"1"},
+                  "nodes": [
+                    {
+                      "databaseId": 9001,
+                      "commitOid": "3333333333333333333333333333333333333333",
+                      "createdAt": "2026-12-20T08:00:00Z",
+                      "task": "deploy",
+                      "latestEnvironment": "production",
+                      "description": null,
+                      "creator": {"__typename":"User","login":"kim","databaseId":7},
+                      "statuses": {"totalCount":1,"nodes":[{"state":"SUCCESS","createdAt":"2026-12-20T08:01:00Z","environmentUrl":""}]}
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/cafe/shop/compare/2222222222222222222222222222222222222222...3333333333333333333333333333333333333333?per_page=1&page=2",
+          "status": 404,
+          "body": {"message":"Not Found","status":"404"}
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/R_kgDOShop/production",
+          "reading": {
+            "title": "production of shop",
+            "link": "https://github.com/cafe/shop/deployments/production",
+            "place": "github.com/cafe/shop",
+            "version": "3333333333333333333333333333333333333333",
+            "fields": {
+              "state": "runs",
+              "commit": "3333333333333333333333333333333333333333",
+              "since": "2026-12-20T08:01:00Z",
+              "address": null,
+              "went_back": null,
+              "newest": "succeeded",
+              "environment": "production",
+              "repository": "cafe/shop"
+            },
+            "contains": [
+              {
+                "version": "2222222222222222222222222222222222222222",
+                "is": "cannot_tell",
+                "says": "GitHub cannot compare this change with deployment 9001 with commit 3333333. It does not know one of the commits any more, it is of another repository, or this account may not read the code."
+              }
+            ],
+            "entries": [
+              {
+                "id": "deployment-9001",
+                "type": "deployment",
+                "by": {"name":"kim","id":"github.com/7"},
+                "text": "Succeeded: 3333333",
+                "at": "2026-12-20T08:00:00Z",
+                "about": "3333333333333333333333333333333333333333",
+                "link": "https://github.com/cafe/shop/commit/3333333333333333333333333333333333333333"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

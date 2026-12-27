@@ -32,6 +32,7 @@ switch-file/
 | `actions` | What can be changed outside, see [below](#actions) |
 | `creates` | Optional. It can open a new one, see [Create](#create). |
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
+| `contains` | Optional, `true`. The kind can say whether one [contains a change](#whether-it-contains-a-change) that was made elsewhere, such as whether what runs somewhere has a merge in it. |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
 | `reaches` | What it reads and changes outside of its folder, in words for the owner |
 | `token` | Optional. An installed program that prints a token, such as `["gh", "auth", "token"]`. Orchard runs it once for each question. If that fails, the kind runs without `ORCHARD_TOKEN`, so say in plain words what it cannot do then, and name the server in the command if it has several sign-ins. If the kind talks to several servers, the program has to know whose token that is and gets the others itself. It never sends the token of one server to another. **Only the `token` command can reach a system keyring,** because the program inherits nothing of the owner's session. A sign-in that is kept there fails for the program, so let it say that in plain words. |
@@ -69,6 +70,7 @@ For a rule, Orchard checks again and saves the operation and decision time toget
 - With `place`, `found`, `made` and each `reading` can have `place`, one line of 300 characters at most. **It names a repository, a project or a file, with its server,** because `acme/site` alone could be on two of them. Leave it out if you do not know it. With the `place` of `found`, the page names before the link only what the owner let happen there, and without it whatever could happen at any place, also if readings before said none. If the first reading then says another place, that counts as [a renaming](#what-is-different-for-the-owner).
 - With `settings`, `act`, `did_it`, `moment` and each artifact of a `look` have `settings`, with all of them filled in for this artifact's place. So two artifacts of one question can have different ones. Until `found` or the first reading names a place, those for everywhere count. If the place has others, Orchard looks a second time before it keeps anything.
 - With `parts`, an artifact of a `look` can have `follow`: `[{"name":"acme/merge","version":"9c1d…","own":true}]`, 16 at most. The `reading` then has [`parts`](#the-parts-of-a-reading): what is known about exactly those.
+- With `contains`, an artifact of a `look` can have `contains`: `["9c1d…"]`, 16 at most. The `reading` then has [`contains`](#whether-it-contains-a-change): an answer for each of them.
 - With `later` at an action, `did` can have `"asked":true`. The change itself [comes later](#an-action-whose-outcome-comes-later) then.
 
 **`find` makes the ID.** Take one that never changes, because the ID and the installed kind are what makes an artifact the same one. If a repository can be renamed, its number is the ID and its name is not. The same text after a renaming has to find the same ID.
@@ -166,6 +168,27 @@ An entry that is about an older version than the present one does not end a wait
 - A step is **reached** once every condition of one of its lists holds. The conditions are those of a [rule](#who-may-trigger-it), so they are about closed fields. What nobody knows is not reached.
 - Each step stands for itself, and an earlier one can still be open. **Once the last one is reached, all are:** nobody waits for the checks of what is merged.
 - `shows` names a field whose value stands with the step.
+
+## Whether it contains a change
+
+Merged is not live. Some artifacts carry the changes of others: a deployment, a release, a package, an image. Whoever waits for a change to be there needs an answer about **this** change, and no field can give it, because a field says one thing for everybody. So Orchard names the changes, and the kind answers for each.
+
+```json
+"contains": [{ "version": "9c1d…", "is": "yes", "says": "Deployment 7 with commit 4e2a… is there, and its history has this change.", "link": "https://…" }]
+```
+
+- **What Orchard asks about** are the commits that the merges of the linked tasks made, those of open tasks first and the newest first, 16 at most. It asks nothing as long as nothing is merged. A finished task is looked at until the answer is yes, and for 7 days after the last change.
+- **`yes` and `no` need proof.** Compare the content or the history, never the time: something newer can lack a change. If several things may be there, a yes holds for each of them and a no for each of them. Everything else is `cannot_tell`, with the reason in `says`. **Whoever acts on a yes treats `cannot_tell` like a no.**
+- `says` names what the answer rests on. It is text of others, so the owner reads it and no agent gets it.
+- **It is a part of the reading and no question of its own,** so an answer never belongs to another state than the fields beside it, and it has the number of that reading. It counts for that look only. If a later look cannot read the artifact, or it is gone, each answer becomes `cannot_tell`. Whoever wants to act looks anew before that.
+- A change that the program leaves out is `cannot_tell`. An answer about one that nobody asked about, or two about the same one, make the reading unusable.
+
+| Event | `suggests` | When |
+|---|---|---|
+| `change.arrived` | `batch` | It is a yes now, and the last clear answer was a no, or there was none |
+| `change.left` | `wake` | It is a no now, and the last clear answer was a yes. Something was taken back, or an older state is there again. |
+
+Only the tasks hear of it that made this change. `cannot_tell` is no news, and the next clear answer is compared with the last clear one. As with fields, the first reading is the state and no news, and so is the first one after another version of the kind. No kind can have these names, because of the dot.
 
 ## News for a task
 
@@ -675,6 +698,6 @@ Tests try every way out that we know, in Chrome and in Safari’s engine ([the l
 - `HOME` is an empty folder, so a case never rests on what is on your computer. If your `node` or `python3` is a small script that looks for the real one in your home, name the folder of the real one in `PATH`. `ORCHARD_TOKEN` is `a-recorded-token`.
 - An input that [names an entry](#an-input-that-names-an-entry) is checked in `act` and in proposals once the case has looked at that artifact, against what its looks have read and what is not known to be gone.
 - `events` are those of all artifacts of a look. Without it the case says that there are none.
-- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, for `creates` a `did` and a `refused`, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`.
+- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, for `creates` a `did` and a `refused`, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`. With `contains` it also needs each of the three answers, `change.arrived` and `change.left`.
 
 A yes from `check-kind` says that Orchard and the kind understand each other. It does not say that the kind is harmless.

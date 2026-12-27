@@ -835,6 +835,7 @@ fn outside() -> ArtifactToRead {
         state: one.state,
         read_at: one.read_at,
         facts: vec![],
+        contains: vec![],
         linked: vec![],
         events: vec![],
         actions: vec![],

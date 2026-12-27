@@ -332,7 +332,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- owner had on screen. `in_a_row` counts what rules allowed here since the owner did something about
 -- it. `none_of_more` is 1 if that reading had no entry and said that there are more. `place` is what
 -- that reading said, and `place_before` another one that counted, until the owner confirms the new one.
--- `parts` is there if that reading said something about named parts. All times are Unix milliseconds.
+-- `parts` is there if that reading said something about named parts, and `contains` if its kind can say
+-- whether it has the change of a task in it, with an answer for each that was asked. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -364,6 +365,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     place TEXT,
     place_before TEXT,
     parts TEXT CHECK (json_valid(parts)),
+    contains TEXT CHECK (json_valid(contains)),
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),

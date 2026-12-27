@@ -59,7 +59,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `build-on-others` | The same |
 | `one-tap` | The same |
 | `tries-again` | The same |
-| `open-as-an-artifact` | The same, and Node |
+| `open-as-an-artifact`, `merged-is-live` | The same, and Node |
 | `ask-to-open` | The same, and Node |
 | `show-proof` | The same, and Node |
 | `private-tools` | The same |
