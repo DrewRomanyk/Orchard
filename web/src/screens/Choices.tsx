@@ -51,10 +51,10 @@ const Shown = ({ name, project, detail }: { name: string; project?: Project; det
 );
 
 /** Chooses one project of several. Without `value` nothing is chosen yet. */
-export function ProjectChoice({ projects, value, disabled = false, onChange, className }: { projects: Project[]; value: Project | undefined; disabled?: boolean; onChange: (id: string) => void; className?: string }) {
+export function ProjectChoice({ id, projects, value, disabled = false, onChange, className }: { id?: string; projects: Project[]; value: Project | undefined; disabled?: boolean; onChange: (id: string) => void; className?: string }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger disabled={disabled} aria-label={value ? `Project: ${plain(value.name)}` : "Project: none yet"} render={<Button variant="ghost" className={cn("max-w-full min-w-0 shrink text-muted-foreground", className)} />}>
+      <DropdownMenuTrigger id={id} disabled={disabled} aria-label={value ? `Project: ${plain(value.name)}` : "Project: none yet"} render={<Button variant="ghost" className={cn("max-w-full min-w-0 shrink text-muted-foreground", className)} />}>
         {value ? <ProjectLine of={value} /> : "Pick a project"}<ChevronDown />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="max-w-[min(24rem,calc(100vw-1rem))]">

@@ -7,6 +7,8 @@ export interface Hit {
   /** Where it leads. */
   to: string;
   name: string;
+  /** It is this project, or a page of it that its name stands in. */
+  of?: Project;
   /** The project of a task or an initiative. */
   beside?: Project;
   /** Of a task, such as `RGW-14`. */
@@ -111,10 +113,10 @@ export function find(query: string, { projects = [], tasks = [], initiatives, th
   const done = (task: TaskSummary) => (["done", "dropped"].includes(states?.get(task.id) ?? "") ? .5 : 0);
   return [
     ...group("Start", best(start, ([one, more]) => rank(one.name, more)).map(([one]) => one)),
-    ...group("Projects", best(projects, (project) => rank(project.name, project.identity.key)).map(({ id, name }) => ({ to: href(["projects", id]), name })), 6),
-    ...group("Settings of projects", best(settings, ({ name }) => rank(name, "settings checks branch commands")).map(({ id, name }) => ({ to: href(["projects", id, "settings"]), name: `Settings of ${name}` })), 6),
-    ...group("Who accepts results", best(near, ({ name }) => rank(`Who accepts results in ${name}`, "approve decide")).map(({ id, name }) => ({ to: href(["projects", id, "accepts"]), name: `Who accepts results in ${name}` })), 6),
-    ...group("Leads", best(leads, ({ name }) => rank(`The Lead of ${name}`, "write message talk ask")).map(({ id, name }) => ({ to: href(["projects", id, "lead"]), name: `The Lead of ${name}` })), 6),
+    ...group("Projects", best(projects, (project) => rank(project.name, project.identity.key)).map((of) => ({ to: href(["projects", of.id]), name: of.name, of })), 6),
+    ...group("Settings of projects", best(settings, ({ name }) => rank(name, "settings checks branch commands")).map((of) => ({ to: href(["projects", of.id, "settings"]), name: `Settings of ${of.name}`, of })), 6),
+    ...group("Who accepts results", best(near, ({ name }) => rank(`Who accepts results in ${name}`, "approve decide")).map((of) => ({ to: href(["projects", of.id, "accepts"]), name: `Who accepts results in ${of.name}`, of })), 6),
+    ...group("Leads", best(leads, ({ name }) => rank(`The Lead of ${name}`, "write message talk ask")).map((of) => ({ to: href(["projects", of.id, "lead"]), name: `The Lead of ${of.name}`, of })), 6),
     ...group("Initiatives", best(initiatives?.value ?? [], (one) => rank(one.name, of.get(one.projectId)?.name)).map(({ id, name, projectId }) => {
       const beside = of.get(projectId);
       return { to: href(["initiatives", id]), name, ...(beside && { beside }) };

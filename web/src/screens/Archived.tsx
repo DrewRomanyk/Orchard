@@ -6,7 +6,7 @@ import { cardVariants } from "../components/card.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
 import { Close } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
-import { Inert, OneLine } from "../text/Text.tsx";
+import { Inert } from "../text/Text.tsx";
 import { Act, Field, Missing, Place, Title, Wait, When } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
@@ -187,7 +187,7 @@ export function ArchivedProjects() {
         {all.map((one) => (
           <li key={one.id} className="flex min-h-13.5 flex-wrap items-center gap-x-4 gap-y-2 py-2">
             <div className="min-w-0 flex-[1_1_14rem]">
-              <p className="flex font-semibold"><OneLine text={one.name} /></p>
+              <p className="flex font-semibold"><ProjectLine of={one} /></p>
               <p className="text-sm text-muted-foreground"><When at={one.at} />, {count(one.tasks, "task")}</p>
             </div>
             <div className="flex flex-wrap items-start gap-1.5"><BringBack project={one} quiet /><Delete project={one} /></div>
@@ -209,7 +209,7 @@ function Delete({ project }: { project: ArchivedProject }) {
       <DialogTrigger render={<Button variant="ghost" size="sm" className="touch:min-h-touch" />}>Delete…</DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Delete <Inert text={name} />?</DialogTitle>
+          <DialogTitle>Delete <ProjectName of={project} />?</DialogTitle>
           <DialogDescription>
             {tasks > 0 ? `${count(tasks, "task")} and all conversations go` : "All conversations go"}, with everything else that Orchard has of it. Only a copy from before an upgrade still has them. Your repository stays as it is.
           </DialogDescription>
@@ -237,7 +237,7 @@ export function NoProject({ id }: { id: string }) {
   if (!one) return all.value || all.refusal ? <Missing title="This project does not exist" /> : null;
   return (
     <div className="mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] justify-items-start gap-3 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
-      <Title name={one.name} className="font-sans text-xl font-bold tracking-tight"><Inert text={one.name} /> is archived</Title>
+      <Title name={one.name} className="font-sans text-xl font-bold tracking-tight"><ProjectName of={one} /> is archived</Title>
       <p>Archived <When at={one.at} />, with {count(one.tasks, "task")}. It comes back paused. No agent starts. Checks and accepted branches go on.</p>
       <BringBack project={one} />
     </div>

@@ -43,6 +43,11 @@ test("there is one way to draw a project", () => {
   const src = new URL("../../src/", import.meta.url);
   const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => /\.tsx$/.test(file) && file !== "ui/project.tsx");
   const second = files.filter((file) => /<(Inert|OneLine|OneName)[^>]* text=\{(project|projects|known|its\.project|one\.project)!?(\?)?(\.name)?[ }?]/.test(readFileSync(new URL(file, src), "utf8")));
+  // Handed on as a mere text, where the page has the project itself.
+  const handed = files.flatMap((file) => [...readFileSync(new URL(file, src), "utf8").matchAll(/ (\w+)=\{(?:project|its\.project)\.name\}/g)].map(([, to]) => `${file} ${to}`));
+  assert.deepEqual(handed.filter((one) => !one.endsWith(" name")), [], "`name` is what the tab of the browser says");
+  const archived = readFileSync(new URL("screens/Archived.tsx", src), "utf8");
+  assert.doesNotMatch(archived, /<(Inert|OneLine)[^>]* text=\{(one\.)?name\}/);
   // Only for a project that is not there any more, of which nothing but the name is known.
   assert.deepEqual(second, ["screens/TryIt.tsx"]);
   const lists = files.filter((file) => /<select/.test(readFileSync(new URL(file, src), "utf8")) && /projects\.map\(.*<option/.test(readFileSync(new URL(file, src), "utf8")));

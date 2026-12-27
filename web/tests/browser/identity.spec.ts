@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, pickProject, projectChoice, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, pick, pickProject, projectChoice, sidebar, test, type Orchard } from "./orchard.ts";
 
 // A project has an icon, a color and a key, and every place that names it shows them the same way.
 
@@ -144,7 +144,10 @@ test("a task is found by its short name and opened by an address with it, also w
 test("a form names its project with its icon, and the keyboard picks another", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/write");
   await expect(projectChoice(page).locator("[data-mark=box]")).toBeVisible();
-  await projectChoice(page).focus();
+  await page.getByText("Project", { exact: true }).click();
+  await expect(page.getByRole("menuitemradio")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(projectChoice(page)).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menuitemradio")).toHaveCount(2);
   await audit(page);
@@ -152,6 +155,31 @@ test("a form names its project with its icon, and the keyboard picks another", a
   await expect(projectChoice(page)).toBeFocused();
   await pickProject(page, "Orchard");
   await expect(projectChoice(page).locator("[data-mark=leaf]")).toBeVisible();
+});
+
+test("the search shows a project and its pages with its icon", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard");
+  for (const [words, row] of [["orchard", "Orchard"], ["settings orchard", "Settings of Orchard"], ["who accepts", "Who accepts results in Orchard"], ["lead orchard", "The Lead of Orchard"]] as const) {
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByRole("combobox", { name: "Search" }).fill(words);
+    await expect(page.getByRole("option", { name: row, exact: true }).locator("[data-mark=leaf]")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Search" })).toHaveCount(0);
+  }
+});
+
+test("an archived project looks as it did, also where it is deleted", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack");
+  await pick(page, "Archive");
+  await expect(page.getByRole("region", { name: "Just archived" }).locator("[data-mark=box]")).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-pack`);
+  await expect(title(page).locator("[data-mark=box]")).toBeVisible();
+  await page.goto(`${orchard.url}#/projects`);
+  const row = page.getByRole("region", { name: "Archived" }).getByRole("listitem");
+  await expect(row.locator("[data-mark=box]")).toBeVisible();
+  await row.getByRole("button", { name: "Delete…" }).click();
+  await expect(page.getByRole("dialog", { name: "Delete Engineering pack?" }).locator("[data-mark=box]")).toBeVisible();
+  await audit(page);
 });
 
 test("the path above a task leaves its project a name, also on a narrow phone", async ({ page, orchard }) => {

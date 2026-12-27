@@ -3,6 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { ChangeInitiative, Initiative, InitiativeSummary, NewInitiative, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { Day, Fields, HALF_A_DAY, useEdit } from "../ui/form.tsx";
 import { Act, Facts, Field, Missing, Title, Unsure, WaitPage } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
@@ -37,11 +38,11 @@ const missing = ({ name, goal, reachedWhen }: Aim, half: boolean) =>
   : half ? HALF_A_DAY
   : over("The name", name, NAME) ?? over("The goal", goal, TEXT) ?? over("How one sees that it is reached", reachedWhen, TEXT);
 
-function Page({ to, back, title, name, children }: { to: string; back: string; title: ReactNode; name: string; children: ReactNode }) {
+function Page({ to, back, title, name, children }: { to: string; back: ReactNode; title: ReactNode; name: string; children: ReactNode }) {
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
       <div className="grid gap-1">
-        <p className="text-sm"><a className="text-primary" href={to}><Inert text={back} /></a></p>
+        <p className="text-sm"><a className="text-primary" href={to}>{back}</a></p>
         <Title name={name} className="font-sans text-xl font-bold tracking-normal">{title}</Title>
       </div>
       {children}
@@ -91,7 +92,7 @@ function Create({ project }: { project: Project }) {
     keep(same(next, EMPTY) ? undefined : next);
   };
   return (
-    <Page to={href(["projects", project.id])} back={project.name} name="New initiative" title="New initiative">
+    <Page to={href(["projects", project.id])} back={<ProjectName of={project} />} name="New initiative" title="New initiative">
       <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
       <Fields change={change} unsure={unsure}><AimFields aim={aim} set={set} half={setHalf} /></Fields>
       {unsure && <Unsure at={path} what="initiative" where="the project" />}

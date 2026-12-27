@@ -245,7 +245,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
       <fieldset className="whole" disabled={change.busy || unsure}>
       {(here ? projects.length > 1 : begun) && (
         <Field label="Project">
-          {(ids) => <span {...ids}><ProjectChoice projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="border border-input text-foreground touch:min-h-touch" /></span>}
+          {(ids) => <ProjectChoice {...ids} projects={projects} value={here ? projects.find((one) => one.id === projectId) : undefined} onChange={move} className="border border-input text-foreground touch:min-h-touch" />}
         </Field>
       )}
       <Field label="Title">
