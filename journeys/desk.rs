@@ -153,6 +153,7 @@ impl Desk {
             workflow: "feature",
             snapshot: "{}",
             phases: &PHASES.map(phase),
+            initiative: None,
         };
         self.store.create_task(tap(), task, began).await
     }

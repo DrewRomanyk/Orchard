@@ -347,6 +347,7 @@ impl Team {
             workflow: "feature",
             snapshot: "{}",
             phases: &[phase("build"), phase("review"), phase("polish")],
+            initiative: None,
         };
         let task = done(self.one.create_task(tap(), task, None).await?);
         done(self.approve(tap(), &task, 1, 0, &[]).await?);
@@ -1520,6 +1521,7 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
             shares_agent: false,
             skills: &["review".into()],
         }],
+        initiative: None,
     };
     let draft = done(team.one.create_task(named("draft"), new, None).await?);
     let repeated = team.two.create_task(named("draft"), new, None).await?;

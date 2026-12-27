@@ -43,10 +43,9 @@ export function whereIs([first = "", id, more]: string[], { projects, tasks, thr
     return its.length ? [...project(initiatives.value?.find((one) => one.id === id)?.projectId), ...its, ...(more === "change" ? [own("Change", href(["initiatives", id!, "change"]))] : [])] : [];
   }
   if (first === "threads") {
-    const all = own("Threads", href(["threads"]));
-    if (id === undefined) return [all];
-    if (id === "new") return [all, own("New thread", href(["threads", "new"]))];
-    return [all, ...(threads ?? []).filter((one) => one.id === id).map((one): Step => ({ name: one.begins, to: href(["threads", one.id]) })), ...(more === "task" ? [own("Turn into a task", href(["threads", id, "task"]))] : [])];
+    // All of them stand in the sidebar, so there is no page above one.
+    return id === undefined || id === "new" ? [own("New thread", href(["threads", "new"]))]
+      : (threads ?? []).filter((one) => one.id === id).map((one): Step => ({ name: one.begins, to: href(["threads", one.id]) }));
   }
   if (first === "projects") {
     const all = own("Projects", href(["projects"]));

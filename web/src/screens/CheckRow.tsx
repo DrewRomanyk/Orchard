@@ -22,7 +22,7 @@ export function CheckRow({ n, check, written, edit, remove, children }: {
       also={<Button variant="ghost" size="icon" aria-label={`Remove ${name}`} title="Remove" onClick={remove}><Close /></Button>}>
       {() => (
         <>
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+          <div className="grid gap-3 @lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
             <div className="field">
               <label htmlFor={`check-${check.id}`}>Name of check {n}</label>
               <input id={`check-${check.id}`} value={check.name} autoComplete="off" onChange={(e) => edit({ name: e.target.value })} />

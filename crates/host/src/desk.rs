@@ -843,6 +843,9 @@ told! {
         state: Option<TalkState>,
         #[serde(skip_serializing_if = "Option::is_none")]
         thread: Option<HandedThread>,
+        /// Where the owner wants what they ask for.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        initiative: Option<Id>,
     }
 
     struct HandedThread { thread_id: Id, newest: i64, }
