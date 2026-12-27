@@ -177,6 +177,15 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **The mark stands at the test,** because a list elsewhere is forgotten. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) reads it. A test that would run nowhere without it fails the repository check.
 - **The price:** a fault that only a Mac shows in a test without the mark is seen by the whole run on a Mac, once a night, and not before the merge.
 
+## After a repair
+
+**A joint commit that was repaired runs only what failed and what the repair can reach.** The owner decided this on 2026-12-26, because five repairs of one line each had cost an evening of whole runs. [First tasks](../first-tasks/README.md#after-a-repair) says how to use it.
+
+- **Each step names the commit where it really ran,** and is compared with that one, never with a result that only took it over. So a chain of results cannot lose a change on its way.
+- **`merge` looks at that commit too.** It takes a step only if the result there says that it ran on that very commit and passed. A step that failed, did not run or stands in no result stops the merge.
+- **A program counts only if its report names it.** A good exit code is not enough, and if nobody can tell which tests failed, all of that step did.
+- **The price:** the table of what a file can reach has to be right, where before a hole in it only made `--changed` weaker. The whole run on a Mac each night finds one that is wrong, after the merge.
+
 ## Left open
 
 - Checks have no network. On a Mac a test that opens a port needs [the owner's choice for that check](011-changing-checks.md#this-computers-own-network). A project's checks should be separate commands, so that one that cannot run here hides no other.
