@@ -218,8 +218,8 @@ impl Orchard {
 
 fn remove(home: PathBuf) -> orchard_runner::Result<()> {
     match std::fs::symlink_metadata(&home) {
-        Err(_) => Ok(()),
-        Ok(_) => orchard_runner::remove(&home),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => orchard_runner::remove(&home),
     }
 }
 

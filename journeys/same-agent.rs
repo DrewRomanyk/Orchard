@@ -89,6 +89,14 @@ impl Story {
         (agent.into(), orchard.log_text(part))
     }
 
+    /// Verify and Review say what they remember, and find nothing.
+    fn script_the_others(&self) {
+        let review = format!("recall\n{CLEAR}");
+        self.place.script("review", &review);
+        let verify = review.replace(", \"review\": \"clear\"", "");
+        self.place.script("verify", &verify);
+    }
+
     fn conversations(&self) -> Vec<PathBuf> {
         let kept = self.place.data().join("private/conversations");
         let all = fs::read_dir(kept).into_iter().flatten();
@@ -173,6 +181,7 @@ fn whoever_is_asked_for_changes_still_knows_what_it_did() {
     use std::os::unix::fs::PermissionsExt;
     let mode = fs::metadata(kept).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
+    story.script_the_others();
     orchard.accept(&story.task, PART, true);
     orchard.accept_all(&story.task);
     story.until_kept(0);
@@ -373,11 +382,7 @@ fn a_new_design_or_another_model_gets_a_new_agent() {
 fn a_review_never_goes_on_in_the_conversation_of_the_work() {
     let (story, orchard) = Story::with_a_result();
     orchard.accept(&story.task, PART, true);
-    let reviews = format!("recall\n{CLEAR}");
-    story.place.script("review", &reviews);
-    story
-        .place
-        .script("verify", &reviews.replace(", \"review\": \"clear\"", ""));
+    story.script_the_others();
     let phases = orchard.task(&story.task)["phases"].clone();
     for part in phases.as_array().unwrap().iter().skip(1) {
         let name = text(&part["name"]);

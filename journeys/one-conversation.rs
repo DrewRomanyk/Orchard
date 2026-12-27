@@ -65,6 +65,8 @@ impl Hosts {
     async fn works(&self, worker: &Worker) -> Result<()> {
         let name = format!("talk-{}", worker.generation);
         self.one.name_conversation(worker, &name).await?;
+        // The first name holds, so nobody can lead a later run to another conversation.
+        self.one.name_conversation(worker, "another").await?;
         self.one.read_its_brief(worker).await?;
         self.one.name_model(worker, &named("big")).await?;
         Ok(())
@@ -271,6 +273,8 @@ async fn only_whoever_worked_goes_on() -> Result<()> {
     // This one never got as far as an agent, so nothing changed.
     let third = hosts.next(&second).await?;
     hosts.over(&third, Ending::Failed).await?;
+    let decided = hosts.one.decide_agent(&third, ME).await?;
+    assert_eq!(decided, None, "it is over");
     let fourth = hosts.next(&third).await?;
     let decided = hosts.one.decide_agent(&fourth, ME).await?.unwrap();
     assert_eq!(decided.agent, Agent::Same);

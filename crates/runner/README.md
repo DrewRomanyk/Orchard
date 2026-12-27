@@ -97,7 +97,7 @@ A whole answer can still fill the memory of a model: Codex dropped one of 1.5 MB
 |---|---|---|
 | Goes on with | `codex exec … resume ID -` | `--resume ID` |
 | The ID | Codex names it in its first line | Orchard chooses it with `--session-id` |
-| Kept in | `~/.codex/sessions`. For an account that is paid by use, in Orchard's private folder of this conversation. | `~/.claude/projects`, for its owner only. Paid by use: as with Codex. |
+| Kept in | `~/.codex/sessions`, where Codex lets other accounts of the computer read if your home folder does. For an account that is paid by use, in Orchard's private folder of this conversation. | `~/.claude/projects`, for its owner only. Paid by use: as with Codex. |
 | Removed by | `codex delete --force ID`. Orchard then asks whether it is gone. | Orchard, by the ID in the names of the files, because no command removes a single one. Claude Code itself does it after 30 days. |
 | Another folder, other rights, another token | Those of the new run hold | Those of the new run hold, but the first system prompt stays |
 | Two at once | The second one is refused | **Both run.** Only Orchard prevents it. |
