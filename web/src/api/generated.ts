@@ -2744,8 +2744,9 @@ export type Phase = {
   /**
    * The run whose agent goes on here, with the model that it had, unless the owner chooses another
    * account or model. Its tool can still refuse, and then a new one takes over. Also there while the
-   * step has to wait for the one before. Absent once it is done, and if a new one surely begins. Only
-   * that its conversation is too long shows at the start, because measuring that reads all of it.
+   * step has to wait for the one before. Absent once it is done, and if it is known that a new one begins.
+   * Some reasons show only at the start, such as a conversation that is too long, or another person
+   * signed in since.
    */
   sameAgent?: RunOfTask,
 };

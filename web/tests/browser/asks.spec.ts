@@ -286,7 +286,7 @@ test("what starts by itself begins with the agent of its phase too", async ({ pa
 test("each phase that starts by itself has the model that its own agent begins with", async ({ page, orchard }) => {
   const { mock } = orchard;
   goesOnWithClaude(orchard);
-  const [build] = mock.phase("t-logs-build");
+  const [build, task] = mock.phase("t-logs-build");
   build.sameAgent!.model = "claude-opus-5-6";
   mock.offers.set("acc-claude", [{ name: "sonnet", standsFor: "claude-sonnet-5-6", isDefault: true, efforts: ["low"] }, { name: "opus", standsFor: "claude-opus-5-6", efforts: ["low"] }]);
   await orchard.open("tasks/t-logs");
@@ -304,6 +304,16 @@ test("each phase that starts by itself has the model that its own agent begins w
   await takes(offer, /Claude Code/);
   await offer.getByRole("radio", { name: "opus", exact: true }).check();
   await expect(offer.getByText(/Review starts with/)).toHaveCount(0);
+
+  // The other way round, the line of the one that goes on says what a new agent would take.
+  const after = task.phaseDetails.at(-1)!;
+  after.sameAgent = build.sameAgent!;
+  delete build.sameAgent;
+  mock.changed([task.id]);
+  await page.reload();
+  const again = await more(page, "Let phases start by themselves…");
+  await expect(again).toContainText("Review starts with Claude Code, Opus 5.6, on your Claude plan.");
+  await expect(again.getByText("If it cannot go on, a new agent takes over with Sonnet 5.6.")).toHaveCount(1);
 });
 
 test("a chosen short name counts as what it stands for today, also for the agent that goes on", async ({ page, orchard }) => {
