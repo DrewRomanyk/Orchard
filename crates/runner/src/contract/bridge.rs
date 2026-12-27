@@ -1,7 +1,7 @@
 use std::{
     ffi::OsString,
     fs::{self, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, PipeReader, Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
         unix::fs::{MetadataExt, OpenOptionsExt},
@@ -18,8 +18,8 @@ use rustix::{
     process::{Pid, WaitId, WaitIdOptions, geteuid, waitid},
 };
 
-use super::{Answer, Ask, LONGEST_LINE, Limit, NoAnswer, Request};
-use crate::{group::spawning, text::plain};
+use super::{Answer, Ask, LONGEST_LINE, Limit, NoAnswer, Request, rules};
+use crate::{group::spawning_heard, text::plain};
 
 /// How long it takes at most to notice that a call was given up or that its program ended.
 const TICK: Duration = Duration::from_millis(20);
@@ -54,14 +54,36 @@ impl Ask for Bridge {
         line.push(b'\n');
         let mut call =
             Call::start(self).map_err(|error| NoAnswer::NotStarted(error.to_string()))?;
-        let (said, status) = call.run(&line, limit)?;
-        let ended = status.map_err(|error| NoAnswer::Died(error.to_string()))?;
-        // Also after an answer, because nobody knows what it still wanted to do.
-        if !ended.success() {
-            return Err(NoAnswer::Died(
-                self.keeps(&call.log, format!("It ended with {ended}.")),
-            ));
+        let said = call.run(&line, limit)?;
+        if !call.waits {
+            self.succeeded(&mut call)?;
         }
+        let answer = self.read(&said, &call.log)?;
+        if !fits(request, &answer) {
+            return Err(rules::ANOTHER_CALL);
+        }
+        // Whoever says that nothing was started leaves nothing.
+        if call.waits && !answer.is_refused() {
+            call.let_go();
+            self.succeeded(&mut call)?;
+        }
+        Ok(answer)
+    }
+}
+
+impl Bridge {
+    /// Also after an answer, because nobody knows what a program that fails still wanted to do.
+    fn succeeded(&self, call: &mut Call) -> Result<(), NoAnswer> {
+        let ended = call.end().map_err(|why| NoAnswer::Died(why.to_string()))?;
+        match ended.success() {
+            true => Ok(()),
+            false => Err(NoAnswer::Died(
+                self.keeps(&call.log, format!("It ended with {ended}.")),
+            )),
+        }
+    }
+
+    fn read(&self, said: &[u8], log: &[u8]) -> Result<Answer, NoAnswer> {
         match said.iter().position(|byte| *byte == b'\n') {
             Some(end) if end + 1 == said.len() => match Answer::read(&said[..end]) {
                 // The reason can quote the line, and that is none of the fields that may be shown.
@@ -73,21 +95,19 @@ impl Ask for Bridge {
             },
             Some(_) => {
                 let what = "It wrote more than one line.".into();
-                Err(NoAnswer::Unreadable(self.keeps(&call.log, what)))
+                Err(NoAnswer::Unreadable(self.keeps(log, what)))
             }
             None if said.is_empty() => {
                 let what = "It ended without an answer.".into();
-                Err(NoAnswer::Died(self.keeps(&call.log, what)))
+                Err(NoAnswer::Died(self.keeps(log, what)))
             }
             None => {
                 let what = "Its line has no end.".into();
-                Err(NoAnswer::Unreadable(self.keeps(&call.log, what)))
+                Err(NoAnswer::Unreadable(self.keeps(log, what)))
             }
         }
     }
-}
 
-impl Bridge {
     /// Says after `what` where `why` is kept. Nothing in it steers the terminal that shows it.
     fn keeps(&self, why: &[u8], what: String) -> String {
         let place = self.data.join(LAST_ERROR);
@@ -108,8 +128,13 @@ impl Bridge {
 /// With everything it started in its group. Dropping it ends all of that.
 struct Call {
     child: Child,
+    /// Says once that the program succeeded, and then waits for [`Call::let_go`].
+    guard: Option<PipeReader>,
     /// Its status was collected, so its number can belong to somebody else by now.
     collected: bool,
+    /// Its program succeeded, and its guard waits.
+    waits: bool,
+    kept: bool,
     log: Vec<u8>,
 }
 
@@ -128,29 +153,30 @@ impl Call {
             .split_first()
             .ok_or_else(|| io::Error::other("It names no program."))?;
         check_data(&bridge.data)?;
-        let child = spawning(crate::guard::own::separate(
-            crate::guard::own::command(program)
-                .args(args)
-                .current_dir(&bridge.folder)
-                .env_clear()
-                .envs(bridge.env.iter().map(|(name, value)| (name, value)))
-                .env(DATA, &bridge.data)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped()),
-        ))?;
+        let mut command = crate::guard::own::command(program);
+        command
+            .args(args)
+            .current_dir(&bridge.folder)
+            .env_clear()
+            .envs(bridge.env.iter().map(|(name, value)| (name, value)))
+            .env(DATA, &bridge.data)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // An agent that this call starts in a group of its own is wanted, and the plugin ends it later.
+        crate::guard::own::ask_first(&mut command);
+        let (child, guard) = spawning_heard(crate::guard::own::separate(&mut command))?;
         Ok(Self {
             child,
+            guard: open(guard),
             collected: false,
+            waits: false,
+            kept: false,
             log: vec![],
         })
     }
 
-    fn run(
-        &mut self,
-        mut request: &[u8],
-        limit: &Limit,
-    ) -> Result<(Vec<u8>, io::Result<ExitStatus>), NoAnswer> {
+    fn run(&mut self, mut request: &[u8], limit: &Limit) -> Result<Vec<u8>, NoAnswer> {
         let mut input = open(self.child.stdin.take());
         let mut output = open(self.child.stdout.take());
         let mut log = open(self.child.stderr.take());
@@ -160,8 +186,9 @@ impl Call {
                 return Err(NoAnswer::TimeUp);
             }
             // Asked before the last look at its output, so nothing that it wrote is missed.
-            let ended = self.has_ended();
-            if ended {
+            self.waits |= self.is_asked();
+            let ended = self.waits || self.has_ended();
+            if ended && !self.waits {
                 // Else what it left could go on writing, and there would never be a last look.
                 self.end_group();
             }
@@ -183,15 +210,31 @@ impl Call {
                 }
             }
             if ended && !news {
-                return Ok((said, self.end()));
+                return Ok(said);
             }
             if !news {
                 let writes = input.as_ref().map(|pipe| (pipe.as_fd(), PollFlags::OUT));
                 let reads = output.as_ref().map(|pipe| (pipe.as_fd(), PollFlags::IN));
                 let logs = log.as_ref().map(|pipe| (pipe.as_fd(), PollFlags::IN));
-                rest([writes, reads, logs].into_iter().flatten(), limit);
+                let guards = self
+                    .guard
+                    .as_ref()
+                    .map(|pipe| (pipe.as_fd(), PollFlags::IN));
+                rest([writes, reads, logs, guards].into_iter().flatten(), limit);
             }
         }
+    }
+
+    fn is_asked(&mut self) -> bool {
+        let mut word = vec![];
+        take(&mut self.guard, &mut word);
+        !word.is_empty()
+    }
+
+    /// Its answer counts, so what it started in a group of its own goes on.
+    fn let_go(&mut self) {
+        self.kept = true;
+        crate::guard::own::let_go(&self.child);
     }
 
     /// Does not collect its status, so nobody else can get its number meanwhile.
@@ -210,8 +253,26 @@ impl Call {
 
     /// Fails if nothing but the ended program is left.
     fn end_group(&self) {
-        crate::guard::own::force(&self.child);
+        if !self.kept {
+            crate::guard::own::force(&self.child);
+        }
     }
+}
+
+fn fits(request: &Request, answer: &Answer) -> bool {
+    matches!(
+        (request, answer),
+        (Request::Describe, Answer::Describe(_))
+            | (Request::Prepare(_), Answer::Prepare(_))
+            | (Request::Go(_), Answer::Go(_))
+            | (Request::Look(_), Answer::Look(_))
+            | (Request::Stop(_), Answer::Stop(_))
+            | (Request::Hint(_), Answer::Hint(_))
+            | (Request::Decide(_), Answer::Decide(_))
+            | (Request::Answer(_), Answer::Answer(_))
+            | (Request::Room(_), Answer::Room(_))
+            | (Request::Models(_), Answer::Models(_))
+    )
 }
 
 /// At its full path without links, and only the owner's account can open it.
