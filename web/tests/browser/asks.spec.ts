@@ -205,7 +205,9 @@ test("the agent that goes on has its own model, and the page says which one a ne
   goesOnWithClaude(orchard);
   const [fresh, task] = mock.phase("t-logs-build");
   const before = task.phaseDetails[0]!.run!;
-  before.models = [{ name: "claude-opus-5-6", answered: true }];
+  // Another one stepped in, and the agent keeps its own.
+  before.models = [{ name: "claude-sonnet-5-6", answered: true }];
+  fresh.sameAgent!.model = "claude-opus-5-6";
   mock.offers.set("acc-claude", [{ name: "sonnet", standsFor: "claude-sonnet-5-6", isDefault: true, efforts: ["low"] }, { name: "opus", standsFor: "claude-opus-5-6", efforts: ["low"] }]);
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
@@ -249,11 +251,10 @@ test("an agent that the owner chose stays chosen if it never got to work, and ta
 test("an answer names the model of the agent that goes on with it", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [asks] = mock.phase("t-aside-build");
-  asks.run!.models = [{ name: "claude-opus-5-6", answered: true }];
   delete asks.run!.asks;
   Object.assign(asks.run!, { accountId: "acc-claude", signedIn: "somebody-1" });
   mock.world.accounts.find(({ id }) => id === "acc-claude")!.signedIn = "somebody-1";
-  asks.sameAgent = { phaseId: asks.id, generation: asks.run!.generation };
+  asks.sameAgent = { phaseId: asks.id, generation: asks.run!.generation, model: "claude-opus-5-6" };
   mock.offers.set("acc-claude", [{ name: "sonnet", standsFor: "claude-sonnet-5-6", isDefault: true }]);
   await orchard.open("tasks/t-aside?question=req-keep");
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
@@ -273,6 +274,59 @@ test("what starts by itself begins with the agent of its phase too", async ({ pa
   // The review never goes on with anybody, so there is no other agent whose place somebody takes.
   await offer.getByRole("checkbox", { name: "Build" }).uncheck();
   await expect(note).toHaveCount(0);
+
+  await offer.getByRole("checkbox", { name: "Build" }).check();
+  await takes(offer, /Claude Code/);
+  await offer.getByRole("button", { name: "Let them start by themselves" }).click();
+  const itself = page.getByRole("region", { name: "Starts by itself" });
+  await itself.getByText("Who and what").click();
+  await expect(itself).toContainText("the default model and effort. An agent that goes on keeps its model.");
+});
+
+test("each phase that starts by itself has the model that its own agent begins with", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  goesOnWithClaude(orchard);
+  const [build, task] = mock.phase("t-logs-build");
+  build.sameAgent!.model = "claude-opus-5-6";
+  mock.offers.set("acc-claude", [{ name: "sonnet", standsFor: "claude-sonnet-5-6", isDefault: true, efforts: ["low"] }, { name: "opus", standsFor: "claude-opus-5-6", efforts: ["low"] }]);
+  await orchard.open("tasks/t-logs");
+  const offer = await more(page, "Let phases start by themselves…");
+  const review = offer.getByText("Review starts with Claude Code, Sonnet 5.6, on your Claude plan.");
+  await expect(offer).toContainText("Claude Code, Opus 5.6, on your Claude plan · Change");
+  await expect(review).toBeVisible();
+  await audit(page);
+  // Alone it stands in the line above.
+  await offer.getByRole("checkbox", { name: "Build" }).uncheck();
+  await expect(offer).toContainText("Claude Code, Sonnet 5.6, on your Claude plan · Change");
+  await expect(review).toHaveCount(0);
+  // With a chosen model all begin alike.
+  await offer.getByRole("checkbox", { name: "Build" }).check();
+  await takes(offer, /Claude Code/);
+  await offer.getByRole("radio", { name: "opus", exact: true }).check();
+  await expect(offer.getByText(/Review starts with/)).toHaveCount(0);
+
+  // The other way round, the line of the one that goes on says what a new agent would take.
+  const after = task.phaseDetails.at(-1)!;
+  after.sameAgent = build.sameAgent!;
+  delete build.sameAgent;
+  mock.changed([task.id]);
+  await page.reload();
+  const again = await more(page, "Let phases start by themselves…");
+  await takes(again, /Claude Code/);
+  await expect(again).toContainText("Review starts with Claude Code, Opus 5.6, on your Claude plan.");
+  await expect(again.getByText("If it cannot go on, a new agent takes over with Sonnet 5.6.")).toHaveCount(1);
+});
+
+test("a chosen short name counts as what it stands for today, also for the agent that goes on", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [asks] = mock.phase("t-aside-build");
+  Object.assign(asks.run!, { accountId: "acc-claude", signedIn: "somebody-1", asks: { model: "opus" }, models: [{ name: "claude-opus-5-5", answered: true }] });
+  mock.world.accounts.find(({ id }) => id === "acc-claude")!.signedIn = "somebody-1";
+  asks.sameAgent = { phaseId: asks.id, generation: asks.run!.generation, model: "claude-opus-5-5" };
+  mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6", isDefault: true }]);
+  await orchard.open("tasks/t-aside?question=req-keep");
+  const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
+  await expect(card).toContainText("goes on with Claude Code, Opus 5.6, on your Claude plan.");
 });
 
 test("the owner chooses the model for what a list of the Lead starts by itself", async ({ page, orchard }) => {

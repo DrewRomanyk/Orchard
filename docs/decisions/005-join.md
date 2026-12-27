@@ -49,12 +49,12 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/hold` | `pause` `pace` | |
 | `POST /api/projects/:id/trials` | `newest` | `check` `base` |
 | `POST /api/projects/:id/trials/stop` | `trialId` | |
-| `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design`, and `draft` or `thread` if they began with one. A draft still has to wait then, and a thread stays. |
+| `POST /api/projects/:id/tasks` | `fingerprint` | `title` `outcome` `workflow` `design`, `initiative` if it belongs to one, which has to be an open one of this project, and `draft` or `thread` if they began with one. A draft still has to wait then, and a thread stays. |
 | `POST /api/projects/:id/reviews` | `look` `id` `version` `design` `signedIn` `pause` | `checks`, of those that the look offered, `accountId` `asks` |
 | `POST /api/projects/:id/agent` | `was` | `agent` |
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text`, `thread` with the last message of it on screen, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` | `text`, `thread` with the last message of it on screen, `initiative` that the wish is for, which has to be an open one of this project, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `drafts` | `tries`, and `starts`, which also carries the tool of each account on screen and who was signed in |
 | `POST /api/projects/:id/proposals/decline` | `proposal` | |
 | `POST /api/tasks/:id/design` | `after` | `text` |
@@ -107,7 +107,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/stop` | `generation` | |
 | `POST /api/threads/:id/seen` | | `newest`, which only ever goes up |
-| `POST /api/threads/:id/away` | `newest` | `away` |
+| `POST /api/threads/:id/away` | `generation` `working` `newest` | `away`, and `until` if it shall come back by itself |
 | `POST /api/readers` | | `name` |
 | `POST /api/readers/:id/take-back` | | |
 | `POST /api/readers/:id/drafts` | `choice` | `allow` |

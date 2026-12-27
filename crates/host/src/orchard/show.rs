@@ -438,6 +438,7 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
             thread_id: with.thread_id,
             newest: with.newest,
         }),
+        initiative: told.initiative.map(|wished| wished.initiative_id),
     }
 }
 
@@ -460,6 +461,10 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             thread_id: with.thread,
             begins: with.begins,
             newest: with.newest,
+        }),
+        initiative: message.initiative.map(|wished| WishedIn {
+            initiative_id: wished.initiative,
+            name: wished.name,
         }),
     }
 }
@@ -878,13 +883,11 @@ fn phase(
         taken_up: full.taken_up.iter().map(message).collect(),
         part_of: full.part_of.clone(),
         shares_agent: full.shares_agent.then_some(true),
-        same_agent: full
-            .same_agent
-            .clone()
-            .map(|(phase_id, generation)| RunOfTask {
-                phase_id,
-                generation,
-            }),
+        same_agent: full.same_agent.clone().map(|one| RunOfTask {
+            phase_id: one.phase,
+            generation: one.generation,
+            model: one.model,
+        }),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }

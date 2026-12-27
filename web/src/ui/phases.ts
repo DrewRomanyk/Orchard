@@ -1,4 +1,5 @@
-import type { ArtifactSummary, InboxItem, Phase, Project, Run, Task, TaskArtifact } from "../api/types.ts";
+import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact } from "../api/types.ts";
+import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
 import { isRunning } from "./words.ts";
@@ -43,9 +44,10 @@ const talkOf = (task: Task, steps: Phase[]): Phase | undefined =>
   lastBegun(steps.some(({ sharesAgent }) => sharesAgent) ? steps.filter(({ sharesAgent }) => sharesAgent) : steps.filter((step) => !isReviewer(task, step)));
 
 /** The last run of the agent that goes on with this step, unless the owner takes another one. Only the Host knows whose that is. */
-export function lastOfAgent(task: Task, { sameAgent }: Phase): Run | undefined {
+export function lastOfAgent(task: Task, { sameAgent }: Phase): LastRun | undefined {
   const step = sameAgent && task.phaseDetails.find(({ id }) => id === sameAgent.phaseId);
-  return step && [...(step.run ? [step.run] : []), ...step.history].find(({ generation }) => generation === sameAgent!.generation);
+  const run = step && [...(step.run ? [step.run] : []), ...step.history].find(({ generation }) => generation === sameAgent.generation);
+  return run && { ...run, model: sameAgent!.model };
 }
 
 /**

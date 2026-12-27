@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByItself, Task, Whose, WithoutMerge } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
@@ -8,7 +8,8 @@ import { useShown } from "../ui/shown.ts";
 import { lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { accountName, lastToChange } from "../ui/words.ts";
-import { AgentLine, useAgent } from "./AgentLine.tsx";
+import { isSameAgent } from "../talk/models.ts";
+import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
 import { type Choosing, InWords, notNamed, sentAsks } from "./Asks.tsx";
 import { Plan } from "./Begin.tsx";
 import { accountsChanged, agentChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, isHeld, NO_BRANCHES, notReady, pauseChanged, pauseFor, terms, tooOpen, type Terms } from "./facts.ts";
@@ -119,10 +120,24 @@ export function Starting({ id, task, accounts, held, goesOn = false, of: { chose
   goesOn?: boolean;
 }) {
   const change = lastToChange(task.phaseDetails);
-  const first = task.phaseDetails.find((p) => p.id === chosen.phaseIds[0]);
+  const steps = task.phaseDetails.filter(({ id }) => chosen.phaseIds.includes(id));
+  const first = steps[0];
+  const { asks } = agent.choosing.of(agent.accountId);
+  const account = accounts?.find(({ id }) => id === agent.accountId);
+  /** The model that the agent of this step keeps, or that it is a new one. */
+  const keeps = (step: Phase) => {
+    const same = goesOn && asks?.model === undefined ? lastOfAgent(task, step) : undefined;
+    return same && isSameAgent(same, agent.accountId, asks) ? `keeps ${same.model ?? ""}` : "new";
+  };
   return (
     <>
       <AgentLine alone id={id} accounts={accounts} of={agent} phase={first} goesOn={goesOn && first ? lastOfAgent(task, first) : undefined} whyNot={(a) => whyNotItself(a, task.review?.whose)} />
+      {account && steps.filter((step) => keeps(step) !== keeps(first!)).map((step) => (
+        <Fragment key={step.id}>
+          <p className="text-muted-foreground"><Inert text={step.name} /> starts with <NextAgent account={account} asks={asks} goesOn={lastOfAgent(task, step)} />.</p>
+          <IfNew account={account} asks={asks} goesOn={lastOfAgent(task, step)} />
+        </Fragment>
+      ))}
       {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={chosen.phaseIds.length + chosen.tries} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
       {held && <p className="note">Nothing starts before the project goes on.</p>}
       {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
@@ -136,6 +151,7 @@ export function Starting({ id, task, accounts, held, goesOn = false, of: { chose
 export function StartsItself({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
   const now = task.startsItself;
   if (!now?.holds) return null;
+  const goesOn = task.phaseDetails.some((step) => now.phaseIds.includes(step.id) && (step.sharesAgent || step.sameAgent));
   return (
     <section aria-label="Starts by itself" id="itself" tabIndex={-1} className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now.stuck && <p className="note"><b>It could not start yet:</b> <Inert text={now.stuck} /> Orchard tries again.</p>}
@@ -146,7 +162,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
           ["Agent", <Inert text={accountName(accounts, now.accountId)} />],
           // Only the stand-in has no model.
           ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
-            ? [["Asks for", <InWords asks={now.asks ?? {}} />] as [string, ReactNode]] : []),
+            ? [["Asks for", <><InWords asks={now.asks ?? {}} />{now.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),
           ["Approved", <>by you, <When at={now.at} /></>],
         ]} />
       )}</More>

@@ -19,7 +19,7 @@ export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?
   if (up && last?.above) return null;
   if (up && shown.length === 0) return comes ? <div data-way-comes="" className="-mb-3 min-h-8 touch:min-h-touch" /> : null;
   return (
-    <nav aria-label="Where you are" className={cn("flex items-center bg-background px-(--gutter) font-sans text-foreground [&_a]:-scroll-mt-20 [&_button]:-scroll-mt-20", up ? "-mb-3 text-sm" : "sticky top-0 z-6 h-(--bar) border-b border-border text-base")}>
+    <nav aria-label="Where you are" className={cn("@container/bar flex items-center bg-background px-(--gutter) font-sans text-foreground [&_a]:-scroll-mt-20 [&_button]:-scroll-mt-20", up ? "-mb-3 text-sm" : "sticky top-0 z-6 h-(--bar) border-b border-border text-base")}>
       <ol className="flex min-w-0 list-none items-center gap-2">
         {shown.map((step, i) => (
           <li key={step.to} className={cn("flex min-w-0 items-center gap-2", step === last ? "shrink" : "max-w-56 shrink-[2]")}>
@@ -54,7 +54,7 @@ export function TopBar({ place, steps, searching, needs, target, onSearch, child
   useEffect(() => leave(), [place]);
   useEffect(() => { if (searching) leave("search"); }, [searching]);
   return (
-    <header data-frame="" className="sticky top-0 z-6 col-span-2 flex h-(--bar) items-center gap-1 border-b border-border bg-background px-1.5 font-sans [&_a]:-scroll-mt-20 [&_button]:-scroll-mt-20 text-base text-foreground">
+    <header data-frame="" className="@container/bar sticky top-0 z-6 col-span-2 flex h-(--bar) items-center gap-1 border-b border-border bg-background px-1.5 font-sans [&_a]:-scroll-mt-20 [&_button]:-scroll-mt-20 text-base text-foreground">
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label={needs ? `Open the sidebar, needs you: ${needs}` : "Open the sidebar"} />}>
           <Menu />

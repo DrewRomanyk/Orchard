@@ -218,6 +218,9 @@ const SMALL: &str = "code left minutes";
 /// Of a file that a worker attached. `evidence_file.rs` refuses a larger one before it is kept.
 const SHOWN: &str = "height size width";
 
+/// A moment in milliseconds, which the page sends. The Host refuses one that is more than a year away.
+const MOMENT: &str = "until";
+
 /// A new number that belongs in neither, such as one of bytes that a tool reports, needs a bound
 /// where it comes in, or goes to the page as text.
 #[test]
@@ -241,7 +244,7 @@ fn no_number_loses_digits_in_the_page() {
     let known = (COUNTED.split_whitespace())
         .chain(SMALL.split_whitespace())
         .chain(SHOWN.split_whitespace())
-        .chain([WRITTEN])
+        .chain([WRITTEN, MOMENT])
         .chain(outside)
         .collect();
     assert_eq!(numbers, known, "what keeps a new one below {EXACT}?");

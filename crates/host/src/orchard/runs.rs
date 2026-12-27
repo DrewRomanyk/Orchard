@@ -1144,6 +1144,8 @@ impl Orchard {
                     }
                 }
                 Event::AsksFor(model) => {
+                    // The page shows it, and a gateway could repeat a token here.
+                    let model = self.tokens.hide(&model);
                     if let Err(error) = self.store.conversation_asks_for(worker, &model).await {
                         eprintln!("The model of a conversation was lost: {error}");
                     }

@@ -191,7 +191,11 @@ fn the_agent_of_a_phase_goes_on_with_its_next_step() {
     let (agent, log) = story.does(&orchard, FIRST);
     assert_eq!(agent, "");
     assert!(has_its_whole_brief(&log), "{log}");
+    // The owner can let the next steps start by themselves now, and reads who that is.
+    assert_eq!(story.whose(&orchard, NEXT), of(FIRST, 1));
+    assert_eq!(story.whose(&orchard, OWN), None);
     orchard.accept(&story.task, FIRST, true);
+    assert_eq!(story.whose(&orchard, FIRST), None, "it is done");
     // It goes on, but nothing starts without the right to it.
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(story.generation(&orchard, NEXT), None);
