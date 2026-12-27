@@ -15,6 +15,8 @@ const FUNCTION = /^[ \t]*((?:#\[[^\]]*\]\s*|\/\/[^\n]*\n\s*)+)(?:pub(?:\([^)]*\)
 const EVERY_TEST = new RegExp(TEST.source, "gm");
 const SPELLED = ["on_a_mac_too", "test", "unix", "windows", "debug_assertions"];
 
+/** Every way in which Rust can ask what it runs on. */
+const SYSTEM = /\btarget_(os|vendor|family|env|abi|arch)\b|\bconsts::(OS|FAMILY|ARCH)\b/;
 const LINUX = String.raw`cfg\((?:target_os = "linux"|all\(test, target_os = "linux"\))\)`;
 const ONLY_LINUX = new RegExp(String.raw`^#!\[${LINUX}\]`, "m");
 /** Whole items that only Linux compiles. An indented one is a part of a function that a Mac has too. */
@@ -22,7 +24,7 @@ const ITEMS_OF_LINUX = new RegExp(String.raw`^#\[${LINUX}\]`, "gm");
 const isOfLinux = ({ gates }) => new RegExp(String.raw`#\[${LINUX}\]`).test(gates);
 
 /** Whether a Mac does something else with this code of Rust, or also compiles it if Linux does not. */
-const differs = (text) => !ONLY_LINUX.test(text) && text.replaceAll(ITEMS_OF_LINUX, "").includes("target_os");
+const differs = (text) => !ONLY_LINUX.test(text) && SYSTEM.test(text.replaceAll(ITEMS_OF_LINUX, ""));
 const asksForSystem = /\bprocess\.platform\b|\bsys\.platform\b|\bplatform\.system\b|\bos\.uname\b|\buname\b/;
 
 const textOf = (root, file) => existsSync(join(root, file)) ? readFileSync(join(root, file), "utf8") : "";
@@ -112,7 +114,8 @@ const pageFiles = (root, name) => [
   ...(existsSync(join(root, "web/tests", name)) ? readdirSync(join(root, "web/tests", name), { recursive: true }) : [])
     .filter(file => file.endsWith(".ts")).map(file => join("web/tests", name, file)),
 ];
-const hasTag = (text) => /\btag: (\[[^\]]*)?"@mac"/.test(text);
+const TAG = /\btag["']?\s*:\s*(\[[^\]]*\]|[^,}\n]+)/g;
+const hasTag = (text) => [...text.matchAll(TAG)].some(([, value]) => value.includes('"@mac"'));
 
 /** Which runs of the page's tests have one with the tag: `browser`, `host` or `panel`. */
 export const taggedRuns = (root) => Object.keys(CONFIGS).filter(name => pageFiles(root, name).some(file => hasTag(textOf(root, file))));
@@ -122,7 +125,7 @@ export function needsAMac(root, packages, file, texts = [textOf(root, file)]) {
   if (!file.endsWith(".rs")) return /\.(mjs|js|ts|tsx|py|sh)$/.test(file) && texts.some(text => asksForSystem.test(text) || hasTag(text));
   if (texts.some(text => differs(text) || text.includes("on_a_mac_too"))) return true;
   const places = packages.flatMap(one => one.targets).map(one => modulesOf(root, one.src_path).get(file)).filter(Boolean);
-  return places.some(one => one.gates.includes("target_os") && !isOfLinux(one));
+  return places.some(one => SYSTEM.test(one.gates) && !isOfLinux(one));
 }
 
 /** Every mark that would be ignored, and every test that would run nowhere without one. */
@@ -135,19 +138,23 @@ export function wrongMarks(root, packages, rustFiles) {
     if (marks.whole || marks.tests.length > 0) {
       const below = its.flatMap(files => [...files].filter(([, { chain }]) => chain.includes(file)).map(([name]) => name));
       if (!below.some(name => TEST.test(textOf(root, name)))) wrong.push(`${file} has a mark, and no test belongs to it`);
-      if (ONLY_LINUX.test(text)) wrong.push(`${file} has a mark, and only Linux compiles it`);
+      if (ONLY_LINUX.test(text) || its.length > 0 && its.every(files => isOfLinux(files.get(file)))) wrong.push(`${file} has a mark, and only Linux compiles it`);
     }
     const run = (text.match(EVERY_TEST)?.length ?? 0) - (text.match(/^\s*#\[ignore/gm)?.length ?? 0);
     const isLeftOut = its.some((files) => {
       const { chain, gates } = files.get(file);
-      return (differs(text) || gates.includes("target_os")) && !isOfLinux({ gates }) && !chain.some(one => marksIn(textOf(root, one)).whole);
+      return (differs(text) || SYSTEM.test(gates)) && !isOfLinux({ gates }) && !chain.some(one => marksIn(textOf(root, one)).whole);
     });
     if (run > 0 && isLeftOut) wrong.push(`${file} has tests and code that differs by system, so it needs the mark for a whole file`);
   }
   for (const name of Object.keys(CONFIGS)) {
     for (const file of pageFiles(root, name)) {
       const text = textOf(root, file);
-      for (const [, value] of text.matchAll(/\btag: ((?:\[[^\]]*\])|[^,}\n]+)/g)) {
+      const tags = [...text.matchAll(TAG)].map(([, value]) => value);
+      // Such as one in a constant, where nobody would look for it.
+      const words = (some) => some.match(/["'`]@[\w-]+["'`]/g)?.length ?? 0;
+      if (words(text) !== words(tags.join("\n"))) wrong.push(`${file} has a tag that does not stand at its test. Write tag: "@mac" there`);
+      for (const value of tags) {
         if (value.includes("@") ? !/^(\["@mac"\]|"@mac")$/.test(value.trim()) : !/^".*"$/.test(value.trim())) wrong.push(`${file} has the unknown tag ${value.trim()}`);
       }
       // Playwright takes such a word for a tag too.

@@ -66,6 +66,9 @@ test("a mark that nobody would heed is named", () => {
     assert.equal(said.length, 1, text + said);
     assert.match(said[0], why, text);
   }
+  write("crates/a/src/lib.rs", '#[cfg(target_os = "linux")]\nmod one;\n');
+  write("crates/a/src/one.rs", ONE + A_TEST);
+  assert.match(wrong("crates/a/src/one.rs")[0], /only Linux compiles it/);
   write("journeys/apart.rs", WHOLE + A_TEST);
   assert.match(wrong("journeys/apart.rs")[0], /no test belongs to it/, "no program has this file");
   assert.deepEqual(marksIn(ONE + A_TEST), { whole: false, tests: ["works"], wrong: [] });
@@ -79,6 +82,8 @@ test("a test beside code that differs by system needs the mark for its file", ()
   assert(needs('#[cfg(target_os = "macos")]\n' + A_TEST));
   assert(needs('#[cfg(not(target_os = "linux"))]\n' + A_TEST));
   assert(needs(ONE + A_TEST + 'fn a() { if cfg!(target_os = "linux") {} }\n'), "a mark at one test is not enough");
+  assert(needs('#[cfg(target_vendor = "apple")]\n' + A_TEST));
+  assert(needs(A_TEST + 'fn a() { if std::env::consts::OS == "macos" {} }\n'));
   assert(!needs(WHOLE + '#[cfg(target_os = "macos")]\n' + A_TEST));
   assert(!needs('#[cfg(target_os = "linux")]\n' + A_TEST));
   assert(!needs('#![cfg(target_os = "linux")]\n' + A_TEST + 'const A: bool = cfg!(target_os = "linux");\n'));
@@ -115,6 +120,12 @@ test("a tag of Playwright counts at a test and for a whole run, and an unknown o
   assert.deepEqual(said('test("a", { tag: ["@mac"] }, () => {});\n'), []);
   assert.deepEqual(taggedRuns(root), ["host"]);
   for (const tag of ['"@macos"', '["@mac", "@slow"]', '["@slow", "@mac"]', "MAC"]) assert.match(said(`test("a", { tag: ${tag} }, () => {});\n`)[0], /unknown tag/, tag);
+  for (const [text, is] of [['{ tag:"@mac" }', []], ['{ "tag" :\n  ["@mac"] }', []]]) {
+    assert.deepEqual(said(`test("a", ${text}, () => {});\n`), is);
+    assert.deepEqual(taggedRuns(root), ["host"], text);
+  }
+  assert.match(said('test("a", { tag:"@mca" }, () => {});\n')[0], /unknown tag/);
+  assert.match(said('const tag = "@mac";\ntest("a", { tag }, () => {});\n')[0], /does not stand at its test/);
   assert.match(said('test("a @mac", () => {});\n')[0], /in the name of a test/);
   said("");
   write("web/playwright.panel.config.ts", 'use: devices["Desktop Safari"],\n');
