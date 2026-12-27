@@ -991,6 +991,7 @@ impl Kind {
             let mut whole = question.clone();
             whole["format"] = json!(FORMAT);
             let call = Call {
+                wrapped: false,
                 program,
                 folder: self.folder.path(),
                 input: whole.to_string() + "\n",

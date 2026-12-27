@@ -59,23 +59,75 @@ fn die_soon(name: &str) {
 }
 
 /// `ORCHARD_HOLD_AT` is one or more points and a file, as in `asked|saved=/tmp/hold`. Whoever comes to
-/// one of them while the file is there renames it to `/tmp/hold.here` and goes on once that is gone.
+/// one of them while the file is there moves it into the folder `/tmp/hold.here` and goes on once that
+/// folder is gone. Several can wait there at once.
 #[cfg(debug_assertions)]
 fn hold(name: &str) {
     let held = std::env::var("ORCHARD_HOLD_AT").unwrap_or_default();
     let at = held.split_once('=');
-    let Some((_, file)) = at.filter(|(at, _)| at.split('|').any(|at| at == name)) else {
-        return;
-    };
-    let here = std::path::PathBuf::from(format!("{file}.here"));
-    if std::fs::rename(file, &here).is_ok() {
-        // The rest of the Host goes on.
-        tokio::task::block_in_place(|| {
-            while here.exists() {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-        });
+    if let Some((_, file)) = at.filter(|(at, _)| at.split('|').any(|at| at == name)) {
+        wait_at(file);
     }
+}
+
+#[cfg(debug_assertions)]
+fn wait_at(file: &str) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CAME: AtomicUsize = AtomicUsize::new(0);
+    let here = std::path::PathBuf::from(format!("{file}.here"));
+    // A name of its own, or whoever is let go could take the file of the next one for this one.
+    let came = CAME.fetch_add(1, Ordering::Relaxed);
+    let own = here.join(format!("{}-{came}", std::process::id()));
+    // Again if those before were let go just now, and the folder went with them.
+    while std::path::Path::new(file).exists() {
+        let _ = std::fs::create_dir(&here);
+        if std::fs::rename(file, &own).is_ok() {
+            // The rest of the Host goes on.
+            tokio::task::block_in_place(|| {
+                while own.exists() {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            });
+            return;
+        }
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+fn whoever_is_held_waits_only_for_its_own_end() {
+    use std::{fs, thread, time::Duration};
+    let place = tempfile::tempdir().unwrap();
+    let (file, here) = (place.path().join("hold"), place.path().join("hold.here"));
+    let waiting = || fs::read_dir(&here).map_or(0, Iterator::count);
+    let come = || {
+        let before = waiting();
+        fs::write(&file, "").unwrap();
+        let file = file.to_str().unwrap().to_owned();
+        let one = thread::spawn(move || wait_at(&file));
+        let began = std::time::Instant::now();
+        while waiting() == before {
+            assert!(
+                began.elapsed().as_secs() < 10,
+                "it took another one's place"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        one
+    };
+    let let_go = |to: &str| fs::rename(&here, place.path().join(to)).unwrap();
+    let (first, second) = (come(), come());
+    thread::sleep(Duration::from_millis(100));
+    assert!(!first.is_finished() && !second.is_finished());
+
+    // The next one comes before those two have looked again.
+    let_go("gone");
+    let third = come();
+    thread::sleep(Duration::from_millis(500));
+    assert!(first.is_finished() && second.is_finished());
+    assert!(!third.is_finished());
+    let_go("gone too");
+    third.join().unwrap();
 }
 
 #[cfg(not(debug_assertions))]

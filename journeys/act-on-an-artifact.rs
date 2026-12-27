@@ -741,7 +741,7 @@ fn after_a_crash_nobody_says_that_it_happened_without_knowing_it() {
                 "    say(act(asked));",
                 &format!(
                     "    {{\n      const done = act(asked);\n      let first = true;\n      \
-                     try {{ writeFileSync({once}, \"\", {{ flag: \"wx\" }}); }} catch {{ first = false; }}\n      \
+                     try {{ writeFileSync({once}, String(process.pid), {{ flag: \"wx\" }}); }} catch {{ first = false; }}\n      \
                      if (first) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);\n      say(done);\n    }}"
                 ),
             )
@@ -765,6 +765,7 @@ fn after_a_crash_nobody_says_that_it_happened_without_knowing_it() {
         host.died();
 
         let host = Orchard::start(&outside.place);
+        assert_gone(&outside.place, "hung");
         let state = if can_say { "did" } else { "unsure" };
         let artifact = until(state, || {
             let now = host.get(&at(&artifact, ""));
@@ -807,10 +808,11 @@ fn a_moment_during_which_orchard_died_is_not_told_at_once_again() {
     outside.rewrite("kind.json", |text| {
         text.replace("[\"result_accepted\"]", "[\"linked\"]")
     });
+    let pid = json!(outside.place.path("moment-pid"));
     outside.rewrite("main.mjs", |text| {
         text.replace(
             "case \"moment\":",
-            "case \"moment\":\n await new Promise((go) => setTimeout(go, 20000));",
+            &format!("case \"moment\":\n writeFileSync({pid}, String(process.pid)); await new Promise((go) => setTimeout(go, 20000));"),
         )
     });
     let place = &outside.place;
@@ -831,16 +833,169 @@ fn a_moment_during_which_orchard_died_is_not_told_at_once_again() {
         "whoever stops Orchard says nothing about it"
     );
 
+    let _ = fs::remove_file(place.path("moment-pid"));
     let host = Orchard::start(place);
-    until("told again", || (told() == 2).then_some(()));
+    until("told again", || {
+        (told() == 2 && place.path("moment-pid").exists()).then_some(())
+    });
     host.signal("-KILL");
     host.died();
     assert_eq!(tries(), ["1 1"]);
     let host = Orchard::start(place);
+    assert_gone(place, "moment-pid");
     let began = std::time::Instant::now();
     while began.elapsed().as_secs() < 2 {
         assert_eq!(told(), 2, "at once again");
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    host.stop();
+}
+
+fn assert_gone(place: &Place, name: &str) {
+    let pid = fs::read_to_string(place.path(name)).unwrap();
+    let found = std::process::Command::new("/bin/ps")
+        .args(["-p", &pid, "-o", "stat="])
+        .output()
+        .unwrap();
+    let state = String::from_utf8(found.stdout).unwrap();
+    assert!(
+        state.is_empty() || state.trim().starts_with('Z'),
+        "{pid} still runs ({state})"
+    );
+}
+
+#[test]
+fn a_crash_while_trying_npm_leaves_no_probe() {
+    let outside = Outside::new();
+    let place = &outside.place;
+    let home = place.path("home");
+    let bin = home.join(".local/share/mise/installs/node/99/bin");
+    fs::create_dir_all(&bin).unwrap();
+    place.program_in_scripts("npm", "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nexec /bin/sh -c 'sleep 15; exit 0' orchard-npm-probe-531 \"$0\"\n");
+    fs::rename(place.scripts().join("npm"), bin.join("npm")).unwrap();
+    place.add_to_main(".tool-versions", "node 99\n");
+    place.script("implement", "hang\n");
+    let host = Orchard::start_as(place, Some(("HOME", home.to_str().unwrap())));
+    let task = a_task(&host, &outside);
+    host.start_phase(&task, "Implement");
+    let running = || {
+        place
+            .processes(&[])
+            .into_iter()
+            .filter(|line| line.contains("orchard-npm-probe-531"))
+            .collect::<Vec<_>>()
+    };
+    until("npm --version", || (!running().is_empty()).then_some(()));
+    host.signal("-KILL");
+    host.died();
+    let host = Orchard::start(place);
+    assert!(running().is_empty(), "{:?}", running());
+    host.stop();
+}
+
+#[test]
+fn a_file_open_in_the_host_does_not_reach_git() {
+    let place = Place::new();
+    let file = place.path("inherited");
+    let ran = place.path("ran");
+    place.before_git(&format!(
+        "echo yes > '{}'\n(echo leaked >&9) 2>/dev/null || :",
+        ran.display()
+    ));
+    place.program_in_scripts(
+        "with-file",
+        &format!(
+            "#!/bin/sh\nexec 9>'{}'\nexec '{}' \"$@\"\n",
+            file.display(),
+            env!("CARGO_BIN_EXE_orchard")
+        ),
+    );
+    let host = Orchard::start_build(&place.scripts().join("with-file"), &place, None);
+    host.add_project(&place);
+    host.stop();
+    assert!(ran.exists());
+    assert_eq!(fs::read_to_string(file).unwrap(), "");
+}
+
+/// Only Linux can still start a program whose file is gone.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_update_that_takes_the_program_away_does_not_stop_git() {
+    let place = Place::new();
+    let program = place.path("orchard-before");
+    // Not by this process: a test beside it could inherit the open file, and then it cannot start.
+    let copied = std::process::Command::new("cp")
+        .arg(env!("CARGO_BIN_EXE_orchard"))
+        .arg(&program)
+        .status();
+    assert!(copied.unwrap().success());
+    let host = Orchard::start_build(&program, &place, None);
+    fs::remove_file(&program).unwrap();
+    host.add_project(&place);
+    host.stop();
+}
+
+#[test]
+fn recovery_waits_for_the_last_guard() {
+    use orchard_host::data::DataFolder;
+    let place = Place::new();
+    let data = place.data();
+    drop(DataFolder::open(&data).unwrap());
+    let guard = fs::File::open(data.join("programs.lock")).unwrap();
+    guard.lock_shared().unwrap();
+    std::thread::scope(|scope| {
+        let opening = scope.spawn(|| DataFolder::open(&data));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let early = opening.is_finished();
+        drop(guard);
+        opening.join().unwrap().unwrap();
+        assert!(!early, "recovery ran while a guard was still working");
+    });
+}
+
+#[test]
+fn the_browser_of_a_finished_token_command_can_go_on() {
+    let outside = Outside::new();
+    let marker = outside.place.path("browser-finished");
+    let script = format!(
+        "(sleep 1; echo done > '{}') >/dev/null 2>&1 & echo made-up",
+        marker.display()
+    );
+    let token = json!(["/bin/sh", "-c", script]);
+    outside.rewrite("kind.json", |text| {
+        text.replace("\"icon\"", &format!("\"token\": {token}, \"icon\""))
+    });
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    link(&host, &outside, "new-menu", &task);
+    let began = std::time::Instant::now();
+    while !marker.exists() {
+        assert!(began.elapsed().as_secs() < 10, "the browser was ended");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    host.stop();
+}
+
+#[test]
+fn a_missing_program_did_not_start_the_action() {
+    let outside = Outside::new();
+    let place = &outside.place;
+    fs::create_dir_all(place.path("tools")).unwrap();
+    place.program_in_scripts("kind-node", "#!/bin/sh\nexec node \"$@\"\n");
+    let program = place.path("tools/kind-node");
+    fs::rename(place.scripts().join("kind-node"), &program).unwrap();
+    outside.rewrite("kind.json", |text| {
+        text.replace("\"node\"", "\"kind-node\"")
+    });
+    let host = Orchard::start(place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let yes = to(&host, &artifact, 30);
+    fs::remove_file(program).unwrap();
+    let done = host.tap(&at(&artifact, "/act"), &yes);
+    assert_eq!(done["state"], "refused", "{done}");
+    assert_eq!(outside.says("new-menu")["percent"], 10);
     host.stop();
 }
