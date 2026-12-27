@@ -38,7 +38,8 @@ try {
   const parts = await Promise.all([
     run("Types", "scripts/typecheck.mjs"),
     run("Unit tests", "--import", NO_PORT, "--test", ...reporters, "tests/unit/*.test.ts"),
-    run("Build", "node_modules/vite/bin/vite.js", "build", "--logLevel", "warn"),
+    // Not again while others read it, see check.mjs of the repository.
+    ...(process.env.ORCHARD_PAGE_IS_BUILT ? [] : [run("Build", "node_modules/vite/bin/vite.js", "build", "--logLevel", "warn")]),
   ]);
   const failed = parts.filter(one => one.ended !== 0);
   for (const { said } of parts.filter(one => one.ended === 0)) process.stdout.write(said);
