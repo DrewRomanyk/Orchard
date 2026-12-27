@@ -316,7 +316,7 @@ pub(crate) async fn given_before(tx: &mut SqliteConnection, table: &str) -> Resu
             "UPDATE lead_messages SET given='' WHERE speaker='owner' AND generation IS NOT NULL"
         }
         // A Lead can have got each of them with its thread, and what says so goes with its project.
-        _ => "UPDATE thread_messages SET given='' WHERE speaker='owner' AND generation IS NOT NULL",
+        _ => "UPDATE thread_messages SET given='' WHERE speaker='owner'",
     })
     .execute(tx)
     .await?;

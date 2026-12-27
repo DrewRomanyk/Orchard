@@ -51,7 +51,7 @@ The field is the same for a thread, the Lead and the worker of a task, and so is
 - **The owner can change or take back what no agent got.** Handing over and changing are each one change of the data, so an agent gets the old words, the new ones or none. From then on the message stays as it is, also if a Lead got it with its thread. A wording that came too late stays on the page until the owner throws it away.
 - **Another wording for a note is another note at the same place.** A tap on Continue names the notes that were on screen, so one from a page with the old words is refused. In a thread and with the Lead a tap names only the newest message, so there the next agent can get the owner's newer wording from another window.
 - **What stays all the same:** the first message of a thread can only be changed, because the thread is named after it. A note that sent a result back or opened a phase again is the reason of that decision. Taking a note back does not bring back a result that it had set aside.
-- **From before data number 58** nobody knows which notes were such a reason, and when a message was given. So a note that waits stays as it is, and a message that a run or a Lead may have got counts as given.
+- **From before data number 58** nobody knows which notes were such a reason, and when a message was given. So a note that waits stays as it is, and so does every message of a thread, because a Lead may have got it.
 
 ## How it is stored
 
