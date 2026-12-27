@@ -1164,6 +1164,7 @@ fn a_brief_does_not_speak_of_a_returned_result_whose_base_was_reopened() {
 
 /// A worker decides by these what to repair, so each has to speak of its own commit and output.
 #[test]
+#[cfg_attr(on_a_mac_too, doc = "What its sandbox says about itself")]
 fn a_check_result_names_its_commit_and_only_the_newest_is_sent() {
     let place = Place::new();
     place.script(

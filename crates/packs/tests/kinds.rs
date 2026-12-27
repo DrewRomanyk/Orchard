@@ -77,6 +77,7 @@ fn the_example_fits() {
 
 /// Their recorded cases go stale unnoticed otherwise, as when a reading gets another field.
 #[test]
+#[cfg_attr(on_a_mac_too, doc = "One of them locks and replaces a file")]
 fn the_kinds_of_orchard_fit() {
     let path = std::env::var("PATH").unwrap();
     for kind in ["flag-file", "pull-request"] {

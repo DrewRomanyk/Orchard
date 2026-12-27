@@ -1,5 +1,6 @@
 //! Work on an account that is paid by use: the gateway, the token and what is never written down.
 //! The gateway and Claude Code are stand-ins, and everything between them is real.
+#![cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 
 #[cfg(target_os = "linux")]
 #[path = "../crates/runner/tests/common/lookups.rs"]

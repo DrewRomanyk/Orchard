@@ -1,4 +1,5 @@
 //! Asking the owner's command for a token.
+#![cfg_attr(on_a_mac_too, doc = "A command is ended with all that it started")]
 
 use std::{
     env, fmt,

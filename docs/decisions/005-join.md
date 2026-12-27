@@ -169,6 +169,14 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 **The demo is the real thing with another agent.** `--demo` plays [the story](../../crates/host/demo/story.json) of Ridgeline, a made-up company, through the Host's own operations, in a folder of its own. Local programs stand in for GitHub, Jira and Slack. Its accounts have the names and plans of real tools, because "Stand-in" told the owner nothing (2026-12-25). Behind each is a [script](../../crates/host/demo/agents), and only the banner says so. The browser tests begin with [a part of the same story](../../crates/host/examples/prepare.rs) and one account "Stand-in".
 
+## Where a test runs
+
+**Linux runs every test, and a Mac only those that can differ there.** The owner decided this on 2026-12-26, because a second whole run on the Mac took 22 minutes and mostly repeated the first.
+
+- **A joint commit needs both results,** of the whole on Linux and of the Mac's part on a Mac. Each result carries the name of what ran, so a part never counts as the whole.
+- **The mark stands at the test,** because a list elsewhere is forgotten. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) reads it. A test that would run nowhere without it fails the repository check.
+- **The price:** a fault that only a Mac shows in a test without the mark is seen by the whole run on a Mac, once a night, and not before the merge.
+
 ## Left open
 
 - Checks have no network. On a Mac a test that opens a port needs [the owner's choice for that check](011-changing-checks.md#this-computers-own-network). A project's checks should be separate commands, so that one that cannot run here hides no other.

@@ -1,6 +1,7 @@
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]
+#![cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 
 mod host;
 mod lasting;
