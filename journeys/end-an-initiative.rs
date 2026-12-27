@@ -1079,6 +1079,9 @@ const STILL: &[(&str, &str)] = &[
         "the owner says who may, and nothing happens by it",
     ),
     ("end_rules", "only takes a right away"),
+    ("send_prepared", "refused, see ask-and-hear.rs"),
+    ("send_tapped", "the owner's own tap about a thing outside"),
+    ("account_changed", "only says why nothing went out"),
     ("end_action", "how an action from before went"),
     ("cut_off_actions", "how an action from before went"),
     ("forget_moments", "about what a kind wants to hear"),
@@ -1113,6 +1116,7 @@ fn writers() -> BTreeSet<String> {
             let code: String = body.split_whitespace().collect();
             let locks =
                 code.contains("self.write()") && writes.iter().any(|word| body.contains(word));
+            let locks = locks || code.contains("self.before_request(");
             if locks || code.contains("self.change(") || body.contains("tap: Tap<'_>") {
                 names.insert(body.split(['(', '<']).next().unwrap().to_owned());
             }
@@ -1419,6 +1423,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let said = store.begin_by_rule("home", by_itself, 4).await?;
     let over = Allowed::No(NotNow::TaskIsOver);
     check("begin_by_rule", said == over).await?;
+    let said = store.prepare_action("home", by_itself, 4).await?;
+    check("prepare_action", said.is_none()).await?;
     let said = store.change_link(tap(), &letter.link, 1, about).await?;
     check("change_link", said == Tapped::Refused(NO)).await?;
     let said = store.unlink(tap(), &letter.link, 1, 4).await?;

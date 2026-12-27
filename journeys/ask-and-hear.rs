@@ -1777,3 +1777,30 @@ async fn a_prepared_retry_reports_what_keeps_it_waiting() -> Result<()> {
     assert_eq!(world.told().await?, [told(FAILED, Some("waits"))]);
     Ok(())
 }
+
+/// Its program was reading when the owner dropped the task.
+#[tokio::test]
+async fn a_prepared_action_of_a_dropped_task_never_goes_out() -> Result<()> {
+    let world = World::by_itself().await?;
+    let wanted = ByRule {
+        look: world.look().await?,
+        what: ToActFor {
+            artifact: &world.ids.artifact,
+            action: MERGE,
+            task: &world.task,
+            draft: None,
+        },
+        kind: &world.kind,
+        operation: &outside::request(),
+        words: &|given, _| Ok((given.clone(), words(MERGE))),
+    };
+    let (store, now) = (&world.desk.store, world.now.get());
+    let plan = store.prepare_action("home", wanted, now).await?.unwrap();
+    world.desk.drop(&world.task).await?;
+    let said = store.send_prepared("home", &plan, now).await?;
+    assert_eq!(said, Err("The task or its initiative ended."));
+    let there = store.artifact("home", &world.ids.artifact).await?.unwrap();
+    let states: Vec<_> = there.actions.iter().map(|one| one.state).collect();
+    assert_eq!(states, [ActionState::Outdated]);
+    Ok(())
+}
