@@ -88,8 +88,8 @@ test("the run whose agent goes on is the one that the Host names, also an older 
   const [first, second] = [{ ...run("2026-12-21T09:00:00Z"), generation: 1 }, { ...run("2026-12-21T10:00:00Z"), generation: 2 }] as [Run, Run];
   const work = [phase("reproduce", "done", { ...build, run: second, history: [first] }), phase("fix", "stopped", { ...build, run: run("2026-12-21T11:00:00Z") })];
   const last = (sameAgent?: Phase["sameAgent"]) => lastOfAgent(task(work), { ...work[1]!, ...(sameAgent && { sameAgent }) });
-  assert.equal(last({ phaseId: "reproduce", generation: 1 }), first);
-  assert.equal(last({ phaseId: "reproduce", generation: 2 }), second);
+  assert.deepEqual(last({ phaseId: "reproduce", generation: 1 }), { ...first, model: undefined });
+  assert.deepEqual(last({ phaseId: "reproduce", generation: 2, model: "opus" }), { ...second, model: "opus" });
   assert.equal(last(), undefined, "a new one begins, whoever worked before");
 });
 

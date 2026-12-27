@@ -62,8 +62,8 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
 export const priorityWord: Record<Priority, string> = { urgent: "Urgent", high: "High", normal: "Normal", low: "Low" };
 
 /** What a thread is at, if there is anything to say. */
-export const threadWord = ({ status, waits, unread }: Pick<Thread, "status" | "waits" | "unread">): string | undefined =>
-  (waits ? "Your message waits" : status === "working" ? "At work" : unread ? "New answer" : undefined);
+export const threadWord = ({ status, waits, unread, back }: Pick<Thread, "status" | "waits" | "unread" | "back">): string | undefined =>
+  (waits ? "Your message waits" : status === "working" ? "At work" : unread ? "New answer" : back ? "Back from a snooze" : undefined);
 
 const INITIATIVE: Record<InitiativeState, string> = {
   empty: "No tasks yet",
@@ -292,6 +292,13 @@ export function clock(at: string | Date, hours: 12 | 24 = usualHours(), now = ne
   if (date.toDateString() === now.toDateString()) return time;
   const day = date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${day}, ${time}`;
+}
+
+/** The same where there is little room: the time of today, or else only the day. */
+export function shortly(at: string | Date, hours: 12 | 24 = usualHours(), now = new Date()): string {
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) || date.toDateString() === now.toDateString() ? clock(date, hours, now)
+    : date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
 /** The same to the second, with its day. */

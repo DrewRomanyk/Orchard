@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Run } from "../../src/api/types.ts";
-import { defaultOf, goesOnAs, inFull, isSameAgent, modelName, modelOf, nextAs, takesDefault } from "../../src/talk/models.ts";
+import { defaultOf, goesOnAs, inFull, isSameAgent, modelName, type LastRun, modelOf, nextAs, takesDefault } from "../../src/talk/models.ts";
 import { clock } from "../../src/ui/words.ts";
 
 test("a model has the name that people read, and one that nobody knows stays as it is", () => {
@@ -24,25 +23,17 @@ test("the model that answered counts, then the one that was asked for, and witho
   assert.equal(modelOf({ asks, models: [{ name: "a", answered: false }] }), "a");
   assert.equal(modelOf({ asks }), "opus");
   assert.equal(modelOf({ asks: { effort: "high" } }), undefined);
-  // The next run is not what the last one was, if it is asked for something else.
-  const last = { asks, models: [{ name: "claude-opus-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
-  assert.equal(modelOf(nextAs({ model: "opus", effort: "high" }, last)), "claude-opus-5-6");
-  assert.equal(modelOf(nextAs({ model: "haiku" }, last)), "haiku");
-  assert.equal(modelOf(nextAs(undefined, last)), undefined);
-  // Nobody chose one, so the tool takes its default, and that can have changed.
-  assert.equal(modelOf(nextAs(undefined, { ...last, asks: undefined } as unknown as typeof last)), undefined);
-  assert.equal(modelOf(nextAs({ effort: "high" }, { ...last!, asks: { effort: "high" } })), undefined);
-  // Another model stepped in, but the next run is asked for the first one again.
-  const fell = { asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
-  assert.equal(modelOf(fell!), "claude-sonnet-5-6");
-  assert.equal(modelOf(nextAs(asks, fell)), "claude-opus-5-6");
+  // The tool can take another model for the same short name by now, so what the last run had says nothing about the next one.
+  assert.deepEqual([modelOf(nextAs(asks)), modelOf(nextAs({ effort: "high" })), modelOf(nextAs(undefined))], ["opus", undefined, undefined]);
 });
 
 test("the agent that goes on keeps its model, and only another model or account ends that", () => {
-  const run = { accountId: "a", models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] } as Run;
+  // What answered in the last run says nothing about that. The Host does.
+  const run = { accountId: "a", models: [{ name: "claude-sonnet-5-6", answered: true }], model: "claude-opus-5-6" } as LastRun;
   assert.equal(modelOf(goesOnAs(undefined, run)), "claude-opus-5-6", "also one that its tool took by itself");
   assert.equal(modelOf(goesOnAs({ effort: "low" }, run)), "claude-opus-5-6");
-  const unknown = goesOnAs(undefined, { ...run, models: [] });
+  assert.equal(modelOf(goesOnAs({ model: "opus" }, { ...run, asks: { model: "opus" } })), "opus", "a chosen name is asked for again, whatever it stands for now");
+  const unknown = goesOnAs(undefined, { ...run, model: undefined });
   assert.deepEqual([modelOf(unknown), unknown.keeps, takesDefault(unknown)], [undefined, true, false], "nobody may call that the default");
   assert.deepEqual([isSameAgent(run, "a", undefined), isSameAgent(run, "a", { effort: "low" }), isSameAgent(run, "a", { model: "opus" }), isSameAgent(run, "b", undefined)], [true, true, false, false]);
 });
@@ -51,7 +42,7 @@ test("the default has the name that the tool's list gives it, and only a run tha
   const list = [{ name: "haiku" }, { name: "opus", standsFor: "claude-opus-5-6", isDefault: true }];
   assert.deepEqual([defaultOf(list), defaultOf([{ name: "gpt-6.2-sol", isDefault: true }]), defaultOf([{ name: "opus" }]), defaultOf(undefined)], ["Opus 5.6", "GPT-6.2 Sol", undefined, undefined]);
   const at = "2026-12-26T10:00:00Z";
-  assert.equal(takesDefault(nextAs(undefined, undefined)), true);
+  assert.equal(takesDefault(nextAs(undefined)), true);
   assert.equal(takesDefault({ startedAt: at }), true);
   assert.equal(takesDefault({ startedAt: at, endedAt: at }), false, "the default can have been another one then");
   assert.equal(takesDefault({}), false);

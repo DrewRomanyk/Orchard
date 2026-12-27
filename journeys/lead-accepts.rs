@@ -133,6 +133,7 @@ impl Trial {
             workflow: "feature",
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
+            initiative: None,
         };
         let task = done(self.desk.store.create_task(tap(), task, None).await?);
         let shown = Approve {

@@ -104,7 +104,7 @@ export function needsOf({ items, leads, proposals, drafts, asks, threads, kinds 
 }
 
 /** An answer that the owner did not have on screen yet. It needs nothing from them, but they wait for it. */
-export const answersIn = (threads: Thread[]): Need[] => threads.filter(({ unread, away }) => unread && away === undefined).map(({ id, begins, newest }) => ({
+export const answersIn = (threads: Thread[]): Need[] => threads.filter(({ unread, place }) => unread && (place === "yours" || place === "working")).map(({ id, begins, newest }) => ({
   thing: JSON.stringify(["answer", id, newest]),
   title: "New answer",
   bare: "There is a new answer",

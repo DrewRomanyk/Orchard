@@ -29,18 +29,17 @@ interface Written {
   howToTry?: HowToTry | null;
 }
 
-/** With a `thread`, the owner adds it to turn that into a task, and goes on there. */
-export function NewProjectPage({ thread }: { thread?: string | undefined }) {
+export function NewProjectPage() {
   return (
     <div className="grow bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
-      <div className="mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-4">
+      <div className="@container mx-auto grid w-full max-w-(--col-reading) grid-cols-[minmax(0,1fr)] content-start gap-4">
         <Title name="New project" className="font-sans text-xl font-bold tracking-tight">Which repository?</Title>
         {useDemo() ? (
           <p>
             This is a demo, and it works only in its own projects. To add a repository of yours, stop it and start Orchard
             without <code>--demo</code>.
           </p>
-        ) : <Choose thread={thread} />}
+        ) : <ChooseRepository />}
       </div>
     </div>
   );
@@ -51,7 +50,8 @@ const words = (path: string) => {
   return name.charAt(0).toUpperCase() + name.slice(1);
 };
 
-function Choose({ thread }: { thread: string | undefined }) {
+/** Somewhere else than on its page, the owner goes on there with `pick`, also with a project that they had already. */
+export function ChooseRepository({ pick }: { pick?: (project: Project) => void }) {
   const [draft = { repo: "" }, set] = useDraft<Written>(DRAFT);
   const change = useChange(undefined, true);
   const unsure = useUnsure(PROJECTS);
@@ -59,32 +59,35 @@ function Choose({ thread }: { thread: string | undefined }) {
   const repo = draft.repo.trim();
   const settled = useSettled(repo);
   const found = useRead(settled === repo && repo.startsWith("/") ? paths.read.repository(repo) : undefined);
-  const next = ({ id }: Project) => (thread === undefined ? href(["projects", id]) : href(["threads", thread, "task"], { project: id }));
   const { value } = found;
   const archived = useRead(paths.read.archived).value?.filter((one) => value && one.repo === repo) ?? [];
   const same = value && projects.filter((one) => one.git === value.git);
   return (
     <>
-      {thread !== undefined && <p>Then you go on with your thread. The project stays, whatever becomes of that.</p>}
       {unsure && <Unsure at={PROJECTS} what="project" where="Projects" />}
       <fieldset className="contents" disabled={change.busy || unsure}>
         <Field label="Repository folder">
           {(ids) => <input {...ids} value={draft.repo} placeholder="Search, or paste a path" spellCheck={false} autoComplete="off" autoCapitalize="off" className="w-full!"
             onChange={(e) => set({ ...draft, repo: e.target.value })} />}
         </Field>
-        {!value && <Folders path={repo} found={found} projects={projects} next={next} choose={(path) => { set({ ...draft, repo: path }); focusOn("folders"); }} />}
-        {same?.map((one) => <p key={one.id}>Added already: <a className="text-primary" href={next(one)}>open <Inert text={one.name} /></a></p>)}
+        {!value && <Folders path={repo} found={found} projects={projects} pick={pick} choose={(path) => { set({ ...draft, repo: path }); focusOn("folders"); }} />}
+        {same?.map((one) => <p key={one.id}>Added already: <Known project={one} pick={pick} className="link text-primary">{pick ? "take" : "open"} <Inert text={one.name} /></Known></p>)}
         {archived.map((one) => <div key={one.id} className="flex flex-wrap items-center gap-3"><p>You archived this as <Inert text={one.name} />.</p><BringBack project={one} quiet /></div>)}
         </fieldset>
-      {value && <Found key={repo} value={value} draft={draft} set={set} change={change} taken={unsure ? [] : [...same ?? [], ...archived]} next={next} unsure={unsure} />}
+      {value && <Found key={repo} value={value} draft={draft} set={set} change={change} taken={unsure ? [] : [...same ?? [], ...archived]} next={pick ?? (({ id }) => go(href(["projects", id])))} unsure={unsure} />}
     </>
   );
 }
 
+/** Leads to a project that is there already, or takes it. */
+const Known = ({ project, pick, className, children }: { project: Project; pick: ((project: Project) => void) | undefined; className: string; children: ReactNode }) => (pick
+  ? <button type="button" className={className} onClick={() => pick(project)}>{children}</button>
+  : <a className={className} href={href(["projects", project.id])}>{children}</a>);
+
 const ROW = "flex min-h-13 w-full cursor-pointer items-center gap-3 px-1.5 py-1.5 text-left text-foreground no-underline hover:bg-hover";
 
 /** Those in the folder that the path names, by what stands after its last slash. */
-function Folders({ path, found, projects, next, choose }: { path: string; found: Loaded<Repository>; projects: Project[]; next: (project: Project) => string; choose: (path: string) => void }) {
+function Folders({ path, found, projects, pick, choose }: { path: string; found: Loaded<Repository>; projects: Project[]; pick: ((project: Project) => void) | undefined; choose: (path: string) => void }) {
   const cut = path.startsWith("/") ? path.lastIndexOf("/") + 1 : 0;
   const word = path.slice(cut).toLowerCase();
   const all = useRead(paths.read.folders(useSettled(path.slice(0, cut))));
@@ -112,7 +115,7 @@ function Folders({ path, found, projects, next, choose }: { path: string; found:
             return (
               <li key={one.path}>
                 {known
-                  ? <a className={ROW} href={next(known)}>{line(icon, one.name, <>Added already as <Inert text={known.name} /></>)}</a>
+                  ? <Known project={known} pick={pick} className={ROW}>{line(icon, one.name, <>Added already as <Inert text={known.name} /></>)}</Known>
                   : <button type="button" className={ROW} onClick={() => choose(one.isRepository ? one.path : `${one.path}/`)}>{line(icon, one.name, one.isRepository && "Git repository")}</button>}
               </li>
             );
@@ -125,7 +128,7 @@ function Folders({ path, found, projects, next, choose }: { path: string; found:
 }
 
 /** Adds the project, for exactly the repository that is on screen. */
-function Found({ value, draft, set, change, taken, next, unsure }: { value: Repository; draft: Written; set: (next: Written) => void; change: Change; taken: { base: string }[]; next: (project: Project) => string; unsure: boolean }) {
+function Found({ value, draft, set, change, taken, next, unsure }: { value: Repository; draft: Written; set: (next: Written) => void; change: Change; taken: { base: string }[]; next: (project: Project) => void; unsure: boolean }) {
   const { git, inside, branch } = value;
   const shown = useShown({
     git, inside,
@@ -156,7 +159,7 @@ function Found({ value, draft, set, change, taken, next, unsure }: { value: Repo
     const body = { name: name.trim(), repo: draft.repo.trim(), git, base: base.trim(), checks: wanted, ...(howToTry && { howToTry }) };
     // If the answer gets lost, the same is asked again, whatever the folder holds by then.
     set({ repo: draft.repo, name, base: body.base, checks, howToTry: howToTry ?? null });
-    void change.send<Project, NewProject>(PROJECTS, body, { say: "Project added", sent: DRAFT, next: (project) => go(next(project)) });
+    void change.send<Project, NewProject>(PROJECTS, body, { say: "Project added", sent: DRAFT, next });
   };
   return (
     <>
@@ -171,7 +174,7 @@ function Found({ value, draft, set, change, taken, next, unsure }: { value: Repo
             <Tick checked={confirmed} disabled={shown.changed.length > 0} onTick={setConfirmed}>Connect the repository at <Inert text={git} /></Tick>
           </div>
         )}
-        <div className="grid items-end gap-4 sm:grid-cols-2">
+        <div className="grid items-end gap-4 @lg:grid-cols-2">
           <Field label="Name">
             {(ids) => <input {...ids} value={name} autoComplete="off" onChange={(e) => set({ ...draft, name: e.target.value })} />}
           </Field>

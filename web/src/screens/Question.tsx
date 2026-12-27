@@ -292,7 +292,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
   const goesOn = lastOfAgent(view.task, phase);
   return (
     <>
-      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <NextAgent account={account} asks={phase.run?.asks} goesOn={goesOn} last={phase.run} />.</p>
+      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <NextAgent account={account} asks={phase.run?.asks} goesOn={goesOn} />.</p>
       <IfNew account={account} asks={phase.run?.asks} goesOn={goesOn} />
       <DesignWaits view={view} />
       <BeforeStart account={account} who="worker" />
@@ -330,7 +330,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
     <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3">
       <p className="text-muted-foreground">
         {starts
-          ? <>Asking starts it with {account ? <AgentWords account={account} of={nextAs(lead.asks, lead.run?.accountId === account.id ? lead.run : undefined)} /> : <Inert text={lead.accountId} />}.</>
+          ? <>Asking starts it with {account ? <AgentWords account={account} of={nextAs(lead.asks)} /> : <Inert text={lead.accountId} />}.</>
           : "It is at work now and gets this question too. Nothing else starts."}
       </p>
       {lead.waiting.length > 0 && (

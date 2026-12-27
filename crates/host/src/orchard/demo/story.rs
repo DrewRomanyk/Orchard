@@ -525,6 +525,7 @@ impl Visitor {
             design: Story::named(&self.folder, &told.design()),
             draft: None,
             thread: None,
+            initiative: None,
         };
         self.orchard.add_task(&self.owner, project, new).await
     }
@@ -879,6 +880,7 @@ impl Visitor {
                 request_id: Self::tap(),
                 text: Some(text.into()),
                 thread: None,
+                initiative: None,
                 account_id: LEAD.into(),
                 signed_in: desk.tools.who(LEAD),
                 generation: run.map_or(0, |run| run.generation),

@@ -78,11 +78,32 @@ const LAST_RUN: &str = "(SELECT max(l.rowid) FROM runs l WHERE l.space=?1
 /// Nothing is left of the run `r` of `w`, and what it did not save was put aside.
 const IS_OVER: &str = "w.stopped=1 AND (r.aside_files IS NOT NULL OR r.process_group IS NULL)";
 
-async fn last(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<SqliteRow>> {
+/// How long the conversation of the run `r` is. It reads all that was said, so only a start asks.
+const LENGTH: &str =
+    "(SELECT coalesce(sum(min(length(l.text),?4)+min(length(coalesce(l.whole,l.step,'')),?4)),0)
+    FROM log_lines l JOIN runs o USING(space,phase,generation)
+    WHERE o.space=r.space AND o.conversation=r.conversation
+    AND o.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+    AND coalesce(o.conversation_in,o.phase)=coalesce(r.conversation_in,r.phase))";
+
+/// The model that the agent of the run `r` keeps, for whoever reads it: the one that its tool asked for, also
+/// if another one stepped in. If only answers name any, that is certain only while they name the same one.
+const MODEL: &str = "coalesce(c.model,
+    (SELECT m.model FROM run_models m WHERE m.space=r.space AND m.phase=r.phase
+        AND m.generation=r.generation AND m.answered=0 ORDER BY m.rowid LIMIT 1),
+    (SELECT iif(count(DISTINCT m.model)=1,max(m.model),NULL) FROM run_models m WHERE m.space=r.space
+        AND m.phase=r.phase AND m.generation=r.generation))";
+
+async fn last(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    length: &str,
+) -> Result<Option<SqliteRow>> {
     let last = format!(
         "SELECT r.*, coalesce(r.conversation_in,r.phase) AS talk_phase,
         c.person, c.state='kept' AND c.brief<>'none' AND c.session IS NOT NULL AS is_kept,
         c.session, r.phase=?2 AND p.redo_after>=r.generation AS begins_anew,
+        w.state='active' AND c.state='kept' AS still_talks,
         EXISTS (SELECT 1 FROM runs o JOIN phases q ON q.space=o.space AND q.id=o.phase
             WHERE o.space=r.space AND o.conversation=r.conversation
             AND coalesce(o.conversation_in,o.phase)=coalesce(r.conversation_in,r.phase)
@@ -93,15 +114,11 @@ async fn last(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Sqlit
             AND coalesce(r.reason,'') NOT IN ('limit','signed_out','connection')
             AND NOT EXISTS (SELECT 1 FROM reached e WHERE e.space=r.space AND e.phase=r.phase
                 AND e.generation=r.generation) AS was_stuck,
-        c.model AS had,
+        c.model AS had, {MODEL} AS keeps_model,
         coalesce(c.brief='arrived',0) OR EXISTS (SELECT 1 FROM runs o WHERE o.space=r.space
             AND o.conversation=r.conversation AND o.conversation_in=coalesce(r.conversation_in,r.phase)
             AND o.read_step=1) AS has_brief,
-        (SELECT coalesce(sum(min(length(l.text),?4)+min(length(coalesce(l.whole,l.step,'')),?4)),0)
-            FROM log_lines l JOIN runs o USING(space,phase,generation)
-            WHERE o.space=r.space AND o.conversation=r.conversation
-            AND o.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
-            AND coalesce(o.conversation_in,o.phase)=coalesce(r.conversation_in,r.phase)) AS length
+        {length} AS length
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
     LEFT JOIN conversations c ON c.space=r.space AND c.phase=coalesce(r.conversation_in,r.phase)
@@ -133,7 +150,7 @@ impl Store {
     /// [`Store::decide_agent`] says whether it does.
     pub async fn last_conversation(&self, worker: &Worker) -> Result<Option<Conversation>> {
         let mut tx = self.0.begin().await?;
-        let row = last(&mut tx, worker).await?;
+        let row = last(&mut tx, worker, LENGTH).await?;
         let kept = |row: &SqliteRow| row.try_get::<Option<bool>, _>("is_kept");
         match row {
             Some(row) if kept(&row)? == Some(true) => conversation(&row, "had").map(Some),
@@ -171,7 +188,7 @@ impl Store {
         if !is_active(&mut tx, worker).await? {
             return Ok(None);
         }
-        let before = last(&mut tx, worker).await?;
+        let before = last(&mut tx, worker, LENGTH).await?;
         let agent = match &before {
             Some(last) => same_agent::next(Some(Facts {
                 begins_anew: last.try_get("begins_anew")?,
@@ -453,38 +470,54 @@ impl Store {
     }
 }
 
+/// Whose agent goes on with a step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SameAgent {
+    pub phase: String,
+    pub generation: i64,
+    /// The model that it keeps, if anybody knows it.
+    pub model: Option<String>,
+}
+
 /// The run whose agent goes on with the next run of this step, as far as that can be known before anybody
-/// chooses who starts: whatever is still open, such as the account, is taken as the same. `None` if a new
-/// agent begins whoever it is.
+/// starts it: whatever is still open, such as the account, is taken as the same. A run at work is taken as one
+/// that ends well, and its conversation is not measured. `None` if a new agent begins whoever it is.
 pub(crate) async fn could_go_on(
     tx: &mut SqliteConnection,
     (space, phase): (&str, &str),
     publication: i64,
-) -> Result<Option<(String, i64)>> {
+) -> Result<Option<SameAgent>> {
     let next = Worker {
         space: space.into(),
         phase: phase.into(),
         generation: i64::MAX,
     };
-    let Some(last) = last(tx, &next).await? else {
+    let Some(last) = last(tx, &next, "0*?4").await? else {
         return Ok(None);
     };
+    let holds = |fact| -> Result<bool> { Ok(last.try_get::<Option<bool>, _>(fact)? == Some(true)) };
+    let person: Option<&str> = last.try_get("person")?;
     let agent = same_agent::next(Some(Facts {
         begins_anew: last.try_get("begins_anew")?,
         has_undone: last.try_get("has_undone")?,
         same_design: last.try_get::<i64, _>("publication")? == publication,
         same_account: true,
-        people: (Some(""), Some("")),
+        // If nobody knew who that was, nobody can say later that it is the same one.
+        people: (person, person),
         chosen: (None, None),
         had: Some(""),
         tool_can: true,
-        is_kept: last.try_get::<Option<bool>, _>("is_kept")? == Some(true),
+        is_kept: holds("is_kept")? || holds("still_talks")?,
         is_over: true,
-        was_stuck: last.try_get::<Option<bool>, _>("was_stuck")? == Some(true),
-        length: last.try_get("length")?,
+        was_stuck: holds("was_stuck")?,
+        length: 0,
     }));
     match agent {
-        Agent::Same => Ok(Some((last.try_get("phase")?, last.try_get("generation")?))),
+        Agent::Same => Ok(Some(SameAgent {
+            phase: last.try_get("phase")?,
+            generation: last.try_get("generation")?,
+            model: last.try_get("keeps_model")?,
+        })),
         _ => Ok(None),
     }
 }

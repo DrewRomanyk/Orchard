@@ -1,5 +1,6 @@
-import type { Asks, Id, OfferedModel, Run } from "../api/types.ts";
-import { same } from "../ui/shown.ts";
+import type { Read } from "../api/host.ts";
+import * as paths from "../api/paths.ts";
+import type { Account, Asks, Id, Models, OfferedModel, Run } from "../api/types.ts";
 
 const big = (words: string) => words.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
@@ -42,22 +43,23 @@ export const defaultOf = (list: OfferedModel[] | undefined): string | undefined 
   return usual && modelName(usual.standsFor ?? usual.name);
 };
 
-/** What a run was asked for. That another model stepped in does not count. */
-const askedOf = ({ models }: Knows) => models?.find(({ answered }) => !answered) ?? models?.[0];
+/** Whether the full name of `model`, or of the default without one, stands only in the tool's list. Asking for that can start the tool. A plugin names no default. */
+export const needsList = ({ kind, plugin }: Account, model: string | undefined): boolean => (model !== undefined ? /^[a-z]+$/.test(model) : kind !== "stand_in" && plugin === undefined);
 
-/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in does not count. Without a choice the tool takes its default, and that can be another one by now. */
-export function nextAs(asks: Asks | undefined, last: Run | undefined): Knows {
-  const models = last && asks?.model !== undefined && same(asks ?? {}, last.asks ?? {}) ? last.models : undefined;
-  const model = askedOf({ ...(models && { models }) });
-  return { next: true, ...(asks && { asks }), ...(model && { models: [model] }) };
-}
+/** What has to be read before a line can say for good who goes on with these. */
+export const namedBy = (account: Account | undefined, asks: Asks | undefined): Read<Models>[] =>
+  (account && needsList(account, asks?.model) ? [paths.read.models(account.id)] : []);
+
+/** The next run of a new agent. A short name such as "opus" can stand for another model than in the last run, so only the choice counts. */
+export const nextAs = (asks: Asks | undefined): Knows => ({ next: true, ...(asks && { asks }) });
 
 /** Whether the agent of `run` goes on if this is chosen. Another account or model gets a new one, another effort does not. */
 export const isSameAgent = (run: Pick<Run, "accountId" | "asks">, accountId: Id | undefined, asks: Asks | undefined): boolean =>
   run.accountId === accountId && run.asks?.model === asks?.model;
 
-/** The same for the agent of `run`, which goes on. It keeps the model that it had, also one that its tool took by itself. */
-export function goesOnAs(asks: Asks | undefined, run: Run): Knows {
-  const model = askedOf(run);
-  return { next: true, ...(asks && { asks }), ...(model ? { models: [model] } : asks?.model === undefined && { keeps: true }) };
-}
+/** The last run of an agent that goes on, and the `model` that it keeps, if the Host knows it. */
+export type LastRun = Run & { model?: string | undefined };
+
+/** The same for that agent. A chosen model is asked for again by the same name. Without one it keeps the model that it had, also one that its tool took by itself. */
+export const goesOnAs = (asks: Asks | undefined, { model }: LastRun): Knows =>
+  asks?.model !== undefined ? nextAs(asks) : { ...nextAs(asks), ...(model !== undefined ? { models: [{ name: model, answered: false }] } : { keeps: true }) };

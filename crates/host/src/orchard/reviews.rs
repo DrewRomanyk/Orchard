@@ -172,6 +172,7 @@ impl Orchard {
                 workflow: &kept.workflow.name,
                 snapshot: &kept.text,
                 phases: &phases,
+                initiative: None,
             };
             (task, one.review(!new.checks.is_empty()))
         });

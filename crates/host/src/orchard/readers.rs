@@ -17,6 +17,7 @@ use orchard_store as store;
 use super::{
     Orchard, SPACE, blocking, lock, nothing_here,
     owner::{Did, did, tap},
+    runs::now,
     show, threads,
     worker::{PLAN_FINISHED, PLAN_OPEN},
 };
@@ -533,14 +534,15 @@ impl Orchard {
             &self.half_sent().await?,
             &self.wishes_for_owner().await?,
         );
-        let talks = self.store.threads(SPACE).await?;
+        let talks = self.store.threads(SPACE).await?.into_iter();
+        let now = now();
         let more = show::More {
             leads: self.store.leads_to_start(SPACE).await?,
             proposals: self.store.open_proposals(SPACE).await?,
             drafts: self.store.drafts(SPACE).await?,
             plugins: self.holding_plugins(),
             kinds: self.standing_kinds().await?,
-            threads: (talks.into_iter()).filter(threads::needs_a_tap).collect(),
+            threads: (talks.filter(|one| threads::needs_a_tap(one, now))).collect(),
         };
         let inbox = show::needs(&known, items, more);
         Ok((known, inbox))
