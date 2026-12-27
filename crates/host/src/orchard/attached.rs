@@ -50,14 +50,14 @@ const UNLISTED: Duration = Duration::from_secs(60);
 
 /// Also a reason for the runs of a plugin, see [`plugins`].
 pub(super) const NOT_AGREED: &str = "You have not agreed to this plugin yet, or it is another one \
-    since then. It does not run before you do. Look at it on the Accounts page.";
+    since then. It does not run before you do. Look at it on the Agents and plans page.";
 /// The same after the owner took their yes back.
 pub(super) const TAKEN_BACK: &str = "You took back your yes to this plugin. It does not run before \
-    you agree to it again. Look at it on the Accounts page.";
+    you agree to it again. Look at it on the Agents and plans page.";
 
 /// Why nothing starts on an account after the owner took their yes to it back.
 const NO_YES: &str = "You took back your yes to this account. Nothing starts on it before you confirm \
-    it again on the Accounts page.";
+    it again on the Agents and plans page.";
 
 /// The page shows this both before the owner confirms an account and before its first start.
 pub const FULL_ACCESS: &str =
@@ -1006,7 +1006,7 @@ impl Orchard {
         match instead {
             Some((one, other)) => format!(
                 "This account belongs to the {name} from {}. Orchard has the {name} from {} now, \
-                 which got neither your yes nor the sign-in of that one. Agree to it on the Accounts \
+                 which got neither your yes nor the sign-in of that one. Agree to it on the Agents and plans \
                  page, sign it in and confirm its account there. Or start Orchard with the first \
                  folder after `--runner`. Then your yes counts again.",
                 other.folder,
@@ -1027,7 +1027,7 @@ impl Orchard {
             let needs_both = self.plugin_called(id).is_ok_and(|one| one.is_taken_back());
             return Err(match needs_both {
                 true => format!(
-                    "You took back your yes to the plugin {id}. Agree to it again on the Accounts \
+                    "You took back your yes to the plugin {id}. Agree to it again on the Agents and plans \
                      page first, and then confirm this account again. Nothing starts on it before."
                 ),
                 false => NO_YES.into(),
@@ -1219,6 +1219,7 @@ fn offered(model: &ListedModel) -> OfferedModel {
         name,
         stands_for: None,
         efforts: efforts.map(|all| all.iter().map(|effort| effort.word().into()).collect()),
+        is_default: None,
     }
 }
 

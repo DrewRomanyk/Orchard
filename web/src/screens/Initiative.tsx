@@ -120,7 +120,7 @@ function CompleteIt({ initiative, all, cancel }: { initiative: Initiative; all: 
   const accepted = all.filter((task) => task.stage === "on_its_way" && warning.open.some((t) => t.taskId === task.id)).length;
   const still = [
     ...(open > accepted ? [`${open - accepted === 1 ? "one task is" : `${open - accepted} tasks are`} still open`] : []),
-    ...(accepted ? [`${accepted === 1 ? "one task is" : `${accepted} tasks are`} accepted and still on the way`] : []),
+    ...(accepted ? [`${accepted === 1 ? "one task is" : `${accepted} tasks are`} accepted and not finished yet`] : []),
   ].join(", and ");
   return (
     <>

@@ -5,6 +5,7 @@
       "high",
       "max"
     ],
+    "isDefault": true,
     "name": "big",
     "standsFor": "maker-big-2",
     "title": "Big"

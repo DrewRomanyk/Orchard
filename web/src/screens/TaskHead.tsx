@@ -1,5 +1,5 @@
 import * as paths from "../api/paths.ts";
-import type { Account, InboxItem, Run, Task } from "../api/types.ts";
+import type { Account, InboxItem, Phase, Run, Task } from "../api/types.ts";
 import { cn } from "cn";
 import { Glyph, Sign } from "../frame/Glyph.tsx";
 import { inWords, isQuiet, statesOf, stepColor, unseenIn, type State } from "../frame/state.ts";
@@ -10,7 +10,8 @@ import { useRead } from "../ui/use.ts";
 import { count, stateWord } from "../ui/words.ts";
 import { type At, nextIn, wayOf, type WayStep } from "../ui/way.ts";
 import { goesOnWithOlder } from "./facts.ts";
-import { nextOf } from "./Next.tsx";
+import { begins, nextOf } from "./Next.tsx";
+import { decides } from "./Question.tsx";
 import { CannotSee } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
 import { useHeldBy } from "./Waits.tsx";
@@ -28,13 +29,22 @@ const wordOf = (task: Task, state: State, about: Parameters<typeof inWords>[2]) 
 
 type Linked = WayStep & { to: string | undefined; here: boolean };
 
+/** The worker that the top of the page names: the last one, unless what stands below names it, as the field does while it works, or whoever goes on. */
+export function namedOnTop(task: Task): Run | undefined {
+  // Nobody works on a phase before its first worker starts, also if it waits or starts by itself.
+  const next = nextOf(task);
+  if (next && !next.run) return undefined;
+  const last = task.phaseDetails.filter(({ run }) => run).reduce<Phase | undefined>((a, b) => (a && a.run!.startedAt > b.run!.startedAt ? a : b), undefined);
+  if (last?.run?.endedAt === undefined || begins(last)) return undefined;
+  // Beside the owner's answer stands who goes on with it. While the Lead looks at the question, nobody else is named.
+  return task.requests.some((request) => request.phaseId === last.id && decides(request, last, task, false)) ? undefined : last.run;
+}
+
 /** What a task is at, who works on it, what it is about, and its way. */
 export function Head({ task, accounts, steps, beside = false }: { task: Task; accounts: Account[] | undefined; steps: Linked[]; beside?: boolean }) {
   const now = useStanding(task);
   const held = useHeldBy(task);
-  // Nobody works on a phase before its first worker starts, also if it waits or starts by itself.
-  const next = nextOf(task);
-  const by = next && !next.run ? undefined : task.phaseDetails.flatMap(({ run }) => run ?? []).reduce<Run | undefined>((last, run) => (last && last.startedAt > run.startedAt ? last : run), undefined);
+  const by = namedOnTop(task);
   const account = accounts?.find(({ id }) => id === by?.accountId);
   const unseen = now ? unseenIn(task, now.state, now.about).unseen.map((phase) => phase.unseen!.since).sort()[0] : undefined;
   return (
@@ -43,8 +53,7 @@ export function Head({ task, accounts, steps, beside = false }: { task: Task; ac
       <p className="mb-1.5 flex min-h-5 w-full flex-wrap items-start gap-x-2 text-sm leading-5">
         {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign></span>}
         {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
-        {/* While it works, it stands in the field that one writes to it in. */}
-        {by?.endedAt !== undefined && accounts && <span className="ml-auto text-muted-foreground">{account ? <Agent account={account} of={by} /> : <Inert text={by.accountId} />}</span>}
+        {by && accounts && <span className="ml-auto text-muted-foreground">{account ? <Agent account={account} of={by} /> : <Inert text={by.accountId} />}</span>}
       </p>
       {beside ? <h2 id="title-beside" tabIndex={-1} className="text-xl font-semibold text-balance outline-none"><Inert text={task.title} /></h2>
         : <Title name={task.title} className="font-sans text-2xl font-semibold tracking-normal text-balance"><Inert text={task.title} /></Title>}

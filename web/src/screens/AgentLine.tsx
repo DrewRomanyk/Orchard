@@ -14,11 +14,11 @@ import { hasLimits } from "./whatIsLeft.ts";
 
 const PLANS = { codex: "ChatGPT", claude: "Claude", antigravity: "Google" };
 
-/** Who works, how, and who pays, inside a sentence. `of` is its last run, or what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
+/** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
 export function AgentWords({ account, of = {} }: { account: Account; of?: Knows | undefined }) {
   return (
     <>
-      <Is account={account} of={of} />
+      <Is account={account} of={{ ...of, next: true }} />
       {account.kind === "stand_in" ? ", which costs nothing"
         : account.plugin === undefined && account.byUse === undefined ? `, on your ${PLANS[account.kind]} plan`
         : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
@@ -147,7 +147,7 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
   const { accountId, pick, choosing, open, setOpen, keep } = of;
   const account = accounts?.find((a) => a.id === accountId);
   if (!accounts) return <p className="text-muted-foreground">The accounts have not loaded.</p>;
-  if (accounts.length === 0) return <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p>;
+  if (accounts.length === 0) return <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Agents and plans</a>.</p>;
   const choices = () => (
     <>
       <Agents group={`account ${id}`} accounts={accounts} chosen={accountId} whyNot={whyNot} pick={pick} />

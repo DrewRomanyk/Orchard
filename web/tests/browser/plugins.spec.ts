@@ -63,7 +63,7 @@ test("the owner agrees to a plugin, takes its account and accepts how a run on i
   const card = page.getByRole("region", { name: "Start Build" });
   await takes(card, /Codex through t3-code/);
   await expect(card).toContainText(FULL);
-  await expect(card).toContainText("This one starts. Nothing else starts in this task after it until you accept that on Accounts.");
+  await expect(card).toContainText("This one starts. Nothing else starts in this task after it until you accept that on Agents and plans.");
   await dock(page).getByRole("button", { name: "Start with Codex through t3-code" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-logs-build/start", body: { accountId: "plugin-t3-code" } });
 });
@@ -72,7 +72,7 @@ test("what an agent without a sandbox can reach stands before each start, also w
   const { account } = confirmed(orchard);
   const { mock } = orchard;
   account.kept = { at: "2026-12-23T09:40:00Z", why: "T3 Code was restarted." };
-  const NOT_YET = "until you accept that on Accounts.";
+  const NOT_YET = "until you accept that on Agents and plans.";
   mock.project("prj-orchard").agent = { accountId: account.id };
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
@@ -127,7 +127,7 @@ test("a plugin that holds an agent needs the owner, and says where", async ({ pa
   await expect(waits).toContainText("The plugin t3-code waits for your agreement.");
   await needsYou(page, 9);
   await audit(page);
-  await waits.getByRole("link", { name: "Accounts" }).click();
+  await waits.getByRole("link", { name: "Agents and plans" }).click();
   const card = page.getByRole("article", { name: "t3-code" });
   await expect(card).toContainText("An agent that it started may still be working.");
   await card.getByRole("button", { name: "Let Orchard run t3-code" }).click();
@@ -196,7 +196,7 @@ test("a plugin that is broken or missing says what to do, also if nobody can rea
   await page.route("**/api/plugins", (route) => route.fulfill({ status: 500, json: { error: "failed", message: "It cannot be read." } }));
   await page.reload();
   await expect(waits).toContainText("plugins wait for you.");
-  await expect(waits.getByRole("link", { name: "Accounts" })).toBeVisible();
+  await expect(waits.getByRole("link", { name: "Agents and plans" })).toBeVisible();
 });
 
 test("an accepted risk that somebody changes meanwhile turns no button round unseen", async ({ page, orchard }) => {
@@ -315,7 +315,7 @@ test("the owner takes back a plugin that has changed, with its account, and says
   await expect(card).not.toContainText("It is not what you agreed to before");
   await expect(card.getByRole("button", { name: /Take back/ })).toHaveCount(0);
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: account.name, level: 2 }) });
-  await expect(row).toContainText("You took back your yes to the plugin t3-code. Agree to it again on the Accounts page first, and then confirm this account again.");
+  await expect(row).toContainText("You took back your yes to the plugin t3-code. Agree to it again on the Agents and plans page first, and then confirm this account again.");
   await audit(page);
 
   await card.getByRole("button", { name: "Let Orchard run t3-code" }).click();
@@ -421,7 +421,7 @@ test("a Lead through a plugin says what it can reach, where it is chosen and whe
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await page.getByRole("radio", { name: /Codex through t3-code/ }).check();
   await expect(page.getByRole("main")).toContainText(FULL);
-  await expect(page.getByRole("main")).toContainText("The Lead starts this time, but not again until you accept that on Accounts.");
+  await expect(page.getByRole("main")).toContainText("The Lead starts this time, but not again until you accept that on Agents and plans.");
   await audit(page);
   orchard.mock.project(orchard.mock.task("t-council").projectId).lead!.accountId = "plugin-t3-code";
   orchard.mock.changed();

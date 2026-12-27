@@ -3,7 +3,6 @@ import { Shell } from "./app.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { AcceptsPage } from "./screens/Accepts.tsx";
-import { AccountsPage } from "./screens/Accounts.tsx";
 import { AnswersPage } from "./screens/Answers.tsx";
 import { NewTaskPage } from "./screens/Ask.tsx";
 import { HandOverPage } from "./screens/HandOver.tsx";
@@ -13,7 +12,6 @@ import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
 import { LeadPanel, LeadTalkPage } from "./screens/LeadTalk.tsx";
 import { HomePage } from "./screens/Home.tsx";
 import { WriteTaskPage } from "./screens/NewTask.tsx";
-import { PacksPage } from "./screens/Packs.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage } from "./screens/NewProject.tsx";
@@ -63,9 +61,9 @@ const ROUTES = [
   route("threads/new", () => <NewThreadPage />),
   route("threads/:thread/task", ({ thread }, query) => <HandOverPage key={thread} id={thread} chosen={query.get("project") ?? undefined} />),
   route("threads/:thread", ({ thread }) => <ThreadPage key={thread} id={thread} />),
-  route("accounts", () => <AccountsPage />),
+  route("accounts", () => <SettingsPage section="accounts" />),
   route("connected-tools", () => <SettingsPage section="connected-tools" />),
-  route("packs", (_, query) => <PacksPage params={query} />),
+  route("packs", (_, query) => <SettingsPage section="packs" params={query} />),
   route("kinds", () => <SettingsPage section="kinds" />),
   route("kinds/:kind", ({ kind }) => <KindPage key={kind} id={kind} />),
   route("settings", () => <SettingsPage />),
