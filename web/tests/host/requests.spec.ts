@@ -43,14 +43,14 @@ async function atTheTask(page: Page, start: () => Promise<{ url: string; dir: st
 test("the owner adds what a bot has to merge, and reads why it failed and what comes next", async ({ page, start }) => {
   const { main, task, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/41");
-  await expect(main.getByRole("heading", { name: "Open the door ten minutes before a class" })).toBeVisible();
+  await expect(main.getByRole("heading", { name: "Open the door ten minutes before a class", exact: true })).toBeVisible();
   await main.getByText(/^What happened/).click();
   await lookUntil(/It looks like a fault of the machines/);
   await expect(main.getByText(/Next retry/).first()).toBeVisible();
 
   await page.goto(task);
   await add(page, "https://github.com/ridgeline/doors/pull/42");
-  await expect(main.getByRole("heading", { name: "Let the desk pause a pass" })).toBeVisible();
+  await expect(main.getByRole("heading", { name: "Let the desk pause a pass", exact: true })).toBeVisible();
   await main.getByText(/^What happened/).click();
   await lookUntil(/Another try would fail as well/);
   await expect(main.getByText(/Next retry/)).toHaveCount(0);
@@ -59,7 +59,7 @@ test("the owner adds what a bot has to merge, and reads why it failed and what c
 test("a job that is missing is asked for first, and then the bot merges at the first try", async ({ page, start }) => {
   const { main, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/43");
-  await expect(main.getByRole("heading", { name: "Read a pass without a network" })).toBeVisible();
+  await expect(main.getByRole("heading", { name: "Read a pass without a network", exact: true })).toBeVisible();
   await main.getByText(/^What happened/).click();
   const happened = main.locator("details", { has: page.locator("#happened") }).getByRole("listitem");
   await expect(happened.filter({ hasText: /Run CI was asked for/ })).toHaveCount(1);
@@ -73,7 +73,7 @@ test("a job that is missing is asked for first, and then the bot merges at the f
 test("a reviewer who only commented is waited for by name, until they approve", async ({ page, start }) => {
   const { main, dir, lookUntil } = await atTheTask(page, start);
   await add(page, "https://github.com/ridgeline/doors/pull/44");
-  await expect(main.getByRole("heading", { name: "Write the name of the gym on the reader" })).toBeVisible();
+  await expect(main.getByRole("heading", { name: "Write the name of the gym on the reader", exact: true })).toBeVisible();
   // GitHub would merge it, and Jo is on no list of GitHub's any more.
   await expect(main.getByRole("region", { name: "Reviewers" })).toContainText("Commented · approval needed");
   await main.getByText("Conversations and files", { exact: true }).click();

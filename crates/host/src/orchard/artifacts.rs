@@ -933,6 +933,7 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
         state,
         reading: view.reading,
         fields: fields(known, view),
+        steps: known.map_or_else(Vec::new, |known| steps(&known.kind, view)),
         links: view.links.iter().map(link).collect(),
         asks: view.asks,
         unseen: view.unseen,
@@ -944,6 +945,19 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
         why: view.why.clone(),
         why_since: view.why_since.map(moment),
     }
+}
+
+fn steps(kind: &orchard_packs::Kind, view: &ArtifactView) -> Vec<ArtifactStep> {
+    if view.reading == 0 {
+        return vec![];
+    }
+    let all = kind.steps_at(&view.fields);
+    all.map(|(one, reached)| ArtifactStep {
+        title: one.title.clone(),
+        reached,
+        shows: one.shows.clone(),
+    })
+    .collect()
 }
 
 /// In the order of the kind. Without it, by the names that were read last.

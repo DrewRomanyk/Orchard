@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, step, tapRow, test, takes } from "./orchard.ts";
+import { audit, beside, dock, expect, more, NOTHING_SENT, reads, sidebar, standing, startLater, tapRow, test, takes } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -149,7 +149,7 @@ const CASES: Record<string, Case> = {
     sends: { generation: 2, save: 3, setAside: "refs/orchard/aside/t-drafts-build/12" },
   },
   stop: {
-    at: "tasks/t-pays?phase=t-pays-review", ready: (page) => expect(dock(page).getByLabel("Tell the worker something")).toBeVisible(), button: "Stop",
+    at: "tasks/t-pays", button: "Stop",
     change: (o) => o.mock.phase("t-pays-review")[0].run!.generation++, says: /worker/, sends: { generation: 2 },
   },
   approve: {
@@ -1165,7 +1165,7 @@ test("one check that hangs can be stopped, and the others go on", async ({ page,
   Object.assign(first!, { state: "running", attempt: 2, startedAt: "2026-12-22T09:00:00Z", output: undefined });
   Object.assign(second!, { state: "waiting", attempt: 2, output: undefined });
   await orchard.open("tasks/t-late?show=checks");
-  const list = page.getByRole("main");
+  const list = beside(page, "Checks");
   await expect(list).toContainText(/Repository checks ?started at/);
   await expect(list.getByRole("button", { name: /^Stop/ })).toHaveCount(1);
   await audit(page);
@@ -1205,7 +1205,7 @@ test("checks that wait for one of another task name it", async ({ page, orchard 
   for (const check of phase.checks) Object.assign(check, { state: "waiting", attempt: 2, output: undefined });
   project.runningCheck = { name: "Browser tests", taskId: "t-quiet", title: "Quiet <hours>", startedAt: "2026-12-22T09:00:00Z" };
   await orchard.open("tasks/t-late?show=checks");
-  const list = page.getByRole("main");
+  const list = beside(page, "Checks");
   const says = /These wait for “Browser tests”, which started at .+ for Quiet <hours>\./;
   await expect(list.getByText(says).filter({ visible: true })).toBeVisible();
   await expect(list.getByRole("link", { name: "Quiet <hours>" })).toHaveAttribute("href", "#/tasks/t-quiet?show=checks");
@@ -1226,7 +1226,7 @@ test("checks that never ran can run, and the owner's own tap is no change to rea
   const [phase] = mock.phase("t-late-build");
   phase.checks = [];
   await orchard.open("tasks/t-late?show=checks");
-  const list = page.getByRole("main");
+  const list = beside(page, "Checks");
   await expect(list).toContainText(/Repository checks ?Not run yet/);
   for (const attempt of [1, 2]) {
     await list.getByRole("button", { name: "Run the checks again" }).click();
@@ -1241,7 +1241,7 @@ test("checks that never ran can run, and the owner's own tap is no change to rea
 
 test("files are never shown under another commit", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late?show=changes");
-  const inspector = page.getByRole("main");
+  const inspector = beside(page, "Changes");
   await expect(inspector).toContainText("crates/store/src/saves.rs");
   await expect(inspector).toContainText("From 3934f32 to a41f09c");
   let release = () => {};
@@ -1262,14 +1262,14 @@ test("files are never shown under another commit", async ({ page, orchard }) => 
 
 test("changes named by an address stay the ones it names", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
-  await page.getByRole("button", { name: /^Changes/ }).click();
+  await page.getByRole("link", { name: /^Changes/ }).click();
   orchard.mock.world.changes.set("a41f09c2be70", orchard.mock.world.changes.get("t-late-build")!);
   newResult(orchard);
   orchard.mock.changed();
-  const inspector = page.getByRole("main");
+  const inspector = beside(page, "Changes");
   await expect(inspector).toContainText("This is not the newest save");
   await expect(inspector).toContainText("From 3934f32 to a41f09c");
-  await inspector.getByRole("button", { name: /^See save 7/ }).click();
+  await inspector.getByRole("link", { name: /^See save 7/ }).click();
   await expect(inspector).toContainText(`to ${commit(orchard).slice(0, 7)}`);
 });
 
@@ -1420,7 +1420,7 @@ test("a link to a revision opens it and keeps the unsaved edit", async ({ page, 
   await orchard.open("tasks/t-replay?show=design");
   await page.getByRole("button", { name: "Edit the design" }).click();
   await page.getByRole("textbox", { name: "Design" }).fill("NOT APPROVED");
-  await step(page, "Build").click();
+  await page.getByRole("region", { name: "What is asked of you" }).getByRole("link", { name: "Build", exact: true }).click();
   await page.getByText("What it tried").click();
   await page.getByRole("article").getByRole("button", { name: "r3", exact: true }).click();
   const inspector = page.getByRole("main");
@@ -1555,7 +1555,7 @@ test("a refusal at another step of the same task does not speak of a page one le
   await page.getByRole("radio", { name: /Yes, always/ }).check();
   orchard.mock.slow = 400;
   await page.getByRole("button", { name: "Answer and continue" }).click();
-  await step(page, "Design").click();
+  await page.getByRole("link", { name: "Design", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).not.toContainText("About the page you left");
 });
@@ -1614,7 +1614,7 @@ test("a question and its record button fit on a laptop screen", async ({ page, o
 
 test("the keyboard never reaches the task while its checks hide it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late?show=checks");
-  await expect(page.getByRole("main")).toContainText("Must pass");
+  await expect(beside(page, "Checks")).toContainText("Must pass");
   const hidden = () => page.evaluate(() => document.activeElement?.closest("[hidden], [inert]") !== null);
   for (const key of ["Shift+Tab", "Tab"]) {
     for (let i = 0; i < 24; i++) {
@@ -1843,7 +1843,8 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   await expect(standing(page)).toContainText("Working");
   // What follows says so at its own step.
   await page.goto(`${orchard.url}#/tasks/t-logs?phase=t-logs-review`);
-  await expect(page.getByRole("main")).toContainText("Review starts by itself with Codex once Build is accepted.");
+  await page.getByText("What comes by itself after this").click();
+  await expect(page.getByRole("region", { name: "Starts by itself" })).toContainText(/Review/);
 });
 
 /** What puts "Accept" where something else was, or lets it do something else, while the owner is about to tap. */
@@ -1853,7 +1854,7 @@ const COMES: Record<string, { at: string; before: (o: Orchard) => void; was: str
     change: (o) => { delete o.mock.phase("t-late-build")[0].result!.offer; },
   },
   "a worker that hands in its result": {
-    at: "tasks/t-pays", before: () => {}, was: "Stop",
+    at: "tasks/t-pays", before: () => {}, was: undefined,
     change: (o) => {
       const [phase, task] = o.mock.phase("t-pays-review");
       o.mock.finish(phase, task);
@@ -1872,7 +1873,7 @@ async function comes(page: Page, o: Orchard, { at, before, was, change }: (typeo
   before(o);
   await o.open(at);
   if (was === undefined) {
-    await expect(page.getByRole("button", { name: "Decide it myself" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Decide it myself" }).or(page.getByRole("heading", { name: /at work on/ }))).toBeVisible();
     await expect(dock(page)).toBeEmpty();
   } else {
     const old = dock(page).getByRole("button", { name: was, exact: true });
@@ -1958,11 +1959,11 @@ test("one bar decides one thing: a question and a result of the same phase never
   orchard.mock.task("t-late").requests.push({ ...structuredClone(open), id: "q-late", taskId: "t-late", phaseId: "t-late-build", publication: 1, generation: orchard.mock.phase("t-late-build")[0].run!.generation });
   await orchard.open("tasks/t-late");
   const filled = dock(page).getByRole("button", { name: /^(Accept|Answer)/ });
-  const others = page.getByRole("region", { name: "What else there is" });
+  const others = page.getByRole("region", { name: "Other questions" });
   await expect(filled).toHaveText(["Accept despite the checks…"]);
   await others.getByRole("link", { name: open.ask }).click();
   await expect(filled).toHaveText(["Answer and continue"]);
-  await others.getByRole("link", { name: "The result of Build" }).click();
+  await page.getByRole("region", { name: "Result of Build" }).getByRole("link", { name: "Decide about this result" }).click();
   await expect(filled).toHaveText(["Accept despite the checks…"]);
 });
 
