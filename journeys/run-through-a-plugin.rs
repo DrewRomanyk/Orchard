@@ -113,7 +113,11 @@ def go():
         if product["stuck"] == "refuses":
             return {"is": "refused", "why": "It has no room"}
         if product["stuck"] == "talks":
-            sys.stdout.write("x" * (17 << 20))
+            try:
+                sys.stdout.write("x" * (17 << 20))
+            except BrokenPipeError:
+                (PLACE / "ended by itself").touch()
+                sys.exit(1)
         time.sleep(600)
     note({**notes(), "agent": agent.pid})
     return {"is": "started"}
@@ -1796,10 +1800,34 @@ fn a_start_breaks_off(how: &str) {
     let task = shop.begin();
     let agent = begun_only(&shop);
     shop.until_said(&task, "gave no clear answer to the start");
-    assert!(!lives(&agent), "it goes on after its start broke off");
+    let first_closed = shop.place.path("ended by itself").exists();
+    let goes_on = lives(&agent);
+    assert!(
+        !first_closed,
+        "it was cut off first, and its agent goes on: {goes_on}"
+    );
+    let can_be_lost = cfg!(target_os = "macos") && matches!(how, "fails" | "is silent");
+    if !can_be_lost {
+        assert!(!lives(&agent), "it goes on after its start broke off");
+    }
     // Some looks bring nothing, and the agent may have called Orchard before.
     shop.until_said(&task, "cannot see this agent now");
     behaves(&shop.place, &product(false));
+    if can_be_lost {
+        // #643: its status claims more than Orchard knows, so nothing here may rely on that.
+        let is_unclear = |part: &Value| {
+            let why = part["run"]["detail"].as_str();
+            why.is_some_and(|why| why.contains("Its start gave no clear answer"))
+        };
+        shop.host.until(&task, "Implement", is_unclear);
+        std::thread::sleep(Duration::from_secs(3));
+        let task = shop.host.task(&task);
+        assert_eq!(phase(&task, "Implement")["run"]["generation"], 1);
+        assert_eq!(shop.starts(), 1);
+        end_what_is_left(&agent);
+        shop.host.stop();
+        return;
+    }
     let view = shop.host.until_status(&task, "Implement", "stopped");
     let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
     assert!(why.contains("Its start gave no clear answer"), "{why}");
@@ -1823,7 +1851,8 @@ fn an_agent_whose_start_says_nothing_ends_with_it() {
     a_start_breaks_off("is silent");
 }
 
-/// The plugin says that nothing was started, and that has to be so.
+/// The plugin says that nothing was started, and that has to be so. A Mac cannot see to it, so there the
+/// contract asks for it, and Orchard repeats what the plugin said.
 #[test]
 fn an_agent_whose_start_was_refused_ends_with_it() {
     let shop = Workshop::like(&json!({ "proves": "yes", "stuck": "refuses" }), "hang");
@@ -1831,8 +1860,12 @@ fn an_agent_whose_start_was_refused_ends_with_it() {
     let agent = begun_only(&shop);
     let view = shop.host.until_status(&task, "Implement", "stopped");
     let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
-    assert!(why.contains("did not start the agent"), "{why}");
-    assert!(!lives(&agent), "it goes on after its start was refused");
+    let says = "The plugin workshop did not start the agent. It says: It has no room.";
+    assert!(why.contains(says), "{why}");
+    match cfg!(target_os = "macos") {
+        true => end_what_is_left(&agent),
+        false => assert!(!lives(&agent), "it goes on after its start was refused"),
+    }
     shop.until_clean();
     assert_eq!(shop.starts(), 1);
     shop.host.stop();
@@ -2440,6 +2473,16 @@ fn nobody_goes_back_while_an_agent_of_the_newer_orchard_works() {
     let why = String::from_utf8(done.stderr).unwrap();
     assert!(done.status.success(), "{why}");
     assert_eq!(shop.place.rows(number), [older.to_string()]);
+}
+
+/// Only what the test itself was told of, if a Mac let it go on.
+fn end_what_is_left(agent: &str) {
+    if lives(agent) {
+        let done = std::process::Command::new("kill")
+            .args(["-KILL", agent])
+            .status();
+        assert!(done.unwrap().success());
+    }
 }
 
 fn lives(process: &str) -> bool {

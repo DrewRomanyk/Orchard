@@ -7,7 +7,7 @@ use std::{
         unix::fs::{MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
-    process::{Child, ExitStatus, Stdio},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus, Stdio},
     time::Duration,
 };
 
@@ -176,10 +176,27 @@ impl Call {
         })
     }
 
-    fn run(&mut self, mut request: &[u8], limit: &Limit) -> Result<Vec<u8>, NoAnswer> {
+    fn run(&mut self, request: &[u8], limit: &Limit) -> Result<Vec<u8>, NoAnswer> {
         let mut input = open(self.child.stdin.take());
         let mut output = open(self.child.stdout.take());
         let mut log = open(self.child.stderr.take());
+        let said = self.talk(request, limit, &mut input, &mut output, &mut log);
+        if said.is_err() {
+            // Before the pipes close. A program that ends by itself because of that leaves an agent that
+            // nobody can find on a Mac.
+            let _ = self.end();
+        }
+        said
+    }
+
+    fn talk(
+        &mut self,
+        mut request: &[u8],
+        limit: &Limit,
+        input: &mut Option<ChildStdin>,
+        output: &mut Option<ChildStdout>,
+        log: &mut Option<ChildStderr>,
+    ) -> Result<Vec<u8>, NoAnswer> {
         let mut said = vec![];
         loop {
             if limit.is_over() {
@@ -192,21 +209,21 @@ impl Call {
                 // Else what it left could go on writing, and there would never be a last look.
                 self.end_group();
             }
-            let news = take(&mut output, &mut said) | take(&mut log, &mut self.log);
+            let news = take(output, &mut said) | take(log, &mut self.log);
             if said.len() > LONGEST_LINE + 1 {
                 return Err(NoAnswer::Unreadable("The line is too long".into()));
             }
             let extra = self.log.len().saturating_sub(LOG);
             self.log.drain(..extra);
             // A program that does not read its request still has to answer something that fits.
-            if let Some(pipe) = &mut input {
+            if let Some(pipe) = input {
                 match pipe.write(request) {
                     Ok(written) => request = &request[written..],
                     Err(error) if waits(&error) => {}
                     Err(_) => request = &[],
                 }
                 if request.is_empty() {
-                    input = None;
+                    *input = None;
                 }
             }
             if ended && !news {
