@@ -160,8 +160,8 @@ pub struct Ids<'a> {
     pub session: Option<&'a str>,
     /// The same on every attempt, so the Host can recognize a repeat.
     pub call: Option<&'a str>,
-    /// See [`HAS_BRIEF`].
-    pub has_brief: Option<&'a str>,
+    /// See [`HAS_BRIEF`]. Asked on every attempt, because the tool can cancel a brief in between.
+    pub has_brief: Option<&'a (dyn Fn() -> Option<String> + Sync)>,
 }
 
 /// The bridge's only way to the Host. It has one token and no other authority.
@@ -330,10 +330,11 @@ async fn exchange(
         .header(header::CONTENT_TYPE, "application/json")
         .body(Full::new(Bytes::from(body)))
         .map_err(io::Error::other)?;
+    let has_brief = ids.has_brief.and_then(|calls| calls());
     let own = [
         (SESSION, ids.session),
         (CALL, ids.call),
-        (HAS_BRIEF, ids.has_brief),
+        (HAS_BRIEF, has_brief.as_deref()),
     ];
     for (name, value) in own {
         let Some(value) = value else { continue };

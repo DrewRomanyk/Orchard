@@ -619,15 +619,23 @@ async fn only_a_brief_that_arrived_counts_as_read() {
     bridge.call("take_messages", json!({})).await;
     assert_eq!(last_said().as_ref(), briefs().first());
 
-    // Whoever asks for both at once has not read the first yet, however late the second one is.
-    let both = [("one", "get_brief"), ("two", "take_messages")].map(|(id, tool)| {
-        let params = json!({"name": tool, "arguments": {}});
+    // Whoever asks for all at once has not read the first yet, however long the last one waits for its turn.
+    *host.desk.slow.lock().unwrap() = Duration::from_millis(500);
+    let all = [
+        ("one", "get_brief", json!({})),
+        ("two", "save_progress", json!({"note": "slow"})),
+        ("three", "take_messages", json!({})),
+    ];
+    let all = all.map(|(id, tool, arguments)| {
+        let params = json!({"name": tool, "arguments": arguments});
         json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}).to_string()
     });
     bridge
-        .write(format!("{}\n", both.join("\n")).as_bytes())
+        .write(format!("{}\n", all.join("\n")).as_bytes())
         .await;
-    (bridge.next().await, bridge.next().await);
+    for id in ["one", "two", "three"] {
+        assert_eq!(bridge.next().await["id"], id);
+    }
     assert_eq!(last_said().as_ref(), briefs().first());
     bridge.call("take_messages", json!({})).await;
     bridge.call("take_messages", json!({})).await;
@@ -664,15 +672,13 @@ async fn what_comes_while_a_brief_is_being_written_proves_nothing() {
     let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "brief"}});
     // More than a pipe takes.
     *host.desk.long_brief.lock().unwrap() = 300_000;
-    let meanwhile = [call("other", "take_messages"), cancel];
-    for (at, meanwhile) in meanwhile.into_iter().enumerate() {
+    let meanwhile = [call("other", "take_messages"), cancel.clone()];
+    for meanwhile in meanwhile {
         let is_cancelled = meanwhile.get("id").is_none();
         bridge.send(call("brief", "get_brief")).await;
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while host.desk.briefs.lock().unwrap().len() <= at && Instant::now() < deadline {
-            sleep(Duration::from_millis(10)).await;
-        }
-        sleep(Duration::from_millis(300)).await;
+        let begins = bridge.output.get_mut().fill_buf();
+        let begins = timeout(Duration::from_secs(30), begins).await;
+        assert!(!begins.expect("no answer").unwrap().is_empty());
         bridge.send(meanwhile).await;
         sleep(Duration::from_millis(300)).await;
         assert_eq!(bridge.next().await["id"], "brief");
@@ -684,6 +690,23 @@ async fn what_comes_while_a_brief_is_being_written_proves_nothing() {
         bridge.call("take_messages", json!({})).await;
         assert_eq!(last_said().is_none(), is_cancelled, "{:?}", last_said());
     }
+
+    // Also between two tries of one call.
+    *host.desk.long_brief.lock().unwrap() = 0;
+    bridge.send(call("brief", "get_brief")).await;
+    assert_eq!(bridge.next().await["id"], "brief");
+    bridge.call("take_messages", json!({})).await;
+    bridge.call("take_messages", json!({})).await;
+    assert!(last_said().is_some());
+    *host.desk.busy.lock().unwrap() = 8;
+    bridge.send(call("other", "take_messages")).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while *host.desk.busy.lock().unwrap() == 8 && Instant::now() < deadline {
+        sleep(Duration::from_millis(10)).await;
+    }
+    bridge.send(cancel).await;
+    assert_eq!(bridge.next().await["id"], "other");
+    assert_eq!(last_said(), None);
 }
 
 /// The same state behind a Host at any port, as if it came back from the disk.

@@ -55,7 +55,7 @@ impl Arrived {
         self.now().clone()
     }
 
-    /// To be asked right before the request goes to the Host. `None` if there is nothing to say.
+    /// To be asked each time that the request goes to the Host. `None` if there is nothing to say.
     pub fn named(&self, before: &Before) -> Option<String> {
         let calls = &before.calls[before.calls.len().saturating_sub(MOST)..];
         (before.era == self.now().era && !calls.is_empty()).then(|| calls.join(","))

@@ -368,7 +368,8 @@ impl Bridge {
             }
             Ok(_) => {
                 let session = session(params);
-                let (call, has_brief) = (random::<16>(), self.arrived.named(&before));
+                let call = random::<16>();
+                let has_brief = || self.arrived.named(&before);
                 if !self.requests().values().any(|open| *open == number) {
                     // It was cancelled while it waited, and nobody reads this.
                     return Err(error(INVALID_REQUEST, "This request was cancelled."));
@@ -376,7 +377,7 @@ impl Bridge {
                 let ids = Ids {
                     session: session.as_deref(),
                     call: Some(&call),
-                    has_brief: has_brief.as_deref(),
+                    has_brief: Some(&has_brief),
                 };
                 let said = self.link.call(name, arguments, ids, until).await;
                 if said.is_ok() && name == Tool::GetBrief.name() {
