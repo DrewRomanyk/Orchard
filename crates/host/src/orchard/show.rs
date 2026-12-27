@@ -889,6 +889,7 @@ pub fn run(run: &store::RunView) -> Run {
         generation: run.generation,
         account_id: run.account.clone(),
         signed_in: run.signed_in.clone(),
+        agent: run.agent.and_then(orchard_core::same_agent::Agent::says),
         started_at: run.started_at.clone(),
         own_logins: run.own_logins,
         last_sign: None,

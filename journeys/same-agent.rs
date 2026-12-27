@@ -1,0 +1,423 @@
+//! The same agent goes on in its own conversation wherever that is safe, and a new one takes over
+//! wherever it is not. The owner reads which of the two it was, and why.
+
+mod program;
+
+use std::{
+    fs,
+    path::PathBuf,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+const PART: &str = "Implement";
+const SAME: &str = "The same agent goes on.";
+
+/// Its first run hands in a result. Each later one says what it remembers and what its brief has.
+const WORKS: &str = r#"
+call get_brief {}
+call take_messages {}
+remember the bells
+write notes.md New cases live beside the code.
+call finish_phase {"summary": "Done", "gaps": [], "handled": "$ids"}
+finish
+== run 2
+recall
+call get_brief {}
+call take_messages {}
+write more.md More of them.
+call finish_phase {"summary": "Done again", "gaps": [], "handled": "$ids"}
+finish
+"#;
+
+struct Story {
+    place: Place,
+    project: String,
+    task: String,
+}
+
+impl Story {
+    fn new(script: &str) -> (Self, Orchard) {
+        let place = Place::new();
+        place.script("implement", script);
+        let orchard = Orchard::start(&place);
+        let project = orchard.add_project_with(&place, &json!([]));
+        let task = orchard.add_task(&project, "Quiet hours");
+        (
+            Self {
+                place,
+                project,
+                task,
+            },
+            orchard,
+        )
+    }
+
+    /// With the result of the first run on screen.
+    fn with_a_result() -> (Self, Orchard) {
+        let (story, orchard) = Self::new(WORKS);
+        orchard.start_phase(&story.task, PART);
+        orchard.until_status(&story.task, PART, "result");
+        (story, orchard)
+    }
+
+    fn part(&self, orchard: &Orchard) -> Value {
+        phase(&orchard.task(&self.task), PART).clone()
+    }
+
+    /// “Ask for changes”, and then “Continue”.
+    fn send_back(&self, orchard: &Orchard) {
+        self.only_send_back(orchard);
+        go_on(orchard, &self.task, |_| {});
+    }
+
+    fn only_send_back(&self, orchard: &Orchard) {
+        let task = orchard.task(&self.task);
+        let (path, mut body) = decide(&task, PART, "send_back");
+        body["note"] = "Also for the alarm.".into();
+        orchard.tap(&path, &body);
+    }
+
+    /// What the page says of the newest run, and everything that its agents said.
+    fn after(&self, orchard: &Orchard, status: &str) -> (String, String) {
+        let task = orchard.until_status(&self.task, PART, status);
+        let part = phase(&task, PART);
+        let agent = part["run"]["agent"].as_str().unwrap_or_default();
+        (agent.into(), orchard.log_text(part))
+    }
+
+    fn conversations(&self) -> Vec<PathBuf> {
+        let kept = self.place.data().join("private/conversations");
+        let all = fs::read_dir(kept).into_iter().flatten();
+        let mut all: Vec<_> = all.map(|one| one.unwrap().path()).collect();
+        all.sort();
+        all
+    }
+
+    /// The Host removes one right after a run, and otherwise soon.
+    fn until_kept(&self, how_many: usize) {
+        for _ in 0..200 {
+            if self.conversations().len() == how_many {
+                return;
+            }
+            sleep(Duration::from_millis(50));
+        }
+        panic!(
+            "{how_many} are not what is kept: {:?}",
+            self.conversations()
+        );
+    }
+}
+
+/// A result is there before its agent has ended, and until then nobody takes its place.
+fn until_it_stopped(orchard: &Orchard, path: &str, body: &Value) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let Some((status, said)) = orchard.try_tap(path, body) else {
+            return; // This Host was to die here.
+        };
+        if status == 200 {
+            return;
+        }
+        let said = said.to_string();
+        let soon = ["not confirmed yet", "still stopping", "is still keeping"];
+        let waits = soon.iter().any(|words| said.contains(words));
+        assert!(waits && Instant::now() < deadline, "{said}");
+        sleep(Duration::from_millis(100));
+    }
+}
+
+/// “Continue”.
+fn go_on(orchard: &Orchard, task: &str, choose: impl Fn(&mut Value)) {
+    let (path, mut body) = resume(&orchard.task(task), PART);
+    choose(&mut body);
+    until_it_stopped(orchard, &path, &body);
+}
+
+fn a_new_one(why: &str) -> String {
+    format!("A new agent took over, because {why}.")
+}
+
+#[test]
+fn whoever_is_asked_for_changes_still_knows_what_it_did() {
+    let (story, orchard) = Story::with_a_result();
+    let first = story.part(&orchard);
+    assert_eq!(first["run"].get("agent"), None, "nobody was there before");
+    story.send_back(&orchard);
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(agent, SAME);
+    assert!(log.contains("I remember: run 1, the bells, run 2"), "{log}");
+
+    // Its brief has the owner's order and its last save, and not what it knows.
+    let (_, second) = log.split_once("I remember").unwrap();
+    assert!(second.contains("The owner sent the last result of this phase back."));
+    assert!(second.contains("Also for the alarm."), "{second}");
+    assert!(second.contains("\"lastSave\""), "{second}");
+    for known in [
+        "\"design\"",
+        "Between 22",
+        "## Scope",
+        "## Start from the brief",
+    ] {
+        assert!(log.contains(known), "{known} was in the first one");
+        assert!(!second.contains(known), "{known}: {second}");
+    }
+
+    // Everybody but the owner is kept out, and it is gone with the work.
+    let [kept] = &story.conversations()[..] else {
+        panic!("{:?}", story.conversations());
+    };
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::metadata(kept).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    orchard.accept(&story.task, PART, true);
+    orchard.accept_all(&story.task);
+    story.until_kept(0);
+    orchard.stop();
+}
+
+#[test]
+fn an_agent_that_lost_its_brief_gets_all_of_it_again() {
+    let (story, orchard) = Story::with_a_result();
+    story.place.script("implement", "hang");
+    story.send_back(&orchard);
+    let part = phase(&orchard.until_status(&story.task, PART, "working"), PART).clone();
+    let brief = |part: &Value| call(&story.place, part, "get_brief", &json!({})).unwrap();
+    let short = brief(&part);
+    assert!(
+        text(&short["goesOn"]).contains("call get_brief again"),
+        "{short}"
+    );
+    assert_eq!(short.get("design"), None);
+    assert_eq!(short["skills"], json!([]));
+    for _ in 0..2 {
+        let whole = brief(&part);
+        assert_eq!(whole.get("goesOn"), None);
+        assert_eq!(text(&whole["design"]["text"]), DESIGN);
+        assert!(!whole["skills"].as_array().unwrap().is_empty());
+        assert!(text(&whole["returned"]).contains("sent the last result"));
+    }
+    orchard.stop();
+}
+
+#[test]
+fn an_answer_and_a_stop_change_nothing_about_who_it_is() {
+    let (story, orchard) = Story::new(&format!("remember the question\n{ASKS}"));
+    orchard.start_phase(&story.task, PART);
+    let asks = orchard.until_status(&story.task, PART, "asks");
+    story.place.script(
+        "implement",
+        "recall\ncall get_brief {}\ncall take_messages {}\nremember the answer\nsay Ready\nhang",
+    );
+    let (path, body) = answer_and_go_on(&orchard, &asks);
+    orchard.tap(&path, &body);
+    let is_ready =
+        |phase: &Value| phase["status"] == "working" && orchard.log_text(phase).contains("Ready");
+    let task = orchard.until(&story.task, PART, is_ready);
+    let part = phase(&task, PART);
+    assert_eq!(part["run"]["agent"], SAME);
+
+    let stop = json!({ "generation": part["run"]["generation"] });
+    orchard.tap(&format!("/api/phases/{}/stop", text(&part["id"])), &stop);
+    orchard.until_status(&story.task, PART, "continue");
+    story.place.script("implement", WORKS);
+    go_on(&orchard, &story.task, |_| {});
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(agent, SAME);
+    let all = "I remember: run 1, the question, run 2, the answer, run 3";
+    assert!(log.contains(all), "{log}");
+    orchard.stop();
+}
+
+/// The owner's tap is one right to start. A tool that cannot go on costs no second one, and starts
+/// exactly one new agent.
+#[test]
+fn a_conversation_that_is_lost_costs_one_new_agent_and_no_tap() {
+    let (story, orchard) = Story::with_a_result();
+    for file in fs::read_dir(&story.conversations()[0]).unwrap() {
+        fs::remove_file(file.unwrap().path()).unwrap();
+    }
+    story.send_back(&orchard);
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(
+        agent,
+        a_new_one("the last one never got to work in its conversation")
+    );
+    assert!(log.contains("I remember: run 2\n"), "{log}");
+    assert_eq!(log.matches("I remember").count(), 1);
+    assert_eq!(story.part(&orchard)["run"]["generation"], 2);
+    // It has the whole brief, because it knows nothing.
+    let (_, second) = log.split_once("I remember").unwrap();
+    assert!(second.contains("Between 22"), "{second}");
+    story.until_kept(1);
+
+    // The new one goes on from here.
+    story.send_back(&orchard);
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(agent, SAME);
+    assert!(log.contains("I remember: run 2, run 3"), "{log}");
+    orchard.stop();
+}
+
+/// Nobody can say that such an agent did nothing. So its run failed, and the next one needs a tap.
+#[test]
+fn an_agent_that_began_to_work_is_never_started_a_second_time() {
+    for script in ["say I begin\ncrash 3", "call get_brief {}\ncrash 3"] {
+        let (story, orchard) = Story::with_a_result();
+        story.place.script("implement", script);
+        story.send_back(&orchard);
+        let (agent, _) = story.after(&orchard, "continue");
+        assert_eq!(agent, SAME);
+        let part = story.part(&orchard);
+        assert_eq!(part["run"]["generation"], 2);
+        assert_eq!(part["run"]["ending"], "failed");
+        assert_eq!(story.conversations().len(), 1);
+        orchard.stop();
+    }
+}
+
+/// Whatever Orchard was doing, one agent at most has the conversation afterwards, and the owner's next tap
+/// goes on with it or with a new one that says why.
+#[test]
+fn a_dead_host_leaves_nobody_in_the_conversation() {
+    let goes_on = [
+        "agent decided",
+        "guard waits",
+        "process recorded",
+        "agent runs",
+    ];
+    for point in goes_on {
+        let (story, orchard) = Story::with_a_result();
+        story.only_send_back(&orchard);
+        orchard.stop();
+        story
+            .place
+            .script("implement", "say I begin\nremember a crash\nhang");
+        let orchard = Orchard::start_and_die_at(&story.place, Some(point));
+        go_on(&orchard, &story.task, |_| {});
+        orchard.died();
+
+        story.place.script("implement", WORKS);
+        let orchard = Orchard::start(&story.place);
+        orchard.until_status(&story.task, PART, "continue");
+        assert_eq!(story.part(&orchard)["run"]["ending"], "lost", "{point}");
+        go_on(&orchard, &story.task, |_| {});
+        let (agent, log) = story.after(&orchard, "result");
+        assert_eq!(agent, SAME, "{point}");
+        assert!(
+            log.contains("I remember: run 1, the bells"),
+            "{point}: {log}"
+        );
+        assert!(log.contains("run 3"), "{point}: {log}");
+        orchard.stop();
+    }
+}
+
+/// The new one was decided, and its Host died before it started it.
+#[test]
+fn a_dead_host_between_the_two_agents_starts_no_third_one() {
+    let (story, orchard) = Story::with_a_result();
+    story.only_send_back(&orchard);
+    orchard.stop();
+    for file in fs::read_dir(&story.conversations()[0]).unwrap() {
+        fs::remove_file(file.unwrap().path()).unwrap();
+    }
+    let orchard = Orchard::start_and_die_at(&story.place, Some("new agent instead"));
+    go_on(&orchard, &story.task, |_| {});
+    orchard.died();
+    let orchard = Orchard::start(&story.place);
+    orchard.until_status(&story.task, PART, "continue");
+    assert_eq!(story.part(&orchard)["run"]["generation"], 2);
+    go_on(&orchard, &story.task, |_| {});
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(
+        agent,
+        a_new_one("the conversation of the last one is not there")
+    );
+    assert!(log.contains("I remember: run 3\n"), "{log}");
+    story.until_kept(1);
+    orchard.stop();
+}
+
+#[test]
+fn a_new_design_or_another_model_gets_a_new_agent() {
+    let (story, orchard) = Story::with_a_result();
+    story.only_send_back(&orchard);
+    let bigger = |body: &mut Value| body["asks"] = json!({ "model": "bigger" });
+    go_on(&orchard, &story.task, bigger);
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(agent, a_new_one("the model is another"));
+    assert!(log.contains("I remember: run 2\n"), "{log}");
+    story.until_kept(1);
+
+    let path = format!("/api/tasks/{}/design", story.task);
+    let design = format!("{DESIGN}\nAnd no lamp shines.\n");
+    let task = orchard.task(&story.task);
+    let body = json!({ "text": design, "after": task["design"]["latest"]["number"] });
+    orchard.tap(&path, &body);
+    let task = orchard.task(&story.task);
+    let path = format!("/api/tasks/{}/approve", story.task);
+    orchard.tap(&path, &approval(&task));
+    go_on(&orchard, &story.task, bigger);
+    let (agent, _) = story.after(&orchard, "result");
+    assert_eq!(agent, a_new_one("a new design was approved"));
+    orchard.stop();
+}
+
+/// Whoever made a part of the change gives no independent review of it, and the review of repaired work
+/// begins anew.
+#[test]
+fn a_review_never_goes_on_in_the_conversation_of_the_work() {
+    let (story, orchard) = Story::with_a_result();
+    orchard.accept(&story.task, PART, true);
+    let reviews = format!("recall\n{CLEAR}");
+    story.place.script("review", &reviews);
+    story
+        .place
+        .script("verify", &reviews.replace(", \"review\": \"clear\"", ""));
+    let phases = orchard.task(&story.task)["phases"].clone();
+    for part in phases.as_array().unwrap().iter().skip(1) {
+        let name = text(&part["name"]);
+        orchard.start_phase(&story.task, name);
+        let task = orchard.until_status(&story.task, name, "result");
+        let part = phase(&task, name);
+        assert_eq!(part["run"].get("agent"), None, "{name}");
+        let log = orchard.log_text(part);
+        assert!(log.contains("I remember: run 1\n"), "{name}: {log}");
+        orchard.accept(&story.task, name, true);
+    }
+    orchard.stop();
+}
+
+#[test]
+fn a_dropped_task_keeps_no_conversation() {
+    let (story, orchard) = Story::with_a_result();
+    assert_eq!(story.conversations().len(), 1);
+    let task = orchard.task(&story.task);
+    orchard.tap(&format!("/api/tasks/{}/drop", story.task), &dropping(&task));
+    story.until_kept(0);
+    orchard.stop();
+}
+
+/// An archived one can come back, and a deleted one cannot.
+#[test]
+fn a_conversation_goes_with_its_project() {
+    let (story, orchard) = Story::with_a_result();
+    let project = &story.project;
+    let path = format!("/api/projects/{project}");
+    let card = orchard.get(&format!("{path}/archive"));
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": [] });
+    let archived = orchard.tap(&format!("{path}/archive"), &seen);
+    let mut all = archived.as_array().unwrap().iter();
+    let archived = all.find(|one| one["id"] == *project).unwrap();
+    assert_eq!(story.conversations().len(), 1);
+    let delete = json!({ "pause": archived["pause"], "name": archived["name"],
+        "onlyHere": archived["onlyHere"] });
+    until_it_stopped(&orchard, &format!("{path}/delete"), &delete);
+    story.until_kept(0);
+    orchard.stop();
+}

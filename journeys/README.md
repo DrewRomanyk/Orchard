@@ -29,6 +29,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Ask a conversation of mine what needs me, and let it write down a new task | [`connected-tool`](connected-tool.rs) |
 | Ask an agent something without a project | [`start-a-thread`](start-a-thread.rs) |
 | Keep my own way of working in a private folder | [`private-tools`](private-tools.rs) |
+| Ask for changes, and have them made by the same agent, which still knows what it did | [`same-agent`](same-agent.rs) |
 | Go back to the older Orchard after an upgrade | [`go-back`](go-back.rs) |
 | Let another product run my agents | [`run-through-a-plugin`](run-through-a-plugin.rs), and [`plugin-runs`](plugin-runs.rs) for what a dead Host left, with a run that the test makes itself |
 | Run an agent in a closed room and free its place again | [`run-in-a-room`](run-in-a-room.rs). Linux only. A variable of debug builds opens this, because no owner can use it yet. |
@@ -51,6 +52,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Recover my approval after losing a reply | [`recover-approval`](recover-approval.rs) |
 | Decide once, on exactly what I saw, while agents and a Lead work | [`answer-once`](answer-once.rs) |
 | Repeat a worker's call without doing it twice | [`told-once`](told-once.rs) |
+| Let one run at a time have a conversation, and only one that may go on with it | [`one-conversation`](one-conversation.rs) |
 | Keep my work going when a worker dies | [`survive-handoff`](survive-handoff.rs) |
 | Let an agent go on when something outside changes, and hear it once | [`follow-an-artifact`](follow-an-artifact.rs) |
 | Let what is outside hear that a result is accepted, and propose the next step | [`hear-of-a-task`](hear-of-a-task.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |

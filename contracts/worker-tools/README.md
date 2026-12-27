@@ -77,3 +77,5 @@ An agent tool can replace a long conversation by a summary. The design, the skil
 > If the exact text of your brief is gone, for example after a summary of this conversation, call get_brief again before you go on.
 
 `get_brief` can be called as often as needed. Within one run it gives the same design, skills and earlier results.
+
+**[An agent that goes on](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) in its own conversation gets only what is new at first:** the owner's order, its last save, its answers and what the checks said. `goesOn` says so. If it calls `get_brief` again, it gets everything from then on.

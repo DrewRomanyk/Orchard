@@ -1,0 +1,391 @@
+//! Which agent has a conversation, decided over two connections to one file, as two Hosts would. What
+//! the owner sees of it is in `same-agent`.
+
+mod older_store;
+
+use older_store::{Host, done, order};
+use orchard_core::{
+    AccountKind, Budget, RoutePolicy,
+    handoff::Asker,
+    same_agent::{Agent, LONGEST, Why},
+};
+use orchard_store::{
+    Asks, Conversation, Ending, LogKind, Named, Now, Order, Process, Reach::HostOnly, Replaced,
+    Store, Tap, WhoGoesOn, Worker,
+};
+use sqlx::Result;
+
+const PHASE: &str = "build";
+const ME: Now<'_> = Now {
+    keeps: true,
+    person: Some("me"),
+    had: None,
+};
+
+struct Hosts {
+    one: Host,
+    two: Host,
+    raw: sqlx::SqlitePool,
+    dir: tempfile::TempDir,
+}
+
+fn policy() -> RoutePolicy {
+    RoutePolicy {
+        route: AccountKind::Codex.route(),
+        source_allowed: true,
+        provider_allowed: true,
+        data_allowed: true,
+        grant_active: true,
+        budget: Budget::NoLimit,
+        balanced: true,
+    }
+}
+
+impl Hosts {
+    async fn open() -> Result<Self> {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("orchard.db");
+        Ok(Self {
+            one: Host::open(&db).await?,
+            two: Host::open(&db).await?,
+            raw: sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?,
+            dir,
+        })
+    }
+
+    async fn first(&self) -> Result<Worker> {
+        let worker = self.one.start("home", PHASE, HostOnly).await?.unwrap();
+        let decided = self.one.decide_agent(&worker, ME).await?.unwrap();
+        assert_eq!(decided.agent, Agent::First);
+        self.works(&worker).await?;
+        Ok(worker)
+    }
+
+    /// Its tool names the conversation and the model, and it reads its brief.
+    async fn works(&self, worker: &Worker) -> Result<()> {
+        let name = format!("talk-{}", worker.generation);
+        self.one.name_conversation(worker, &name).await?;
+        self.one.read_its_brief(worker).await?;
+        self.one.name_model(worker, &named("big")).await?;
+        Ok(())
+    }
+
+    async fn over(&self, worker: &Worker, ending: Ending) -> Result<()> {
+        assert!(self.one.end_run(worker, ending, "", None).await?);
+        self.one.confirm_stopped(worker).await?;
+        self.one.set_aside(worker, None).await?;
+        Ok(())
+    }
+
+    async fn next(&self, old: &Worker) -> Result<Worker> {
+        self.next_with(old, order(policy(), HostOnly)).await
+    }
+
+    async fn next_with(&self, old: &Worker, order: Order<'_>) -> Result<Worker> {
+        match Store::replace(&self.one, old, Asker::Owner, order).await? {
+            Replaced::By(worker, _) => Ok(worker),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The first run is over, and this is the next one.
+    async fn second(&self) -> Result<(Worker, Worker)> {
+        let first = self.first().await?;
+        self.over(&first, Ending::Stopped).await?;
+        let next = self.next(&first).await?;
+        Ok((first, next))
+    }
+
+    async fn finished(&self) -> Result<Vec<i64>> {
+        let all = self.two.finished_conversations("home").await?;
+        Ok(all.into_iter().map(|one| one.began).collect())
+    }
+}
+
+fn named(model: &str) -> Named {
+    Named {
+        model: model.into(),
+        answered: true,
+    }
+}
+
+fn why(decided: Option<WhoGoesOn>) -> Why {
+    match decided.unwrap().agent {
+        Agent::New(why) => why,
+        agent => panic!("{agent:?}"),
+    }
+}
+
+#[tokio::test]
+async fn one_run_at_a_time_has_a_conversation() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (_, next) = hosts.second().await?;
+    let (a, b) = tokio::try_join!(
+        hosts.one.decide_agent(&next, ME),
+        hosts.two.decide_agent(&next, ME)
+    )?;
+    assert!(a.is_some() != b.is_some(), "{a:?} {b:?}");
+    let goes_on = a.or(b).unwrap();
+    assert_eq!(goes_on.agent, Agent::Same);
+    let its = Conversation {
+        space: "home".into(),
+        phase: PHASE.into(),
+        began: 1,
+        account: "any".into(),
+        session: Some("talk-1".into()),
+        model: Some("big".into()),
+    };
+    assert_eq!(goes_on.conversation, Some(its));
+    assert!(hosts.two.goes_on_in_one(&next).await?);
+
+    // The next one gets it only after this one is proven over.
+    assert!(hosts.one.end_run(&next, Ending::Lost, "", None).await?);
+    let blocked = hosts.two.replace(&next, Asker::Owner, policy(), HostOnly);
+    let blocked = blocked.await?;
+    if let Replaced::By(third, _) = blocked {
+        let decided = hosts.one.decide_agent(&third, ME).await?;
+        assert_eq!(why(decided), Why::NotOver);
+    }
+    // One that is over decides nothing.
+    assert_eq!(hosts.one.decide_agent(&next, ME).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_account_person_or_model_gets_another_agent() -> Result<()> {
+    let person = |person| Now { person, ..ME };
+    let bigger = Asks {
+        model: Some("bigger".into()),
+        effort: None,
+    };
+    let same = Asks {
+        model: None,
+        effort: Some("high".into()),
+    };
+    let nothing = Asks::NOTHING;
+    let can = |keeps| Now { keeps, ..ME };
+    let had = Now {
+        had: Some("big"),
+        ..ME
+    };
+    for (account, now, asks, expected) in [
+        ("other", ME, &nothing, Some(Why::OtherAccount)),
+        ("any", person(Some("you")), &nothing, Some(Why::OtherPerson)),
+        ("any", person(None), &nothing, Some(Why::UnknownPerson)),
+        ("any", ME, &bigger, Some(Why::OtherModel)),
+        ("any", can(false), &nothing, Some(Why::ToolCannot)),
+        ("any", had, &nothing, None),
+        ("any", ME, &same, None),
+    ] {
+        let hosts = Hosts::open().await?;
+        let first = hosts.first().await?;
+        hosts.over(&first, Ending::Asked).await?;
+        hosts.allow("other").await?;
+        let order = Order {
+            account,
+            asks,
+            ..order(policy(), HostOnly)
+        };
+        let next = hosts.next_with(&first, order).await?;
+        let decided = hosts.two.decide_agent(&next, now).await?.unwrap();
+        match expected {
+            None => assert_eq!(decided.agent, Agent::Same),
+            Some(why) => {
+                assert_eq!(decided.agent, Agent::New(why));
+                let its = decided.conversation.map(|one| (one.began, one.session));
+                assert_eq!(its, now.keeps.then_some((2, None)));
+                assert_eq!(hosts.finished().await?, [1], "{why:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Hosts {
+    async fn allow(&self, account: &str) -> Result<()> {
+        let tap = |request| Tap {
+            space: "home",
+            owner: "drew",
+            request,
+        };
+        let codex = AccountKind::Codex;
+        self.one
+            .save_account("home", account, account, codex)
+            .await?;
+        let accounts = self.one.accounts("home").await?;
+        let was = accounts.iter().find(|one| one.id == account).unwrap();
+        let limit = Budget::NoLimit;
+        done(
+            self.one
+                .set_budget(tap("b"), account, limit, was.budget)
+                .await?,
+        );
+        done(
+            self.one
+                .set_balanced(tap("c"), account, true, was.balanced)
+                .await?,
+        );
+        Ok(())
+    }
+}
+
+/// It is long because of what its own runs said and got, and what others did there does not count.
+#[tokio::test]
+async fn a_long_conversation_ends() -> Result<()> {
+    let line = "x".repeat(4_000);
+    let lines = |n: i64| vec![(LogKind::Said, &*line); n.try_into().unwrap()];
+    let most = LONGEST / 4_000;
+    for (more, expected) in [(0, Agent::Same), (1, Agent::New(Why::TooLong))] {
+        let hosts = Hosts::open().await?;
+        let first = hosts.first().await?;
+        hosts.one.log(&first, &lines(most - 1)).await?;
+        hosts.over(&first, Ending::Stopped).await?;
+        let second = hosts.next(&first).await?;
+        let decided = hosts.one.decide_agent(&second, ME).await?.unwrap();
+        assert_eq!(decided.agent, Agent::Same);
+        hosts.works(&second).await?;
+        hosts.one.log(&second, &lines(1 + more)).await?;
+        hosts.over(&second, Ending::Stopped).await?;
+        let third = hosts.next(&second).await?;
+        let decided = hosts.one.decide_agent(&third, ME).await?.unwrap();
+        assert_eq!(decided.agent, expected, "{more}");
+    }
+    Ok(())
+}
+
+/// Nobody goes on with an agent that never read all that it was asked, and none that could not work.
+#[tokio::test]
+async fn only_whoever_worked_goes_on() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
+    hosts.one.decide_agent(&first, ME).await?.unwrap();
+    hosts.one.name_conversation(&first, "talk-1").await?;
+    hosts.one.name_model(&first, &named("big")).await?;
+    hosts.over(&first, Ending::Failed).await?;
+    let second = hosts.next(&first).await?;
+    let decided = hosts.one.decide_agent(&second, ME).await?;
+    assert_eq!(why(decided), Why::NotKept);
+    hosts.works(&second).await?;
+    hosts.over(&second, Ending::Asked).await?;
+
+    // This one never got as far as an agent, so nothing changed.
+    let third = hosts.next(&second).await?;
+    hosts.over(&third, Ending::Failed).await?;
+    let fourth = hosts.next(&third).await?;
+    let decided = hosts.one.decide_agent(&fourth, ME).await?.unwrap();
+    assert_eq!(decided.agent, Agent::Same);
+    assert_eq!(decided.conversation.unwrap().began, 2);
+
+    // This one was to go on and never got to Orchard. The next one would fail in the same way.
+    hosts.over(&fourth, Ending::Failed).await?;
+    let fifth = hosts.next(&fourth).await?;
+    let decided = hosts.one.decide_agent(&fifth, ME).await?;
+    assert_eq!(why(decided), Why::Stuck);
+    Ok(())
+}
+
+/// One right to start, and two agents at most: the one that could not go on, and one new one.
+#[tokio::test]
+async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (first, next) = hosts.second().await?;
+    assert_eq!(hosts.one.begin_anew(&first, ME).await?, None);
+    assert_eq!(hosts.one.begin_anew(&next, ME).await?, None, "undecided");
+    hosts.one.decide_agent(&next, ME).await?.unwrap();
+    let process = |group| Process {
+        group,
+        started: "then".into(),
+    };
+    assert!(hosts.one.record_process(&next, &process(7)).await?);
+    let (a, b) = tokio::try_join!(
+        hosts.one.begin_anew(&next, ME),
+        hosts.two.begin_anew(&next, ME)
+    )?;
+    assert!(a.is_some() != b.is_some(), "{a:?} {b:?}");
+    let new = a.or(b);
+    assert_eq!(new.clone().unwrap().conversation.unwrap().began, 2);
+    assert_eq!(why(new), Why::Stuck);
+    assert!(!hosts.one.goes_on_in_one(&next).await?);
+    // Its process gets the place of the one that is gone, and no other one after that.
+    assert!(hosts.one.record_process(&next, &process(8)).await?);
+    assert!(!hosts.one.record_process(&next, &process(9)).await?);
+    // Nobody removes a conversation while a run may still use it. The first one is over.
+    assert_eq!(hosts.finished().await?, [1]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn whoever_reached_orchard_or_may_still_run_is_never_replaced() -> Result<()> {
+    for before in ["reached", "left", "over"] {
+        let hosts = Hosts::open().await?;
+        let (_, next) = hosts.second().await?;
+        hosts.one.decide_agent(&next, ME).await?.unwrap();
+        match before {
+            "reached" => {
+                let row = "INSERT INTO reached(space,phase,generation) VALUES ('home','build',2)";
+                sqlx::query(row).execute(&hosts.raw).await?;
+            }
+            "left" => {
+                let seen = [(77, "then".to_owned())];
+                hosts.one.keep_left_running(&next, &seen).await?;
+            }
+            _ => assert!(hosts.one.end_run(&next, Ending::Stopped, "", None).await?),
+        }
+        assert_eq!(hosts.one.begin_anew(&next, ME).await?, None, "{before}");
+    }
+    Ok(())
+}
+
+/// Until the Host says that it is gone, it is listed again, and nobody goes on with it any more.
+#[tokio::test]
+async fn what_is_over_is_listed_until_it_is_gone() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let first = hosts.first().await?;
+    assert!(hosts.finished().await?.is_empty());
+    let drop = "INSERT INTO drops(space,task,at,by,note)
+        SELECT space, task, 1, 'drew', '' FROM phases WHERE id='build'";
+    sqlx::query(drop).execute(&hosts.raw).await?;
+    assert!(hosts.finished().await?.is_empty(), "its run is not over");
+    hosts.over(&first, Ending::Stopped).await?;
+    for _ in 0..2 {
+        assert_eq!(hosts.finished().await?, [1]);
+    }
+    let all = hosts.one.finished_conversations("home").await?;
+    assert_eq!(all[0].session.as_deref(), Some("talk-1"));
+    hosts.one.conversation_gone(&all[0]).await?;
+    assert!(hosts.finished().await?.is_empty());
+    let left: Vec<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT session, person FROM conversations")
+            .fetch_all(&hosts.raw)
+            .await?;
+    assert_eq!(left, [(None, None)], "nothing about it stays");
+    Ok(())
+}
+
+/// Data of number 54 had none. Its runs go on with a new agent, once.
+#[tokio::test]
+async fn data_of_number_54_gets_conversations() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
+    hosts.over(&first, Ending::Stopped).await?;
+    let next = hosts.next(&first).await?;
+    let before = "DROP TABLE conversations; ALTER TABLE runs DROP COLUMN conversation;
+        ALTER TABLE runs DROP COLUMN new_agent; ALTER TABLE deletions DROP COLUMN conversations;
+        PRAGMA user_version = 54;";
+    sqlx::raw_sql(before).execute(&hosts.raw).await?;
+    let host = Host::open(&hosts.dir.path().join("orchard.db")).await?;
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&hosts.raw)
+        .await?;
+    assert_eq!(version, orchard_store::VERSION);
+    let decided = host.decide_agent(&next, ME).await?;
+    assert_eq!(why(decided), Why::NotKept);
+    host.name_conversation(&next, "talk-1").await?;
+    host.read_its_brief(&next).await?;
+    host.name_model(&next, &named("big")).await?;
+    hosts.over(&next, Ending::Stopped).await?;
+    let third = hosts.next(&next).await?;
+    let decided = host.decide_agent(&third, ME).await?.unwrap();
+    assert_eq!(decided.agent, Agent::Same);
+    Ok(())
+}

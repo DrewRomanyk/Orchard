@@ -8,6 +8,7 @@ mod beforehand;
 mod board;
 mod checks;
 mod commands;
+mod conversations;
 mod copy;
 mod drafts;
 mod drops;
@@ -47,7 +48,7 @@ mod workers;
 pub use action_rules::{
     Allowed, ByRule, Draft, NewRule, NotNow, RuleHere, RulePlace, RuleView, RulesFor, ToActFor,
 };
-pub use archives::{ArchivedProject, Archiving, OpenPullRequest, SeenArchiving};
+pub use archives::{ArchivedProject, Archiving, Deleted, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,
@@ -65,6 +66,7 @@ pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsVi
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
+pub use conversations::{Conversation, Now, WhoGoesOn};
 pub use copy::{
     NotStopped, copy_data, data_number, end_approvals, not_stopped, now_on_the_clock, on_the_clock,
 };
@@ -181,7 +183,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 54;
+pub const VERSION: i64 = 55;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -607,6 +609,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER REFERENCES lead_messages (seq)",
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
+        ("runs", "conversation", "INTEGER"),
+        ("runs", "new_agent", "TEXT"),
+        (
+            "deletions",
+            "conversations",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conversations))",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)

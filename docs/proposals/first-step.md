@@ -78,7 +78,7 @@ Each part is tried through the page, with a real Host and played agents.
 | 4 | **The proof stands beside that question:** pictures, numbers, a page to try | What `results/proof` has | Medium | Its `show-proof` |
 | 5 | **The Lead looks before the owner,** also at questions of approved runs. Until then both go to the owner. | `lead.rs`, `leads.rs`, the Lead's skill, `Lead.tsx` | Medium | New cases in `lead-accepts`, also on a Claude plan |
 
-**The same agent goes on** (the owner, 2026-12-26) comes with part 2, because that part also goes on with a run that was interrupted: a repair continues the conversation of the agent that built it, where its tool can do that. Otherwise a new one takes over from the saved work, as in part 1. See [which agent does what](many-changes.md#which-agent-does-what).
+**The same agent goes on** (the owner, 2026-12-26) is built for each tap of the owner, with Codex and Claude Code: a repair continues the conversation of the agent that built it. Otherwise a new one takes over from the saved work. Parts 1 and 2 ask [the same rule](../decisions/003-dispatch.md#the-same-agent-goes-on). See [which agent does what](many-changes.md#which-agent-does-what).
 
 Part 4 depends on no other, so a second builder can take it at any time. In part 3:
 

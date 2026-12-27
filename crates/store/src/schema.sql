@@ -752,6 +752,12 @@ CREATE TABLE IF NOT EXISTS runs (
     asked_effort TEXT,
     -- As in `beforehand`, when the Host launched it. Empty also for a run from before this column.
     signed_in TEXT,
+    -- The run with which the conversation of this one's agent began: itself, or an earlier one if the
+    -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and for a Lead,
+    -- in a thread and before this column.
+    conversation INTEGER,
+    -- Why a new agent took over, in the words of same_agent.rs in core.
+    new_agent TEXT,
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
@@ -759,6 +765,29 @@ CREATE TABLE IF NOT EXISTS runs (
     CHECK ((process_group IS NULL) = (process_started IS NULL)),
     CHECK ((aside_ref IS NOT NULL) = (coalesce(aside_files, 0) > 0))
 ) STRICT;
+
+-- What an agent and its model said to each other, as far as it is kept. That is at the tool, or in
+-- Orchard's private folder, and never here. `began` is the run with which it began.
+CREATE TABLE IF NOT EXISTS conversations (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    began INTEGER NOT NULL,
+    account TEXT NOT NULL,
+    -- A hash of who was signed in to the tool. Empty if it did not say.
+    person TEXT,
+    -- The tool's own ID for it, as soon as the tool said it.
+    session TEXT,
+    -- Its agent got every part of its assignment there.
+    read_brief INTEGER NOT NULL DEFAULT 0 CHECK (read_brief IN (0, 1)),
+    -- Nothing goes on with one that `leaves`: Orchard removes what is kept of it, also after a crash.
+    state TEXT NOT NULL DEFAULT 'kept' CHECK (state IN ('kept', 'leaves', 'gone')),
+    PRIMARY KEY (space, phase, began),
+    FOREIGN KEY (space, phase, began) REFERENCES runs (space, phase, generation)
+) STRICT;
+
+-- No tool gives two of them one ID, so none ever goes on in that of another phase.
+CREATE UNIQUE INDEX IF NOT EXISTS one_conversation ON conversations (space, account, session)
+    WHERE session IS NOT NULL;
 
 -- When a Lead's run has to be over, in Unix seconds, whether or not it still has a question. A
 -- run from before this table has none, and then its start decides.
@@ -2259,6 +2288,8 @@ CREATE TABLE IF NOT EXISTS deletions (
     space TEXT NOT NULL,
     project TEXT NOT NULL,
     runs TEXT NOT NULL CHECK (json_valid(runs)),
+    -- The conversations of which something may be kept: phase, run, account and the tool's ID.
+    conversations TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conversations)),
     PRIMARY KEY (space, project)
 ) STRICT;
 

@@ -450,6 +450,7 @@ fn going_back_can_break_off_after_every_step() {
         "work",
         "kept",
         "private/runs",
+        "private/conversations",
         "private/projects",
         "private/notes",
     ];

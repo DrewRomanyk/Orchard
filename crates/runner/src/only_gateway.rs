@@ -121,6 +121,14 @@ impl Reader for Both {
         self.reader.answered()
     }
 
+    fn conversation(&mut self) -> Option<String> {
+        self.reader.conversation()
+    }
+
+    fn did_nothing(&self) -> bool {
+        self.reader.did_nothing()
+    }
+
     fn besides(&mut self, over: bool) -> Vec<LogLine> {
         let mut all = self.reader.besides(over);
         all.extend(self.way_out.news(over));

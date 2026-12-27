@@ -63,6 +63,10 @@ name = "one-tap"
 path = "../../journeys/one-tap.rs"
 
 [[test]]
+name = "same-agent"
+path = "../../journeys/same-agent.rs"
+
+[[test]]
 name = "seven-steps"
 path = "../../journeys/seven-steps.rs"
 

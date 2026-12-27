@@ -56,6 +56,7 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
     };
     Brief {
         returned: None,
+        goes_on: None,
         project: None,
         task: None,
         phase: "Thread".into(),
@@ -380,6 +381,11 @@ const REVIEW_OF_OTHERS: &str = "This phase reviews a pull request. Name what you
     empty and every finding is `small`, otherwise `findings`. The word is yours, and Orchard does \
     not test it.";
 
+const GOES_ON: &str = "You go on in your own conversation. This tells what is new or may have changed \
+    since your last run. The design, the earlier results and the skills are the ones that you read, \
+    so they are left out. If their exact text is gone, call get_brief again: from then on it gives \
+    everything.";
+
 impl Orchard {
     /// Read again every time, so an edited pack counts for the next task. One that is broken is
     /// left out, and Settings says why.
@@ -428,7 +434,9 @@ impl Orchard {
         }))
     }
 
-    pub(super) async fn write_brief(&self, worker: &Worker) -> Reply<Brief> {
+    /// With `only_news` it leaves out what its agent has in its conversation and what cannot have changed
+    /// since: a new design, or a change of the work before this phase, gives the phase a new agent.
+    pub(super) async fn write_brief(&self, worker: &Worker, only_news: bool) -> Reply<Brief> {
         let standing = self.standing(worker).await?;
         let (project, task) = match &standing.is_for {
             RunFor::Task { project, task } => (project, Some(task)),
@@ -454,6 +462,7 @@ impl Orchard {
             let files = self.places.readable(worker);
             return Ok(Brief {
                 returned: None,
+                goes_on: None,
                 project: Some(project.name),
                 task: None,
                 phase: "Lead".into(),
@@ -488,6 +497,7 @@ impl Orchard {
             .chain(others.map(|skill| to_read(skill, &snapshot.pack)));
         Ok(Brief {
             returned: returned(phase),
+            goes_on: only_news.then(|| GOES_ON.into()),
             project: Some(project.name),
             task: Some(BriefTask {
                 title: view.summary.title.clone(),
@@ -502,18 +512,24 @@ impl Orchard {
                 Some(_) => REVIEW_OF_OTHERS.into(),
                 None => REVIEW.into(),
             }),
-            design: self.design_of(&view).await?,
+            design: match only_news {
+                true => None,
+                false => self.design_of(&view).await?,
+            },
             last_save: last_save.filter(|_| phase.save.is_some()),
             base_commit: phase.base.clone(),
             newer_base: (phase.joined.as_ref())
                 .filter(|joined| !joined.settled)
                 .map(newer::told),
-            earlier: earlier(&view, position, &snapshot, &accounts),
+            earlier: match only_news {
+                true => vec![],
+                false => earlier(&view, position, &snapshot, &accounts),
+            },
             taken_up: phase.taken_up.iter().map(show::message).collect(),
             commands: self.programs.told(worker),
             project_files: None,
             artifacts: self.linked_to(task).await?,
-            skills: skills.collect(),
+            skills: skills.filter(|_| !only_news).collect(),
         })
     }
 }

@@ -74,7 +74,7 @@ Checked on 2026-12-21 on macOS 27.2 with Codex 0.179.0, Antigravity 1.6.1 and Cl
 - A disk that is mounted a second time inside an open folder, such as below `/usr`, shows what is on it.
 - Anthropic says that its Bash sandbox ["isn't a security boundary"](https://code.claude.com/docs/en/sandboxing).
 - **Codex** still reads the owner's `~/.codex/AGENTS.md`.
-- **Antigravity** still reads the owner's personal rules and skills, and keeps each conversation under `~/.gemini`.
+- **Antigravity** still reads the owner's personal rules and skills, and keeps each conversation under `~/.gemini`, which Orchard does not remove.
 - **Claude Code** always applies settings that an organization manages.
 
 ### Long answers from Orchard
@@ -88,6 +88,26 @@ A tool can shorten an answer before the model reads it, and Orchard does not hea
 | Antigravity, and tools behind a plugin | Not known | [Parts of less than 20,000 bytes](../../contracts/worker-tools/README.md#a-long-answer) |
 
 A whole answer can still fill the memory of a model: Codex dropped one of 1.5 MB at once. If a later Codex calls Orchard's tools by another name, only [`tests/long_answers.rs`](tests/long_answers.rs) notices.
+
+### Going on with a conversation
+
+[Decision 003](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) says when the same agent goes on. Here is what each tool can do. The real programs of 2026-12-26 were tried against scripted models on this computer, without a sign-in. **No real model has gone on with a conversation yet.**
+
+| | Codex 0.179.0 | Claude Code 2.1.354 |
+|---|---|---|
+| Goes on with | `codex exec … resume ID -` | `--resume ID` |
+| The ID | Codex names it in its first line | Orchard chooses it with `--session-id` |
+| Kept in | `~/.codex/sessions`. For an account that is paid by use, in Orchard's private folder of this conversation. | `~/.claude/projects`, for its owner only. Paid by use: as with Codex. |
+| Removed by | `codex delete --force ID`. Orchard then asks whether it is gone. | Orchard, by the ID in the names of the files, because no command removes a single one. Claude Code itself does it after 30 days. |
+| Another folder, other rights, another token | Those of the new run hold | Those of the new run hold, but the first system prompt stays |
+| Two at once | The second one is refused | **Both run.** Only Orchard prevents it. |
+| The ID is not known | Ends before it asks a model | The same |
+
+- **It holds everything that the agent read:** its orders, messages, files, and what commands printed. The token of a run was not in it. Other agents of Orchard cannot read it, because these folders are closed to them. Every program of yours outside of Orchard can.
+- **What it costs:** each request brings the whole conversation again. What the maker still has in its cache is much cheaper: with Claude for an hour on a plan and five minutes with an API key, as Anthropic says. After that the first request pays the full price once. How long it is for Codex was not found out. Its key for the cache stays the same.
+- **A name for the model goes along each time.** Codex would otherwise take what is its default today, without a word.
+- **Antigravity does not go on.** It has `--conversation ID`, but nobody has shown that the settings, hooks and sandbox of the new run hold there, and only a real model can show it.
+- **A plugin does not go on yet.** [The contract](../../contracts/runner/README.md#planned-going-on-with-a-conversation) says what is missing.
 
 ### Programs for the commands
 

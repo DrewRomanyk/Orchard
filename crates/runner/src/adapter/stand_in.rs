@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{
-    Adapter, Antigravity, Assignment, Availability, Claude, Codex, Ending, Exit, Kind, LineKind,
-    LogLine, Reader, Stream, WhyNot, at, check, environment, text,
+    Adapter, Antigravity, Assignment, Availability, Claude, Codex, Conversation, Ending, Exit,
+    Kind, LineKind, LogLine, Reader, Stream, WhyNot, at, check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -34,6 +34,18 @@ impl Adapter for StandIn {
         }
     }
 
+    fn goes_on(&self) -> bool {
+        true
+    }
+
+    fn person(&self) -> Option<String> {
+        Some("nobody".into())
+    }
+
+    fn model_of(&self, _: &Conversation) -> Option<String> {
+        Some("stand-in".into())
+    }
+
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
         let mut args = self.args.clone();
@@ -41,6 +53,13 @@ impl Adapter for StandIn {
         args.push(text(&self.script));
         args.push("--run".into());
         args.push(assignment.generation.to_string());
+        if let Some(kept) = &assignment.conversation {
+            let home = kept.open_home(&assignment.private)?;
+            args.extend(["--conversations".into(), text(&home)]);
+            if let Some(id) = kept.earlier()? {
+                args.extend(["--resume".into(), id.into()]);
+            }
+        }
         args.push("--mcp".into());
         args.push(text(&assignment.mcp.program));
         args.extend(assignment.mcp.args.iter().cloned());
@@ -61,6 +80,8 @@ impl Adapter for StandIn {
 #[derive(Default)]
 struct StandInReader {
     finished: bool,
+    did_something: bool,
+    conversation: Option<String>,
     last_error: String,
     /// The tool whose recorded lines it repeats, with the reader of that tool.
     repeats: Option<(String, Box<dyn Reader>)>,
@@ -89,11 +110,17 @@ impl Reader for StandInReader {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) if event.is_object() => event,
-            _ => {
+            (stream, _) => {
+                self.did_something |= stream == Stream::Out;
                 self.last_error = String::from_utf8_lossy(line).into_owned();
                 return vec![LogLine::new(LineKind::Problem, &*self.last_error)];
             }
         };
+        if at(&event, "/kind") == "conversation" {
+            self.conversation = Some(at(&event, "/text").into());
+            return Vec::new();
+        }
+        self.did_something = true;
         let kind = match at(&event, "/kind") {
             "said" => LineKind::Said,
             "ran" => LineKind::Ran,
@@ -107,6 +134,14 @@ impl Reader for StandInReader {
             _ => LineKind::Problem,
         };
         vec![LogLine::new(kind, at(&event, "/text"))]
+    }
+
+    fn conversation(&mut self) -> Option<String> {
+        self.conversation.take()
+    }
+
+    fn did_nothing(&self) -> bool {
+        !self.did_something
     }
 
     fn end(&mut self, exit: Exit) -> Ending {
