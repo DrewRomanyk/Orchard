@@ -73,6 +73,16 @@ CREATE TABLE IF NOT EXISTS accounts (
     PRIMARY KEY (space, id)
 ) STRICT;
 
+-- The models that the owner marked. They stand first wherever one is chosen, and permit nothing.
+CREATE TABLE IF NOT EXISTS favorites (
+    number INTEGER PRIMARY KEY,
+    space TEXT NOT NULL,
+    account TEXT NOT NULL,
+    model TEXT NOT NULL CHECK (model <> ''),
+    UNIQUE (space, account, model),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
 -- `checks` is a JSON list of names, each with a program and its arguments, and `true` if it may
 -- reach this computer's own network. `lead_questions`
 -- counts what the Lead was given since the owner last did something in the project.

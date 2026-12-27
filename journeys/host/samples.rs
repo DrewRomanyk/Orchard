@@ -1159,6 +1159,14 @@ pub fn model() -> OfferedModel {
         title: Some(s("Big")),
         stands_for: Some(s("maker-big-2")),
         efforts: Some(vec![s("low"), s("high"), s("max")]),
+        is_default: Some(true),
+    }
+}
+
+pub fn favorite() -> Favorite {
+    Favorite {
+        account_id: s("codex"),
+        model: s("big"),
     }
 }
 
@@ -1187,6 +1195,7 @@ pub fn only_a_name() -> OfferedModel {
         title: None,
         stands_for: None,
         efforts: None,
+        is_default: None,
     }
 }
 
@@ -1568,6 +1577,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "SetStarts",
             json!({"requestId": "1", "starts": "balanced", "byUse": {"mark": "m2", "number": 3}}),
+        ),
+        (
+            "SetFavorite",
+            json!({"requestId": "1", "model": "big", "isFavorite": true}),
         ),
         (
             "SetBudget",

@@ -999,6 +999,7 @@ const STILL: &[(&str, &str)] = &[
     ("choose_agent", "about a project"),
     ("lead_is_not_offered", "about the questions of other tasks"),
     ("set_budget", "about an account"),
+    ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
     ("set_starts", "about an account"),
     ("forget_by_use", "about an account"),

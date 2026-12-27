@@ -28,6 +28,7 @@ export const SidePanel = (props: Props) => <Icon {...props}><rect x="2.5" y="3" 
 export const Widen = (props: Props) => <Icon {...props}><path d="M9.5 3H13v3.5M13 3 9 7M6.5 13H3V9.5M3 13l4-4" /></Icon>;
 export const Narrow = (props: Props) => <Icon {...props}><path d="M12.5 7H9V3.5M9 7l4-4M3.5 9H7v3.5M7 9l-4 4" /></Icon>;
 export const Sidebar = (props: Props) => <Icon {...props}><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M6.2 3v10" /></Icon>;
+export const Star = (props: Props) => <Icon {...props}><path d="m8 2.4 1.7 3.6 3.9.5-2.9 2.7.8 3.9L8 11.2l-3.5 1.9.8-3.9-2.9-2.7 3.9-.5z" /></Icon>;
 export const Home = (props: Props) => <Icon {...props}><path d="M2.8 7.6 8 3l5.2 4.6M4.3 6.6v6.2h7.4V6.6" /></Icon>;
 export const List = (props: Props) => <Icon {...props}><path d="M6 4.5h7M6 8h7M6 11.5h7M3 4.5h.1M3 8h.1M3 11.5h.1" /></Icon>;
 export const Folder = (props: Props) => <Icon {...props}><path d="M2.5 12.5v-9h3.7l1.5 1.8h5.8v7.2z" /></Icon>;

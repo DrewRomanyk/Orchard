@@ -1219,6 +1219,7 @@ fn offered(model: &ListedModel) -> OfferedModel {
         name,
         stands_for: None,
         efforts: efforts.map(|all| all.iter().map(|effort| effort.word().into()).collect()),
+        is_default: None,
     }
 }
 

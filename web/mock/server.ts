@@ -91,6 +91,10 @@ export class Mock {
     ]],
   ]);
   askedForModels = 0;
+  /** The accounts whose tool never says which models it has, as if it hung. */
+  readonly keepsQuiet = new Set<string>();
+  /** The models that the owner marked, in that order. */
+  favorites: T.Favorite[] = [];
   /** What the tool of an account says about its limits, just now unless there is a time. The others do not say it. */
   readonly left = new Map<string, Partial<T.WhatIsLeft>>([
     ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }] }],
@@ -833,7 +837,7 @@ export class Mock {
 
   /** As the Host, it only looks at the effort. The tool itself knows about the model. */
   #canAsk({ id }: T.Account, { model, effort }: T.Asks = {}): void {
-    const known = this.offers.get(id)?.find((one) => one.name === model)?.efforts;
+    const known = this.offers.get(id)?.find((one) => one.name === model || one.standsFor === model)?.efforts;
     if (effort === undefined || !known || known.includes(effort)) return;
     throw new Refused("blocked", `${model} does not have the effort ${effort}. It has ${known.join(", ")}.`);
   }
@@ -842,7 +846,7 @@ export class Mock {
   #canAskAlone(account: T.Account, asks: T.Asks = {}): void {
     this.#canAsk(account, asks);
     const known = this.offers.get(account.id);
-    if (asks.model === undefined || !known || known.some((one) => one.name === asks.model)) return;
+    if (asks.model === undefined || !known || known.some((one) => one.name === asks.model || one.standsFor === asks.model)) return;
     throw new Refused("blocked", `${account.name} does not list the model ${asks.model}. You can still try it with a tap on Start.`);
   }
 
@@ -892,6 +896,7 @@ export class Mock {
       if (!signedIn) throw new Refused("signed_out", "Your session ended. Sign in again.");
       if (url.pathname === "/api/events") return this.#open(req, res);
       const path = url.pathname.split("/").slice(2).map(decodeURIComponent);
+      if (method === "GET" && path[0] === "accounts" && path[2] === "models" && this.keepsQuiet.has(path[1]!)) return;
       if (method === "GET") return reply(200, this.#read(path, url.searchParams));
 
       const body = (await read(req)) as Record<string, unknown> & { requestId?: string };
@@ -946,6 +951,7 @@ export class Mock {
     if (kind === "accounts" && part === "at-work") return this.#atWork([this.#account(id).id]);
     if (kind === "plugins" && part === "at-work") return this.#atWork(w.accounts.filter((one) => one.plugin === id).map((one) => one.id));
     if (kind === "accounts") return w.accounts;
+    if (kind === "favorites") return this.favorites;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
     if (kind === "plugins") return w.plugins;
@@ -1102,6 +1108,14 @@ export class Mock {
     }
     if (kind === "threads") return this.threads.shown(!id ? repeat ?? this.#startThread(body) : repeat ? id : this.#changeThread(this.thread(id), part, body));
     if (kind === "previews" || kind === "phases" && part === "preview") return this.#preview(kind === "phases" ? id : undefined, body);
+    if (kind === "accounts" && part === "favorite") {
+      const { model, isFavorite } = body as unknown as T.SetFavorite;
+      this.#account(id);
+      const [others, marked] = [this.favorites.filter((one) => one.accountId !== id || one.model !== model), this.favorites.some((one) => one.accountId === id && one.model === model)];
+      if (marked !== isFavorite) this.favorites = isFavorite ? [...others, { accountId: id, model }] : others;
+      this.changed();
+      return this.favorites;
+    }
     if (kind === "accounts" && part === "ask") {
       const account = Object.assign(this.#account(id), this.toolsHang ? {} : this.toolSays);
       this.changed();

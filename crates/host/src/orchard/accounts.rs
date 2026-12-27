@@ -1153,11 +1153,13 @@ impl Tool {
     }
 
     fn named(&self) -> Vec<OfferedModel> {
-        let named = self.named.iter().map(|name| OfferedModel {
+        // Orchard itself asks for the first one if the owner chooses none.
+        let named = self.named.iter().enumerate().map(|(i, name)| OfferedModel {
             name: name.clone(),
             title: None,
             stands_for: None,
             efforts: None,
+            is_default: (i == 0).then_some(true),
         });
         named.collect()
     }
@@ -1204,9 +1206,10 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             title: Some(title.into()),
             stands_for: stands_for.map(Into::into),
             efforts: Some(efforts.iter().map(|one| (*one).into()).collect()),
+            is_default: None,
         };
     const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
-    let (pays, limits, models) = match kind {
+    let (pays, limits, mut models) = match kind {
         Plan::Claude => (
             "Your Claude Max plan, within its limits. It starts by itself only where you approved \
              that beforehand.",
@@ -1247,6 +1250,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             ],
         ),
     };
+    models[0].is_default = Some(true);
     let left = orchard_runner::WhatIsLeft {
         limits,
         more: false,
@@ -1669,6 +1673,7 @@ mod tests {
             title: "Big".into(),
             stands_for: None,
             efforts: vec!["low".into()],
+            is_default: true,
         }]);
         for _ in 0..2 {
             assert_eq!(names(), (vec!["big".into()], None));
@@ -1701,6 +1706,7 @@ mod tests {
                 title: name.into(),
                 stands_for: None,
                 efforts: vec![],
+                is_default: false,
             }]);
         };
         let older = |age: Duration| {

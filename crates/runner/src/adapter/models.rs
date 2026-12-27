@@ -13,6 +13,8 @@ pub struct Model {
     pub stands_for: Option<String>,
     /// From little to much. Empty if it takes none.
     pub efforts: Vec<String>,
+    /// The one that it takes if nobody asks for one. At most one, and none if the tool does not say.
+    pub is_default: bool,
 }
 
 /// As the tool named it.
@@ -94,7 +96,10 @@ pub fn of_codex(out: &str) -> Option<Vec<Model>> {
             &model["supported_reasoning_levels"],
             |level| &level["effort"],
         ),
-    }))
+        is_default: false,
+    }))?;
+    all[0].is_default = true;
+    Some(all)
 }
 
 /// From its answer to [`ASK_CLAUDE`], among other lines.
@@ -111,9 +116,12 @@ pub fn of_claude(out: &str) -> Option<Vec<Model>> {
             },
         );
     let list = lists.next()?;
-    // The first one is what it takes if nobody asks for a model.
-    let list = list.iter().filter(|model| at(model, "/value") != "default");
-    listed(list.map(|model| {
+    // This one is what it takes if nobody asks for a model. The page has a choice of its own for that.
+    let is_default = |model: &&Value| at(model, "/value") == "default";
+    let default = list.iter().find(is_default);
+    let default = default.and_then(|model| model["resolvedModel"].as_str());
+    let list = list.iter().filter(|model| !is_default(model));
+    let mut all = listed(list.map(|model| {
         Model {
             name: at(model, "/value").into(),
             title: at(model, "/displayName").into(),
@@ -122,8 +130,15 @@ pub fn of_claude(out: &str) -> Option<Vec<Model>> {
                 .filter(|full| *full != at(model, "/value"))
                 .map(str::to_owned),
             efforts: words(&model["supportedEffortLevels"], |effort| effort),
+            is_default: false,
         }
-    }))
+    }))?;
+    let full = |model: &Model| model.stands_for.as_ref().unwrap_or(&model.name).clone();
+    let default = all.iter_mut().find(|one| Some(&*full(one)) == default);
+    if let Some(model) = default {
+        model.is_default = true;
+    }
+    Some(all)
 }
 
 /// How a program that shows Claude Code begins with it. No task follows, so no model is asked.
@@ -158,6 +173,7 @@ mod tests {
         ];
         let found = of_codex(&serde_json::json!({ "models": models }).to_string()).unwrap();
         assert_eq!(names(&found), ["first", "second"]);
+        assert_eq!([found[0].is_default, found[1].is_default], [true, false]);
         assert_eq!(
             (&*found[0].title, &*found[0].efforts),
             ("FIRST", &["low".into(), "ultra".into()][..])
@@ -192,6 +208,10 @@ mod tests {
         assert_eq!(found[0].stands_for.as_deref(), Some("claude-big-1"));
         assert_eq!(found[0].efforts, ["low", "max"]);
         assert_eq!((&found[1].stands_for, found[1].efforts.len()), (&None, 0));
+        assert_eq!([found[0].is_default, found[1].is_default], [true, false]);
+        let unknown = out.replacen("claude-big-1", "claude-new-1", 1);
+        let found = of_claude(&unknown).unwrap();
+        assert!(found.iter().all(|model| !model.is_default), "no guess");
         // A task could name models as well. Only the answer to the question counts.
         assert_eq!(of_claude(&list.to_string()), None);
         assert_eq!(of_claude("{\"type\":\"control_response\"}"), None);

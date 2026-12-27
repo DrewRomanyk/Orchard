@@ -1637,6 +1637,7 @@ pub fn model(model: orchard_runner::Model) -> OfferedModel {
         title,
         stands_for: model.stands_for,
         efforts: Some(model.efforts),
+        is_default: model.is_default.then_some(true),
     }
 }
 

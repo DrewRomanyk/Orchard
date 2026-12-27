@@ -2436,6 +2436,17 @@ export type Note = {
   outdates?: string,
 };
 
+export type Favorite = {
+  accountId: string,
+  model: string,
+};
+
+export type SetFavorite = {
+  requestId: string,
+  model: string,
+  isFavorite: boolean,
+};
+
 export type OfferedModel = {
   /** What a run asks for. */
   name: string,
@@ -2448,6 +2459,8 @@ export type OfferedModel = {
    * and empty if there is nothing to choose.
    */
   efforts?: Array<string>,
+  /** The tool takes this one if nobody asks for one. Absent if nobody knows. */
+  isDefault?: boolean,
 };
 
 export type OlderChecks = {

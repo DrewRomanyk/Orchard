@@ -142,6 +142,8 @@ desk! {
         accounts() -> Vec<Account>;
         /// Asks its tool for them, unless it said so before. No request goes to a model.
         models(account: &str) -> Models;
+        /// The models that the owner marked, in the order in which they did.
+        favorites() -> Vec<Favorite>;
         /// Asks its tool, at most once a minute. No request goes to a model.
         what_is_left(account: &str) -> WhatIsLeft;
         /// Every worker on this account of a plugin, also one that Orchard still prepares. They end
@@ -239,6 +241,8 @@ desk! {
         take(owner: &str, request: &str, take: Take) -> Task;
         ask_lead(owner: &str, request: &str, ask: AskLead) -> Task;
         set_budget(owner: &str, account: &str, set: SetBudget) -> Account;
+        /// Marks a model, or takes the mark away. It permits nothing.
+        set_favorite(owner: &str, account: &str, set: SetFavorite) -> Vec<Favorite>;
         /// Whether an account that is paid by use may start by itself.
         set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
         /// Whether a run on it may give its place away without a proof that all of it has ended.
