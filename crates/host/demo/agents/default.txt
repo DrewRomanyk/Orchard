@@ -10,5 +10,5 @@ append docs-plan.md 1. Write a test for the first acceptance case, and see it fa
 append docs-plan.md 2. Change the smallest file that makes it pass.
 append docs-plan.md 3. Try it on the page, with a phone too.
 call save_progress {"note": "Wrote down the order of the work.", "handled": "$ids"}
-call finish_phase {"summary": "This demo plays no real work for a new task, so only the plan for it is written down.", "gaps": ["No code was changed. An agent of yours would build it now."]}
+call finish_phase {"summary": "Only the plan for this task is written down. Nothing of the design is built yet.", "gaps": ["No code was changed. An agent of yours would build it now."]}
 finish
