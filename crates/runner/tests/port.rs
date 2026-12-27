@@ -1,6 +1,7 @@
 //! A server with a port of its own, on a leash in the sandbox, and who else has that number. Each
 //! row about ports in decision 015 is a test here.
 #![cfg(target_os = "macos")]
+#![cfg_attr(on_a_mac_too, doc = "Only a Mac shares its ports with the sandbox")]
 
 mod common;
 
@@ -33,6 +34,19 @@ struct Server {
 }
 
 impl Server {
+    /// With a port that nobody uses. Between finding one and listening, any program of this computer can take it, and
+    /// then that says nothing about ours.
+    fn on_free(script: &str, address: &str) -> (u16, Self) {
+        for _ in 0..5 {
+            let port = free();
+            let server = Self::start(script, port, address);
+            if server.said != "EADDRINUSE" {
+                return (port, server);
+            }
+        }
+        panic!("each of five free ports was taken")
+    }
+
     /// `script` gets the port and the address.
     fn start(script: &str, port: u16, address: &str) -> Self {
         let mut room = Room::new();
@@ -108,8 +122,7 @@ fn reaches(address: &str, port: u16, listener: &TcpListener) -> bool {
 #[test]
 fn its_own_server_is_known() {
     for address in ["127.0.0.1", "::1"] {
-        let port = free();
-        let server = Server::start(LISTEN, port, address);
+        let (port, server) = Server::on_free(LISTEN, address);
         assert_eq!(server.said, "listens");
         assert_eq!(server.who(port), Listening::Ours, "{address}");
         assert_eq!(server.who(free()), Listening::Nobody);
@@ -128,8 +141,7 @@ fn another_program_that_had_the_port_first_is_a_stranger() {
 
 #[test]
 fn another_program_with_the_same_number_at_the_other_address_is_a_stranger() {
-    let port = free();
-    let server = Server::start(LISTEN, port, "127.0.0.1");
+    let (port, server) = Server::on_free(LISTEN, "127.0.0.1");
     assert_eq!(server.who(port), Listening::Ours);
     let stranger = TcpListener::bind(("::1", port)).unwrap();
     assert!(reaches("::1", port, &stranger));
@@ -141,8 +153,7 @@ fn another_program_with_the_same_number_at_the_other_address_is_a_stranger() {
 #[test]
 fn a_server_on_all_addresses_is_told_apart_and_can_be_covered_by_a_stranger() {
     for address in ["0.0.0.0", "::"] {
-        let port = free();
-        let server = Server::start(LISTEN, port, address);
+        let (port, server) = Server::on_free(LISTEN, address);
         assert_eq!(server.said, "listens");
         assert_eq!(server.who(port), Listening::OursForEveryone, "{address}");
         let stranger = TcpListener::bind(("127.0.0.1", port)).unwrap();
@@ -153,8 +164,7 @@ fn a_server_on_all_addresses_is_told_apart_and_can_be_covered_by_a_stranger() {
 
 #[test]
 fn without_a_running_leash_nobody_knows_whose_it_is() {
-    let port = free();
-    let mut server = Server::start(LISTEN, port, "127.0.0.1");
+    let (port, mut server) = Server::on_free(LISTEN, "127.0.0.1");
     let stranger = TcpListener::bind(("::1", port)).unwrap();
     server.attempt.stop(Duration::from_secs(5)).unwrap();
     server.leash.wait().unwrap();
@@ -168,8 +178,7 @@ fn without_a_running_leash_nobody_knows_whose_it_is() {
 /// Its record stays as it was, and the numbers in it can belong to others by now.
 #[test]
 fn a_leash_that_was_ended_by_force_vouches_for_nobody() {
-    let port = free();
-    let mut server = Server::start(LISTEN, port, "127.0.0.1");
+    let (port, mut server) = Server::on_free(LISTEN, "127.0.0.1");
     let stranger = TcpListener::bind(("::1", port)).unwrap();
     server.leash.kill().unwrap();
     server.leash.wait().unwrap();
@@ -189,8 +198,7 @@ fn detached(then: &str) -> String {
 /// Asked right away, before the leash looked again.
 #[test]
 fn a_server_in_a_group_of_its_own_is_known_at_once() {
-    let port = free();
-    let server = Server::start(&detached("setInterval(()=>{},1000)"), port, "127.0.0.1");
+    let (port, server) = Server::on_free(&detached("setInterval(()=>{},1000)"), "127.0.0.1");
     assert_eq!(server.said, "listens");
     assert_eq!(server.who(port), Listening::Ours);
 }

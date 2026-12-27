@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     io::{Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
@@ -29,6 +30,7 @@ use crate::{
     group::{Recorded, Stopped, Table, Tree, has_ended, is_stopped, spawning},
     guard::agent_ended,
     room::{Fits, Room},
+    step::short,
     text::plain,
 };
 
@@ -532,6 +534,32 @@ struct Log {
     signed: Option<Instant>,
 }
 
+/// Longer than any token that Orchard takes.
+const LONGEST_WORD: usize = 20_000;
+
+/// The part of a long text for one line, and the rest for the next ones. It ends between two words,
+/// because the Host knows a token only by its beginning: the second half of one would stay
+/// readable. A longer word than any token loses its end.
+fn piece(text: &str) -> (Cow<'_, str>, &str) {
+    let Some((most, _)) = text.char_indices().nth(LONGEST_TEXT) else {
+        return (text.into(), "");
+    };
+    let begins = |(at, c): (usize, char)| at + c.len_utf8();
+    let mut blanks = text[..most].char_indices().rev();
+    if let Some(end) = blanks.find(|(_, c)| c.is_whitespace()).map(begins) {
+        let (piece, rest) = text.split_at(end);
+        return (piece.into(), rest);
+    }
+    let mut blanks = text.char_indices();
+    let end = blanks.find(|(_, c)| c.is_whitespace()).map(begins);
+    let (word, rest) = text.split_at(end.unwrap_or(text.len()));
+    let piece = match word.char_indices().nth(LONGEST_WORD) {
+        Some((most, _)) => format!("{}…", &word[..most]).into(),
+        None => word.into(),
+    };
+    (piece, rest)
+}
+
 impl Log {
     fn new(reader: Box<dyn Reader>, events: Sender<Event>, folder: PathBuf) -> Self {
         Self {
@@ -564,7 +592,8 @@ impl Log {
     fn take(&mut self, lines: Vec<LogLine>) {
         for line in lines {
             if !line.always {
-                self.write(line.kind, &line.shown(&self.folder));
+                let text = line.shown(&self.folder);
+                self.put(LogLine { text, ..line });
             } else {
                 let text = plain(line.text.as_bytes(), LONGEST_TEXT);
                 match self.room.take(&text, true) {
@@ -580,12 +609,41 @@ impl Log {
     }
 
     fn write(&mut self, kind: LineKind, text: &str) {
-        let text = plain(text.trim_end().as_bytes(), LONGEST_TEXT);
-        if text.is_empty() {
+        self.put(LogLine::new(kind, text));
+    }
+
+    /// A long text goes on in the next line. That of a step is cut, because the step has all of it.
+    fn put(&mut self, mut line: LogLine) {
+        // The blanks at its end are of no use to a reader. Those between two parts of a text begin the second one.
+        line.text.truncate(line.text.trim_end().len());
+        if let Some(step) = &mut line.step {
+            step.tidy(|path| short(path, &self.folder));
+            let size = step.size();
+            if !self.room.takes_step(size) {
+                step.emptied();
+            }
+            line.text = plain(line.text.as_bytes(), LONGEST_TEXT);
+            return self.fit(line);
+        }
+        let text = plain(line.text.as_bytes(), usize::MAX - 1);
+        let mut rest = &*text;
+        while !rest.is_empty() {
+            let (piece, more) = piece(rest);
+            self.fit(LogLine {
+                text: piece.into(),
+                goes_on: line.goes_on || rest.len() < text.len(),
+                ..line.clone()
+            });
+            rest = more;
+        }
+    }
+
+    fn fit(&mut self, line: LogLine) {
+        if line.text.is_empty() {
             return;
         }
-        match self.room.take(&text, false) {
-            Fits::Yes => self.send(Event::Line(LogLine::new(kind, text))),
+        match self.room.take(&line.text, false) {
+            Fits::Yes => self.send(Event::Line(line)),
             Fits::Last(said) => self.send(Event::Line(said)),
             Fits::No => {}
         }
@@ -612,6 +670,51 @@ mod tests {
         fn end(&mut self, _: Exit) -> Ending {
             Ending::Finished
         }
+    }
+
+    #[test]
+    fn a_long_text_is_cut_between_two_words_and_nothing_of_it_is_lost() {
+        let word = "gewürzte-Äpfel ";
+        let text = word.repeat(LONGEST_TEXT / word.chars().count() * 2);
+        let (mut rest, mut pieces) = (text.as_str(), vec![]);
+        while !rest.is_empty() {
+            let (first, then) = piece(rest);
+            assert!(first.chars().count() <= LONGEST_TEXT && first.ends_with(' '));
+            pieces.push(first);
+            rest = then;
+        }
+        assert!((2..=3).contains(&pieces.len()), "as few as can be");
+        assert_eq!(pieces.concat(), text);
+        // The Host finds a token only in one piece.
+        let token = "t".repeat(16 * 1024);
+        let said = format!("{} {token}\nIt failed.", "a".repeat(100));
+        let (first, rest) = piece(&said);
+        assert_eq!((first.len(), piece(rest).0.trim_end()), (101, &*token));
+        let endless = format!("{} It failed.", "a".repeat(LONGEST_WORD + 5));
+        let (first, rest) = piece(&endless);
+        assert!(first.chars().count() == LONGEST_WORD + 1 && first.ends_with('…'));
+        assert_eq!(rest, "It failed.");
+    }
+
+    #[test]
+    fn a_line_keeps_the_blanks_at_its_beginning_and_loses_those_at_its_end() {
+        let (send, events) = std::sync::mpsc::channel();
+        let mut log = Log::new(Box::new(Mute), send, PathBuf::new());
+        let mut told = |text: &str, goes_on| {
+            log.put(LogLine {
+                goes_on,
+                ..LogLine::new(LineKind::Said, text)
+            });
+            let of = |event| match event {
+                Event::Line(line) => Some(line.text),
+                _ => None,
+            };
+            events.try_iter().filter_map(of).collect::<Vec<_>>()
+        };
+        assert_eq!(told("  gateway 403 \n", false), ["  gateway 403"]);
+        assert_eq!(told("\n\nand more ", true), ["\n\nand more"]);
+        assert_eq!(told(" \n", false), [""; 0]);
+        assert_eq!(told(" \n", true), [""; 0]);
     }
 
     #[test]

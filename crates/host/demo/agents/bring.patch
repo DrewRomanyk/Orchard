@@ -1,0 +1,76 @@
+diff --git a/src/bring.js b/src/bring.js
+new file mode 100644
+index 0000000..dbd0089
+--- /dev/null
++++ b/src/bring.js
+@@ -0,0 +1,11 @@
++const BRING = {
++  "First time on the wall": "Come in clothes you can move in. Shoes and a harness are waiting for you.",
++  "Lead climbing": "Bring your own harness and shoes. We have ropes.",
++  "Yoga for climbers": "Bring a mat, or borrow one of ours.",
++  "Kids, 8 to 12": "Shoes and harnesses for children are here. Bring something to drink.",
++};
++
++/** One sentence for each class. A class without its own gets one that is true for all. */
++export function whatToBring({ title }) {
++  return BRING[title] ?? "Bring your climbing shoes, or borrow a pair at the desk.";
++}
+diff --git a/src/page.js b/src/page.js
+index 470bf93..989e528 100644
+--- a/src/page.js
++++ b/src/page.js
+@@ -27,6 +27,7 @@ function line(one) {
+     .catch((error) => { says.textContent = error.message; })
+     .then(show);
+   const element = part("li", "class", "");
++  element.append(part("span", "bring", one.bring));
+   element.append(part("time", "when", when.format(new Date(one.starts))), part("b", "title", one.title));
+   element.append(part("span", "gym", one.gym));
+   element.append(button);
+diff --git a/src/style.css b/src/style.css
+index 649bfa8..c4bccee 100644
+--- a/src/style.css
++++ b/src/style.css
+@@ -7,6 +7,7 @@ select { padding: .35rem .5rem; border: 1px solid #b9b4aa; border-radius: .4rem;
+ #says:empty { display: none; }
+ #classes { margin: 0; padding: 0; list-style: none; }
+ .class { display: grid; grid-template-columns: 11rem 1fr auto; gap: 0 1rem; align-items: center; margin: .6rem 0; padding: .9rem 1rem; border-radius: .6rem; background: white; }
++.bring { order: 1; grid-column: 2 / -1; margin-top: .35rem; font-size: .9rem; }
+ .when { grid-row: span 2; }
+ .gym { grid-column: 2; opacity: .7; }
+ button { grid-row: 1 / span 2; grid-column: 3; min-width: 6rem; padding: .55rem 1rem; border: 0; border-radius: .5rem; background: var(--hold); color: white; font: inherit; font-weight: 600; cursor: pointer; }
+diff --git a/src/timetable.js b/src/timetable.js
+index a2d16a7..c42903f 100644
+--- a/src/timetable.js
++++ b/src/timetable.js
+@@ -1,3 +1,5 @@
++import { whatToBring } from "./bring.js";
++
+ /** Every class happens once a week. `day` is 0 on Sundays. */
+ export const CLASSES = [
+   { id: "harbor-intro", gym: "Harbor Street", title: "First time on the wall", day: 1, at: "18:00", minutes: 90, places: 10 },
+@@ -25,5 +27,5 @@ export function nextTime({ day, at }, now) {
+ 
+ /** All classes of the coming seven days, the next one first. */
+ export function thisWeek(now) {
+-  return CLASSES.map((one) => ({ ...one, starts: nextTime(one, now) })).sort((a, b) => a.starts - b.starts);
++  return CLASSES.map((one) => ({ ...one, bring: whatToBring(one), starts: nextTime(one, now) })).sort((a, b) => a.starts - b.starts);
+ }
+diff --git a/tests/bring.test.js b/tests/bring.test.js
+new file mode 100644
+index 0000000..fa33426
+--- /dev/null
++++ b/tests/bring.test.js
+@@ -0,0 +1,12 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { whatToBring } from "../src/bring.js";
++import { CLASSES } from "../src/timetable.js";
++
++test("a beginner hears that they need no gear", () => {
++  assert.match(whatToBring({ title: "First time on the wall" }), /are waiting for you/);
++});
++
++test("every class says something, and in one line on a phone", () => {
++  for (const one of CLASSES) assert(whatToBring(one).length <= 80, one.title);
++});

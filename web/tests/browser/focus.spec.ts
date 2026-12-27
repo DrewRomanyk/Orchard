@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { connected, drafted } from "../../mock/story.ts";
-import { audit, expect, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, sidebar, test, type Orchard } from "./orchard.ts";
 
 // What comes by itself never takes the keyboard out of what the owner is in. Each test types on after it came.
 
@@ -36,7 +36,8 @@ async function refuses(page: Page, message: string): Promise<() => void> {
 async function onItsWay(page: Page, orchard: Orchard): Promise<() => void> {
   const arrives = await hold(page, "**/api/tasks/t-late");
   await orchard.open("tasks/t-late");
-  await expect(page.getByRole("button", { name: "New", exact: true })).toBeVisible();
+  // The bar on top of a phone leaves its room to the page of a task from the first moment.
+  await expect(page.getByRole("button", { name: phone() ? /^Open the sidebar/ : "New", exact: !phone() })).toBeVisible();
   await expect(page.getByText("Loading the task…")).toBeVisible();
   return arrives;
 }
@@ -83,15 +84,18 @@ test("a page that arrives after the search has closed takes the focus", async ({
 
 test("the focus goes back to where it was before the search, also if a page arrived meanwhile", async ({ page, orchard }) => {
   const arrives = await onItsWay(page, orchard);
-  const button = page.locator("[data-frame]").getByRole("button", { name: "Search", exact: true });
+  // On a phone the page of a task has the room of the button, which is in the drawer instead.
+  const button = (phone() ? await sidebar(page) : page.locator("[data-frame]")).getByRole("button", { name: "Search", exact: true });
   await button.click();
+  await expect(field(page)).toBeFocused();
   await page.keyboard.type("late");
   arrives();
   await expect(title(page)).toHaveText(LATE);
   await page.keyboard.type(" saves");
   await expect(field(page)).toHaveValue("late saves");
   await closeSearch(page);
-  await expect(button).toBeFocused();
+  // The drawer closed when the search opened.
+  await expect(phone() ? title(page) : button).toBeFocused();
 });
 
 test("a page that arrives leaves the open sidebar its focus", async ({ page, orchard }) => {
@@ -118,15 +122,16 @@ test("a page that arrives leaves the open sidebar its focus", async ({ page, orc
   await expect(title(page)).toBeFocused();
 });
 
-test("the browser's Back closes a tab behind the open sidebar, which keeps its focus", async ({ page, orchard }) => {
+test("the browser's Back closes the changes behind the open sidebar, which keeps its focus", async ({ page, orchard }) => {
   test.skip(!phone(), "Only a small screen has it in a drawer.");
   await orchard.open("tasks/t-late");
-  await page.getByRole("button", { name: "See changed files" }).click();
-  await expect(page.getByRole("heading", { name: "Build: changes" })).toBeFocused();
+  await page.getByRole("button", { name: /^Changes/ }).click();
+  await expect(title(page)).toHaveText("Changes");
+  await expect(title(page)).toBeFocused();
   const link = (await sidebar(page)).getByRole("link", { name: "All work" });
   await link.focus();
   await page.goBack();
-  await expect(page.locator("[role=tab][aria-selected=true]")).toHaveText("Overview");
+  await expect(title(page)).toHaveText(LATE);
   await page.waitForTimeout(100);
   await expect(link).toBeFocused();
 });
@@ -163,12 +168,13 @@ test("an answer and a refusal leave the search its focus", async ({ page, orchar
   await page.keyboard.type(" saves");
   await expect(field(page)).toHaveValue("late saves");
   await closeSearch(page);
-  await expect(save).toBeFocused();
+  // Nothing is left to save, so the button is gone.
+  await expect(page.locator("#main h1")).toBeFocused();
 
   await orchard.open("tasks/t-council");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
   const refusal = await hold(page, "**/api/requests/*/answer");
-  const record = page.getByRole("button", { name: "Record for r1" });
+  const record = page.getByRole("button", { name: "Answer and continue" });
   await record.click();
   await search(page, "late");
   // It is not only about fields.
@@ -187,6 +193,7 @@ test("an answer and a refusal leave the search its focus", async ({ page, orchar
 
 test("an answer and a refusal leave the field its focus in which the owner writes by now", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard/settings");
+  await page.getByRole("button", { name: "Change how a result is tried" }).click();
   const line = page.getByLabel("A line beside the link, if you want one");
   await page.getByLabel("Name", { exact: true }).fill("Orchard two");
   const answers = await hold(page, "**/api/projects/prj-orchard/settings");
@@ -200,52 +207,55 @@ test("an answer and a refusal leave the field its focus in which the owner write
   await expect(line).toHaveValue("Open the list");
 
   await orchard.open("tasks/t-council");
-  await page.getByText("Add an artifact").click();
-  const link = page.getByLabel("Paste a link or a path");
   await page.getByRole("radio", { name: /Yes, always/ }).check();
+  const own = page.getByLabel("Add a note (optional)");
   const refusal = await hold(page, "**/api/requests/*/answer");
-  await page.getByRole("button", { name: "Record for r1" }).click();
-  await link.focus();
-  await page.keyboard.type("https://");
+  await page.getByRole("button", { name: "Answer and continue" }).click();
+  await own.focus();
+  await page.keyboard.type("Only if ");
   refusal();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
-  await page.keyboard.type("example.com");
-  await expect(link).toHaveValue("https://example.com");
+  // The question reads differently by now. What was written for the one before stands beside the field, and nothing is lost.
+  await expect(page.getByRole("blockquote").filter({ hasText: "Only if" })).toBeVisible();
+  await page.keyboard.type("it breaks");
+  await expect(own).toHaveValue("it breaks");
   // The alert is heard where it is, so it is not said twice.
   await expect(said(page)).not.toContainText("Your answer was not recorded.");
 });
 
 test("a refusal out of sight of the field in which the owner writes is named, with a way there", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 500 });
-  await orchard.open("tasks/t-council");
-  await page.getByText("Add an artifact").click();
-  const link = page.getByLabel("Paste a link or a path");
-  await page.getByRole("radio", { name: /Yes, always/ }).check();
+  // On the page of a task the decision and its refusal are always in sight, as in the bar that saves the settings.
+  await orchard.open("projects/prj-orchard/settings");
+  await page.getByRole("button", { name: "Change Repository checks" }).click();
+  // The last field of the page, far below. A check that is open has a name too.
+  const own = page.getByRole("region", { name: "Project", exact: true }).getByLabel("Name", { exact: true });
   const refusal = await refuses(page, "Somebody holds it.");
-  const record = page.getByRole("button", { name: "Record for r1" });
-  await record.click();
-  await link.focus();
-  await link.evaluate((field) => field.scrollIntoView({ block: "center" }));
-  await expect(record).not.toBeInViewport();
+  await page.getByRole("button", { name: "Try Repository checks" }).click();
+  await own.focus();
+  await own.evaluate((field) => field.scrollIntoView({ block: "center" }));
   refusal();
+  const alert = page.getByRole("alert");
+  await expect(alert).toBeAttached();
+  await expect(alert).not.toBeInViewport();
   await expect(line(page)).toBeInViewport({ ratio: 1 });
   await expect(page.locator(".warning")).toContainText("Somebody holds it.");
-  await expect(link).toBeFocused();
-  await expect(link).toBeInViewport({ ratio: 1 });
+  await expect(own).toBeFocused();
+  await expect(own).toBeInViewport({ ratio: 1 });
   await audit(page);
   await line(page).click();
-  const alert = page.getByRole("alert");
   await expect(alert).toBeFocused();
   await expect(alert).toBeInViewport({ ratio: 1 });
   // Once it was in sight it stands only there.
-  await link.focus();
-  await link.evaluate((field) => field.scrollIntoView({ block: "center" }));
+  await own.focus();
+  await own.evaluate((field) => field.scrollIntoView({ block: "center" }));
   await expect(alert).not.toBeInViewport();
   await page.waitForTimeout(100);
   await expect(line(page)).toHaveCount(0);
 });
 
 test("a refusal leaves the panel its focus in which the owner writes by now", async ({ page, orchard }) => {
+  test.skip(phone(), "There the panel takes the place of the task, so nothing is sent beside it.");
   const { artifacts } = orchard.mock;
   artifacts.fill();
   artifacts.files.set("orchard/flag-file", `<!doctype html><input aria-label="Reason"><script>
@@ -254,10 +264,9 @@ test("a refusal leaves the panel its focus in which the owner writes by now", as
   await orchard.open("tasks/t-pays?artifact=art-flag");
   const reason = page.frameLocator("iframe[data-shown]").getByLabel("Reason");
   await expect(reason).toBeVisible();
-  await page.getByText("Leave a note for the worker of Review").click();
-  await page.getByLabel("Note", { exact: true }).last().fill("Look at the flag first");
+  await dock(page).getByLabel("Tell the worker something").fill("Look at the flag first");
   const refusal = await refuses(page, "The worker has just ended.");
-  await page.getByRole("button", { name: "Leave this note" }).click();
+  await dock(page).getByRole("button", { name: "Send" }).click();
   await reason.click();
   refusal();
   await expect(page.getByRole("alert")).toContainText("The worker has just ended.");
@@ -283,10 +292,9 @@ test("what came behind the search and is hidden again leaves its focus to the ti
 });
 
 test("a question that another window answered leaves the field its focus in which the owner writes", async ({ page, orchard }) => {
-  await orchard.open("tasks/t-aside?question=req-keep");
-  await expect(page.getByRole("heading", { name: "How long should set-aside edits be kept?" })).toBeFocused();
-  await page.getByText("Add an artifact").click();
-  const link = page.getByLabel("Paste a link or a path");
+  test.skip(phone(), "There the Lead takes the place of the question.");
+  await orchard.open("tasks/t-aside?question=req-keep&panel=lead.prj-orchard");
+  const link = page.getByRole("complementary", { name: "The Lead" }).getByRole("textbox");
   await link.focus();
   await page.keyboard.type("https://");
   orchard.mock.leadAnswers("req-keep", "keep-2b", "Design r2, Scope 1.");
@@ -321,13 +329,33 @@ test("a question whose button is gone gives its focus to the title", async ({ pa
   const { artifacts } = orchard.mock;
   artifacts.fill();
   await orchard.open("tasks/t-pays?artifact=art-pull");
-  const button = page.getByRole("button", { name: "Open it outside" });
+  const button = page.getByRole("button", { name: "Open outside" });
   await button.click();
   await expect(page.getByRole("dialog")).toBeVisible();
   const pull = artifacts.all.get("art-pull")!;
   delete pull.link;
   artifacts.changed(pull);
-  await expect(page.locator("button[aria-label='Open it outside']")).toHaveCount(0);
+  await expect(page.locator("button[aria-label='Open outside']")).toHaveCount(0);
   await closeSearch(page);
   await expect(title(page)).toBeFocused();
+});
+
+test("a click gives the focus to its button also where the browser does not, as in Safari", async ({ page, orchard }) => {
+  await page.addInitScript(() => addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    (document.activeElement as HTMLElement | null)?.blur();
+  }, true));
+  await orchard.open("tasks/t-council");
+  await page.getByRole("radio", { name: /Yes, always/ }).check();
+  await expect(page.getByRole("radio", { name: /Yes, always/ })).toBeFocused();
+  const refusal = await hold(page, "**/api/requests/*/answer");
+  const record = page.getByRole("button", { name: "Answer and continue" });
+  await record.click();
+  await expect(record).toBeFocused();
+  // A tap is no reason to draw the ring that a keyboard needs.
+  expect(await record.evaluate((el) => el.matches(":focus-visible"))).toBe(false);
+  await search(page, "late");
+  await closeSearch(page);
+  await expect(record).toBeFocused();
+  refusal();
 });

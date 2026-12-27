@@ -26,7 +26,10 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 
 - No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for [one session](../runner/README.md#one-session-has-the-tools).
 - The schema that an agent sees is simpler than the contract, because model providers refuse references and conditions. The tool's description names the conditions, and the Host applies all of them. The [checker](../../crates/host/src/schema.rs) refuses a schema with a keyword that it does not know.
-- `read_plan` leaves out accounts of a plugin, because nothing starts by itself there, and never says who is signed in.
+- The listing omits `task` for a worker linking its own artifact and requires it for a Lead. Only workers see `onlyThisPhase`. Threads have no message IDs to mark in `finish`. The Host still reads the original fields.
+- `read_plan` never says who is signed in. It leaves plugin accounts for the owner to choose when [accepting the list](../proposal/README.md).
+
+[Measure what each role sees](field-notes.md), including the first two replies.
 
 ## What evidence shows
 
@@ -62,7 +65,7 @@ Rules of the [Host](../../crates/core/src/review.rs) that no schema can see, abo
 
 ## The Lead and a result
 
-If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides.md) of a phase, `take_messages` names each new one in `results`. The Lead reads every part with `read_result` and then answers once with `answer_result`.
+If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides.md) of a phase, `take_messages` names each new one in `results`. The Lead reads every part with `read_result` and then answers once with `answer_result`. Omit `part` for the first part.
 
 - **A yes is refused until this run was given every part.** Agent tools cut a long answer without a word, so no part has more than 20,000 bytes. What the worker says of its own work comes last, under names that say so.
 - A change with more than 60,000 bytes, a file that is not text, and a change that Orchard cannot read go to the owner.

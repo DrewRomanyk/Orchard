@@ -1,4 +1,5 @@
 //! Real repositories. The hostile cases plant code that would leave a file behind if it ran.
+#![cfg_attr(on_a_mac_too, doc = "One name in two spellings, and its own git")]
 
 mod common;
 
@@ -7,7 +8,7 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use common::{Desk, branch, fingerprint, git, phase};
@@ -16,6 +17,10 @@ use orchard_runner::{
     Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
     Upstream, author, park, read_file, remove,
 };
+
+/// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
+/// Host wait less.
+const SHOWN_BY: Duration = Duration::from_secs(7);
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
     match result {
@@ -2548,7 +2553,7 @@ impl There {
     }
 
     fn send_after(&self, got: Got) -> Result<Opened, orchard_runner::Half> {
-        match self.desk.project.bring(&self.one, got)? {
+        match self.desk.project.bring(&self.one, got, || Ok(()))? {
             Some(opened) => Ok(opened),
             None => (self.desk.project).ask_for(&self.one, got, || Ok(())),
         }
@@ -2700,9 +2705,11 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
     let ask = |before, open: &dyn Fn() -> Said| project.ask_for_through(&there.one, before, open);
     let nothing = got(Known::Yes, Known::No);
     let maybe = got(Known::Yes, Known::Maybe);
-    assert_eq!(project.bring(&there.one, Got::NOTHING), Ok(None));
+    assert_eq!(project.bring(&there.one, Got::NOTHING, || Ok(())), Ok(None));
 
+    let began = Instant::now();
     let half = ask(nothing, &|| did()).unwrap_err();
+    assert!(began.elapsed() >= SHOWN_BY, "GitHub had too little time");
     assert_eq!(half.got, maybe);
     assert!(half.why.contains("nobody found one"), "{half:?}");
     assert_eq!(ask(nothing, &unsure).unwrap_err().got, maybe);
@@ -2801,6 +2808,43 @@ fn only_the_one_with_our_account_and_our_words_is_ours_after_a_lost_answer() {
     fs::write(there.path("all"), all.to_string()).unwrap();
     let look = there.desk.project.look(&there.one, Got::UNKNOWN, false);
     assert_eq!(look.unwrap().found, Found::Ours(ours(7)));
+}
+
+/// The looks before the push can take minutes, and the owner can take their yes back in that time.
+#[test]
+fn nothing_leaves_if_the_last_question_before_the_push_says_no() {
+    let no = || Err("Not any more.".to_owned());
+    let (later_there, later) = a_later_one();
+    for (there, one) in [(There::new(), None), (later_there, Some(later))] {
+        let one = one.unwrap_or_else(|| there.one.clone());
+        let project = &there.desk.project;
+        let before = there.branches();
+        // What an earlier try left is no more certain after this no.
+        for branch in [Known::No, Known::Maybe] {
+            let left = got(branch, Known::No);
+            let half = project.bring(&one, left, no).unwrap_err();
+            assert_eq!((&*half.why, half.got), ("Not any more.", left));
+            assert_eq!(there.branches(), before);
+        }
+
+        // It comes after the look at the branch: what somebody does in between, only the push sees.
+        let name = format!("refs/heads/{}", one.branch);
+        let half = project.bring(&one, Got::NOTHING, || {
+            git(&there.git, &["update-ref", &name, "main"]);
+            Ok(())
+        });
+        let half = half.unwrap_err();
+        assert!(half.why.contains("something else"), "{half:?}");
+        match &one.onto {
+            None => git(&there.git, &["update-ref", "-d", &name]),
+            Some(onto) => git(&there.git, &["update-ref", &name, onto.before.as_str()]),
+        };
+
+        // Afterwards it goes as if nothing had been, and what is there is not asked about again.
+        assert_eq!(project.bring(&one, Got::NOTHING, || Ok(())), Ok(None));
+        let asked = || -> Result<(), String> { panic!("nothing is pushed any more") };
+        assert!(project.bring(&one, Got::NOTHING, asked).is_ok());
+    }
 }
 
 #[test]
@@ -3041,7 +3085,7 @@ fn what_somebody_changed_in_between_is_said() {
     // They change it before that look, so nothing is opened.
     let there = There::new();
     let project = &there.desk.project;
-    assert_eq!(project.bring(&there.one, Got::NOTHING), Ok(None));
+    assert_eq!(project.bring(&there.one, Got::NOTHING, || Ok(())), Ok(None));
     let now_main = ["update-ref", "refs/heads/orchard/t1-alarms", "main"];
     git(&there.git, &now_main);
     let ask = |may_open| project.ask_for(&there.one, Got::NOTHING, || may_open);
@@ -3153,8 +3197,10 @@ fn a_later_commit_goes_onto_the_open_pull_request() {
     fs::write(there.path("head"), main.trim()).unwrap();
     for state in ["open", "closed"] {
         fs::write(there.path("state"), state).unwrap();
+        let began = Instant::now();
         let half = (there.desk.project).ask_for(&there.one, Got::NOTHING, || Ok(()));
         let half = half.unwrap_err();
+        assert!(began.elapsed() >= SHOWN_BY, "GitHub had too little time");
         assert_eq!(half.got, got(Known::Yes, Known::Maybe), "{half:?}");
         assert!(half.why.contains("does not show"), "{half:?}");
         assert_eq!(look(false).unwrap().got, half.got);

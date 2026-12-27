@@ -243,6 +243,28 @@ fn began(allowed: Allowed) -> String {
     }
 }
 
+/// The page of an artifact can be older than the archive. What another project still has goes on.
+#[tokio::test]
+async fn nothing_is_done_outside_for_an_archived_project() -> Result<()> {
+    let mut post = Post::open().await?;
+    let reading = post.reading().await?;
+    let archive = "INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'drew')";
+    sqlx::query(archive)
+        .bind(&post.desk.project)
+        .execute(&post.desk.raw)
+        .await?;
+    sqlx::query("INSERT INTO archives(pause) SELECT max(number) FROM pauses")
+        .execute(&post.desk.raw)
+        .await?;
+    let no = Tapped::Refused(Refusal::ProjectArchived);
+    assert_eq!(post.taps(reading, None).await?, no);
+    post.desk.project = new_project(&post.desk.store).await?;
+    let there = post.desk.ready("Write to the other baker").await?;
+    link(&post.desk.store, "home", outside::letter("one", &there)).await?;
+    done(post.taps(reading, None).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn two_yeses_to_the_same_screen_do_it_once() -> Result<()> {
     let post = Post::open().await?;
@@ -478,7 +500,11 @@ async fn an_answer_that_comes_late_counts_for_its_own_try() -> Result<()> {
     post.ends(&second, ActionState::Did).await?;
     let twice = store.end_action("home", &second, end(ActionState::Refused), 3);
     assert!(!twice.await?);
-    let states = store.actions_of("home", &post.ids.artifact).await?;
+    let states = store
+        .artifact("home", &post.ids.artifact)
+        .await?
+        .unwrap()
+        .actions;
     let states: Vec<_> = states.into_iter().map(|one| one.state).collect();
     assert_eq!(states, [ActionState::Did, ActionState::DidNot]);
     // What runs already is no draft any more, so nobody can decline it.

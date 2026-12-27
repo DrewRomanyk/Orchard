@@ -26,6 +26,12 @@ call finish_phase {"summary": "Quiet at night", "gaps": ["Holidays"], "handled":
 finish
 `;
 
+const VERIFY = `
+call get_brief {}
+call finish_phase {"summary": "It is quiet", "gaps": []}
+finish
+`;
+
 /** The numbers of the owner's messages are 1, 3 and 5, because an answer has one too. */
 const THREAD = `
 call get_brief {}
@@ -56,7 +62,7 @@ function empty(): { dir: string; repo: string } {
   const repo = join(dir, "repo");
   mkdirSync(repo);
   mkdirSync(join(dir, "scripts"));
-  for (const [name, text] of [["default", "crash 3\n"], ["implement", SCRIPT], ["thread", THREAD]] as const) writeFileSync(join(dir, "scripts", `${name}.txt`), text);
+  for (const [name, text] of [["default", "crash 3\n"], ["implement", SCRIPT], ["verify", VERIFY], ["thread", THREAD]] as const) writeFileSync(join(dir, "scripts", `${name}.txt`), text);
   writeFileSync(join(repo, "README.md"), "Bells\n");
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: repo });
   git("init", "--quiet", "--initial-branch=main");
@@ -66,7 +72,7 @@ function empty(): { dir: string; repo: string } {
 }
 
 /** The Host as it runs, without the proxy. `dir` is the folder of this test, and a demo makes its own in there. */
-interface Real { url: string; dir: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
+export interface Real { url: string; dir: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
 
 export interface Orchard extends Real, Omit<Proxy, "listen" | "close"> {
   /** Signs in and opens an address such as `tasks/t-late`. */
@@ -113,7 +119,7 @@ export const test = base.extend<{ web: string; prepared: boolean; demo: boolean;
     if (proxy.ended) wrong.splice(0, wrong.length, ...wrong.filter((what) => !what.startsWith("401 ")));
   },
   start: async ({ page, web, prepared, demo }, use) => {
-    const played = () => { const dir = preparedDemo(ENV); return { dir, repo: join(dir, "tide") }; };
+    const played = () => { const dir = preparedDemo(ENV); return { dir, repo: join(dir, "ridgeline-web") }; };
     // The demo makes its folder in there.
     const bare = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-"))); return { dir, repo: "" }; };
     const { dir, repo } = demo ? bare() : prepared ? played() : empty();

@@ -35,6 +35,8 @@ export const read = {
   projects: "/api/projects" as Read<T.Project[]>,
   /** What a folder belongs to, before it is connected. */
   repository: (folder: string) => `/api/repository?folder=${encodeURIComponent(folder)}` as Read<T.Repository>,
+  /** The folders in one, to choose a repository from. Without one, those where the owner has others. */
+  folders: (at: string) => `/api/folders${at && `?at=${encodeURIComponent(at)}`}` as Read<T.Folders>,
   accounts: "/api/accounts" as Read<T.Account[]>,
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
@@ -54,7 +56,8 @@ export const read = {
   task: (id: T.Id) => task(id) as Read<T.Task>,
   /** What would be sent of a finished task. The Host asks GitHub for it. */
   reviewText: (id: T.Id) => `${task(id)}/review-text` as Read<T.ReviewText>,
-  pullRequest: (id: T.Id) => `${task(id)}/pull-request` as Read<T.PullRequest>,
+  /** With `accepting`, what would be sent once this result is accepted. */
+  pullRequest: (id: T.Id, accepting?: T.Id) => `${task(id)}/pull-request${accepting === undefined ? "" : `?result=${encodeURIComponent(accepting)}`}` as Read<T.PullRequest>,
   /** What a pull request of others would change. The Host reads it at GitHub now, and every answer is a new look. */
   incoming: (id: T.Id, link: string) => `${project(id)}/pull-request?link=${encodeURIComponent(link)}` as Read<T.Incoming>,
   initiatives: "/api/initiatives" as Read<T.InitiativeSummary[]>,
@@ -69,6 +72,8 @@ export const read = {
   news: "/api/news" as Read<T.NewsLine[]>,
   revision: (id: T.Id, n: number) => `${task(id)}/design/${n}` as Read<T.DesignRevision>,
   log: (id: T.Id) => `${phase(id)}/log` as Read<T.LogLine[]>,
+  /** What one line of a log holds of a step, with all its texts. */
+  step: (log: Read<T.LogLine[]>, n: number) => `${log}/${n}` as Read<T.AgentStep>,
   /** `of` is one exact commit or set-aside ref, so an answer can never belong to another one. */
   changes: (id: T.Id, of: string) => `${phase(id)}/changes?of=${encodeURIComponent(of)}` as Read<T.Changes>,
   /** What Continue would bring in. `of` is `Phase.newerBase` and `save` the number of the newest one, or 0. */
@@ -90,6 +95,10 @@ export const read = {
   proposals: (id: T.Id) => `${project(id)}/proposals` as Read<T.Proposal[]>,
   /** What pausing it, or going on, would be about now. */
   pausing: (id: T.Id) => `${project(id)}/pause` as Read<T.Pausing>,
+  /** What archiving it would be about now. */
+  archiving: (id: T.Id) => `${project(id)}/archive` as Read<T.Archiving>,
+  /** Those that the owner can bring back, the newest first. */
+  archived: "/api/archived-projects" as Read<T.ArchivedProject[]>,
   leadNotes: (id: T.Id) => `${project(id)}/lead/notes` as Read<T.Changes>,
   kinds: kinds as Read<T.Kinds>,
   /** Of all tasks. */

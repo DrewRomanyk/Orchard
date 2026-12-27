@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Thread } from "../api/types.ts";
 import { Talk } from "../components/icons.tsx";
-import type { State } from "./state.ts";
+import type { LeadIs, State } from "./state.ts";
 
 // Drawn for Orchard on a field of 16 by 16. The filled amber one needs the owner, whatever for. A ring does not.
 // The shape says the same as the color, and whoever uses one also writes the word.
@@ -39,10 +39,17 @@ export const Sign = ({ state, children }: { state: State | "complete"; children:
   </span>
 );
 
-/** Only what waits or is at work has a sign of a state. */
-export function ThreadGlyph({ thread: { waits, status } }: { thread: Pick<Thread, "status" | "waits"> }) {
-  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" /> : <Talk className="size-4 shrink-0 text-muted-foreground" />;
+/** What waits, what is at work, and a dot for a new answer. The names of the others stay in line. */
+export function ThreadGlyph({ thread: { waits, status, unread } }: { thread: Pick<Thread, "status" | "waits" | "unread"> }) {
+  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" />
+    : unread ? <span data-unread="" className="m-1 size-2 shrink-0 rounded-full bg-primary" /> : <Talk className="size-4 shrink-0 text-muted-foreground" />;
 }
+
+const LEAD = { needs: ["start", "needs you"], working: ["working", "working"] } as const;
+
+/** What the Lead of a project is at, behind its name. Nothing if it rests. */
+export const LeadSign = ({ is }: { is: LeadIs }) => is && <><Glyph state={LEAD[is][0]} /><span className="sr-only">, {LEAD[is][1]}</span></>;
+export const leadTitle = (is: LeadIs) => (is === "needs" ? "The Lead needs you" : is === "working" ? "The Lead is working" : "Ask the Lead");
 
 /** How many things need the owner. */
 export const NeedsNumber = ({ n, className }: { n: number; className?: string }) => <span className={cn("min-w-4.5 rounded-full border border-needs bg-needs-fill px-1 text-center text-xs leading-4 font-bold text-needs-foreground", className)}>{n}</span>;

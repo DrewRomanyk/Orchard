@@ -54,7 +54,8 @@ export function CommandDialog({ open, onOpenChange, description, finalFocus, onP
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent finalFocus={() => {
-        const there = from?.isConnected && !from.closest("[data-closed]") ? from as HTMLElement : null;
+        // It can still be there and have made room meanwhile, as the bar on a small screen does.
+        const there = from?.checkVisibility() && !from.closest("[data-closed]") ? from as HTMLElement : null;
         return (finalFocus ? finalFocus(there) : there) ?? true;
       }} showCloseButton={false} className="top-[12dvh] flex max-h-[min(30rem,76dvh)] max-w-xl translate-y-0 flex-col gap-0 overflow-hidden p-0">
         <DialogTitle className="sr-only">{search.title}</DialogTitle>

@@ -1,10 +1,10 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, needsYou, newThings, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, sidebar, standing, tapRow, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
 const panel = (page: Page) => page.getByRole("complementary", { name: "The Lead" });
-const field = (page: Page) => page.getByLabel("Give the Lead work, or ask it something");
+const field = (page: Page) => page.getByRole("textbox", { name: "Write to the Lead" });
 const BESIDE = "projects/prj-orchard?panel=lead.prj-orchard";
 const wide = (page: Page) => panel(page).evaluate((it) => Math.round(it.getBoundingClientRect().width));
 
@@ -49,15 +49,15 @@ test("everything new begins in one menu, and a task goes to the project one is i
   await expect(page.getByLabel("What should be done?")).toBeFocused();
   await newThings(page);
   await audit(page);
-  await menu.getByRole("menuitem", { name: "Project" }).click();
-  await expect(title(page)).toHaveText("Add a project");
+  await tapRow(menu.getByRole("menuitem", { name: "Project" }));
+  await expect(title(page)).toHaveText("Which repository?");
   await expect(title(page)).toBeFocused();
 });
 
 test("the Lead opens beside its project, and Back, Escape and its button close it", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   await orchard.open("projects/prj-orchard");
-  const link = page.getByRole("main").getByRole("link", { name: "Write to the Lead" });
+  const link = page.getByRole("link", { name: /^Lead\b/ });
   await link.scrollIntoViewIfNeeded();
   const shut = async () => {
     await expect(panel(page)).toHaveCount(0);
@@ -77,6 +77,27 @@ test("the Lead opens beside its project, and Back, Escape and its button close i
   // Closing takes the panel's own step back, so Back afterwards does not open it again.
   await page.goBack();
   await expect(panel(page)).toHaveCount(0);
+});
+
+test("the Lead says beside its name whether it needs the owner, works or rests, as in the sidebar", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const both = async (says: string, title: string) => {
+    await expect(page.locator("#bar-end").getByRole("link", { name: new RegExp(`^Lead ?${says}$`) })).toHaveAttribute("title", title);
+    const beside = (await sidebar(page)).getByRole("link", { name: new RegExp(`^Ask the Lead ?${says}$`) });
+    await expect(beside).toHaveAttribute("title", title);
+    if (phone()) await page.keyboard.press("Escape");
+  };
+  await orchard.open("projects/prj-orchard");
+  await both(", working", "The Lead is working");
+  await audit(page);
+  mock.project("prj-orchard").lead!.status = "idle";
+  mock.changed([], ["prj-orchard"]);
+  await both("", "Ask the Lead");
+  // On the page of an initiative it is the same Lead.
+  await page.goto(`${orchard.url}#/initiatives/i-handoff`);
+  mock.proposes();
+  await both(", needs you", "The Lead needs you");
+  await audit(page);
 });
 
 test("an address with a panel opens both, also after loading it again, and the page is still the page", async ({ page, orchard }) => {
@@ -155,8 +176,11 @@ test("the panel is as wide as one drags it, within the window, and stays so", as
 test("news in the panel and its end never move the page", async ({ page, orchard }) => {
   test.skip(phone(), "There is no room beside a page.");
   for (let i = 0; i < 12; i++) orchard.mock.leadReplies("prj-orchard", `Line ${i}\n\n${"More of it. ".repeat(20)}`);
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
   await orchard.open("projects/prj-orchard");
-  await expect(page.getByRole("main").getByRole("link", { name: "Write to the Lead" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Lead\b/ })).toBeVisible();
+  // Before the page is long enough, the wheel turns for nothing.
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeGreaterThan(250);
   await page.mouse.wheel(0, 250);
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(250);
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
@@ -172,15 +196,16 @@ test("news in the panel and its end never move the page", async ({ page, orchard
 });
 
 test("the page stays where it is while the focus goes through the frame", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
   await orchard.open("projects/prj-orchard");
-  if (!phone()) await page.getByRole("main").getByRole("link", { name: "Write to the Lead" }).click();
+  if (!phone()) await page.getByRole("link", { name: /^Lead\b/ }).click();
   if (!phone()) await expect(field(page)).toBeFocused();
   await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
-  await page.evaluate(() => scrollTo(0, 400));
+  await page.evaluate(() => scrollTo(0, 300));
   const moved = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-frame], [data-panel], nav[aria-label='Where you are']")].filter((part) => getComputedStyle(part).position !== "static")
     .flatMap((part) => [...part.querySelectorAll<HTMLElement>("a[href], button, textarea, [tabindex='0']")]).map((one) => { one.focus(); return scrollY; }));
   expect(moved.length).toBeGreaterThan(2);
-  expect(new Set(moved)).toEqual(new Set([400]));
+  expect(new Set(moved)).toEqual(new Set([300]));
 });
 
 test("the Lead takes the place of an artifact beside the task, and gives it back", async ({ page, orchard }) => {
@@ -200,10 +225,25 @@ test("the Lead takes the place of an artifact beside the task, and gives it back
   await page.getByRole("button", { name: "Close what is beside the task" }).click();
   await (await sidebar(page)).getByRole("link", { name: "Ask the Lead" }).click();
   await expect(field(page)).toBeFocused();
-  await page.getByRole("region", { name: "Artifacts" }).getByRole("link", { name: "who-pays" }).click();
+  await page.getByRole("region", { name: "Linked to this task" }).getByRole("link", { name: "who-pays" }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(beside).toBeVisible();
 });
+
+for (const list of ["projects", "tasks"]) {
+  test(`the page does not jump when its way has loaded, with late ${list}`, async ({ page, orchard }) => {
+    let come = () => {};
+    const late = new Promise<void>((done) => (come = done));
+    await page.route(`**/api/${list}`, async (route) => { await late; await route.fallback(); });
+    await orchard.open("tasks/t-late");
+    await expect(title(page)).toHaveText("Refuse late saves from a stopped worker");
+    const y = async () => (await title(page).boundingBox())!.y;
+    const before = await y();
+    come();
+    await expect(page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: "Orchard" })).toBeVisible();
+    expect(await y()).toBe(before);
+  });
+}
 
 test("a page with little on it does not scroll", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 4000 });
@@ -236,6 +276,8 @@ test("a project folds away with its tasks, says how many need the owner, and sta
   await audit(page);
   // Whatever is open there is still marked, at its project.
   await page.goto(`${orchard.url}#/tasks/t-logs`);
+  // The drawer closes with its page, a moment after the address changed.
+  if (phone()) await expect(page.locator("[role=dialog]")).toHaveCount(0);
   await sidebar(page);
   await expect(row).toHaveAttribute("aria-current", "true");
   await fold.click();
@@ -246,17 +288,18 @@ test("the bar on top says where one is, with the way up", async ({ page, orchard
   await orchard.open("tasks/t-late");
   const way = page.getByRole("navigation", { name: "Where you are" });
   if (phone()) {
-    await expect(page.getByRole("banner")).toContainText("Refuse late saves from a stopped worker");
+    // The task itself stands right below, with its name.
+    await expect(page.getByRole("banner")).not.toContainText("Refuse late saves from a stopped worker");
     await expect(way.getByRole("link")).toHaveText(["Orchard", "Nothing is lost when a worker stops"]);
     await audit(page);
     await way.getByRole("link", { name: "Nothing is lost" }).click();
     return expect(title(page)).toHaveText("Nothing is lost when a worker stops");
   }
-  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops", "Refuse late saves from a stopped worker"]);
-  await expect(way.locator("[aria-current=page]")).toHaveText("Refuse late saves from a stopped worker");
+  // The task itself stands right below, with its name.
+  await expect(way.getByRole("listitem")).toContainText(["Orchard", "Nothing is lost when a worker stops"]);
   await way.getByRole("link", { name: "Orchard", exact: true }).click();
   await expect(title(page)).toHaveText("Orchard");
-  await expect(way.getByRole("listitem")).toContainText(["Projects", "Orchard"]);
+  await expect(way.getByRole("listitem")).toHaveText(["Orchard"]);
   for (const [address, last] of [["accounts", "Accounts"], ["threads/h2/task", "Turn into a task"], ["projects/prj-orchard/accepts", "Who accepts results"], ["initiatives/i-handoff/change", "Change"], ["needs-you", "Home"]] as const) {
     await page.goto(`${orchard.url}#/${address}`);
     await expect(way.locator("[aria-current=page]")).toHaveText(last);
@@ -270,11 +313,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await orchard.open("tasks/t-late");
     const main = page.getByRole("main");
-    const state = main.getByText("Build: result ready").first();
+    const state = standing(page).getByText("Result ready");
     await expect(state).toBeVisible();
     // The sign is a disc whose edge has the color of the words beside it, and the number is the same disc.
     const amber = await state.evaluate((it) => getComputedStyle(it).color);
-    const sign = main.locator("header svg.text-needs");
+    const sign = standing(page).locator("svg.text-needs");
     await expect(sign).toHaveCSS("color", amber);
     const fill = await sign.locator("circle").evaluate((it) => getComputedStyle(it).fill);
     const drawn = await sign.innerHTML();
@@ -291,3 +334,59 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(main.locator("svg.text-needs")).toHaveCount(8);
   });
 }
+
+test("the Lead can have the whole place of the page, and gives it back with the button or Escape", async ({ page, orchard }) => {
+  const [more, less] = [page.getByRole("button", { name: "Use the whole width" }), page.getByRole("button", { name: "Back beside the page" })];
+  if (phone()) {
+    // There it has the whole place anyway.
+    await orchard.open(`${BESIDE}&full=1`);
+    await expect(field(page)).toBeVisible();
+    await expect(more.or(less)).toHaveCount(0);
+    return;
+  }
+  await orchard.open("projects/prj-orchard");
+  await page.getByRole("link", { name: /^Lead\b/ }).click();
+  await expect(field(page)).toBeFocused();
+  const beside = await wide(page);
+  await page.keyboard.type("Only by day");
+  await more.click();
+  await expect(page).toHaveURL(/panel=lead\.prj-orchard&full=1$/);
+  await expect(less).toBeFocused();
+  await expect(title(page).filter({ visible: true })).toHaveText("The Lead of Orchard");
+  await expect(field(page)).toHaveValue("Only by day");
+  const side = (await page.getByRole("navigation", { name: "Orchard" }).boundingBox())!;
+  expect(await wide(page)).toBeGreaterThan(1280 - side.width - 40);
+  await audit(page);
+  // One writes on, and Escape gives the page its place back before it closes anything.
+  await field(page).focus();
+  await page.keyboard.press("End");
+  await page.keyboard.type(", please");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/panel=lead\.prj-orchard$/);
+  expect(await wide(page)).toBe(beside);
+  await expect(title(page)).toHaveText("Orchard");
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("Only by day, please");
+  await more.click();
+  await less.click();
+  await expect(more).toBeFocused();
+  await more.click();
+  // The address keeps it, and the keyboard begins in what one sees.
+  await page.reload();
+  await expect(field(page)).toBeVisible();
+  await expect(title(page).filter({ visible: true })).toHaveText("The Lead of Orchard");
+  await expect.poll(() => panel(page).evaluate((it) => it.contains(document.activeElement))).toBe(true);
+  // It was one step, so Back closes it.
+  await page.goBack();
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard$/);
+});
+
+test("whoever has the Lead in the whole place still reads that Orchard does not answer", async ({ page, orchard }) => {
+  test.skip(phone(), "It is a page there.");
+  await orchard.open(`${BESIDE}&full=1`);
+  await expect(field(page)).toBeVisible();
+  orchard.mock.up = false;
+  orchard.mock.dropStreams();
+  await expect(panel(page).getByText("Orchard is not answering.")).toBeVisible({ timeout: 15_000 });
+});

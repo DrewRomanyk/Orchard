@@ -8,6 +8,7 @@
 //! A code belongs to the Host that ran when it was made. Once that one is gone, another program can
 //! take its port, and whoever opens the link then shows it the code. The next Host has another
 //! value, so the code is worth nothing there.
+#![cfg_attr(on_a_mac_too, doc = "Files with locks and rights")]
 
 use std::{
     fs::{self, File, TryLockError},

@@ -4,7 +4,7 @@ import type { BringKind, Kind, KindUse, Kinds, TakeOutKind } from "../api/types.
 import { Input } from "../components/input.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field } from "../ui/parts.tsx";
-import { href } from "../ui/route.ts";
+import { go, href } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
 
@@ -28,7 +28,7 @@ function useCopy(folder: string, sent?: string) {
     setCame(undefined);
     void change.send<Kinds, BringKind>(paths.kinds, { folder }, {
       say: (kinds) => cameOf(kinds, folder)[0], shows: paths.read.kinds, ...(sent !== undefined && { sent }),
-      done: (kinds) => setCame(cameOf(kinds, folder)[0]), focus: (kinds) => [`kind-${cameOf(kinds, folder)[1] ?? ""}`],
+      done: (kinds) => setCame(cameOf(kinds, folder)[0]), focus: (kinds) => [`kind-${cameOf(kinds, folder)[1] ?? ""}`, "title"],
     });
   };
   return { change, copy, came: came !== undefined && <p className="text-muted-foreground"><Inert text={came} /></p> };
@@ -83,7 +83,7 @@ export function TakeOut({ kind: { id, title, shown: files, uses } }: { kind: Kin
         </>
       )}
       <p>Orchard deletes its copy and never touches your folder. Your yes to it ends.</p>
-      <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send<Kinds, TakeOutKind>(`${paths.kind(id)}/take-out`, { shown: was.files, uses: was.uses }, { say: `“${title}” is not in Orchard any more`, shows: paths.read.kinds, focus: "add-kind" })}>Take it out</Act>
+      <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send<Kinds, TakeOutKind>(`${paths.kind(id)}/take-out`, { shown: was.files, uses: was.uses }, { say: `“${title}” is not in Orchard any more`, shows: paths.read.kinds, next: () => go(href(["kinds"])) })}>Take it out</Act>
     </>
   );
 }
@@ -92,5 +92,5 @@ export function TakeOut({ kind: { id, title, shown: files, uses } }: { kind: Kin
 export function LeaveNewer({ id, title, newer }: { id: string; title: string; newer: Kind }) {
   const change = useChange();
   const shown = useShown({ files: newer.shown }, { files: "its files" });
-  return <Act change={change} shown={shown} onAct={(was) => void change.send<Kinds, TakeOutKind>(`${paths.kind(id)}/take-out`, { shown: was.files, uses: [] }, { say: `“${title}” stays as it is`, shows: paths.read.kinds, focus: `kind-${id}` })}>Keep the one I have</Act>;
+  return <Act change={change} shown={shown} onAct={(was) => void change.send<Kinds, TakeOutKind>(`${paths.kind(id)}/take-out`, { shown: was.files, uses: [] }, { say: `“${title}” stays as it is`, shows: paths.read.kinds, focus: "title" })}>Keep the one I have</Act>;
 }

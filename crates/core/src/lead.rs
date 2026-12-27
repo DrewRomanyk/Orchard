@@ -13,15 +13,9 @@ pub enum LastRun {
     Never,
     Working,
     Finished,
-    /// A reset does not bring it back, because the owner chose no such thing. `reviewed` is as for
-    /// [`LastRun::Failed`].
-    Limited {
-        reviewed: bool,
-    },
-    /// `reviewed` is true if it had no logins of its own, or if a person looked at what it did.
-    Failed {
-        reviewed: bool,
-    },
+    /// A reset does not bring it back, because the owner chose no such thing.
+    Limited,
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,8 +97,8 @@ pub fn may_take(
         Err(Skip::NotAllowed)
     } else {
         match last {
-            LastRun::Limited { .. } => Err(Skip::Limited),
-            LastRun::Failed { .. } => Err(Skip::Failed),
+            LastRun::Limited => Err(Skip::Limited),
+            LastRun::Failed => Err(Skip::Failed),
             LastRun::Never | LastRun::Finished if at_limit => Err(Skip::AtLimit),
             LastRun::Never | LastRun::Working | LastRun::Finished => Ok(()),
         }
@@ -153,13 +147,7 @@ pub fn may_start_for_owner(
         _ if policy != Disposition::EligibleForDispatch => Err(Blocked::Denied),
         LastRun::Working => Err(Blocked::NotStopped),
         _ if !settled => Err(Blocked::NotStopped),
-        LastRun::Limited { reviewed: false } | LastRun::Failed { reviewed: false } => {
-            Err(Blocked::NotReviewed)
-        }
-        LastRun::Never
-        | LastRun::Finished
-        | LastRun::Limited { reviewed: true }
-        | LastRun::Failed { reviewed: true } => Ok(()),
+        LastRun::Never | LastRun::Finished | LastRun::Limited | LastRun::Failed => Ok(()),
     }
 }
 
@@ -169,20 +157,14 @@ mod tests {
     use crate::Subscription;
     use Disposition::{Block, EligibleForDispatch as Allowed, Inbox};
 
-    const LIMITED: LastRun = LastRun::Limited { reviewed: true };
-    const FAILED: LastRun = LastRun::Failed { reviewed: true };
-    const UNREVIEWED: LastRun = LastRun::Failed { reviewed: false };
-
     #[test]
     fn a_question_goes_to_a_lead_that_may_start_for_it() {
         for (last, expected) in [
             (LastRun::Never, Ok(())),
             (LastRun::Working, Ok(())),
             (LastRun::Finished, Ok(())),
-            (LIMITED, Err(Skip::Limited)),
-            (LastRun::Limited { reviewed: false }, Err(Skip::Limited)),
-            (FAILED, Err(Skip::Failed)),
-            (UNREVIEWED, Err(Skip::Failed)),
+            (LastRun::Limited, Err(Skip::Limited)),
+            (LastRun::Failed, Err(Skip::Failed)),
         ] {
             assert_eq!(may_take(true, Allowed, last, false, Pace::Runs), expected);
             let at_limit = match expected {
@@ -259,13 +241,8 @@ mod tests {
             (LastRun::Never, Ok(())),
             (LastRun::Working, Err(Blocked::NotStopped)),
             (LastRun::Finished, Ok(())),
-            (LIMITED, Ok(())),
-            (
-                LastRun::Limited { reviewed: false },
-                Err(Blocked::NotReviewed),
-            ),
-            (FAILED, Ok(())),
-            (UNREVIEWED, Err(Blocked::NotReviewed)),
+            (LastRun::Limited, Ok(())),
+            (LastRun::Failed, Ok(())),
         ] {
             assert_eq!(
                 may_start_for_owner(Allowed, last, true),

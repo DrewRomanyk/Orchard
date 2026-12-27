@@ -7,6 +7,13 @@ use orchard_store::{self as store, AccountView};
 use super::{Orchard, Reply, blocking};
 use crate::types::*;
 
+pub(super) fn agent(one: Agent) -> store::Agent {
+    store::Agent {
+        account: one.account_id,
+        asks: asked(one.asks.as_ref()),
+    }
+}
+
 /// As the store keeps it.
 pub(super) fn asked(asks: Option<&Asks>) -> store::Asks {
     asks.map_or(store::Asks::NOTHING, |asks| store::Asks {
@@ -81,7 +88,8 @@ impl Orchard {
         account: &AccountView,
         asks: &store::Asks,
     ) -> Reply<()> {
-        if *asks == store::Asks::NOTHING {
+        // A plugin says what it can choose, and that costs no question. See [`Self::can_ask`].
+        if *asks == store::Asks::NOTHING || self.of_plugin(&account.id).is_some() {
             return Ok(());
         }
         let unfit = unfit(account, asks, true);

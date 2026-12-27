@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs, mem,
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
@@ -10,14 +11,15 @@ use serde_json::{Value, json};
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind,
     LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhatIsLeft,
-    WhyNot, at, check, environment, for_commands, gateway, installed, instructions_stay_inside,
-    left, models,
+    WhyNot, answer_in, at, called, check, environment, for_commands, gateway, installed,
+    instructions_stay_inside, left, models,
     probe::{self, Next, Talked},
-    ran, started_by, steers, text,
+    started_by, steers, text, whole,
 };
 use crate::{
     error::{Result, refused},
     run::Launch,
+    step::{Does, Edit, Step, StepState, Todo},
 };
 
 /// OpenAI's Codex CLI. Checked with codex-cli 0.179.0, the long answers also with 0.180.0.
@@ -390,6 +392,8 @@ struct CodexReader {
     ending: Option<Ending>,
     trouble: Trouble,
     model: Option<Answered>,
+    /// What each helper was started for, by its ID.
+    helpers: HashMap<String, String>,
 }
 
 impl Reader for CodexReader {
@@ -408,13 +412,14 @@ impl Reader for CodexReader {
                 if !is_error {
                     self.trouble.went_on();
                 }
-                if kind != "item.completed" {
-                    return Vec::new();
-                }
-                if is_error {
+                let over = kind == "item.completed";
+                if is_error && over {
                     self.model = rerouted(at(item, "/message"));
                 }
-                did(item)
+                match at(item, "/type") {
+                    "collab_tool_call" => self.helpers(item, over),
+                    _ => did(item, over),
+                }
             }
             "turn.completed" => {
                 self.ending = Some(Ending::Finished);
@@ -457,39 +462,110 @@ fn rerouted(said: &str) -> Option<Answered> {
     Answered::new(asked, model.split(' ').next()?)
 }
 
-fn did(item: &Value) -> Vec<LogLine> {
-    let said = |kind, text: &str| vec![LogLine::new(kind, text)];
-    match at(item, "/type") {
-        "agent_message" => said(LineKind::Said, at(item, "/text")),
-        "command_execution" => vec![ran(
-            at(item, "/command"),
-            item["exit_code"].as_i64(),
-            at(item, "/aggregated_output"),
-        )],
+impl CodexReader {
+    /// One call can be about several of them, and says how each one stands.
+    fn helpers(&mut self, item: &Value, over: bool) -> Vec<LogLine> {
+        let mut lines = Vec::new();
+        if over {
+            lines.push(LogLine::new(LineKind::Problem, "It used a subagent"));
+        }
+        for (id, how) in item["agents_states"].as_object().into_iter().flatten() {
+            let asked = at(item, "/prompt");
+            let is_new = !self.helpers.contains_key(id);
+            let what = self
+                .helpers
+                .entry(id.clone())
+                .or_insert_with(|| asked.into());
+            let state = match at(how, "/status") {
+                "pending_init" | "running" => StepState::Running,
+                "completed" | "shutdown" => StepState::Done,
+                _ => StepState::Failed,
+            };
+            let mut step = Step::new(Does::Helper, id, state);
+            step.given = is_new.then(|| whole(&item["prompt"])).flatten();
+            step.got = whole(&how["message"]);
+            let title = what.lines().next().filter(|line| !line.trim().is_empty());
+            lines.push(step.line(title.unwrap_or("Helper")));
+        }
+        lines
+    }
+}
+
+/// An item comes when it begins and once more when it is over, each time with all that is known.
+fn did(item: &Value, over: bool) -> Vec<LogLine> {
+    let step = |does| {
+        let state = match (over, at(item, "/status")) {
+            (false, _) => StepState::Running,
+            (true, "failed" | "declined") => StepState::Failed,
+            (true, _) => StepState::Done,
+        };
+        Step::new(does, at(item, "/id"), state)
+    };
+    vec![match at(item, "/type") {
+        "agent_message" if over => LogLine::new(LineKind::Said, at(item, "/text")),
+        "reasoning" if over => Step {
+            got: whole(&item["text"]),
+            ..step(Does::Thought)
+        }
+        .line(at(item, "/text")),
+        "error" if over => LogLine::new(LineKind::Problem, at(item, "/message")),
+        "command_execution" => {
+            let code = item["exit_code"].as_i64();
+            Step {
+                code: code.and_then(|code| code.try_into().ok()),
+                got: whole(&item["aggregated_output"]),
+                ..step(Does::Command)
+            }
+            .line(at(item, "/command"))
+        }
         "file_change" => {
-            let failed = at(item, "/status") == "failed";
             let changes = item["changes"].as_array().into_iter().flatten();
-            changes
-                .map(|c| match failed {
-                    true => (LineKind::Problem, "Could not change ", c),
-                    false => (LineKind::Edited, "", c),
-                })
-                .map(|(kind, how, c)| LogLine::new(kind, format!("{how}{}", at(c, "/path"))))
-                .collect()
+            let edits = changes.map(|change| Edit {
+                path: at(change, "/path").into(),
+                ..Edit::default()
+            });
+            let step = Step {
+                edits: edits.collect(),
+                given: whole(&item["changes"]),
+                ..step(Does::Edit)
+            };
+            let first = step.edits.first().map(|edit| edit.path.clone());
+            step.line(first.unwrap_or_default())
         }
         "mcp_tool_call" => {
-            let call = format!("{} {}", at(item, "/server"), at(item, "/tool"));
-            match at(item, "/error/message") {
-                "" => said(LineKind::Orchard, &call),
-                error => said(LineKind::Problem, &format!("{call}: {error}")),
-            }
+            let error = whole(&item["error"]["message"]);
+            let answer = &item["result"];
+            let step = Step {
+                given: whole(&item["arguments"]),
+                got: error.or_else(|| match &answer["structured_content"] {
+                    Value::Null => answer_in(&answer["content"]),
+                    structured => whole(structured),
+                }),
+                ..step(Does::Call)
+            };
+            called(step, at(item, "/server"), at(item, "/tool"))
         }
-        "error" => said(LineKind::Problem, at(item, "/message")),
-        "web_search" => said(
-            LineKind::Ran,
-            &format!("Web search: {}", at(item, "/query")),
-        ),
-        "collab_tool_call" => said(LineKind::Problem, "It used a subagent"),
-        _ => Vec::new(),
-    }
+        "web_search" => step(Does::Search).line(format!("Web search: {}", at(item, "/query"))),
+        "todo_list" => {
+            let all = item["items"].as_array().into_iter().flatten();
+            let plan = all.map(|one| Todo {
+                text: at(one, "/text").into(),
+                state: (one["completed"] == true).then_some(StepState::Done),
+            });
+            Step {
+                plan: plan.collect(),
+                ..step(Does::Plan)
+            }
+            .line("Plan")
+        }
+        // Around what a script of the model does. Each of those comes by itself.
+        "tool_call" if at(item, "/tool") == "exec" => return Vec::new(),
+        "agent_message" | "reasoning" | "error" => return Vec::new(),
+        // A later version can have others.
+        kind => Step {
+            given: whole(item),
+            ..step(Does::Other)
+        }
+        .line(kind),
+    }]
 }

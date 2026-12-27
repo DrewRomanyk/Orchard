@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 41 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
+| Rust tests, 42 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test ask-and-hear --test answer-once --test told-once --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test archive-a-project --test who-accepts --test lead-accepts --test talk-in-a-thread` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -57,6 +57,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `right-repository` | The same |
 | `review-a-pull-request` | The same |
 | `build-on-others` | The same |
+| `one-tap` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `ask-to-open` | The same, and Node |
 | `show-proof` | The same, and Node |
@@ -88,16 +89,20 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 |---|---|---|
 | A pull request | Its author | `mise exec -- node scripts/check.mjs --changed`. It compares with `origin/next`, so fetch that first. For a step of a stack, name the branch below it after `--changed`. |
 | A stack | Its author | `mise exec -- node scripts/check.mjs`, once, on its top |
-| Finished pull requests, joined | The Lead | [`node scripts/join.mjs`](../../scripts/join.mjs), whose top says how. A Mac and a Linux computer each run `check` once for the joint commit. |
+| What differs on a Mac | Its author, on a Mac | `mise exec -- node scripts/check.mjs --mac`. On a Mac `--changed` runs that part by itself where the change needs it, and on Linux it says so. |
+| Finished pull requests, joined | The Lead | [`node scripts/join.mjs`](../../scripts/join.mjs), whose top says how. For the joint commit `check` runs everything once on Linux, and once the Mac's part on a Mac. `merge` wants both and takes neither for the other. |
+| Everything on a Mac, once a night | The Lead | `mise exec -- node scripts/check.mjs` |
 | `next`, from time to time | The Lead | `mise exec -- node scripts/check.mjs --browser` |
 | The `main` branch | The Lead | Only gets a commit of `next` that passed all of that |
 
+- **A test runs on Linux only, unless it says that a Mac has to run it too.** Decide by what it reaches: the sandbox, processes, ports, locks, files, git or Safari. When in doubt, mark it. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) shows the three marks. The repository check refuses one that nobody would heed, and tests without one beside code that differs by system.
+- `--list` only says what a check would run and what not.
 - A checkout never shares its Cargo target folder with another. Cargo compares only times, so a check could run the other one's code without a word.
 - Nothing runs again only because `next` moved.
 - The author merges after the review.
 - If `next` is broken, that is repaired before anything else merges.
 - If several agents share a computer, only one heavy job runs at a time. The full check is one. `--changed` is not, unless its first line says so.
-- What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` sees only the system it runs on.
+- What touches the runner, a sandbox or a shell command needs its own tests on both a Mac and Linux before it is merged. `--changed` runs only on the system it is on, and Linux names the files that a Mac has to try.
 - The Rust tests run in one queue, each in a process of its own, so no test can count on another one of its file. `mise exec -- node scripts/rust-tests.mjs -- -p orchard-host --test sign-in` runs a part of them the same way.
 - On a Mac a check also runs the tests of a panel's closed frame if the change needs them, without `--browser`. Elsewhere Safari's engine may not start, and then the check names it as left out.
 - A changed journey runs alone, and a changed part of several journeys runs all of those.
@@ -129,4 +134,4 @@ UV_CACHE_DIR="$prepared/uv" mise exec -- uv run --python 3.13.12 --locked script
 
 Orchard copies that folder for each check. Cargo reads its downloads from your own `~/.cargo`, without writing there.
 
-A worker does not get that folder. It installs the web packages from pnpm's usual store, which the last but one command fills, and cannot run the contract check. The [skill](../../packs/orchard/skills/work-on-orchard/SKILL.md) for workers names the same seven commands, and the repository check compares the two lists.
+A worker does not get that folder. It installs the web packages from pnpm's usual store, which the last but one command fills, and cannot run the contract check. The [worker instructions](worker.md) list the same seven commands, and the repository check compares the two lists.

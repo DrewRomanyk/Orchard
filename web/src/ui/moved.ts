@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { useHost } from "./use.ts";
 
 /** How long a button that the page moved takes no tap, in milliseconds. A finger on its way arrives by then. */
@@ -6,8 +6,8 @@ const SETTLES = 500;
 /** Less than this, in pixels, puts no other button under a finger. */
 const NEAR = 8;
 
-/** Where a button stands: on the screen, and in what scrolls around it. */
-interface Stand { x: number; y: number; left: number; top: number }
+/** Where a button stands, on the screen and in what scrolls around it, and what it says. */
+interface Stand { x: number; y: number; left: number; top: number; says: string | null }
 
 function standOf(el: HTMLElement): Stand | undefined {
   const { x, y, width } = el.getBoundingClientRect();
@@ -17,11 +17,13 @@ function standOf(el: HTMLElement): Stand | undefined {
     left += around.scrollLeft;
     top += around.scrollTop;
   }
-  return { x, y, left, top };
+  return { x, y, left, top, says: el.textContent };
 }
 
 /** Scrolling changes only where it is on the screen. What the browser scrolls to keep the view still changes only the other. */
 const hasMoved = (was: Stand, now: Stand) =>
+  // In the bar at the bottom a button can also stay where it is and do something else from now on.
+  was.says !== now.says ||
   Math.hypot(was.x - now.x, was.y - now.y) > NEAR && Math.hypot(was.left - now.left, was.top - now.top) > NEAR;
 
 /** Whether the owner's own tap or key is being handled. What follows from it at once is no surprise. */
@@ -32,10 +34,23 @@ const own = () => {
   setTimeout(() => (owns = false));
 };
 
+/** When the last button went without a tap of the owner. Another one can come in its place. */
+let went = -Infinity;
+
+/** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
+export const goes = () => { if (!owns) went = performance.now(); };
+
+/** It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. */
+const rests = (el: HTMLElement) => {
+  el.dataset.moved = "";
+  return setTimeout(() => delete el.dataset.moved, SETTLES);
+};
+
 /**
- * Says whether the page moved this button by itself a moment ago, so that a tap may have been aimed
- * at what stood there before. All that moves it by itself comes from the Host. So it looks only when
- * something came: once before that is drawn, and once after.
+ * Says whether the page moved this button by itself a moment ago, put it in the place of another one or let
+ * it do something else, so that a tap may have been aimed at what stood there before. All of that comes from
+ * the Host. So it looks only when something came: once before that is drawn, and once after. In the bar at the bottom a
+ * button stands over the page, so one that comes there covers what the owner may have aimed at.
  */
 export function useMoved(button: RefObject<HTMLElement | null>): () => boolean {
   const host = useHost();
@@ -46,11 +61,13 @@ export function useMoved(button: RefObject<HTMLElement | null>): () => boolean {
     before.current = undefined;
     const now = was && el && standOf(el);
     if (!now || !hasMoved(was, now)) return;
-    // It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does.
-    el.dataset.moved = "";
     clearTimeout(rest.current);
-    rest.current = setTimeout(() => delete el.dataset.moved, SETTLES);
+    rest.current = rests(el);
   });
+  useLayoutEffect(() => {
+    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide]"))) rest.current = rests(button.current);
+    return goes;
+  }, [button]);
   useEffect(() => {
     // One listener for all buttons: adding the same one again does nothing.
     for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);

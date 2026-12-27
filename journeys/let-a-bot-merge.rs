@@ -1,4 +1,4 @@
-//! At a company nobody merges but a bot. The demo has such a repository, with the real program for
+//! In some repositories nobody merges but a bot. The demo has one, with the real program for
 //! pull requests and a stand-in for GitHub. The owner only adds the pull requests to a task.
 
 mod program;
@@ -13,7 +13,9 @@ use std::{
 use program::Orchard;
 use serde_json::{Value, json};
 
-const TASK: &str = "Show hours in long durations";
+const TASK: &str = "Show free places before signing in";
+/// One of the demo itself, where somebody merges with a tap.
+const ELSEWHERE: &str = "github.com/ridgeline/web/pull/212";
 
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_else(|| panic!("no text: {value}"))
@@ -30,15 +32,15 @@ fn until<T>(what: &str, mut is: impl FnMut() -> Result<T, Value>) -> T {
     }
 }
 
-struct Acme {
+struct Doors {
     host: Orchard,
     task: String,
 }
 
-impl Acme {
+impl Doors {
     fn demo() -> Self {
         let host = Orchard::demo();
-        // The kinds are there once the demo linked its own pull request.
+        // The kinds are there once the demo linked its flag.
         let task = until("a full demo", || {
             let projects = host.get("/api/projects");
             let Some(id) = projects[0]["id"].as_str() else {
@@ -48,7 +50,7 @@ impl Acme {
             let mut all = tasks.as_array().unwrap().iter();
             let task = all.find(|task| task["title"] == TASK);
             let id = task.map(|task| text(&task["id"]).to_owned());
-            let linked = |id: &String| host.task(id)["artifacts"].as_array().unwrap().len() == 2;
+            let linked = |id: &String| host.task(id)["artifacts"].as_array().unwrap().len() == 1;
             id.filter(linked).ok_or(tasks)
         });
         Self { host, task }
@@ -66,11 +68,11 @@ impl Acme {
 
     /// Pastes the link and adds what it is to the task, as on the page.
     fn add(&self, number: u32) -> String {
-        let link = format!("https://github.com/acme/site/pull/{number}");
+        let link = format!("https://github.com/ridgeline/doors/pull/{number}");
         let found = self.host.get(&format!("/api/artifacts/find?text={link}"));
         let one = &found["found"][0];
         let link = json!({"kindId": one["kindId"], "theirs": one["theirs"], "taskId": self.task,
-            "role": "For the site of Acme", "wants": [],
+            "role": "The door reader for this", "wants": [],
             "place": one["place"], "byItself": self.would(one)["byItself"]});
         let artifact = self.host.tap("/api/artifacts", &link);
         format!("/api/artifacts/{}", text(&artifact["id"]))
@@ -126,40 +128,40 @@ impl Acme {
 
 #[test]
 fn the_bot_merges_after_a_fault_of_the_machines_and_the_task_hears_of_a_real_failure() {
-    let acme = Acme::demo();
+    let doors = Doors::demo();
     // The link says where it is, so the page names what the owner let happen there, and nothing of others.
     let titles = |one: &Value| -> Vec<String> {
-        let all = acme.would(one)["byItself"].take();
+        let all = doors.would(one)["byItself"].take();
         let all = all.as_array().unwrap().iter();
         all.map(|one| text(&one["title"]).to_owned()).collect()
     };
     let find = |link: &str| {
         let of = format!("/api/artifacts/find?text=https://github.com/{link}");
-        acme.host.get(&of)["found"][0].clone()
+        doors.host.get(&of)["found"][0].clone()
     };
-    let mut found = find("acme/site/pull/41");
+    let mut found = find("ridgeline/doors/pull/41");
     let both = ["Merge with the bot", "Run CI"];
-    assert_eq!(found["place"], "github.com/acme/site");
+    assert_eq!(found["place"], "github.com/ridgeline/doors");
     assert_eq!(titles(&found), both);
-    let unread = json!({"kindId": found["kindId"], "theirs": found["theirs"], "taskId": acme.task,
-        "place": found["place"], "role": "For the site of Acme", "wants": []});
-    let (code, why) = acme.host.refused("/api/artifacts", &unread);
+    let unread = json!({"kindId": found["kindId"], "theirs": found["theirs"], "taskId": doors.task,
+        "place": found["place"], "role": "The door reader for this", "wants": []});
+    let (code, why) = doors.host.refused("/api/artifacts", &unread);
     let no = "Your rules let something else happen by itself now. Look at it again.";
     assert_eq!((code, &*why), (409, no));
-    // One of the demo itself, and a new one at the same place. Nothing of Acme can happen there.
-    let timer = find("tide/timer/pull/12");
-    assert!(timer["artifactId"].is_string(), "{timer}");
-    assert_eq!(titles(&timer), [""; 0]);
-    let new = json!({"theirs": "github.com/new", "place": timer["place"]});
+    // One of the demo itself, and a new one at the same place. Nothing of Doors can happen there.
+    let one = find(ELSEWHERE.strip_prefix("github.com/").unwrap());
+    assert!(one["artifactId"].is_string(), "{one}");
+    assert_eq!(titles(&one), [""; 0]);
+    let new = json!({"theirs": "github.com/new", "place": one["place"]});
     assert_eq!(titles(&new), [""; 0]);
     // Without a place it can be at any of them.
     found.as_object_mut().unwrap().remove("place");
     assert_eq!(titles(&found), both);
-    let (flaky, real) = (acme.add(41), acme.add(42));
+    let (flaky, real) = (doors.add(41), doors.add(42));
 
     // Only the machines failed. Nobody is asked, and Orchard says when it asks again.
     let failed = |request: &Value| request["state"] == "failed";
-    let now = acme.look_until(&flaky, "a job that ran out of time", failed);
+    let now = doors.look_until(&flaky, "a job that ran out of time", failed);
     let first = &now["actions"][0];
     assert_eq!(first["title"], "Merge with the bot");
     let request = &first["request"];
@@ -168,37 +170,37 @@ fn the_bot_merges_after_a_fault_of_the_machines_and_the_task_hears_of_a_real_fai
         (&json!("asked"), &json!("flaky"), &json!("timed_out"))
     );
     assert!(request["nextAt"].is_string(), "{request}");
-    acme.pause_over();
+    doors.pause_over();
     let happened = |request: &Value| request["state"] == "happened";
-    let now = acme.look_until(&flaky, "merged", happened);
+    let now = doors.look_until(&flaky, "merged", happened);
     let tries = now["actions"][0]["request"]["tries"].as_array().unwrap();
-    assert_eq!((tries.len(), acme.lines(41).len()), (2, 2), "{now}");
-    let line = acme.lines(41)[0]["body"].clone();
+    assert_eq!((tries.len(), doors.lines(41).len()), (2, 2), "{now}");
+    let line = doors.lines(41)[0]["body"].clone();
     assert!(text(&line).starts_with("/merge\n"), "{line}");
 
     // The content failed. It is not tried again, and the task has the news with the link.
-    let now = acme.look_until(&real, "a job that failed", failed);
+    let now = doors.look_until(&real, "a job that failed", failed);
     let request = &now["actions"][0]["request"];
     assert_eq!(
         (&request["why"], &request["stopped"], &request["nextAt"]),
         (&json!("real"), &json!("real"), &Value::Null)
     );
-    assert_eq!(acme.lines(42).len(), 1);
-    let task = acme.host.task(&acme.task);
+    assert_eq!(doors.lines(42).len(), 1);
+    let task = doors.host.task(&doors.task);
     let news = |title: &str| {
         let mut all = task["artifacts"].as_array().unwrap().iter();
         let one = all.find(|one| one["artifact"]["title"] == title).unwrap();
         let mut all = one["waiting"].as_array().unwrap().iter();
         all.find(|one| one["event"] == "request.failed").cloned()
     };
-    assert_eq!(news("Show the timer on the first page"), None);
-    let news = news("Let visitors choose a sound").unwrap_or_else(|| panic!("{task}"));
+    assert_eq!(news("Open the door ten minutes before a class"), None);
+    let news = news("Let the desk pause a pass").unwrap_or_else(|| panic!("{task}"));
     let link = text(&news["request"]["link"]);
     assert!(
-        link.starts_with("https://github.com/acme/site/pull/42/checks"),
+        link.starts_with("https://github.com/ridgeline/doors/pull/42/checks"),
         "{news}"
     );
-    assert!(acme.host.stop().success());
+    assert!(doors.host.stop().success());
 }
 
 fn done(now: &Value, action: &str) -> Vec<Value> {
@@ -220,27 +222,27 @@ fn waits_for(now: &Value) -> Vec<&str> {
 /// The owner adds all four, so that none counts on another.
 #[test]
 fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_for() {
-    let acme = Acme::demo();
-    let missing = acme.add(43);
+    let doors = Doors::demo();
+    let missing = doors.add(43);
 
     // Orchard asks for the job at once, and for the merge only once the job passed.
     let now = until("a job that was asked for", || {
-        let now = acme.host.get(&missing);
+        let now = doors.host.get(&missing);
         let all = done(&now, "run_ci");
         // Orchard keeps it before the program writes the line.
         let asked = all.iter().filter(|one| one["state"] != "running").count() == 1;
         if asked { Ok(now) } else { Err(now) }
     });
-    assert_eq!(acme.orders(43), ["/ci run"]);
+    assert_eq!(doors.orders(43), ["/ci run"]);
     assert_eq!(done(&now, "merge"), Vec::<Value>::new());
     assert_eq!(
         waits_for(&now),
         ["All checks ended, and none failed", "Can it be merged"]
     );
-    let [reviewed, real, flaky] = [44, 42, 41].map(|number| acme.add(number));
+    let [reviewed, real, flaky] = [44, 42, 41].map(|number| doors.add(number));
     let happened = |request: &Value| request["state"] == "happened";
-    let now = acme.look_until(&missing, "merged after its job", happened);
-    assert_eq!(acme.orders(43), ["/ci run", "/merge"]);
+    let now = doors.look_until(&missing, "merged after its job", happened);
+    assert_eq!(doors.orders(43), ["/ci run", "/merge"]);
     let [ci, merge] = ["run_ci", "merge"].map(|action| done(&now, action));
     let tries = |all: &[Value]| all[0]["request"]["tries"].as_array().unwrap().len();
     assert_eq!((ci.len(), tries(&ci)), (1, 1), "{now}");
@@ -249,7 +251,7 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
 
     // GitHub would merge this one. Only the reviewer who commented is still waited for.
     let now = until("a rule for all reviewers", || {
-        let now = acme.host.get(&reviewed);
+        let now = doors.host.get(&reviewed);
         let only = "Asked for a review and did not approve what it is now";
         if waits_for(&now) == [only] {
             return Ok(now);
@@ -264,37 +266,37 @@ fn a_missing_job_is_started_first_and_a_reviewer_who_only_commented_is_waited_fo
     assert_eq!(field("reviews_awaited"), 0, "{now}");
     let said = text(&rule(&now, "merge")["says"]);
     assert!(said.contains(" for this one as soon as "), "{said}");
-    acme.host.tap(&format!("{reviewed}/look"), &json!({}));
-    assert_eq!(acme.orders(44), Vec::<String>::new());
+    doors.host.tap(&format!("{reviewed}/look"), &json!({}));
+    assert_eq!(doors.orders(44), Vec::<String>::new());
 
     // A minute later. The time of the demo's file is when both began to count.
     let count = fs::File::options()
         .append(true)
-        .open(acme.file("reviewers-count"));
+        .open(doors.file("reviewers-count"));
     let earlier = SystemTime::now() - Duration::from_secs(60);
     count.unwrap().set_modified(earlier).unwrap();
-    let now = acme.look_until(&reviewed, "merged once both approved", happened);
-    assert_eq!(acme.orders(44), ["/merge"]);
+    let now = doors.look_until(&reviewed, "merged once both approved", happened);
+    assert_eq!(doors.orders(44), ["/merge"]);
     assert_eq!(done(&now, "merge").len(), 1, "{now}");
 
     // The other two go their own ways beside these, and nobody starts a job there.
     let failed = |request: &Value| request["state"] == "failed";
-    acme.look_until(&flaky, "a job that ran out of time", failed);
-    acme.look_until(&real, "a job that failed", failed);
+    doors.look_until(&flaky, "a job that ran out of time", failed);
+    doors.look_until(&real, "a job that failed", failed);
     for number in [41, 42] {
-        assert_eq!(acme.orders(number), ["/merge"]);
+        assert_eq!(doors.orders(number), ["/merge"]);
     }
 
     // Only there. Elsewhere nobody can see it, because no other repository has that bot.
-    let all = acme.host.get("/api/artifacts");
+    let all = doors.host.get("/api/artifacts");
     let mut all = all.as_array().unwrap().iter();
-    let timer = "https://github.com/tide/timer/pull/12";
-    let timer = all.find(|one| one["link"] == timer).unwrap();
-    let elsewhere = format!("/api/artifacts/{}", text(&timer["id"]));
+    let elsewhere = format!("https://{ELSEWHERE}");
+    let elsewhere = all.find(|one| one["link"] == elsewhere).unwrap();
+    let elsewhere = format!("/api/artifacts/{}", text(&elsewhere["id"]));
     for (at, is_there) in [(&missing, true), (&elsewhere, false)] {
-        let now = acme.host.get(at);
+        let now = doors.host.get(at);
         let mut can = now["can"].as_array().unwrap().iter();
         assert_eq!(can.any(|one| one["name"] == "run_ci"), is_there, "{now}");
     }
-    assert!(acme.host.stop().success());
+    assert!(doors.host.stop().success());
 }

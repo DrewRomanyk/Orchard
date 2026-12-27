@@ -660,7 +660,7 @@ impl Store {
     }
 
     /// The oldest check of a project that waits, on a commit that is some phase's current save. One
-    /// of a dropped task goes on waiting. One that was running when the Host died waits again.
+    /// of a dropped task or an archived project goes on waiting. One that was running when the Host died waits again.
     /// Checks on older commits, and those that count for no task any more, are cancelled.
     pub async fn next_check(&self, space: &str, project: &str) -> Result<Option<NextCheck>> {
         let mut tx = self.write().await?;
@@ -679,6 +679,7 @@ impl Store {
             WHERE c.space=? AND c.project=? AND c.state IN ('waiting','running')
             AND f.task IS NOT NULL AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=f.space
                 AND d.task=f.task AND d.taken_up IS NULL)
+            AND c.project NOT IN (SELECT project FROM archived_projects r WHERE r.space=c.space)
             ORDER BY c.rowid, f.position LIMIT 1",
         )
         .bind(space)
@@ -694,7 +695,8 @@ impl Store {
     }
 
     /// Whether this attempt still says something: nobody asked for a newer one, and the commit
-    /// is still the current save of some phase that needs this check.
+    /// is still the current save of some phase that needs this check. Also in an archived project,
+    /// where it waits.
     pub async fn check_is_wanted(&self, check: crate::CheckOn<'_>, attempt: i64) -> Result<bool> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM checks c JOIN check_states s USING(space,project,files,name)
@@ -730,6 +732,8 @@ impl Store {
             "SELECT p.project, p.task, r.phase, r.generation, r.id, r.files, l.files, l.branch,
             g.branch, coalesce(g.problem,''), EXISTS (SELECT 1 FROM drops d
                 WHERE d.space=p.space AND d.task=p.task AND d.taken_up IS NULL)
+                OR EXISTS (SELECT 1 FROM archived_projects j
+                    WHERE j.space=p.space AND j.project=p.project)
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             LEFT JOIN last_given l ON l.space=r.space AND l.phase=r.phase
             LEFT JOIN given g ON g.space=r.space AND g.result=r.id
@@ -853,20 +857,6 @@ impl Store {
         let mut lines = self.log_after(space, phase, last, limit).await?;
         lines.retain(|line| before.is_none_or(|before| line.n < before));
         Ok(lines)
-    }
-
-    /// The Lead's newest run ended badly with logins of its own, and nobody looked at it yet.
-    pub async fn lead_needs_review(&self, space: &str, project: &str) -> Result<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM phases p JOIN workers w ON w.space=p.space
-                AND w.phase=p.id AND w.state='fenced' AND w.own_logins=1 AND w.reviewed_by IS NULL
-            JOIN runs r USING(space,phase,generation)
-            WHERE p.space=? AND p.project=? AND p.task IS NULL AND r.ending IS NOT 'finished')",
-        )
-        .bind(space)
-        .bind(project)
-        .fetch_one(&self.0)
-        .await
     }
 
     /// What a commit or a set of unfinished edits of a phase should be compared with: where the

@@ -30,7 +30,7 @@ An answer on the port proves nothing: another program can have it first, or take
 ## How it works
 
 - **A project has one optional command,** set by the owner: a program, its arguments, the address to open, and one line about what it does not show. It is no check. The port is in `PORT`.
-- **It stands with [what the worker shows](019-proof.md),** as a button that opens a dialog. What changes its height there moves no button that decides, and a tap beside the dialog does not close it.
+- **It stands right below [what the worker shows](019-proof.md).** Its height changes by itself, but the buttons that decide are in the bar at the bottom, which it does not move.
 - **A worker can propose the command** with `howToTry` of `finish_phase`, as long as the project has none. Nothing runs it until the owner takes it over with one tap in the project's settings.
 - **The tap carries the result, its commit and the command.** Only the owner has it, and nothing starts it by itself. Only a result that waits for the owner can be tried.
 - **One at a time in the whole Orchard.** It ends with "Stop", after an hour, when the result is replaced or decided, after two minutes without an answer, and with Orchard. Then its copy is removed.

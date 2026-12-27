@@ -9,8 +9,8 @@ use program::*;
 use serde_json::{Value, json};
 
 const BUILD: &str = "Implement";
-const BEFORE: &[u8] = include_bytes!("../crates/host/demo/crumb-proof/scale-before.webp");
-const NOW: &[u8] = include_bytes!("../crates/host/demo/crumb-proof/scale-now.webp");
+const BEFORE: &[u8] = include_bytes!("../crates/host/demo/agents/free-places-before.webp");
+const NOW: &[u8] = include_bytes!("../crates/host/demo/agents/free-places-now.webp");
 /// Everything before there is something to show.
 const SAVED: &str = "\
 call get_brief {}

@@ -1,4 +1,5 @@
 //! The private folder that holds everything Orchard keeps.
+#![cfg_attr(on_a_mac_too, doc = "The data has another place, and a lock")]
 
 use std::{
     env,

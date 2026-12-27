@@ -1,0 +1,37 @@
+say I read the brief first.
+call get_brief {}
+call take_messages {}
+run cat src/page.js
+say The page knows how many places are free already. It only never says so. I write the words first, because the design wants no number while there are many.
+apply free-places
+run node --test
+call save_progress {"note": "Each class says how many places are left. The filter works too.", "handled": "$ids"}
+bring free-places-before.webp .orchard-proof/before.webp
+bring free-places-now.webp .orchard-proof/now.webp
+call attach_evidence {"claim": "Each class says whether it still has places", "observed": "“Full” stands there in words too, and below the gyms is a box that hides such classes.", "file": ".orchard-proof/now.webp", "before": ".orchard-proof/before.webp", "point": 1}
+call attach_evidence {"claim": "Only the last three places are counted", "method": "node --test", "observed": "12 and 4 free places show as “Places free”, 3 as “3 places left” and 0 as “Full”"}
+call attach_evidence {"claim": "Nobody has to sign in to see it", "method": "Opened the page without a session", "observed": "The list and the filter are there"}
+call finish_phase {"summary": "Everybody sees which classes still have places, and can hide the full ones.", "gaps": ["I tried the filter with a mouse only, not with a keyboard or a screen reader."]}
+say The result is proposed. I stop here.
+finish
+
+== run 2
+say It came back. The accessibility check says that the new box has no name, so I start there.
+call get_brief {}
+call take_messages {}
+apply free-places free-places-label
+run node scripts/accessibility.js
+run node --test
+call save_progress {"note": "The box has a label. A tap on its words works too.", "handled": "$ids"}
+call attach_evidence {"claim": "Every field has a name for a screen reader", "method": "node scripts/accessibility.js", "observed": "2 fields, and each has a name"}
+call finish_phase {"summary": "The box “Only classes with free places” has a label now, so a screen reader names it and its words can be tapped.", "gaps": []}
+finish
+
+== run 3
+say I read your note and look at what is there.
+call get_brief {}
+call take_messages {}
+run node --test
+call save_progress {"note": "Read the note. Changed nothing.", "handled": "$ids"}
+call finish_phase {"summary": "Nothing changed since the last result.", "gaps": ["I could not tell from the note what a member should see differently. Name one class and what should stand beside it."]}
+finish

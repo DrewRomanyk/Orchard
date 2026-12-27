@@ -1,14 +1,15 @@
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { about as aboutTask, dock } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("a tool leaves a draft over its own line, and the owner makes a task of it", async ({ page, orchard }) => {
   await orchard.open("projects/new");
-  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
   await page.getByRole("button", { name: "Add project" }).click();
-  await expect(page.getByRole("link", { name: "Change the settings" })).toBeVisible();
+  await expect(page.locator("h1")).toHaveText("Bells");
   const project = page.url().split("/projects/")[1]!;
 
   await page.goto(`${orchard.url}#/connected-tools`);
@@ -32,8 +33,8 @@ test("a tool leaves a draft over its own line, and the owner makes a task of it"
   await page.getByRole("radio", { name: /^Build a change/ }).check();
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page.locator("h1")).toHaveText("Quiet hours");
-  await expect(page.getByText("First written by My laptop, a connected tool.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Approve r1" })).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
+  await expect(await aboutTask(page)).toContainText("First written byMy laptop, a connected tool");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.locator("main [data-slot=many]")).toBeVisible();
   await expect(page.getByRole("link", { name: /^Draft:/ })).toHaveCount(0);

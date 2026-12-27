@@ -16,7 +16,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
 test("a refused folder comes first and says what to do", async ({ page, orchard }) => {
   await orchard.open("settings");
-  await page.getByRole("link", { name: "Packs and bundles" }).click();
+  await page.getByRole("link", { name: "Workflows" }).click();
   await expect(page.getByRole("heading", { level: 2 }).first()).toHaveText("Left out");
   const refused = page.getByRole("region", { name: "Left out" }).getByRole("listitem");
   await expect(refused).toHaveText([
@@ -66,7 +66,7 @@ test("the text of a skill is shown word for word, as text, with whose words it i
 test("a workflow only suggests who accepts, and the page says so first", async ({ page, orchard }) => {
   await orchard.open("packs?open=example-tools-incidents/look-back+flow-build");
   // Orchard says it above the packs, so no pack can say it differently in Orchard's place.
-  await expect(page.getByText("You accept the result of every phase")).toContainText("unless you let the Lead of a project do it");
+  await expect(page.getByText("You accept each phase unless you let the Lead do it.")).toBeVisible();
   const words = page.getByRole("group", { name: "Words of the bundle example-tools" });
   await expect(words.getByText("Suggests:")).toHaveText("Suggests: the Lead accepts, and you when it is unsure, only if every check passed.");
   const own = page.getByRole("region", { name: /^engineering/ });

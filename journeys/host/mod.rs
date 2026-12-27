@@ -172,6 +172,14 @@ impl OwnerDesk for Desk {
         }
     }
 
+    async fn pull_request(&self, task: &str, accepting: Option<&str>) -> Reply<PullRequest> {
+        self.note(format!(
+            "pull_request {task} {}",
+            accepting.unwrap_or("accepted")
+        ));
+        Ok(samples::pull_request())
+    }
+
     async fn panel(&self, address: &str) -> Reply<String> {
         match address {
             PANEL => Ok(A_PANEL.into()),
@@ -217,6 +225,11 @@ impl OwnerDesk for Desk {
         Ok(vec![samples::thread_message(None)])
     }
 
+    async fn folders(&self, at: Option<String>) -> Reply<Folders> {
+        self.note(format!("folders {at:?}"));
+        Ok(samples::folders(None))
+    }
+
     async fn news(&self, part: LogPart) -> Reply<Vec<NewsLine>> {
         self.note(format!("news {part:?}"));
         Ok(vec![samples::news()])
@@ -237,6 +250,7 @@ impl OwnerDesk for Desk {
         show drafts() -> Vec<Draft> = vec![samples::draft()];
         show kinds() -> Kinds = samples::kinds();
         show artifacts() -> Vec<ArtifactSummary> = vec![samples::artifact_summary(ArtifactState::Known)];
+        show archived_projects() -> Vec<ArchivedProject> = vec![samples::archived_project()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
@@ -250,10 +264,12 @@ impl OwnerDesk for Desk {
         read task(task: &str) -> Task = samples::full_task();
         read initiative(initiative: &str) -> Initiative = samples::initiative();
         read design_revision(task: &str, revision: i64) -> DesignRevision = samples::revision();
+        read phase_step(phase: &str, n: i64) -> AgentStep = samples::a_step();
+        read lead_step(project: &str, n: i64) -> AgentStep = samples::a_step();
+        read thread_step(thread: &str, n: i64) -> AgentStep = samples::a_step();
         read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
         read review_text(task: &str) -> ReviewText = samples::review_text();
-        read pull_request(task: &str) -> PullRequest = samples::pull_request();
         read thread(thread: &str) -> Thread = samples::thread(LeadStatus::Idle);
         read lead_notes(project: &str) -> Changes = samples::changes();
         read trials(project: &str) -> Vec<Trial> = vec![samples::trial(CheckState::Pass)];
@@ -265,6 +281,7 @@ impl OwnerDesk for Desk {
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
+        read archiving(project: &str) -> Archiving = samples::archiving();
         read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
         read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
 
@@ -303,6 +320,7 @@ impl OwnerDesk for Desk {
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
+        tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_how_to_try(SetHowToTry) -> Project = samples::project(None);
         tap set_accepts(SetAccepts) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
@@ -313,6 +331,9 @@ impl OwnerDesk for Desk {
         tap take_result(TakeResult) -> Task = samples::full_task();
         tap pause(PauseProject) -> Project = samples::project(None);
         tap go_on(GoOn) -> Project = samples::project(None);
+        tap archive_project(ArchiveProject) -> Vec<ArchivedProject> = vec![samples::archived_project()];
+        tap bring_project_back(BringProjectBack) -> Project = samples::project(None);
+        tap delete_project(DeleteProject) -> Vec<ArchivedProject> = vec![samples::archived_project()];
         tap choose_task(InPause) -> Task = samples::full_task();
         tap hold_task(InPause) -> Task = samples::full_task();
         tap renew_checks(RenewChecks) -> Task = samples::full_task();

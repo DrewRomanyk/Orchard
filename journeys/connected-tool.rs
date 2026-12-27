@@ -719,7 +719,7 @@ fn a_connected_tool_hears_who_wrote_what_and_how_much_is_left_out() {
     orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
     let write = json!({
         "text": "What is left?", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
-        "working": false, "newest": 0, "reviewed": false,
+        "working": false, "newest": 0,
     });
     orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
     let lead = wait_for_the_lead(&place);
@@ -743,6 +743,7 @@ fn a_connected_tool_hears_who_wrote_what_and_how_much_is_left_out() {
 
     let accept = json!({
         "proposal": sent["proposal"], "starts": [], "base": "main", "flags": [],
+        "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
     });
     orchard.tap(
         &format!("/api/projects/{project}/proposals/accept"),

@@ -1,5 +1,6 @@
 //! Work on an account that is paid by use: the gateway, the token and what is never written down.
 //! The gateway and Claude Code are stand-ins, and everything between them is real.
+#![cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
 
 #[cfg(target_os = "linux")]
 #[path = "../crates/runner/tests/common/lookups.rs"]
@@ -17,7 +18,9 @@ use std::{
     thread,
 };
 
-use program::{Orchard, Place, approval, keep_account as keep, new_id, phase, resume, start, text};
+use program::{
+    Orchard, Place, approval, keep_account as keep, new_id, phase, resume, seen_phases, start, text,
+};
 use serde_json::{Value, json};
 
 /// Takes each token for some requests. Remembers everything.
@@ -220,8 +223,15 @@ def ask(token, model):
     try:
         return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request).status
     except urllib.error.HTTPError as error:
-        print(json.dumps({"type": "assistant", "message": {"content": [
-            {"type": "text", "text": "Refused: " + (said := error.read().decode())}]}}))
+        text = "Refused: " + (said := error.read().decode())
+        # Its words come in parts first, and here one ends in the middle of the token.
+        for part in [text[:45], text[45:]]:
+            print(json.dumps({"type": "stream_event", "parent_tool_use_id": None, "event":
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": part}}}))
+        print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text},
+            {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "echo " + token}}]}}))
+        print(json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t", "content": said}]}}))
         return said
 asked = args[args.index("--model") + 1]
 print(json.dumps({"type": "system", "subtype": "init", "model": asked,
@@ -291,6 +301,8 @@ def ask(token):
     except urllib.error.HTTPError as error:
         print(json.dumps({"type": "item.completed", "item": {"type": "error",
             "message": "Refused: " + (said := error.read().decode())}}))
+        print(json.dumps({"type": "item.completed", "item": {"id": "t", "type": "command_execution",
+            "command": "echo " + token, "aggregated_output": said, "exit_code": 0}}))
         return said
 token = fresh()
 for _ in range(4):
@@ -546,7 +558,6 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         // Nothing goes along by itself. The page sends what is on screen.
         let (path, mut body) = resume(&host.task(&task), "Implement");
         host.choose(&mut body, &account);
-        body["reviewed"] = true.into();
         host.tap(&path, &body);
         let after = host.until_status(&task, "Implement", "stopped");
         let after = phase(&after, "Implement");
@@ -622,8 +633,10 @@ fn no_part_of_a_long_token_is_shown_or_stored() {
         // The last line is the reason.
         let end = r#" {"error":"Bearer (a token)…."#;
         assert!(log.trim_end().ends_with(end), "{log}");
-        let start = r#"Refused: {"error":"Bearer (a token)…"#;
-        assert_eq!(log.matches(start).count(), 2, "{log}");
+        assert!(
+            log.contains("(a token)\"}") && !log.contains("0000"),
+            "{log}"
+        );
         assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
         host.stop();
         assert_eq!(holding(&place.data(), "made-up-token"), [""; 0]);
@@ -1292,10 +1305,10 @@ fn beforehand(host: &Orchard, task: &str, account: &str) -> (String, Value) {
     let shown = host.task(task);
     let approval = approval(&shown);
     let tap = json!({
-        "accountId": account, "phaseIds": [phase(&shown, "Verify")["id"]], "requestId": new_id(),
+        "accountId": account, "phases": seen_phases(&shown, &["Verify"]), "requestId": new_id(),
         "before": { "number": 0, "holds": false }, "signedIn": host.signed_in(account),
         "publication": approval["publication"], "newest": approval["newest"],
-        "plan": approval["plan"],
+        "plan": approval["plan"], "startsFrom": host.starts_from(&shown),
     });
     (format!("/api/tasks/{task}/start-by-itself"), tap)
 }

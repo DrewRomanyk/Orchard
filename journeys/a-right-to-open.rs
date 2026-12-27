@@ -400,6 +400,9 @@ async fn a_no_counts_in_the_second_try_too() -> Result<()> {
     let new = sending(&of.result);
     let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
     let id = sent.await?.expect("it goes").id;
+    assert_eq!(store.may_push("home", (&id, 1)).await?, Ok(()));
+    let now = store.task("home", &task).await?.unwrap().sending.unwrap();
+    assert!(now.allowed.unwrap().wish.is_some(), "a no is not too late");
     assert_eq!(store.may_ask("home", (&id, 1)).await?, Ok(()));
     let half = SendingState::Half {
         why: "GitHub does not answer.".into(),
@@ -419,6 +422,10 @@ async fn a_no_counts_in_the_second_try_too() -> Result<()> {
         .wish
         .expect("the page can still stop it");
     office.declines(&task, &wish).await?;
+    let push = store.may_push("home", (&id, 2)).await?;
+    assert_eq!(push, Err(Stops::Declined));
+    let earlier = store.may_push("home", (&id, 1)).await?;
+    assert_eq!(earlier, Err(Stops::Changed));
     let ask = store.may_ask("home", (&id, 2)).await?;
     assert_eq!(ask, Err(Stops::Declined));
     Ok(())

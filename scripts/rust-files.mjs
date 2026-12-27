@@ -5,13 +5,17 @@ import { basename, dirname, join, relative } from "node:path";
 /** `mod name;` with the attributes above it. Those with a body stand in the same file. */
 const MOD = /^[ \t]*((?:#\[[^\n]*\][^\n]*\n[ \t]*)*)(?:pub(?:\([^)]*\))? )?mod (?:r#)?(\w+);/gm;
 
-/** Each file that a program or library is made of, by its path from `root`, with its module such as `orchard::brief`. */
-export function filesOf(root, start) {
+/**
+ * Each file that a program or library is made of, by its path from `root`. `module` is its place, such as
+ * `orchard::brief`, `chain` has the files from the first one down to it, and `gates` the attributes on that way.
+ */
+export function modulesOf(root, start) {
   const files = new Map();
-  const add = (path, module, folder) => {
+  const add = (path, module, folder, chain, gates) => {
     const name = relative(root, path);
     if (files.has(name) || !existsSync(path)) return;
-    files.set(name, module);
+    chain = [...chain, name];
+    files.set(name, { module, chain, gates });
     for (const [, above, child] of readFileSync(path, "utf8").matchAll(MOD)) {
       const given = /#\[path = "([^"]+)"\]/.exec(above)?.[1];
       const places = given ? [join(dirname(path), given)] : [join(folder, child + ".rs"), join(folder, child, "mod.rs")];
@@ -21,12 +25,15 @@ export function filesOf(root, start) {
       if (!found) continue;
       // Only a crate's first file and `mod.rs` have their modules beside them.
       const own = given || basename(found) === "mod.rs" ? dirname(found) : join(folder, child);
-      add(found, module ? `${module}::${child}` : child, own);
+      add(found, module ? `${module}::${child}` : child, own, chain, gates + above);
     }
   };
-  add(start, "", dirname(start));
+  add(start, "", dirname(start), [], "");
   return files;
 }
+
+/** The same files, each only with its module. */
+export const filesOf = (root, start) => new Map([...modulesOf(root, start)].map(([name, { module }]) => [name, module]));
 
 /** The programs of a crate that a changed file is part of, each with its module there. */
 export const partOf = (root, packages, file) => packages.flatMap(({ name, targets }) => targets.flatMap((target) => {

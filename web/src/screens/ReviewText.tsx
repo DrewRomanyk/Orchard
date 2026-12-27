@@ -1,49 +1,135 @@
-import { useRef } from "react";
+import { useRef, type ReactNode } from "react";
+import { cn } from "cn";
 import * as paths from "../api/paths.ts";
-import type { Review, ReviewText, Task } from "../api/types.ts";
+import type { Changes, Finding, Phase, PhaseResult, Review, ReviewText, Task, Weight } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
+import { Tick } from "../components/choice.tsx";
+import { Outside } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { seen } from "../text/inert.ts";
-import { Doc, Inert, Said } from "../text/Text.tsx";
-import { Field, useCopy, Wait } from "../ui/parts.tsx";
-import { focusOn, useDraft, useRead } from "../ui/use.ts";
+import { Doc, Inert, OneName, Prose } from "../text/Text.tsx";
+import { useCopy } from "../ui/copy.ts";
+import { Field, Wait } from "../ui/parts.tsx";
+import { useDraft, useRead } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { Unseen } from "./PullRequest.tsx";
-import { Link } from "./Review.tsx";
+import { diffSnippet, reviewCommentParts, type SnippetLine } from "./pullRequestView.ts";
 
 const HEAD = "review-text";
 /** GitHub takes no longer one. */
 const LONGEST = 65_536;
 
-/** What the owner can take from an accepted review to its pull request. Only they put it there. */
-export function ReviewTextPart({ task, open, look }: { task: Task; open: boolean; look: (open: boolean) => void }) {
-  const result = task.phaseDetails.at(-1)?.result;
-  if (!task.review || result?.decision?.kind !== "accepted") return null;
-  const turn = (open: boolean) => { look(open); focusOn(HEAD); };
+const WEIGHT_BADGE: Record<Weight, { label: string; className: string }> = {
+  blocks: { label: "Blocks", className: "bg-destructive-soft text-destructive" },
+  matters: { label: "Matters", className: "bg-muted text-foreground" },
+  small: { label: "Small", className: "bg-muted text-muted-foreground" },
+};
+
+/** Where a finding is and how much it weighs, which stands before its words. */
+export function FoundAt({ finding: { place, weight } }: { finding: Pick<Finding, "place" | "weight"> }) {
+  const badge = WEIGHT_BADGE[weight];
+  return (
+    <>
+      {place ? (
+        <span className="font-mono text-xs wrap-anywhere">
+          <OneName text={place.file} />{place.line !== undefined && <span className="text-muted-foreground">:{place.line}</span>}
+        </span>
+      ) : (
+        <span className="text-xs font-medium text-muted-foreground">General</span>
+      )}
+      <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", badge.className)}>{badge.label}</span>
+    </>
+  );
+}
+
+/** A single GitHub-style review comment: file, line, surrounding code lines, and comment words. */
+export function FindingCard({ finding, changes, action, body }: {
+  finding: Finding;
+  changes?: Changes | undefined;
+  action?: ReactNode;
+  body?: ReactNode;
+}) {
+  const { place, text, evidence } = finding;
+  const snippet = place?.line !== undefined ? diffSnippet(changes, place.file, place.line) : undefined;
+  return (
+    <div className="overflow-clip rounded-lg border border-border bg-background">
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <FoundAt finding={finding} />
+        </div>
+        {action && <div className="shrink-0">{action}</div>}
+      </div>
+      {snippet && <CodeSnippet lines={snippet} />}
+      <div className="grid gap-1.5 px-3 py-2.5 text-base">
+        {body ?? (
+          <>
+            <p><Prose text={text} /></p>
+            <p className="text-sm text-muted-foreground">Evidence: <Prose text={evidence} /></p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CodeSnippet({ lines }: { lines: SnippetLine[] }) {
+  return (
+    <div className="overflow-x-auto border-b border-border py-1 font-mono text-xs leading-5" aria-label="Code context">
+      {lines.map((line, i) => (
+        <div key={i} className={cn(
+          "grid grid-cols-[2.75rem_minmax(0,1fr)] px-2",
+          line.target ? "bg-accent font-semibold" : line.kind === "add" ? "bg-done-soft" : line.kind === "del" ? "bg-destructive-soft" : undefined,
+        )}>
+          <span className="select-none pr-2 text-right text-muted-foreground">{line.newNum ?? line.oldNum ?? ""}</span>
+          <span className="whitespace-pre"><Inert text={`${line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "}${line.text}`} /></span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Reply composer opened directly once a pull request review is accepted. */
+export function ReviewTextPart({ task }: { task: Task }) {
+  const phase = task.phaseDetails.at(-1);
+  const result = phase?.result;
+  if (!task.review || !phase || result?.decision?.kind !== "accepted") return null;
   return (
     <section className={cardVariants()} aria-labelledby={HEAD}>
-      <h3 id={HEAD} tabIndex={-1} className="text-lg font-semibold">Tell the author</h3>
-      {open ? <Prepared task={task} review={task.review} draft={`review text ${result.id}`} leave={() => turn(false)} /> : (
-        <>
-          <p>Orchard can prepare a text from this review. You read it, change it, copy it and put it at the pull request yourself.</p>
-          <Button className="justify-self-start" onClick={() => turn(true)}>Prepare the text…</Button>
-          <p className="text-sm text-muted-foreground">Orchard sends nothing to GitHub.</p>
-        </>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={HEAD} tabIndex={-1} className="text-lg font-semibold">Send review comments</h3>
+        {task.review.link.startsWith(`https://${task.review.host}/`) && (
+          <a href={task.review.link} target="_blank" rel="noreferrer" className="inline-flex min-h-6 items-center gap-1 text-sm font-medium text-primary touch:min-h-touch">
+            Open #{task.review.id.name} on GitHub <Outside className="size-3.5" />
+          </a>
+        )}
+      </div>
+      <Prepared task={task} phase={phase} result={result} review={task.review} draft={`review text ${result.id}`} />
     </section>
   );
 }
 
-function Prepared({ task, review, draft, leave }: { task: Task; review: Review; draft: string; leave: () => void }) {
+function Prepared({ task, phase, result, review, draft }: { task: Task; phase: Phase; result: PhaseResult; review: Review; draft: string }) {
+  const reviewText = useRead(paths.read.reviewText(task.id));
+  const changes = useRead(paths.read.changes(phase.id, result.commit)).value;
   return (
-    <Wait of={useRead(paths.read.reviewText(task.id))} what="the text">
-      {(of) => <Text of={of} review={review} draft={draft} leave={leave} />}
+    <Wait of={reviewText} what="review comments">
+      {(of) => <Text of={of} result={result} changes={changes} review={review} draft={draft} />}
     </Wait>
   );
 }
 
-function Text({ of, review, draft, leave }: { of: ReviewText; review: Review; draft: string; leave: () => void }) {
+/** The Host begins each finding with its weight and place, which stand above the code already. */
+const withoutPlace = (read: string) => (read.includes("\n\n") ? read.slice(read.indexOf("\n\n") + 2) : read);
+
+function removePart(text: string, part: string): string {
+  const wrapped = `\n\n${text}\n\n`;
+  const target = `\n\n${part}\n\n`;
+  if (!wrapped.includes(target)) return text;
+  return wrapped.replace(target, "\n\n").replace(/^\n\n/, "").replace(/\n\n$/, "");
+}
+
+function Text({ of, result, changes, review, draft }: { of: ReviewText; result: PhaseResult; changes: Changes | undefined; review: Review; draft: string }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [said, copy] = useCopy(() => box.current?.select());
   const theirs = review.whose === "others_copy";
@@ -51,38 +137,57 @@ function Text({ of, review, draft, leave }: { of: ReviewText; review: Review; dr
   const [text = proposed, keep] = useDraft<string>(draft);
   const write = (next: string) => keep(next === proposed ? undefined : next);
   const has = (part: string) => `\n\n${text}\n\n`.includes(`\n\n${part}\n\n`);
-  const add = (part: string) => write(text.endsWith(of.end) ? `${text.slice(0, -of.end.length)}${part}\n\n${of.end}` : `${text}\n\n${part}`);
-  const problem = tooLong("The text", text, LONGEST);
+  const toggle = (part: string, include: boolean) => {
+    if (include) {
+      if (has(part)) return;
+      write(text.endsWith(of.end) ? `${text.slice(0, -of.end.length)}${part}\n\n${of.end}` : text ? `${text}\n\n${part}` : part);
+    } else {
+      write(removePart(text, part));
+    }
+  };
+  const comments = reviewCommentParts(result, of.parts);
+  const problem = tooLong("The review text", text, LONGEST);
   const hidden = seen(text) !== text;
   return (
     <>
-      <p className="note"><b>A model wrote this after reading what {review.author === undefined ? "somebody else" : <Inert text={review.author} />} wrote.</b> It can say what they wanted it to say.</p>
-      {theirs && (
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
-          <p>This pull request comes from somebody else’s copy, so nothing is chosen for you. Read each part, and add those that you stand behind.</p>
-          <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3" aria-label="Parts of the review">
-            {of.parts.map(({ read, text: part }, i) => (
-              <li key={i} className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
-                <Said by={`Part ${i + 1} of ${of.parts.length}`}><Doc text={read} top={5} /></Said>
-                <Button variant="outline" size="sm" className="justify-self-start" aria-disabled={has(part)} onClick={() => { if (!has(part)) add(part); }}>
-                  {has(part) ? `Part ${i + 1} is in the text` : `Add part ${i + 1}`}
-                </Button>
+      <p className="text-sm text-muted-foreground">
+        A model wrote these after reading what {review.author === undefined ? "somebody else" : <Inert text={review.author} />} wrote.{theirs && <> <b className="font-semibold text-foreground">It comes from a fork, so nothing is chosen for you.</b></>}
+      </p>
+      {comments.length > 0 && (
+        <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3" aria-label="Review comments">
+          {comments.map((item) => {
+            const checked = has(item.part.text);
+            const include = (
+              <Tick checked={checked} onTick={(yes) => toggle(item.part.text, yes)}>Include</Tick>
+            );
+            if (item.kind === "finding") {
+              return (
+                <li key={item.index}>
+                  <FindingCard finding={item.finding} changes={changes} action={include} body={<Doc text={withoutPlace(item.part.read)} top={5} />} />
+                </li>
+              );
+            }
+            return (
+              <li key={item.index} className="overflow-clip rounded-lg border border-border bg-background">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted px-3 py-1.5 text-sm">
+                  <span className="font-semibold">{item.kind === "gaps" ? "Not checked" : "Summary"}</span>
+                  {include}
+                </div>
+                <div className="px-3 py-2.5"><Doc text={item.part.read} top={5} /></div>
               </li>
-            ))}
-          </ul>
-        </div>
+            );
+          })}
+        </ul>
       )}
-      <Field label="Text for the pull request" hint="Orchard took words of the reviewer apart that would call somebody or do something at GitHub. What you write stays as it is.">
-        {(ids) => <Textarea {...ids} ref={box} rows={14} value={text} onChange={(e) => write(e.target.value)} />}
+      <Field label="Comment for GitHub">
+        {(ids) => <Textarea {...ids} ref={box} rows={10} value={text} onChange={(e) => write(e.target.value)} />}
       </Field>
       <Unseen title="" text={text} clear={() => write(seen(text))} />
       {problem && <p className="note bad">{problem}</p>}
-      <div className="btns">
-        <Button aria-disabled={hidden} onClick={() => { if (!hidden) void copy(text); }}>Copy the text</Button>
-        <Button variant="outline" onClick={leave}>Not now</Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button aria-disabled={hidden || Boolean(problem)} onClick={() => { if (!hidden && !problem) void copy(text); }}>Copy review</Button>
         <span className="text-sm text-muted-foreground" role="status">{said}</span>
       </div>
-      <p className="text-sm text-muted-foreground">Then put it there yourself: <Link host={review.host} link={review.link} /></p>
     </>
   );
 }

@@ -1,8 +1,8 @@
 import type { Page } from "@playwright/test";
 import { everyWay } from "../../mock/proof.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, test, type Orchard } from "./orchard.ts";
 
-const card = (page: Page) => page.getByRole("article", { name: "Result of Build" });
+const card = (page: Page) => page.getByRole("region", { name: "Result of Build" });
 const part = (page: Page) => card(page).getByRole("region", { name: "What the worker shows" });
 const one = (page: Page, claim: string) => part(page).getByRole("listitem").filter({ has: page.getByText(claim, { exact: true }) });
 const large = (page: Page) => page.getByRole("dialog");
@@ -20,7 +20,7 @@ const widths = (page: Page) => part(page).locator("img").evaluateAll((all) => al
 
 test("the first thing in a result is what the worker shows, apart from the checks", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
-  await expect(card(page).getByRole("heading")).toHaveText(["Result of Build", "What the worker shows", "Accept it or send it back"]);
+  await expect(card(page).getByRole("heading")).toHaveText(["Result of Build", "What the worker shows", "Try it yourself"]);
   await expect(part(page).getByRole("listitem")).toHaveCount(2);
   await expect.poll(() => widths(page)).toEqual([1120, 1120]);
   await expect(part(page).getByRole("img", { name: "Before, Now by Late by" })).toBeVisible();
@@ -28,7 +28,12 @@ test("the first thing in a result is what the worker shows, apart from the check
   // Only words, so they stand where they stood: with the output of the checks.
   await expect(part(page)).not.toContainText("A late save changes nothing.");
   await audit(page);
-  await card(page).getByRole("button", { name: /^Check output and 4 claims, 1 outdated/ }).click();
+  const top = async (what: ReturnType<Page["getByRole"]>) => (await what.boundingBox())!.y;
+  const [shows, says, changes] = [await top(part(page)), await top(card(page).getByRole("group", { name: "What the worker says it made" })), await top(card(page).getByRole("button", { name: /^Changes/ }))];
+  expect(says).toBeLessThan(shows);
+  expect(shows, "before anything technical").toBeLessThan(changes);
+  await expect(dock(page).getByRole("button", { name: "Ask for changes" }), "the decision is on the screen with it").toBeInViewport();
+  await card(page).getByRole("button", { name: /^Checks/ }).click();
   await expect(page.getByText("Shown in: .orchard-proof/saves-before.webp and .orchard-proof/saves-now.webp")).toBeVisible();
 });
 
@@ -37,11 +42,11 @@ test("nothing moves while pictures are on their way, and one that does not come 
   const held = new Promise<void>((done) => { go = done; });
   await page.route("**/api/evidence/*", async (route) => { await held; await route.continue(); });
   await orchard.open("tasks/t-late");
-  const accept = card(page).getByRole("button", { name: /^Accept commit/ });
-  const before = await accept.boundingBox();
+  const below = card(page).getByRole("button", { name: /^Changes/ });
+  const before = await below.boundingBox();
   go();
   await expect.poll(() => widths(page)).toEqual([1120, 1120]);
-  expect(await accept.boundingBox()).toEqual(before);
+  expect(await below.boundingBox()).toEqual(before);
 
   await page.unrouteAll();
   await page.route("**/api/evidence/3", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "failed", message: "No." }) }));
@@ -165,11 +170,11 @@ test("only what was shown of this very commit counts, and something new has to b
   phase.evidence = [pair!, other];
   await orchard.open("tasks/t-late?phase=t-late-build");
   await expect(part(page).getByRole("listitem")).toHaveCount(1);
-  const accept = card(page).getByRole("button", { name: /^Accept commit/ });
+  const accept = dock(page).getByRole("button", { name: "Accept", exact: true });
   await expect(accept).toHaveAttribute("aria-disabled", "false");
   phase.evidence = [{ ...pair!, file: { ...pair!.file!, id: 2 } }, other];
   mock.changed(["t-late"], []);
-  await expect(card(page)).toContainText("Changed while you were here: the worker’s claims");
+  await expect(dock(page)).toContainText("the worker’s claims");
   await expect(accept).toHaveAttribute("aria-disabled", "true");
   // What it was accepted by stays, also once a newer commit is there.
   phase.evidence = [{ ...pair!, current: false }, other];

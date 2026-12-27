@@ -18,6 +18,19 @@ export const writesElsewhere = (from?: Element | null): boolean => {
 /** Whether a screen reader says nothing of what comes here, because something above the page hides it. Then `say` has to say it. */
 export const isUnheard = (el: Element | null): boolean => el?.closest("[aria-hidden=true]") != null;
 
+/**
+ * Safari gives the focus to no button, link or box that is clicked, and takes it from what had it. Everything here that
+ * gives the focus back asks what had it, so a click gives it there too.
+ * https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/button#clicking_and_focus
+ */
+export function focusOnClick(): void {
+  addEventListener("click", ({ target, isTrusted }) => {
+    const one = isTrusted && target instanceof Element && target.closest<HTMLElement>("button, a[href], summary, input");
+    // What the tap opened can have the focus by now. Only one that went to nothing, or to a box around, is missing.
+    if (one && one !== document.activeElement && document.activeElement?.contains(one)) one.focus({ preventScroll: true, focusVisible: false });
+  }, true);
+}
+
 let missed: HTMLElement | undefined;
 
 /** Gives the focus to something that came by itself, unless the owner is in something above it. */
@@ -34,17 +47,21 @@ export const instead = (): HTMLElement | null => came() ?? title();
 /** Where the focus goes from something above the page that led to another page. That page can have taken it for a place of its own. */
 export const landed = (): HTMLElement | false | null => (document.activeElement?.closest("#main") ? false : instead());
 
-const title = () => document.querySelector<HTMLElement>("#main h1");
+export const title = (): HTMLElement | null => document.querySelector<HTMLElement>("#main h1");
 
 /** What came while something lay above the page. If nobody can see it by now, the title says where the owner is. */
 export const came = (): HTMLElement | null => (missed && !missed.checkVisibility() ? title() : missed ?? null);
+
+/** Rows that went away by themselves with the focus, and whose list finds it a new place in a moment. */
+export const placing = new Set<object>();
 
 /** Belongs into everything that lies above the page. What had the focus before can be gone when it closes, and nothing would have it then. */
 export function LeavesFocus(): null {
   useEffect(() => () => void setTimeout(() => {
     // Also not before one that is still closing has gone, because it decides itself where the focus goes.
     if (document.querySelector("[role=dialog], [role=menu]")) return;
-    if (document.activeElement === document.body) instead()?.focus({ preventScroll: true });
+    // Safari runs this a fifth of a second late. The row that got the focus back can have gone by then.
+    if (document.activeElement === document.body && !placing.size) instead()?.focus({ preventScroll: true });
     missed = undefined;
   }), []);
   return null;

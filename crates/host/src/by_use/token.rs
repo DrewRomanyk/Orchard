@@ -1,4 +1,5 @@
 //! Asking the owner's command for a token.
+#![cfg_attr(on_a_mac_too, doc = "A command is ended with all that it started")]
 
 use std::{
     env, fmt,
@@ -100,6 +101,10 @@ fn one_token(said: &str) -> Result<Token, String> {
         "printed JSON, and only the token may be there. `sh -c` with a pipe can cut it out"
     } else if said.contains(['\n', '\r']) {
         "printed more than one line, and only the token may be there"
+    } else if said.contains(['"', '\\']) {
+        // JSON writes these in another way, so Orchard would not know the token again in what a
+        // tool says. No kind of token has them.
+        "printed a quotation mark or a backslash, and only the token may be there"
     } else if !said.bytes().all(|b| b.is_ascii_graphic()) || said.len() > LONGEST {
         "printed something that is no token"
     } else {
@@ -144,6 +149,8 @@ mod tests {
             ("echo one; echo two", "more than one line"),
             ("printf 'one\\rtwo'", "more than one line"),
             ("echo '{\"access_token\":\"one\"}'", "printed JSON"),
+            ("echo '\"made-up\"'", "a quotation mark"),
+            ("printf '%s' 'made\\up'", "a quotation mark"),
             ("echo Bearer one", "no token"),
             ("printf 'on\\033e'", "no token"),
             ("head -c 20000 /dev/zero | tr '\\0' a", "no token"),

@@ -75,6 +75,10 @@ impl OneEach {
             is_over: false,
         })
     }
+
+    pub fn is_busy(&self, project: &str) -> bool {
+        lock(&self.0).contains_key(project)
+    }
 }
 
 impl Turn {
@@ -97,6 +101,12 @@ impl Drop for Turn {
         if !self.is_over {
             lock(&self.all.0).remove(&self.project);
         }
+    }
+}
+
+impl Checks {
+    pub fn is_busy(&self, project: &str) -> bool {
+        self.busy.is_busy(project)
     }
 }
 
@@ -251,6 +261,12 @@ impl Orchard {
             },
             Err(refusal) => (CheckState::Unknown, refusal.message),
         };
+        // Only an archive stops one that counts. It stays the next one, and starts over once the
+        // project is back, which it can be by now.
+        let was_cut_off = state == CheckState::Cancelled && !by_owner;
+        if was_cut_off && self.store.check_is_wanted(on, attempt).await? {
+            return Ok(true);
+        }
         fault::point("check ended");
         self.store.end_check(on, attempt, state, &output).await?;
         Ok(true)
@@ -271,9 +287,13 @@ impl Orchard {
             tokio::select! {
                 outcome = &mut running => return outcome.map(Ok),
                 () = sleep(LOOK) => {
-                    let wanted = match self.store.check_is_wanted(on, attempt).await {
+                    let wanted = async {
+                        Ok(self.store.check_is_wanted(on, attempt).await?
+                            && !self.store.is_archived(SPACE, on.project).await?)
+                    };
+                    let wanted = match wanted.await {
                         Ok(wanted) => wanted,
-                        Err(error) => return Ok(Err(error.into())),
+                        Err(refusal) => return Ok(Err(refusal)),
                     };
                     if !wanted || self.is_closing() {
                         stop.store(true, Ordering::SeqCst);

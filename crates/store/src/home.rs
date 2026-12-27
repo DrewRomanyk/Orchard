@@ -108,7 +108,8 @@ pub(crate) async fn sorted(tx: &mut SqliteConnection, space: &str) -> Result<Sor
     Ok(known.map_or_else(Sorted::default, |(sorted, _)| *sorted))
 }
 
-/// What the worker of each phase said or did last, for those that are at work.
+/// What the worker of each phase said or did last, for those that are at work. Words that still come
+/// in are read from their beginning.
 pub(crate) async fn steps(
     tx: &mut SqliteConnection,
     space: &str,
@@ -117,7 +118,7 @@ pub(crate) async fn steps(
         "SELECT l.phase, l.kind, l.text, l.at FROM workers w JOIN log_lines l
             ON l.space=w.space AND l.phase=w.phase AND l.n=(SELECT max(n) FROM log_lines m
                 WHERE m.space=w.space AND m.phase=w.phase AND m.generation=w.generation
-                AND m.kind IN ('said','ran','edited'))
+                AND m.goes_on=0 AND m.kind IN ('said','ran','edited'))
         WHERE w.space=? AND w.state='active'",
     )
     .bind(space)
@@ -149,10 +150,10 @@ impl Store {
         new: Option<Priority>,
         was: Option<Priority>,
     ) -> Result<Tapped<()>> {
-        let (table, project, id) = match of {
-            Ranks::Project(id) => ("projects", "id", id),
-            Ranks::Initiative(id) => ("initiatives", "project", id),
-            Ranks::Task(id) => ("tasks", "project", id),
+        let (table, project, id, touches) = match of {
+            Ranks::Project(id) => ("projects", "id", id, Touches::Project(id)),
+            Ranks::Initiative(id) => ("initiatives", "project", id, Touches::Initiative(id)),
+            Ranks::Task(id) => ("tasks", "project", id, Touches::Around(id)),
         };
         let what = json(&(
             "priority",
@@ -162,7 +163,7 @@ impl Store {
             was.map(Priority::name),
         ));
         let mut tx = self.write().await?;
-        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+        if let Some(earlier) = tap.earlier(&mut tx, &what, touches).await? {
             return Ok(earlier.into());
         }
         let found: Option<(String, Option<String>)> = sqlx::query_as(&format!(

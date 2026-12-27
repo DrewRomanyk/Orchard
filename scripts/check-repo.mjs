@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
@@ -135,15 +136,17 @@ function checksOnPage(page) {
   return [...table.matchAll(/^\| [^|]+ \| `([^`]+)` \|$/gm)].map(m => m[1]);
 }
 
-// A worker learns the same commands from its skill as the owner does from the page.
+// A worker learns the same commands from the repository as the owner does from the page.
 function checkCommands() {
-  const [page, skill] = ["docs/first-tasks/README.md", "packs/orchard/skills/work-on-orchard/SKILL.md"];
+  const [page, worker] = ["docs/first-tasks/README.md", "docs/first-tasks/worker.md"];
+  const skill = "packs/orchard/skills/work-on-orchard/SKILL.md";
+  assert(read(skill).includes(worker), skill + " must point to " + worker);
   const given = checksOnPage(page);
-  const blocks = [...read(skill).matchAll(/^ *```sh\n([\s\S]*?)^ *```$/gm)];
-  assert.equal(blocks.length, 1, skill + " needs one block with the commands");
+  const blocks = [...read(worker).matchAll(/^ *```sh\n([\s\S]*?)^ *```$/gm)];
+  assert.equal(blocks.length, 1, worker + " needs one block with the commands");
   const told = blocks[0][1].trim().split(/\n\s*/);
   assert(given.length > 0, page + " has to list the checks");
-  assert.deepEqual(told, given, skill + " and " + page + " have to name the same checks");
+  assert.deepEqual(told, given, worker + " and " + page + " have to name the same checks");
 }
 
 // `check.mjs --changed` must never leave out what a change can break.
@@ -164,6 +167,7 @@ function checkChoice() {
     [["contracts/waits/cases.json"], all, ["contracts"]],
     [["scripts/callers.mjs"], [], ["callers"], []],
     [["scripts/join.test.mjs"], [], ["join"], []],
+    [["scripts/tidy.test.mjs"], [], ["tidy"], []],
     [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
     [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
@@ -175,11 +179,11 @@ function checkChoice() {
     [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
     [["web/src/api/generated.ts"], [], ["page", "web"], EVERY_SPEC],
     ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
-      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"], EVERY_SPEC, EVERY_KIND]),
+      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"], EVERY_SPEC, EVERY_KIND]),
   ]) {
     const need = whatToCheck(files, uses);
     assert.deepEqual(need.rust, rust, files.join());
-    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "runners", "web"].filter(name => need[name]), others, files.join());
+    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"].filter(name => need[name]), others, files.join());
     assert.deepEqual(need.kinds, kinds.toSorted(), files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
@@ -211,6 +215,21 @@ function checkChoice() {
   }
 }
 
+// A test without the mark runs only on Linux, so a wrong mark must not be ignored in silence.
+function checkMarks() {
+  const root = process.cwd();
+  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "crates", "journeys"], { encoding: "utf8" })
+    .split("\n").filter(file => file.endsWith(".rs") && existsSync(file));
+  assert.deepEqual(wrongMarks(root, packages, files), [], "scripts/on-a-mac.mjs says how a test is marked for a Mac");
+  assert(markedPrograms(root, packages).length > 0 && taggedRuns(root).length > 0, "Nothing is marked for a Mac");
+  // Whoever changes these has to try it on a Mac.
+  const why = (...files) => whatToCheck(files, {}, undefined, file => needsAMac(root, packages, file)).mac;
+  const mac = ["crates/runner/src/sandbox/mac.rs", "crates/runner/src/group.rs", "crates/host/src/data.rs", "journeys/run-through-a-plugin.rs",
+    "runners/t3-code/leftovers.mjs", "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
+  assert.deepEqual(why(...mac, "crates/runner/src/sandbox/linux.rs", "crates/runner/tests/way_in.rs", "crates/core/src/lib.rs", "README.md"), mac);
+  assert.deepEqual(why("Cargo.lock"), ["Cargo.lock"]);
+}
+
 // Whatever changed has to be seen, or the choice above is about too little.
 function checkChanged() {
   const folder = mkdtempSync(join(tmpdir(), "orchard-changed-"));
@@ -239,6 +258,7 @@ function checkChanged() {
 checkSkills();
 checkChoice();
 checkChanged();
+checkMarks();
 checkCommands();
 checkBoundaries();
 checkDocs();

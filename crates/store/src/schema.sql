@@ -89,6 +89,10 @@ CREATE TABLE IF NOT EXISTS projects (
     lead_questions INTEGER NOT NULL DEFAULT 0,
     lead_model TEXT,
     lead_effort TEXT,
+    -- What the page proposes for new work. It permits nothing.
+    agent_account TEXT,
+    agent_model TEXT,
+    agent_effort TEXT,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, lead_account) REFERENCES accounts (space, id),
     CHECK (lead_account IS NOT NULL OR lead_starts_itself = 0)
@@ -208,7 +212,8 @@ CREATE TABLE IF NOT EXISTS publications (
 ) STRICT;
 
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
--- means that Orchard started it by itself, without a tap of the owner.
+-- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
+-- more, and only older data has it.
 CREATE TABLE IF NOT EXISTS workers (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
@@ -499,6 +504,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     runs TEXT,
     -- What its program was told besides the input.
     settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings)),
+    -- The project of its task was deleted, and another one still has the artifact.
+    task_gone INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
@@ -743,6 +750,8 @@ CREATE TABLE IF NOT EXISTS runs (
     aside_ref TEXT,
     asked_model TEXT,
     asked_effort TEXT,
+    -- As in `beforehand`, when the Host launched it. Empty also for a run from before this column.
+    signed_in TEXT,
     PRIMARY KEY (space, phase, generation),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
@@ -773,6 +782,12 @@ CREATE TABLE IF NOT EXISTS log_lines (
     -- 1 for what the program in the run's closed room printed. Its kind is 'orchard' then. A kind of
     -- its own would need this whole table anew, only for the check above.
     from_room INTEGER NOT NULL DEFAULT 0 CHECK (from_room IN (0, 1)),
+    -- 1 if this goes on where the line of kind 'said' before it ended, with nothing between them.
+    goes_on INTEGER NOT NULL DEFAULT 0 CHECK (goes_on IN (0, 1)),
+    -- What the agent's tool did, in the words of the runner's step.rs. `whole` is there if `step`
+    -- leaves out a long text.
+    step TEXT CHECK (json_valid(step)),
+    whole TEXT CHECK (json_valid(whole)),
     PRIMARY KEY (space, phase, n),
     FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation)
 ) STRICT;
@@ -1331,6 +1346,10 @@ CREATE TRIGGER IF NOT EXISTS action_rules_update AFTER UPDATE ON action_rules BE
 END;
 
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.id);
+END;
+
+CREATE TRIGGER IF NOT EXISTS projects_agent AFTER UPDATE OF agent_account, agent_model, agent_effort ON projects BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
 
@@ -1899,7 +1918,8 @@ CREATE TABLE IF NOT EXISTS members (
 -- owner takes that off the task, so nothing links it a second time.
 -- `request_title` is the title of the pull request if the commit has another one. `allowed_by` is the
 -- number of the action rule that sent it without a tap, and `sent_by` then who set that rule. Orchard
--- goes on with such a one once by itself, and after `rule_ended` only the owner does.
+-- goes on with such a one once by itself, and after `rule_ended` only the owner does. `stopped` is how many
+-- of the `tries` ended because of what the owner did meanwhile, such as a pause. They are not that once.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -1951,6 +1971,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     rule_ended INTEGER NOT NULL DEFAULT 0 CHECK (rule_ended IN (0, 1)),
     wish TEXT,
     asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1)),
+    stopped INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
@@ -2167,7 +2188,11 @@ END;
 
 -- The owner approved that phases of a task start by themselves. The newest one of a task counts. It
 -- is for one approval, the newest revision and one version of the plan, and a drop ends it too, so
--- only the other two ends are stored. `at` is a time of the one clock.
+-- only the other ends are stored. `at` is a time of the one clock.
+--
+-- One with `answers` came with the answer to that request, or sent that result back. It lets only the
+-- phase go on that this is from. `without` is what the page said then about merges that the next worker
+-- does not start with.
 CREATE TABLE IF NOT EXISTS beforehand (
     number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -2183,16 +2208,22 @@ CREATE TABLE IF NOT EXISTS beforehand (
     ended TEXT CHECK (ended IN ('taken_back', 'account', 'signed_in')),
     asked_model TEXT,
     asked_effort TEXT,
+    answers TEXT,
+    without TEXT,
+    -- What the owner took back, if `ended` is 'taken_back' and it was not this yes itself.
+    because TEXT CHECK (because IN ('budget', 'starts_from')),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS beforehand_by_task ON beforehand (space, task, number);
 
+-- `follows` is the generation of the phase's newest worker then, or 0. Any later worker uses this up.
 CREATE TABLE IF NOT EXISTS beforehand_phases (
     number INTEGER NOT NULL,
     space TEXT NOT NULL,
     phase TEXT NOT NULL,
+    follows INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (number, phase),
     FOREIGN KEY (number) REFERENCES beforehand (number),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
@@ -2221,6 +2252,37 @@ CREATE TABLE IF NOT EXISTS pauses (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS paused_once ON pauses (space, project) WHERE ended_at IS NULL;
+
+-- The owner archived the project, with the tap that began this pause. It is archived as long
+-- as the pause lasts and they did not bring it back, so whatever is out of sight is paused as well.
+CREATE TABLE IF NOT EXISTS archives (
+    pause INTEGER PRIMARY KEY,
+    back_at INTEGER,
+    back_by TEXT,
+    FOREIGN KEY (pause) REFERENCES pauses (number),
+    CHECK ((back_at IS NULL) = (back_by IS NULL))
+) STRICT;
+
+CREATE VIEW IF NOT EXISTS archived_projects AS
+SELECT p.space, p.project, p.number AS pause, p.at, p.by FROM archives r
+JOIN pauses p ON p.number = r.pause WHERE r.back_at IS NULL AND p.ended_at IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS archives_insert AFTER INSERT ON archives BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
+END;
+
+CREATE TRIGGER IF NOT EXISTS archives_update AFTER UPDATE ON archives BEGIN
+    INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
+END;
+
+-- A project that the owner deleted, until the Host has removed its folders too. `runs` names each of its
+-- runs, because their folders are called after them and nothing else knows them any more.
+CREATE TABLE IF NOT EXISTS deletions (
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    runs TEXT NOT NULL CHECK (json_valid(runs)),
+    PRIMARY KEY (space, project)
+) STRICT;
 
 -- What the owner said about one task during a pause: it goes on, or it is held again. The newest word
 -- of that pause counts.

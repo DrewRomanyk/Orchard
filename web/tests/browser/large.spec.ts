@@ -16,7 +16,13 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
     await page.goto(`${orchard.url}#/${address}`);
     await expect(page.locator("#main h1")).toBeVisible();
     await expect(page.locator("#main [aria-busy=true]")).toHaveCount(0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), address).toBeLessThanOrEqual(0);
+    const over = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(await over(), address).toBeLessThanOrEqual(0);
+    await page.evaluate(() => {
+      const [sheet] = document.styleSheets;
+      if (![...sheet!.cssRules].some(({ cssText }) => cssText.includes("Verdana"))) sheet!.insertRule("* { font-family: Verdana, 'DejaVu Sans' !important }", sheet!.cssRules.length);
+    });
+    expect(await over(), `${address}, with the wide letters of Linux`).toBeLessThanOrEqual(0);
   }
   const bar = page.locator("header[data-frame]");
   await expect(bar.getByRole("button")).toHaveCount(3);
@@ -27,40 +33,91 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
   }
 });
 
-test("with text twice as large, nothing covers the tab of a task", async ({ page, orchard }) => {
+test("on a small phone with text twice as large, a demo says so where there is room for it", async ({ page, orchard }) => {
+  only("phone");
+  await twice(page);
+  orchard.mock.demo = true;
+  await orchard.open();
+  await page.goto(`${orchard.url}#/tasks/t-guide`);
+  const bar = page.locator("header[data-frame]");
+  await expect(bar.getByRole("link", { name: /^Next/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await bar.getByRole("button", { name: /^Open the sidebar/ }).click();
+  const chip = page.getByRole("button", { name: "Demo", exact: true });
+  await expect(chip).toBeInViewport({ ratio: 1 });
+  await chip.click();
+  await expect(page.getByRole("dialog", { name: "This is a demo" })).toBeInViewport({ ratio: 1 });
+});
+
+test("on a small phone with text twice as large, the bar names the page, and a decision keeps its signs apart", async ({ page, orchard }) => {
+  only("phone");
+  await twice(page);
+  orchard.mock.artifacts.fill();
+  orchard.mock.task("t-guide").waits = [{ on: "t-late", until: "merged", says: "Build waits until “Refuse late saves from a stopped worker” is merged." }];
+  await orchard.open();
+  const name = page.locator("header[data-frame] > p");
+  for (const [address, says] of [["work", "All work"], ["projects/new", "New project"], ["threads/new", "New thread"], ["projects/prj-orchard/new", "New task"], ["projects/prj-orchard/new-initiative", "New initiative"]] as const) {
+    await page.goto(`${orchard.url}#/${address}`);
+    await expect(name).toHaveText(says);
+    expect(await name.locator("span").first().evaluate((el) => Math.max(el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight)), says).toBeLessThanOrEqual(1);
+  }
+  // The title of a thread has no end, but more of it is in sight than a letter.
+  await page.goto(`${orchard.url}#/threads/h1`);
+  await expect(page.getByRole("button", { name: "More about this thread" })).toBeVisible();
+  expect((await name.boundingBox())!.width).toBeGreaterThan(150);
+  await page.goto(`${orchard.url}#/home`);
+  const rows = page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ has: page.getByRole("link") });
+  await expect(rows.filter({ hasText: "Design" }).first()).toBeVisible();
+  await expect(rows.filter({ hasText: "Blocks 1 task" })).toHaveCount(1);
+  // The kind, the urgency and since when: none of them stands on another one.
+  const touching = await rows.evaluateAll((all) => all.flatMap((row) => {
+    // The word can stick out of its own box.
+    const kind = document.createRange();
+    kind.selectNodeContents(row.children[0]!);
+    const boxes = [kind, ...[3, 4].flatMap((n) => [...row.children[n]!.querySelectorAll(":scope > :not(.sr-only)")])].map((el) => el.getBoundingClientRect());
+    return boxes.some((a, i) => boxes.slice(i + 1).some((b) => a.left < b.right + 4 && b.left < a.right + 4 && a.top < b.bottom && b.top < a.bottom)) ? [row.textContent] : [];
+  }));
+  expect(touching).toEqual([]);
+});
+
+test("with text twice as large, nothing covers the title of the changes", async ({ page, orchard }) => {
   only("desktop");
   await twice(page);
   await page.setViewportSize({ width: 1024, height: 800 });
   await orchard.open("tasks/t-late");
-  // There is no room for two things side by side, so a link opens a tab.
-  await page.getByRole("button", { name: "See changed files" }).click();
+  await page.getByRole("button", { name: /^Changes/ }).click();
   await expect(page.getByRole("complementary")).toHaveCount(0);
-  const tab = page.getByRole("tab", { name: "Changes", selected: true });
-  const covered = () => tab.evaluate((el) => {
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveText("Changes");
+  const covered = () => title.evaluate((el) => {
     const { x, y } = el.getBoundingClientRect();
     return !el.contains(document.elementFromPoint(x + 5, y + 5));
   });
-  await expect(tab).toBeInViewport({ ratio: 1 });
+  await expect(title).toBeInViewport({ ratio: 1 });
   await expect.poll(covered).toBe(false);
 });
 
 test("what stands beside a task fills the window, also below the message that Orchard is gone", async ({ page, orchard }) => {
   only("desktop");
-  await orchard.open("tasks/t-late?beside=changes");
+  orchard.mock.artifacts.fill();
+  const log = orchard.mock.world.logs.get("t-pays-review")!;
+  for (let n = 0; n < 40; n++) log.push({ n: 100 + n, run: 1, at: new Date().toISOString(), kind: "said", text: `I looked at part ${n}.` });
+  await orchard.open("tasks/t-pays?artifact=art-pull");
   const beside = page.getByRole("complementary");
-  await expect(beside).toContainText("crates/store/src/saves.rs");
+  await expect(beside.getByRole("button", { name: "Close what is beside the task" })).toBeVisible();
   const covered = () => beside.evaluate((el) => {
     const { top, bottom } = el.getBoundingClientRect();
     const tab = el.querySelector("button")!.getBoundingClientRect();
-    return { tab: !el.contains(document.elementFromPoint(tab.x + 5, tab.y + 5)), over: Math.max(0, bottom - innerHeight), top };
+    // The page can end between two pixels, and then it scrolls one further.
+    return { tab: !el.contains(document.elementFromPoint(tab.x + 5, tab.y + 5)), over: Math.max(0, bottom - innerHeight), top: Math.ceil(top / 4) * 4 };
   });
   for (const offline of [false, true]) {
     if (offline) {
       orchard.mock.stop();
       await expect(page.getByText("Orchard is not answering.")).toBeVisible();
     }
-    await page.evaluate(() => scrollTo(0, 400));
-    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
+    // A page that is still opening can go back to its beginning.
+    await expect.poll(() => page.evaluate(() => { scrollTo(0, 400); return scrollY; })).toBeGreaterThan(100);
     await expect.poll(covered).toEqual({ tab: false, over: 0, top: offline ? 116 : 52 });
   }
 });

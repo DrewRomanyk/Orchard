@@ -28,8 +28,8 @@ const PLACES: [name: string, page: string, words: string][] = [
   ["Time in 12 or 24 hours", "settings", "settings clock"],
   ["Sign out", "settings", "settings log out leave"],
   ["Accounts", "accounts", "settings budget limit agent"],
-  ["Packs and bundles", "packs", "settings skills workflows"],
-  ["Kinds of artifacts", "kinds", "settings artifact pull request flag panel program folder"],
+  ["Workflows", "packs", "settings skills packs bundles"],
+  ["Artifact types", "kinds", "settings kinds artifact pull request flag panel program folder"],
   ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation disconnect"],
   ["All projects", "projects", "settings list repositories"],
 ];

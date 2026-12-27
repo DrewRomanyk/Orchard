@@ -720,14 +720,25 @@ async fn nothing_goes_on_by_itself_that_the_owner_did_not_allow() -> Result<()> 
         );
     }
     let project = desk.projects("home").await?.remove(0).id;
+    let then = async || desk.continues_when_it_goes_on("home", &project).await;
+    assert_eq!(then().await?, [], "nothing holds it back");
+    let ready = desk.to_continue("home").await?;
     let pause = desk.pause(tap("home"), &project, 0, Running::MayFinish);
     done(pause.await?);
     assert_eq!(desk.to_continue("home").await?, []);
+    assert_eq!(then().await?, ready, "the end of the pause lets it go on");
+    for (may, was) in [(false, true), (true, false)] {
+        let set = desk.set_balanced(tap("home"), &ready[0].account, may, was);
+        done(set.await?);
+        let named = then().await?.len();
+        assert_eq!(named, usize::from(may), "on Ask me it waits for a tap");
+    }
     let paused = Err(Refusal::Handoff(Blocked::Paused));
     assert_eq!(desk.go_on(&worker).await?, paused);
     let number = desk.projects("home").await?.remove(0).pause.number;
     let shown = PauseShown { number, pace: 0 };
     done(desk.choose_task(tap("home"), &task, shown).await?);
+    assert_eq!(then().await?, [], "it goes on already");
     assert!(desk.go_on(&worker).await?.is_ok());
     Ok(())
 }

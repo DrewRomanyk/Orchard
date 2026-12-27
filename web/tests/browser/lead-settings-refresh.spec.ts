@@ -3,7 +3,7 @@ import { test, expect, type Orchard } from "./orchard.ts";
 const kept = { at: "2026-12-23T10:17:00Z", why: "The tool took too long." };
 
 async function settings(orchard: Orchard, page: import("@playwright/test").Page) {
-  await orchard.open("projects/prj-pack");
+  await orchard.open("projects/prj-pack/settings");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   return page.locator(".panel").filter({ hasText: "Who sees questions first?" });
 }
@@ -34,7 +34,7 @@ for (const slow of [true, false]) {
     Object.assign(mock.world.accounts[0]!, { available: false, why: "Still waiting.", budget: "not_set" });
     const panel = await settings(orchard, page);
     const choice = panel.getByRole("radio", { name: /Codex/ });
-    const selected = panel.getByRole("radio", { name: /Claude Code/ });
+    const selected = panel.getByRole("radio", { name: /^Claude Code/ });
     await expect(choice).toBeDisabled();
     await expect(selected).toBeChecked();
     mock.slow = 500;

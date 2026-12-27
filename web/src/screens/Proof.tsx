@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "cn";
 import type { Evidence, EvidenceFile } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -27,25 +27,21 @@ const SIGNS = 100_000;
 /**
  * What a worker shows of its result. It is the worker's word and never a check, so it stands under a line that says
  * whose it is. All of it comes from an agent: a page only ever runs in a closed frame, and anything else only as a
- * picture, a video or text. `tryIt` is one more way to see the result, and stands with the first thing that can be seen.
+ * picture, a video or text.
  */
-export function Proof({ evidence, tryIt }: { evidence: Evidence[]; tryIt?: ReactNode }) {
+export function Proof({ evidence }: { evidence: Evidence[] }) {
   const id = useId();
   const all = showsOf(evidence);
   const [more, setMore] = useState(false);
   const [large, setLarge] = useState<{ n: number; run: boolean }>();
-  if (!all.length && !tryIt) return null;
+  if (!all.length) return null;
   const shown = more ? all : all.slice(0, FIRST);
-  const seen = tryIt ? shown.findIndex(({ file: { sort } }) => sort === "picture" || sort === "page" || sort === "video") : -1;
   return (
     <section aria-labelledby={id} className="@container grid grid-cols-[minmax(0,1fr)] gap-2">
-      <h5 id={id} className="text-sm font-semibold text-muted-foreground">{all.length ? "What the worker shows" : "See it yourself"}</h5>
-      {all.length > 0 && (
-        <ul className={cn("grid list-none grid-cols-[minmax(0,1fr)] gap-3", all.length > 1 && "@xl:grid-cols-2", all.length === 2 && "@xl:grid-cols-[1.45fr_1fr]")}>
-          {shown.map((one, n) => <Card key={one.file.id} one={one} tryIt={n === seen && tryIt} onLarge={(run = false) => setLarge({ n, run })} />)}
-        </ul>
-      )}
-      {tryIt && seen < 0 && <div className="flex min-h-11 items-center gap-2.5 rounded-lg border border-border px-3 py-1"><span className="min-w-0 flex-1">The page of this project</span>{tryIt}</div>}
+      <h3 id={id} className="font-semibold">What the worker shows</h3>
+      <ul className={cn("grid list-none grid-cols-[minmax(0,1fr)] gap-3", all.length > 1 && "@xl:grid-cols-2", all.length === 2 && "@xl:grid-cols-[1.45fr_1fr]")}>
+        {shown.map((one, n) => <Card key={one.file.id} one={one} onLarge={(run = false) => setLarge({ n, run })} />)}
+      </ul>
       {all.length > shown.length && <Button variant="outline" className="justify-self-start" onClick={() => setMore(true)}>Show {all.length - shown.length} more</Button>}
       {large && all[large.n] && <Large all={all} one={all[large.n]!} n={large.n} run={large.run} onMove={(n) => setLarge({ n, run: false })} onClose={() => setLarge(undefined)} />}
     </section>
@@ -53,7 +49,7 @@ export function Proof({ evidence, tryIt }: { evidence: Evidence[]; tryIt?: React
 }
 
 /** Its height never depends on what the file turns out to be, so nothing below moves when it arrives. */
-function Card({ one, tryIt, onLarge }: { one: Shows; tryIt: ReactNode; onLarge: (run?: boolean) => void }) {
+function Card({ one, onLarge }: { one: Shows; onLarge: (run?: boolean) => void }) {
   const id = useId();
   const { file, claim } = one;
   const open = { "aria-label": "See it large:", "aria-labelledby": `${id}-open ${id}`, id: `${id}-open` };
@@ -70,7 +66,6 @@ function Card({ one, tryIt, onLarge }: { one: Shows; tryIt: ReactNode; onLarge: 
       </div>
       <div className="flex min-h-11 flex-1 items-center gap-2 border-t border-border py-1 pr-1.5 pl-3 text-sm">
         <p id={id} className="line-clamp-2 min-w-0 flex-1" title={plain(claim)}><Inert text={claim} /></p>
-        {tryIt}
         {file.sort !== "page" && file.sort !== "picture" && <Button {...open} variant="ghost" size="icon" onClick={() => onLarge()}><Larger /></Button>}
       </div>
     </li>

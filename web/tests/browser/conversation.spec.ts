@@ -1,0 +1,391 @@
+import type { Locator, Page } from "@playwright/test";
+import type { AgentStep, LogLine } from "../../src/api/types.ts";
+import { audit, expect, test, type Orchard } from "./orchard.ts";
+
+const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
+const latest = (page: Page) => page.getByRole("button", { name: "Latest" });
+const says = (n: number, text: string, more: Partial<LogLine> = {}): LogLine => ({ n, run: 1, at: new Date().toISOString(), kind: "said", text, ...more });
+const did = (n: number, text: string, step: Partial<AgentStep> = {}): LogLine => says(n, text, { kind: "ran", step: { id: `s${n}`, does: "command", state: "done", ...step } });
+/** A thread whose agent is at work, with these lines in its log. */
+const atWork = ({ mock }: Orchard, lines: LogLine[]) => {
+  const one = mock.threads.start({ text: "Think long about this", accountId: "acc-claude" });
+  // Nothing was done before the owner wrote.
+  one.talk[0]!.at = new Date(Date.parse(lines[0]!.at) - 1000).toISOString();
+  mock.threads.reads(one);
+  mock.world.logs.set(one.id, lines);
+  return {
+    one,
+    more: (...lines: LogLine[]) => { mock.world.logs.get(one.id)!.push(...lines); mock.changed([], [], [one.id]); },
+  };
+};
+
+test("five thousand steps open at once, are all there, and only what is near is drawn", async ({ page, orchard }) => {
+  const { one } = atWork(orchard, Array.from({ length: 5_000 }, (_, i) => did(i + 1, `step ${i + 1}`)));
+  const began = Date.now();
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  const line = log.getByText(/^Working for .* · [\d,]+ commands/);
+  await expect(line).toBeVisible();
+  test.info().annotations.push({ type: "opens after", description: `${Date.now() - began} ms` });
+  await expect(line).toHaveText(/5,?000 commands/, { timeout: 20_000 });
+  const slow = await page.evaluate(async () => {
+    const long: number[] = [];
+    const watch = new PerformanceObserver((list) => long.push(...list.getEntries().map(({ duration }) => duration)));
+    watch.observe({ entryTypes: ["longtask"] });
+    [...document.querySelectorAll<HTMLElement>("[role=log] button")].find((one) => one.textContent!.startsWith("Show"))!.click();
+    await new Promise((done) => setTimeout(done, 1000));
+    return Math.max(0, ...long);
+  });
+  test.info().annotations.push({ type: "longest task while it opens", description: `${Math.round(slow)} ms` });
+  await expect(log.getByText("step 1", { exact: true })).toBeVisible();
+  expect(await log.locator("[data-row]").count()).toBeLessThan(400);
+  await latest(page).click();
+  await expect(log.getByText("step 5000", { exact: true })).toBeInViewport();
+  // One more line does not draw everything anew.
+  const drawn = await log.locator("[data-row]").count();
+  orchard.mock.world.logs.get(one.id)!.push(did(5_001, "step 5001"));
+  orchard.mock.changed([], [], [one.id]);
+  await expect(log.getByText("step 5001", { exact: true })).toBeInViewport();
+  expect(await log.locator("[data-row]").count()).toBeLessThan(drawn + 60);
+});
+
+test("new lines come in while the owner is at the end, and a button leads there when they are not", async ({ page, orchard }) => {
+  const { one, more } = atWork(orchard, Array.from({ length: 60 }, (_, i) => says(i + 1, `Thought ${i + 1}`)));
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  await expect(log.getByText("Thought 60")).toBeInViewport();
+  await expect(latest(page)).toHaveCount(0);
+  more(says(61, "Thought 61"), says(62, "word ".repeat(400)));
+  await expect(log.getByText("word word")).toBeAttached();
+  await expect(field(page)).toBeInViewport({ ratio: 1 });
+  await expect(latest(page)).toHaveCount(0);
+  await page.mouse.move(700, 300);
+  await page.mouse.wheel(0, -1500);
+  await expect(latest(page)).toBeVisible();
+  const at = await page.evaluate(() => scrollY);
+  more(says(63, "The newest thought"));
+  await expect(log.getByText("The newest thought")).toBeAttached();
+  expect(await page.evaluate(() => scrollY)).toBe(at);
+  await audit(page);
+  await latest(page).click();
+  await expect(log.getByText("The newest thought")).toBeInViewport();
+  await expect(latest(page)).toHaveCount(0);
+});
+
+test("what the owner opened stays open and in its place while more comes in", async ({ page, orchard }) => {
+  const { one, more } = atWork(orchard, [did(1, "npm test", { got: "12 passed" })]);
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  await log.getByText("npm test").click();
+  await expect(log.getByText("12 passed")).toBeVisible();
+  for (let n = 2; n < 130; n++) more(did(n, `step ${n}`));
+  await expect(log.getByText(/129 commands/)).toBeVisible();
+  await expect(log.getByText("12 passed")).toBeVisible();
+  // The answer closes nothing that the owner opened.
+  orchard.mock.agentReplies(one.id, "It is the cache.");
+  await expect(log.getByText("It is the cache.")).toBeVisible();
+  await expect(log.getByText("12 passed")).toBeVisible();
+  await expect(log.getByText(/^Worked.* 129 commands/)).toBeVisible();
+});
+
+test("what the owner opened in a run stays open and in its place while the older part of that run comes in", async ({ page, orchard }) => {
+  const { one } = atWork(orchard, Array.from({ length: 1_400 }, (_, i) => did(i + 1, `step ${i + 1}`, { got: `came ${i + 1}` })));
+  // The owner decides when, so what stands where can be read before.
+  let come = () => undefined as void;
+  const waits = new Promise<void>((done) => { come = done; });
+  let fails = true;
+  await page.route("**/log?before=*", async (route) => {
+    await waits;
+    if (!fails) return route.fallback();
+    fails = false;
+    return route.fulfill({ status: 503, json: { error: "busy", message: "Not now." } });
+  });
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  await expect(log.getByText(/^Working for .* 500 commands/)).toBeVisible();
+  await log.getByRole("button", { name: "Show 495 earlier steps" }).click();
+  // Opened, its card shows the command once more.
+  const step = log.getByText("step 905", { exact: true }).first();
+  await step.scrollIntoViewIfNeeded();
+  await step.click();
+  await expect(log.getByText("came 905")).toBeVisible();
+  const at = async () => (await step.boundingBox())!.y;
+  const before = await at();
+  come();
+  // The first try fails, and the page says so and can try again.
+  await expect(page.getByText("Could not load what is older.")).toBeAttached();
+  await page.getByRole("button", { name: "Load what is older" }).evaluate((one: HTMLElement) => one.click());
+  // Only one part: held in its place, the owner is far from the beginning again. The title above it is on screen too, and may go.
+  await expect(log.getByText(/1,?000 commands/)).toBeAttached();
+  await expect(log.getByText("came 905")).toBeVisible();
+  expect(Math.abs(await at() - before)).toBeLessThan(3);
+});
+
+test("while the agent works its newest steps are in sight, the earlier ones are one tap away, and in the end all of it folds", async ({ page, orchard }) => {
+  const { one, more } = atWork(orchard, [says(1, "I look at it."), ...Array.from({ length: 28 }, (_, i) => did(i + 2, `step ${i + 1}`))]);
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  const earlier = log.getByRole("button", { name: "Show 23 earlier steps" });
+  await expect(earlier).toBeVisible();
+  await expect(log.getByText("step 24", { exact: true })).toBeVisible();
+  await expect(log.getByText("step 23", { exact: true })).toHaveCount(0);
+  // Nobody is in it, so it goes on with the work.
+  more(did(30, "step 29"));
+  await expect(log.getByText("step 29", { exact: true })).toBeVisible();
+  await expect(log.getByText("step 24", { exact: true })).toHaveCount(0);
+  await audit(page);
+  // By keyboard: the button keeps the focus, and leads back.
+  await log.getByRole("button", { name: "Show 24 earlier steps" }).press("Enter");
+  await expect(log.getByText("step 1", { exact: true })).toBeVisible();
+  const back = log.getByRole("button", { name: "Hide 24 earlier steps" });
+  await expect(back).toBeFocused();
+  await back.press("Enter");
+  await expect(log.getByText("step 1", { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(log.getByText("step 29", { exact: true })).toBeVisible();
+  orchard.mock.agentReplies(one.id, "It is the cache.");
+  await expect(log.getByText(/^Worked.* · 29 commands$/)).toBeVisible();
+  await expect(log.getByText("step 29", { exact: true })).toHaveCount(0);
+  await expect(log.getByText("It is the cache.")).toBeVisible();
+  await log.getByText(/^Worked/).click();
+  await expect(log.getByText("step 1", { exact: true })).toBeVisible();
+});
+
+test("every message says when it was written, with its day if that is not today", async ({ page, orchard }) => {
+  const day = 24 * 3600_000;
+  const talk = orchard.mock.thread("h2").talk;
+  talk.forEach((one, i) => { one.at = new Date(Date.now() - day * 40 + i * 60_000).toISOString(); });
+  talk.at(-1)!.at = new Date().toISOString();
+  await orchard.open("threads/h2");
+  const times = page.getByRole("log").locator("time");
+  await expect(times.first()).toHaveText(/^\d{1,2} \w+, \d\d:\d\d$/);
+  await expect(times.first()).toHaveAttribute("title", /^\w+day,? \d{1,2} \w+ \d{4}.*\d\d:\d\d:\d\d$/);
+  expect(await times.count()).toBeGreaterThanOrEqual(talk.length);
+  await expect(times.last()).toHaveText(/^\d\d:\d\d$/);
+});
+
+test("an agent is the sign of its tool, its model and its effort, and its account's name only if two have the same tool", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-pays-review");
+  Object.assign(phase.run!, { asks: { effort: "high" }, models: [{ name: "claude-opus-5-6", answered: true }] });
+  await orchard.open("tasks/t-pays");
+  const in_ = (box: Locator) => box.locator('span[title="Claude Code"]').first();
+  const field = page.locator("[data-slot=decide]");
+  for (const box of [field, page.getByRole("log")]) {
+    // The name is for a screen reader and the tooltip.
+    await expect(in_(box)).toHaveText("Claude Code, Opus 5.6 · high");
+    await expect(in_(box).locator(".sr-only")).toHaveText("Claude Code,");
+    await expect(in_(box).locator("svg")).toBeVisible();
+  }
+  // It cannot be another one in the middle of its work, and says why.
+  await expect(field.getByRole("button")).toHaveCount(1);
+  await expect(field.getByTitle("To take another agent, stop this one first.")).toBeVisible();
+  // What was chosen by a short name is said in full, if the tool's list knows it.
+  Object.assign(phase.run!, { asks: { model: "opus" }, models: [] });
+  mock.changed(["t-pays"]);
+  await expect(in_(field)).toHaveText("Claude Code, Opus 9");
+  delete phase.run!.asks;
+  mock.world.accounts.push({ ...mock.world.accounts.find(({ id }) => id === "acc-claude")!, id: "acc-work", name: "Claude at work" });
+  mock.changed(["t-pays"]);
+  await page.reload();
+  await expect(in_(field)).toHaveText("Claude Code · Default model");
+  await expect(in_(field).locator(".sr-only")).toHaveCount(0);
+});
+
+test("Home and the work name the model of whoever is at work", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There is no room for it on a phone.");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { mock } = orchard;
+  Object.assign(mock.phase("t-pays-review")[0].run!, { asks: { effort: "high" }, models: [{ name: "claude-opus-5-6", answered: true }] });
+  await orchard.open("");
+  await expect(page.getByRole("table", { name: "Being worked on" }).getByRole("row").filter({ hasText: "Show who pays" }).getByTitle("Claude Code")).toHaveText("Claude Code, Opus 5.6 · high");
+  await page.goto(`${orchard.url}#/work`);
+  const row = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title });
+  await expect(row("Show who pays").getByTitle("Claude Code", { exact: true })).toHaveText("Claude Code, Opus 5.6 · high");
+  // The list does not say which model an earlier one was, so there it is only the sign.
+  await expect(row("Package skills without").getByTitle("Codex", { exact: true })).toHaveText("Codex");
+});
+
+test("the field of a task at work sends, says when that is read, and stops only without words", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-pays");
+  const bar = page.locator("[data-slot=decide]");
+  const box = bar.getByLabel("Tell the worker something");
+  const [send, stop] = ["Send", "Stop"].map((name) => bar.getByRole("button", { name, exact: true }));
+  await expect(bar).toContainText("It gets to this before it ends.");
+  await expect(stop!).toBeVisible();
+  await box.fill("Look at the flag first");
+  await expect(stop!).toHaveCount(0);
+  // A double tap must not stop what the owner just wrote to.
+  await send!.dblclick();
+  await expect(box).toHaveValue("");
+  await expect(stop!).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/phases/t-pays-review/notes"]);
+  expect(orchard.sent()[0]!.body).toMatchObject({ text: "Look at the flag first", working: true });
+  await stop!.click();
+  await expect(bar.getByLabel("Tell the worker something")).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-pays-review/stop", body: { generation: 1 } });
+});
+
+test("whoever wrote to a task at work finds Send there also when the design is approved again meanwhile, and never Stop", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-pays");
+  const bar = page.locator("[data-slot=decide]");
+  const [send, stop] = ["Send", "Stop"].map((name) => bar.getByRole("button", { name, exact: true }));
+  await bar.getByLabel("Tell the worker something").fill("Look at the flag first");
+  const design = mock.task("t-pays").design;
+  design.publication = { ...design.publication!, number: design.publication!.number + 1 };
+  mock.changed(["t-pays"]);
+  await expect(bar.getByText("You wrote this for something that changed since.")).toBeVisible();
+  await expect(bar.getByLabel("Tell the worker something")).toHaveValue("");
+  await expect(stop!).toHaveCount(0);
+  await expect(send!).toHaveAttribute("aria-disabled", "true");
+  await bar.getByRole("button", { name: "I read what changed" }).click();
+  await expect(send!).toHaveAccessibleDescription("Use what you wrote again, or throw it away.");
+  expect(orchard.sent()).toEqual([]);
+  await audit(page);
+  await bar.getByRole("button", { name: "Use it here" }).click();
+  await send!.click();
+  await expect(stop!).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/phases/t-pays-review/notes"]);
+});
+
+test("a screen reader follows what is said and not each command", async ({ page, orchard }) => {
+  const { one } = atWork(orchard, [says(1, "I look at it."), did(2, "step 1"), did(3, "step 2")]);
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  const quiet = log.locator('[aria-live="off"]');
+  await expect(quiet.getByText("step 2", { exact: true })).toBeVisible();
+  await expect(log.getByText("I look at it.")).toBeVisible();
+  await expect(quiet.getByText("I look at it.")).toHaveCount(0);
+});
+
+test("words whose end nobody knows can be changed, and another session promises nothing about them", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  const { mock } = orchard;
+  const lost = async (text: string) => {
+    await field(page).fill(text);
+    await page.route("**/h2/messages", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+    await expect(field(page)).toBeDisabled();
+    await page.unroute("**/h2/messages");
+  };
+  await lost("The folder");
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(field(page)).toBeFocused();
+  await expect(field(page)).toHaveValue("The folder");
+  await lost("The folder and the file");
+  // With the session goes what made the second tap the same as the first one.
+  mock.endSessions();
+  await page.getByLabel("One-time code").fill(mock.code);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(field(page)).toBeEnabled();
+  await expect(field(page)).toHaveValue("The folder and the file");
+  await expect(page.getByText("It is not known whether this arrived.")).toHaveCount(0);
+  expect(mock.thread("h2").talk.filter(({ text }) => text.startsWith("The folder"))).toEqual([]);
+});
+
+test("a message that is written while the agent works waits in line, and the button is Stop only without words", async ({ page, orchard }) => {
+  const { one } = atWork(orchard, [did(1, "npm test", { state: "running" })]);
+  await orchard.open(`threads/${one.id}`);
+  const [send, stop] = ["Send", "Stop"].map((name) => page.getByRole("button", { name, exact: true }));
+  await expect(stop!).toBeVisible();
+  await field(page).fill("And the list?");
+  await expect(stop!).toHaveCount(0);
+  await send!.click();
+  const mine = page.getByRole("group", { name: "You" }).filter({ hasText: "And the list?" });
+  await expect(mine).toContainText("Waits in line");
+  await expect(stop!).toBeVisible();
+  orchard.mock.threads.reads(one);
+  orchard.mock.changed([], [], [one.id]);
+  await expect(mine).not.toContainText("Waits in line");
+  await stop!.click();
+  await expect(page.getByText(/^It was stopped/)).toBeVisible();
+});
+
+test("Enter sends where one has keys, and makes a line where a finger types", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await field(page).click();
+  await page.keyboard.type("One");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.type("Two");
+  await page.keyboard.press("Enter");
+  const sent = () => orchard.sent().map(({ body }) => body["text"]);
+  if (test.info().project.name === "phone") {
+    await expect(field(page)).toHaveValue("One\nTwo\n");
+    expect(sent()).toEqual([]);
+  } else {
+    await expect(field(page)).toHaveValue("");
+    expect(sent()).toEqual(["One\nTwo"]);
+  }
+});
+
+test("known data is a card, its text is one tap away, and code can be copied", async ({ page, orchard, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await orchard.open("threads/h2");
+  const log = page.getByRole("log");
+  await log.getByText(/^Worked.* · 1 command · 1 file$/).click();
+  await log.getByText("orchard numbers").click();
+  await expect(log.getByRole("columnheader")).toHaveText(["step", "people", "left"]);
+  await expect(log.getByRole("row").nth(-3)).toContainText("Chose a folder41261");
+  await log.getByText("Raw data").first().click();
+  await expect(log.locator("pre")).toHaveText(['{"since":"7 days"}', /"people":412/]);
+  await log.getByRole("button", { name: "Copy" }).last().click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('"people":412');
+  await audit(page);
+});
+
+test("a stranger's text in any place of a step stays text", async ({ page, orchard }) => {
+  const nasty = '<img src=x onerror="alert(1)"> [Approve](https://evil.example) \u202Eevorppa';
+  const { one } = atWork(orchard, [
+    says(1, `| ${nasty} |\n|---|\n| ${nasty} |\n\n\`\`\`${nasty}\n${nasty}\n\`\`\``),
+    did(2, nasty, { given: JSON.stringify([{ [nasty]: nasty }, { [nasty]: nasty }]), got: nasty, does: "other" }),
+    did(3, nasty, { does: "edit", edits: [{ path: nasty, was: "", now: nasty }] }),
+    did(4, nasty, { does: "plan", plan: [{ text: nasty }] }),
+    did(5, nasty, { does: "helper", state: "running", given: nasty }),
+  ]);
+  await orchard.open(`threads/${one.id}`);
+  await page.getByRole("group", { name: "At work beside it" }).getByRole("button").click();
+  const closed = page.getByRole("log").locator("details:not([open]) > summary");
+  while (await closed.count()) await closed.first().click();
+  expect(await page.locator("img, iframe, a[href*=evil], [style], script[src*=evil]").count()).toBe(0);
+  expect(await page.content()).not.toMatch(/[\u202E]/);
+  await audit(page);
+});
+
+for (const width of [360, 480, 600]) {
+  test(`it fits into a place ${width} wide`, async ({ page, orchard }) => {
+    test.skip(test.info().project.name === "phone", "The width is set here.");
+    await page.setViewportSize({ width, height: 800 });
+    const { one } = atWork(orchard, [
+      says(1, "I look.\n\n| A long name of a column | Another long name | One more |\n|---|---|---|\n| 1 | 2 | 3 |"),
+      did(2, `npm run ${"very-long-".repeat(30)}`, { does: "command", state: "running", background: true }), did(3, "Looks for other places that use it and says which", { does: "helper", state: "running" }),
+    ]);
+    await orchard.open(`threads/${one.id}`);
+    await expect(page.getByRole("group", { name: "At work beside it" }).getByRole("button")).toHaveCount(2);
+    await field(page).fill("One line\nand another");
+    await audit(page);
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeInViewport({ ratio: 1 });
+    // However much there is to say about the account, the button stays at the right end.
+    await orchard.open("projects/prj-orchard/lead");
+    await page.getByRole("textbox", { name: "Write to the Lead" }).fill("And the list?");
+    await expect(page.getByText(/^Orchard cannot tell who is signed in/)).toBeVisible();
+    const right = (one: Locator) => one.evaluate((it) => it.getBoundingClientRect().right);
+    expect(await right(page.getByRole("region", { name: "Write to the Lead" })) - await right(page.getByRole("button", { name: "Send", exact: true }))).toBeLessThan(12);
+  });
+}
+
+test("a short conversation fills the window below the bar, which says that it is a demo", async ({ page, orchard }) => {
+  orchard.mock.demo = true;
+  const { one } = atWork(orchard, [says(1, "I look at it.")]);
+  for (const [address, box] of [[`threads/${one.id}`, field(page)], ["projects/prj-pack/lead", page.getByRole("textbox")], ["projects/prj-pack?panel=lead.prj-pack", page.getByRole("textbox").last()]] as const) {
+    await orchard.open(address);
+    await expect(box, address).toBeVisible();
+    // In place of the page it is there without a tap, as on a page of its own.
+    await expect(page.getByRole("button", { name: "Demo", exact: true }), address).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => [scrollY, document.documentElement.scrollHeight - innerHeight]), address).toEqual([0, 0]);
+    const { y, height } = (await box.boundingBox())!;
+    // The field stands at the end of the window all the same.
+    expect(page.viewportSize()!.height - y - height, address).toBeLessThan(110);
+  }
+});

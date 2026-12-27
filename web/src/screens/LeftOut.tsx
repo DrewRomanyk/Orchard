@@ -1,15 +1,13 @@
 import * as paths from "../api/paths.ts";
 import type { BringBack, LeaveOut, Task, WaitLine } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
-import { Act, More, When } from "../ui/parts.tsx";
+import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { list, short } from "../ui/words.ts";
 import { delivered } from "./Drop.tsx";
-import { approved, designChanged, LEFT_OUT } from "./facts.ts";
+import { approved, designChanged, LEFT_OUT, leftOut } from "./facts.ts";
 import { ToTask, useOthers } from "./Waits.tsx";
-
-const HEAD = "left-out";
 
 interface Waiting { id: string; title: string; waits: Pick<WaitLine, "until" | "says">[] }
 
@@ -26,14 +24,10 @@ function useWaiting(task: Task): Waiting[] | undefined {
 /** Whether the accepted result is merged, as far as anybody knows. */
 const wasMerged = (task: Task) => task.plan.merged.includes(delivered(task) ?? "");
 
-/** The way on without the last phases, if those only read, and what the owner said about them. */
-export function LeftOutPart({ task }: { task: Task }) {
-  if (task.stage === "dropped") return null;
-  if (task.leftOut) return <Without key={task.leftOut.id} task={task} left={task.leftOut} />;
-  return task.rest ? <GoOn task={task} rest={task.rest} /> : null;
-}
+/** The names of the phases that the owner can go on without now. */
+export const restOf = (task: Task): string | undefined => task.rest && list(task.phaseDetails.filter((p) => task.rest!.phaseIds.includes(p.id)).map((p) => p.name));
 
-function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
+export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
   const change = useChange();
   const waiting = useWaiting(task);
   const last = task.phaseDetails.find((p) => p.result?.id === rest.resultId);
@@ -46,7 +40,6 @@ function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
   const names = list(phases.map((p) => p.name));
   const title = <>Go on without <Inert text={names} /></>;
   return (
-    <More title={title}>{() => (
       <>
         <p>No agent does <Inert text={names} />. The task then counts as accepted with the result of <Inert text={last?.name ?? "the phase before"} />{last?.result && <> at <code>{short(last.result.commit)}</code></>}. The task says that {phases.length === 1 ? "this was" : "these were"} left out, and so does the text that Orchard proposes for a pull request.</p>
         <p>You can bring {phases.length === 1 ? "it" : "them"} back until something of the task was sent or merged.</p>
@@ -60,34 +53,29 @@ function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"]> }) {
         )}
         <Act change={change} shown={shown} onAct={(was) =>
           void change.send<Task, LeaveOut>(paths.task(task.id) + "/leave-out", { rest: was.rest }, {
-            say: `You went on without ${names}`, shows: paths.read.task(task.id), focus: HEAD,
+            say: `You went on without ${names}`, shows: paths.read.task(task.id), focus: `phase-${was.rest.phaseIds[0]}`,
           })}><span>{title}</span></Act>
       </>
-    )}</More>
   );
 }
 
-function Without({ task, left }: { task: Task; left: NonNullable<Task["leftOut"]> }) {
+/** The names of the phases that the owner went on without and can bring back. Not once something was sent or merged like this. */
+export const comesBack = (task: Task): string | undefined =>
+  (task.leftOut && !task.leftOut.sent && !wasMerged(task) && task.stage !== "dropped" ? list(leftOut(task)!.phases) : undefined);
+
+export function BringItBack({ task, left }: { task: Task; left: NonNullable<Task["leftOut"]> }) {
   const change = useChange();
-  const phases = task.phaseDetails.filter((p) => left.phaseIds.includes(p.id));
-  const names = list(phases.map((p) => p.name));
+  const { phases } = leftOut(task)!;
   const it = phases.length === 1 ? "it" : "them";
   const shown = useShown({ id: left.id }, { id: LEFT_OUT });
   return (
-    <section className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 border-t border-border pt-4 font-sans text-base" aria-labelledby={HEAD}>
-      <h3 id={HEAD} tabIndex={-1} className="font-semibold">Accepted, without <Inert text={names} /></h3>
-      <p>No agent did <Inert text={names} />. <Inert text={left.by} /> went on without {it}, <When at={left.at} />.</p>
-      {left.sent ? <p className="text-muted-foreground">Something of the task was sent like this, or can have been. So you cannot bring {it} back, unless you reopen the phase before.</p>
-        : wasMerged(task) ? <p className="text-muted-foreground">It is merged like this. So you cannot bring {it} back. What is still to do needs another task.</p> : (
-        <>
-          {task.waitedForBy.length > 0 && <p>If you bring {it} back, whatever waits until this task is accepted waits again. A worker that has begun goes on.</p>}
-          {task.startsBefore && <p>Nothing starts by itself with that, also not what you let start before. You can let it start again.</p>}
-          <Act change={change} shown={shown} onAct={(was) =>
-            void change.send<Task, BringBack>(paths.task(task.id) + "/bring-back", { leftOut: was.id }, {
-              say: `${names} ${phases.length === 1 ? "is" : "are"} back. Nothing has started.`, shows: paths.read.task(task.id), focus: `phase-${phases[0]?.id}`,
-            })}><span>Bring {it} back</span></Act>
-        </>
-      )}
-    </section>
+    <>
+      <p>An agent can do {it} then.{task.startsBefore && " Nothing starts by itself with that, also not what you let start before. You can let it start again."}</p>
+      {task.waitedForBy.length > 0 && <p>Whatever waits until this task is accepted waits again. A worker that has begun goes on.</p>}
+      <Act change={change} shown={shown} onAct={(was) =>
+        void change.send<Task, BringBack>(paths.task(task.id) + "/bring-back", { leftOut: was.id }, {
+          say: `${list(phases)} ${phases.length === 1 ? "is" : "are"} back. Nothing has started.`, shows: paths.read.task(task.id), focus: `phase-${left.phaseIds[0]}`,
+        })}><span>Bring {it} back</span></Act>
+    </>
   );
 }

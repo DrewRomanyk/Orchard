@@ -10,7 +10,7 @@ import { cn } from "cn";
  */
 export function Segmented<T extends string>({ className, options, value, onValueChange, ...names }: {
   className?: string;
-  options: Record<T, ReactNode>;
+  options: Partial<Record<T, ReactNode>>;
   value: T;
   onValueChange: (value: T) => void;
 } & ({ "aria-label": string } | { "aria-labelledby": string; "aria-describedby"?: string })) {

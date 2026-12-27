@@ -57,7 +57,7 @@ export function Panel({ artifact, kind, asks }: { artifact: Artifact; kind: Pick
   return (
     <section aria-label={`Panel by ${kind.id}`} className="grid grid-cols-[minmax(0,1fr)] overflow-clip rounded-lg border border-input">
       <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-border bg-muted py-0.5 pr-1 pl-3 text-xs text-muted-foreground">
-        <p className="min-w-0 flex-1 py-1">Panel by <b className="font-semibold text-foreground"><Inert text={kind.id} /></b>. It cannot decide anything.</p>
+        <p className="min-w-0 flex-1 py-1">Panel by <b className="font-semibold text-foreground"><Inert text={kind.id} /></b></p>
         {!closed && <span className="flex">
           <Button variant="ghost" size="sm" className={cn(!large && !more && "invisible")} onClick={() => setLarge(!large)}>{large ? "Smaller" : "Larger"}</Button>
           <Button variant="ghost" size="sm" aria-label="Close the panel" onClick={() => close("closed")}>Close</Button>

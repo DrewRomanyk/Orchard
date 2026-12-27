@@ -67,6 +67,9 @@ test("Escape and the close button give the focus back, and the keys work while o
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
   } else {
+    // The name of the form needs the room of the button, so there only the keys and the sidebar have the search.
+    await expect(page.locator("header[data-frame]").getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
+    await page.goto(`${orchard.url}#/work`);
     const inBar = page.locator("header[data-frame]").getByRole("button", { name: "Search", exact: true });
     await inBar.click();
     await expect(page.getByRole("combobox", { name: "Search" })).toBeFocused();
@@ -83,7 +86,7 @@ test("settings and new things are found too", async ({ page, orchard }) => {
   await orchard.open("tasks/t-council");
   await expect(title(page)).toHaveText("Say when a council is worth it");
   // One search right after the other: nothing of the last one is left.
-  for (const [words, row, heading] of [["24 hours", "Time in 12 or 24 hours", "Settings"], ["bundles", "Packs and bundles", "Packs and bundles"], ["add task", "New task", "New task"]] as const) {
+  for (const [words, row, heading] of [["24 hours", "Time in 12 or 24 hours", "Settings"], ["bundles", "Workflows", "Workflows"], ["add task", "New task", "New task"]] as const) {
     await page.keyboard.press("ControlOrMeta+k");
     await page.keyboard.type(words);
     await page.getByRole("option", { name: row }).click();

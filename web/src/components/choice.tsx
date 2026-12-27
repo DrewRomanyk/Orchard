@@ -4,9 +4,11 @@ import { cn } from "cn";
 /** The mark in a radio button or a checkbox. With forced colors it takes the system's own color, or it could not be seen. */
 const MARK = "m-0 grid size-4.5 shrink-0 cursor-[inherit] appearance-none place-content-center border-[1.5px] border-foreground bg-background before:hidden before:size-2.5 before:bg-foreground before:content-[''] checked:before:block disabled:opacity-50 forced-colors:before:bg-[SelectedItem]";
 
-/** The frame around choices of which one holds. Put it into a fieldset, whose legend is the question. */
-export function Choices({ className, children }: { className?: string; children: ReactNode }) {
-  return <ul className={cn("w-full list-none divide-y divide-border overflow-clip rounded-md border border-border", className)}>{children}</ul>;
+const CARDS = "grid grid-cols-[minmax(0,1fr)] max-w-184 gap-2 [&_label]:rounded-md [&_label]:border [&_label]:border-border [&_label]:px-4 [&_label]:py-3.25 [&_label:has(:checked)]:border-primary [&_label:has(:checked)]:bg-hover";
+
+/** The frame around choices of which one holds. Put it into a fieldset, whose legend is the question. `cards` is for the one question of a page. */
+export function Choices({ className, cards = false, children }: { className?: string; cards?: boolean; children: ReactNode }) {
+  return <ul className={cn("w-full list-none", cards ? CARDS : "divide-y divide-border overflow-clip rounded-md border border-border", className)}>{children}</ul>;
 }
 
 /**

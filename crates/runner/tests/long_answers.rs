@@ -2,6 +2,7 @@
 //! whole, and each tool call names its session. In place of the model stands
 //! a server of this test, so nobody signs in and nothing is paid. Without Codex there is nothing to
 //! ask, and the test says so.
+#![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]
 
 use std::{
     env, fs,

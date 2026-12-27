@@ -17,7 +17,9 @@ pub fn run() -> Run {
     Run {
         generation: 2,
         account_id: s("codex"),
+        signed_in: Some(s("m1")),
         started_at: s(AT),
+        own_logins: true,
         publication: 3,
         revision: 1,
         asks: Some(asks()),
@@ -48,6 +50,7 @@ pub fn chosen_before() -> ChosenBefore {
 
 pub fn ended(ending: Ending) -> Run {
     Run {
+        signed_in: None,
         asks: None,
         last_sign: None,
         ended_at: Some(s(AT)),
@@ -72,6 +75,7 @@ pub fn request() -> HelpRequest {
         id: s("q-1"),
         task_id: s("t-1"),
         phase_id: s("p-1"),
+        generation: 2,
         kind: HelpKind::Decision,
         state: HelpState::Open,
         with: With::Lead,
@@ -152,7 +156,6 @@ pub fn phase() -> Phase {
         lead_accepts_if: None,
         status: PhaseStatus::Ready,
         base_moved: false,
-        needs_review: false,
         went_ahead: false,
         history: vec![],
         checks: vec![],
@@ -167,6 +170,7 @@ pub fn phase() -> Phase {
         base_commit: None,
         base_problem: None,
         newer_base: None,
+        goes_on: None,
         run: None,
         save: None,
         result: None,
@@ -277,12 +281,19 @@ pub fn full_phase() -> Phase {
             kind,
             text: s("Keep it."),
             at: s(AT),
+            check: (kind == MessageKind::Check).then(|| CheckNews {
+                name: s("Unit"),
+                state: CheckState::Fail,
+                commit: s("abc123"),
+                output: s("1 failed"),
+            }),
         }),
         taken_up: vec![Message {
             id: s("m-0"),
             kind: MessageKind::Note,
             text: s("Keep the old name too."),
             at: s(AT),
+            check: None,
         }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
@@ -296,6 +307,13 @@ pub fn full_phase() -> Phase {
         base_commit: Some(s("c0")),
         base_problem: Some(s("Each has commits that the other has not.")),
         newer_base: Some(s("c9")),
+        goes_on: Some(GoesOn {
+            number: 4,
+            account_id: s("codex"),
+            holds: true,
+            says: s("Build goes on with your answer on Codex."),
+            stuck: Some(s("This account’s budget is used up.")),
+        }),
         run: Some(run()),
         save: Some(Save {
             number: 1,
@@ -398,10 +416,12 @@ pub fn summary() -> TaskSummary {
             until: Point::Merged,
             says: s("Build waits until “Alarms” is merged."),
         }],
+        followed: vec![s("t-4")],
         waited_for_by: vec![s("t-3")],
         only_reads: false,
         priority: ranked(PriorityFrom::Initiative),
         initiative_id: None,
+        agent: None,
     }
 }
 
@@ -417,6 +437,7 @@ pub fn summaries() -> Vec<TaskSummary> {
     all(TaskStage::ALL, |stage| TaskSummary {
         stage,
         initiative_id: Some(s("i-1")),
+        agent: Some(s("codex")),
         ..summary()
     })
 }
@@ -612,16 +633,13 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
 pub fn project(lead: Option<Lead>) -> Project {
     Project {
         id: s("pr-1"),
+        starts_from: r#"["main",["github.com","tide/timer","main"]]"#.into(),
         name: s("Orchard"),
         priority: ranked(PriorityFrom::Own),
         repo: s("/code/orchard"),
         git: s("/code/orchard/.git"),
         base: s("main"),
-        checks: vec![CheckCommand {
-            name: s("test"),
-            command: vec![s("cargo"), s("test")],
-            loopback: None,
-        }],
+        checks: vec![check_command()],
         open_tasks: 1,
         older_checks: lead.as_ref().map(|_| vec![older_checks()]),
         paused: lead.as_ref().map(|_| paused()),
@@ -631,6 +649,10 @@ pub fn project(lead: Option<Lead>) -> Project {
         how_to_try: lead.as_ref().map(|_| how_to_try()),
         proposed_to_try: lead.as_ref().map(|_| proposed_to_try()),
         prepared: lead.as_ref().map(|_| s("/data/orchard/prepared/pr-1")),
+        agent: lead.as_ref().map(|_| Agent {
+            account_id: s("codex"),
+            asks: Some(asks()),
+        }),
         lead,
     }
 }
@@ -687,6 +709,14 @@ pub fn pausing() -> Pausing {
         at: s(AT),
         detail: detail.map(s),
     };
+    let goes_on = |detail: Option<&str>| GoesOnThen {
+        task_id: s("t-2"),
+        title: s("Alarms on the watch"),
+        phase_id: s("p-2"),
+        name: s("Build"),
+        account_id: s("codex"),
+        detail: detail.map(s),
+    };
     Pausing {
         newest: 2,
         running: vec![runs_now(Some("t-1")), runs_now(None)],
@@ -694,6 +724,42 @@ pub fn pausing() -> Pausing {
             start(None),
             start(Some("Codex has reached its limit for now.")),
         ],
+        goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
+    }
+}
+
+pub fn archiving() -> Archiving {
+    let other = |id: &str, title: &str| TaskTitle {
+        task_id: s(id),
+        title: s(title),
+    };
+    Archiving {
+        newest: 2,
+        running: pausing().running,
+        open_tasks: 3,
+        pull_requests: vec![OpenRequest {
+            task_id: s("t-1"),
+            title: s("Quiet hours"),
+            number: 12,
+            url: s("https://github.com/tide/timer/pull/12"),
+        }],
+        waited_for_by: vec![other("t-7", "Alarms on the watch")],
+        half_sent: vec![other("t-2", "Bells")],
+    }
+}
+
+pub fn archived_project() -> ArchivedProject {
+    ArchivedProject {
+        id: s("tide"),
+        name: s("Tide"),
+        repo: s("/code/tide"),
+        base: s("main"),
+        open_tasks: 3,
+        tasks: 5,
+        only_here: 2,
+        pause: 4,
+        at: s(AT),
+        by: s("Drew"),
     }
 }
 
@@ -776,6 +842,14 @@ pub fn proposed_to_try() -> ProposedToTry {
         how_to_try: how_to_try(),
         task_id: s("t-1"),
         title: s("Quiet hours"),
+    }
+}
+
+fn check_command() -> CheckCommand {
+    CheckCommand {
+        name: s("test"),
+        command: vec![s("cargo"), s("test")],
+        loopback: None,
     }
 }
 
@@ -947,6 +1021,21 @@ pub fn repository(branch: Option<&str>) -> Repository {
         inside: true,
         branch: branch.map(s),
         commit: branch.map(|_| read_at().commit),
+        checks: vec![check_command()],
+        how_to_try: branch.map(|_| how_to_try()),
+    }
+}
+
+pub fn folders(up: Option<&str>) -> Folders {
+    Folders {
+        at: s("/code"),
+        up: up.map(s),
+        folders: vec![OneFolder {
+            name: s("orchard"),
+            path: s("/code/orchard"),
+            is_repository: true,
+        }],
+        more: 0,
     }
 }
 
@@ -959,12 +1048,12 @@ pub fn lead(status: LeadStatus) -> Lead {
         status,
         had: 9,
         is_ending: false,
-        needs_review: status == LeadStatus::Stopped,
         waiting: vec![Message {
             id: s("m-3"),
             kind: MessageKind::Question,
             text: s("Where do tests live?"),
             at: s(AT),
+            check: None,
         }],
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),
@@ -1179,7 +1268,6 @@ pub fn thread(status: LeadStatus) -> Thread {
         waits: stopped.then(|| s(AT)),
         away: (status == LeadStatus::Idle).then(|| s(AT)),
         is_ending: false,
-        needs_review: stopped,
         unread: !stopped,
         run: run(),
         became: match stopped {
@@ -1463,7 +1551,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteInThread",
             json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
-            "generation": 2, "working": false, "newest": 4, "reviewed": true}),
+            "generation": 2, "working": false, "newest": 4}),
         ),
         ("SeeThread", json!({"requestId": "1", "newest": 4})),
         (
@@ -1501,7 +1589,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "NewProject",
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
-            "checks": [{"name": "test", "command": ["true"]}]}),
+            "checks": [{"name": "test", "command": ["true"]}],
+            "howToTry": {"command": ["serve"], "opens": "/"}}),
         ),
         (
             "ChangeProject",
@@ -1543,6 +1632,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "asks": asks()}),
         ),
         (
+            "SetAgent",
+            json!({"requestId": "1", "agent": {"accountId": "a", "asks": asks()}, "was": {"accountId": "codex"}}),
+        ),
+        (
             "SetAccepts",
             json!({"requestId": "1", "workflow": "w", "fingerprint": "f",
             "phases": [{"phase": "Review", "who": "lead_when_sure", "needs": ["checks_passed"]}],
@@ -1569,8 +1662,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Approval",
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
-            "startsItself": {"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks()}}),
+            "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
+            "asks": asks(), "startsFrom": "main"}}),
         ),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
@@ -1650,8 +1743,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("BringBack", json!({"requestId": "1", "leftOut": "l"})),
         (
             "ByItself",
-            json!({"accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 0, "holds": false},
-            "asks": asks()}),
+            json!({"accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 0, "holds": false},
+            "asks": asks(), "keep": true, "startsFrom": "main"}),
         ),
         (
             "AwaitedFlag",
@@ -1661,8 +1754,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ("PaidByUse", json!({"mark": "m2", "number": 3})),
         (
             "StartByItself",
-            json!({"requestId": "1", "accountId": "a", "phaseIds": ["p"], "signedIn": "m1", "before": {"number": 1, "holds": true},
-            "publication": 1, "newest": 1, "plan": 1, "asks": asks()}),
+            json!({"requestId": "1", "accountId": "a", "phases": [{"phaseId": "p", "generation": 0}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": true},
+            "publication": 1, "newest": 1, "plan": 1, "asks": asks(), "startsFrom": "main"}),
         ),
         ("AskFirst", json!({"requestId": "1", "number": 1})),
         ("SeenRequest", json!({"id": "q", "version": 2})),
@@ -1671,6 +1764,17 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "PauseProject",
             json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}]}),
+        ),
+        (
+            "ArchiveProject",
+            json!({"requestId": "1", "newest": 0, "stops": [{"phaseId": "p", "generation": 3}], "openTasks": 2,
+            "pullRequests": [{"taskId": "t", "number": 12}], "waitedForBy": ["t-7"]}),
+        ),
+        ("SeenPullRequest", json!({"taskId": "t", "number": 12})),
+        ("BringProjectBack", json!({"requestId": "1", "pause": 1})),
+        (
+            "DeleteProject",
+            json!({"requestId": "1", "pause": 1, "name": "Tide", "onlyHere": 2}),
         ),
         (
             "GoOn",
@@ -1682,12 +1786,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Start",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1, "generation": 0,
             "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "pause": 1, "pace": 2,
-            "asks": {"model": "big", "effort": "high"}}),
+            "asks": {"model": "big", "effort": "high"}, "keep": true}),
         ),
         (
             "Continue",
             json!({"requestId": "1", "accountId": "a", "signedIn": "m1", "publication": 1, "plan": 1,
-            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "reviewed": true, "save": 1, "setAside": "refs/x", "newerBase": "c9",
+            "generation": 1, "baseCommit": "c0", "earlier": ["r0"], "waiting": ["m1"], "save": 1, "setAside": "refs/x", "newerBase": "c9",
             "pause": 1, "pace": 2, "asks": {"model": "big", "effort": "high"}}),
         ),
         (
@@ -1699,12 +1803,28 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "ResultDecision",
             json!({"requestId": "1", "resultId": "r", "commit": "c",
-            "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "despiteChecks": true, "decision": "send_back", "note": "n"}),
+            "publication": 1, "checks": [{"name": "test", "state": "fail", "attempt": 2}], "despiteChecks": true, "decision": "send_back", "note": "n",
+            "continues": {"accountId": "a", "asks": {"model": "m"}, "signedIn": "m1", "plan": 1,
+                "newest": 2, "without": "w", "pause": 2, "pace": 1, "startsFrom": "main"},
+            "sends": {"sends": pull_request().sends, "instead": {"id": "s", "tries": 1}, "title": "t",
+                "text": "x", "draft": true, "wish": "w1"}}),
+        ),
+        (
+            "SendsThen",
+            json!({"sends": pull_request().sends, "instead": {"id": "s", "tries": 1}, "title": "t",
+            "text": "x", "draft": true, "wish": "w1"}),
         ),
         (
             "Answer",
             json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
-            "note": "n", "generation": 1, "working": false, "outdates": "r"}),
+            "note": "n", "generation": 1, "working": false, "outdates": "r",
+            "continues": {"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2,
+            "without": "“Alarms” is merged, but not here.", "pause": 2, "pace": 1, "startsFrom": "main"}}),
+        ),
+        (
+            "Continues",
+            json!({"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2, "without": "It is merged, but not here.",
+            "pause": 2, "pace": 1, "startsFrom": "main"}),
         ),
         (
             "Note",
@@ -1731,12 +1851,17 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2},
-            "generation": 2, "working": false, "newest": 4, "reviewed": true, "pause": 1}),
+            "generation": 2, "working": false, "newest": 4, "pause": 1}),
         ),
         (
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
-            "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}]}),
+            "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1}),
+        ),
+        (
+            "UsualAgent",
+            json!({"agent": {"accountId": "a", "asks": asks()}}),
         ),
         (
             "LineStart",
@@ -1746,7 +1871,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "AskLead",
             json!({"requestId": "1", "version": 1, "accountId": "codex", "signedIn": "m1", "generation": 2,
-            "working": false, "waiting": ["m1"], "reviewed": true, "pause": 1}),
+            "working": false, "waiting": ["m1"], "pause": 1}),
         ),
     ])
 }
@@ -1780,8 +1905,8 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         flag: full.then(|| s("new-export")),
         priority: full.then_some(Priority::Urgent),
         starts: full.then(|| ProposalStarts {
-            account_id: s("claude"),
             phases: vec![s("Implement")],
+            account_id: Some(s("claude")),
         }),
         task_id: full.then(|| s("t-1")),
         came_from: full.then(|| CameFrom {
@@ -1851,11 +1976,61 @@ pub fn lead_feedback() -> Feedback {
 }
 
 pub fn log_line(kind: LogKind) -> LogLine {
+    let ran = kind == LogKind::Ran;
     LogLine {
         n: 1,
+        run: 1,
         at: s(AT),
         kind,
         text: s("cargo test"),
+        goes_on: (kind == LogKind::Said).then_some(true),
+        step: ran.then(a_step),
+    }
+}
+
+pub fn a_step() -> AgentStep {
+    agent_step(AgentDoes::Command, AgentStepState::Done)
+}
+
+pub fn agent_step(does: AgentDoes, state: AgentStepState) -> AgentStep {
+    let of = |known: AgentDoes| (does == known).then_some(());
+    AgentStep {
+        id: s("tool-1"),
+        does,
+        state,
+        within: of(AgentDoes::Read).map(|()| s("tool-0")),
+        background: of(AgentDoes::Helper).map(|()| true),
+        code: of(AgentDoes::Command).map(|()| 0),
+        given: of(AgentDoes::Command).map(|()| s("cargo test")),
+        got: of(AgentDoes::Command).map(|()| s("test result: ok")),
+        edits: of(AgentDoes::Edit).map(|()| {
+            vec![
+                AgentEdit {
+                    path: s("src/lib.rs"),
+                    was: Some(s("one")),
+                    now: Some(s("two")),
+                },
+                AgentEdit {
+                    path: s("src/new.rs"),
+                    was: None,
+                    now: None,
+                },
+            ]
+        }),
+        plan: of(AgentDoes::Plan).map(|()| {
+            vec![
+                AgentTodo {
+                    text: s("Read the code"),
+                    state: Some(state),
+                },
+                AgentTodo {
+                    text: s("Change it"),
+                    state: None,
+                },
+            ]
+        }),
+        cut: of(AgentDoes::Other).map(|()| true),
+        more: of(AgentDoes::Call).map(|()| true),
     }
 }
 

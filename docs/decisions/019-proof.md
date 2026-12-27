@@ -2,7 +2,7 @@
 
 The owner on 2026-12-25: "ideally you provide more proof on the validation like images of screenshots of charts proving data or reports or other artifacts or a demo/prototype".
 
-`attach_evidence` takes a file from the worker's folder. The result shows it first, before the checks, and "[Try it](015-try-it.md)" stands with it. What a file has to be stands in [the contract](../../contracts/worker-tools/README.md#what-evidence-shows).
+`attach_evidence` takes a file from the worker's folder. The result shows it right after the summary, before the changes and the checks, and "[Try it](015-try-it.md)" stands below it. The page has one component for it, [`Proof.tsx`](../../web/src/screens/Proof.tsx), which needs only the evidence. What a file has to be stands in [the contract](../../contracts/worker-tools/README.md#what-evidence-shows).
 
 - **It is the worker's word.** Orchard proves only that these bytes were attached to this commit. So it stands under "What the worker shows", and no check gets better by it.
 - **The Host reads a file once and keeps the bytes** beside its database, named after their hash. Whatever happens in the folder later changes nothing, and a copy that is damaged is not shown.

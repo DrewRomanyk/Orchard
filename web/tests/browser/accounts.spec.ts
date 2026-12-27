@@ -1,5 +1,5 @@
 import type { Account } from "../../src/api/types.ts";
-import { audit, expect, test } from "./orchard.ts";
+import { audit, dock, expect, test, takes } from "./orchard.ts";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
 
@@ -9,7 +9,9 @@ test("the page says how to pay by use, and an account that is gone only says tha
     id: "by-use-0123456789ab", name: "Old work", kind: "codex", available: false, why, budget: "not_set", starts: "ask", pays: "", reach: "",
   });
   await orchard.open("accounts");
+  await page.getByText("Details", { exact: true }).click();
   await expect(page.getByText("target/release/orchard account add")).toBeVisible();
+  await expect(page.getByText(/in Orchard’s own folder, then restart Orchard/)).toBeVisible();
   const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Old work" }) });
   await expect(gone).toContainText(why);
   await expect(gone).not.toContainText("Who pays");
@@ -48,7 +50,7 @@ test("an account that is paid by use starts by itself only after the owner allow
   await expect(work).toContainText("This account asks you first.");
 
   // The project's own yes can be given before, and says what else it needs.
-  await orchard.open("projects/prj-pack");
+  await orchard.open("projects/prj-pack/settings");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await page.getByRole("radio", { name: /Work/ }).check();
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
@@ -70,7 +72,8 @@ test("an account shows which models its tool offers, and nobody asks before that
   await expect(claude.getByText("Models")).toBeVisible();
   expect(orchard.mock.askedForModels).toBe(0);
   await claude.getByText("Models").click();
-  await expect(claude).toContainText("Opus opus, now claude-opus-9");
+  await expect(claude).toContainText("OpusEffort: low");
+  await expect(claude).not.toContainText("claude-opus-9");
   await expect(claude).toContainText("Effort: low, medium, high, max");
   await expect(claude).toContainText("claude-haiku-9No choice of effort");
   await audit(page);
@@ -83,7 +86,7 @@ test("an account shows which models its tool offers, and nobody asks before that
   await expect(row("Codex")).toContainText("Codex does not say which models it has.");
 });
 
-test("what is left of the limits stands beside Start and on Accounts, with its age, and an unknown share is never a number", async ({ page, orchard }) => {
+test("what is left of the limits stands on Accounts, with its age, and beside Start only once little is left of the agent that starts", async ({ page, orchard }) => {
   const { left } = orchard.mock;
   const soon = (hours: number) => ago(-hours * 3600);
   left.set("acc-codex", { more: true, limits: [
@@ -96,7 +99,7 @@ test("what is left of the limits stands beside Start and on Accounts, with its a
   await expect(row("Codex")).toContainText("Large models: Weekly 11% left, starts again");
   await expect(row("Codex")).toContainText("Small models: Weekly 100% left");
   await expect(row("Codex")).toContainText("something else about its limits that Orchard does not know");
-  await expect(row("Codex")).toContainText("Read just now.");
+  await expect(row("Codex")).not.toContainText("Read ");
   await expect(row("Claude Code")).toContainText("Unknown. This tool does not say what is left while no run asks.");
   await expect(row("Claude Code")).not.toContainText("%");
   // Signed out, and a script: nobody asks these.
@@ -105,24 +108,34 @@ test("what is left of the limits stands beside Start and on Accounts, with its a
 
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  const line = card.getByText("On Codex:");
+  await takes(card, /Codex/);
+  const line = card.getByText("Little is left on Codex:");
   await expect(line).toContainText("Large models, Weekly 11% left, starts again");
-  await expect(line).toContainText("; Small models, Weekly 100% left.");
+  await expect(line).not.toContainText("Small models");
   await expect(line).not.toContainText("81%");
-  await expect(card.getByText("On Claude Code:")).toHaveCount(0);
-  await expect(card).not.toContainText("What is left on Claude Code");
+  await takes(card, /Claude Code/);
+  await expect(card.getByText(/% left/)).toHaveCount(0);
+  await expect(card.getByText("Orchard does not know what is left on Claude Code.")).toBeVisible();
+  await takes(card, /Stand-in/);
+  await expect(card.getByText(/what is left/)).toHaveCount(0);
+  await takes(card, /Codex/);
+  await expect(card.getByText(/what is left/)).toHaveCount(0);
   await audit(page);
 
-  left.set("acc-codex", { limits: [{ name: "Weekly", left: 42 }], readAt: ago(14 * 60) });
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 20 }], readAt: ago(14 * 60) });
   orchard.mock.changed();
-  await expect(line).toContainText("Weekly 42% left. Read 14 minutes ago, so it can be different now.");
+  await expect(line).toContainText("Weekly 20% left. Read 14 minutes ago.");
 
   left.set("acc-codex", { why: "Codex did not answer in time." });
   orchard.mock.changed();
-  const unknown = card.getByText("What is left on Codex is unknown.");
-  await expect(unknown).toContainText("Codex did not answer in time. Read just now.");
-  await expect(unknown).not.toContainText("%");
+  await expect(card.getByText(/% left/)).toHaveCount(0);
+  await expect(card.getByText("Orchard does not know what is left on Codex.")).toBeVisible();
   await audit(page);
+
+  // Enough is left, and that needs no word.
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 21 }] });
+  orchard.mock.changed();
+  await expect(card.getByText(/what is left|% left/)).toHaveCount(0);
 });
 
 test("nothing on the page waits while a tool hangs over what is left, also with more than one tab", async ({ page, orchard }) => {
@@ -137,33 +150,66 @@ test("nothing on the page waits while a tool hangs over what is left, also with 
   const card = page.getByRole("region", { name: "Start Build" });
   await expect(card).toBeVisible();
   await expect(card.getByText(/left on|% left/)).toHaveCount(0);
-  left.set("acc-codex", { limits: [{ name: "Weekly", left: 42 }] });
+  await takes(card, /Codex/);
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 12 }] });
   orchard.mock.changed();
-  await expect(codex).toContainText("Weekly 42% left");
-  await expect(card.getByText("On Codex:")).toContainText("Weekly 42% left");
-  await card.getByRole("radio", { name: /Codex/ }).check();
-  await card.getByRole("button", { name: "Start with Codex" }).click();
+  await expect(codex).toContainText("Weekly 12% left");
+  await expect(card.getByText("Little is left on Codex:")).toContainText("Weekly 12% left");
+  await dock(page).getByRole("button", { name: "Start with Codex" }).click();
   await expect.poll(() => orchard.sent().at(-1)?.path).toContain("/start");
 });
 
 test("the page asks once more after a limit started again, whatever is drawn meanwhile", async ({ page, orchard }) => {
   const { left } = orchard.mock;
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 12 }] });
   await page.clock.install();
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
-  const line = card.getByText("On Codex:");
-  await expect(line).toContainText("Weekly 42% left");
+  await takes(card, /Codex/);
+  const line = card.getByText("Little is left on Codex:");
+  await expect(line).toContainText("Weekly 12% left");
   // While it opens, the page reads everything a second time. After that only an event or its own clock makes it ask.
-  await expect(card.getByText("Off until Orchard answers again.")).toHaveCount(0);
-  left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 42 }], readAt: ago(41) });
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  left.set("acc-codex", { limits: [{ name: "Five hours", left: 3, resets: ago(-8) }, { name: "Weekly", left: 12 }], readAt: ago(41) });
   orchard.mock.changed();
   await expect(line).toContainText("Five hours 3% left");
   // No event tells the page of this.
-  left.set("acc-codex", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 41 }] });
+  left.set("acc-codex", { limits: [{ name: "Five hours", left: 100 }, { name: "Weekly", left: 11 }] });
   // The limit has started again by then, and the Host asks the tool only a minute after it last did.
   await page.clock.fastForward(9000);
-  await card.getByRole("radio", { name: /Claude Code/ }).check();
-  await expect(line).toContainText("Weekly 42% left");
+  // This asks for nothing. An answer would set the page's clock back.
+  await card.getByRole("button", { name: "Change" }).click();
+  await expect(line).toContainText("Weekly 12% left");
   await page.clock.runFor(12_000);
-  await expect(line).toContainText("Weekly 41% left");
+  await expect(line).toContainText("Weekly 11% left");
+});
+
+test("the page asks for a new reading once the one it has is old, and says nothing of its age before", async ({ page, orchard }) => {
+  const { left } = orchard.mock;
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 12 }], readAt: ago(9 * 60 + 45) });
+  await page.clock.install();
+  await orchard.open("tasks/t-logs");
+  const card = page.getByRole("region", { name: "Start Build" });
+  await takes(card, /Codex/);
+  const line = card.getByText("Little is left on Codex:");
+  await expect(line).toContainText("Weekly 12% left");
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  await expect(line).not.toContainText("Read");
+  // No event tells the page of this.
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 11 }] });
+  await page.clock.runFor(17_000);
+  await expect(line).toContainText("Weekly 11% left");
+  await expect(line).not.toContainText("Read");
+});
+
+test("a limit says when it was read while Orchard is away and nobody knows how old it is", async ({ page, orchard }) => {
+  orchard.mock.left.set("acc-codex", { limits: [{ name: "Weekly", left: 42 }], readAt: ago(120) });
+  await orchard.open("accounts");
+  const codex = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) });
+  await expect(codex).toContainText("Weekly 42% left");
+  await expect(codex).not.toContainText("Read ");
+  orchard.mock.up = false;
+  orchard.mock.dropStreams();
+  await expect(page.getByText("Orchard is not answering.")).toBeVisible();
+  await expect(codex).toContainText(/Weekly 42% left.*Read at .*\d\d:\d\d\./);
 });

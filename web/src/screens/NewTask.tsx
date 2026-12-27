@@ -11,10 +11,10 @@ import { Act, Field, Missing, More, Title, Unsure, Wait, WaitPage } from "../ui/
 import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead, useSending, useUnsure, useWide, VoiceContext } from "../ui/use.ts";
+import { Conversation } from "../talk/Conversation.tsx";
 import { ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AboutDraft, AsksFirst, ThrowAway, useLeft } from "./Drafts.tsx";
 import { useAccounts } from "./Limit.tsx";
-import { Messages } from "./Talk.tsx";
 import { theAgent } from "./Threads.tsx";
 import { hintOf, holdsOutcome, withOutcome } from "./taskDraft.ts";
 
@@ -93,7 +93,7 @@ function Gone({ projectId, number, project }: { projectId: string; number: numbe
               <blockquote className="border-l-3 border-input pl-3.5 whitespace-pre-wrap wrap-anywhere"><Inert text={text!} /></blockquote>
             </div>
           ))}
-          <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); focusOn("title"); }}>Discard my text</Button>
+          <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); focusOn("title"); }}>Discard changes</Button>
         </section>
       )}
     </Missing>
@@ -161,7 +161,7 @@ function Empty({ projectId, thread }: { projectId: string; thread: string | unde
 function Beside({ id }: { id: string }) {
   const [thread, talk] = [useRead(paths.read.thread(id)), useRead(paths.read.threadTalk(id))];
   const accounts = useAccounts().value;
-  return <Wait of={together({ thread, talk })} what="the thread">{({ thread, talk }) => <div className="grid grid-cols-[minmax(0,1fr)] gap-4"><Messages to={theAgent(thread)} talk={talk} accounts={accounts} /></div>}</Wait>;
+  return <Wait of={together({ thread, talk })} what="the thread">{({ thread, talk }) => <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} fromTop />}</Wait>;
 }
 
 /** Whether the owner wrote anything that would be a loss. */
@@ -291,7 +291,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
               <Button variant="outline" onClick={() => {
                 keep(draft.workflow === undefined ? undefined : { ...tools, workflow: draft.workflow });
                 fields[changed[0]!].current?.focus();
-              }}>Drop my changes</Button>
+              }}>Discard changes</Button>
             </AsksFirst>
           )}
           {chosen && draft.design !== undefined && draft.design !== untouched && (
@@ -313,7 +313,7 @@ function Form({ projectId, projects, packs, begun, thread, onPick }: {
           <p className="quiet">This starts nothing. You approve the design next.</p>
         </>
       )}
-      {begun?.gone && kept && !change.busy && <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); go(NEEDS_YOU); }}>Discard my text</Button>}
+      {begun?.gone && kept && !change.busy && <Button variant="outline" onClick={() => { host.forget(at); keep(undefined); go(NEEDS_YOU); }}>Discard changes</Button>}
       {begun && !begun.gone && (
         <AsksFirst asks={changed.length > 0} what="Throw away" says="Then your changes are gone too, and nothing is created.">
           <ThrowAway draft={begun.draft} words={key} />

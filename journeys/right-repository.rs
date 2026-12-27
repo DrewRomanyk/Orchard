@@ -1,5 +1,6 @@
 //! A folder can say that it belongs to any repository on this computer. The owner sees which one
 //! before they connect it, and Orchard never uses another one after that.
+#![cfg_attr(on_a_mac_too, doc = "Folders behind links, and names in two spellings")]
 
 mod program;
 
@@ -63,7 +64,7 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
         look(&host, &place.repo()),
         json!({
             "git": place.repo().join(".git"), "inside": true, "branch": "own-work",
-            "commit": last(&place.repo()),
+            "commit": last(&place.repo()), "checks": [],
         })
     );
 
@@ -77,6 +78,7 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
         seen,
         json!({
             "git": other.join(".git"), "inside": false, "branch": "main", "commit": last(&other),
+            "checks": [],
         })
     );
 
@@ -117,6 +119,59 @@ fn a_folder_that_belongs_elsewhere_needs_exactly_the_path_the_owner_saw() {
     let again = project(&place.repo(), &seen["git"]);
     let (_, why) = host.refused("/api/projects", &again);
     assert!(why.contains("already uses this branch"), "{why}");
+}
+
+/// The owner finds a repository from the page, and gets it with what fits to it.
+#[test]
+fn a_repository_is_chosen_from_the_folders_and_brings_its_checks() {
+    let place = Place::new();
+    let host = Orchard::start(&place);
+    let own = place.repo();
+    let around = own.parent().unwrap().canonicalize().unwrap();
+    fs::write(own.join("Cargo.toml"), "[package]\n").unwrap();
+    fs::create_dir(around.join("notes")).unwrap();
+    fs::write(around.join("a file"), "").unwrap();
+
+    let seen = host.get(&format!("/api/folders?at={}", around.display()));
+    assert_eq!(seen["at"], json!(around));
+    assert_eq!(seen["up"], json!(around.parent().unwrap()));
+    let all = seen["folders"].as_array().unwrap();
+    let named = |name: &str| all.iter().find(|one| one["name"] == name);
+    let repository = own.file_name().unwrap().to_str().unwrap();
+    assert_eq!(named(repository).unwrap()["isRepository"], true);
+    assert_eq!(named("notes").unwrap()["isRepository"], false);
+    assert!(named("a file").is_none());
+    for (at, status) in [("code", 400), ("/no/such/folder", 404)] {
+        let (got, _) = host.try_get(&format!("/api/folders?at={at}")).unwrap();
+        assert_eq!(got, status, "{at}");
+    }
+
+    let seen = look(&host, &own);
+    assert_eq!(
+        seen["checks"],
+        json!([{ "name": "Tests", "command": ["cargo", "test"] }])
+    );
+    // What the owner takes counts from the first moment, and nothing of it has to be asked again.
+    let how = json!({ "command": ["python3", "-m", "http.server"], "opens": "/" });
+    let mut new = project(&own, &seen["git"]);
+    new["checks"] = seen["checks"].clone();
+    new["howToTry"] = how.clone();
+    new["howToTry"]["command"] = json!([]);
+    assert_eq!(host.refused("/api/projects", &new).0, 400);
+    new["howToTry"] = how.clone();
+    let added = host.tap("/api/projects", &new);
+    assert_eq!(
+        (&added["checks"], &added["howToTry"]),
+        (&seen["checks"], &how)
+    );
+    assert_eq!(host.get("/api/projects")[0]["howToTry"], how);
+
+    // Beside that one is where the next one most likely is.
+    let beside = own.canonicalize().unwrap();
+    assert_eq!(
+        host.get("/api/folders")["at"],
+        json!(beside.parent().unwrap())
+    );
 }
 
 /// The folder is swapped while a result waits for the owner.

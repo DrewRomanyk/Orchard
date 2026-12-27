@@ -84,6 +84,29 @@ test("what took the longest last time comes first, and nothing stays behind", ()
   assert.deepEqual(readdirSync(join(root, "target/tmp")), []);
 });
 
+test("only one test of the demo runs at a time, all of them run, and the others go on beside it", () => {
+  const demo = `mkdir "${root}/demo" && sleep 0.3 && rmdir "${root}/demo"`;
+  const { status, said } = run({ one: { a_new_demo: demo, the_demo_ends: demo, demo_again: demo, beside: `sleep 0.1; [ -d "${root}/demo" ]` } }, "--at-once", "4");
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 4 passed; 0 failed/m);
+});
+
+test("only what is marked runs for a Mac, the others are counted, and a mark for nothing fails", () => {
+  const mark = '#[cfg_attr(on_a_mac_too, doc = "Why")]\n#[test]\n';
+  const programs = { one: { marked: "true", other: "false" }, whole: { any: "true" }, none: { third: "false" } };
+  writeFileSync(join(root, "one.rs"), `${mark}fn marked() {}\n#[test]\nfn other() {}\n`);
+  writeFileSync(join(root, "whole.rs"), '#![cfg_attr(on_a_mac_too, doc = "Why")]\n#[test]\nfn any() {}\n');
+  const { status, said } = run(programs, "--mac");
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 2 passed; 0 failed; 3 ignored; 0 measured; 2 filtered out/m);
+  assert.equal(run(programs).status, 1, "without --mac all of them run");
+  writeFileSync(join(root, "one.rs"), `${mark}fn gone() {}\n${mark}fn marked() {}\n`);
+  const again = run(programs, "--mac");
+  assert.equal(again.status, 1);
+  assert.match(again.said, /^Marked for a Mac, but no test .*:\n {4}.*one\.rs, gone$/m);
+  assert.match(again.said, /^test result: FAILED\. 2 passed; 0 failed/m);
+});
+
 test("something that a test leaves behind holds nothing up, and the programs are there for it", () => {
   const began = Date.now();
   const { status, said } = run({ one: { good: "sleep 5 & [ -x \"$ORCHARD_OWN_PROGRAMS/orchard\" ]" } });

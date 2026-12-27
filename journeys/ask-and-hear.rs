@@ -414,7 +414,8 @@ impl World {
     }
 
     async fn all(&self) -> Result<Vec<ActionView>> {
-        self.desk.store.actions_of("home", &self.ids.artifact).await
+        let there = self.desk.store.artifact("home", &self.ids.artifact).await?;
+        Ok(there.unwrap().actions)
     }
 
     async fn request(&self, id: &str) -> Result<AskedView> {
@@ -676,6 +677,26 @@ async fn a_missing_part_uses_up_no_try_and_a_failed_one_is_a_real_reason() -> Re
     assert_eq!(world.told().await?[0], told(FAILED, Some("real")));
     // B7: nor is that test started again.
     assert_eq!(world.asks(CI).await?, None);
+    Ok(())
+}
+
+/// Nothing else that comes counts any more, but somebody has to know that this went wrong.
+#[tokio::test]
+async fn a_failure_still_needs_the_owner_once_its_task_is_dropped() -> Result<()> {
+    let world = World::by_itself().await?;
+    let store = &world.desk.store;
+    world.asks(MERGE).await?.unwrap();
+    world.job("1", PartState::Failed, Some("timed_out")).await?;
+    world.checks.set("failed");
+    world.wait(5);
+    world.look().await?;
+    assert_eq!(world.asks(MERGE).await?, None);
+    assert_eq!(world.told().await?, [told(FAILED, Some("real"))]);
+    assert_eq!(store.news_for_owner("home").await?, [], "its agent gets it");
+    world.desk.drop(&world.task).await?;
+    let news = store.news_for_owner("home").await?;
+    assert_eq!(news.len(), 1);
+    assert_eq!(news[0].failed.map(|(many, _)| many), Some(1));
     Ok(())
 }
 
@@ -1591,6 +1612,16 @@ async fn orchard_goes_on_looking_until_what_was_asked_for_has_an_end() -> Result
     let long_after = 1000 * 24 * 60 * MINUTE;
     let looks = async || Ok::<_, sqlx::Error>(store.to_look("home", long_after).await?.len());
     assert_eq!(looks().await?, 1);
+    // Also not when its project is archived before that.
+    for archive in [
+        "INSERT INTO pauses(space,project,at,by) SELECT space,id,1,'drew' FROM projects",
+        "INSERT INTO archives(pause) SELECT max(number) FROM pauses",
+    ] {
+        sqlx::query(archive).execute(&world.desk.raw).await?;
+    }
+    assert_eq!(looks().await?, 1);
+    let back = "UPDATE archives SET back_at=2, back_by='drew'";
+    sqlx::query(back).execute(&world.desk.raw).await?;
     let until = world.request(&id).await?.until.unwrap();
     let next = store.next_of_requests("home").await?;
     assert_eq!(next, [(world.ids.artifact.clone(), until)]);

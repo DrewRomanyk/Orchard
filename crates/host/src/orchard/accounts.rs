@@ -53,8 +53,6 @@ const AGAIN: [Duration; 4] = [
 const LOOKS: Duration = Duration::from_secs(5);
 
 pub const STAND_IN: &str = "stand-in";
-/// The demo has this one too. Little is left of it, as with a real plan. A page knows it by this ID.
-pub const LIMITED_STAND_IN: &str = "stand-in-with-a-limit";
 
 pub struct Tools {
     known: Vec<Tool>,
@@ -344,9 +342,16 @@ enum How {
     Script {
         program: PathBuf,
         scripts: PathBuf,
-        /// What the demo says about its limits. `None` if it has none.
-        left: Option<orchard_runner::WhatIsLeft>,
+        /// What the tool of this name would say, only in a demo.
+        says: Option<Says>,
     },
+}
+
+/// Recorded, because a demo asks no tool.
+#[derive(Clone)]
+struct Says {
+    left: orchard_runner::WhatIsLeft,
+    models: Vec<OfferedModel>,
 }
 
 const CODEX: &str = "Only the folder that Orchard gives it, for a task a copy of the project. \
@@ -362,17 +367,21 @@ const CLAUDE: &str = "Only the folder that Orchard gives it, for a task a copy o
     what it reads to Anthropic.";
 
 impl Tools {
-    /// Only stand-ins, so that nothing here costs anything or leaves this computer.
+    /// The names of the real ones, so that a demo looks like an Orchard at work. Behind each is a
+    /// script, so nothing here costs anything or leaves this computer.
     pub fn of_demo(program: &Path, scripts: &Path) -> Self {
-        Self {
-            known: vec![
-                Tool::stand_in(program, scripts),
-                Tool::limited_stand_in(program, scripts),
-            ],
-            holder: None,
-            unread: None,
-            stop: AtomicBool::new(false),
+        let nowhere = Path::new("");
+        let mut tools = Self::new("", nowhere, None, nowhere, &All::default());
+        for tool in &mut tools.known {
+            let (pays, says) = in_a_demo(tool.kind);
+            tool.pays = pays.into();
+            tool.how = How::Script {
+                program: program.into(),
+                scripts: scripts.into(),
+                says: Some(says),
+            };
         }
+        tools
     }
 
     /// The Host listens there now.
@@ -575,11 +584,11 @@ impl Tools {
         missed.or_else(|| self.why_not(id))
     }
 
-    /// Who is signed in, as a hash. `None` if the tool does not say. The stand-in is always itself.
+    /// Who is signed in, as a hash. `None` if the tool does not say. A script is always itself.
     pub fn who(&self, id: &str) -> Option<String> {
         let tool = self.find(id)?;
         if matches!(tool.how, How::Script { .. }) {
-            return Some(STAND_IN.into());
+            return Some(id.into());
         }
         lock(&tool.answer).definite.as_ref()?.who.clone()
     }
@@ -719,14 +728,12 @@ impl Tools {
         let Some(tool) = self.find(id) else {
             return unknown("This Orchard was started without it.".into());
         };
-        if !tool.named.is_empty() {
-            return Models {
-                models: tool.named(),
-                why: None,
-                cut_by: None,
-            };
-        }
-        match tool.models(counts) {
+        let recorded = match &tool.how {
+            How::Script { says, .. } => says.as_ref().map(|says| says.models.clone()),
+            _ if tool.named.is_empty() => None,
+            _ => Some(tool.named()),
+        };
+        match recorded.or_else(|| tool.models(counts)) {
             Some(models) => Models {
                 models,
                 why: None,
@@ -749,13 +756,13 @@ impl Tools {
         match &tool.how {
             How::Installed(_) => {}
             How::Script {
-                left: Some(left), ..
+                says: Some(says), ..
             } => {
                 let last = Read {
                     by: (None, None),
                     counts: Deadline::after(FRESH),
                     at: now.into(),
-                    found: Ok(left.clone()),
+                    found: Ok(says.left.clone()),
                 };
                 return Ok(LeftNow {
                     last: Some(last),
@@ -874,11 +881,12 @@ impl Tools {
         }
     }
 
-    /// Every real tool runs as the owner, so it has to count as able to use the owner's logins.
+    /// Every real tool runs as the owner, so it has to count as able to use the owner's logins. A
+    /// script does not, whatever its name.
     pub fn reach(&self, account: &AccountView) -> Reach {
-        match account.kind {
-            Plan::StandIn => Reach::HostOnly,
-            Plan::Codex | Plan::Antigravity | Plan::Claude => Reach::OwnLogins,
+        match self.find(&account.id).map(|tool| &tool.how) {
+            Some(How::Script { .. }) => Reach::HostOnly,
+            _ => Reach::OwnLogins,
         }
     }
 
@@ -1071,35 +1079,12 @@ impl Tool {
             how: How::Script {
                 program: program.into(),
                 scripts: scripts.into(),
-                left: None,
+                says: None,
             },
             asking: Mutex::default(),
             answer: Mutex::default(),
             listed: Mutex::default(),
             left: Mutex::default(),
-        }
-    }
-
-    fn limited_stand_in(program: &Path, scripts: &Path) -> Self {
-        let limit = |name: &str, left, hours: i64| orchard_runner::LeftOf {
-            of: None,
-            name: name.into(),
-            left,
-            resets: Some(now() + hours * 3600),
-        };
-        Self {
-            id: LIMITED_STAND_IN.into(),
-            name: "Second stand-in".into(),
-            pays: "Nobody. Its limits are made up.".into(),
-            how: How::Script {
-                program: program.into(),
-                scripts: scripts.into(),
-                left: Some(orchard_runner::WhatIsLeft {
-                    limits: vec![limit("5 hours", 71, 3), limit("Weekly", 6, 60)],
-                    more: false,
-                }),
-            },
-            ..Self::stand_in(program, scripts)
         }
     }
 
@@ -1205,6 +1190,70 @@ impl Tool {
     }
 }
 
+/// What such an account says in a demo about who pays, what is left and which models it has.
+fn in_a_demo(kind: Plan) -> (&'static str, Says) {
+    let limit = |of: Option<&str>, name: &str, left, hours: i64| orchard_runner::LeftOf {
+        of: of.map(Into::into),
+        name: name.into(),
+        left,
+        resets: Some(now() + hours * 3600),
+    };
+    let model =
+        |name: &str, title: &str, stands_for: Option<&str>, efforts: &[&str]| OfferedModel {
+            name: name.into(),
+            title: Some(title.into()),
+            stands_for: stands_for.map(Into::into),
+            efforts: Some(efforts.iter().map(|one| (*one).into()).collect()),
+        };
+    const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
+    let (pays, limits, models) = match kind {
+        Plan::Claude => (
+            "Your Claude Max plan, within its limits. It starts by itself only where you approved \
+             that beforehand.",
+            vec![limit(None, "5 hours", 62, 3), limit(None, "Weekly", 48, 80)],
+            vec![
+                model("opus", "Opus 5.6", Some("claude-opus-5-6"), EFFORTS),
+                model("sonnet", "Sonnet 5.6", Some("claude-sonnet-5-6"), EFFORTS),
+                model("haiku", "Haiku 5.5", Some("claude-haiku-5-5"), &[]),
+            ],
+        ),
+        Plan::Codex | Plan::StandIn => (
+            "Your ChatGPT Pro plan, within its limits.",
+            vec![limit(None, "5 hours", 71, 2), limit(None, "Weekly", 6, 60)],
+            vec![
+                model("gpt-6.2-sol", "GPT-6.2 Sol", None, EFFORTS),
+                model("gpt-6-luna", "GPT-6 Luna", None, &EFFORTS[..3]),
+            ],
+        ),
+        Plan::Antigravity => (
+            "Your Google AI Pro plan, within its limits. Extra credits stay off.",
+            vec![
+                limit(Some("Gemini Models"), "Five hours", 100, 5),
+                limit(Some("Gemini Models"), "Weekly", 83, 120),
+            ],
+            vec![
+                model(
+                    "gemini-4-hydrogen-high",
+                    "Gemini 4 Hydrogen (High)",
+                    None,
+                    &[],
+                ),
+                model(
+                    "gemini-4-hydrogen-low",
+                    "Gemini 4 Hydrogen (Low)",
+                    None,
+                    &[],
+                ),
+            ],
+        ),
+    };
+    let left = orchard_runner::WhatIsLeft {
+        limits,
+        more: false,
+    };
+    (pays, Says { left, models })
+}
+
 fn in_temporary(data: &Path, temporary: &Path) -> String {
     format!(
         "Orchard keeps its data in {}. That is in the temporary folder {}, and workers may write to \
@@ -1268,11 +1317,45 @@ mod tests {
         // An ID that begins like this is always an account that is paid by use.
         assert!(demo.all().all(|tool| !tool.id.starts_with(BY_USE)));
         let demo = Tools::of_demo(Path::new("/orchard"), Path::new("/s"));
-        assert_eq!(ids(&demo), [STAND_IN, LIMITED_STAND_IN]);
-        assert_eq!(demo.why_not(LIMITED_STAND_IN), None);
-        let left = demo.left(LIMITED_STAND_IN, AT).unwrap().last.unwrap();
-        assert!(left.found.unwrap().limits.iter().any(|one| one.left < 10));
-        assert!(demo.left(STAND_IN, AT).is_err());
+        assert_eq!(ids(&demo), ["codex", "antigravity", "claude"]);
+        assert!(demo.why_not(STAND_IN).is_some());
+    }
+
+    /// They have the names of real ones, so nothing else may tell a run that it is one.
+    #[test]
+    fn behind_every_account_of_a_demo_is_a_script_and_never_a_tool() {
+        let path = std::env::var("PATH").unwrap();
+        let scripts = tempfile::tempdir().unwrap();
+        let demo = Tools::of_demo(Path::new("/orchard"), scripts.path());
+        let real = Tools::new(
+            &path,
+            Path::new("/nowhere"),
+            None,
+            Path::new("/orchard"),
+            &All::default(),
+        );
+        for tool in &demo.known {
+            assert!(matches!(tool.how, How::Script { .. }), "{}", tool.id);
+            let account = AccountView {
+                id: tool.id.clone(),
+                name: tool.name.clone(),
+                kind: tool.kind,
+                budget: Spending::NoLimit,
+                balanced: false,
+                by_use: None,
+                plugin: None,
+                limit: None,
+            };
+            assert_eq!(demo.reach(&account), Reach::HostOnly);
+            assert_eq!(real.reach(&account), Reach::OwnLogins);
+            assert_eq!(demo.who(&tool.id), Some(tool.id.clone()));
+            assert_eq!(demo.sign_in(&tool.id), None);
+            assert!(!demo.ask(&tool.id, Ask::Often, AT), "nobody is asked");
+            assert!(demo.models(&tool.id).models.len() > 1);
+            let left = demo.left(&tool.id, AT).unwrap().last.unwrap();
+            assert!(!left.found.unwrap().limits.is_empty());
+        }
+        assert!(demo.to_ask(Ask::Often).is_empty());
     }
 
     #[test]
@@ -1303,7 +1386,7 @@ mod tests {
         };
         let limited = shown(
             &Tools::of_demo(Path::new("/orchard"), Path::new("/s")),
-            STAND_IN,
+            "codex",
         );
         assert!(!limited.available);
         assert_eq!(limited.why.unwrap(), said);

@@ -1,5 +1,6 @@
 //! No check reaches the next one, whatever it leaves behind, and nobody calls it a result when
 //! Orchard cannot say how a check ended. All through the real program.
+#![cfg_attr(on_a_mac_too, doc = "Finds and ends in another way what is left")]
 
 mod program;
 

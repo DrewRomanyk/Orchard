@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { InboxItem, InitiativeSummary } from "../../src/api/types.ts";
-import { needsOf, noticeOf, type Need } from "../../src/ui/notices.ts";
+import { answersIn, needsOf, noticeOf, type Need } from "../../src/ui/notices.ts";
 import { tellEnd, Teller, type Board } from "../../src/ui/teller.ts";
 
 const inInbox = (requestId: string, more: Partial<InboxItem> = {}): InboxItem => ({
@@ -33,6 +33,7 @@ class Browser {
 test("a notification says the project, the task and the question, and whose words are not Orchard's", () => {
   assert.deepEqual(noticeOf([item("q")], "all"), { title: "Question · Bells", body: "Ring at night\nAsked: “Which q?”", to: "#/tasks/t-1?phase=p-1&question=q" });
   assert.deepEqual(noticeOf([result("1")], "all"), { title: "Result ready · Bells", body: "Build: Ring at night", to: "#/tasks/t-1?phase=p-1" });
+  assert.deepEqual(noticeOf([item("", { kind: "news", title: "News from outside", detail: "One piece of news waits for you.", artifactId: "art-1" })], "all"), { title: "Updates · Bells", body: "Update from outside", to: "#/tasks/t-1?artifact=art-1" });
   assert.equal(noticeOf([], "all"), undefined);
 });
 
@@ -219,4 +220,12 @@ test("after signing out, or while the owner looks, nothing is left on show and n
     await tellEnd(browser.board, async () => seen, byItself);
     assert.equal(browser.shown.size, 0);
   }
+});
+
+test("a new answer makes itself heard with the owner's own words, and one that was read or put away does not", () => {
+  const thread = (more: object) => ({ id: "h1", begins: "Why is it slow?", newest: 4, unread: true, ...more }) as never;
+  const needs = answersIn([thread({}), thread({ unread: false }), thread({ away: "2026-12-25T10:00:00Z" })]);
+  assert.equal(needs.length, 1);
+  assert.deepEqual(noticeOf(needs, "all"), { title: "New answer", body: "Why is it slow?", to: "#/threads/h1" });
+  assert.equal(noticeOf(needs, "bare")!.body, "There is a new answer");
 });

@@ -1,0 +1,7 @@
+{
+  "name": "ridgeline-payments",
+  "private": true,
+  "type": "module",
+  "description": "Charges and refunds of the Ridgeline climbing gyms.",
+  "scripts": { "test": "node --test" }
+}

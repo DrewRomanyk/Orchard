@@ -90,6 +90,7 @@ impl Desk {
             git: "/repo/.git",
             base: "main",
             checks: &[("test".into(), vec!["true".into()]).into()],
+            how_to_try: None,
         };
         let project = done(one.create_project(tap(), project).await?);
         let phase = |name, read_only| NewPhase {
@@ -221,7 +222,6 @@ async fn a_newer_base_moves_the_start_for_what_is_saved_from_then_on() -> Result
         base: "base",
         save: 1,
         set_aside: None,
-        reviewed: false,
         earlier: &[],
         waiting: &waiting,
         newer: Some("newer"),
@@ -381,7 +381,6 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
                     base: "base",
                     save: 1,
                     set_aside: None,
-                    reviewed: false,
                     earlier: &[],
                     waiting: &waiting,
                     newer: None,
@@ -638,7 +637,6 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
         base: "base",
         save: 1,
         set_aside: None,
-        reviewed: false,
         earlier: &[],
         waiting: &desk.waiting(&build).await?,
         newer: None,
@@ -726,41 +724,6 @@ async fn an_accepted_commit_is_owed_until_the_owner_has_it() -> Result<()> {
     done(desk.one.retry_branch(tap(), &second, "ours").await?);
     let there = desk.two.given_branches("home").await?;
     assert_eq!(there, [(build.clone(), "other".to_owned())]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_lead_with_its_own_logins_needs_a_look_after_every_bad_end() -> Result<()> {
-    for (ending, limited_until, needs) in [
-        (Ending::Finished, None, false),
-        (Ending::Failed, None, true),
-        (Ending::Failed, Some(1), true),
-        (Ending::Lost, None, true),
-    ] {
-        let desk = Desk::open().await?;
-        let (one, project) = (&desk.one, &desk.project);
-        done(
-            one.set_lead(tap(), project, Some("codex"), true, None, None)
-                .await?,
-        );
-        let worker = desk.start(0, "base").await?;
-        one.ask(&worker, saving(0, "c1"), &asking(), OPEN).await?;
-        let reach = Reach::OwnLogins;
-        let started = one.start_lead("home", project, "empty", OPEN, reach);
-        let LeadStarted::New(lead) = started.await? else {
-            panic!("no Lead")
-        };
-        let lead = lead.worker;
-        if ending == Ending::Finished {
-            one.finish_lead(&lead, saving(0, "notes")).await?;
-        }
-        one.end_run(&lead, ending, "", limited_until).await?;
-        one.confirm_stopped(&lead).await?;
-        let review = desk.two.lead_needs_review("home", project).await?;
-        assert_eq!(review, needs, "{ending:?} {limited_until:?}");
-        one.confirm_reviewed(&lead, "Drew").await?;
-        assert!(!desk.two.lead_needs_review("home", project).await?);
-    }
     Ok(())
 }
 

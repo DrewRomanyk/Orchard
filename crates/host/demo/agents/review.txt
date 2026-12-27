@@ -1,0 +1,7 @@
+say I read the change and change nothing.
+call get_brief {}
+call take_messages {}
+run git show --stat
+call save_progress {"note": "Read the change.", "handled": "$ids"}
+call finish_phase {"summary": "The change stays within the design, and I found nothing that has to be repaired.", "gaps": [], "review": "clear"}
+finish

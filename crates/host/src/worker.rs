@@ -193,7 +193,11 @@ fn next_step(tool: Tool, role: Role) -> &'static str {
         (Tool::TakeMessages, Role::Thread) => {
             "Next: answer with reply_to_owner what has the state `with_lead`. That is you here."
         }
-        (Tool::TakeMessages, _) => {
+        (Tool::TakeMessages, Role::Lead) => {
+            "Next: settle questions and results, then reply_to_owner for pending conversation. \
+             Never put conversation numbers or news in `handled`."
+        }
+        (Tool::TakeMessages, Role::Worker) => {
             "Next: deal with these, then name their IDs in `handled` when you save."
         }
         (Tool::SaveProgress, Role::Worker) => {
