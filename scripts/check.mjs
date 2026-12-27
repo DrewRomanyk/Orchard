@@ -2,27 +2,36 @@
 //
 //   node scripts/check.mjs                    everything that needs no browser
 //   node scripts/check.mjs --changed [base]   only what the changes since `base` need
+//   node scripts/check.mjs --mac              what can differ on a Mac, on a Mac. Linux has the rest, see on-a-mac.mjs
 //   --browser                                 also the browser tests that belong to it
+//   --list                                    only says what would run and what not
 //   --verbose                                 also the output of what passed, and all of what failed
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism, release } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { brief } from "./first-wrong.mjs";
+import { buildOf, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
-import { changedFiles, EVERY_KIND, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, EVERY_KIND, MACS_PART, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
+const ON_A_MAC = "mise exec -- node scripts/check.mjs --mac";
 const ask = (command, ...args) => execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1 << 28 });
 
 const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
-  options: { changed: { type: "boolean" }, browser: { type: "boolean" }, verbose: { type: "boolean" } },
+  options: { changed: { type: "boolean" }, mac: { type: "boolean" }, browser: { type: "boolean" }, list: { type: "boolean" }, verbose: { type: "boolean" } },
 });
-if (positionals.length > (flags.changed ? 1 : 0)) {
-  console.error("Usage: node scripts/check.mjs [--changed [base]] [--browser] [--verbose]");
+if (positionals.length > (flags.changed ? 1 : 0) || flags.mac && (flags.changed || flags.browser)) {
+  console.error("Usage: node scripts/check.mjs [--changed [base]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]");
+  process.exit(2);
+}
+const isMac = process.platform === "darwin";
+if (flags.mac && !isMac) {
+  console.error("Only a Mac can run the Mac's part.");
   process.exit(2);
 }
 
@@ -37,19 +46,38 @@ for (const disk of [cwd, "/mnt/c"]) {
   if (free < 10) process.exit(73);
 }
 
-let compared;
+let compared, since;
 const { packages, target_directory } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));
 const uses = Object.fromEntries(packages.map(p => [p.name, p.dependencies.filter(d => d.path).map(d => d.name)]));
-const need = whatToCheck(flags.changed ? filesSince(positionals[0]) : ["everything"], uses, file => testsWith(cwd, packages, file));
-const long = need.killed || need.rust.length === packages.length;
+const files = flags.mac ? [] : flags.changed ? filesSince(positionals[0]) : ["everything"];
+const need = whatToCheck(files, uses, file => testsWith(cwd, packages, file), file => needsAMac(cwd, packages, file, [now(file), before(file)]));
+/** Whether this run has the Mac's part, by itself or beside what the changes need. */
+const withMac = flags.mac || isMac && flags.changed && need.mac.length > 0;
+if (withMac) Object.assign(need, MACS_PART);
+const macWants = flags.changed && need.mac.length > 0 && `Because of ${need.mac.slice(0, 5).join(", ")}${need.mac.length > 5 ? ` and ${need.mac.length - 5} more` : ""}`;
+const long = withMac || need.killed || need.rust.length === packages.length;
 if (flags.changed) {
   const { unknown } = need;
   if (long) {
     const why = unknown.length > 0 ? `Everything runs, because nobody said what these need: ${unknown.slice(0, 5).join(", ")}`
+      : withMac ? "This runs the Mac's part, which takes minutes"
       : need.killed ? "This runs killed-host, which takes minutes" : "This runs the tests of every crate";
     console.log(`${why}. It is no short job, so it belongs behind the lock for heavy ones, see AGENTS.md.`);
   }
   console.log(compared);
+  if (macWants) console.log(withMac ? `${macWants}, this also runs the Mac's part.` : `${macWants}, this change also needs the Mac's part, which only a Mac can run: ${ON_A_MAC}`);
+}
+
+function now(file) {
+  return existsSync(join(cwd, file)) ? readFileSync(join(cwd, file), "utf8") : "";
+}
+/** Whoever takes a mark or a part for a Mac away has to try that there too. */
+function before(file) {
+  try {
+    return execFileSync("git", ["show", `${since}:${file}`], { cwd, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return "";
+  }
 }
 
 function filesSince(given) {
@@ -66,7 +94,6 @@ function filesSince(given) {
   };
   const base = given ?? ["origin/next", "next"].find(known);
   if (!base || !known(base)) refuse(`There is no commit ${base ?? "origin/next or next"} to compare with. Name one after --changed.`);
-  let since;
   try {
     since = ask("git", "merge-base", base, "HEAD").trim();
   } catch {
@@ -85,9 +112,12 @@ const step = (name, command, more = {}) => steps.push({ name, command, after: []
 const python = ["uv", "run", "--python", "3.13.12"];
 
 step("Repository", [process.execPath, "scripts/check-repo.mjs"]);
-step("Script: near", [process.execPath, "--test", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs"]);
+step("Script: choice", [process.execPath, "--test", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/check.test.mjs"]);
 step("Format", ["cargo", "fmt", "--all", "--", "--check"]);
 
+// With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
+const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : long ? availableParallelism() : 9;
+const rustTests = (...args) => [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), ...(flags.verbose ? ["--verbose"] : []), ...args];
 // Before the others, because the tests take the longest.
 if (need.rust.length > 0 || need.tests.length > 0) {
   const programs = [...new Set(need.tests.map(one => one.target))].flatMap(name => ["--test", name]);
@@ -95,13 +125,30 @@ if (need.rust.length > 0 || need.tests.length > 0) {
   const cargo = (what, ...args) => ["cargo", what, "--locked", ...chosen, ...programs, "--all-features", ...args];
   step("Rust: build the tests", cargo("test", "--no-run"));
   const after = ["Rust: build the tests"];
-  // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
-  const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : long ? availableParallelism() : 9;
-  step("Rust: the tests", [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(most), ...(need.killed ? [] : ["--without", "killed-host"]),
-    ...(flags.verbose ? ["--verbose"] : []), "--", ...chosen, ...programs, "--all-features"], { after });
+  step("Rust: the tests", rustTests(...(need.killed ? [] : ["--without", "killed-host"]), "--", ...chosen, ...programs, "--all-features"), { after });
   step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
   if (programs.length === 0) step("Rust: in the documentation", cargo("test", "--doc"), { after });
   step("Rust: lint", cargo("clippy", ...(programs.length > 0 ? [] : ["--all-targets"]), "--", "-D", "warnings", "-F", "unsafe-code"), { after });
+}
+
+if (withMac) {
+  const marked = markedPrograms(cwd, packages).filter(one => !runsAnyway(need, one));
+  const which = [...(flags.mac ? ["--workspace"] : [...new Set(marked.map(one => one.crate))].flatMap(name => ["-p", name])), ...buildOf(marked), "--all-features"];
+  const after = steps.some(one => one.name === "Rust: the tests") ? ["Rust: the tests"] : [];
+  if (marked.length > 0) {
+    step("Rust: build the Mac's part", ["cargo", "test", "--no-run", "--locked", ...which], { after });
+    step("Rust: the Mac's part", rustTests("--mac", "--", ...which), { after: ["Rust: build the Mac's part"] });
+  }
+}
+if (flags.mac) {
+  step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
+  // The compiler reads other lines here than on Linux.
+  step("Rust: lint", ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings", "-F", "unsafe-code"], { after: ["Rust: build the Mac's part"] });
+  const others = unmarked(cwd, packages);
+  leftOut.push(`About ${others.reduce((all, one) => all + one.count, 0)} tests of Rust that have no mark for a Mac, so Linux runs them. How many of which program:`,
+    `  ${others.map(one => `${one.name} ${one.count}`).join(", ")}`, "Rust: in the documentation");
+} else if (!withMac && !(isMac && !flags.changed)) {
+  leftOut.push(`The Mac's part${macWants ? `, which this change needs. ${macWants}` : ""}. On a Mac: ${ON_A_MAC}`);
 }
 
 if (need.contracts) step("Contracts", [...python, "--locked", "scripts/check-contracts.py"]);
@@ -128,13 +175,13 @@ else leftOut.push("The tests of scripts/join.mjs");
 if (need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
   step("Rust: what reads the page", ["cargo", "test", "--locked", "--all-features", ...READS_THE_PAGE]);
 }
-if (need.rust.includes("orchard-host") && !need.killed) {
+if (need.rust.includes("orchard-host") && !need.killed && !withMac) {
   leftOut.push("A Host that dies at any moment. If the change can matter there:",
     "  mise exec -- cargo test --locked -p orchard-host --test killed-host");
 }
 if (need.tests.length > 0) leftOut.push("The journeys that this change is no part of");
 const quiet = packages.map(p => p.name).filter(name => !need.rust.includes(name));
-if (quiet.length > 0) leftOut.push(`Rust lint and tests of ${quiet.join(", ")}`);
+if (quiet.length > 0 && !flags.mac) leftOut.push(`Rust lint and tests of ${quiet.join(", ")}`);
 
 if (need.web) step("Web", [process.execPath, "web/scripts/check.mjs"]);
 else leftOut.push("Web");
@@ -146,16 +193,18 @@ const browser = [
   ...(need.browser.includes("panel") ? ["pnpm --dir web test:panel"] : []),
 ];
 // Other computers can lack what Safari's engine needs, so without this nobody would try it before a merge.
-const always = process.platform === "darwin" ? browser.filter(line => line.endsWith(" test:panel")) : [];
-for (const line of flags.browser ? browser : always) step(line.replace("pnpm --dir web ", "Browser: "), line.split(" "), { alone: true });
+const always = isMac ? browser.filter(line => line.endsWith(" test:panel")) : [];
+const whole = flags.browser ? browser : always;
+const tagged = withMac ? taggedRuns(cwd).map(name => `pnpm --dir web test:${name}`).filter(line => !whole.includes(line)).map(line => `${line} --grep @mac`) : [];
+for (const line of [...whole, ...tagged]) step(line.replace("pnpm --dir web ", "Browser: "), line.split(" "), { alone: true });
 if (!flags.browser) {
   const others = browser.filter(line => !always.includes(line));
   if (always.length > 0) console.log("On a Mac this also runs the tests of a panel's closed frame, because Safari's engine may be missing elsewhere.");
-  leftOut.push((always.length > 0 ? "The other browser tests" : "Browser tests") + (others.length > 0 ? ". These fit, or add --browser:" : ""));
+  leftOut.push((always.length + tagged.length > 0 ? "The other browser tests" : "Browser tests") + (others.length > 0 ? ". These fit, or add --browser:" : ""));
   leftOut.push(...others.map(line => `  mise exec -- ${line}`));
 }
 
-if ((need.web || flags.browser || always.length > 0) && !existsSync(cwd + "web/node_modules/.modules.yaml")) {
+if (!flags.list && (need.web || flags.browser || always.length + tagged.length > 0) && !existsSync(cwd + "web/node_modules/.modules.yaml")) {
   console.error("The web packages are not installed. Run this once, then check again:\n\n  mise exec -- pnpm --dir web install --frozen-lockfile\n");
   process.exit(1);
 }
@@ -253,12 +302,21 @@ function next() {
 }
 
 function end() {
-  console.log(`\nAll of it, ${seconds(started).trim()}:`);
+  // `join.mjs` reads this line, so that nobody takes one of them for another.
+  const what = flags.mac ? "the Mac's part" : flags.changed ? "only what the changes need" : flags.browser ? "the whole" : "everything but the browser tests";
+  console.log(`\nWhat ran: ${what}, ${seconds(started).trim()}:`);
   for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
   const wrong = steps.filter(one => one.wrong);
   if (wrong.length > 0) console.log(`\nWrong:\n${wrong.map(one => `  ${one.name}: ${one.wrong}`).join("\n")}`);
-  if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
+  sayLeftOut();
   process.exitCode = steps.every(one => one.is === "pass") ? 0 : 1;
 }
 
-next();
+function sayLeftOut() {
+  if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
+}
+
+if (flags.list) {
+  for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);
+  sayLeftOut();
+} else next();

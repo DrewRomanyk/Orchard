@@ -8,6 +8,7 @@ import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+const RUNS = { Mac: "the Mac's part", Linux: "the whole" };
 const [here, other] = process.platform === "darwin" ? ["Mac", "Linux"] : ["Linux", "Mac"];
 const PASSED = `
 == Rust: git: cargo test --test git
@@ -41,7 +42,7 @@ pass    0.4 s  Contract
 
 pass    0.2 s  Format
 
-All of it, 14.3 s:
+What ran: ${RUNS[here]}, 14.3 s:
 pass       1.0 s  Rust: git
 pass      10.0 s  Web
 pass       3.1 s  Contracts
@@ -58,7 +59,7 @@ test result: FAILED. 69 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out;
 
 FAIL    1.0 s  Rust: git
 
-All of it, 1.0 s:
+What ran: ${RUNS[here]}, 1.0 s:
 FAIL       1.0 s  Rust: git
 not run           Rust: lint
 `;
@@ -157,9 +158,11 @@ beforeEach(() => {
 case "$*" in
   *"cargo test"*) . "${root}/types" ;;
   *"playwright install"*) mkdir -p "$PLAYWRIGHT_BROWSERS_PATH/chromium" ;;
-  *--browser*) [ -d "${home}/.cache/ms-playwright/chromium" ] || { echo "No browser"; exit 9; }
+  *check.mjs*--mac*) [ "$(uname)" = Darwin ] || { echo "No Mac"; exit 9; }
     . "${root}/check" ;;
-  *check.mjs*) . "${root}/check" ;;
+  *--browser*) [ "$(uname)" != Darwin ] || { echo "Only its part belongs to a Mac"; exit 9; }
+    [ -d "${home}/.cache/ms-playwright/chromium" ] || { echo "No browser"; exit 9; }
+    . "${root}/check" ;;
 esac
 `);
   typesSay("echo 'test result: ok. 1 passed; 0 failed'");
@@ -197,7 +200,7 @@ function train() {
   change(now => now.pulls.push({ number: 9, title: "Joint", headRefName: "train/one", headRefOid, baseRefName: "next", isDraft: false, state: "OPEN" }));
   return headRefOid;
 }
-const passedOn = (name, sha) => change(now => now.statuses.unshift({ sha, context: `join/${name}`, state: "success", description: "5 passed" }));
+const passedOn = (name, sha, runs = RUNS[name]) => change(now => now.statuses.unshift({ sha, context: `join/${name}: ${runs}`, state: "success", description: "5 passed" }));
 const isMerged = () => hub().pulls.find(one => one.number === 9).state === "MERGED";
 
 test("status says what stands on what and what conflicts", () => {
@@ -275,17 +278,20 @@ test("check counts all kinds of tests and writes that down on the commit", () =>
   assert.match(out, /not by a test that ran: Contract, Format\n/);
   assert.match(out, /Not tried: no systemd here/);
   const [{ description, ...status }] = hub().statuses;
-  assert.deepEqual([status.sha, status.context, status.state], [sha, `join/${here}`, "success"]);
+  assert.deepEqual([status.sha, status.context, status.state], [sha, `join/${here}: ${RUNS[here]}`, "success"]);
   assert.equal(description, "87 passed, 0 failed, 56 skipped");
   works("open", "one");
   assert.match(hub().text, /#1: Part 1\n- #2: Part 2\n[^]*87 passed/);
-  assert.match(hub().text, new RegExp(`${other}:\\*\\* no result`));
+  assert.match(hub().text, new RegExp(`\\*\\*${here}, ${RUNS[here]}, at [^]*\\*\\*${other}, ${RUNS[other]}:\\*\\* no result`));
 });
 
 for (const [name, text, code, says] of [
   ["a test fails", FAILED, 1, /\*\*Rust: git\*\*[^]*it_breaks was wrong[^]*Not run, .*: Rust: lint/],
   ["it stops before the end", "no such option", 2, /ended with 2[^]*no such option/],
   ["it ends well without a test", "", 0, /0 passed/],
+  ["it ran another part", PASSED.replace(RUNS[here], RUNS[other]), 0, new RegExp(`It ran ${RUNS[other]}, and not ${RUNS[here]}`)],
+  ["it ran only what a change needs", PASSED.replace(RUNS[here], "only what the changes need"), 0, /It ran only what the changes need, and not/],
+  ["it does not say what ran", PASSED.replace("What ran: ", "All of it: "), 0, /FAILED/],
 ]) {
   test(`check writes down a failure if ${name}`, () => {
     train();
@@ -323,6 +329,20 @@ test("merge needs a passed result of both computers", () => {
   passedOn("Linux", sha);
   assert.match(works("merge", "9"), /#9 is merged/);
   assert(isMerged());
+});
+
+test("merge takes no part of a computer for another one", () => {
+  const sha = train();
+  passedOn("Linux", sha);
+  passedOn("Mac", sha, RUNS.Linux);
+  refuses(/Mac has no result of the Mac's part/, "merge", "9");
+  passedOn("Mac", sha);
+  change(now => now.statuses = now.statuses.filter(one => !one.context.startsWith("join/Linux")));
+  passedOn("Linux", sha, RUNS.Mac);
+  refuses(/Linux has no result of the whole/, "merge", "9");
+  change(now => now.statuses.forEach(one => one.context = one.context.split(":")[0]));
+  refuses(/has no result/, "merge", "9");
+  assert(!isMerged());
 });
 
 test("merge takes no result of another commit", () => {

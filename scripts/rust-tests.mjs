@@ -1,8 +1,9 @@
 // Runs the Rust tests in one queue, each in a process of its own, those that took the longest last time first and
 // those of the demo one after the other:
 //
-//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--verbose] -- <which, as for cargo test>
+//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--mac] [--verbose] -- <which, as for cargo test>
 //
+// --mac takes only those with the mark that on-a-mac.mjs explains, and fails if a mark fits no test of this computer.
 // It names each test that failed with all it said, and each that says "Not tried: ". --verbose shows what the others
 // said too. The last line counts them in the words of cargo, which scripts/join.mjs reads. Whoever stops it, for
 // example because a test hangs, reads which ones still ran.
@@ -12,11 +13,12 @@ import { availableParallelism, homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { chosenOf } from "./on-a-mac.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { values: flags, positionals: which } = parseArgs({
   allowPositionals: true,
-  options: { "at-once": { type: "string" }, without: { type: "string", multiple: true, default: [] }, verbose: { type: "boolean" } },
+  options: { "at-once": { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, verbose: { type: "boolean" } },
 });
 const atOnce = Number(flags["at-once"] ?? availableParallelism());
 if (!(atOnce >= 1)) throw new Error("--at-once needs a number.");
@@ -74,11 +76,14 @@ const programs = built.filter(one => one.profile.test && !flags.without.includes
   const names = (...more) => ask(executable, ["--list", "--format", "terse", ...more]).split("\n")
     .filter(line => line.endsWith(": test")).map(line => line.slice(0, -": test".length));
   const ignored = new Set(names("--ignored"));
-  const tests = names().filter(name => !ignored.has(name));
-  return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size };
+  const all = names().filter(name => !ignored.has(name));
+  const marked = flags.mac && chosenOf(root, target.src_path);
+  const tests = marked ? all.filter(marked.has) : all;
+  return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size, others: all.length - tests.length, missing: marked ? marked.missing(all) : [] };
 });
+const missing = programs.flatMap(one => one.missing);
 // Those that somebody named, because one that is empty here would look like a pass.
-const empty = programs.filter(one => one.tests.length === 0 && which.includes(one.name));
+const empty = programs.filter(one => one.tests.length === 0 && which.includes(one.name) && !flags.mac);
 for (const { name } of empty) console.log(`Not tried: ${name} has no test that runs on this computer by itself.`);
 const tests = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}` })));
 // One that nobody has timed yet can be long.
@@ -164,8 +169,10 @@ const names = (some) => some.map(test => "    " + test.is).join("\n");
 const [cut, wrong] = [failed.filter(test => test.isCut), failed.filter(test => !test.isCut)];
 if (wrong.length > 0) console.log(`\nfailures:\n${names(wrong)}`);
 if (stopped) console.log(`\n${stopped} stopped this. ${tests.length - ran.length} never began. These still ran:\n${names(cut)}`);
-const isGood = !stopped && failed.length === 0 && tests.length + empty.length > 0;
-console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored} ignored; 0 measured; 0 filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
+if (missing.length > 0) console.log(`\nMarked for a Mac, but no test that runs on this computer by itself:\n${missing.map(one => "    " + one).join("\n")}`);
+const others = programs.reduce((all, one) => all + one.others, 0);
+const isGood = !stopped && missing.length === 0 && failed.length === 0 && tests.length + empty.length > 0;
+console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored} ignored; 0 measured; ${others} filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
 process.exitCode = isGood ? 0 : 1;
 
 if (!stopped) {

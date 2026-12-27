@@ -1,5 +1,6 @@
 //! The closed room that a plugin asks for around its agent, as the owner reads it and agrees to it.
 //! It holds what `contracts/runner` lets a plugin name, and where each server is.
+#![cfg_attr(on_a_mac_too, doc = "It has no closed rooms")]
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},

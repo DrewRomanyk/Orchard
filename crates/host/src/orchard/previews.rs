@@ -1,6 +1,7 @@
 //! "Try it": starts the project's own program from exactly the commit of a result, and gives the
 //! owner a link to its page. It runs like a check, but one port of this computer leads to it. Nothing of it
 //! is stored, and it is no evidence. See `docs/decisions/015-try-it.md`.
+#![cfg_attr(on_a_mac_too, doc = "Who has a port is found out in another way")]
 
 use std::{
     ops::RangeInclusive,

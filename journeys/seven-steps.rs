@@ -111,6 +111,7 @@ fn states(phase: &Value) -> Vec<&str> {
 }
 
 #[test]
+#[cfg_attr(on_a_mac_too, doc = "The whole way, with real checks in its sandbox")]
 fn a_task_goes_through_all_seven_steps_beside_another_one() {
     let place = Place::new();
     place.script("quiet-hours.implement", QUIET);
@@ -611,6 +612,7 @@ fn the_demo_has_things_outside_that_really_change() {
 
 /// Runs share its open files, and the usual limit is low. A tool that it asks tells which limit it got.
 #[test]
+#[cfg_attr(on_a_mac_too, doc = "Its limits are others")]
 fn orchard_may_open_more_files_where_the_system_allows_it() {
     let program = own(env!("CARGO_BIN_EXE_orchard"));
     for (limits, then) in [
@@ -651,6 +653,7 @@ fn orchard_may_open_more_files_where_the_system_allows_it() {
 /// The commands of some tools may write to temporary folders, so a worker could leave something in
 /// Orchard's own folder there.
 #[test]
+#[cfg_attr(on_a_mac_too, doc = "Its temporary folders lie elsewhere")]
 fn no_tool_ever_runs_while_the_data_is_in_a_temporary_folder() {
     let shared = tempfile::tempdir_in("/tmp").unwrap();
     for (place, may) in [

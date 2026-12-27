@@ -9,6 +9,8 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# The mark of a test that also runs on a Mac, see scripts/on-a-mac.mjs. Nothing ever sets it.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(on_a_mac_too)"] }
 
 # Each worktree builds everything again. Backtraces keep file and line, a debugger loses variables.
 [profile.dev]

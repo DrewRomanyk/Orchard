@@ -1,5 +1,6 @@
 //! What the check sandbox really stops, on every system. What only one of them has is marked, and
 //! more attacks on the one of Linux are in `sandbox_linux.rs`.
+#![cfg_attr(on_a_mac_too, doc = "Its sandbox is another one")]
 
 mod common;
 

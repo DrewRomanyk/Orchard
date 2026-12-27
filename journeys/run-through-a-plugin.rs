@@ -3,6 +3,7 @@
 //!
 //! The plugin here starts Orchard's stand-in in a session of its own, so Orchard sees none of its
 //! processes, as with a real product. `product.json` says how that product behaves.
+#![cfg_attr(on_a_mac_too, doc = "Finds and ends an agent in another way")]
 
 mod program;
 
