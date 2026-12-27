@@ -146,6 +146,15 @@ fn next(phase: &Value) -> (&str, &str) {
     (word("is"), word("says"))
 }
 
+/// Each run gets the time that a test waits for one. On a busy computer all of them need more.
+fn until_run(orchard: &Orchard, task: &str, name: &str, last: i64) {
+    for run in 1..=last {
+        orchard.until(task, name, |phase| {
+            phase["run"]["generation"].as_i64() >= Some(run)
+        });
+    }
+}
+
 /// Waits until it is the owner's again.
 fn until_owner(orchard: &Orchard, task: &str) -> Value {
     orchard.until(task, "Implement", |phase| {
@@ -171,6 +180,7 @@ fn a_failed_check_goes_back_until_it_passes() {
     runs(&world.place, &texts);
     // Orchard sent a word of nobody, and the agent reads that before anything else.
     let task = begun(&orchard, &world, 3);
+    until_run(&orchard, &task, "Implement", 3);
     let done = orchard.until(&task, "Implement", |phase| {
         phase["run"]["generation"] == 3 && phase["status"] == "result" && checks_ended(phase)
     });
@@ -221,6 +231,7 @@ fn a_failed_check_goes_back_until_it_passes() {
             hands_in_nothing_new("Read it")
         ),
     );
+    until_run(&orchard, &task, "Verify", 2);
     let verified = orchard.until_status(&task, "Verify", "result");
     let verify = phase(&verified, "Verify");
     assert_eq!(
@@ -294,6 +305,7 @@ fn the_owner_has_it_after_the_last_try_or_when_another_one_cannot_help() {
     for (words, allowed, expected, why) in ways {
         runs(&world.place, &words.map(hands_in));
         let task = begun(&orchard, &world, allowed);
+        until_run(&orchard, &task, "Implement", expected);
         let shown = until_owner(&orchard, &task);
         let implement = phase(&shown, "Implement");
         assert!(
@@ -411,6 +423,7 @@ fn a_stop_a_refusal_a_limit_or_a_crash_is_no_try() {
     assert!(is == "interrupted" && says.contains("Try 1 of 3"), "{says}");
     stays_with(&orchard, &world, &task, 2);
     orchard.resume(&task, "Implement");
+    until_run(&orchard, &task, "Implement", 4);
     let done = orchard.until(&task, "Implement", |phase| {
         phase["run"]["generation"] == 4 && phase["status"] == "result"
     });
@@ -436,6 +449,7 @@ fn only_the_newest_attempt_on_the_commit_of_the_result_counts() {
     assert_eq!(needs_you(&orchard, &task), Vec::<Value>::new());
     stays_with(&orchard, &world, &task, 1);
     held.go_on();
+    until_run(&orchard, &task, "Implement", 2);
     let shown = until_owner(&orchard, &task);
     let second = phase(&shown, "Implement");
     assert_eq!(second["run"]["generation"], 2);
@@ -783,6 +797,7 @@ fn a_try_that_the_owner_undid_is_not_the_last_one() {
     orchard.tap(&path, &body);
     let id = text(&task["id"]);
     let hands = |name: &str, run: i64| {
+        until_run(&orchard, id, name, run);
         orchard.until(id, name, |phase| {
             phase["run"]["generation"] == run && phase["status"] == "result" && checks_ended(phase)
         })
