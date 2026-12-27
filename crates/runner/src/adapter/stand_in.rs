@@ -38,8 +38,10 @@ impl Adapter for StandIn {
         true
     }
 
+    /// Whoever the file `signed-in` beside the scripts names.
     fn person(&self) -> Option<String> {
-        Some("nobody".into())
+        let name = std::fs::read_to_string(self.script.with_file_name("signed-in"));
+        Some(name.unwrap_or_else(|_| "nobody".into()))
     }
 
     fn model_of(&self, _: &Conversation) -> Option<String> {

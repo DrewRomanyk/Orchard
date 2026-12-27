@@ -105,6 +105,12 @@ impl Story {
         all
     }
 
+    fn lose_the_conversation(&self) {
+        for file in fs::read_dir(&self.conversations()[0]).unwrap() {
+            fs::remove_file(file.unwrap().path()).unwrap();
+        }
+    }
+
     /// The Host removes one right after a run, and otherwise soon.
     fn until_kept(&self, how_many: usize) {
         for _ in 0..200 {
@@ -135,6 +141,18 @@ fn until_it_stopped(orchard: &Orchard, path: &str, body: &Value) {
         let waits = soon.iter().any(|words| said.contains(words));
         assert!(waits && Instant::now() < deadline, "{said}");
         sleep(Duration::from_millis(100));
+    }
+}
+
+fn until_it_is_over(orchard: &Orchard, story: &Story) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while story
+        .place
+        .number("SELECT count(*) FROM workers WHERE stopped=0")
+        != Some(0)
+    {
+        assert!(Instant::now() < deadline, "{:#}", story.part(orchard));
+        sleep(Duration::from_millis(40));
     }
 }
 
@@ -246,9 +264,7 @@ fn an_answer_and_a_stop_change_nothing_about_who_it_is() {
 #[test]
 fn a_conversation_that_is_lost_costs_one_new_agent_and_no_tap() {
     let (story, orchard) = Story::with_a_result();
-    for file in fs::read_dir(&story.conversations()[0]).unwrap() {
-        fs::remove_file(file.unwrap().path()).unwrap();
-    }
+    story.lose_the_conversation();
     story.send_back(&orchard);
     let (agent, log) = story.after(&orchard, "result");
     assert_eq!(
@@ -331,9 +347,7 @@ fn a_dead_host_between_the_two_agents_starts_no_third_one() {
     let (story, orchard) = Story::with_a_result();
     story.only_send_back(&orchard);
     orchard.stop();
-    for file in fs::read_dir(&story.conversations()[0]).unwrap() {
-        fs::remove_file(file.unwrap().path()).unwrap();
-    }
+    story.lose_the_conversation();
     let orchard = Orchard::start_and_die_at(&story.place, Some("new agent instead"));
     go_on(&orchard, &story.task, |_| {});
     orchard.died();
@@ -373,6 +387,60 @@ fn a_new_design_or_another_model_gets_a_new_agent() {
     go_on(&orchard, &story.task, bigger);
     let (agent, _) = story.after(&orchard, "result");
     assert_eq!(agent, a_new_one("a new design was approved"));
+    orchard.stop();
+}
+
+/// What one person's agent read is not for another one, who may pay with another plan too.
+#[test]
+fn another_person_gets_a_new_agent_also_if_they_come_during_the_start() {
+    let (story, orchard) = Story::with_a_result();
+    let signs_in = |name: &str| fs::write(story.place.scripts().join("signed-in"), name).unwrap();
+    signs_in("lee");
+    story.send_back(&orchard);
+    let (agent, log) = story.after(&orchard, "result");
+    let another = a_new_one("another person is signed in, or the account was changed");
+    assert_eq!(agent, another);
+    assert!(log.contains("I remember: run 2\n"), "{log}");
+    story.only_send_back(&orchard);
+    orchard.stop();
+
+    let (orchard, held) = Orchard::start_and_hold_at(&story.place, "guard waits");
+    held.on();
+    go_on(&orchard, &story.task, |_| {});
+    held.until_there();
+    signs_in("kim");
+    held.go_on();
+    story.after(&orchard, "continue");
+    let part = story.part(&orchard);
+    let why = text(&part["run"]["detail"]);
+    assert!(why.contains("Somebody else is signed in"), "{why}");
+    assert!(!orchard.log_text(&part).contains("run 3"));
+    go_on(&orchard, &story.task, |_| {});
+    let (agent, log) = story.after(&orchard, "result");
+    assert_eq!(agent, another);
+    assert!(log.contains("I remember: run 4\n"), "{log}");
+    orchard.stop();
+}
+
+/// The right to start is gone with the owner's stop, also for the one that would take the place.
+#[test]
+fn after_a_stop_no_new_agent_takes_the_place_of_one_that_could_not_go_on() {
+    let (story, orchard) = Story::with_a_result();
+    story.only_send_back(&orchard);
+    orchard.stop();
+    story.lose_the_conversation();
+    let (orchard, held) = Orchard::start_and_hold_at(&story.place, "new agent instead");
+    held.on();
+    go_on(&orchard, &story.task, |_| {});
+    held.until_there();
+    let part = story.part(&orchard);
+    let stop = json!({ "generation": part["run"]["generation"] });
+    orchard.tap(&format!("/api/phases/{}/stop", text(&part["id"])), &stop);
+    held.go_on();
+    until_it_is_over(&orchard, &story);
+    let (_, log) = story.after(&orchard, "continue");
+    assert!(!log.contains("I remember"), "{log}");
+    assert_eq!(story.part(&orchard)["run"]["ending"], "stopped");
     orchard.stop();
 }
 

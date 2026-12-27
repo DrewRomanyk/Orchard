@@ -151,18 +151,15 @@ impl Orchard {
         Ok(self.person(who, adapter).await? == talk.person)
     }
 
-    /// As a hash. `None` if the tool does not say it.
+    /// As a hash. `None` if nobody says it.
     async fn person(
         &self,
         who: Option<&String>,
         adapter: &Arc<dyn Adapter>,
     ) -> Reply<Option<String>> {
-        if who.is_some() {
-            return Ok(who.cloned());
-        }
         let adapter = adapter.clone();
-        let person = blocking(move || adapter.person()).await?;
-        Ok(person.map(|person| hash(&person)))
+        let more = blocking(move || adapter.person()).await?;
+        Ok((who.is_some() || more.is_some()).then(|| hash(&format!("{who:?} {more:?}"))))
     }
 
     /// Whatever tools and Orchard kept of conversations that nobody goes on with. What cannot go now is

@@ -88,10 +88,11 @@ pub trait Adapter: Send + Sync {
     fn takes_an_id(&self) -> bool {
         false
     }
-    /// Who is signed in, asked now. As personal as [`Availability::who`]. `None` if the tool does not
-    /// say it. Takes up to half a minute and makes no model call.
+    /// Who is signed in, asked now, for a tool that knows more of it than [`Availability::who`], and as
+    /// personal as that. `None` if there is no more, or it did not answer. Takes up to half a minute and
+    /// makes no model call.
     fn person(&self) -> Option<String> {
-        self.available().who
+        None
     }
     /// The model that this conversation had last, if the tool keeps that. Makes no model call.
     fn model_of(&self, _: &Conversation) -> Option<String> {
