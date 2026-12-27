@@ -1,13 +1,12 @@
 import { useState } from "react";
 import type { Phase, Task, Try } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { More, Output, When } from "../ui/parts.tsx";
 import { isRunning, triesSay } from "../ui/words.ts";
 import { Changeable } from "./AgentLine.tsx";
 import { AskMeFirst, StartsItself } from "./ByItself.tsx";
-import { CheckSign } from "./Shown.tsx";
+import { CheckSign, ToMade } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 
 /** What stands there before the owner chooses. The Host takes no more. */
@@ -28,9 +27,8 @@ export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: 
   );
 }
 
-/** What failed has the color for that, wherever it stands. */
-const Named = ({ of: { n, of, because, failed } }: { of: Try }) =>
-  <>Try {n} of {of}: <span className={failed.length > 0 ? "text-destructive" : ""}><Inert text={because} /></span></>;
+/** Without a color, because Orchard sent it back by itself and nobody has to do anything about it. */
+const Named = ({ of: { n, of, because } }: { of: Try }) => <>Try {n} of {of}: <Inert text={because} /></>;
 
 /** What Orchard sent back by itself in this phase, and what comes next. Every try stays to be read. */
 export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
@@ -86,7 +84,7 @@ function One({ of, phase, view, ended }: { of: Try; phase: Phase; view: TaskView
       <p className="text-sm text-muted-foreground">Orchard sent the work back, <When at={of.at} /></p>
       {failed.length > 0 ? <Failures of={failed} /> : <p>The agent before it ended without a result or a question.</p>}
       {summary !== undefined ? <Said plain by="What the worker says it made"><Doc text={summary} top={5} /></Said> : ended && <p>This try ended without a result.</p>}
-      {to !== undefined && to !== from ? <Button variant="link" className="h-auto px-0" onClick={() => view.show("changes", { phase: phase.id, of: to, since: from })}>See what this try changed</Button>
+      {to !== undefined && to !== from ? <p><ToMade what="changes" phase={phase} of={to} since={from} beside={view.beside} className="font-semibold text-primary">See what this try changed</ToMade></p>
         : ended && <p>It saved no change to a file.</p>}
     </>
   );

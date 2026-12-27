@@ -20,7 +20,7 @@ for (const which of ["first", "second"]) {
     // One check of the demo fails on purpose, so the page asks again.
     await dock(page).getByRole("button", { name: "Accept despite the checks…" }).click();
     await dock(page).getByRole("button", { name: "Accept despite the checks", exact: true }).click();
-    await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, done$/);
+    await expect(step(page, "Implement")).toHaveText(/, done$/);
     await expect.poll(branches).toContainEqual(expect.stringMatching(/^orchard\/.*show-free-places-before-signing-in-implement$/));
 
     await page.goto(`${orchard.url}#/needs-you`);
@@ -30,6 +30,6 @@ for (const which of ["first", "second"]) {
     await card.getByRole("radio").first().check();
     await dock(page).getByRole("button", { name: "Answer and continue" }).click();
     // Nobody taps to continue. The same phase goes on with the same agent.
-    await expect(page.getByRole("region", { name: "What else there is" }).getByRole("link", { name: "The result of Implement" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText("The result of Implement waits for your decision");
   });
 }

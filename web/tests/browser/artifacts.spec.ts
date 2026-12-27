@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, more, test } from "./orchard.ts";
+import { audit, expect, more, part, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?artifact=art-pull";
@@ -27,14 +27,16 @@ test.beforeEach(({ orchard }) => { orchard.mock.artifacts.fill(); });
 test("a task lists its artifacts, and each opens beside it or as a page of its own", async ({ page, orchard }) => {
   const small = (page.viewportSize()?.width ?? 0) < 1000;
   await orchard.open("tasks/t-pays");
-  const list = page.getByRole("region", { name: "Linked to this task" });
-  await expect(list.getByRole("listitem")).toHaveCount(2);
-  await expect(list.getByRole("listitem").first()).toContainText("Needs you");
-  // Each says first what it is.
-  await expect(list.getByRole("link", { name: "Pull request #482 Show who pays before every start", exact: true })).toBeVisible();
+  // Each has its part of the page and its own steps, and says first what it is.
+  const pull = part(page, "Changes").getByRole("region", { name: "Pull request #482 Show who pays before every start", exact: true });
+  await expect(pull).toContainText("Needs you");
+  await expect(pull.getByRole("listitem")).toHaveText([/^Ready for review.*, reached$/, /^Checks.*, not reached$/, /^Reviews.*, reached$/, /^Merged.*, not reached$/]);
+  await expect(pull.getByRole("link", { name: "Pull request #482 Show who pays before every start", exact: true })).toBeVisible();
+  const list = part(page, "Rollout");
   await expect(list.getByRole("link", { name: "Flag who-pays", exact: true })).toBeVisible();
   await list.getByRole("link", { name: "who-pays" }).click();
-  await expect(page.getByRole("heading", { name: "who-pays" })).toBeVisible();
+  const opened = page.getByRole("region", { name: "Artifact overview" });
+  await expect(opened.getByRole("heading", { name: "who-pays" })).toBeVisible();
   await expect(page.getByLabel("How it is now")).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "15% live · up from 5%" })).toBeVisible();
   await expect(panelOf(page, "orchard/flag-file").getByText("On. 15 % get “new”")).toBeVisible();
@@ -46,15 +48,20 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
     await page.getByRole("button", { name: "Close what is beside the task" }).click();
     await expect(list.getByRole("link", { name: "who-pays" })).toBeFocused();
   }
-  await expect(page.getByRole("heading", { name: "who-pays" })).toBeHidden();
+  await expect(opened).toHaveCount(0);
   await expect(list).toBeVisible();
 });
 
 test("where nobody works, one more thing is linked right at the list, and opens beside the task", async ({ page, orchard }) => {
+  const { all } = orchard.mock.artifacts;
+  const flag = all.get("art-flag")!;
+  // A pull request and a flag have a part of their own, so something else has to be linked.
+  all.set("art-ticket", { ...structuredClone(flag), id: "art-ticket", icon: "ticket", title: "ORC-12", links: flag.links.map((link) => ({ ...link, id: "link-ticket" })) });
   await orchard.open("tasks/t-pays?phase=t-pays-build");
   const list = page.getByRole("region", { name: "Linked to this task" });
   await expect(list.getByRole("heading", { name: "Linked to this task" })).toBeVisible();
-  await expect(list.getByRole("link", { name: "Flag who-pays", exact: true })).toBeVisible();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list.getByRole("link", { name: "ORC-12" })).toBeVisible();
   await audit(page);
   const add = list.getByRole("button", { name: "Add" });
   await add.click();
@@ -67,7 +74,7 @@ test("where nobody works, one more thing is linked right at the list, and opens 
   await field.press("Enter");
   await page.getByRole("button", { name: "Add it to this task" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "menu" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
 });
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {
@@ -236,7 +243,7 @@ test("an artifact is added with a link, and a kind that waits says so", async ({
   await expect(page.getByText(/by itself/)).toHaveCount(0);
   await audit(page);
   await page.getByRole("button", { name: "Add it to this task" }).click();
-  await expect(page.getByRole("heading", { name: "menu" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "menu" })).toBeVisible();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts", body: { kindId: "orchard/flag-file", theirs: "/home/kim/flags.json#menu", taskId: "t-pays", wants: [] } });
 });
 
@@ -1200,7 +1207,7 @@ test("what rules of the owner let happen is said before the tap that adds it, an
   await expect(page.getByText("Write a comment can then happen by itself, by your rule, also right away.")).toBeVisible();
   await expect(add).toBeEnabled();
   await add.click();
-  await expect(page.getByRole("heading", { name: "acme/site#41" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "acme/site#41", exact: true })).toBeVisible();
   const { shown } = artifacts.kind("orchard/pull-request");
   expect(orchard.sent().findLast(({ path }) => path === "/api/artifacts")).toMatchObject({ body: { theirs: "acme/site#41", taskId: "t-pays", byItself: [{ action: "comment", title: "Write a comment", shown }] } });
 });
@@ -1219,7 +1226,7 @@ test("a rule that began just before the tap holds the link back, and the page th
   await audit(page);
   await page.getByRole("button", { name: "I read what changed" }).click();
   await add.click();
-  await expect(page.getByRole("heading", { name: "acme/site#41" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "acme/site#41", exact: true })).toBeVisible();
 });
 
 test("the yes to a link of somebody else names the same, and is held back the same", async ({ page, orchard }) => {
@@ -1263,7 +1270,7 @@ test("what an action made says where it comes from, and waits for the same yes",
   await expect(card).toContainText("Merge can then happen by itself, by your rule, also right away.");
   await audit(page);
   await card.getByRole("link", { name: "who-pays" }).click();
-  await expect(page.getByRole("heading", { name: "who-pays" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Artifact overview" }).getByRole("heading", { name: "who-pays" })).toBeVisible();
   await page.goBack();
   await card.getByRole("button", { name: "It belongs here" }).click();
   await expect(card).toHaveCount(0);
@@ -1284,7 +1291,7 @@ test("only what counts where it is stands before the tap, and all of it if the k
   artifacts.knowsPlace = false;
   await own("https://github.com/tide/timer/pull/42", "Close without a merge and Merge with the bot can then happen by themselves, by your rules, also right away.");
   await page.getByRole("button", { name: "Add it to this task" }).click();
-  await expect(page.getByRole("heading", { name: "tide/timer#42" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "tide/timer#42", exact: true })).toBeVisible();
   const added = orchard.sent().findLast(({ path }) => path === "/api/artifacts")!.body as { place?: string };
   expect(added.place).toBeUndefined();
 });

@@ -1,38 +1,60 @@
 import { useRef } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Task } from "../api/types.ts";
+import { cn } from "cn";
+import { buttonVariants } from "../components/button.tsx";
 import { Square } from "../components/icons.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Agent } from "../talk/Agent.tsx";
 import { Field, READS, ROUND, SEND } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
-import { Act, More, OldWords, When } from "../ui/parts.tsx";
+import { Act, OldWords, When } from "../ui/parts.tsx";
+import { isReviewer } from "../ui/phases.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
-import { accountName, toolWord } from "../ui/words.ts";
+import { accountName, isRunning, toolWord } from "../ui/words.ts";
 import { Silence } from "./Begin.tsx";
-import { PhaseLog } from "./Shown.tsx";
+import { PhaseLog, ToMade } from "./Shown.tsx";
 import { useNote } from "./Note.tsx";
 import { Unseen } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
 
-/** What the worker does now, and the field that tells it something. */
-export function Works({ phase, view }: { phase: Phase; view: TaskView }) {
+/** Who works on the task now, and what is odd about it. What it does stands in its conversation. */
+export function AtWork({ phase, view: { task, accounts } }: { phase: Phase; view: Pick<TaskView, "task" | "accounts"> }) {
   const run = phase.run!;
-  const { task, accounts } = view;
   const account = accounts?.find((one) => one.id === run.accountId);
   const name = accountName(accounts, run.accountId);
   return (
-    <section aria-labelledby={`work-${phase.id}`} className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      {/* What it wrote begins with the same, for whoever sees it. */}
-      <h2 id={`work-${phase.id}`} tabIndex={-1} className="sr-only">
-        <Inert text={account && !account.plugin ? toolWord[account.kind] : name} /> at work since <When at={run.startedAt} />
-      </h2>
+    <section aria-labelledby={`work-${phase.id}`} className="grid grid-cols-[minmax(0,1fr)] gap-1">
+      <div className="flex items-center justify-between gap-3">
+        <h2 id={`work-${phase.id}`} tabIndex={-1} className="min-w-0 text-base font-normal">
+          <Inert text={account && !account.plugin ? toolWord[account.kind] : name} /> at work on <Inert text={phase.name} /> since <When at={run.startedAt} />
+        </h2>
+        {/* The conversation has it for every other worker. This page does not offer that of a reviewer. */}
+        {isReviewer(task, phase) && <Stop phase={phase} task={task} word />}
+      </div>
       <Unseen phase={phase} task={task} />
       {run.lastSign && <Silence of={name} lastSign={run.lastSign} />}
-      <PhaseLog phase={phase} named={account !== undefined} />
-      <Decide here><Tell phase={phase} task={task} account={account} /></Decide>
     </section>
+  );
+}
+
+/** The conversation of one step, and while it works the field that tells its agent something. Other steps of the same phase stand above it. */
+export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; accounts: Account[] | undefined }) {
+  const working = isRunning(phase) && task.stage !== "dropped";
+  const others = task.phaseDetails.filter((one) => one.run && !isReviewer(task, one));
+  const account = accounts?.find(({ id }) => id === phase.run?.accountId);
+  return (
+    <>
+      <h2 id="talk" tabIndex={-1} className="sr-only">What the worker did</h2>
+      {others.length > 1 && (
+        <nav aria-label="Steps with a conversation" className="flex flex-wrap gap-2">
+          {others.map((one) => <ToMade key={one.id} what="talk" phase={one} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}><Inert text={one.name} /></ToMade>)}
+        </nav>
+      )}
+      {phase.run ? <PhaseLog phase={phase} named={working && account !== undefined} /> : <p>Nobody has worked on this yet.</p>}
+      {working && <Decide><Tell phase={phase} task={task} account={account} /></Decide>}
+    </>
   );
 }
 
@@ -58,23 +80,15 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   );
 }
 
-/** One tap, as in the other conversations. The menu of the task says more and asks once more. */
-function Stop({ phase, task }: { phase: Phase; task: Task }) {
+/** One tap, as in the other conversations. The menu of the task says more and asks once more. On the page it is a quiet `word`. */
+function Stop({ phase, task, word = false }: { phase: Phase; task: Task; word?: boolean }) {
   const change = useChange(`phase ${phase.id}`);
   const { generation, accountId } = phase.run!;
   const shown = useShown({ run: { generation, accountId } }, { run: "which worker this is" });
   return (
-    <Act look="go" className={ROUND} title={phase.save ? "Stop. Everything up to its last save is kept" : "Stop. It has not saved anything yet"} change={change} shown={shown} onAct={(was) =>
-      void change.send(`${paths.phase(phase.id)}/stop`, { generation: was.run.generation }, { say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: `phase-${phase.id}` })}>
-      <Square className="fill-current" /><span className="sr-only">Stop</span>
+    <Act {...(word ? { size: "sm" } : { look: "go", className: ROUND })} title={phase.save ? "Stop. Everything up to its last save is kept" : "Stop. It has not saved anything yet"} change={change} shown={shown} onAct={(was) =>
+      void change.send(`${paths.phase(phase.id)}/stop`, { generation: was.run.generation }, { say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: ["talk", "title"] })}>
+      <Square className="fill-current" /><span className={word ? "" : "sr-only"}>Stop</span>
     </Act>
   );
-}
-
-/** How the worker of a phase that waits for something came to where it is. */
-export function DidSoFar({ phase, open, alone, named }: { phase: Phase; open: boolean; alone: boolean; named: boolean }) {
-  if (alone) return <section aria-labelledby="did" className="grid grid-cols-[minmax(0,1fr)] gap-3"><h2 id="did" tabIndex={-1} className="text-title font-semibold">What it did</h2><PhaseLog phase={phase} named={named} /></section>;
-  // Why it failed stands there, so it is no more than a look away.
-  const all = open || phase.run?.ending === "failed";
-  return <More key={String(all)} title={<span id="did" tabIndex={-1}>What it did so far</span>} open={all}>{() => <PhaseLog phase={phase} named={named} />}</More>;
 }

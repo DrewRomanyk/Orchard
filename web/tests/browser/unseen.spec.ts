@@ -1,4 +1,4 @@
-import { audit, dock, expect, sidebar, standing, step, test } from "./orchard.ts";
+import { audit, expect, sidebar, standing, step, test } from "./orchard.ts";
 
 const UNSEEN = /but Orchard cannot see it since \d/;
 const ADVICE = "The plugin t3-code cannot see this agent now. That does not end it, and what it hands in counts. Stop it if this stays so.";
@@ -34,13 +34,13 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   await audit(page);
   await page.goto(`${orchard.url}#/tasks/${phase.taskId}?phase=${phase.id}`);
 
-  const worker = page.getByRole("region", { name: /^Claude Code at work since/ });
+  const worker = page.getByRole("region", { name: /^Claude Code at work on Review since/ });
   await expect(worker).toContainText(/Not seen since \d/);
   await expect(worker).toContainText(ADVICE);
   await expect(standing(page)).toContainText(UNSEEN);
   // The step that is now is amber, because it needs the owner.
-  await expect(step(page, "Review").locator("> span")).toHaveClass(/needs/);
-  await expect(dock(page).getByRole("button", { name: "Stop" })).toBeEnabled();
+  await expect(step(page, "Review")).toHaveText(/, needs you$/);
+  await expect(worker.getByRole("button", { name: "Stop" })).toBeEnabled();
   await audit(page);
   await expect((await sidebar(page)).getByRole("link", { name: /^Show who pays before every start ?, worker not seen$/ })).toBeVisible();
   if (test.info().project.name === "phone") await page.keyboard.press("Escape");
@@ -52,7 +52,7 @@ test("a worker that Orchard cannot see is named in every list, needs the owner l
   await expect(page.locator('section[aria-labelledby^="work-"]')).not.toContainText("Not seen");
   await expect(page.getByRole("button", { name: "Stop now" })).toBeEnabled();
   await page.getByRole("button", { name: "Close" }).click();
-  await expect(step(page, "Review").locator("> span")).not.toHaveClass(/needs/);
+  await expect(step(page, "Review")).toHaveText(/, now$/);
   await expect(standing(page)).not.toContainText("cannot see");
   await page.goto(`${orchard.url}#/needs-you`);
   await expect(page.getByRole("table", { name: "Needs you" })).toBeVisible();
