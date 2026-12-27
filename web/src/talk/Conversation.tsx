@@ -36,6 +36,8 @@ export interface Partner {
   run: Run | undefined;
   /** The runs before it, if the Host names them. */
   before?: Run[];
+  /** `Run.generation` of the one that the page names somewhere else already, so that no agent stands there twice. After an earlier one it is named all the same. */
+  namedElsewhere?: number | undefined;
 }
 
 const NOTHING: LogLine[] = [];
@@ -93,6 +95,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
   const begun = said.all.length > waiting.length;
   const inLine = waiting.map((one) => <Owner key={one.n} message={one} waits={atWork ? "Waits in line" : "Not read yet"} />);
   const last = list.at(-1);
+  const firstWho = list.find(({ kind }) => kind === "who");
   const lastWho = list.findLast(({ kind }) => kind === "who");
 
   const box = useRef<HTMLDivElement>(null);
@@ -117,7 +120,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
               {!begun && inLine}
               <Stays begins={`${lines[0]?.n} ${said.all[0]?.n}`} box={box} opensAt={fromTop && !to.talk ? "beginning" : "end"}>
                 <Chunks all={list} keyOf={keyOf} tall="h-[150rem]">
-                  {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} newest={row === lastWho} before={turned.get(row.key)} />}
+                  {(row) => <OneRow row={row} to={to} accounts={accounts} project={project} opened={opened} newest={row === lastWho} before={turned.get(row.key)} alone={row === firstWho} />}
                 </Chunks>
               </Stays>
               {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
@@ -207,12 +210,15 @@ function Older({ load, byItself }: { load: () => Promise<boolean>; byItself: boo
   );
 }
 
-function OneRow({ row, to, accounts, project, opened, newest, before }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean; newest: boolean; before: string | undefined }) {
+function OneRow({ row, to, accounts, project, opened, newest, before, alone }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean; newest: boolean; before: string | undefined; alone: boolean }) {
   const { run } = to;
   switch (row.kind) {
     case "owner": return <Owner message={row.message} />;
     // In a thread the model stands once, at the field. Only where another account goes on, the talk says so.
-    case "who": return to.is === "agent" && before === undefined ? <p className="sr-only">The agent</p> : <Who row={row} to={to} accounts={accounts} newest={newest} before={before} />;
+    case "who":
+      if (to.is === "agent" && before === undefined) return <p className="sr-only">The agent</p>;
+      // Below another worker it stays, or its words would look like theirs.
+      return alone && row.run !== undefined && row.run === to.namedElsewhere ? null : <Who row={row} to={to} accounts={accounts} newest={newest} before={before} />;
     case "said": return <Message text={row.text} at={row.at} />;
     case "problem": return <div className="grid gap-0.5 py-1.5"><p className="text-sm text-destructive"><Inert text={row.text} /></p><Time at={row.at} /></div>;
     case "answer": return (

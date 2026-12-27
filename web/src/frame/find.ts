@@ -27,7 +27,7 @@ const PLACES: [name: string, page: string, words: string][] = [
   ["Light or dark", "settings", "settings look theme color mode"],
   ["Time in 12 or 24 hours", "settings", "settings clock"],
   ["Sign out", "settings", "settings log out leave"],
-  ["Accounts", "accounts", "settings budget limit agent"],
+  ["Agents and plans", "accounts", "accounts settings budget limit agent"],
   ["Workflows", "packs", "settings skills packs bundles"],
   ["Artifact types", "kinds", "settings kinds artifact pull request flag panel program folder"],
   ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation disconnect"],

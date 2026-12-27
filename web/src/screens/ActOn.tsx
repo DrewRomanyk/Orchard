@@ -16,6 +16,7 @@ import { useChange, useDraft } from "../ui/use.ts";
 import { CameOf } from "./CameOf.tsx";
 import { KindInputs } from "./KindInputs.tsx";
 import type { Answered } from "./Panel.tsx";
+import { Wrong } from "./Wrong.tsx";
 
 /** What Orchard asks before anything changes outside: one action, one input, one thing and its version. */
 export interface Question {
@@ -317,7 +318,7 @@ export function Unsure({ action, of, kind, ask, open }: { action: ArtifactAction
   const again = failed ? { after: action.id } : { againOf: action.id };
   return (
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`unsure-${action.id}`}>
-      <h3 id={`unsure-${action.id}`} tabIndex={-1} className="text-lg font-semibold">{failed ? <><Inert text={action.title} /> failed</> : <>Did “<Inert text={action.title} />” happen?</>}</h3>
+      <h3 id={`unsure-${action.id}`} tabIndex={-1} className="text-lg font-semibold">{failed ? <Wrong><Inert text={action.title} /> failed</Wrong> : <>Did “<Inert text={action.title} />” happen?</>}</h3>
       {request ? <><p className="text-sm"><Inert text={`It ${requestSaid(request)}.`} /></p><CameOf request={request} kind={kind} version={action.version} open={open} /></> : <p className="text-sm">Ended without an answer.{action.says && <> <Quote text={action.says} /></>}</p>}
       <div className="flex flex-wrap items-start gap-2.5">
         <Act change={change} shown={shown} onAct={settle(true)}>It happened</Act>

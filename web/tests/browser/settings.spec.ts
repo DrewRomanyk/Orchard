@@ -13,9 +13,11 @@ for (const colorScheme of ["light", "dark"] as const) {
     ]);
     await audit(page);
 
-    for (const address of ["settings/appearance", "settings/notifications", "connected-tools", "kinds", "settings/projects"]) {
+    for (const address of ["settings/appearance", "settings/notifications", "accounts", "connected-tools", "packs", "kinds", "settings/projects"]) {
       await page.goto(`${orchard.url}#/${address}`);
       await expect(page.locator("#main h1")).toBeVisible();
+      // The list stays beside each of them. A phone has room for one of the two.
+      if (!phone()) await expect(nav.locator("[aria-current=page]")).toHaveAttribute("href", `#/${address}`);
       await audit(page);
     }
   });

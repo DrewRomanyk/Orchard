@@ -18,7 +18,7 @@ const STATUS: Record<T.Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
 };
 
-const NOT_CONFIRMED = "You took back your yes to this account. Nothing starts on it before you confirm it again on the Accounts page.";
+const NOT_CONFIRMED = "You took back your yes to this account. Nothing starts on it before you confirm it again on the Agents and plans page.";
 
 class Refused extends Error {
   readonly error: T.Refusal["error"];
@@ -92,6 +92,8 @@ export class Mock {
     ]],
   ]);
   askedForModels = 0;
+  /** The accounts whose tools were asked. */
+  modelsAskedOf = new Set<string>();
   /** What the tool of an account says about its limits, just now unless there is a time. The others do not say it. */
   readonly left = new Map<string, Partial<T.WhatIsLeft>>([
     ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }] }],
@@ -687,7 +689,7 @@ export class Mock {
     }
     this.#takenBack += 1;
     const why = kind === "accounts" ? NOT_CONFIRMED
-      : `You took back your yes to the plugin ${id}. Agree to it again on the Accounts page first, and then confirm this account again. Nothing starts on it before.`;
+      : `You took back your yes to the plugin ${id}. Agree to it again on the Agents and plans page first, and then confirm this account again. Nothing starts on it before.`;
     for (const account of accounts) {
       Object.assign(account, { available: false, budget: "not_set", pays: "", reach: "", why });
       for (const gone of ["confirmedAt", "signedIn", "risk"] as const) delete account[gone];
@@ -860,6 +862,7 @@ export class Mock {
   /** What each account's tool offers. One without a list does not say. */
   #models({ id, name }: T.Account): T.Models {
     this.askedForModels += 1;
+    this.modelsAskedOf.add(id);
     const models = this.offers.get(id), cutBy = this.cutBy.get(id);
     return models ? { models, ...(cutBy !== undefined && { cutBy }) } : { models: [], why: `${name} does not say which models it has.` };
   }
@@ -2183,7 +2186,7 @@ export class Mock {
   /** Why nothing starts by itself on this account, in the words of the Host. */
   #maySpend({ name, budget }: T.Account): string | undefined {
     return budget === "not_set" ? `Decide first what ${name} may spend. Until then nothing starts by itself on it.`
-      : budget === "spent" ? `${name} has used up what you allowed. Allow it more under Accounts. Until then nothing starts by itself on it.` : undefined;
+      : budget === "spent" ? `${name} has used up what you allowed. Allow it more under Agents and plans. Until then nothing starts by itself on it.` : undefined;
   }
 
   /** The phase that is ready and that the owner approved to start by itself. */

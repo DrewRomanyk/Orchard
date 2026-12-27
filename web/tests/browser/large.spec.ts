@@ -73,7 +73,7 @@ test("on a small phone with text twice as large, the bar names the page, and a d
   await tapRow(page.getByRole("menuitem", { name: "Snooze…" }));
   const until = page.getByRole("dialog", { name: "Snooze" }).getByRole("button", { name: /^Tomorrow morning/ });
   await expect(until).toBeInViewport({ ratio: 1 });
-  await until.click();
+  await tapRow(until);
   await expect(page.getByText(/^Snoozed until .* before that\.$/)).toBeVisible();
   await more.click();
   await tapRow(page.getByRole("menuitem", { name: "Settle" }));

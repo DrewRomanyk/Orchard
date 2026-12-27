@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{
-    Adapter, Antigravity, Assignment, Availability, Claude, Codex, Ending, Exit, Kind, LineKind,
-    LogLine, Reader, Stream, WhyNot, at, check, environment, text,
+    Adapter, Answered, Antigravity, Assignment, Availability, Claude, Codex, Ending, Exit, Kind,
+    LineKind, LogLine, Reader, Stream, WhyNot, at, check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -14,6 +14,8 @@ pub struct StandIn {
     pub program: PathBuf,
     pub args: Vec<String>,
     pub script: PathBuf,
+    /// The one that it plays, which it says with its first line. No real one is asked.
+    pub model: Option<String>,
 }
 
 impl Adapter for StandIn {
@@ -54,7 +56,10 @@ impl Adapter for StandIn {
     }
 
     fn reader(&self) -> Box<dyn Reader> {
-        Box::new(StandInReader::default())
+        Box::new(StandInReader {
+            model: self.model.clone(),
+            ..StandInReader::default()
+        })
     }
 }
 
@@ -62,6 +67,8 @@ impl Adapter for StandIn {
 struct StandInReader {
     finished: bool,
     last_error: String,
+    /// Until it was said.
+    model: Option<String>,
     /// The tool whose recorded lines it repeats, with the reader of that tool.
     repeats: Option<(String, Box<dyn Reader>)>,
 }
@@ -107,6 +114,10 @@ impl Reader for StandInReader {
             _ => LineKind::Problem,
         };
         vec![LogLine::new(kind, at(&event, "/text"))]
+    }
+
+    fn answered(&mut self) -> Option<Answered> {
+        Answered::new("", &self.model.take()?)
     }
 
     fn end(&mut self, exit: Exit) -> Ending {
