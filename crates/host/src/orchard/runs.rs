@@ -79,7 +79,8 @@ pub const WORKER: &str = concat!(
     the_tools!(),
     " Work only in this folder. If the design asks for a helper, start it after reading the \
      brief and give it the context it needs. Only files saved with \
-     Orchard and messages sent through it survive. Checkpoint with save_progress. End with \
+     Orchard and messages sent through it survive. Checkpoint with save_progress. Where your \
+     result can be seen or measured, show it to the owner with attach_evidence. End with \
      finish_phase for a result, request_help for a question or wait_for for an outside event. \
      After success end your turn."
 );

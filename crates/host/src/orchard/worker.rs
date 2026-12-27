@@ -10,14 +10,16 @@ use orchard_core::{
 };
 use orchard_runner::{Commit, Misplaced};
 use orchard_store::{
-    self as store, Answered, Asked as AskedNow, Asking, Attached as AttachedNow, Begun, Call,
-    Choice, Finished, LeadAnswer, LeadSaid, LogKind, Made, Moved, Progress, Reported,
-    Role as Holds, Saving, Standing, Wording, Worker as Holder,
+    self as store, Answered, Asked as AskedNow, Asking, Begun, Call, Choice, Finished, LeadAnswer,
+    LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving, Standing, Wording,
+    Worker as Holder,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Orchard, Reply, SPACE, brief, fault, lists, runner,
+    Orchard, Reply, SPACE, brief, fault, lists,
+    projects::check_how_to_try,
+    runner,
     runs::{Answer, Why, left_out},
     show, threads,
 };
@@ -38,7 +40,7 @@ const NO_LIST: &str = "Only the review of a pull request has the list `findings`
     name each finding in `gaps`.";
 
 /// How much a refusal repeats of the name of a file.
-const NAME: usize = 100;
+pub(super) const NAME: usize = 100;
 
 /// The most news that a Lead gets at once.
 const LEAD_NEWS: i64 = 30;
@@ -998,28 +1000,7 @@ impl WorkerDesk for Orchard {
         if let Some(made) = begun.await? {
             return attached(&made);
         }
-        let AttachEvidence {
-            claim,
-            method,
-            observed,
-        } = &evidence;
-        match (self.store.attach(&worker, claim, method, observed)).await? {
-            AttachedNow::Fenced => return Err(over()),
-            AttachedNow::WrongRole => return Err(not_saved(&Progress::WrongRole)),
-            AttachedNow::NothingSaved => {
-                return Err(refuse(
-                    Problem::Blocked,
-                    "Save first. Evidence belongs to one exact save of the work you do now.",
-                ));
-            }
-            AttachedNow::TooMany => {
-                return Err(refuse(
-                    Problem::Blocked,
-                    "This save has as much evidence as one save may. Say the rest in your summary.",
-                ));
-            }
-            AttachedNow::Done => {}
-        }
+        self.keep_evidence(&worker, evidence).await?;
         self.changed();
         // The same evidence again adds nothing, so nothing was written down for this call.
         if self.made(&worker, call).await?.is_none() {
@@ -1058,6 +1039,10 @@ impl WorkerDesk for Orchard {
         let findings: Vec<_> = finish.findings.into_iter().map(found).collect();
         self.has_places(project_of(&written.standing)?, &written.commit, &findings)
             .await?;
+        let how_to_try = finish.how_to_try.map(show::stored_how_to_try);
+        if let Some(how) = &how_to_try {
+            check_how_to_try(how)?;
+        }
         let left_out = written.left_out.clone();
         let begun = self.begin_call(&worker, call, Tool::FinishPhase, left_out);
         if let Some(made) = begun.await? {
@@ -1070,7 +1055,15 @@ impl WorkerDesk for Orchard {
         });
         let (summary, gaps) = (&finish.summary, &finish.gaps);
         let finished = (self.store)
-            .finish_review(&worker, saving, summary, gaps, word, &findings)
+            .finish_review(
+                &worker,
+                saving,
+                summary,
+                gaps,
+                word,
+                &findings,
+                how_to_try.as_ref(),
+            )
             .await?;
         match finished {
             Finished::NotSaved(progress) => return Err(not_saved(&progress)),

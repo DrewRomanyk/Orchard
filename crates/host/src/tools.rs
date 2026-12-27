@@ -143,9 +143,13 @@ impl Tool {
             Self::AttachEvidence => About {
                 name: "attach_evidence",
                 roles: WORKER,
-                description: "Record one claim, method and observation per piece of proof after \
-                    save_progress. The next save makes this evidence stale. The owner sees your \
-                    claim separately from Orchard's checks.",
+                description: "Show the owner that your last save works, one claim per piece of proof. \
+                    Where something can be seen or measured, attach a `file`: a screenshot with \
+                    `before`, a CSV with a `chart`, a report or a small page. The owner sees it \
+                    first, under your `claim`. Without a `file`, `method` and `observed` are \
+                    required. `before` and `chart` need a `file`. The next save that changes \
+                    something makes this evidence stale. The owner sees your claim separately \
+                    from Orchard's checks.",
                 schema: contract!("worker-tools/attach_evidence.schema.json"),
             },
             Self::ReadPlan => About {

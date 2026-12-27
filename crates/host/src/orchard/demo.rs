@@ -343,6 +343,10 @@ mod tests {
                 .lines()
                 .filter(|line| line.contains("\"review\": \"clear\""));
             assert!(clear.all(|line| line.contains("\"gaps\": []")), "{name}");
+            for shown in text.lines().filter_map(|line| line.strip_prefix("bring ")) {
+                let (own, _) = shown.split_once(' ').unwrap();
+                assert!(has(&format!("agents/{own}")), "{name}: {own}");
+            }
             for patch in text.lines().filter_map(|line| line.strip_prefix("apply ")) {
                 for one in patch.split(' ') {
                     assert!(has(&format!("agents/{one}.patch")), "{name}: {one}");

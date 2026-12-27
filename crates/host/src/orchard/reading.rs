@@ -423,8 +423,7 @@ impl Orchard {
         });
         // An earlier save says nothing about this one.
         let evidence = about.evidence.iter().filter(|one| one.current);
-        let evidence =
-            evidence.map(|one| format!("{} ({}): {}", one.claim, one.method, one.observed));
+        let evidence = evidence.map(super::evidence::in_words);
         // What the worker says comes last, so that the Lead has seen the change by then.
         pieces.extend([
             piece(

@@ -38,7 +38,7 @@ use super::{
     show::{self, Around, Copied},
 };
 use crate::{
-    desk::{LogPart, OwnerDesk},
+    desk::{LogPart, OwnerDesk, ShownFile},
     types::*,
 };
 
@@ -404,6 +404,7 @@ impl Orchard {
             by_lead: BTreeMap::new(),
             without: BTreeMap::new(),
             unasked: self.unasked(),
+            panels: self.panels.clone(),
             copied: project.map(|project| Copied {
                 repo: project.repo.clone().into(),
                 copy: self.places.project(&project.id),
@@ -911,9 +912,16 @@ impl OwnerDesk for Orchard {
 
     async fn panel(&self, address: &str) -> Reply<String> {
         let gone = || Refusal::new(Problem::NotFound, "This panel is not there any more.");
-        let kind = self.panels.kind_at(address).ok_or_else(gone)?;
-        let file = self.panel_of(&kind).await?;
+        let of = self.panels.kind_at(address).ok_or_else(gone)?;
+        let file = match super::evidence::page_named(&of) {
+            Some(page) => self.evidence_page(page).await?,
+            None => self.panel_of(&of).await?,
+        };
         String::from_utf8(file).map_err(|_| gone())
+    }
+
+    async fn evidence_file(&self, file: i64) -> Reply<ShownFile> {
+        self.shown_file(file).await
     }
 
     async fn inbox(&self) -> Reply<Inbox> {

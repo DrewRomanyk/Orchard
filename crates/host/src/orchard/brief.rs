@@ -65,6 +65,7 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
         phase: "Thread".into(),
         purpose: format!("{THREAD_PURPOSE} {sees} {THREAD_ENDS}"),
         proof: THREAD_PROOF.into(),
+        can_be_tried: false,
         read_only: true,
         review: None,
         design: None,
@@ -370,6 +371,7 @@ fn earlier(
             claim: one.claim.clone(),
             method: one.method.clone(),
             observed: one.observed.clone(),
+            shows: one.file.as_ref().map(|shown| shown.file.name.clone()),
         });
         let run_of = (full.id.clone(), result.generation);
         let is_yours = known.is_some_and(|known| known.runs.contains(&run_of));
@@ -528,6 +530,7 @@ impl Orchard {
                 phase: "Lead".into(),
                 purpose: LEAD_PURPOSE.into(),
                 proof: LEAD_PROOF.into(),
+                can_be_tried: false,
                 read_only: false,
                 review: None,
                 design: None,
@@ -593,6 +596,7 @@ impl Orchard {
             phase: view.summary.phases[position].name.clone(),
             purpose: phase.purpose.clone(),
             proof: phase.proof.clone(),
+            can_be_tried: project.how_to_try.is_some(),
             read_only: phase.read_only,
             review: phase.review.then(|| match view.review {
                 Some(_) => REVIEW_OF_OTHERS.into(),

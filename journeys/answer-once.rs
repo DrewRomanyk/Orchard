@@ -19,12 +19,12 @@ use orchard_core::{
 };
 use orchard_store::{
     Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, CheckOn, CheckState,
-    CheckView, Choice, Decide, Ending, Finds, Finished, GoesOn, Handed, LeadShown, LeadStarted,
-    LeadStatus, LeadView, LogKind, Loose, MOST_EVIDENCE, MessageView, Moved, NewPhase, NewProject,
-    NewTask, Offered, Order, PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress,
-    ProjectCheck, Published, Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role,
-    RunView, Saving, SetAside, Shown, Steered, Store, TalkShown, Tap, Tapped, TaskView, Undoes,
-    Verdict, Wording, Worker, Wrote, Yes,
+    CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry,
+    LeadShown, LeadStarted, LeadStatus, LeadView, LogKind, Loose, MOST_EVIDENCE, MOST_SHOWN,
+    MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Offered, Order, PauseShown,
+    PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
+    Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside, Shown, Steered,
+    Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote, Yes,
 };
 use sqlx::Result;
 
@@ -1128,7 +1128,9 @@ async fn one_save_holds_only_so_much_evidence() -> Result<()> {
     team.one.save(&worker, saving(0, "c0")).await?;
     let attach = async |saw: i64| {
         let saw = saw.to_string();
-        team.one.attach(&worker, "It works", "I ran it", &saw).await
+        team.one
+            .attach(&worker, NewEvidence::said("It works", "I ran it", &saw))
+            .await
     };
     for n in 0..MOST_EVIDENCE {
         assert_eq!(attach(n).await?, Attached::Done);
@@ -1137,6 +1139,187 @@ async fn one_save_holds_only_so_much_evidence() -> Result<()> {
     assert_eq!(attach(0).await?, Attached::Done, "a repeat is no more");
     team.one.save(&worker, saving(1, "c1")).await?;
     assert_eq!(attach(0).await?, Attached::Done, "the next save has none");
+    let shows = async |claim, size| {
+        let file = FileShown {
+            name: "now.mp4".into(),
+            format: "mp4".into(),
+            hash: format!("{claim} {size}"),
+            size,
+            width: None,
+            height: None,
+        };
+        let evidence = NewEvidence {
+            claim,
+            file: Some(&file),
+            ..NewEvidence::default()
+        };
+        team.one.attach(&worker, evidence).await
+    };
+    assert_eq!(shows("a", MOST_SHOWN / 2).await?, Attached::Done);
+    team.one.save(&worker, saving(2, "c2")).await?;
+    assert_eq!(
+        shows("b", MOST_SHOWN / 2 + 1).await?,
+        Attached::TooLarge,
+        "all saves of a run count"
+    );
+    assert_eq!(shows("b", MOST_SHOWN / 2).await?, Attached::Done);
+    assert_eq!(
+        shows("b", MOST_SHOWN / 2).await?,
+        Attached::Done,
+        "a repeat takes nothing more"
+    );
+    assert_eq!(shows("b", 1).await?, Attached::ShowsAnother);
+    Ok(())
+}
+
+/// The next worker goes on from the save of the one before, and can show things of it too.
+#[tokio::test]
+async fn what_is_shown_of_a_save_that_was_taken_over_counts_too() -> Result<()> {
+    let team = Team::open().await?;
+    let phase = &team.phases[0];
+    let first = team.start(phase).await?;
+    team.one.save(&first, saving(0, "c0")).await?;
+    team.stopped(&first, Ending::Failed).await?;
+    let next = team.resume(phase).await?.worker;
+    let shows = async |claim: &str, size| {
+        let file = FileShown {
+            name: "now.mp4".into(),
+            format: "mp4".into(),
+            hash: claim.into(),
+            size,
+            width: None,
+            height: None,
+        };
+        let evidence = NewEvidence {
+            claim,
+            file: Some(&file),
+            ..NewEvidence::default()
+        };
+        team.one.attach(&next, evidence).await
+    };
+    assert_eq!(shows("a", MOST_SHOWN).await?, Attached::Done);
+    assert_eq!(shows("b", 1).await?, Attached::TooLarge);
+    team.one.save(&next, saving(1, "c1")).await?;
+    assert_eq!(shows("b", 1).await?, Attached::TooLarge, "nor after a save");
+    assert!(team.one.shows_file("a").await?);
+    assert!(!team.one.shows_file("b").await?);
+    Ok(())
+}
+
+/// A sent back result keeps what it showed, and the next one with the same commit does not get it.
+#[tokio::test]
+async fn evidence_belongs_to_the_first_result_after_it() -> Result<()> {
+    let team = Team::open().await?;
+    let phase = &team.phases[0];
+    let first = team.start(phase).await?;
+    team.one.save(&first, saving(0, "c0")).await?;
+    let said = |saw| NewEvidence::said("It works", "I ran it", saw);
+    team.one.attach(&first, said("first")).await?;
+    let of = async || -> Result<Vec<Option<String>>> {
+        let evidence = team.phase(phase).await?.evidence.into_iter();
+        Ok(evidence.map(|one| one.result).collect())
+    };
+    assert_eq!(of().await?, [None], "nobody proposed anything yet");
+    let sent_back = team.finish(&first, 1, "c0").await?;
+    assert_eq!(of().await?, [Some(sent_back.clone())]);
+    let no = team.decide(&sent_back, "c0", Verdict::SendBack, "Why?");
+    done(no.await?);
+    let next = team.resume(phase).await?;
+    let accepted = team.finish(&next.worker, next.after, "c0").await?;
+    assert_ne!(accepted, sent_back);
+    assert_eq!(of().await?, [Some(sent_back)]);
+    Ok(())
+}
+
+/// What a reopening took back is no proof of a result that comes after it, whatever its commit.
+#[tokio::test]
+async fn evidence_that_was_taken_back_belongs_to_no_later_result() -> Result<()> {
+    let team = Team::open().await?;
+    let (build, review) = (&team.phases[0], &team.phases[1]);
+    let built = team.complete(build, "base", "c1").await?;
+    let lost = done(
+        team.one
+            .start(tap(), review, "c1", &[], &[], on("codex", 1))
+            .await?,
+    )
+    .worker;
+    team.one.save(&lost, saving(0, "r1")).await?;
+    let said = NewEvidence::said("It works", "I ran it", "Silence");
+    assert_eq!(team.one.attach(&lost, said).await?, Attached::Done);
+    team.stopped(&lost, Ending::Failed).await?;
+    done(team.reopen(&built, "Ramps").await?);
+    let again = team.resume(build).await?;
+    let again = team.finish(&again.worker, again.after, "c2").await?;
+    done(team.decide(&again, "c2", ACCEPT, "").await?);
+    let next = team.resume(review).await?;
+    team.finish(&next.worker, next.after, "r1").await?;
+    let evidence = team.phase(review).await?.evidence;
+    assert_eq!((evidence.len(), &evidence[0].result), (1, &None));
+    Ok(())
+}
+
+/// Before 56 evidence was only words, and no result said how to try it.
+#[tokio::test]
+async fn evidence_of_number_55_stays_and_new_one_can_show_a_file() -> Result<()> {
+    evidence_stays_from("PRAGMA user_version = 55;").await
+}
+
+/// Before 55 also no yes said how often to try.
+#[tokio::test]
+async fn evidence_of_number_54_stays_and_new_one_can_show_a_file() -> Result<()> {
+    evidence_stays_from(
+        "DROP TABLE went_on; ALTER TABLE beforehand DROP COLUMN tries;
+        ALTER TABLE runs DROP COLUMN reason; PRAGMA user_version = 54;",
+    )
+    .await
+}
+
+async fn evidence_stays_from(number: &'static str) -> Result<()> {
+    let team = Team::open().await?;
+    let worker = team.start(&team.phases[0]).await?;
+    team.one.save(&worker, saving(0, "c0")).await?;
+    let said = NewEvidence::said("It works", "I ran it", "Silence");
+    assert_eq!(team.one.attach(&worker, said).await?, Attached::Done);
+    let before = "DROP TABLE evidence_files; ALTER TABLE evidence DROP COLUMN point;
+        ALTER TABLE evidence DROP COLUMN chart; ALTER TABLE results DROP COLUMN how_to_try;";
+    sqlx::raw_sql(before).execute(&team.raw).await?;
+    sqlx::raw_sql(number).execute(&team.raw).await?;
+    let store = Store::open(&team._dir.path().join("orchard.db")).await?;
+    let evidence = async || -> Result<_> {
+        let task = store.task("home", &team.task).await?.unwrap();
+        Ok(task.phases.into_iter().next().unwrap().evidence)
+    };
+    let old = evidence().await?.remove(0);
+    assert_eq!((&*old.claim, &*old.observed), ("It works", "Silence"));
+    assert_eq!((old.current, &old.file, &old.chart), (true, &None, &None));
+    assert_eq!(store.attach(&worker, said).await?, Attached::Done);
+    let file = FileShown {
+        name: "now.png".into(),
+        format: "png".into(),
+        hash: "abc".into(),
+        size: 3,
+        width: Some(1),
+        height: Some(1),
+    };
+    let shows = NewEvidence {
+        claim: "It looks good",
+        file: Some(&file),
+        ..NewEvidence::default()
+    };
+    assert_eq!(store.attach(&worker, shows).await?, Attached::Done);
+    let all = evidence().await?;
+    assert_eq!(all.len(), 2, "the old one was not written twice");
+    assert_eq!(all[1].file.as_ref().map(|shown| &shown.file), Some(&file));
+    let how = HowToTry {
+        command: vec!["node".into()],
+        opens: "/".into(),
+        note: String::new(),
+    };
+    let save = saving(1, "c1");
+    let finished = store.finish_review(&worker, save, "Built", &[], None, &[], Some(&how));
+    assert!(matches!(finished.await?, Finished::Proposed(_)));
+    let project = store.projects("home").await?.remove(0);
+    assert_eq!(project.proposed_to_try.map(|one| one.how), Some(how));
     Ok(())
 }
 
@@ -1145,7 +1328,10 @@ async fn a_result_is_accepted_for_the_commit_on_screen_or_goes_back_with_a_note(
     let team = Team::open().await?;
     let build = &team.phases[0];
     let worker = team.start(build).await?;
-    let attach = |worker| team.one.attach(worker, "It works", "I ran it", "Silence");
+    let attach = |worker| {
+        team.one
+            .attach(worker, NewEvidence::said("It works", "I ran it", "Silence"))
+    };
     assert_eq!(attach(&worker).await?, Attached::NothingSaved);
     team.one.save(&worker, saving(0, "c0")).await?;
     for _ in 0..2 {
@@ -1272,9 +1458,10 @@ async fn only_the_newest_of_two_results_for_one_commit_can_be_decided() -> Resul
     else {
         panic!("not saved")
     };
-    let attached = team
-        .one
-        .attach(&next.worker, "It works", "I ran it", "Silence");
+    let attached = team.one.attach(
+        &next.worker,
+        NewEvidence::said("It works", "I ran it", "Silence"),
+    );
     assert_eq!(attached.await?, Attached::Done);
     let replaced = team.finish(&next.worker, after, "c1").await?;
     assert_eq!(accept(&sent_back, 1).await?, outdated);
@@ -2398,7 +2585,7 @@ async fn a_lead_cannot_decide_or_permit_or_leave_its_project() -> Result<()> {
         .finish(&lead, saving(0, "x"), "", &[], None)
         .await?;
     assert_eq!(finished, Finished::NotSaved(Progress::WrongRole));
-    let attached = team.one.attach(&lead, "", "", "").await?;
+    let attached = team.one.attach(&lead, NewEvidence::default()).await?;
     assert_eq!(attached, Attached::WrongRole);
     for tapped in [
         team.one.note_now(tap(), &lead.phase, "Hi", 0, None).await?,
@@ -4218,7 +4405,12 @@ async fn the_feed_names_what_changed_and_nothing_from_another_space() -> Result<
         match step {
             0 => _ = team.one.log(&worker, &[(LogKind::Said, "x")]).await?,
             1 => _ = team.one.save(&worker, saving(0, "c1")).await?,
-            2 => _ = team.one.attach(&worker, "a", "b", "c").await?,
+            2 => {
+                _ = team
+                    .one
+                    .attach(&worker, NewEvidence::said("a", "b", "c"))
+                    .await?
+            }
             3 => done(team.one.note_now(tap(), build, "Hi", 1, None).await?),
             4 => _ = team.one.lease(&worker, OPEN).await?,
             5 => _ = done(team.one.revise(tap(), &team.task, "x", 1).await?),

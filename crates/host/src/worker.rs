@@ -408,11 +408,14 @@ mod tests {
         fits::<crate::desk::Finish>(Tool::Finish, saving);
         fits::<AttachEvidence>(
             Tool::AttachEvidence,
-            json!({"claim": "It works.", "method": "cargo test", "observed": "12 passed"}),
+            json!({"claim": "It works.", "method": "cargo test", "observed": "12 passed", "point": 1,
+                "file": "runs.csv", "before": "old.png",
+                "chart": {"kind": "bar", "x": "run", "y": ["ms"], "before": "ms"}}),
         );
         fits::<FinishPhase>(
             Tool::FinishPhase,
             json!({"summary": "Done.", "gaps": ["Windows"], "review": "findings", "handled": ["m-1"],
+                "howToTry": {"command": ["node", "serve.mjs"], "opens": "/", "note": "Made-up data."},
                 "findings": [{"weight": "small", "text": "Late.", "evidence": "Read.", "place": {"file": "a.rs", "line": 1}}]}),
         );
         fits::<AnswerQuestion>(

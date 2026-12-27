@@ -128,6 +128,9 @@ words! {
     enum ProposalState { Open, Accepted, Declined, }
     enum LeadStatus { Idle, Working, Stopped, }
     enum Ending { Finished, Asked, Stopped, Failed, Lost, }
+    /// What evidence shows. `data` is JSON and `table` a CSV.
+    enum EvidenceSort { Picture, Video, Text, Table, Data, Page, }
+    enum ChartKind { Line, Bar, }
     enum CheckState { Waiting, Running, Pass, Fail, Cancelled, Skipped, Unknown, }
     /// - `starting`: there is no link yet, or Orchard has to look again whose program answers.
     /// - `open`: `address` leads to the page.
@@ -281,6 +284,8 @@ sent! {
         upstream: Upstream,
         /// Absent if the owner did not say how.
         how_to_try: HowToTry,
+        /// Only if the owner did not say how, and a worker did.
+        proposed_to_try: ProposedToTry,
         /// Absolute path of the folder whose downloads every check gets. It may not be there yet.
         prepared: String,
         /// Absent means every question goes to the owner.
@@ -299,6 +304,13 @@ sent! {
         /// The one check that runs in the project now. Those of its other tasks wait for it. Absent
         /// if none runs.
         running_check: RunningCheck,
+    }
+
+    /// A worker's words about trying its result. Nothing runs it until the owner takes it over.
+    struct ProposedToTry {
+        how_to_try: HowToTry,
+        task_id: Id,
+        title: String,
     }
 
     /// Only the owner's own taps start anything in a paused project. Everything that would ask them
@@ -1245,14 +1257,43 @@ sent! {
         output: String,
     }
 
+    /// What a worker says about its own work. Everything here is its claim, also what a file shows.
     struct Evidence {
         claim: String,
+        /// Empty if it only shows a file, and so can `observed` be.
         method: String,
         observed: String,
         commit: String,
         /// False if it is for an older commit, or for a result that was sent back, reopened or
         /// overtaken.
         current: bool,
+        ;
+        /// The result that it was made for. Absent until one is proposed.
+        result_id: Id,
+        /// The acceptance case that it is about, in the words of the design it was made for.
+        point: String,
+        file: EvidenceFile,
+        /// The same thing before the change. Both are pictures then.
+        before: EvidenceFile,
+        /// How to draw its table.
+        chart: Chart,
+    }
+
+    /// A file as it was when the worker attached it. `GET /api/evidence/{id}` has its bytes, but not
+    /// those of a page.
+    struct EvidenceFile {
+        id: i64,
+        /// Where it was in the worker's folder.
+        name: String,
+        sort: EvidenceSort,
+        /// In bytes.
+        size: i64,
+        ;
+        /// In pixels, only of a picture.
+        width: i64,
+        height: i64,
+        /// Only of a page: where its closed frame is, as long as this Host runs.
+        address: String,
     }
 
     struct PhaseResult {
@@ -2533,6 +2574,20 @@ pub struct HowToTry {
     /// The owner's line beside the link, such as what it does not show.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+/// How to draw a table. Each of these is the name of a column.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
+#[serde(deny_unknown_fields)]
+pub struct Chart {
+    pub kind: ChartKind,
+    pub x: String,
+    /// All in the same unit.
+    pub y: Vec<String>,
+    /// The one of `y` that shows how it was before the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
 }
 
 /// What the owner chose for a run, in the tool's own words. It takes its own default for what is

@@ -992,7 +992,8 @@ async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()
             text: "A word".into(),
             evidence: "Read it".into(),
         }];
-        let review = (desk.one).finish_review(&worker, saving, "Read it", &[], right, &listed);
+        let review =
+            (desk.one).finish_review(&worker, saving, "Read it", &[], right, &listed, None);
         assert_eq!(review.await?, Finished::NoList);
         assert_eq!(desk.phase(task, 1).await?.save, None, "nothing was saved");
         let Finished::Proposed(result) = finish(right).await? else {

@@ -31,6 +31,9 @@ pub const READER: &str = "reader-token";
 pub const PANEL: &str = "a.b.c";
 pub const A_PANEL: &str = "<p>10 %</p><script>one</script>";
 
+/// What the only file of evidence holds.
+pub const PICTURE: &str = "a picture";
+
 /// Remembers what reached it, and keeps what a real one keeps in its database.
 #[derive(Default)]
 pub struct Desk {
@@ -164,6 +167,16 @@ macro_rules! samples {
 }
 
 impl OwnerDesk for Desk {
+    async fn evidence_file(&self, file: i64) -> Reply<ShownFile> {
+        match file {
+            1 => Ok(ShownFile {
+                media_type: "image/png",
+                bytes: PICTURE.into(),
+            }),
+            _ => Err(Refusal::new(Problem::NotFound, "Orchard has no such file.")),
+        }
+    }
+
     async fn pull_request(&self, task: &str, accepting: Option<&str>) -> Reply<PullRequest> {
         self.note(format!(
             "pull_request {task} {}",
@@ -557,6 +570,7 @@ impl WorkerDesk for Desk {
             phase: "Build".into(),
             purpose: "Make it work".into(),
             proof: "The parser's cases".into(),
+            can_be_tried: false,
             read_only: false,
             review: None,
             design: None,

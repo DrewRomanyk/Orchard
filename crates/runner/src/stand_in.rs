@@ -23,6 +23,7 @@
 //! | `among LIST WORDS STEP` | Does the step for the first entry of this list in the last answer that has one of these words, as if that entry were the answer |
 //! | `from-here`, `again WORD` | Goes back to that place if the last answer has this word, but not for ever. A call that Orchard refused has the word `refused`. |
 //! | `write PATH TEXT`, `append PATH TEXT`, `remove PATH` | Changes a file in the folder |
+//! | `bring NAME PATH` | Copies a file that lies beside the script into the folder, such as a picture |
 //! | `apply PATCHES` | Changes the folder as these files beside the script say, such as `rule page` for `rule.patch` and `page.patch`. Each one builds on the one before, and those that are in already are left out. |
 //! | `run PROGRAM ARGS` | Runs a program |
 //! | `wait SECONDS` | Sleeps |
@@ -136,6 +137,10 @@ fn steps(script: &str, run: u64) -> Vec<&str> {
     chosen
 }
 
+fn make_room(path: &str) -> io::Result<()> {
+    Path::new(path).parent().map_or(Ok(()), fs::create_dir_all)
+}
+
 /// So that a script ends even if Orchard refuses the same call each time.
 const MOST_AGAIN: u32 = 10;
 
@@ -224,6 +229,7 @@ impl Actor<'_> {
             "say" => tell("said", rest)?,
             "call" => self.call(first, text)?,
             "write" => {
+                make_room(first)?;
                 fs::write(first, format!("{text}\n"))?;
                 tell("edited", first)?;
             }
@@ -238,6 +244,11 @@ impl Actor<'_> {
             "remove" => {
                 fs::remove_file(first)?;
                 tell("edited", first)?;
+            }
+            "bring" => {
+                make_room(text)?;
+                fs::copy(self.beside.join(first), text)?;
+                tell("edited", text)?;
             }
             "apply" => self.apply_in(Path::new("."), &rest.split(' ').collect::<Vec<_>>())?,
             "run" => {
