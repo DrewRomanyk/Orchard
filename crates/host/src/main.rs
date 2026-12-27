@@ -614,13 +614,24 @@ fn go_back(mut args: impl Iterator<Item = String>) -> Result<(), Stop> {
          Now go back to the older Orchard, because this one would change the data again: `git \
          reflog` in its folder shows which commit you had. Check that one out, build it and start \
          it.\n\
-         What you took back since that copy counts again. So look at Connected tools, at Accounts \
-         and at each project's Lead as soon as it runs. Work that you had approved to start by \
-         itself asks you once more.",
+         {AGREE_AGAIN}",
         newer.display()
     );
     Ok(())
 }
+
+const AGREE_AGAIN: &str = "\
+Nothing that you allowed to happen by itself goes along, because only the newer data knows what you \
+took back since. The older Orchard asks you again, as far as it has these:
+  - work that starts by itself, with its next tries, and checks that still waited
+  - the rules for what happens without asking you, and who accepts a result
+  - a Lead that starts by itself
+  - accounts that start work by themselves, and their budget
+  - people whose comments go to an agent
+  - kinds, with what you set differently there, and plugins with their accounts
+  - connected tools: connect each of them again
+All else is as it was then. A project that you paused or put away since is not, and an account that \
+you removed since is there again. Look at these before you start work.";
 
 /// Two agents would work on the same phase if one of the newer Orchard's still did.
 fn say_what_runs(
@@ -666,9 +677,7 @@ fn which_copy(copies: &[Kept], number: Option<i64>) -> Result<Option<i64>, Stop>
     println!(
         "What you did after that goes into a folder of its own, and the older Orchard does not \
          know it.\n\
-         What you took back after that counts again: the access of a connected tool, an account, \
-         or the setting that a Lead starts by itself. Your yes to work that starts by itself does \
-         not, so each such task asks you once more."
+         {AGREE_AGAIN}"
     );
     let ask = |what: &str| {
         print!("{what}, or nothing to leave everything as it is: ");

@@ -124,21 +124,121 @@ pub async fn copy_data(file: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Ends everything in this copy that the owner approved to start by itself. What became of it after the
-/// copy was made is only in the newer data: it can have started, or the owner took it back. A copy of
-/// an older version can be from before there was any of it.
-pub async fn end_approvals(file: &Path) -> Result<()> {
+/// Something that the owner allowed once, and that then acts without another tap of theirs.
+struct Allowed {
+    table: &'static str,
+    /// What ending it needs. A copy of an older version can be from before one of them.
+    columns: &'static [&'static str],
+    ends: &'static str,
+}
+
+/// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
+/// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
+/// Orchard knows it.
+const ALLOWED: [Allowed; 14] = [
+    // With its tries, and with an answer that lets a phase go on.
+    Allowed {
+        table: "beforehand",
+        columns: &["ended"],
+        ends: "UPDATE beforehand SET ended='taken_back' WHERE ended IS NULL",
+    },
+    // Also those that open something new. What one of them began needs that it still counts.
+    Allowed {
+        table: "action_rules",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE action_rules SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    // It can have a rule in it, and that would count again with the next yes to the kind.
+    Allowed {
+        table: "kind_overrides",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE kind_overrides SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "kind_yes",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE kind_yes SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "news_people",
+        columns: &[],
+        ends: "DELETE FROM news_people",
+    },
+    Allowed {
+        table: "who_accepts",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE who_accepts SET ended_by='Orchard',
+            ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "projects",
+        columns: &["lead_starts_itself"],
+        ends: "UPDATE projects SET lead_starts_itself=0 WHERE lead_starts_itself=1",
+    },
+    Allowed {
+        table: "accounts",
+        columns: &["balanced"],
+        ends: "UPDATE accounts SET balanced=0 WHERE balanced=1",
+    },
+    // One that is used up stays so.
+    Allowed {
+        table: "accounts",
+        columns: &["budget"],
+        ends: "UPDATE accounts SET budget='not_set' WHERE budget IN ('no_limit','left')",
+    },
+    Allowed {
+        table: "plugins",
+        columns: &["agreed", "agreed_at"],
+        ends: "UPDATE plugins SET agreed=NULL, agreed_at=NULL WHERE agreed IS NOT NULL",
+    },
+    // What they accepted about its risk ends when they confirm it again.
+    Allowed {
+        table: "plugin_accounts",
+        columns: &["holds"],
+        ends: "UPDATE plugin_accounts SET holds=0 WHERE holds=1",
+    },
+    // Each start of Orchard gives those that count a new token.
+    Allowed {
+        table: "readers",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE readers SET ended_by='Orchard',
+            ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE ended_at IS NULL",
+    },
+    // The owner can have changed what these run. They start with Orchard.
+    Allowed {
+        table: "checks",
+        columns: &["state"],
+        ends: "UPDATE checks SET state='cancelled', output='' WHERE state IN ('waiting','running')",
+    },
+    // It goes on once by itself, also where the older Orchard looks at nothing else.
+    Allowed {
+        table: "sendings",
+        columns: &["allowed_by", "rule_ended"],
+        ends: "UPDATE sendings SET rule_ended=1 WHERE allowed_by IS NOT NULL
+            AND state IN ('half','sending')",
+    },
+];
+
+/// Ends everything in this copy that would act by itself because the owner allowed it once. What became
+/// of it after the copy was made is only in the newer data: it can be used up, or the owner took it back.
+/// All of it or nothing.
+pub async fn end_what_was_allowed(file: &Path) -> Result<()> {
     let mut copy = there(file).connect().await?;
-    let has_some: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='beforehand')",
-    )
-    .fetch_one(&mut copy)
-    .await?;
-    if has_some {
-        sqlx::query("UPDATE beforehand SET ended='taken_back' WHERE ended IS NULL")
-            .execute(&mut copy)
+    let mut tx = copy.begin().await?;
+    for one in &ALLOWED {
+        let has: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+            .bind(one.table)
+            .fetch_all(&mut *tx)
             .await?;
+        let is_there = |column: &&str| has.iter().any(|name| name == column);
+        if !has.is_empty() && one.columns.iter().all(is_there) {
+            sqlx::query(one.ends).execute(&mut *tx).await?;
+        }
     }
+    tx.commit().await?;
     copy.close().await
 }
 
@@ -147,4 +247,144 @@ fn there(file: &Path) -> SqliteConnectOptions {
     SqliteConnectOptions::new()
         .filename(file)
         .busy_timeout(FOR_OTHERS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Store;
+
+    /// One row of each, and what says that it still counts.
+    const COUNTS: [(&str, &str); 14] = [
+        (
+            "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
+            VALUES ('s','t',1,'Drew','a',1,1,0)",
+            "SELECT count(*) FROM beforehand WHERE ended IS NULL",
+        ),
+        (
+            "INSERT INTO action_rules(space,project,number,kind,action,who,choice,says,digest,set_by,
+                set_at)
+            VALUES ('s','p',1,'k','merge','by_itself','{}','','','Drew',1)",
+            "SELECT count(*) FROM action_rules WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
+            VALUES ('s','k',1,'{}','','Drew',1)",
+            "SELECT count(*) FROM kind_overrides WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO kind_yes(space,kind,digest,files,at,by) VALUES ('s','k','','{}',1,'Drew')",
+            "SELECT count(*) FROM kind_yes WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO news_people(space,kind,person,name,everyone,since)
+            VALUES ('s','k','','',1,0)",
+            "SELECT count(*) FROM news_people",
+        ),
+        (
+            "INSERT INTO who_accepts(space,project,number,workflow,snapshot,phases,set_by)
+            VALUES ('s','p',1,'w','{}','[]','Drew')",
+            "SELECT count(*) FROM who_accepts WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO projects(space,id,name,repo,git,base,checks,lead_account,lead_starts_itself)
+            VALUES ('s','p','','','','','[]','a',1)",
+            "SELECT count(*) FROM projects WHERE lead_starts_itself=1",
+        ),
+        (
+            "INSERT INTO accounts(space,id,name,kind,balanced) VALUES ('s','a','','codex',1)",
+            "SELECT count(*) FROM accounts WHERE balanced=1",
+        ),
+        (
+            "INSERT INTO accounts(space,id,name,kind,budget) VALUES ('s','b','','codex','no_limit')",
+            "SELECT count(*) FROM accounts WHERE budget IN ('no_limit','left')",
+        ),
+        (
+            "INSERT INTO plugins(space,id,folder,name,agreed,agreed_at)
+            VALUES ('s','g','/g','','{}','then')",
+            "SELECT count(*) FROM plugins WHERE agreed IS NOT NULL",
+        ),
+        (
+            "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+            VALUES ('s','a','g','x','','','')",
+            "SELECT count(*) FROM plugin_accounts WHERE holds=1",
+        ),
+        (
+            "INSERT INTO readers(space,id,name,token,sees,allowed_by)
+            VALUES ('s','r','notes',hex(randomblob(32)),'every_project','Drew')",
+            "SELECT count(*) FROM readers WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO checks(space,project,files,name) VALUES ('s','p','c','tests')",
+            "SELECT count(*) FROM checks WHERE state IN ('waiting','running')",
+        ),
+        (
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+                files,author,title,text,credit,at,sent_by,commit_id,state,allowed_by)
+            VALUES ('s','w','t','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
+            "SELECT count(*) FROM sendings WHERE rule_ended=0",
+        ),
+    ];
+
+    async fn counting(data: &mut sqlx::SqliteConnection) -> Vec<(&'static str, i64)> {
+        let mut all = vec![];
+        for (_, counts) in COUNTS {
+            let found = sqlx::query_scalar(counts).fetch_one(&mut *data).await;
+            all.push((counts, found.unwrap()));
+        }
+        all
+    }
+
+    #[tokio::test]
+    async fn nothing_that_the_owner_allowed_once_counts_in_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        Store::open(&file).await.unwrap().0.close().await;
+        // Each row stands for itself here.
+        let mut data = there(&file).foreign_keys(false).connect().await.unwrap();
+        for (one, _) in COUNTS {
+            sqlx::query(one).execute(&mut data).await.unwrap();
+        }
+        // A budget that is used up is no yes.
+        let spent =
+            "INSERT INTO accounts(space,id,name,kind,budget) VALUES ('s','c','','codex','spent')";
+        sqlx::query(spent).execute(&mut data).await.unwrap();
+        assert!(
+            counting(&mut data)
+                .await
+                .iter()
+                .all(|(_, count)| *count == 1)
+        );
+
+        end_what_was_allowed(&file).await.unwrap();
+        let left = counting(&mut data).await;
+        assert!(left.iter().all(|(_, count)| *count == 0), "{left:?}");
+        let budgets = "SELECT budget FROM accounts ORDER BY id";
+        let budgets: Vec<String> = sqlx::query_scalar(budgets)
+            .fetch_all(&mut data)
+            .await
+            .unwrap();
+        assert_eq!(budgets, ["not_set", "not_set", "spent"]);
+    }
+
+    /// An older copy can be from before one of them. In data of today a name that is wrong would end
+    /// nothing, and nobody would hear of it.
+    #[tokio::test]
+    async fn everything_that_ends_is_there_today() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        Store::open(&file).await.unwrap().0.close().await;
+        let mut data = there(&file).connect().await.unwrap();
+        for Allowed { table, columns, .. } in ALLOWED {
+            let has: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+                .bind(table)
+                .fetch_all(&mut data)
+                .await
+                .unwrap();
+            assert!(!has.is_empty(), "{table}");
+            for column in columns {
+                assert!(has.iter().any(|name| name == column), "{table}.{column}");
+            }
+        }
+    }
 }

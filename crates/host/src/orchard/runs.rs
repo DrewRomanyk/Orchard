@@ -998,20 +998,34 @@ impl Orchard {
             Some(why) => return End::told(why),
             None => {}
         }
-        let reached =
-            self.live.has_called(worker) || self.store.has_reached(worker).await.unwrap_or(true);
+        let reached = match self.live.has_called(worker) {
+            true => Ok(true),
+            false => self.store.has_reached(worker).await,
+        };
         match exit {
             Exit::Stopped => End::stopped(),
             // Without Orchard's tools an agent can still talk and end well.
-            Exit::Finished if !reached => {
-                End::new(Ending::Failed, "The agent never reached Orchard.")
-                    .because(Because::NotReached)
-            }
-            Exit::Finished => End::new(
-                Ending::Failed,
-                "It ended its turn without a result or a question.",
-            )
-            .because(Because::NoResult),
+            Exit::Finished => match reached {
+                Ok(true) => End::new(
+                    Ending::Failed,
+                    "It ended its turn without a result or a question.",
+                )
+                .because(Because::NoResult),
+                Ok(false) => End::new(Ending::Failed, "The agent never reached Orchard.")
+                    .because(Because::NotReached),
+                // Without a reason nothing starts because of it.
+                Err(error) => {
+                    eprintln!(
+                        "Whether {} reached Orchard is not known: {error}",
+                        worker.phase
+                    );
+                    End::new(
+                        Ending::Failed,
+                        "It ended its turn without a result or a question, and Orchard could not \
+                         read whether it ever reached Orchard.",
+                    )
+                }
+            },
             Exit::Failed {
                 failure,
                 sure,

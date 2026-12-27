@@ -3,6 +3,8 @@
 #![cfg_attr(on_a_mac_too, doc = "Copies and moves whole folders")]
 
 mod program;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod switch;
 
 use std::{
     collections::BTreeSet,
@@ -15,6 +17,7 @@ use std::{
 
 use program::*;
 use serde_json::{Value, json};
+use switch::*;
 
 const PART: &str = "Implement";
 
@@ -301,6 +304,105 @@ fn going_back_brings_no_used_or_withdrawn_yes_back() {
     orchard.stop();
 }
 
+/// The Orchard of before. With `ORCHARD_OLDER` it is really an older program, by its path.
+fn start_older(place: &Place) -> Orchard {
+    match std::env::var_os("ORCHARD_OLDER") {
+        Some(program) => Orchard::start_build(Path::new(&program), place, None),
+        None => Orchard::start(place),
+    }
+}
+
+/// What the owner allowed once goes on acting for ever. So a copy must not bring one back that they took
+/// back since, and only the newer data knows which. All of these end, and the owner agrees again.
+#[test]
+fn going_back_lets_nothing_act_that_the_owner_only_allowed_before() {
+    let outside = Outside::new();
+    let place = &outside.place;
+    let orchard = start_older(place);
+    let project = orchard.add_project(place);
+    let task = orchard.add_task(&project, "New menu");
+    orchard.add_lead(&project);
+    let lead = json!({ "accountId": STAND_IN, "startsItself": true });
+    assert_eq!(shown_lead(&orchard)["startsItself"], true);
+    agree(&orchard);
+    let artifact = link(&orchard, &outside, "new-menu", &task);
+    let rules = format!("/api/projects/{project}/rules");
+    let rule = json!({
+        "kindId": "example/switch-file", "action": "set_percent", "who": "by_itself",
+        "conditions": [{ "field": "test", "is": "passed" }],
+        "input": [{ "name": "percent", "is": 50 }],
+        "shown": shown(&orchard)["shown"], "number": 0,
+    });
+    let there = orchard.tap(&rules, &rule);
+    orchard.tap("/api/readers", &json!({ "name": "My notes" }));
+    orchard.stop();
+    let number = match std::env::var_os("ORCHARD_OLDER") {
+        Some(_) => self::number(place),
+        None => make_older(place),
+    };
+    assert!(number < orchard_store::VERSION);
+
+    // The owner takes all of it back.
+    let orchard = Orchard::start(place);
+    let kind = shown(&orchard);
+    let mut none = rule.clone();
+    none.as_object_mut().unwrap().remove("who");
+    none["number"] = there["rules"][0]["number"].clone();
+    assert_eq!(orchard.tap(&rules, &none)["rules"], json!([]));
+    let off = json!({ "startsItself": false, "was": lead });
+    orchard.tap(&format!("/api/projects/{project}/lead"), &off);
+    let reader = orchard.get("/api/readers")[0]["id"].clone();
+    let path = format!("/api/readers/{}/take-back", text(&reader));
+    orchard.tap(&path, &json!({}));
+    orchard.tap(
+        &format!("{KIND}/take-back"),
+        &json!({ "at": kind["yesAt"] }),
+    );
+    orchard.stop();
+    went_back(place, &[], &format!("{number}\n"));
+    assert_eq!(self::number(place), number);
+
+    let version = place.rows("SELECT version FROM artifacts").remove(0);
+    outside.change("new-menu", |switch| {
+        switch["test"] = json!({ "about": version, "says": "passed" });
+    });
+    let asked = outside.asked().len();
+    // It is time for another look.
+    place.sql("UPDATE artifacts SET asked_at=NULL, not_before=NULL");
+    let orchard = start_older(place);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(outside.says("new-menu")["percent"], 10);
+    assert_eq!(outside.asked().len(), asked, "its program ran");
+    assert_eq!(orchard.get(&rules)["rules"], json!([]));
+    assert_eq!(shown_lead(&orchard)["startsItself"], false);
+    assert_eq!(orchard.get("/api/readers"), json!([]));
+    let files = fs::read_dir(place.data().join("private/readers")).unwrap();
+    assert_eq!(
+        files.count(),
+        0,
+        "a tool that was taken away can read again"
+    );
+
+    // Agreeing to the kind again is no yes to the rule.
+    agree(&orchard);
+    look(&orchard, &artifact);
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert_eq!(outside.says("new-menu")["percent"], 10);
+    // The owner can allow each of them again.
+    let mut again = rule;
+    again["shown"] = shown(&orchard)["shown"].clone();
+    orchard.tap(&rules, &again);
+    look(&orchard, &artifact);
+    until("acted", || {
+        (outside.says("new-menu")["percent"] == 50).then_some(())
+    });
+    orchard.stop();
+}
+
+fn shown_lead(orchard: &Orchard) -> Value {
+    orchard.get("/api/projects")[0]["lead"].clone()
+}
+
 /// A copy from before there was any of this has nothing to end.
 #[test]
 fn an_older_copy_without_approvals_goes_back_as_before() {
@@ -346,14 +448,25 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
         let data = place.data().canonicalize().unwrap();
         let shown = format!("the data in {}:\n  {older}", data.display());
         assert!(said.contains(&shown), "{said}");
-        assert!(said.contains("counts again"), "{said}");
-        assert!(said.contains("each such task asks you once more"), "{said}");
+        for asked_again in [
+            "asks you again",
+            "work that starts by itself, with its next tries",
+            "the rules for what happens without asking you",
+            "a Lead that starts by itself",
+            "accounts that start work by themselves, and their budget",
+            "people whose comments go to an agent",
+            "plugins with their accounts",
+            "connect each of them again",
+            "A project that you paused",
+        ] {
+            assert!(said.contains(asked_again), "{asked_again}: {said}");
+        }
         assert!(said.contains("Nothing was changed."), "{said}");
         is_as_before();
     }
     let said = in_a_terminal(&place, older, "no");
     assert!(said.contains(&format!("go back to {older}")), "{said}");
-    assert!(said.contains("counts again"), "{said}");
+    assert!(said.contains("asks you again"), "{said}");
     assert!(said.contains("Nothing was changed."), "{said}");
     is_as_before();
 
@@ -574,7 +687,17 @@ fn going_back_across_both_steps_restores_the_original_rules_and_sendings() {
         (orchard_store::VERSION, (1, 1))
     );
     assert_eq!(copies(&place), ["data-44".to_owned()].into());
+    let counts = || {
+        place.rows(
+            "SELECT 'rule' FROM action_rules WHERE ended_at IS NULL
+            UNION ALL SELECT 'kind' FROM kind_yes WHERE ended_at IS NULL
+            UNION ALL SELECT 'different' FROM kind_overrides WHERE ended_at IS NULL
+            UNION ALL SELECT DISTINCT 'account' FROM accounts WHERE balanced=1",
+        )
+    };
+    assert_eq!(counts(), ["rule", "kind", "different", "account"]);
     went_back(&place, &[], "44\n");
     assert_eq!((number(&place), columns()), (44, (0, 0)));
     assert_eq!(sent(), before);
+    assert_eq!(counts(), [""; 0], "it would merge by itself again");
 }
