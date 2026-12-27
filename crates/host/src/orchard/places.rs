@@ -81,6 +81,12 @@ impl Places {
         self.private().join("runs")
     }
 
+    /// What a tool keeps of the conversation that began with this run, unless it keeps that beside the
+    /// owner's own.
+    pub fn conversation(&self, began: &Worker) -> PathBuf {
+        self.private().join("conversations").join(run_name(began))
+    }
+
     /// What tools wrote about runs that ended badly.
     pub fn tool_logs(&self) -> PathBuf {
         self.private().join("tool-logs")

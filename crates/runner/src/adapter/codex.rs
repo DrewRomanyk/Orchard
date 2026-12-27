@@ -9,10 +9,10 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
-    Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind,
-    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhatIsLeft,
-    WhyNot, answer_in, at, called, check, environment, for_commands, gateway, installed,
-    instructions_stay_inside, left, models,
+    Adapter, Answered, Assignment, Availability, ByUse, Conversation, Ending, Exit, Failure, Kind,
+    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Person, Reader, Stream, Trouble,
+    WhatIsLeft, WhyNot, answer_in, at, called, check, environment, for_commands, gateway,
+    installed, instructions_stay_inside, is_a_model, is_an_id, left, models,
     probe::{self, Next, Talked},
     started_by, steers, text, whole,
 };
@@ -92,6 +92,52 @@ impl Codex {
         let program = installed("codex", path);
         let by_use = None;
         Self { program, by_use }
+    }
+
+    /// Asks its app server one thing. Its help calls that experimental. With 0.179.0 it started no
+    /// thread for any of these questions. `Err` holds what it said instead of an answer.
+    fn ask(
+        &self,
+        stop: &AtomicBool,
+        method: &str,
+        params: Value,
+    ) -> std::io::Result<Talked<std::result::Result<Value, String>>> {
+        let mut args = vec!["app-server", "--listen", "stdio://"];
+        // It has no switch that leaves out the owner's own setup, so turn off what a run does too.
+        args.extend(QUIET.iter().flat_map(|setting| ["--config", setting]));
+        args.extend(OFF.iter().flat_map(|feature| ["--disable", feature]));
+        let command = probe::question(&self.program, &args, OWN, &[]);
+        let about =
+            json!({ "name": "orchard", "title": null, "version": env!("CARGO_PKG_VERSION") });
+        let hello = json!({ "id": 1, "method": "initialize",
+            "params": { "clientInfo": about, "capabilities": null } });
+        let begin = json!({ "method": "initialized" });
+        let ask = json!({ "id": 2, "method": method, "params": params });
+        let mut has_begun = false;
+        probe::talk(command, format!("{hello}\n"), left::LIMIT, stop, |line| {
+            let mut said: Value = serde_json::from_str(line).unwrap_or_default();
+            match (said["id"].as_i64(), said.get("result").is_some()) {
+                // It only tells something.
+                (None, _) if said["id"].is_null() => Next::Wait,
+                (Some(1), true) if !mem::replace(&mut has_begun, true) => {
+                    Next::Say(format!("{begin}\n{ask}\n"))
+                }
+                (Some(2), true) => Next::Done(Ok(said["result"].take())),
+                (Some(2), false) if said["error"].is_object() => {
+                    Next::Done(Err(at(&said, "/error/message").into()))
+                }
+                // It wants something, such as a sign-in.
+                _ => Next::Stop,
+            }
+        })
+    }
+
+    /// Like [`Self::ask`], for whoever only needs the answer.
+    fn answer(&self, method: &str, params: Value) -> Option<Value> {
+        match self.ask(&AtomicBool::new(false), method, params) {
+            Ok(Talked::Said(answer)) => answer.ok(),
+            _ => None,
+        }
     }
 
     /// It starts from nothing readable.
@@ -249,42 +295,88 @@ impl Adapter for Codex {
         models::of_codex(&answer.out)
     }
 
-    /// Its help calls the app server experimental. With 0.179.0 it started no thread for this.
+    fn goes_on(&self) -> bool {
+        true
+    }
+
+    /// `login status` does not say it.
+    fn person(&self) -> Person {
+        if self.by_use.is_some() {
+            return Person::NoMore;
+        }
+        let said = self.answer("account/read", json!({ "refreshToken": false }));
+        let said = said.unwrap_or_default();
+        // The same person can have a plan of their own and one of a team.
+        let plan = &said["workspaceRouting"]["chatgptAccountId"];
+        match (said["userId"].as_str(), plan.as_str()) {
+            (Some(person), Some(plan)) => Person::Is(format!("{person} {plan}")),
+            _ => Person::Unknown,
+        }
+    }
+
+    /// Without a model Codex goes on with the one that is its first today, and does not say so.
+    fn model_of(&self, conversation: &Conversation) -> Option<String> {
+        if let Some(by_use) = &self.by_use {
+            return Some(by_use.model.clone());
+        }
+        let id = conversation.id.as_deref().filter(|id| is_an_id(id))?;
+        let about = json!({ "threadId": id, "includeTurns": false });
+        let said = self.answer("thread/read", about)?;
+        let model = said["thread"]["model"].as_str()?;
+        is_a_model(model).then(|| model.to_owned())
+    }
+
+    fn forget(&self, conversation: &Conversation, folder: &Path) -> Result<()> {
+        // Everything of it is in its own folder.
+        if self.by_use.is_some() {
+            return Ok(());
+        }
+        let ids = match &conversation.id {
+            Some(id) => vec![id.clone()],
+            // The run ended before anybody heard the ID. No other run ever began in its folder.
+            None => {
+                let about = json!({ "cwd": text(folder), "sourceKinds": ["exec"],
+                    "modelProviders": [] });
+                let Some(said) = self.answer("thread/list", about) else {
+                    return refused("Codex did not say which conversations it keeps");
+                };
+                let all = said["data"].as_array().into_iter().flatten();
+                let ours = all.filter(|one| at(one, "/cwd") == text(folder));
+                ours.map(|one| at(one, "/id").to_owned()).collect()
+            }
+        };
+        for id in ids {
+            if !is_an_id(&id) {
+                return refused("That is not the ID of a conversation");
+            }
+            let limit = Duration::from_secs(10);
+            let done = probe::ask(&self.program, &["delete", "--force", &id], OWN, limit);
+            if done.is_some_and(|done| done.success) {
+                continue;
+            }
+            // It says the same about one that is gone and one that it could not remove.
+            let about = json!({ "threadId": id, "includeTurns": false });
+            let asked = self.ask(&AtomicBool::new(false), "thread/read", about);
+            if !matches!(asked, Ok(Talked::Said(Err(why))) if why.contains("not loaded")) {
+                return refused("Codex did not remove a conversation");
+            }
+        }
+        Ok(())
+    }
+
     fn what_is_left(&self, stop: &AtomicBool) -> std::result::Result<WhatIsLeft, WhyNot> {
         if self.by_use.is_some() {
             let why = "Orchard does not know the limits of an account that is paid by use";
             return Err(WhyNot::definite(why));
         }
-        let mut args = vec!["app-server", "--listen", "stdio://"];
-        // It has no switch that leaves out the owner's own setup, so turn off what a run does too.
-        args.extend(QUIET.iter().flat_map(|setting| ["--config", setting]));
-        args.extend(OFF.iter().flat_map(|feature| ["--disable", feature]));
-        let command = probe::question(&self.program, &args, OWN, &[]);
-        let about =
-            json!({ "name": "orchard", "title": null, "version": env!("CARGO_PKG_VERSION") });
-        let hello = json!({ "id": 1, "method": "initialize",
-            "params": { "clientInfo": about, "capabilities": null } });
-        let begin = json!({ "method": "initialized" });
-        let ask = json!({ "id": 2, "method": "account/rateLimits/read" });
-        let mut has_begun = false;
-        let talked = probe::talk(command, format!("{hello}\n"), left::LIMIT, stop, |line| {
-            let said: Value = serde_json::from_str(line).unwrap_or_default();
-            match (said["id"].as_i64(), said.get("result")) {
-                // It only tells something.
-                (None, _) if said["id"].is_null() => Next::Wait,
-                (Some(1), Some(_)) if !mem::replace(&mut has_begun, true) => {
-                    Next::Say(format!("{begin}\n{ask}\n"))
-                }
-                (Some(2), Some(limits)) => Next::Done(left::of_codex(limits)),
-                // It wants something, such as a sign-in, or it does not know the question.
-                _ => Next::Stop,
-            }
-        });
-        match talked {
+        match self.ask(stop, "account/rateLimits/read", Value::Null) {
             Err(_) => Err(WhyNot::no_version(&self.program, "Codex")),
             Ok(Talked::TooSlow) => Err(WhyNot::slow("Codex")),
-            Ok(Talked::Said(Some(left))) => Ok(left),
-            Ok(Talked::Said(None) | Talked::Stopped) => Err(WhyNot::not_left("Codex")),
+            Ok(Talked::Said(Ok(limits))) => {
+                left::of_codex(&limits).ok_or_else(|| WhyNot::not_left("Codex"))
+            }
+            // It wants something, such as a sign-in, or it does not know the question.
+            Ok(Talked::Said(Err(_)) | Talked::Stopped) => Err(WhyNot::not_left("Codex")),
         }
     }
 
@@ -295,21 +387,20 @@ impl Adapter for Codex {
         let Ok(program) = fs::canonicalize(&self.program) else {
             return refused("Codex is not installed");
         };
-        let mut args: Vec<String> = [
-            "exec",
-            "--json",
-            "--ephemeral",
-            "--ignore-user-config",
-            "--ignore-rules",
-            "--strict-config",
-            "--no-subagents",
-            "--skip-git-repo-check",
-            "--color",
-            "never",
-            "--cd",
-        ]
-        .map(Into::into)
-        .into();
+        let kept = assignment.conversation.as_ref();
+        let earlier = kept.map(Conversation::earlier).transpose()?.flatten();
+        let mut args: Vec<String> = ["exec", "--json"].map(Into::into).into();
+        if kept.is_none() {
+            args.push("--ephemeral".into());
+        }
+        let alone = ["--ignore-user-config", "--ignore-rules", "--strict-config"];
+        args.extend(alone.map(Into::into));
+        // `resume` refuses this one. Turning off `multi_agent` below does the same.
+        if earlier.is_none() {
+            args.push("--no-subagents".into());
+        }
+        let plain = ["--skip-git-repo-check", "--color", "never", "--cd"];
+        args.extend(plain.map(Into::into));
         args.push(text(&assignment.folder));
         let first = self.by_use.as_ref().map(|by_use| &by_use.model);
         if let Some(model) = assignment.model.as_ref().or(first) {
@@ -328,7 +419,10 @@ impl Adapter for Codex {
         if let Some(by_use) = &self.by_use {
             provider.extend(through(by_use, assignment)?);
             // Without the owner's sign-in, so their plan never pays instead.
-            let home = text(&assignment.run.folder("codex")?);
+            let home = text(&match kept {
+                None => assignment.run.folder("codex")?,
+                Some(kept) => kept.open_home(&assignment.private)?,
+            });
             env = environment(assignment, &[]);
             env.push(("CODEX_HOME".into(), home));
         }
@@ -337,6 +431,9 @@ impl Adapter for Codex {
         }
         for feature in OFF {
             args.extend(["--disable".into(), (*feature).into()]);
+        }
+        if let Some(id) = earlier {
+            args.extend(["resume".into(), id.into()]);
         }
         // Read the task from stdin, where other programs cannot see it.
         args.push("-".into());
@@ -394,21 +491,33 @@ struct CodexReader {
     model: Option<Answered>,
     /// What each helper was started for, by its ID.
     helpers: HashMap<String, String>,
+    conversation: Option<String>,
+    may_have_asked: bool,
 }
 
 impl Reader for CodexReader {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,
-            _ => {
+            (stream, _) => {
+                // Nobody knows what such a line of its answer would have said.
+                self.may_have_asked |= stream == Stream::Out && !line.trim_ascii().is_empty();
                 self.trouble.note(line);
                 return Vec::new();
             }
         };
+        // It prints an answer only once a piece of it is complete. So with the turn it can have begun.
+        let is_error = at(&event, "/item/type") == "error";
+        let before = ["thread.started", "error", "turn.failed"].contains(&at(&event, "/type"));
+        self.may_have_asked |= !before && !is_error;
         match at(&event, "/type") {
+            "thread.started" => {
+                let id = at(&event, "/thread_id");
+                self.conversation = is_an_id(id).then(|| id.into());
+                Vec::new()
+            }
             kind @ ("item.started" | "item.updated" | "item.completed") => {
                 let item = &event["item"];
-                let is_error = at(item, "/type") == "error";
                 if !is_error {
                     self.trouble.went_on();
                 }
@@ -447,6 +556,14 @@ impl Reader for CodexReader {
 
     fn answered(&mut self) -> Option<Answered> {
         self.model.take()
+    }
+
+    fn conversation(&mut self) -> Option<String> {
+        self.conversation.take()
+    }
+
+    fn did_nothing(&self) -> bool {
+        !self.may_have_asked
     }
 
     fn end(&mut self, exit: Exit) -> Ending {

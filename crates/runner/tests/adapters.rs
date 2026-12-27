@@ -49,6 +49,7 @@ fn assignment(dir: &TempDir) -> Assignment {
                 .into(),
             tools: ["get_brief", "finish_phase"].map(Into::into).into(),
         },
+        conversation: None,
         token: None,
         model: Some("some-model".into()),
         effort: Some("low".into()),

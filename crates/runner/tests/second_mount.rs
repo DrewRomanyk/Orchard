@@ -45,6 +45,7 @@ impl Reading {
                 args: Vec::new(),
                 tools: Vec::new(),
             },
+            conversation: None,
             token: None,
             model: None,
             effort: None,
