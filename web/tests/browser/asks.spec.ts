@@ -18,6 +18,10 @@ test("the owner chooses the model and the effort of a start, and the page always
   await orchard.open("tasks/t-logs");
   const card = page.getByRole("region", { name: "Start Build" });
   await expect(card).toContainText(`Codex, Default model, ${PLAN}`);
+  // The way here led over Home, which names others.
+  orchard.mock.modelsAskedOf.clear();
+  await page.reload();
+  await expect(card).toContainText(`Codex, Default model, ${PLAN}`);
   await expect.poll(() => [...orchard.mock.modelsAskedOf], "only the tool that stands there is asked, for the name of its default").toEqual(["acc-codex"]);
   const agent = card.getByRole("group", { name: "Which agent?" });
   await takes(card, /Codex/);
