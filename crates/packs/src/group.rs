@@ -149,7 +149,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg_attr(on_a_mac_too, doc = "A Mac has other programs, and its own way to start them")]
+    #[cfg_attr(on_a_mac_too, doc = "A Mac has other programs to start")]
     fn a_program_is_found_where_the_system_would_find_it() {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
