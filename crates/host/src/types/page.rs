@@ -157,6 +157,7 @@ fn the_page_has_the_types_of_the_host() {
     all.push(declared::<InputValue>(&cfg));
     all.push(declared::<Wanted>(&cfg));
     all.push(declared::<HowToTry>(&cfg));
+    all.push(declared::<Chart>(&cfg));
     all.push(declared::<StartsShown>(&cfg));
     all.push(declared::<PaidByUse>(&cfg));
     all.push(declared::<AwaitedFlag>(&cfg));
@@ -214,6 +215,9 @@ const OUTSIDE: &str = "atLeast atMost is step value was";
 /// The runner holds these in one or four bytes, and the store the last one in four.
 const SMALL: &str = "code left minutes";
 
+/// Of a file that a worker attached. `evidence_file.rs` refuses a larger one before it is kept.
+const SHOWN: &str = "height size width";
+
 /// A new number that belongs in neither, such as one of bytes that a tool reports, needs a bound
 /// where it comes in, or goes to the page as text.
 #[test]
@@ -236,6 +240,7 @@ fn no_number_loses_digits_in_the_page() {
     let outside = OUTSIDE.split_whitespace();
     let known = (COUNTED.split_whitespace())
         .chain(SMALL.split_whitespace())
+        .chain(SHOWN.split_whitespace())
         .chain([WRITTEN])
         .chain(outside)
         .collect();

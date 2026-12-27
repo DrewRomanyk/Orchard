@@ -218,7 +218,7 @@ impl Orchard {
                 return;
             }
             let gone = async {
-                self.forget(&one).await?;
+                self.forget_one(&one).await?;
                 Ok::<_, crate::types::Refusal>(self.store.conversation_gone(&one).await?)
             };
             if let Err(why) = gone.await {
@@ -232,7 +232,7 @@ impl Orchard {
     }
 
     /// Everything that is kept of one that is over.
-    pub(super) async fn forget(&self, one: &Kept) -> Reply<()> {
+    pub(super) async fn forget_one(&self, one: &Kept) -> Reply<()> {
         let first = began(one);
         let (kept, folder) = (self.as_kept(one, false), self.places.work(&first));
         // Without its tool, such as after an update that moved it, this has to wait. An account that is

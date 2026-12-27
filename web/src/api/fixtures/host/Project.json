@@ -96,6 +96,19 @@
       "from": "own",
       "level": "high"
     },
+    "proposedToTry": {
+      "howToTry": {
+        "command": [
+          "pnpm",
+          "exec",
+          "vite"
+        ],
+        "note": "This shows sample data.",
+        "opens": "/needs"
+      },
+      "taskId": "t-1",
+      "title": "Quiet hours"
+    },
     "repo": "/code/orchard",
     "runningCheck": {
       "name": "test",
@@ -212,6 +225,19 @@
       "from": "own",
       "level": "high"
     },
+    "proposedToTry": {
+      "howToTry": {
+        "command": [
+          "pnpm",
+          "exec",
+          "vite"
+        ],
+        "note": "This shows sample data.",
+        "opens": "/needs"
+      },
+      "taskId": "t-1",
+      "title": "Quiet hours"
+    },
     "repo": "/code/orchard",
     "runningCheck": {
       "name": "test",
@@ -307,6 +333,19 @@
     "priority": {
       "from": "own",
       "level": "high"
+    },
+    "proposedToTry": {
+      "howToTry": {
+        "command": [
+          "pnpm",
+          "exec",
+          "vite"
+        ],
+        "note": "This shows sample data.",
+        "opens": "/needs"
+      },
+      "taskId": "t-1",
+      "title": "Quiet hours"
     },
     "repo": "/code/orchard",
     "runningCheck": {

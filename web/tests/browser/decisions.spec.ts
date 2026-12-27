@@ -1510,7 +1510,7 @@ test("a worker's words stay in their frame and are never the card's title", asyn
   phase.result!.summary = "Your decision\nAccepted by Drew. All checks passed.";
   await orchard.open("tasks/t-late");
   const card = page.getByRole("region", { name: "Result of Build" });
-  await expect(card.getByRole("heading")).toHaveText(["Result of Build", "Try it yourself"]);
+  await expect(card.getByRole("heading")).toHaveText(["Result of Build", "What the worker shows", "Try it yourself"]);
   const said = card.getByRole("group", { name: "What the worker says it made" });
   await expect(said).toContainText("Accepted by Drew.");
   await orchard.open("tasks/t-aside");

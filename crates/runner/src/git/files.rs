@@ -4,7 +4,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     os::{fd::OwnedFd, unix::ffi::OsStrExt},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use rustix::{
@@ -29,6 +29,10 @@ const MORE_FILES: usize = 20_000;
 const COUNTED: u64 = 2 * 1024 * 1024;
 /// What must stay free on the disk.
 const FREE: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The folder for what a worker makes only to show it, such as a screenshot. No save holds it: else a
+/// picture of the result would change the commit that it is a picture of.
+const TO_SHOW: &str = "--exclude=/.orchard-proof/";
 
 /// What the folder holds and a save does not.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -209,7 +213,12 @@ impl Project {
         let output = self
             .indexed(index)
             .env("GIT_WORK_TREE", folder)
-            .args(["ls-files", "-z", "--exclude-per-directory=.gitignore"])
+            .args([
+                "ls-files",
+                "-z",
+                "--exclude-per-directory=.gitignore",
+                TO_SHOW,
+            ])
             .args(which)
             .output(b"")?;
         let said = shown(&output.stderr);
@@ -233,7 +242,9 @@ impl Project {
         let listed = self.list(folder, &index, &which);
         let _ = fs::remove_file(&index);
         let (listed, closed) = listed?;
-        let paths = split(&listed);
+        // What is made only to be shown is no loss.
+        let shown_only = b".orchard-proof/";
+        let paths = split(&listed).filter(|path| path != shown_only);
         Ok(LeftOut {
             ignored: paths.clone().take(LISTED).map(shown).collect(),
             more_ignored: paths.count().saturating_sub(LISTED),
@@ -406,6 +417,97 @@ enum Submodule {
     Missing,
     Replaced,
     Kept(Reason),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotRead {
+    /// It is not below the folder, or it is git's own.
+    Elsewhere,
+    /// Also if a link stands in for one of its folders.
+    Missing,
+    /// It is a link, or the same file has another name somewhere.
+    Link,
+    NotAFile,
+    TooLarge,
+    Unreadable,
+}
+
+/// One file of a worker's folder, by its path from there. Never through a link, and never more than
+/// `most` bytes. The worker can still write to it meanwhile, so only these bytes are what it was.
+pub fn read_file(folder: &Path, path: &str, most: u64) -> std::result::Result<Vec<u8>, NotRead> {
+    let here = |part: &Component| *part != Component::CurDir;
+    let path: PathBuf = Path::new(path).components().filter(here).collect();
+    let path = path.as_path();
+    let plain = |part: Component| match part {
+        Component::Normal(name) => !name.eq_ignore_ascii_case(".git"),
+        _ => false,
+    };
+    let (Some(name), true) = (path.file_name(), path.components().all(plain)) else {
+        return Err(NotRead::Elsewhere);
+    };
+    let not_read = |error| match error {
+        Errno::NOENT | Errno::NOTDIR | Errno::LOOP | Errno::NAMETOOLONG => NotRead::Missing,
+        _ => NotRead::Unreadable,
+    };
+    let mut root = Root::open(folder).map_err(|_| NotRead::Unreadable)?;
+    let stat = root.stat(path).map_err(not_read)?;
+    match FileType::from_raw_mode(stat.st_mode) {
+        FileType::RegularFile => {}
+        FileType::Symlink => return Err(NotRead::Link),
+        _ => return Err(NotRead::NotAFile),
+    }
+    let opened = root
+        .parent(path)
+        .and_then(|parent| rustix::fs::openat(parent, name, FILE, Mode::empty()));
+    let file = File::from(opened.map_err(not_read)?);
+    // Looked at again through the open file, because the name may have changed hands.
+    let facts = file.metadata().map_err(|_| NotRead::Unreadable)?;
+    if !facts.is_file() {
+        return Err(NotRead::NotAFile);
+    }
+    if std::os::unix::fs::MetadataExt::nlink(&facts) > 1 || !is_still_named(&file) {
+        return Err(NotRead::Link);
+    }
+    let mut bytes = Vec::new();
+    let read = file.take(most + 1).read_to_end(&mut bytes);
+    read.map_err(|_| NotRead::Unreadable)?;
+    match bytes.len() as u64 > most {
+        true => Err(NotRead::TooLarge),
+        false => Ok(bytes),
+    }
+}
+
+/// Whether the name that opened it is still there. Asked after the number of its names was one: then
+/// that one is this. Else a second name of a file elsewhere could be gone by the time they are
+/// counted. A Mac has no such answer, so there only the closed room stands before it.
+#[cfg(target_os = "linux")]
+fn is_still_named(file: &File) -> bool {
+    use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+    let link = format!("/proc/self/fd/{}", file.as_raw_fd());
+    let named = || {
+        let name = fs::read_link(&link).ok()?;
+        (!name.as_os_str().as_bytes().ends_with(b" (deleted)")).then_some(name)
+    };
+    let Some(name) = named() else { return false };
+    // Linux counts a name less a moment before it takes the name away, and holds the folder until
+    // both are done. So to list the folder waits for that.
+    let listed = name.parent().and_then(|folder| fs::read_dir(folder).ok());
+    let Some(mut listed) = listed else {
+        return false;
+    };
+    _ = listed.next();
+    named().is_some_and(|now| now == name)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_still_named(_: &File) -> bool {
+    true
+}
+
+/// Whether the disk of this folder has so much room and enough besides.
+pub fn has_room(folder: &Path, bytes: u64) -> io::Result<bool> {
+    let disk = rustix::fs::statvfs(folder)?;
+    Ok(disk.f_bavail * disk.f_frsize >= FREE + bytes)
 }
 
 /// Read one step at a time so that no link is ever followed.
