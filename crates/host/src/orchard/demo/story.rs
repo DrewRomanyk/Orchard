@@ -88,6 +88,9 @@ struct ToDo {
     scope: String,
     initiative: Option<String>,
     flag: Option<String>,
+    /// The lines of the schedule in its design. The owner lets Orchard move the flag once it is linked.
+    #[serde(default)]
+    rollout: Vec<String>,
     #[serde(default)]
     waits: Vec<ToWait>,
     #[serde(default)]
@@ -205,8 +208,12 @@ impl ToDo {
             .iter()
             .map(|one| format!("- {one}"))
             .collect();
+        let rollout = match &self.rollout[..] {
+            [] => String::new(),
+            lines => format!("\n## Rollout\n\n```rollout\n{}\n```\n", lines.join("\n")),
+        };
         format!(
-            "## Outcome\n\n{}\n\n## Acceptance\n\n{}\n\n## Scope\n\n{}\n",
+            "## Outcome\n\n{}\n\n## Acceptance\n\n{}\n\n## Scope\n\n{}\n{rollout}",
             self.outcome,
             cases.join("\n"),
             self.scope
@@ -341,6 +348,9 @@ impl Visitor {
             drop(there.expect("this one sends it"));
             let links = told.links.iter().map(|link| self.link(task, link));
             tokio::try_join!(try_join_all(links), self.bring(task, told, told.to))?;
+            if !told.rollout.is_empty() {
+                self.let_its_flag_move(task).await?;
+            }
             match &told.ask {
                 Some(text) => self.ask_lead(&task.summary.project_id, text).await,
                 None => Ok(()),
@@ -504,7 +514,7 @@ impl Visitor {
             outcome: told.outcome.clone(),
             workflow: WORKFLOW.into(),
             fingerprint: flow.map(|flow| flow.fingerprint).unwrap_or_default(),
-            design: told.design(),
+            design: Story::named(&self.folder, &told.design()),
             draft: None,
             thread: None,
         };
@@ -975,6 +985,32 @@ impl Visitor {
             phase_id: None,
         };
         desk.link_artifact(owner, link).await.map(drop)
+    }
+
+    /// As the page shows it once everything that the design names is linked and was read.
+    async fn let_its_flag_move(&self, task: &Task) -> Reply<()> {
+        let (desk, id) = (&self.orchard, &task.summary.id);
+        for _ in 0..TRIES {
+            let now = desk.task(id).await?;
+            let plans = now.rollout_plans.as_ref();
+            let plans = plans.map_or(&[][..], |all| &all.plans);
+            if plans.iter().all(|plan| plan.missing.is_empty())
+                && let Some(approved) = &now.design.publication
+            {
+                let new = LetMove {
+                    request_id: Self::tap(),
+                    publication: approved.number,
+                    revision: approved.revision,
+                    rollouts: plans.iter().map(|plan| plan.says.clone()).collect(),
+                };
+                match desk.let_move_by_owner(&self.owner, id, new).await {
+                    Err(refusal) if is_for_now(&refusal) => {}
+                    done => return done.map(drop),
+                }
+            }
+            sleep(BETWEEN).await;
+        }
+        Err(too_slow())
     }
 
     /// As soon as somebody added this one, because an exception needs the artifact. Nothing merges it

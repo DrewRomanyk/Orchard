@@ -27,6 +27,7 @@ clean up: 14 days after everyone has it
 ## The right
 
 - **It is a right of its own,** kept as one row with the block that was approved. It is for this version of the design, this flag, these steps and the actions of the kind as they were then.
+- **It can come after the approval,** because a flag is often made only by the change itself. Until then the page says what is missing. It is the same sentence and the same tap, and it counts only for the approval of the newest version.
 - **Only Orchard uses it.** As long as it counts, no rule of the owner, no Lead and no worker moves this flag.
 - **It ends** with the next approval of the design, or when the owner leaves the flag as it is. A newer version of the design that nobody approved holds the steps.
 - **Another approval goes on where the flag is,** if it has the same share as one of its steps, or else with the next higher one. If the new design has no schedule for a flag that is open for somebody, the owner first turns it off or leaves it.
@@ -52,6 +53,8 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 
 **Turning off needs less than going up.** It is the direction that harms nobody more, and the owner agreed to it with the schedule. So a pause and a move by hand do not stop it.
 
+**Others hear of it.** Orchard says itself how far the flag is, so a task that waits for "on for everyone" goes on, and the task gets the flag's name unless somebody named one before.
+
 ## Nothing twice, nothing skipped
 
 - **A move is written down before its program starts,** as every [action](018-artifacts.md). There is one at a time for each flag, and the store refuses a second one, also from a second Host.
@@ -59,6 +62,9 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 - **A lost answer** is looked up once with the question of the kind. If nobody can tell, the owner decides. Only turning off is tried again without that, because off twice is off.
 - **A step needs its whole time in the data and not on the clock.** The source says from when to when it knows a number without a gap, and only that counts. So after a sleep of two days Orchard reads the time that it missed. A clock that jumped ahead moves nothing, because the data does not reach that far.
 - **A clock that went back** makes the time of the step begin again.
+
+- **A program that has not written yet asks once more.** So a pause, "off" or a yes that ended in between still stops it.
+- **Only stand-ins turn the clock.** With them a file called `clock` in their folder adds milliseconds to the time of a rollout. No other build and no other start reads it.
 
 ## What the contract got
 
