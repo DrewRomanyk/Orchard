@@ -126,7 +126,7 @@ test("the browser's Back closes the changes behind the open sidebar, which keeps
   test.skip(!phone(), "Only a small screen has it in a drawer.");
   await orchard.open("tasks/t-late");
   await page.getByRole("link", { name: /^Changes/ }).click();
-  await expect(title(page)).toHaveText("Changes");
+  await expect(title(page)).toHaveText(/^Changes/);
   await expect(title(page)).toBeFocused();
   const link = (await sidebar(page)).getByRole("link", { name: "All work" });
   await link.focus();
@@ -261,12 +261,16 @@ test("a refusal leaves the panel its focus in which the owner writes by now", as
   artifacts.files.set("orchard/flag-file", `<!doctype html><input aria-label="Reason"><script>
     for (const method of ["ui/initialize", "ui/notifications/initialized"]) parent.postMessage({ jsonrpc: "2.0", method, params: {}, ...(method === "ui/initialize" && { id: 1 }) }, "*");
   </script>`);
+  const [review, task] = orchard.mock.phase("t-pays-review");
+  orchard.mock.finish(review, task);
   await orchard.open("tasks/t-pays?artifact=art-flag");
   const reason = page.frameLocator("iframe[data-shown]").getByLabel("Reason");
   await expect(reason).toBeVisible();
-  await dock(page).getByLabel("Tell the worker something").fill("Look at the flag first");
+  const back = dock(page).getByRole("button", { name: "Ask for changes" });
+  await back.click();
+  await dock(page).getByRole("textbox").fill("Look at the flag first");
   const refusal = await refuses(page, "The worker has just ended.");
-  await dock(page).getByRole("button", { name: "Send" }).click();
+  await back.click();
   await reason.click();
   refusal();
   await expect(page.getByRole("alert")).toContainText("The worker has just ended.");

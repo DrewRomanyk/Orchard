@@ -370,7 +370,6 @@ test("a task opens at a design that waits, and one tap below the text decides ab
   await expect(part(page, "Design")).toContainText("r1, approved by you");
   await page.getByRole("link", { name: "Design", exact: true }).click();
   await expect(page.locator("#design")).toBeFocused();
-  await part(page, "Design").locator("summary").first().click();
   await expect(part(page, "Design")).toContainText("Approved r1 by you");
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
 
@@ -816,6 +815,7 @@ test("a result says if somebody else wrote to its agent, and blocks nothing", as
   await page.goBack();
   await accept.click();
   // It stays with the decided result.
+  await expect(step(page, "Build")).toHaveText(/, done$/);
   await made(page, "Build");
   await expect(result).toContainText("Somebody also wrote to this agent in T3 Code and Omnigent.");
 });

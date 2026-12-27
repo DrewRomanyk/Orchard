@@ -388,7 +388,7 @@ test("the owner copies how to get exactly this commit, and how to remove it agai
   phase.status = "continue";
   mock.changed();
   await expect(toTest(page)).toHaveCount(0);
-  await expect(card(page).getByRole("heading", { name: "Result of Build" })).toBeFocused();
+  await expect(page.locator("#made-t-late-build")).toBeFocused();
 });
 
 test("without a clipboard the command is marked, ready to be copied by hand", async ({ page, orchard }) => {

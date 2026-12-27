@@ -397,7 +397,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
         <div className="flex flex-wrap items-center gap-2">
           {state && <PrBadge state={state} />}
           {link}
-          <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} />{sent.allowedBy && " · by rule"}</span>
+          <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} /></span>
         </div>
       )}
       {problem}
@@ -424,18 +424,23 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
         </Decide>
       )}
       {sent.state === "half" && may && <Finish task={task} sent={sent} own={own} anew={() => { look(anew(sent)); focusOn(HEAD); }} />}
-      <More title="What was sent">{() => (
-        <Facts rows={[
-          [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
-          ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
-          ["Commit", <code>{short(sent.commit)}</code>],
-          [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
-          ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
-        ]} />
-      )}</More>
+      {sent.state !== "opened" && <WhatWasSent sent={sent} />}
     </>
   );
 }
+
+/** Who let it go out, and what that was. */
+export const WhatWasSent = ({ sent }: { sent: SentPullRequest }) => (
+  <More title="What was sent">{() => (
+    <Facts rows={[
+      [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
+      ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
+      ["Commit", <code>{short(sent.commit)}</code>],
+      [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
+      ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
+    ]} />
+  )}</More>
+);
 
 /** What reopening leaves at GitHub, for the owner to read before that tap. */
 export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest }) {

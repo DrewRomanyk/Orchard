@@ -85,7 +85,7 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   await audit(page);
   mock.merged("t-index");
   // The work can be there in some other way, so that says nothing about the pull request.
-  await expect(step(page, "Merged")).toHaveAttribute("aria-current", "step");
+  await expect(step(page, "Merged")).toHaveText(/, done$/);
   await expect(part.getByRole("heading", { name: /#7$/ })).toBeVisible();
   // Somebody took the merge back.
   const merged = task.plan.words.at(-1)!;
@@ -499,7 +499,7 @@ test("the card says what is true of a pull request once the task went on", async
   await page.keyboard.press("Escape");
   task.plan.words.push({ ...word, number: 999, by: "owner", reached: true });
   mock.changed([task.id], [task.projectId]);
-  await expect(step(page, "Merged")).toHaveAttribute("aria-current", "step");
+  await expect(step(page, "Merged")).toHaveText(/, done$/);
   await says("Newer result accepted.", () => { task.plan.words.pop(); later(task); });
   later(task, "res-index-r");
   task.plan.words = [];

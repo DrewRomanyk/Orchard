@@ -53,7 +53,7 @@ export function GoOn({ task, rest }: { task: Task; rest: NonNullable<Task["rest"
         )}
         <Act change={change} shown={shown} onAct={(was) =>
           void change.send<Task, LeaveOut>(paths.task(task.id) + "/leave-out", { rest: was.rest }, {
-            say: `You went on without ${names}`, shows: paths.read.task(task.id), focus: "asked",
+            say: `You went on without ${names}`, shows: paths.read.task(task.id), focus: "title",
           })}><span>{title}</span></Act>
       </>
   );
@@ -74,7 +74,7 @@ export function BringItBack({ task, left }: { task: Task; left: NonNullable<Task
       {task.waitedForBy.length > 0 && <p>Whatever waits until this task is accepted waits again. A worker that has begun goes on.</p>}
       <Act change={change} shown={shown} onAct={(was) =>
         void change.send<Task, BringBack>(paths.task(task.id) + "/bring-back", { leftOut: was.id }, {
-          say: `${list(phases)} ${phases.length === 1 ? "is" : "are"} back. Nothing has started.`, shows: paths.read.task(task.id), focus: "asked",
+          say: `${list(phases)} ${phases.length === 1 ? "is" : "are"} back. Nothing has started.`, shows: paths.read.task(task.id), focus: "title",
         })}><span>Bring {it} back</span></Act>
     </>
   );

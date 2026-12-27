@@ -1,5 +1,5 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, startLater, test, toSettings, type Orchard } from "./orchard.ts";
+import { audit, beside, dock, expect, startLater, test, toSettings, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const FIELD = "Write to the Lead";
@@ -368,11 +368,12 @@ More.`, "Lead");
   await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
   await list.click();
   await page.getByRole("main").getByRole("link", { name: mock.world.projects[0]!.olderChecks![0]!.title }).click();
-  await expect(group).toBeVisible();
+  const opened = beside(page, "Checks").getByRole("group", { name: "Older checks" });
+  await expect(opened).toBeVisible();
   project(orchard).checks = [{ name: "Other", command: ["true"] }];
   mock.changed([], ["prj-orchard"]);
-  await expect(group.getByText("Changed while you were here: the checks of the project")).toBeVisible();
-  await expect(group.getByRole("button", { name: "Use the new checks for this task" })).toHaveAttribute("aria-disabled", "true");
+  await expect(opened.getByText("Changed while you were here: the checks of the project")).toBeVisible();
+  await expect(opened.getByRole("button", { name: "Use the new checks for this task" })).toHaveAttribute("aria-disabled", "true");
 });
 
 test("a result says that its checks are older ones, and other ones withdraw accepting", async ({ page, orchard }) => {

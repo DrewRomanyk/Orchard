@@ -59,7 +59,7 @@ export function Reopen({ phase, task, resultId }: { phase: Phase; task: Task; re
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && "Write the note first."} onAct={(was) =>
         void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), ...(was.leftOut && { leftOut: was.leftOut.id }), note: words.text.trim() }, {
-          say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id), sent: key, focus: "asked",
+          say: `${phase.name} is open again. Nothing has started.`, shows: paths.read.task(task.id), sent: key, focus: "title",
         })}>Reopen <Inert text={phase.name} /></Act>
     </>
   );

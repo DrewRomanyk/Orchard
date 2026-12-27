@@ -5,11 +5,11 @@ import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
 import { hasRollout, phasesOf } from "../ui/phases.ts";
 import { cameBack, go, href, withPanel, type Params } from "../ui/route.ts";
-import { focusOn, useDraft, useRead, useWide } from "../ui/use.ts";
+import { focusOn, useAnswered, useDraft, useRead, useWide } from "../ui/use.ts";
 import { placeIn } from "../ui/way.ts";
 import { ArtifactPage } from "./Artifact.tsx";
 import { ArtifactsPart, BesideArtifact, type Opens } from "./Artifacts.tsx";
-import { Asked, ASKED, hasBar, useNamed } from "./Asked.tsx";
+import { Asked, hasBar, useNamed } from "./Asked.tsx";
 import { AsksThere } from "./AsksThere.tsx";
 import { Changes, CHANGES } from "./Changes.tsx";
 import { DesignView } from "./DesignView.tsx";
@@ -42,15 +42,27 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
   const artifact = params.get("artifact");
+  const whole = useWhole();
   // Without room beside the task it is a page of its own, at the same address.
   if (!useRoom() && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
   return (
-    <WaitPage of={loaded} name="task">
+    <WaitPage of={whole || loaded.refusal ? loaded : {}} name="task">
       {(task) => (
         <Loaded task={task} project={projects?.find((p) => p.id === task.projectId)} projectUnread={refusal !== undefined && !projects} accounts={accounts} params={params} />
       )}
     </WaitPage>
   );
+}
+
+/** What these say stands above the rest of a task, so that would jump if they came after it. They are in the way for no longer than this. */
+function useWhole(): boolean {
+  const answered = useAnswered([paths.read.inbox, paths.read.projects, paths.read.accounts]);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), 1_000);
+    return () => clearTimeout(timer);
+  }, []);
+  return answered || late;
 }
 
 const useRoom = () => useWide("(min-width: 67.5rem)");
@@ -95,7 +107,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     open: () => {
       unfold(false);
       go(href(["tasks", task.id], { panel }));
-      focusOn([ASKED, "title"]);
+      focusOn("title");
     },
   };
 
@@ -126,7 +138,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     if (cameBack() || moved) return;
     if (leads === "changes" && named) leadTo(`r-${named.id}`, CHANGES);
     else if (leads) leadTo(leads);
-    else if (!begins && !params.has("question")) focusOn([ASKED, "title"]);
+    else if (!begins && !params.has("question")) focusOn("title");
   }, [place]);
 
   const asks = at !== "design" && hasBar(question, task);

@@ -12,7 +12,7 @@ test("words that ask for changes go back with the result, and the worker goes on
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
 
   // The stand-in can be done before one looks, so its next result counts too.
-  await expect(page.getByRole("region", { name: /^(Stand-in at work since|Result of Implement)/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^(Stand-in at work on Implement since|Result of Implement)/ })).toBeVisible();
   await expect(step(page, "Implement")).toHaveText(/, now$/);
   // The last result looks the same until the tap arrived.
   const results = () => orchard.sent().filter(({ path }) => path.endsWith("/result"));

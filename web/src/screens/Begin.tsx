@@ -335,7 +335,7 @@ export function StopNow({ phase, task, cancel }: { phase: Phase; task: Task; can
       </p>
       <div className="btns">
         <Act look="stop" change={change} shown={shown} onAct={(was) => void change.send(paths.phase(phase.id) + "/stop", { generation: was.run.generation }, {
-          say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: "asked",
+          say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: "title",
         })}>Stop now</Act>
         <Button variant="outline" onClick={cancel}>Keep working</Button>
       </div>

@@ -49,17 +49,17 @@ test("the owner goes on without a review, and it is said wherever the task count
 
   await part.getByRole("button", { name: NAME }).click();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/leave-out", body: { rest: { publication: 1, resultId: task.phaseDetails[0]!.result!.id, phaseIds: ["t-index-review"] } } });
-  // Above the title, and at its step. The focus is at what comes next.
+  // Above the title, and at its step. The focus is at the top, where both stand.
   await expect(standing(page)).toContainText("Accepted, without Review");
   await expect(step(page, "Review")).toHaveText(/, left out$/);
-  await expect(page.locator("#asked")).toBeFocused();
+  await expect(page.locator("#main h1")).toBeFocused();
   await audit(page);
 
   const back = await more(page, `${BACK}…`);
   await expect(back).toContainText("Whatever waits until this task is accepted waits again.");
   await back.getByRole("button", { name: "Bring it back" }).click();
   await expect(standing(page)).toContainText("Ready to continue");
-  await expect(step(page, "Review")).toHaveText(/, now$/);
+  await expect(step(page, "Review")).toHaveText(/, needs you$/);
 
   await (await more(page, `${NAME}…`)).getByRole("button", { name: NAME }).click();
   const card = page.getByRole("region", { name: "Pull request" });

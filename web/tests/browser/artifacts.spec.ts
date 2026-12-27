@@ -1183,7 +1183,7 @@ test("what rules of the owner let happen is said before the tap that adds it, an
   await expect(page.getByText("Write a comment can then happen by itself, by your rule, also right away.")).toBeVisible();
   await expect(add).toBeEnabled();
   await add.click();
-  await expect(page.getByRole("heading", { name: "acme/site#41" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "acme/site#41", exact: true })).toBeVisible();
   const { shown } = artifacts.kind("orchard/pull-request");
   expect(orchard.sent().findLast(({ path }) => path === "/api/artifacts")).toMatchObject({ body: { theirs: "acme/site#41", taskId: "t-pays", byItself: [{ action: "comment", title: "Write a comment", shown }] } });
 });
@@ -1202,7 +1202,7 @@ test("a rule that began just before the tap holds the link back, and the page th
   await audit(page);
   await page.getByRole("button", { name: "I read what changed" }).click();
   await add.click();
-  await expect(page.getByRole("heading", { name: "acme/site#41" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "acme/site#41", exact: true })).toBeVisible();
 });
 
 test("the yes to a link of somebody else names the same, and is held back the same", async ({ page, orchard }) => {
@@ -1267,7 +1267,7 @@ test("only what counts where it is stands before the tap, and all of it if the k
   artifacts.knowsPlace = false;
   await own("https://github.com/tide/timer/pull/42", "Close without a merge and Merge with the bot can then happen by themselves, by your rules, also right away.");
   await page.getByRole("button", { name: "Add it to this task" }).click();
-  await expect(page.getByRole("heading", { name: "tide/timer#42" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "tide/timer#42", exact: true })).toBeVisible();
   const added = orchard.sent().findLast(({ path }) => path === "/api/artifacts")!.body as { place?: string };
   expect(added.place).toBeUndefined();
 });

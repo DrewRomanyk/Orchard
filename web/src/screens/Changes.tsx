@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { Phase, SentPullRequest } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ChevronRight, Outside, PullRequest as Pull } from "../components/icons.tsx";
@@ -6,6 +6,7 @@ import { ROWS } from "../components/row.tsx";
 import { Inert } from "../text/Text.tsx";
 import { isReviewer, pullsOf } from "../ui/phases.ts";
 import { More, Quote } from "../ui/parts.tsx";
+import { useHandsOver } from "../ui/use.ts";
 import { isLast } from "../ui/way.ts";
 import { count, isRunning, short } from "../ui/words.ts";
 import { FieldValue } from "./Artifact.tsx";
@@ -13,7 +14,7 @@ import type { Opens } from "./Artifacts.tsx";
 import { Notes, Others } from "./Asked.tsx";
 import { OutsideCard } from "./OutsideCard.tsx";
 import { Part } from "./Part.tsx";
-import { addressOf, standsOf } from "./PullRequest.tsx";
+import { addressOf, standsOf, WhatWasSent } from "./PullRequest.tsx";
 import { PrBadge } from "./PullState.tsx";
 import { ChangesRow, isOlder, MadeRows, Result } from "./Result.tsx";
 import { Reviews } from "./Review.tsx";
@@ -60,8 +61,8 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
   // The work can have gone on after the result was sent back.
   const newer = save && save.commit !== result?.commit ? save : undefined;
   return (
-    <More key={`${phase.id} ${open}`} open={open} title={<span className="flex flex-wrap items-baseline justify-between gap-x-4"><Inert text={phase.name} /><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>}>{() => (
-      <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-5">
+    <More key={`${phase.id} ${open}`} open={open} title={<span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>}>{() => (
+      <Made phase={phase}>
         {newer && !result && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : "It did not get to a result."} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
         {newer && <MadeRows phase={phase} commit={newer.commit} view={view} />}
         {/* What it does now stands above, and with it what it tried before. */}
@@ -69,9 +70,16 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
         {result && <Result result={result} phase={phase} view={view} bar={bar} />}
         {!above && view.task.stage !== "dropped" && <Notes phase={phase} />}
         {!above && <Others of={view.task.requests.filter(({ phaseId }) => phaseId === phase.id)} task={view.task} />}
-      </div>
+      </Made>
     )}</More>
   );
+}
+
+/** It folds once it is decided, also by a tap elsewhere. Its line then has the focus. */
+function Made({ phase, children }: { phase: Phase; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useHandsOver(box, `made-${phase.id}`);
+  return <div ref={box} className="grid w-full grid-cols-[minmax(0,1fr)] gap-5">{children}</div>;
 }
 
 /** How a step stands, in the line that opens it. */
@@ -105,12 +113,14 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
         {address && <a href={address} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground no-underline hover:underline touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
         {artifact && <Button variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(artifact.id)}><ChevronRight /></Button>}
       </div>
+      {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">Opened by rule</p>}
       {artifact && <div className="px-4 pb-3"><StepBar of={artifact} /></div>}
       <ul className={`${ROWS} border-b-0 [&_a]:px-4`}>
         {fields.map((field) => <li key={field.name} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2"><span className="min-w-0"><Inert text={field.title} /></span><span className="min-w-0 text-sm"><FieldValue field={field} /></span></li>)}
         {/* What was sent can be a commit that only GitHub has. */}
         {phase?.result && <li><ChangesRow phase={phase} commit={phase.result.commit} view={view} /></li>}
       </ul>
+      <div className="px-4"><WhatWasSent sent={sent} /></div>
     </section>
   );
 }

@@ -236,7 +236,7 @@ function Form({ request: r, phase, view, replaces, cancel }: {
           <legend className={replaces ? "font-semibold" : "sr-only"}>{replaces ? "Your answer instead" : "Your answer"}</legend>
           <Choices cards>
             {asked.options.map((o, i) => (
-              <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => set({ choice: i })} title={<><Inert text={o.label} />{i === suggested && <span className="ml-2 rounded-sm bg-accent px-1.75 py-0.5 text-sm text-primary">Suggested</span>}</>}><Inert text={o.consequence} /></Choice>
+              <Choice key={i} group={r.id} checked={words.choice === i} onChoose={() => set({ choice: i })} title={<><Inert text={o.label} />{i === suggested && <> <span className="rounded-sm bg-accent px-1.75 py-0.5 text-sm text-primary">Suggested</span></>}</>}><Inert text={o.consequence} /></Choice>
             ))}
             <Choice group={r.id} checked={words.choice === NONE} onChoose={() => set({ choice: NONE })} title="Something else" />
           </Choices>
@@ -343,7 +343,7 @@ function AskLead({ request: r, view, lead }: { request: HelpRequest; view: TaskV
           version: was.question.version, ...chosenAccount(was.lead), generation: was.run?.generation ?? 0,
           working: was.working, waiting: was.waiting.map((m) => m.id), ...was.pause,
         }, {
-          say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: "asked",
+          say: "The Lead is looking at it", shows: paths.read.task(view.task.id), focus: "title",
         })}>{starts && account?.limit ? <>Try anyway with <Inert text={account.name} /></> : "Ask the Lead"}</Act>
     </div>
   );

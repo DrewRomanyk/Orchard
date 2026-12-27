@@ -26,9 +26,13 @@ export function AtWork({ phase, view: { task, accounts } }: { phase: Phase; view
   const name = accountName(accounts, run.accountId);
   return (
     <section aria-labelledby={`work-${phase.id}`} className="grid grid-cols-[minmax(0,1fr)] gap-1">
-      <h2 id={`work-${phase.id}`} tabIndex={-1} className="text-base font-normal">
-        <Inert text={account && !account.plugin ? toolWord[account.kind] : name} /> at work on <Inert text={phase.name} /> since <When at={run.startedAt} />
-      </h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 id={`work-${phase.id}`} tabIndex={-1} className="min-w-0 text-base font-normal">
+          <Inert text={account && !account.plugin ? toolWord[account.kind] : name} /> at work on <Inert text={phase.name} /> since <When at={run.startedAt} />
+        </h2>
+        {/* The conversation has it for every other worker. This page does not offer that of a reviewer. */}
+        {isReviewer(task, phase) && <Stop phase={phase} task={task} />}
+      </div>
       <Unseen phase={phase} task={task} />
       {run.lastSign && <Silence of={name} lastSign={run.lastSign} />}
     </section>
@@ -82,7 +86,7 @@ function Stop({ phase, task }: { phase: Phase; task: Task }) {
   const shown = useShown({ run: { generation, accountId } }, { run: "which worker this is" });
   return (
     <Act look="go" className={ROUND} title={phase.save ? "Stop. Everything up to its last save is kept" : "Stop. It has not saved anything yet"} change={change} shown={shown} onAct={(was) =>
-      void change.send(`${paths.phase(phase.id)}/stop`, { generation: was.run.generation }, { say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: ["talk", "asked"] })}>
+      void change.send(`${paths.phase(phase.id)}/stop`, { generation: was.run.generation }, { say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: ["talk", "title"] })}>
       <Square className="fill-current" /><span className="sr-only">Stop</span>
     </Act>
   );

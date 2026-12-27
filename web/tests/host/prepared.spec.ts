@@ -30,6 +30,6 @@ for (const which of ["first", "second"]) {
     await card.getByRole("radio").first().check();
     await dock(page).getByRole("button", { name: "Answer and continue" }).click();
     // Nobody taps to continue. The same phase goes on with the same agent.
-    await expect(page.getByRole("region", { name: "What else there is" }).getByRole("link", { name: "The result of Implement" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "What is asked of you" })).toContainText("The result of Implement waits for your decision");
   });
 }

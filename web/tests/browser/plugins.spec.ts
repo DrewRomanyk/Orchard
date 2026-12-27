@@ -1,6 +1,6 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
-import { about, audit, dock, expect, more, needsYou, standing, test, type Orchard, takes } from "./orchard.ts";
+import { about, audit, beside, dock, expect, more, needsYou, standing, test, type Orchard, takes } from "./orchard.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -439,7 +439,7 @@ test("what the program in a closed room printed is folded away, and open at once
   lines.push({ ...last, n: last.n + 1, kind: "room", text: "Connected as orchard-c8b79fe7" }, { ...last, n: last.n + 2, text: "The worker ended." });
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
-  await page.getByText("What it did so far").click();
+  await page.getByRole("link", { name: /Conversation$/ }).first().click();
   const title = page.getByText("What the program in the closed room printed (1 line)");
   const line = page.getByText("Connected as orchard-c8b79fe7");
   await expect(title).toBeVisible();
@@ -463,8 +463,8 @@ for (const many of [300, 1200]) test(`a problem before ${many} lines of the clos
   mock.world.logs.set(phase.id, [{ n: 1, run: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
-  await page.getByText("What it did so far").click();
-  const log = page.locator("details").filter({ hasText: "What it did so far" });
+  await page.getByRole("link", { name: /Conversation$/ }).first().click();
+  const log = beside(page, "Conversation");
   await expect(log.getByText("It lost some lines.")).toBeInViewport();
   await log.getByText(/^What the program in the closed room printed/).click();
   await expect(log.getByText(`Connected ${many}.`)).toBeAttached();
