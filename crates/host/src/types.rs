@@ -1870,7 +1870,7 @@ sent! {
         accepted_at: String,
     }
 
-    /// Its start broke off before anybody noted its agent, so nobody can confirm that this one has ended.
+    /// Its start broke off and nobody saw its agent at work, so nobody can confirm that this one has ended.
     /// `Risk.accepted_at` never covers that. `AcceptLost` ends the wait of this one run.
     struct LostRun {
         phase_id: Id,

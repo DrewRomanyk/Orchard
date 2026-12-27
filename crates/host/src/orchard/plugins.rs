@@ -62,7 +62,12 @@ impl Ask for Plugin {
             let name = Path::new(&*run.files).file_name();
             bridge.mark = name.map(|name| places::mark_in(&self.runs, name));
         }
-        bridge.ask(request, limit)
+        let answer = bridge.ask(request, limit)?;
+        // It could answer, so what it says about its agent counts from here on.
+        if let Some(mark) = bridge.mark {
+            let _ = std::fs::remove_file(mark);
+        }
+        Ok(answer)
     }
 }
 
@@ -117,7 +122,7 @@ impl Plugins {
     }
 }
 
-/// A run whose start broke off, so that an agent can have got away before anybody noted it.
+/// A run whose start broke off, so that an agent can have got away that its plugin does not know.
 #[derive(Clone)]
 pub(super) struct Lost {
     pub account: String,
@@ -539,8 +544,8 @@ impl Orchard {
         Ok(knows)
     }
 
-    /// The plugin has a note of the agent, or it started none. If the mark cannot go, the owner is asked
-    /// once more than needed, and nothing worse.
+    /// The plugin has a note of the agent. If the mark cannot go, the owner is asked once more than needed,
+    /// and nothing worse.
     pub(super) async fn start_is_known(&self, worker: &Worker) {
         let mark = self.places.start_mark(worker);
         let _ = blocking(move || std::fs::remove_file(mark)).await;
@@ -557,29 +562,28 @@ impl Orchard {
             (_, name, _) => format!("a {name}"),
         };
         let product = self.product_of(plugin);
+        // It stays with the run, so it has to be true after the owner looked too.
         let what = "Nobody can confirm whether the agent of this run has ended, because its start \
-                    broke off before the plugin noted it.";
+                    broke off and the plugin never showed it at work. Nothing else starts beside it \
+                    until you looked and said so on the Agents and plans page, or this computer \
+                    started again.";
         let then = format!(
             "First look in {product} and in the list of programs of this computer, which is \
              Activity Monitor on a Mac, whether it still works, and end it there."
         );
-        let detail = format!(
-            "{what} Nothing else starts beside it. {then} After that, say so on the Agents and plans \
-             page. A restart of this computer ends it too."
-        );
-        self.store.add_to_end(worker, &detail).await?;
+        self.store.add_to_end(worker, what).await?;
         let lost = Lost {
             account: account.into(),
             worker: worker.clone(),
             says: format!(
-                "The start of {of} broke off before the plugin noted its agent, so nobody can \
-                 confirm whether that agent has ended. {then} If you go on while it works, two agents \
+                "The start of {of} broke off, and the plugin never showed its agent at work. So nobody \
+                 can confirm whether that agent has ended. {then} If you go on while it works, two agents \
                  can change the same files."
             ),
         };
         lock(&self.plugins.lost).insert(key(worker), lost);
         self.everything_changed();
-        Ok(detail)
+        Ok(format!("{what} {then}"))
     }
 
     /// Asks until the plugin confirmed its last line, or for [`LAST_LINES`]. A gap is said.

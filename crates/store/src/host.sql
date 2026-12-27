@@ -258,7 +258,7 @@ CREATE TABLE IF NOT EXISTS covered_runs (
 ) STRICT;
 
 -- Runs whose place was given away because of that, and not because nothing was left of them. Or the owner
--- said it of just this run, after a start that broke off before anybody noted its agent.
+-- said it of just this run, after a start that broke off and whose agent nobody saw at work.
 CREATE TABLE IF NOT EXISTS unproven_ends (
     space TEXT NOT NULL,
     phase TEXT NOT NULL,

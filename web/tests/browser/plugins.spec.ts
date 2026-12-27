@@ -215,7 +215,7 @@ test("an accepted risk that somebody changes meanwhile turns no button round uns
 
 test("the owner looks for an agent that nobody noted, and says so about exactly that run", async ({ page, orchard }) => {
   const { account } = confirmed(orchard);
-  account.lost = { phaseId: "p7", generation: 2, says: "The start of Build of \"Quiet hours\" broke off before the plugin noted its agent." };
+  account.lost = { phaseId: "p7", generation: 2, says: "The start of Build of \"Quiet hours\" broke off, and the plugin never showed its agent at work." };
   await orchard.open("accounts");
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code", level: 2 }) });
   await expect(row).toContainText("An agent may still be working");

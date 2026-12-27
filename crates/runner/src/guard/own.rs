@@ -96,6 +96,9 @@ pub fn force(child: &Child) {
 const REPORT: &str = "ORCHARD_GUARD_REPORT";
 const AFTER: &str = "ORCHARD_GUARD_AFTER";
 const MARK: &str = "ORCHARD_GUARD_MARK";
+/// The program and all that it starts inherit the name of the mark, which no other call has. A Mac shows
+/// that to the guard, so it also finds what lost its parent.
+const TRACE: &str = "ORCHARD_PLUGIN_START";
 
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     crate::group::spawning(command)
@@ -217,7 +220,8 @@ fn run() -> io::Result<u8> {
     command
         .env_remove(REPORT)
         .env_remove(AFTER)
-        .env_remove(MARK);
+        .env_remove(MARK)
+        .envs(mark.as_ref().map(|mark| (TRACE, mark)));
     command
         .arg0(args.next().ok_or_else(missing)?)
         .args(args)
@@ -306,8 +310,15 @@ fn run() -> io::Result<u8> {
             thread::sleep(Duration::from_millis(100));
         }
         // If it had ended by itself before, what it started was nobody's by the time of that look.
-        if found && status.signal() == Some(Signal::KILL.as_raw()) {
-            unmark();
+        if found
+            && status.signal() == Some(Signal::KILL.as_raw())
+            && let Some(name) = mark.as_ref().and_then(|mark| mark.to_str())
+        {
+            // A process between them can have ended all the same, as daemons start.
+            let trace = format!(" {TRACE}=");
+            if crate::hidden::stop_with(&mut tree, std::process::id(), &trace, name).is_ok() {
+                unmark();
+            }
         }
     }
     // Only Linux gives this process what detached itself. On a Mac nobody can tell any more whose it was

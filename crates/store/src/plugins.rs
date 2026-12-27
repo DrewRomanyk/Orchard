@@ -596,7 +596,7 @@ impl Store {
             .bind(&worker.phase)
             .bind(worker.generation)
             .bind(account)
-            .bind("Its start broke off before the plugin noted its agent")
+            .bind("Its start broke off, and the plugin never showed its agent at work")
             .bind(is_lost)
             .execute(&mut *tx)
             .await?;

@@ -384,9 +384,6 @@ impl Orchard {
         };
         fault::point("agent runs");
         let may_be_cut = went.is_err();
-        if !may_be_cut {
-            self.start_is_known(worker).await;
-        }
         let unsure = match went {
             Ok(Started::Started) => None,
             Ok(Started::Refused { why }) => {

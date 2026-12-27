@@ -5,6 +5,8 @@ use std::{
     time::Duration,
 };
 
+use rustix::process::Signal;
+
 use super::Traces;
 use crate::group::{Recorded, Seen, Stopped, Table, Tree, listed};
 
@@ -56,8 +58,7 @@ impl Traces {
         Ok((nobody_knows, None))
     }
 
-    /// Those with the run's own folder for temporary files in their environment. An error if there
-    /// is none, but one that still runs was left out.
+    /// Those with the run's own folder for temporary files in their environment.
     fn marked(
         &self,
         may: &[Seen],
@@ -66,42 +67,7 @@ impl Traces {
         let Some(scratch) = self.scratch.as_deref().and_then(Path::to_str) else {
             return Ok(vec![]);
         };
-        let (mut ask, mut ours) = (may.to_vec(), vec![]);
-        for left in (0..TRIES).rev() {
-            if ask.is_empty() {
-                break;
-            }
-            let (commands, more) = (told(&ask, &[])?, told(&ask, &["-E"])?);
-            let mut left_out = vec![];
-            for one in ask {
-                let Some(line) = more.get(&one.id) else {
-                    left_out.push(one);
-                    continue;
-                };
-                if !has(line, scratch) {
-                    if is_only_a_name(line) && left > 0 {
-                        left_out.push(one);
-                    }
-                    continue;
-                }
-                // What somebody only wrote behind a command is no variable. If the command changed
-                // between the two looks, nobody can tell which it is.
-                let command = commands.get(&one.id);
-                match command.and_then(|command| line.strip_prefix(command.as_str())) {
-                    Some(variables) if has(variables, scratch) => ours.push(one),
-                    Some(_) => {}
-                    None => left_out.push(one),
-                }
-            }
-            ask = match left_out.is_empty() {
-                true => left_out,
-                false => Table::read()?.still(left_out),
-            };
-        }
-        match ours.is_empty() && !ask.is_empty() {
-            true => Err(io::Error::other("ps left out a program that runs")),
-            false => Ok(ours),
-        }
+        with(may, |line| has(line, &MARKS, scratch), told)
     }
 
     /// What the log says about those that only may be the run's: they work in its folders, or are in
@@ -139,6 +105,83 @@ impl Traces {
             lines.push("Orchard could not look which programs work in this run's folder.".into());
         }
         (!lines.is_empty()).then(|| lines.join(" "))
+    }
+}
+
+/// Ends what has this variable in its environment and began with the guard or later, wherever it is.
+/// `variable` is as `ps` writes it, with a space before it and `=` behind it, and nobody else ever has this
+/// `value`. An error if something of it can be left.
+pub(crate) fn stop_with(
+    tree: &mut Tree,
+    guard: u32,
+    variable: &str,
+    value: &str,
+) -> io::Result<()> {
+    for _ in 0..ROUNDS {
+        let table = Table::read()?;
+        let started = table.started(guard).map(str::to_owned);
+        let guard = Recorded {
+            group: guard,
+            started: started.ok_or_else(|| io::Error::other("the guard is not listed"))?,
+        };
+        let is_ours = |line: &str| has(line, &[variable], value);
+        let ours = with(&table.may_be_of(&guard)?, is_ours, told)?;
+        if ours.is_empty() {
+            return Ok(());
+        }
+        tree.add(ours);
+        // Leaves a number alone that somebody else has by now.
+        tree.look()?;
+        tree.signal_outside(Signal::KILL);
+        if !tree.stop_others(&mut || {})?.is_empty() {
+            break;
+        }
+    }
+    Err(io::Error::other("something of it can still run"))
+}
+
+/// Those with what `is_ours` looks for in their environment. An error if there is none, but one that
+/// still runs was left out.
+fn with(
+    may: &[Seen],
+    is_ours: impl Fn(&str) -> bool,
+    told: impl Fn(&[Seen], &[&str]) -> io::Result<Told>,
+) -> io::Result<Vec<Seen>> {
+    let (mut ask, mut ours) = (may.to_vec(), vec![]);
+    for left in (0..TRIES).rev() {
+        if ask.is_empty() {
+            break;
+        }
+        let (commands, more) = (told(&ask, &[])?, told(&ask, &["-E"])?);
+        let mut left_out = vec![];
+        for one in ask {
+            let Some(line) = more.get(&one.id) else {
+                left_out.push(one);
+                continue;
+            };
+            if !is_ours(line) {
+                if is_only_a_name(line) && left > 0 {
+                    left_out.push(one);
+                }
+                continue;
+            }
+            // What somebody only wrote behind a command is no variable. If the command changed
+            // between the two looks, nobody can tell which it is.
+            let command = commands.get(&one.id);
+            match command.and_then(|command| line.strip_prefix(command.as_str())) {
+                Some(variables) if is_ours(variables) => ours.push(one),
+                Some(_) => {}
+                None => left_out.push(one),
+            }
+        }
+        ask = match left_out.is_empty() {
+            true => left_out,
+            false => Table::read()?.still(left_out),
+        };
+    }
+    match ours.is_empty() && !ask.is_empty() {
+        true => Err(io::Error::other("ps left out a program that runs")),
+        false => Ok(ours),
     }
 }
 
@@ -199,13 +242,13 @@ fn is_only_a_name(line: &str) -> bool {
     line.starts_with('(') && line.ends_with(')')
 }
 
-/// Whether one of the marks is exactly this folder.
+/// Whether one of these variables is exactly this folder.
 ///
 /// Known limit: `ps` puts only a space between two variables. So another one whose value itself has
 /// a space and then such a mark looks the same.
-fn has(variables: &str, folder: &str) -> bool {
+fn has(variables: &str, marks: &[&str], folder: &str) -> bool {
     let ends = |rest: &str| rest.is_empty() || rest.starts_with(' ');
-    MARKS.iter().any(|mark| {
+    marks.iter().any(|mark| {
         let mut found = variables.match_indices(mark);
         found.any(|(at, _)| {
             let value = &variables[at + mark.len()..];
@@ -258,7 +301,7 @@ mod tests {
             " CLAUDE_CODE_TMPDIR=/data/scratch/p1-1",
             " TMPDIR=/tmp CLAUDE_CODE_TMPDIR=/data/scratch/p1-1",
         ] {
-            assert!(has(ours, SCRATCH), "{ours}");
+            assert!(has(ours, &MARKS, SCRATCH), "{ours}");
         }
         for other in [
             "",
@@ -270,7 +313,7 @@ mod tests {
             " TMPDIR=/data/scratch/p1-1/mise",
             " TMPDIR=/tmp:/data/scratch/p1-1",
         ] {
-            assert!(!has(other, SCRATCH), "{other}");
+            assert!(!has(other, &MARKS, SCRATCH), "{other}");
         }
     }
 
