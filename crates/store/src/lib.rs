@@ -272,8 +272,6 @@ impl Store {
         self.2.send_replace(true);
     }
 
-    /// Every write takes the lock first, so what it checked still holds when it commits. Nothing
-    /// has happened if this fails.
     /// Serialize the last local check and its receipt with owner decisions. No remote reads here.
     async fn before_request<T>(
         &self,
@@ -285,6 +283,8 @@ impl Store {
         Ok(answer)
     }
 
+    /// Every write takes the lock first, so what it checked still holds when it commits. Nothing
+    /// has happened if this fails.
     async fn write(&self) -> Result<Transaction<'static, Sqlite>> {
         let latest = Instant::now() + IN_LINE;
         let asked = UNTIL.try_with(|until| *until).ok();

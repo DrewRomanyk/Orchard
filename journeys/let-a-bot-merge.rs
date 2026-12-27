@@ -367,3 +367,23 @@ fn a_pause_or_a_new_choice_before_the_bot_comment_stops_it() {
         doors.host.stop();
     }
 }
+
+#[test]
+fn losing_the_host_after_the_receipt_before_the_yes_writes_nothing() {
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "a rule began");
+    let temp = tempfile::tempdir().unwrap();
+    let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    hold.on();
+    let at = doors.add(42);
+    hold.until_there();
+    let file = doors.file("bot.json");
+    let now = doors.host.get(&at);
+    assert_eq!(now["actions"][0]["state"], "running");
+    assert!(now["actions"][0]["decidedAt"].is_string(), "{now}");
+    doors.host.stop_with("-KILL");
+    if file.exists() {
+        let outside: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        assert_eq!(outside["42"]["comments"], json!([]));
+    }
+}

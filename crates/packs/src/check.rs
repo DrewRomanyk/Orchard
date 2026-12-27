@@ -358,7 +358,11 @@ impl<'a> Play<'a> {
             && ask["action"]
                 .as_str()
                 .is_some_and(|name| self.kind.asks_before.contains(name));
-        let mut yes = || Ok(());
+        let mut granted = false;
+        let mut yes = || {
+            granted = true;
+            Ok(())
+        };
         let said = self.kind.ask_with(
             Ask {
                 env: &env,
@@ -381,6 +385,9 @@ impl<'a> Play<'a> {
         }
         let said = said.map_err(|problem| format!("{}{}", problem.why, log(&problem.log)))?;
         let lines: Vec<Json> = said.lines.iter().cloned().map(Json::Object).collect();
+        if asks && !granted && lines.iter().any(|line| line.get("did").is_some()) {
+            return Err("The action reported success without asking for permission.".into());
+        }
         if !same_lines(&expected, &lines) {
             return Err(differ("answers", &json!(expected), &json!(lines)) + &log(&said.log));
         }
@@ -518,7 +525,7 @@ impl<'a> Play<'a> {
                         }
                         shown.did.insert(name)
                     }
-                    Acted::Refused(_) => shown.refused.insert(name),
+                    Acted::AccountChanged(_) | Acted::Refused(_) => shown.refused.insert(name),
                     Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
@@ -532,13 +539,15 @@ impl<'a> Play<'a> {
                     Acted::Did { .. } => shown.did_it.insert(name),
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
-                    Acted::Refused(_) => false,
+                    Acted::AccountChanged(_) | Acted::Refused(_) => false,
                 };
             }
             Question::Create { place, .. } => {
                 match self.kind.created(place, lines).map_err(refused)? {
                     Acted::Did { .. } => shown.did.insert(CREATE.into()),
-                    Acted::Refused(_) => shown.refused.insert(CREATE.into()),
+                    Acted::AccountChanged(_) | Acted::Refused(_) => {
+                        shown.refused.insert(CREATE.into())
+                    }
                     Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }

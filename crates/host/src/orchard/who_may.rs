@@ -566,10 +566,10 @@ impl Orchard {
                 return Ok(());
             };
             (
-                String::new(),
+                None,
                 plan.version.clone(),
                 plan.input.clone(),
-                Last::Rule(Box::new(plan)),
+                Last::Rule(Arc::new(plan)),
             )
         } else {
             let Allowed::Now { id, version, input } =
@@ -578,7 +578,7 @@ impl Orchard {
                 return Ok(());
             };
             fault::point("a rule began");
-            (id, version, input, Last::Already)
+            (Some(id), version, input, Last::Already)
         };
         let asked = Asked {
             id,

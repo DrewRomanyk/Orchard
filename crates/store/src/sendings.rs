@@ -611,10 +611,8 @@ async fn what_stops(
     let Some((task, result, rule, wish)) = by else {
         return Ok(Some(Stops::Changed));
     };
-    match Touches::Accepted(&result).refused(tx, space).await? {
-        None => {}
-        Some(Refusal::Dropped) => return Ok(Some(Stops::Dropped)),
-        Some(_) => return Ok(Some(Stops::Changed)),
+    if let Some(why) = Touches::Accepted(&result).stops_request(tx, space).await? {
+        return Ok(Some(why));
     }
     if let Some(rule) = rule {
         let by = (rule, &*wish.unwrap_or_default());

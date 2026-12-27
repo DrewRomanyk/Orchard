@@ -724,3 +724,26 @@ fn a_rule_rests_in_a_pause_and_after_changed_files_and_one_tap_ends_all() {
     fs::remove_file(desk.outside.file("new-menu")).unwrap();
     desk.host.stop();
 }
+
+#[test]
+fn an_early_refusal_is_visible_and_counts_once() {
+    let outside = Outside::new();
+    outside.rewrite("kind.json", |text| {
+        text.replace("\"didIt\": true", "\"didIt\": true, \"asksBefore\": true")
+    });
+    outside.rewrite("main.mjs",|text|text.replace("readFileSync(0, \"utf8\")",r#"(await (await import("node:readline")).createInterface({input:process.stdin})[Symbol.asyncIterator]().next()).value"#)
+       .replace("say(act(asked));",r#"say({refused:"The check failed."});"#)
+       .replace("say({ done: true });","say({ done: true }); process.stdin.destroy();"));
+    let desk = Desk::open(outside, Orchard::start);
+    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    desk.passes(&artifact);
+    desk.let_act("by_itself", if_passed(50));
+    let shown = desk.until_acted(&artifact, 1);
+    assert_eq!(shown["actions"][0]["state"], "refused");
+    assert_eq!(shown["actions"][0]["says"], "The check failed.");
+    for _ in 0..2 {
+        look(&desk.host, &artifact);
+    }
+    assert_eq!(desk.acts(), 1);
+    desk.host.stop();
+}

@@ -8,7 +8,7 @@ const ask = async (host, id, what) => (await graphql(host, `query($id: ID!) { no
 
 async function checked(host, id, account) {
   const { viewer, node } = await graphql(host, `query($id: ID!) { viewer { id } node(id: $id) { ... on PullRequest { ${NOW} } } }`, { id });
-  if (viewer?.id !== account) no("The signed-in account changed. Check again.");
+  if (viewer?.id !== account) return null;
   return node;
 }
 
@@ -109,6 +109,7 @@ export async function act(host, id, { artifact: { version }, action, input, oper
   permission = mayI;
   try {
     const pr = account ? await checked(host, id, account) : await ask(host, id, NOW);
+    if (!pr) return { accountChanged: "The signed-in account changed. Check again." };
     if (pr.headRefOid !== version) no("Somebody changed it since you looked.");
     const path = `/repos/${pr.repository.nameWithOwner}`;
     const did = await actions[action]({ ...input, host, pr, path, version, operation });

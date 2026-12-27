@@ -103,7 +103,7 @@ async function play(step, folder = HERE, reply = { yes: true }) {
   for (const token of Object.values(TOKENS)) assert(!`${said}${log}`.includes(token), "It told a token");
   const lines = said.trim().split("\n").map((line) => JSON.parse(line));
   if (lines[0]?.mayI) assert.deepEqual(lines.shift(), { mayI: true });
-  else if (step.ask.question === "act") assert(lines[0]?.refused, "An action succeeded without asking.");
+  else if (step.ask.question === "act") assert(lines[0]?.refused || lines[0]?.accountChanged, "An action succeeded without asking.");
   assert.deepEqual(lines.pop(), { done: true }, log);
   return lines;
 }
@@ -270,7 +270,7 @@ for (const action of ["merge", "comment"]) {
   step.outside = step.outside.slice(0, 1);
   const data = step.outside[0].body.data;
   data.viewer = { id: "other" };
-  assert.match((await play(step))[0].refused, /account changed/);
+  assert.match((await play(step))[0].accountChanged, /account changed/);
   data.viewer.id = "first";
   for (const no of ["Paused.", "You said no.", "The rule changed."]) {
     assert.deepEqual(await play(step, HERE, { no }), [{ refused: no }]);

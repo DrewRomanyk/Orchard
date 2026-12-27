@@ -278,6 +278,7 @@ pub enum Acted {
         entry: Option<String>,
     },
     Refused(String),
+    AccountChanged(String),
     Unsure(String),
     /// Proof that it did not happen and cannot happen any more.
     DidNot(String),
@@ -874,9 +875,15 @@ impl Kind {
                 self.acted_as(act.action, "act", lines)
             });
             return match decision {
+                Some(Ok(())) if matches!(result.0, Acted::AccountChanged(_)) => (
+                    Acted::Unsure(
+                        "The program reported a changed account after permission.".into(),
+                    ),
+                    result.1,
+                ),
                 Some(Ok(())) => result,
                 Some(Err(why)) => (Acted::Refused(why), result.1),
-                None if matches!(result.0, Acted::Refused(_)) => result,
+                None if matches!(result.0, Acted::Refused(_) | Acted::AccountChanged(_)) => result,
                 None => (
                     Acted::Refused("The program never asked for permission to send.".into()),
                     result.1,
@@ -1236,6 +1243,9 @@ impl Kind {
             ("did", _) => {
                 let can_ask = self.action(action).is_some_and(|one| one.later.is_some());
                 self.did(&body, can_ask)
+            }
+            ("accountChanged", "act") if self.asks_before.contains(action) => {
+                Ok(Acted::AccountChanged(says(&body)?))
             }
             ("refused", "act") => Ok(Acted::Refused(says(&body)?)),
             ("did_not", "did_it") => Ok(Acted::DidNot(says(&body)?)),

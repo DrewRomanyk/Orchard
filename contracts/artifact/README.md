@@ -41,7 +41,7 @@ switch-file/
 
 Orchard starts it for one question, writes [one JSON line](question.schema.json) to its standard input and reads [one JSON line for each answer](answer.schema.json). The last line is `{"done":true}`.
 
-An action with `"asksBefore": true` keeps standard input open for **one more line**, only for `act`. Read the first line without waiting for the end of input. Finish all slow reads first. If the reading names a stable account ID in `data.account`, Orchard passes it back in `account`. Compare it with the account making this request and keep the same token throughout. The pull request kind uses GitHub’s viewer ID.
+An action with `"asksBefore": true` keeps standard input open for **one more line**, only for `act`. Read the first line without waiting for the end of input. Finish all slow reads first. If the reading names a stable account ID in `data.account`, Orchard passes it back in `account`. Compare it with the account making this request and keep the same token throughout. The pull request kind uses GitHub’s viewer ID. If the account changed, report `{"accountChanged":"reason"}` before asking. A rule can then start over with a new look. An ordinary refusal counts for that version.
 
 Immediately before the first write, print `{"mayI":true}` on a line of its own and wait for [the answer](permission.schema.json). Only `{"yes":true}` lets it go ahead. On `{"no":"reason"}`, closed input, timeout or an invalid answer, send nothing and report `refused`. A program can refuse earlier. Success requires the question even if the work was already done. Other actions still get end of input after the first line.
 

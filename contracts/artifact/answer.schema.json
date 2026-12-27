@@ -445,6 +445,7 @@
         }
       }
     },
+    { "type": "object", "additionalProperties": false, "required": ["accountChanged"], "properties": { "accountChanged": { "type": "string" } } },
     { "type": "object", "additionalProperties": false, "required": ["mayI"], "properties": { "mayI": { "const": true } } }
   ],
   "$defs": {
