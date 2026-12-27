@@ -38,7 +38,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Limits of the Host that no test here is about. One that is starts it with [`REAL_LIMITS`].
 const LIMITS: &str = "look around=1000|ask a plugin again=1000|last words=6000|last calls=1000|\
-    stop again=1000|look for what is left=1000";
+    stop again=1000|look for what is left=1000|look again at github=100";
 /// The Host as an owner has it.
 pub const REAL_LIMITS: Option<(&str, &str)> = Some(("ORCHARD_LIMITS", ""));
 
