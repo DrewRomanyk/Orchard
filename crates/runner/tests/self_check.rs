@@ -290,6 +290,7 @@ fn as_a_worker() {
             args: vec![],
             tools: vec![],
         },
+        conversation: None,
         token: None,
         model: None,
         effort: None,

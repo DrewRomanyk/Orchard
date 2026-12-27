@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
         unix::process::ExitStatusExt,
@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(not(target_os = "linux"))]
 use crate::hidden::Traces;
 use crate::{
-    adapter::{Answered, Ending, Exit, Failure, LineKind, LogLine, Reader, Stream},
+    adapter::{Answered, Ending, Exit, Failure, Heard, LineKind, LogLine, Reader, Stream},
     error::{Result, failed},
     group::{Recorded, Stopped, Table, Tree, has_ended, is_stopped, spawning},
     guard::agent_ended,
@@ -81,6 +81,14 @@ pub enum Event {
     /// The tool wrote something, also if none of it becomes a line or the log is full.
     Sign,
     Answered(Answered),
+    /// The tool keeps what this agent says and hears under this ID.
+    Conversation(String),
+    /// The model that the tool asks for, as it said itself.
+    AsksFor(String),
+    /// Orchard's own tools gave the agent this, and its tool printed it.
+    Heard(Heard),
+    /// The tool made room in the conversation, so the agent may have lost anything of it.
+    Shortened,
     /// Always the last event, and always sent.
     Ended(Ended),
 }
@@ -88,6 +96,9 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub ending: Ending,
+    /// It ended by itself, and it is certain that no model answered: everything that it wrote arrived
+    /// here, and says so.
+    pub did_nothing: bool,
     pub stopped: Stopped,
 }
 
@@ -345,6 +356,20 @@ impl Watcher {
         err.finish(&mut self.log);
         self.log.besides(true);
 
+        let exit = Exit {
+            code: match exit {
+                Some(exit) => exit.code(),
+                None => agent.map(|(code, _)| code.into()),
+            },
+            signal: exit.and_then(|e| e.signal()),
+        };
+        // After a signal its last words may be missing. The guard tells of one by a code above 128.
+        let did_nothing = asked.is_none()
+            && !self.log.overrun
+            && stood_still < STARVED
+            && heard_all(&out, &err, &self.log)
+            && exit.code.is_some_and(|code| code <= 128)
+            && self.log.reader.did_nothing();
         let ending = match asked {
             _ if self.log.overrun => Ending::Failed {
                 failure: Failure::Unknown,
@@ -352,17 +377,15 @@ impl Watcher {
                 detail: "It sent out more than the log can hold, so Orchard stopped it".into(),
             },
             Some(_) => Ending::Stopped,
-            None => self.log.reader.end(Exit {
-                code: match exit {
-                    Some(exit) => exit.code(),
-                    None => agent.map(|(code, _)| code.into()),
-                },
-                signal: exit.and_then(|e| e.signal()),
-            }),
+            None => self.log.reader.end(exit),
         };
         lock(&self.shared.state).ended = Some(stopped.clone());
         self.shared.changed.notify_all();
-        self.log.send(Event::Ended(Ended { ending, stopped }));
+        self.log.send(Event::Ended(Ended {
+            ending,
+            did_nothing,
+            stopped,
+        }));
         let Self { mut child, log, .. } = self;
         drop(log);
         // A guard that is not done yet ends later, and only its Host can collect it.
@@ -405,6 +428,11 @@ impl Watcher {
             known: self.tree.outside(),
         })
     }
+}
+
+/// Nothing was dropped, and nothing can still be in a pipe.
+fn heard_all(out: &Pipe, err: &Pipe, log: &Log) -> bool {
+    out.done() && err.done() && !log.lost
 }
 
 /// Waits a moment for output and takes what is there, without ever blocking on one pipe.
@@ -476,7 +504,12 @@ impl Pipe {
             None => return,
         };
         match read {
-            Ok(0) | Err(_) => self.from = None,
+            Ok(0) => self.from = None,
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => {
+                log.lost = true;
+                self.from = None;
+            }
             Ok(n) => self.take(&buffer[..n], log),
         }
     }
@@ -504,10 +537,11 @@ impl Pipe {
         match std::mem::take(&mut self.skipped) {
             0 if line.is_empty() => {}
             0 => log.read(self.stream, &line),
-            n => log.write(
-                LineKind::Problem,
-                &format!("A line of {n} bytes was skipped"),
-            ),
+            n => {
+                log.lost = true;
+                let skipped = format!("A line of {n} bytes was skipped");
+                log.write(LineKind::Problem, &skipped);
+            }
         }
     }
 }
@@ -531,6 +565,8 @@ struct Log {
     folder: PathBuf,
     room: Room,
     overrun: bool,
+    /// The reader never saw some of the output.
+    lost: bool,
     signed: Option<Instant>,
 }
 
@@ -568,6 +604,7 @@ impl Log {
             folder,
             room: Room::default(),
             overrun: false,
+            lost: false,
             signed: None,
         }
     }
@@ -580,6 +617,18 @@ impl Log {
         let lines = self.reader.line(stream, line);
         if let Some(answered) = self.reader.answered() {
             self.send(Event::Answered(answered));
+        }
+        if let Some(id) = self.reader.conversation() {
+            self.send(Event::Conversation(id));
+        }
+        if let Some(model) = self.reader.asks_for() {
+            self.send(Event::AsksFor(model));
+        }
+        for heard in lines.iter().filter_map(|line| self.reader.heard(line)) {
+            self.send(Event::Heard(heard));
+        }
+        if self.reader.shortened() {
+            self.send(Event::Shortened);
         }
         self.take(lines);
     }
@@ -715,6 +764,39 @@ mod tests {
         assert_eq!(told("\n\nand more ", true), ["\n\nand more"]);
         assert_eq!(told(" \n", false), [""; 0]);
         assert_eq!(told(" \n", true), [""; 0]);
+    }
+
+    /// Whoever starts another agent has to know that nothing was missed.
+    #[test]
+    fn whatever_the_reader_never_saw_is_known_to_be_lost() {
+        let pipe = |from: std::fs::File| {
+            let from = std::process::ChildStdout::from(std::os::fd::OwnedFd::from(from));
+            Pipe::new(Some(from), Stream::Out)
+        };
+        let after = |out: &mut Pipe, reads: usize| {
+            let (send, _events) = std::sync::mpsc::channel();
+            let mut log = Log::new(Box::new(Mute), send, PathBuf::new());
+            let err = Pipe::new(None::<Source>, Stream::Err);
+            (0..reads).for_each(|_| out.read(&mut log));
+            out.finish(&mut log);
+            heard_all(out, &err, &log)
+        };
+        let file = || {
+            let mut file = tempfile::tempfile().unwrap();
+            file.write_all(b"It failed.\n").unwrap();
+            std::io::Seek::rewind(&mut file).unwrap();
+            file
+        };
+        assert!(after(&mut pipe(file()), 2));
+        assert!(!after(&mut pipe(file()), 1), "there may be more");
+        // Nobody can read a folder.
+        let folder = std::fs::File::open("/").unwrap();
+        let mut broken = pipe(folder);
+        assert!(!after(&mut broken, 2));
+        assert!(broken.done());
+        let mut long = pipe(file());
+        long.add(&vec![b'x'; LONGEST_LINE + 1]);
+        assert!(!after(&mut long, 2));
     }
 
     #[test]

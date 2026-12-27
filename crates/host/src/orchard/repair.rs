@@ -120,6 +120,7 @@ impl Orchard {
             // Something else ended it before. If that is recorded already, it holds.
             End::new(Ending::Stopped, "It was stopped before Orchard ended.")
         };
+        let has_run_unseen = run.process.is_some() && !run.stopped;
         let process = run.process.and_then(|process| {
             let recorded = Recorded {
                 group: u32::try_from(process.group).ok()?,
@@ -130,7 +131,14 @@ impl Orchard {
         let remains = run.plugin.map(|run| Remains::Plugin(run, None));
         let remains = remains.or(process);
         let remains = remains.filter(|_| !run.stopped);
-        if let Err(refusal) = self.settle(&run.worker, end, remains).await {
+        let settled = async {
+            // Its tool can have shortened the conversation, and nobody heard of it.
+            if has_run_unseen {
+                self.store.brief_may_be_gone(&run.worker).await?;
+            }
+            self.settle(&run.worker, end, remains).await
+        };
+        if let Err(refusal) = settled.await {
             self.not_finished(&run.worker, &refusal).await;
         }
         self.live.remove(&run.worker);

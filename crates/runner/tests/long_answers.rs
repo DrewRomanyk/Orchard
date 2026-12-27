@@ -4,16 +4,16 @@
 //! ask, and the test says so.
 #![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]
 
+#[path = "common/model.rs"]
+mod model;
+
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Read, Write},
-    net::TcpListener,
     path::{Path, PathBuf},
     process::Command,
-    sync::mpsc::{Receiver, channel},
-    thread,
 };
 
+use model::in_place_of_a_model;
 use orchard_runner::{
     Adapter, Assignment, ByUse, Codex, McpCommand, Name, RunFolder, TokenCommand, Toolbox,
 };
@@ -108,6 +108,7 @@ fn asked_by_codex(model: &str, brief: &str, has_helper: bool) -> (Vec<Value>, St
             args: args.map(|one| one.to_str().unwrap().into()).into(),
             tools: vec!["get_brief".into()],
         },
+        conversation: None,
         token: Some(TokenCommand {
             program: "/bin/echo".into(),
             args: vec!["made-up".into()],
@@ -117,7 +118,7 @@ fn asked_by_codex(model: &str, brief: &str, has_helper: bool) -> (Vec<Value>, St
         path: tools.path,
         env: tools.env,
     };
-    let (address, asked) = in_place_of_the_model(has_helper);
+    let (address, asked) = in_place_of_a_model(move |body| next(body, has_helper));
     let codex = Codex {
         by_use: Some(ByUse {
             address,
@@ -148,51 +149,7 @@ fn asked_by_codex(model: &str, brief: &str, has_helper: bool) -> (Vec<Value>, St
     (asked.try_iter().collect(), log)
 }
 
-/// Asks for the brief once. With a helper, that one asks for it too, before the agent does.
-fn in_place_of_the_model(has_helper: bool) -> (String, Receiver<Value>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}", listener.local_addr().unwrap());
-    let (send, asked) = channel();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = BufReader::new(stream.unwrap());
-            let (mut head, mut length) = (String::new(), 0);
-            while !head.ends_with("\r\n\r\n") {
-                let mut line = String::new();
-                if stream.read_line(&mut line).unwrap() == 0 {
-                    break;
-                }
-                if let Some((name, value)) = line.split_once(": ")
-                    && name.eq_ignore_ascii_case("content-length")
-                {
-                    length = value.trim().parse().unwrap();
-                }
-                head.push_str(&line);
-            }
-            let mut body = vec![0; length];
-            stream.read_exact(&mut body).unwrap();
-            // It also asks for a list of models, which many gateways do not have.
-            let (status, said) = match serde_json::from_slice::<Value>(&body) {
-                Ok(body) => {
-                    let said = events(&next(&body, has_helper));
-                    // The test may have failed already.
-                    let _ = send.send(body);
-                    (200, said)
-                }
-                Err(_) => (404, String::new()),
-            };
-            let _ = write!(
-                stream.get_mut(),
-                "HTTP/1.1 {status} So\r\nContent-Type: text/event-stream\r\n\
-                 Connection: close\r\nContent-Length: {}\r\n\r\n{said}",
-                said.len()
-            );
-        }
-    });
-    (address, asked)
-}
-
-/// What the model says next. The helper is told `Help`, and knows nothing of its agent.
+/// Asks for the brief once. With a helper, that one asks for it too, before the agent does. The helper is told `Help`, and knows nothing of its agent.
 fn next(body: &Value, has_helper: bool) -> Value {
     let calls = |name: &str, space: &str, arguments: Value| {
         json!({ "type": "function_call", "id": "f", "call_id": name, "name": name,
@@ -219,22 +176,6 @@ fn next(body: &Value, has_helper: bool) -> Value {
         }
     }
     calls("get_brief", "mcp__orchard", json!({}))
-}
-
-fn events(item: &Value) -> String {
-    let usage = json!({ "input_tokens": 1, "output_tokens": 1, "total_tokens": 2 });
-    let all = [
-        json!({ "type": "response.created", "response": { "id": "r" } }),
-        json!({ "type": "response.output_item.done", "output_index": 0, "item": item }),
-        json!({ "type": "response.completed", "response": { "id": "r", "usage": usage } }),
-    ];
-    let line = |event: &Value| {
-        format!(
-            "event: {}\ndata: {event}\n\n",
-            event["type"].as_str().unwrap()
-        )
-    };
-    all.iter().map(line).collect()
 }
 
 /// What the call brought, as the model gets it.

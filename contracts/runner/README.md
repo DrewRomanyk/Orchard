@@ -66,6 +66,17 @@ All text is untrusted, also a reason or a model's name.
 - `name` is what `prepare` takes, and `efforts` are those that it can ask for. An empty list says that there is no choice, and `null` that nobody knows.
 - A runner that cannot say it now answers `unknown`, never an empty list.
 
+## Planned: going on with a conversation
+
+**Not built.** Orchard starts a new agent for each run of a plugin, and the page says so. T3 Code keeps a thread and Omnigent a session, so both could go on with one. It would need, without a change of what is required today:
+
+- an ability of its own in the account's list of optional calls (`goesOn` already means something else), so that Orchard asks no other plugin for it,
+- a demand in `prepare` that names the earlier run, and a refusal if its conversation is not there, or if account, model or rights cannot be those of the new run,
+- a call that removes a conversation for good,
+- and a look at what `nothing` promises: that nothing of a run can start again. It has to stay true of the run, while its conversation can be used by a later one. T3 Code archives the thread for this today.
+
+An Orchard that does not know these fields refuses such an answer, so a plugin sends them only to a newer one.
+
 ## A room that Orchard holds
 
 Some products cannot promise `nothing`, because what they started can outlive them. Such a runner lists `room`. Then Orchard builds a closed room, starts the runner's own `program` in it and guards it. The runner only says what has to be in there. **No owner can start an agent there yet:** only Orchard's own tests open it, until a real plugin was tried.

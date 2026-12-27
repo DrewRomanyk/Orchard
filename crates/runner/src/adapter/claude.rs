@@ -8,10 +8,10 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
-    Adapter, Answered, Assignment, Availability, ByUse, Ending, Exit, Failure, Kind, LineKind,
-    LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, answer_in, at, called, check,
-    environment, failure, gateway, has, installed, instructions_stay_inside, models, probe,
-    spellings, steers, takes_any_case, text, whole,
+    Adapter, Answered, Assignment, Availability, ByUse, Conversation, Ending, Exit, Failure, Kind,
+    LineKind, LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, answer_in, at, called, check,
+    environment, failure, gateway, has, installed, instructions_stay_inside, is_a_model, is_an_id,
+    models, probe, remove_named, spellings, steers, takes_any_case, text, whole,
 };
 use crate::{
     claude_names::STEERS,
@@ -34,8 +34,21 @@ const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 /// The only tools of its own it gets. Leaving out `Agent` leaves out subagents.
 const TOOLS: &str = "Bash,Read,Edit,Write";
 
+const KEEPS_NOTHING: &str = "--no-session-persistence";
+
+/// Where it keeps files with the ID of a conversation in their names. It has no command that removes
+/// one conversation.
+const KEPT: [&str; 6] = [
+    "projects",
+    "file-history",
+    "session-env",
+    "tasks",
+    "todos",
+    "debug",
+];
+
 /// Without the owner's own setup, and without anybody who could answer it.
-const ALONE: [&str; 13] = [
+const ALONE: [&str; 12] = [
     "--print",
     "--output-format",
     "stream-json",
@@ -44,7 +57,6 @@ const ALONE: [&str; 13] = [
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--no-chrome",
-    "--no-session-persistence",
     "--permission-mode",
     "dontAsk",
     "--permission-prompts",
@@ -322,12 +334,44 @@ impl Adapter for Claude {
 
     fn models(&self) -> Option<Vec<Model>> {
         let settings = r#"{"disableAllHooks":true,"autoMemoryEnabled":false}"#;
-        let more = ["--input-format", "stream-json", "--tools", ""];
+        let more = [
+            KEEPS_NOTHING,
+            "--input-format",
+            "stream-json",
+            "--tools",
+            "",
+        ];
         let args = [&ALONE[..], &more, &["--settings", settings]].concat();
         let command = probe::question(&self.program, &args, OWN, QUIET);
         let limit = Duration::from_secs(10);
         let answer = probe::answer_to(command, models::ASK_CLAUDE, 4 << 20, limit)?;
         models::of_claude(&answer.out)
+    }
+
+    fn goes_on(&self) -> bool {
+        true
+    }
+
+    fn takes_an_id(&self) -> bool {
+        true
+    }
+
+    /// A gateway can have names of its own, and the one that answers is not one to ask for there.
+    fn model_of(&self, _: &Conversation) -> Option<String> {
+        self.by_use.as_ref().map(|by_use| by_use.model.clone())
+    }
+
+    fn forget(&self, conversation: &Conversation, _: &Path) -> Result<()> {
+        // Everything of it is in its own folder.
+        let (None, Some(id)) = (&self.by_use, &conversation.id) else {
+            return Ok(());
+        };
+        let own = env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+        let home = own.or_else(|| Some(env::home_dir()?.join(".claude")));
+        match home.filter(|home| home.is_absolute()) {
+            Some(home) => remove_named(&home, &KEPT, id),
+            None => refused("Orchard does not know where Claude Code keeps its conversations"),
+        }
     }
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
@@ -344,6 +388,8 @@ impl Adapter for Claude {
         for folder in others.filter(|path| path.is_dir()) {
             instructions_stay_inside(folder, steers::CLAUDE)?;
         }
+        let kept = assignment.conversation.as_ref();
+        let earlier = kept.map(Conversation::earlier).transpose()?.flatten();
         let run = &assignment.run;
         let mcp = json!({ "mcpServers": { "orchard": {
             "type": "stdio",
@@ -358,13 +404,25 @@ impl Adapter for Claude {
                 settings["apiKeyHelper"] = helper(assignment)?.into();
                 let mut env = environment(assignment, &[]);
                 let model = assignment.model.as_ref().unwrap_or(&by_use.model);
-                env.extend(through(by_use, model, &run.folder("claude")?));
+                let home = match kept {
+                    None => run.folder("claude")?,
+                    Some(kept) => kept.open_home(&assignment.private)?,
+                };
+                env.extend(through(by_use, model, &home));
                 env
             }
         };
         let settings = settings.to_string();
         let settings = run.write("claude-settings.json", settings.as_bytes())?;
         let mut args: Vec<String> = ALONE.map(Into::into).into();
+        args.extend(match (kept, earlier) {
+            (None, _) => vec![KEEPS_NOTHING.into()],
+            (_, Some(id)) => vec!["--resume".into(), id.into()],
+            (Some(kept), None) => match kept.id.as_deref().filter(|id| is_an_id(id)) {
+                Some(id) => vec!["--session-id".into(), id.into()],
+                None => return refused("Claude Code needs an ID for its conversation"),
+            },
+        });
         // Its words come while it writes them.
         args.push("--include-partial-messages".into());
         args.extend(["--tools".into(), TOOLS.into()]);
@@ -453,6 +511,9 @@ struct ClaudeReader {
     model: Option<Answered>,
     is_news: bool,
     words: Words,
+    asks_for: Option<String>,
+    may_have_asked: bool,
+    shortened: bool,
     /// Its tools at work, by their ID, with what stands on their line.
     at_work: HashMap<String, LogLine>,
 }
@@ -461,14 +522,19 @@ impl Reader for ClaudeReader {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine> {
         let event = match (stream, serde_json::from_slice::<Value>(line)) {
             (Stream::Out, Ok(event)) => event,
-            _ => {
+            (stream, _) => {
+                // Nobody knows what such a line of its answer would have said.
+                self.may_have_asked |= stream == Stream::Out && !line.trim_ascii().is_empty();
                 self.trouble.note(line);
                 return Vec::new();
             }
         };
+        // Without its conversation it ends with this alone, before it begins.
+        self.may_have_asked |= at(&event, "/type") != "result";
         match (at(&event, "/type"), at(&event, "/subtype")) {
             ("system", "init") => {
                 self.asked = at(&event, "/model").into();
+                self.asks_for = is_a_model(&self.asked).then(|| self.asked.clone());
                 strangers(&event)
             }
             ("system", "api_retry") => vec![LogLine::new(
@@ -505,6 +571,10 @@ impl Reader for ClaudeReader {
                     _ => Vec::new(),
                 }
             }
+            ("system", "compact_boundary") => {
+                self.shortened = true;
+                Vec::new()
+            }
             ("system", "task_notification") => self.ended_behind(&event).into_iter().collect(),
             ("rate_limit_event", _) => {
                 let info = &event["rate_limit_info"];
@@ -525,6 +595,18 @@ impl Reader for ClaudeReader {
     fn answered(&mut self) -> Option<Answered> {
         let news = std::mem::take(&mut self.is_news);
         self.model.clone().filter(|_| news)
+    }
+
+    fn asks_for(&mut self) -> Option<String> {
+        self.asks_for.take()
+    }
+
+    fn shortened(&mut self) -> bool {
+        std::mem::take(&mut self.shortened)
+    }
+
+    fn did_nothing(&self) -> bool {
+        !self.may_have_asked && !matches!(self.ending, Some(Ending::Finished))
     }
 
     fn end(&mut self, exit: Exit) -> Ending {

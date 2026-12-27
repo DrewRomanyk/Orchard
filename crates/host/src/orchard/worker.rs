@@ -709,8 +709,15 @@ impl WorkerDesk for Orchard {
         part: usize,
     ) -> Reply<AnswerPart> {
         let again = format!("Call {} again without `part`.", tool.name());
-        let why = match self.live.answer(&holder(worker), tool, text, part) {
-            Answer::Part { text, of } => return Ok(AnswerPart { text, part, of }),
+        let holder = holder(worker);
+        let why = match self.live.answer(&holder, tool, text, part) {
+            Answer::Part { text, of } => {
+                if tool == Tool::GetBrief && self.live.left(&holder, tool).is_empty() {
+                    self.store.read_its_brief(&holder).await?;
+                    fault::point("brief given");
+                }
+                return Ok(AnswerPart { text, part, of });
+            }
             Answer::NoSuch { of } => format!("There is no part {part}. The last one is {of}."),
             Answer::Changed => format!(
                 "This changed since you read part 1, so the parts do not belong together any \
@@ -721,9 +728,10 @@ impl WorkerDesk for Orchard {
         Err(Refusal::new(Problem::Invalid, why))
     }
 
-    async fn brief(&self, worker: &Worker) -> Reply<Brief> {
+    async fn brief(&self, worker: &Worker, part: usize) -> Reply<Brief> {
         let worker = holder(worker);
-        self.write_brief(&worker).await
+        let only_news = self.live.gets_only_news(&worker, part);
+        self.write_brief(&worker, only_news).await
     }
 
     async fn take_messages(&self, worker: &Worker) -> Reply<Digest> {
