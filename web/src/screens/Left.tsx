@@ -71,7 +71,7 @@ function Meter({ limit, pace, now }: { limit: LeftOf; pace: Pace | undefined; no
   const runsOut = limit.left > 0 ? pace?.runsOut : undefined;
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] gap-1">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+      <div className="flex items-baseline justify-between gap-x-3">
         <span className="min-w-0"><span id={id}>{limit.of !== undefined && <><Inert text={limit.of} />: </>}<Inert text={limit.name} /></span> <Rest limit={limit} />.</span>
         {pace && <span className={cn("rounded-full border border-transparent px-1.5 text-xs font-semibold whitespace-nowrap", color)}><span aria-hidden="true">{sign} </span>{words}</span>}
       </div>

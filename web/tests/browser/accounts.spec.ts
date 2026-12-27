@@ -163,7 +163,7 @@ test("every limit has a bar and says in words whether it is used faster than its
   await says("Small models: Weekly", "55% left, on pace. With even use 53% would be left");
   await says("Requests of the <b>new</b> kind that nobody here ever heard of", "100% left");
   await expect(meter("Large models: Weekly")).toHaveAttribute("aria-valuenow", "11");
-  const one = (name: string) => codex.getByRole("listitem").filter({ has: meter(name) });
+  const one = (name: string) => codex.getByRole("listitem").filter({ has: page.getByRole("meter", { name, exact: true }) });
   await expect(one("Large models: Five hours")).toContainText("↓ Under pace");
   await expect(one("Small models: Weekly")).toContainText("≈ On pace");
   await expect(one("Large models: Weekly")).toContainText(/↑ Over pace.*At this speed it runs out .*\d\d:\d\d\./);
@@ -201,7 +201,7 @@ test("every limit has a bar and says in words whether it is used faster than its
 
 test("the pace goes away by itself once its reading is old, and what was to run out by then is said so", async ({ page, orchard }) => {
   const { left } = orchard.mock;
-  left.set("acc-codex", { limits: [{ name: "Weekly", left: 1, resets: ago(-90 * 3600), pace: { is: "over", even: 53, runsOut: ago(-60) } }], readAt: ago(8 * 60 + 30) });
+  left.set("acc-codex", { limits: [{ name: "Weekly", left: 1, resets: ago(-90 * 3600), pace: { is: "over", even: 53, runsOut: ago(-6) } }], readAt: ago(8 * 60 + 50) });
   await page.clock.install();
   await orchard.open("accounts");
   const codex = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) });
@@ -209,10 +209,12 @@ test("the pace goes away by itself once its reading is old, and what was to run 
   await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
   // No event tells the page of this, and a newer reading would hide it.
   left.set("acc-codex", { ...left.get("acc-codex")!, reading: true });
-  await page.clock.runFor(61_000);
+  await page.clock.runFor(14_000);
   await expect(codex).toContainText("Over pace");
   await expect(codex).toContainText("At this speed it may have run out by now.");
-  await page.clock.runFor(60_000);
+  // The page finds its connection quiet by then and asks again, so the time has to have passed for the Host too.
+  orchard.mock.ahead = 90_000;
+  await page.clock.runFor(75_000);
   await expect(codex).toContainText("Weekly 1% left");
   await expect(codex).not.toContainText("pace");
   await expect(codex).not.toContainText("At this speed");
