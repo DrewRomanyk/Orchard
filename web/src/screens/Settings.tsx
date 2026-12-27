@@ -6,7 +6,7 @@ import { Choice, Choices } from "../components/choice.tsx";
 import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph, NeedsNumber } from "../frame/Glyph.tsx";
-import type { State } from "../frame/state.ts";
+import { isQuiet, type State } from "../frame/state.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Summary, Title, Wait } from "../ui/parts.tsx";
@@ -79,13 +79,14 @@ function Preview({ scheme, title, project, state, needs }: {
 /** A theme in light and in dark, using the owner's own work so themes can be compared side by side. */
 function Sample({ theme }: { theme: string }) {
   const { projects, tasks, states, needs } = useWork();
-  const task = tasks?.find(({ id }) => ["question", "result"].includes(states?.get(id) ?? "")) ?? tasks?.[0];
+  // Always one that needs the owner, because that has to be seen best in each theme.
+  const task = tasks?.find(({ id }) => { const state = states?.get(id); return state !== undefined && !isQuiet(state); });
   const state = (task && states?.get(task.id)) ?? "result";
   const title = task?.title ?? "A task of yours";
   const project = (task && projects?.find(({ id }) => id === task.projectId)?.name) || "Orchard";
   const count = needs || 2;
   return (
-    <span data-theme={theme} aria-hidden="true" className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+    <span data-theme={theme} aria-hidden="true" className="grid min-w-0 grid-cols-1 gap-2 @2xl:grid-cols-2">
       <Preview scheme="light" title={title} project={project} state={state} needs={count} />
       <Preview scheme="dark" title={title} project={project} state={state} needs={count} />
     </span>
@@ -119,7 +120,7 @@ function Appearance() {
       <Setting name="Theme">
         {(names) => (
           <div role="radiogroup" {...names} className="w-full">
-            <ul className="grid w-full list-none gap-2.5">
+            <ul className="@container grid w-full list-none gap-2.5">
               {THEMES.map(([key, label]) => (
                 <li key={key}>
                   <label className="grid min-h-touch cursor-pointer gap-2 rounded-lg border border-border bg-background p-3 font-normal hover:bg-hover has-checked:border-primary has-checked:bg-accent has-focus-visible:outline-2 has-focus-visible:-outline-offset-2 has-focus-visible:outline-ring">

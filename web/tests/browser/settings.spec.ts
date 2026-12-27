@@ -49,6 +49,17 @@ test("light or dark is chosen by keyboard, and stays after signing out", async (
 
 const OTHER_THEMES = ["Lake", "Stone", "Paper", "Ink", "Dusk", "Plum"] as const;
 
+test("a preview has room for its task and its button, however wide the page is", async ({ page, orchard }) => {
+  await orchard.open("settings/appearance");
+  for (const width of [390, 896, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const pane = page.getByRole("radiogroup", { name: "Theme" }).locator("[data-scheme]").first();
+    const title = (await pane.getByText("Write the first-run guide").boundingBox())!, open = (await pane.getByText("Open", { exact: true }).boundingBox())!, all = (await pane.boundingBox())!;
+    expect(title.width, `${width}`).toBeGreaterThan(100);
+    expect(open.x + open.width, `${width}`).toBeLessThan(all.x + all.width);
+  }
+});
+
 test("a theme previews itself in light and dark, tints the whole page, and keeps amber unchanged", async ({ page, orchard }) => {
   await orchard.open("settings/appearance");
   const themes = page.getByRole("radiogroup", { name: "Theme" });
@@ -61,7 +72,7 @@ test("a theme previews itself in light and dark, tints the whole page, and keeps
     for (const scheme of ["light", "dark"] as const) {
       const pane = card.locator(`[data-scheme="${scheme}"]`);
       await expect(pane).toContainText("Home");
-      await expect(pane).toContainText("Say when a council is worth it");
+      await expect(pane).toContainText("Write the first-run guide");
       await expect(pane).toContainText("Open");
       await expect(pane).toContainText("Ready to ship?");
     }

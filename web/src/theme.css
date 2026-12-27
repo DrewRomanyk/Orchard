@@ -137,7 +137,7 @@
     --input: light-dark(#837e73, #908b80);
     --primary: light-dark(#3a372f, #e6e1d5);
     --primary-foreground: light-dark(#ffffff, #1c1b18);
-    --accent: light-dark(#e9e6dc, #423f36);
+    --accent: light-dark(#eeebe3, #423f36);
   }
   [data-theme="paper"] {
     --background: light-dark(#fef7e4, #1f1912);
@@ -163,7 +163,7 @@
     --input: light-dark(#4e515c, #9c9fa9);
     --primary: light-dark(#111116, #f4f4f7);
     --primary-foreground: light-dark(#ffffff, #09090b);
-    --accent: light-dark(#e5e7ee, #282933);
+    --accent: light-dark(#ebedf3, #282933);
   }
   [data-theme="dusk"] {
     --background: light-dark(#f6f7fb, #1a1b28);
@@ -176,7 +176,7 @@
     --input: light-dark(#717391, #8c8fad);
     --primary: light-dark(#443f8e, #cdc9ff);
     --primary-foreground: light-dark(#ffffff, #141136);
-    --accent: light-dark(#e6e5f7, #2e2c52);
+    --accent: light-dark(#ececfa, #2e2c52);
   }
   [data-theme="plum"] {
     --background: light-dark(#fcf6f9, #1c141b);
@@ -189,7 +189,7 @@
     --input: light-dark(#846b7d, #9a8294);
     --primary: light-dark(#762865, #f1b8e6);
     --primary-foreground: light-dark(#ffffff, #260c21);
-    --accent: light-dark(#f2dfee, #45233e);
+    --accent: light-dark(#f7e8f4, #45233e);
   }
 
   body { background: var(--background); color: var(--foreground); font-size: var(--text-base); line-height: var(--text-base--line-height); font-variant-numeric: tabular-nums; }
