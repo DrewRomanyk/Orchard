@@ -561,6 +561,7 @@ test("a task can be dropped with its worker, and taken up again", async ({ page,
 
   // It leaves the sidebar, and stays under all work.
   await page.goto(`${orchard.url}#/work?state=done`);
+  await main.getByRole("button", { name: /1 dropped$/ }).click();
   const row = main.getByRole("listitem").filter({ has: page.getByRole("link", { name: task.title }) });
   await expect(row).toContainText("Dropped");
   await expect(page.getByRole("navigation", { name: "Orchard" }).getByRole("link", { name: task.title })).toHaveCount(0);
@@ -920,7 +921,7 @@ test("the field for the worker is the last thing on the page, and what stands be
   // A paragraph has the same room as in a thread.
   expect(await log.locator("details").first().evaluate((el) => getComputedStyle(el).marginTop)).toBe("0px");
 
-  const beside = page.getByRole("region", { name: "Beside this task" });
+  const beside = page.getByRole("region", { name: "Linked to this task" });
   await expect(beside.getByRole("listitem")).toHaveCount(2);
   const [above, first] = [(await beside.boundingBox())!, (await log.boundingBox())!];
   expect(above.y + above.height).toBeLessThanOrEqual(first.y);

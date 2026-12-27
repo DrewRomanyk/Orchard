@@ -1,19 +1,20 @@
-import { type MouseEvent, useEffect, useRef } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
-import type { Artifact, FoundArtifact, Kind, LinkArtifact, Task, TaskArtifact } from "../api/types.ts";
+import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact, Task, TaskArtifact } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { ChevronRight, Close } from "../components/icons.tsx";
+import { ChevronRight, Close, Plus } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
-import { firstFields } from "../ui/kinds.ts";
+import { firstFields, whatItIs } from "../ui/kinds.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
 import { actsChanged, ActsThen, ArtifactView, FieldValue, KindIcon } from "./Artifact.tsx";
+import { Window } from "./TaskBar.tsx";
 
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.
 
@@ -26,17 +27,18 @@ export interface Opens {
 
 /** Stands on the task. While somebody works on it, that is one quiet `line`. */
 export function ArtifactsPart({ task, line = false, ...opens }: Opens & { task: Task; line?: boolean }) {
+  const [adds, add] = useState(false);
   // That one stands with its step.
   const all = task.artifacts.filter(({ artifact }) => artifact.id !== task.pullRequest?.artifactId);
   if (!all.length) return null;
   if (line) {
     return (
-      <section aria-label="Beside this task"><ul className="flex list-none flex-wrap items-center gap-x-5 gap-y-1 font-sans text-sm">
-        {all.map(({ linkId, artifact: { id, icon, title, asks }, held }) => (
+      <section aria-label="Linked to this task"><ul className="flex list-none flex-wrap items-center gap-x-5 gap-y-1 font-sans text-sm">
+        {all.map(({ linkId, artifact, artifact: { id, icon, asks }, held }) => (
           <li key={linkId} className="flex min-w-0 items-center gap-2 text-muted-foreground">
             <KindIcon icon={icon} />
-            <a href={opens.to(id)} onClick={(e) => tapped(e, id, opens.open)} aria-current={id === opens.chosen || undefined} className="min-w-0 truncate text-muted-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center"><Inert text={title} /></a>
-            {asks + held.length > 0 && <Sign state="action">Needs you</Sign>}
+            <a href={opens.to(id)} onClick={(e) => tapped(e, id, opens.open)} aria-current={id === opens.chosen || undefined} className="min-w-0 truncate text-muted-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center"><Called of={artifact} /></a>
+            {asks + held.length > 0 && <span className="shrink-0"><Sign state="action">Needs you</Sign></span>}
           </li>
         ))}
       </ul></section>
@@ -44,11 +46,21 @@ export function ArtifactsPart({ task, line = false, ...opens }: Opens & { task: 
   }
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-2 font-sans text-base" aria-labelledby="artifacts">
-      <h2 id="artifacts" tabIndex={-1} className="text-title font-semibold">Beside this task</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="artifacts" tabIndex={-1} className="text-title font-semibold">Linked to this task</h2>
+        {task.stage !== "dropped" && <Button variant="outline" size="sm" onClick={() => add(true)}><Plus />Add</Button>}
+      </div>
       <Rows of={all} {...opens} />
+      <Window title="Add an artifact" open={adds} close={() => add(false)}>{() => <Add task={task} open={(id) => { add(false); opens.open(id); }} />}</Window>
     </section>
   );
 }
+
+/** What a thing is comes before its name, in a word that does not name its tool. */
+const Called = ({ of }: { of: Pick<ArtifactSummary, "icon" | "kind" | "link" | "title"> }) => {
+  const is = whatItIs(of);
+  return <span className="min-w-0 truncate">{is !== undefined && <><span className="font-normal text-muted-foreground"><Inert text={is} /></span>{" "}</>}<Inert text={of.title} /></span>;
+};
 
 export function Rows({ of, chosen, open, to }: Opens & { of: TaskArtifact[] }) {
   if (!of.length) return null;
@@ -68,16 +80,15 @@ function tapped(e: MouseEvent<HTMLElement>, id: string, open: (id: string) => vo
 }
 
 function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: boolean; open: (id: string) => void; to: string }) {
-  const { id, icon, title, state, asks, unseen, fields, kind } = artifact;
+  const { id, icon, state, asks, unseen, fields } = artifact;
   const waits = asks + held.length > 0;
   const shown = firstFields(fields);
   return (
     <li className={cn("relative flex min-h-touch items-center gap-3 px-3.5 py-2.5 hover:bg-hover", on && "bg-accent")}>
       <KindIcon icon={icon} />
       <div className="grid min-w-0 flex-1 gap-0.5">
-        <a href={to} onClick={(e) => tapped(e, id, open)} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Inert text={title} /></a>
+        <a href={to} onClick={(e) => tapped(e, id, open)} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Called of={artifact} /></a>
         <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
-          <span className="sr-only"><Inert text={kind} />.</span>
           {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>
             {state === "unknown" && <span>Cannot be read now</span>}
             {shown.map((field) => (

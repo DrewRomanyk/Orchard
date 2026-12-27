@@ -148,7 +148,7 @@ test("of a long list the first five stand there, and the button counts and sends
   const lines = card(page).getByRole("listitem");
   await expect(card(page)).toContainText("8 agents start as soon as you tap,");
   await expect(lines).toHaveCount(5);
-  await card(page).getByText("and 3 more").click();
+  await card(page).getByText("and 3 more agents").click();
   await expect(lines).toHaveCount(8);
   await audit(page);
   await card(page).getByRole("button", { name: "Go on and start 8 agents" }).click();
@@ -345,6 +345,6 @@ test("with nobody at work one tap in the menu pauses a project, and nobody is as
   expect(orchard.sent()).toMatchObject([{ path: "/api/projects/prj-pack/pause", body: { newest: 0 } }]);
   expect(orchard.sent()[0]!.body).not.toHaveProperty("stops");
   await more(page).click();
-  await expect(page.getByRole("menuitem", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "New initiative" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Pause" })).toHaveCount(0);
 });

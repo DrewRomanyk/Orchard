@@ -17,7 +17,7 @@ export type Row<M extends Spoken> =
   /** An agent begins to speak or to work. `by` is the ID of its account, if anything says that. */
   | { kind: "who"; key: string; run: number | undefined; by: string | undefined; at: string }
   | { kind: "answer"; key: string; message: M }
-  | { kind: "said"; key: string; text: string; at: string }
+  | { kind: "said" | "problem"; key: string; text: string; at: string }
   /** `lasted` is in milliseconds, with the words in between. */
   | { kind: "work"; key: string; run: number; all: Did[]; live: boolean; lasted: number }
   | { kind: "ended"; key: string };
@@ -146,8 +146,8 @@ export const isWaiting = ({ from, state }: Spoken) => from === "owner" && state 
 
 /**
  * The rows of a conversation, oldest first. In a run that is over, everything it did up to the next words of the owner is
- * one line, and below that its answers. Without an answer its words are what it says to people, so all of them stay in sight. While it works, its words
- * come one by one, and what it does between them is a line each. `run` is the newest one, and `live` says that it works.
+ * one line, and below that its answers. Without an answer its words are what it says to people, so all of them stay in sight. A problem always
+ * does. While it works, its words and problems come one by one, and what it does between them is a line each. `run` is the newest one, and `live` says that it works.
  */
 export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefined, live: boolean): Row<M>[] {
   const out: Row<M>[] = [];
@@ -169,7 +169,7 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
       let work: Extract<Row<M>, { kind: "work" }> | undefined;
       for (const one of now.events) {
         if (one.kind === "answer") out.push({ kind: "answer", key: `a${one.message.n}`, message: one.message });
-        else if (one.kind === "said") out.push({ kind: "said", key: one.key, text: one.text, at: one.at });
+        else if (one.kind === "said" || one.kind === "problem") out.push({ kind: one.kind, key: one.key, text: one.text, at: one.at });
         else if (work) { work.all.push(one); work.lasted = lasted(work.all); continue; }
         else { out.push(work = { kind: "work", key: `work ${one.key}`, run: one.run, all: [one], live: false, lasted: lasted([one]) }); continue; }
         work = undefined;
@@ -177,9 +177,10 @@ export function rows<M extends Spoken>(talk: M[], all: Did[], run: Run | undefin
       return;
     }
     const did = now.events.filter((one) => one.kind !== "answer");
-    const rest = answers.length ? did : did.filter((one) => one.kind !== "said");
+    const aside = (one: Did) => one.kind === "problem" || one.kind === "said" && !answers.length;
+    const rest = did.filter((one) => !aside(one));
     if (rest.length) out.push({ kind: "work", key: `work ${rest[0]!.key}`, run: rest[0]!.run, all: rest, live: false, lasted: lasted(did) });
-    if (!answers.length) for (const one of did) if (one.kind === "said") out.push({ kind: "said", key: one.key, text: one.text, at: one.at });
+    for (const one of did) if (aside(one) && one.kind !== "step") out.push({ kind: one.kind === "problem" ? "problem" : "said", key: one.key, text: one.text, at: one.at });
     for (const message of answers) out.push({ kind: "answer", key: `a${message.n}`, message });
   };
   const say = (message: M) => {

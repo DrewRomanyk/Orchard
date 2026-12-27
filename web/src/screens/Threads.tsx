@@ -6,7 +6,7 @@ import * as paths from "../api/paths.ts";
 import type { Account, PutAway, Run, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Dots, Plus } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { ThreadGlyph } from "../frame/Glyph.tsx";
@@ -188,10 +188,11 @@ export function ThreadPage({ id }: { id: string }) {
   );
 }
 
-/** What one needs now and then. */
+/** What one does often stands beside the menu, and what one needs now and then in it. */
 function Menu({ thread, accounts }: { thread: Thread; accounts: Account[] | undefined }) {
   const { id, newest, away, status, reads } = thread;
   const [log, open] = useState(false);
+  const toTask = href(["threads", id, "task"]);
   const change = useChange("thread-menu");
   const shown = useShown({ tap: { newest, away: away === undefined } }, {
     // Only the owner puts it away or takes it back, so that is no news to them, and this starts nothing. But a message that brings
@@ -206,10 +207,12 @@ function Menu({ thread, accounts }: { thread: Thread; accounts: Account[] | unde
   return (
     <>
       <BarEnd>
+        <a href={toTask} className={cn(buttonVariants({ variant: "outline" }), "min-h-7.5 border-border text-foreground no-underline max-sm:hidden")}>Turn into a task</a>
         <DropdownMenu onOpenChange={(open) => { if (open) shown.read(shown.round); }}>
           <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem render={<a href={href(["threads", id, "task"])} />}>Turn into a task</DropdownMenuItem>
+            {/* A phone has no room for the button. */}
+            <DropdownMenuLink className="hidden max-sm:flex" href={toTask}>Turn into a task</DropdownMenuLink>
             {/* Not while an agent is at work: its answer would only bring the thread back. */}
             {status !== "working" && <DropdownMenuItem disabled={change.busy} onClick={put}>{away === undefined ? "Put away" : "Take it back"}</DropdownMenuItem>}
             <DropdownMenuItem onClick={() => open(true)}>The log of its runs</DropdownMenuItem>

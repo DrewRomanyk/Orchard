@@ -27,9 +27,12 @@ test.beforeEach(({ orchard }) => { orchard.mock.artifacts.fill(); });
 test("a task lists its artifacts, and each opens beside it or as a page of its own", async ({ page, orchard }) => {
   const small = (page.viewportSize()?.width ?? 0) < 1000;
   await orchard.open("tasks/t-pays");
-  const list = page.getByRole("region", { name: "Beside this task" });
+  const list = page.getByRole("region", { name: "Linked to this task" });
   await expect(list.getByRole("listitem")).toHaveCount(2);
   await expect(list.getByRole("listitem").first()).toContainText("Needs you");
+  // Each says first what it is.
+  await expect(list.getByRole("link", { name: "Pull request #482 Show who pays before every start", exact: true })).toBeVisible();
+  await expect(list.getByRole("link", { name: "Flag who-pays", exact: true })).toBeVisible();
   await list.getByRole("link", { name: "who-pays" }).click();
   await expect(page.getByRole("heading", { name: "who-pays" })).toBeVisible();
   await expect(page.getByLabel("How it is now")).toBeVisible();
@@ -45,6 +48,26 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
   }
   await expect(page.getByRole("heading", { name: "who-pays" })).toBeHidden();
   await expect(list).toBeVisible();
+});
+
+test("where nobody works, one more thing is linked right at the list, and opens beside the task", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-pays?phase=t-pays-build");
+  const list = page.getByRole("region", { name: "Linked to this task" });
+  await expect(list.getByRole("heading", { name: "Linked to this task" })).toBeVisible();
+  await expect(list.getByRole("link", { name: "Flag who-pays", exact: true })).toBeVisible();
+  await audit(page);
+  const add = list.getByRole("button", { name: "Add" });
+  await add.click();
+  await expect(page.getByRole("dialog", { name: "Add an artifact" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+  await add.click();
+  const field = page.getByLabel("Paste a link or a path");
+  await field.fill("/home/kim/flags.json#menu");
+  await field.press("Enter");
+  await page.getByRole("button", { name: "Add it to this task" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "menu" })).toBeVisible();
 });
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {
@@ -308,7 +331,7 @@ test("a kind comes in by its folder, an update waits beside it, and it goes out 
 test("updates say what is new in one line, and never news or only that something came", async ({ page, orchard }) => {
   await orchard.open("");
   const updates = page.getByRole("row").filter({ has: page.getByRole("link", { name: "Updates: Show who pays before every start", exact: true }) });
-  await expect(updates).toContainText("jonas: “The name says plan, but this holds the account.” and 1 more");
+  await expect(updates).toContainText("jonas: “The name says plan, but this holds the account.” and 1 more update");
   await expect(page.getByText("Update from outside")).toHaveCount(0);
   const line = updates.getByText(/^jonas: /);
   const pull = orchard.mock.artifacts.all.get("art-pull")!;
@@ -319,13 +342,13 @@ test("updates say what is new in one line, and never news or only that something
   // In the list of work a task has one row. It says what has waited longest, as Home does, and counts the rest.
   await page.goto(`${orchard.url}#/work`);
   const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Show who pays before every start" });
-  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 2 more/);
+  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 2 more things/);
   pull.actions[0]!.at = new Date(Date.now() - 24 * 3_600_000).toISOString();
   orchard.mock.artifacts.changed(pull);
-  await expect(row).toContainText("To send: Answer a comment on a line and 1 more");
+  await expect(row).toContainText("To send: Answer a comment on a line and 1 more thing");
   pull.actions = [];
   orchard.mock.artifacts.changed(pull);
-  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 1 more/);
+  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 1 more update/);
   await expect(page.getByText(/\bNews\b/i)).toHaveCount(0);
 });
 

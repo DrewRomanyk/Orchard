@@ -84,6 +84,13 @@ test("what took the longest last time comes first, and nothing stays behind", ()
   assert.deepEqual(readdirSync(join(root, "target/tmp")), []);
 });
 
+test("only one test of the demo runs at a time, all of them run, and the others go on beside it", () => {
+  const demo = `mkdir "${root}/demo" && sleep 0.3 && rmdir "${root}/demo"`;
+  const { status, said } = run({ one: { a_new_demo: demo, the_demo_ends: demo, demo_again: demo, beside: `sleep 0.1; [ -d "${root}/demo" ]` } }, "--at-once", "4");
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 4 passed; 0 failed/m);
+});
+
 test("something that a test leaves behind holds nothing up, and the programs are there for it", () => {
   const began = Date.now();
   const { status, said } = run({ one: { good: "sleep 5 & [ -x \"$ORCHARD_OWN_PROGRAMS/orchard\" ]" } });

@@ -28,6 +28,9 @@ export const modelOf = ({ models, asks }: Knows): string | undefined =>
 export const inFull = (name: string, list: OfferedModel[] | undefined): string =>
   modelName(list?.find((one) => one.name === name)?.standsFor ?? name);
 
-/** The next run gets the model of the last one if it is asked for the same. */
-export const nextAs = (asks: Asks | undefined, last: Run | undefined): Knows =>
-  (last && same(asks ?? {}, last.asks ?? {}) ? last : { ...(asks && { asks }) });
+/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in does not count. */
+export function nextAs(asks: Asks | undefined, last: Run | undefined): Knows {
+  const models = last && same(asks ?? {}, last.asks ?? {}) ? last.models : undefined;
+  const model = models?.find(({ answered }) => !answered) ?? models?.findLast(({ answered }) => answered);
+  return { ...(asks && { asks }), ...(model && { models: [model] }) };
+}

@@ -290,7 +290,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
   const held = isHeld(view.task, view.project);
   return (
     <>
-      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} of={phase.run} />.</p>
+      <p className="text-muted-foreground"><Inert text={phase.name} /> goes on{held && " once the project does"} with <AgentWords account={account} of={nextAs(phase.run?.asks, phase.run)} />.</p>
       <DesignWaits view={view} />
       <BeforeStart account={account} who="worker" />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}

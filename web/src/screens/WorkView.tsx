@@ -2,7 +2,7 @@ import { useId, useMemo, useRef, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import { read } from "../api/paths.ts";
 import type { ArtifactSummary, InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
+import { ChevronDown, ChevronRight } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { useLines, type Waiting } from "../frame/lines.ts";
@@ -158,10 +158,27 @@ function useStay(box: { current: HTMLDivElement | null }): void {
 
 const SIGN: Record<Group, State> = { needs: "question", working: "working", on_its_way: "on_its_way", waiting: "waiting", done: "done" };
 
-/** Done is over, so a long past is only a tap away. */
-const LAST = 10;
+/** How much is over. What was dropped is not done. */
+export function overWords(over: Shown[]): string {
+  const dropped = over.filter(({ state }) => state === "dropped").length;
+  return [...(over.length > dropped ? [`${over.length - dropped} done`] : []), ...(dropped ? [`${dropped} dropped`] : [])].join(", ");
+}
 
-function Section({ group, name = GROUPS[group], many, children, after }: { group: Group; name?: string; many: number; children: ReactNode; after?: ReactNode }) {
+/** What is over is one line, and only a tap away. */
+function Over({ all, open, turn, children }: { all: Shown[]; open: boolean; turn: () => void; children: ReactNode }) {
+  const id = useId();
+  const Chevron = open ? ChevronDown : ChevronRight;
+  return (
+    <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)]">
+      <h2 id={id} className="text-base font-normal tracking-normal">
+        <button type="button" aria-expanded={open} onClick={turn} className="flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-sm px-2 text-muted-foreground hover:bg-hover touch:min-h-touch"><Glyph state={SIGN.done} />{overWords(all)}<Chevron className="size-4 shrink-0" /></button>
+      </h2>
+      {open && <ul className="list-none divide-y divide-border border-y border-border">{children}</ul>}
+    </section>
+  );
+}
+
+function Section({ group, name = GROUPS[group], many, children }: { group: Group; name?: string; many: number; children: ReactNode }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)]">
@@ -169,7 +186,6 @@ function Section({ group, name = GROUPS[group], many, children, after }: { group
         <Glyph state={SIGN[group]} /><span className={groupColor[group]}>{name}</span> <span className="font-normal text-muted-foreground">{many}</span>
       </h2>
       <ul className="list-none divide-y divide-border border-b border-border">{children}</ul>
-      {after}
     </section>
   );
 }
@@ -181,11 +197,12 @@ function List({ groups, others, names, tasks, artifacts, place }: { groups: Map<
     const all = groups.get(group) ?? [];
     const more = group === "needs" ? others : [];
     if (all.length + more.length === 0) return null;
-    const rows = group === "done" && !open && all.length > LAST + 2 ? all.slice(0, LAST) : all;
+    const rows = () => all.map((one) => <Row key={one.task.id} one={one} tasks={tasks} artifacts={artifacts} project={names?.get(one.task.projectId)} />);
+    if (group === "done") return <Over key={group} all={all} open={open === true} turn={() => unfold(open ? undefined : true)}>{open && rows()}</Over>;
     return (
-      <Section key={group} group={group} many={all.length + more.length} after={rows.length < all.length && <Button variant="ghost" size="sm" className="mt-1 justify-self-start text-muted-foreground touch:min-h-touch" onClick={() => unfold(true)}>{all.length - rows.length} more</Button>}>
+      <Section key={group} group={group} many={all.length + more.length}>
         {more.map((one) => <Other key={one.key} one={one} tasks={tasks} project={names?.get(one.project!.id)} />)}
-        {rows.map((one) => <Row key={one.task.id} one={one} tasks={tasks} artifacts={artifacts} project={names?.get(one.task.projectId)} />)}
+        {rows()}
       </Section>
     );
   });
@@ -250,12 +267,12 @@ export function What({ one: { task, state, group, about, needs }, tasks, artifac
     // The row names what comes first on Home. The rest has rows of its own there, so here it is counted.
     const more = about.filter(({ section }) => section === "needs_you").length - 1;
     if (needs.item?.kind === "news") return <News item={needs.item} kind={kind} others={more} />;
-    return <>{says ? (standalone ? says : <>{kind}: {says}</>) : kind}{more > 0 && <span className="whitespace-nowrap"> and {more} more</span>}</>;
+    return <>{says ? (standalone ? says : <>{kind}: {says}</>) : kind}{more > 0 && <span className="whitespace-nowrap"> and {count(more, "more thing")}</span>}</>;
   }
   if (group === "working") {
     if (unseenIn(task, state, about).unseen.length) return <AtNow task={task} state={state} about={about} />;
     const now = about.filter(({ section }) => section === "working" || section === "waiting");
-    return now.length > 1 ? <><Now item={now[0]!} /> <span className="whitespace-nowrap">and {now.length - 1} more</span></> : now[0] && <Now item={now[0]} />;
+    return now.length > 1 ? <><Now item={now[0]!} /> <span className="whitespace-nowrap">and {count(now.length - 1, "more phase")}</span></> : now[0] && <Now item={now[0]} />;
   }
   if (group === "on_its_way") {
     const now = onItsWay(task.id, artifacts);
@@ -266,7 +283,7 @@ export function What({ one: { task, state, group, about, needs }, tasks, artifac
   const [first, ...more] = task.waits.filter((wait, i, all) => all.findIndex(({ on }) => on === wait.on) === i);
   if (!first) return task.phases.some(({ status }) => status === "waits") ? "For news" : null;
   const other = tasks.find(({ id }) => id === first.on)?.title;
-  return <>{other === undefined ? "After another task" : <>After “<Inert text={other} />”{UNTIL[first.until]}</>}{more.length > 0 && ` and ${more.length} more`}</>;
+  return <>{other === undefined ? "After another task" : <>After “<Inert text={other} />”{UNTIL[first.until]}</>}{more.length > 0 && ` and ${count(more.length, "more task")}`}</>;
 }
 
 const DOT = "size-1.75 shrink-0 rounded-full border";
@@ -320,7 +337,7 @@ function Board({ groups, names, tasks, artifacts }: { groups: Map<Group, Shown[]
                 );
               })}
             </ul>
-            {all.length > MOST[group] && <p className="px-1.5 text-sm text-muted-foreground">{all.length - MOST[group]} more in the list</p>}
+            {all.length > MOST[group] && <p className="px-1.5 text-sm text-muted-foreground">{count(all.length - MOST[group], "more task")} in the list</p>}
           </section>
         );
       })}

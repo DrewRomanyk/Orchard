@@ -10,6 +10,9 @@ test("only a choice that is known is taken from what the browser kept", () => {
     { scheme: "dark", theme: "lake", text: "large", motion: "reduce", hours: 12, notify: "bare", sidebar: "folded", panel: 480, folded: ["pr-1"], views: { work: "board" } },
   );
   assert.deepEqual(known('{"text":"small"}'), { text: "small" });
+  for (const theme of ["lake", "stone", "paper", "ink", "dusk", "plum"]) {
+    assert.deepEqual(known(JSON.stringify({ theme })), { theme }, theme);
+  }
   for (const odd of [
     null, "", "null", "[]", '"dark"', '{"panel":-1}', "{",
     '{"scheme":"system","theme":"sea","text":"huge","motion":"full","hours":"24","notify":true,"sidebar":true,"panel":"480px","folded":[1],"views":"graph"}',

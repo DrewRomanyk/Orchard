@@ -195,6 +195,7 @@ function OneRow({ row, to, accounts, project, opened, newest }: { row: Row<Line>
     case "owner": return <Owner message={row.message} />;
     case "who": return <Who row={row} to={to} accounts={accounts} newest={newest} />;
     case "said": return <Message text={row.text} at={row.at} />;
+    case "problem": return <div className="grid gap-0.5 py-1.5"><p className="text-sm text-destructive"><Inert text={row.text} /></p><Time at={row.at} /></div>;
     case "answer": return (
       <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
         <Message text={row.message.text} at={row.message.at} />
@@ -220,7 +221,8 @@ function Did({ row, to: { run, atWork, log }, opened }: { row: DidRow; to: Partn
   const bare = row.live || row.all.length < 20 && inShort(within(row.all).top).length === 1;
   return (
     <Fold bare={bare} open={open} turn={turn} title={<span className="truncate"><Worked row={row} /></span>}>
-      {() => <Work all={row.all} log={log} live={atWork && row.run === run?.generation} bare={bare} newest={row.live} hold={() => turn(true)} />}
+      {/* A screen reader follows the words of the agent, and not each command. */}
+      {() => <div aria-live="off"><Work all={row.all} log={log} live={atWork && row.run === run?.generation} bare={bare} newest={row.live} hold={() => turn(true)} /></div>}
     </Fold>
   );
 }

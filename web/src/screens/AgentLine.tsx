@@ -6,7 +6,7 @@ import { nextAs, type Knows } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
-import { type Choosing, PickAsks, useAsks } from "./Asks.tsx";
+import { type Choosing, ChooseAsks, useAsks } from "./Asks.tsx";
 import { LeftOn } from "./Left.tsx";
 import { Limit, Unspent } from "./Limit.tsx";
 import { type StartsWho, Through } from "./Plugins.tsx";
@@ -111,7 +111,7 @@ export interface AgentChoice {
   /** The project has no agent, and the owner sees that the one they took becomes it. */
   keeps: boolean;
   /** Absent if the project has one, and until the owner took another agent. */
-  keep?: { name: string; yes: boolean; set: (yes: boolean) => void };
+  keep?: { yes: boolean; set: (yes: boolean) => void };
   /** What to say after the tap about that, or nothing. */
   receipt: (account: string) => string;
 }
@@ -128,7 +128,7 @@ export function useAgent(about: string, { usual, sure }: { usual: Agent | undefi
   const keeps = offers && open && yes;
   return {
     sure, accountId: picked ?? usual?.accountId, picked: picked !== undefined, pick, choosing, open, setOpen,
-    keeps, receipt: (account) => (keeps ? ` ${project.name} takes ${account} for new work from now on.` : ""), ...(offers && { keep: { name: project.name, yes, set } }),
+    keeps, receipt: (account) => (keeps ? ` New tasks in ${project.name} use ${account} from now on.` : ""), ...(offers && { keep: { yes, set } }),
   };
 }
 
@@ -151,10 +151,10 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
   const choices = () => (
     <>
       <Agents group={`account ${id}`} accounts={accounts} chosen={accountId} whyNot={whyNot} pick={pick} />
-      {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Take this agent for new work in <Inert text={keep.name} /></span></Tick>}
+      {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
       {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
       {accounts.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
-      {account && <PickAsks key={account.id} alone={alone} group={id} phase={phase} account={account} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />}
+      {account && <ChooseAsks key={account.id} alone={alone} group={id} phase={phase} account={account} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />}
     </>
   );
   if (!account && !of.sure) return <p className="text-muted-foreground">The agent has not loaded.</p>;

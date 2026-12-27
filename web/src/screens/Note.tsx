@@ -10,7 +10,7 @@ import { Outdates } from "./Question.tsx";
 /** Whether a note from the owner still reaches a worker of this phase. */
 export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped" && ["working", "stopped", "continue", "result"].includes(phase.status);
 
-/** The words of a note, what a tap rests on, and the tap. Nothing without an approved design. */
+/** The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. */
 export function useNote(phase: Phase, task: Task) {
   const design = approved(task);
   const outdates = undecided(phase);
@@ -22,12 +22,12 @@ export function useNote(phase: Phase, task: Task) {
   const send = (was: NonNullable<typeof shown.facts>, focus?: string) => void change.send<Task, NoteBody>(paths.phase(phase.id) + "/notes", {
     text: words.text.trim(), publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}),
   }, { say: "Note left for the worker", shows: paths.read.task(task.id), sent: key, ...(focus !== undefined && { focus }) });
-  return { words, set, receiver, outdates, change, shown: design && shown, send };
+  return { words, set, receiver, outdates, change, shown, send, reaches: design !== undefined };
 }
 
 export function Note({ phase, task }: { phase: Phase; task: Task }) {
-  const { words, set, receiver, outdates, change, shown, send } = useNote(phase, task);
-  if (!shown) return null;
+  const { words, set, receiver, outdates, change, shown, send, reaches } = useNote(phase, task);
+  if (!reaches) return null;
   return (
     <>
       <OldWords words={words} set={set} />

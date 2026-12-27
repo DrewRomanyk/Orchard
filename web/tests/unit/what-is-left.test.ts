@@ -28,23 +28,20 @@ test("a number is gone once its limit started again, and the next one counts", (
   // It was over already when the tool said this number. What that means is the tool's affair, and nobody asks it over and over.
   const odd = { ...read, limits: [limit("Weekly", 42, "24T21:00")] };
   assert.deepEqual(names(stillLeft(odd, at("24T21:31"))), ["- Weekly"]);
-  assert.equal(looksAgain(odd), undefined);
+  assert.equal(looksAgain(odd), at("24T21:40"));
 });
 
-test("a page looks once more after the first limit started again, and not sooner than the Host does", () => {
+test("a page looks once more after the first limit started again or once the reading is old, and not sooner than the Host does", () => {
   const read = (...limits: LeftOf[]) => ({ limits, more: false, reading: false, readAt: READ });
-  assert.equal(looksAgain(read(limit("Weekly", 42, "29T01:42"), limit("Five hours", 3, "24T22:00"))), at("24T22:00") + 1000);
+  assert.equal(looksAgain(read(limit("Weekly", 42, "29T01:42"), limit("Five hours", 3, "24T21:35"))), at("24T21:35") + 1000);
   // Five seconds after the reading.
   assert.equal(looksAgain(read({ name: "Five hours", left: 3, resets: "2026-12-24T21:30:05Z" })), at("24T21:31") + 1000);
-  assert.equal(looksAgain(read(limit("Monthly", 60))), undefined);
+  assert.equal(looksAgain(read(limit("Monthly", 60))), at("24T21:40"), "an old reading is worth a new one");
   assert.equal(looksAgain({ limits: [], more: false, reading: true }), undefined);
 });
 
-test("a reading says how old it is, plainly after ten minutes", () => {
-  assert.deepEqual(age(READ, at("24T21:30")), { ago: "just now", old: false });
-  assert.deepEqual(age(READ, at("24T21:29")), { ago: "just now", old: false });
-  assert.deepEqual(age(READ, at("24T21:31")), { ago: "1 minute ago", old: false });
-  assert.deepEqual(age(READ, at("24T21:39")), { ago: "9 minutes ago", old: false });
-  assert.deepEqual(age(READ, at("24T21:40")), { ago: "10 minutes ago", old: true });
-  assert.deepEqual(age(READ, at("24T23:45")), { ago: "2 hours ago", old: true });
+test("a reading says how old it is only once it is old", () => {
+  for (const new_ of ["24T21:29", "24T21:30", "24T21:31", "24T21:39"]) assert.equal(age(READ, at(new_)), undefined);
+  assert.equal(age(READ, at("24T21:40")), "10 minutes ago");
+  assert.equal(age(READ, at("24T23:45")), "2 hours ago");
 });

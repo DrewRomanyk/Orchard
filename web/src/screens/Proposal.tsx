@@ -14,7 +14,7 @@ import { same, useShown } from "../ui/shown.ts";
 import { useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, every, list as both, stillTemplate } from "../ui/words.ts";
 import { Agents, AgentWords, BeforeStart, Changeable } from "./AgentLine.tsx";
-import { notNamed, PickAsks, sentAsks, useAsks } from "./Asks.tsx";
+import { notNamed, ChooseAsks, sentAsks, useAsks } from "./Asks.tsx";
 import { useUsualIn, whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, BRANCHES_CHANGED, chosenAccount, pauseChanged, pauseFor, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
@@ -339,7 +339,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
         return (
           <div key={id} role="group" aria-label={`Starts with ${account.name}`} className="grid grid-cols-[minmax(0,1fr)] gap-2">
             {account.kind === "stand_in" ? <p>{words}</p> : (
-              <Changeable changes={`what ${account.name} is asked for`} open={changing === id} setOpen={(open) => setChanging(open ? id : undefined)} choices={() => <PickAsks alone group={`list ${id}`} account={account} asking={choosing.of(id)} onAsk={(next) => choosing.ask(id, next)} />}>{words}</Changeable>
+              <Changeable changes={`what ${account.name} is asked for`} open={changing === id} setOpen={(open) => setChanging(open ? id : undefined)} choices={() => <ChooseAsks alone group={`list ${id}`} account={account} asking={choosing.of(id)} onAsk={(next) => choosing.ask(id, next)} />}>{words}</Changeable>
             )}
             <BeforeStart alone account={account} who="worker" />
           </div>

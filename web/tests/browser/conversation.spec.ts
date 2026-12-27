@@ -203,7 +203,7 @@ test("Home and the work name the model of whoever is at work", async ({ page, or
   const row = (title: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: title });
   await expect(row("Show who pays").getByTitle("Claude Code", { exact: true })).toHaveText("Claude Code, Opus 5.6 · high");
   // The list does not say which model an earlier one was, so there it is only the sign.
-  await expect(row("List every journey").getByTitle("Claude Code", { exact: true })).toHaveText("Claude Code");
+  await expect(row("Package skills without").getByTitle("Codex", { exact: true })).toHaveText("Codex");
 });
 
 test("the field of a task at work sends, says when that is read, and stops only without words", async ({ page, orchard }) => {
@@ -224,6 +224,39 @@ test("the field of a task at work sends, says when that is read, and stops only 
   await stop!.click();
   await expect(bar.getByLabel("Tell the worker something")).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/phases/t-pays-review/stop", body: { generation: 1 } });
+});
+
+test("whoever wrote to a task at work finds Send there also when the design is approved again meanwhile, and never Stop", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("tasks/t-pays");
+  const bar = page.locator("[data-slot=decide]");
+  const [send, stop] = ["Send", "Stop"].map((name) => bar.getByRole("button", { name, exact: true }));
+  await bar.getByLabel("Tell the worker something").fill("Look at the flag first");
+  const design = mock.task("t-pays").design;
+  design.publication = { ...design.publication!, number: design.publication!.number + 1 };
+  mock.changed(["t-pays"]);
+  await expect(bar.getByText("You wrote this for something that changed since.")).toBeVisible();
+  await expect(bar.getByLabel("Tell the worker something")).toHaveValue("");
+  await expect(stop!).toHaveCount(0);
+  await expect(send!).toHaveAttribute("aria-disabled", "true");
+  await bar.getByRole("button", { name: "I read what changed" }).click();
+  await expect(send!).toHaveAccessibleDescription("Use what you wrote again, or throw it away.");
+  expect(orchard.sent()).toEqual([]);
+  await audit(page);
+  await bar.getByRole("button", { name: "Use it here" }).click();
+  await send!.click();
+  await expect(stop!).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/phases/t-pays-review/notes"]);
+});
+
+test("a screen reader follows what is said and not each command", async ({ page, orchard }) => {
+  const { one } = atWork(orchard, [says(1, "I look at it."), did(2, "step 1"), did(3, "step 2")]);
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  const quiet = log.locator('[aria-live="off"]');
+  await expect(quiet.getByText("step 2", { exact: true })).toBeVisible();
+  await expect(log.getByText("I look at it.")).toBeVisible();
+  await expect(quiet.getByText("I look at it.")).toHaveCount(0);
 });
 
 test("words whose end nobody knows can be changed, and another session promises nothing about them", async ({ page, orchard }) => {
@@ -342,14 +375,14 @@ for (const width of [360, 480, 600]) {
   });
 }
 
-test("a short conversation fills the window below the demo's banner, and does not push it out", async ({ page, orchard }) => {
+test("a short conversation fills the window below the bar, which says that it is a demo", async ({ page, orchard }) => {
   orchard.mock.demo = true;
   const { one } = atWork(orchard, [says(1, "I look at it.")]);
   for (const [address, box] of [[`threads/${one.id}`, field(page)], ["projects/prj-pack/lead", page.getByRole("textbox")], ["projects/prj-pack?panel=lead.prj-pack", page.getByRole("textbox").last()]] as const) {
     await orchard.open(address);
     await expect(box, address).toBeVisible();
     // In place of the page it is there without a tap, as on a page of its own.
-    await expect(page.getByText("This is a demo.", { exact: true }), address).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Demo", exact: true }), address).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => [scrollY, document.documentElement.scrollHeight - innerHeight]), address).toEqual([0, 0]);
     const { y, height } = (await box.boundingBox())!;
     // The field stands at the end of the window all the same.

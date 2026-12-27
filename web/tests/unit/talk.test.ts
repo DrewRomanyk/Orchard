@@ -85,6 +85,14 @@ test("while it works its words come one by one, and what is at its end is at wor
   assert.deepEqual(shape([owner(1, 0)], read(lines.slice(0, 4)).all, run(1), true).at(-1), "said There it is.");
 });
 
+test("a problem never folds, at work and afterwards", () => {
+  const { all } = read([line(1, "ran", "ls", {}), line(2, "problem", "No save can hold it."), line(3, "ran", "npm test", {}), line(4, "said", "Done.")]);
+  assert.deepEqual(shape([], all, run(1), true), ["who", "work 1", "problem", "work 1", "said Done."]);
+  assert.deepEqual(shape([], all, run(1, { endedAt: at(5), ending: "finished" })), ["who", "work 2", "problem", "said Done."]);
+  // Also in a run that answers, whose other words fold.
+  assert.deepEqual(shape([agent(1, 5)], all, run(1, { endedAt: at(6), ending: "finished" })), ["who", "work 3", "problem", "Says 1"]);
+});
+
 test("the newest five steps are in sight, and one alone is not worth a fold", () => {
   assert.deepEqual([0, 5, 6, 7, 28].map(newestFrom), [0, 0, 0, 2, 23]);
 });

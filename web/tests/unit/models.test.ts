@@ -28,6 +28,10 @@ test("the model that answered counts, then the one that was asked for, and witho
   assert.equal(modelOf(nextAs({ model: "opus", effort: "high" }, last)), "claude-opus-5-6");
   assert.equal(modelOf(nextAs({ model: "haiku" }, last)), "haiku");
   assert.equal(modelOf(nextAs(undefined, last)), undefined);
+  // Another model stepped in, but the next run is asked for the first one again.
+  const fell = { asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
+  assert.equal(modelOf(fell!), "claude-sonnet-5-6");
+  assert.equal(modelOf(nextAs(asks, fell)), "claude-opus-5-6");
 });
 
 test("a time has its day only if that is not today", () => {

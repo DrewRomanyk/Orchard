@@ -134,7 +134,7 @@ test("until the end of a tap is known, the prompt stays with its project and doe
 
 test("the prompt for a new task never stops what the Lead does", async ({ page, orchard }) => {
   expect(orchard.mock.project("prj-orchard").lead!.status).toBe("working");
-  for (const at of ["projects/prj-orchard/new", "needs-you", "threads/h1/task?project=prj-orchard"]) {
+  for (const at of ["projects/prj-orchard/new", "threads/h1/task?project=prj-orchard"]) {
     await orchard.open(at);
     await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "true");
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);

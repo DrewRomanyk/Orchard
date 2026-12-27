@@ -4,16 +4,26 @@ import { ChevronRight } from "../components/icons.tsx";
 import { isField, onTop } from "../ui/focus.ts";
 import { go, NEEDS_YOU, parse, usePlace } from "../ui/route.ts";
 import { beginWalk, nextOf, useLines, useWalk, type Walking } from "./lines.ts";
+import { Glyph } from "./Glyph.tsx";
 import { useWork } from "./Sidebar.tsx";
 
-// Whoever opens a decision from Home can go on to the next one with one key, and sees how many there are.
+// Whoever opens a decision from Home can go on to the next one with one key, and sees how many there still are.
 
-export function Walk() {
+/** What the way to the next decision says. `more` is how many need the owner besides this one. */
+export const nextWords = (more: number) => `Next: ${more} more need${more === 1 ? "s" : ""} you`;
+
+/** The same in the button. Where there is little room, or it is `brief`, one word has to do. */
+export const NextWords = ({ more, brief = false }: { more: number; brief?: boolean }) => (
+  <><Glyph state="start" />{!brief && <span className="max-lg:hidden">{nextWords(more)}</span>}<span className={brief ? "" : "lg:hidden"}>Next</span>{!brief && <ChevronRight className="max-lg:hidden" />}</>
+);
+
+/** `brief` in a panel, where the title needs the room. */
+export function Walk({ brief = false }: { brief?: boolean }) {
   const now = useWalk();
-  return now && <Steps walk={now} />;
+  return now && <Steps walk={now} brief={brief} />;
 }
 
-function Steps({ walk: { all: began, at } }: { walk: Walking }) {
+function Steps({ walk: { all: began, at }, brief }: { walk: Walking; brief: boolean }) {
   const lines = useLines(useWork());
   const waiting = lines?.map(({ key }) => key) ?? [];
   const all = [...began, ...waiting.filter((key) => !began.includes(key))];
@@ -39,10 +49,10 @@ function Steps({ walk: { all: began, at } }: { walk: Walking }) {
     return () => removeEventListener("keydown", press);
   });
   if (ends && !taken) return null;
-  const what = ends ? "That was the last one. Back to Home" : "Next decision";
+  const what = ends ? "That was the last one. Back to Home" : nextWords(waiting.filter((key) => key !== at).length);
   return (
-    <Button variant={taken ? "default" : "outline"} size="sm" className="gap-1 pr-1.5 touch:min-h-touch" title={`${what} (J)`} aria-keyshortcuts="J" aria-label={`${what}. This is ${all.indexOf(at) + 1} of ${all.length}`} onClick={on}>
-      {ends ? "Home" : `${all.indexOf(at) + 1} / ${all.length}`}<ChevronRight />
+    <Button variant={taken ? "default" : "outline"} size="sm" className={`touch:min-h-touch ${brief ? "gap-1 px-1.75" : "gap-1.5"}`} title={`${what} (J)`} aria-keyshortcuts="J" aria-label={what} onClick={on}>
+      {ends ? <>Home<ChevronRight /></> : <NextWords more={waiting.filter((key) => key !== at).length} brief={brief} />}
     </Button>
   );
 }

@@ -47,14 +47,36 @@ test("light or dark is chosen by keyboard, and stays after signing out", async (
   await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
 });
 
-test("a theme previews one real row of work, tints the whole page, and keeps amber unchanged", async ({ page, orchard }) => {
+const OTHER_THEMES = ["Lake", "Stone", "Paper", "Ink", "Dusk", "Plum"] as const;
+
+test("a preview has room for its task and its button, however wide the page is", async ({ page, orchard }) => {
+  await orchard.open("settings/appearance");
+  for (const width of [390, 896, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const pane = page.getByRole("radiogroup", { name: "Theme" }).locator("[data-scheme]").first();
+    const title = (await pane.getByText("Write the first-run guide").boundingBox())!, open = (await pane.getByText("Open", { exact: true }).boundingBox())!, all = (await pane.boundingBox())!;
+    expect(title.width, `${width}`).toBeGreaterThan(100);
+    expect(open.x + open.width, `${width}`).toBeLessThan(all.x + all.width);
+  }
+});
+
+test("a theme previews itself in light and dark, tints the whole page, and keeps amber unchanged", async ({ page, orchard }) => {
   await orchard.open("settings/appearance");
   const themes = page.getByRole("radiogroup", { name: "Theme" });
   await expect(themes.getByRole("radio", { name: "Orchard" })).toBeChecked();
-  // Every theme card previews the same real task from the workspace.
+  // Every theme card previews sidebar, needs-you row, filled button and conversation in both light and dark.
   const cards = themes.locator("[data-theme]");
-  await expect(cards).toHaveCount(3);
-  for (let i = 0; i < 3; i++) await expect(cards.nth(i)).toContainText("Say when a council is worth it");
+  await expect(cards).toHaveCount(OTHER_THEMES.length + 1);
+  for (let i = 0; i < OTHER_THEMES.length + 1; i++) {
+    const card = cards.nth(i);
+    for (const scheme of ["light", "dark"] as const) {
+      const pane = card.locator(`[data-scheme="${scheme}"]`);
+      await expect(pane).toContainText("Home");
+      await expect(pane).toContainText("Write the first-run guide");
+      await expect(pane).toContainText("Open");
+      await expect(pane).toContainText("Ready to ship?");
+    }
+  }
   // No repeated browser-storage notes.
   await expect(page.getByText("Kept in this browser")).toHaveCount(0);
 
@@ -65,35 +87,49 @@ test("a theme previews one real row of work, tints the whole page, and keeps amb
     const all = ["--background", "--muted", "--popover", "--border", "--primary"].map((name) => color(`var(${name})`));
     const [old, needs] = [["--ground", "--line", "--green"].map((name) => color(`var(${name})`)), ["--color-needs", "--color-needs-fill", "--good"].map((name) => color(`var(${name})`))];
     probe.remove();
+    const samples = (scheme: "light" | "dark") =>
+      [...document.querySelectorAll(`[role=radiogroup] [data-theme] [data-scheme="${scheme}"]`)].map((one) => getComputedStyle(one).backgroundColor);
     return {
       page: getComputedStyle(document.body).backgroundColor,
       all,
       old,
       needs,
-      samples: [...document.querySelectorAll("[role=radiogroup] [data-theme]")].map((one) => getComputedStyle(one).backgroundColor),
+      light: samples("light"),
+      dark: samples("dark"),
     };
   });
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await themes.getByRole("radio", { name: "Orchard" }).check();
     const before = await look();
-    // Each theme card keeps its own background color whichever theme is chosen.
-    expect(new Set(before.samples).size).toBe(3);
-    for (const [name, place] of [["Lake", 1], ["Stone", 2]] as const) {
+    // Every theme keeps its own light and dark backgrounds whichever theme or scheme is active.
+    expect(new Set(before.light).size).toBe(OTHER_THEMES.length + 1);
+    expect(new Set(before.dark).size).toBe(OTHER_THEMES.length + 1);
+    for (let i = 0; i < OTHER_THEMES.length + 1; i++) expect(before.light[i]).not.toBe(before.dark[i]);
+    for (const [offset, name] of OTHER_THEMES.entries()) {
+      const place = offset + 1;
       await themes.getByRole("radio", { name }).check();
       const now = await look();
       expect(now.page).not.toBe(before.page);
-      expect(now.page).toBe(now.samples[place]);
+      expect(now.page).toBe(now[colorScheme][place]);
       for (const part of ["all", "old"] as const) now[part].forEach((color, i) => expect(color === "rgb(255, 255, 255)" || color !== before[part][i]).toBe(true));
       expect(now.needs).toEqual(before.needs);
-      expect(now.samples).toEqual(before.samples);
+      expect(now.light).toEqual(before.light);
+      expect(now.dark).toEqual(before.dark);
     }
   }
+  // Keyboard selection applies immediately too.
+  await themes.getByRole("radio", { name: "Orchard" }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(themes.getByRole("radio", { name: "Lake" })).toBeChecked();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "lake");
+
+  await themes.getByRole("radio", { name: "Plum" }).check();
   await page.reload();
-  await expect(themes.getByRole("radio", { name: "Stone" })).toBeChecked();
+  await expect(themes.getByRole("radio", { name: "Plum" })).toBeChecked();
   if (phone()) await page.getByRole("link", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "stone");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "plum");
 });
 
 test("text size and reduced motion apply live and survive reload", async ({ page, orchard }) => {
@@ -130,7 +166,7 @@ test("text size and reduced motion apply live and survive reload", async ({ page
   await expect(motion.getByRole("radio", { name: "Reduce" })).toBeChecked();
 });
 
-for (const theme of ["Lake", "Stone"]) {
+for (const theme of OTHER_THEMES) {
   for (const colorScheme of ["light", "dark"] as const) {
     test(`the pages can be read in ${theme}, ${colorScheme}`, async ({ page, orchard }) => {
       await page.emulateMedia({ colorScheme });

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { AcceptProposal, Inbox, InboxItem, Project, Proposal, ResultDecision, SortInbox, Sorted, Task, TaskSummary } from "../api/types.ts";
+import type { AcceptProposal, ArtifactSummary, Inbox, InboxItem, Project, Proposal, ResultDecision, SortInbox, Sorted, Task, TaskSummary } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ChevronDown, ChevronRight } from "../components/icons.tsx";
@@ -14,29 +14,29 @@ import { Inert, LeadFace } from "../text/Text.tsx";
 import { Act, Place, Quote, Title, Wait } from "../ui/parts.tsx";
 import { href, parse } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
+import { focusOn, useAnswered, useChange, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
 import { checksChanged, onlyPassed, useAccept } from "./Accept.tsx";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
-import { Ask } from "./Ask.tsx";
 import { approved, BRANCHES_CHANGED, designChanged, olderOf, steeredChanged } from "./facts.ts";
 import { COVERS, Long, Now, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
 import { Bars, Level } from "./Priority.tsx";
-import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, TITLES } from "./quick.ts";
+import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, ticketOf, TITLES } from "./quick.ts";
 import { FoundAt } from "./ReviewText.tsx";
 import { checksFor } from "./Shown.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
-// One field for what should be done, then what needs the owner, then what is being worked on. See docs/proposals/calm-pages.md.
+// What needs the owner, then what is being worked on. See docs/proposals/calm-pages.md.
 
 export function HomePage() {
   const work = useWork();
   const inbox = work.inbox;
   const whole = useWhole(work);
+  const artifacts = useRead(paths.read.artifacts).value;
   const all = useLines(work);
   const lines = whole ? all : undefined;
   const early = inbox !== undefined && !whole;
@@ -45,9 +45,8 @@ export function HomePage() {
     <div className="min-h-dvh bg-background px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7">
       <div className="@container mx-auto grid w-full max-w-(--col-table) grid-cols-[minmax(0,1fr)] content-start gap-7">
         <Title name="Home" className="sr-only">Home</Title>
-        {work.projects?.length ? <div className="mx-auto w-full max-w-(--col-reading)"><Field projects={work.projects} /></div> : null}
-        <NeedsYou work={work} lines={lines} />
-        {!early && <AtWork work={work} />}
+        <NeedsYou work={work} lines={lines} artifacts={artifacts} />
+        {!early && <AtWork work={work} artifacts={artifacts} />}
         {!early && answered > 0 && (
           <a href={href(["answers"])} className="group flex items-center gap-x-2.5 px-1.5 py-1 text-sm text-muted-foreground no-underline touch:min-h-touch">
             <LeadFace asks={false} /><span>The Lead answered {count(answered, "question")} for you. <span className="font-semibold text-primary group-hover:underline">Look through {answered === 1 ? "it" : "them"}</span></span>
@@ -68,6 +67,8 @@ function useWhole({ inbox, tasks }: Work): boolean {
   // An answer lets the agent of the task go on, so its row says something of what is left there.
   const goOn = decided.flatMap(({ kind, taskId }) => (kind === "question" ? accounts?.find(({ id }) => id === tasks?.find((task) => task.id === taskId)?.agent) ?? [] : []));
   const read = useAnswered(whole || !inbox ? [] : [
+    // The ticket before a title can make its row higher.
+    paths.read.artifacts,
     ...inbox.proposals.map(({ projectId }) => paths.read.proposals(projectId)), ...decided.map(({ taskId }) => paths.read.task(taskId)),
     ...(decided.length ? [paths.read.accounts, paths.read.allTasks] : []), ...goOn.filter(hasLimits).map(({ id }) => paths.read.left(id)),
   ]);
@@ -79,13 +80,6 @@ function useWhole({ inbox, tasks }: Work): boolean {
     return () => clearTimeout(timer);
   }, [here, whole]);
   return whole;
-}
-
-function Field({ projects }: { projects: Project[] }) {
-  const [chosen, choose] = useDraft<string>("home project");
-  // Where something can be sent at once, unless the owner chose another one.
-  const project = projects.find(({ id }) => id === chosen) ?? projects.find(({ lead, paused }) => lead && !paused) ?? projects.find(({ lead }) => lead) ?? projects[0]!;
-  return <Ask project={project} projects={projects} pick={choose} home />;
 }
 
 const HEADING = "text-[1.0625rem] font-semibold tracking-normal";
@@ -123,7 +117,7 @@ export interface Decides {
   focus: string;
 }
 
-function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined }) {
+function NeedsYou({ work, lines, artifacts }: { work: Work; lines: Waiting[] | undefined; artifacts: ArtifactSummary[] | undefined }) {
   const [taken, take] = useState<ReadonlyMap<string, Taken>>(new Map());
   const now = useMemo(() => new Map(lines?.map((one) => {
     // What was decided keeps its row. If the same thing asks again meanwhile, that is a row of its own.
@@ -163,7 +157,7 @@ function NeedsYou({ work, lines }: { work: Work; lines: Waiting[] | undefined })
           <Table framed name="Needs you" heads={["Kind", "Task", "Project", "Urgency", "Since", "Your decision"]}>
             {order.map((key) => {
               const one = taken.get(key)?.one ?? now.get(key)!;
-              return <Row key={key} id={idOf(key)} one={one} said={taken.get(key)?.said} tasks={work.tasks} open={() => beginWalk(left.map((key) => (taken.get(key)?.one ?? now.get(key)!).key), one.key, one.to)} decides={{
+              return <Row key={key} id={idOf(key)} one={one} said={taken.get(key)?.said} tasks={work.tasks} ticket={ticketOf(one.item?.taskId, artifacts)} open={() => beginWalk(left.map((key) => (taken.get(key)?.one ?? now.get(key)!).key), one.key, one.to)} decides={{
                 hold: () => set(key, () => ({ one })),
                 says: (said) => set(key, () => ({ one, said })),
                 over: () => set(key, (was) => (was?.said === undefined ? undefined : was)),
@@ -201,12 +195,15 @@ const ROW = "oneline relative grid items-center gap-x-3 border-t border-border h
 /** The whole row is the link, so this is no second one. A phone has no room for it. */
 const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hidden border-border @xl:inline-flex")}>Open<ChevronRight /></span>;
 
+/** The name that the team has for a task, in its own tracker. */
+const Ticket = ({ name }: { name: string | undefined }) => name !== undefined && <><span className="font-normal whitespace-nowrap text-muted-foreground"><Inert text={name} /></span> </>;
+
 /** All of a row opens what it is about, except for its own buttons. */
-function Row({ id, one, said, tasks, open, decides }: { id: string; one: Waiting; said: string | undefined; tasks: TaskSummary[] | undefined; open: () => void; decides: Decides }) {
+function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one: Waiting; said: string | undefined; tasks: TaskSummary[] | undefined; ticket: string | undefined; open: () => void; decides: Decides }) {
   const { line, to, item, project, list: waits } = one;
   const { kind, state, title, about } = saysOf(one, tasks);
   const panel = parse(to).query.get("panel");
-  const words = <><span className="sr-only">{kind}: </span>{title}</>;
+  const words = <><span className="sr-only">{kind}: </span><Ticket name={ticket} />{title}</>;
   const draw = (about: ReactNode, quick?: ReactNode) => (
     // The question that a button asks makes the row higher. The rest of a double tap then meets the link, and would open it.
     <tr role="row" onClickCapture={(tap) => { if (tap.detail > 1) { tap.preventDefault(); tap.stopPropagation(); } }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WIDE)}>
@@ -320,7 +317,7 @@ function OfList({ projectId, project, message, decides, plainly, draw }: Draws &
         const priority = ownPriority(line, project);
         return <li key={line.key} className="flex flex-wrap items-center gap-x-2.5"><Quote text={line.title} />{priority && <Level level={priority} />}</li>;
       })}
-      {drawn.length < tasks.length && <li>and {tasks.length - drawn.length} more</li>}
+      {drawn.length < tasks.length && <li>{count(tasks.length - drawn.length, "more task")} in this list</li>}
     </ul>
   );
   if (!project || !plainList(found)) return draw(<>{titles}<Place id={change.place} /></>);
@@ -342,7 +339,7 @@ const Above = ({ children }: { children: ReactNode }) => <div className="relativ
 const RUNS = "grid-cols-[1rem_minmax(0,1fr)_auto] px-1.5 py-2.75 @xl:min-h-10.5 @xl:py-2.25 @xl:grid-cols-[1rem_minmax(0,44fr)_minmax(0,56fr)_4rem] @4xl:grid-cols-[1rem_minmax(0,34fr)_minmax(0,42fr)_9rem_4rem]";
 
 /** Everything that somebody does right now, also a question or a result that the Lead looks at. */
-function AtWork({ work: { inbox, tasks } }: { work: Work }) {
+function AtWork({ work: { inbox, tasks }, artifacts }: { work: Work; artifacts: ArtifactSummary[] | undefined }) {
   const items = inbox?.items.filter(({ section, kind }) => section === "working" || section === "waiting" && (kind === "question" || kind === "result")) ?? [];
   if (!items.length) return null;
   return (
@@ -351,21 +348,21 @@ function AtWork({ work: { inbox, tasks } }: { work: Work }) {
       <Table name="Being worked on" heads={["State", "Task", "What happens now", "Who", "Since"]}>
         {items.map((item) => {
           const task = tasks?.find((one) => one.id === item.taskId);
-          return <Running key={item.id} item={item} title={task?.title ?? item.title} agent={task?.agent} />;
+          return <Running key={item.id} item={item} title={task?.title ?? item.title} agent={task?.agent} ticket={ticketOf(item.taskId, artifacts)} />;
         })}
       </Table>
     </section>
   );
 }
 
-function Running({ item, title, agent }: { item: InboxItem; title: string; agent: string | undefined }) {
+function Running({ item, title, agent, ticket }: { item: InboxItem; title: string; agent: string | undefined; ticket: string | undefined }) {
   const lead = item.section === "waiting";
   const phase = useRead(lead ? undefined : paths.read.task(item.taskId)).value?.phaseDetails.find(({ id }) => id === item.phaseId);
   const account = useRead(lead ? undefined : paths.read.accounts).value?.find((one) => one.id === (phase?.run?.accountId ?? agent));
   return (
     <tr role="row" className={cn(ROW, RUNS)}>
       <td role="cell" className="flex p-0"><Glyph state="working" /></td>
-      <td role="cell" className="p-0"><a href={href(["tasks", item.taskId], { phase: item.phaseId })} className={COVERS}><Inert text={title} /></a></td>
+      <td role="cell" className="p-0"><a href={href(["tasks", item.taskId], { phase: item.phaseId })} className={COVERS}><Ticket name={ticket} /><Inert text={title} /></a></td>
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">
         <Now item={item} />
       </p></td>

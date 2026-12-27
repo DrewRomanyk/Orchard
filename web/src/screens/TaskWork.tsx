@@ -51,7 +51,8 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
         {account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}
         {READS}
       </>}>
-        {text && shown ? <Act look="go" className={ROUND} button={tap} change={change} shown={shown} onAct={(was) => send(was, id)}>{SEND}</Act> : <Stop phase={phase} task={task} />}
+        {/* Whoever wrote something never finds Stop where Send was, also if their words are set aside or cannot go. */}
+        {text || words.old ? <Act look="go" className={ROUND} button={tap} change={change} shown={shown} off={!text && "Use what you wrote again, or throw it away."} onAct={(was) => send(was, id)}>{SEND}</Act> : <Stop phase={phase} task={task} />}
       </Field>
     </div>
   );

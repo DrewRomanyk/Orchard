@@ -16,7 +16,7 @@ import { Place } from "./ui/parts.tsx";
 import { go, href, usePlace } from "./ui/route.ts";
 import { choose, useClock, useSettings } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
-import { focusOn, HostContext, VoiceContext, useDemo, useRead, useStatus, useWide, type Voice } from "./ui/use.ts";
+import { focusOn, HostContext, VoiceContext, useRead, useStatus, useWide, type Voice } from "./ui/use.ts";
 import { countOnWindow } from "./ui/window.ts";
 
 /** `pages` is drawn anew for each session. */
@@ -73,15 +73,17 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   }, [folded]);
   useCommandKey("b", fold, wide);
   const room = useRoomForPanel();
+  // The page stays there behind it, as it is.
+  const full = room && panel?.full === true;
   usePanelFocus(panel?.at, place, room);
   const frame = { work, here, onSearch: search };
-  const walk = useWalk() && <Walk />;
+  const walk = useWalk() && <Walk brief={panel !== undefined} />;
 
   return (
     <VoiceContext value={voice}>
       <a className="skip" href="#main" onClick={(event) => {
         event.preventDefault();
-        document.getElementById("main")?.focus();
+        (full ? document.querySelector<HTMLElement>("[data-panel]") : document.getElementById("main"))?.focus();
       }}>Skip to the page</a>
       <div className={`grid min-h-dvh max-sm:grid-rows-[auto_1fr] ${panel && room ? "grid-cols-[var(--side)_minmax(0,1fr)_var(--panel)]" : "grid-cols-[var(--side)_minmax(0,1fr)]"}`}>
         {wide
@@ -89,15 +91,14 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
           : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
         {/* As high as the window at least. A page that fills it takes with `grow` whatever is left below what stands above it. */}
-        <div className="stage col-start-2 flex flex-col">
+        <div inert={full} className={`stage col-start-2 flex flex-col ${full ? "invisible" : ""}`}>
           {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work, show)} />}
           <Offline />
           <Old />
-          <Demo />
           {!panel && walk && <BarEnd><span className="-order-1">{walk}</span></BarEnd>}
           <main id="main" tabIndex={-1} className="flex grow flex-col *:shrink-0">{children}</main>
         </div>
-        {panel && room && <SidePanel panel={panel} walk={walk} />}
+        {panel && room && <SidePanel panel={panel} walk={walk} above={full && <><Offline /><Old /></>} />}
       </div>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <JustArchived />
@@ -185,13 +186,5 @@ function Old() {
       <b>Orchard was started again and this page is from before.</b> Send what you are writing or copy it, then{" "}
       <button type="button" className="link" onClick={() => location.reload()}>load the page again</button>.
     </div>
-  ) : null;
-}
-
-function Demo() {
-  return useDemo() ? (
-    <p className="demo">
-      <b>This is a demo.</b> No model is asked. Everything here is gone when Orchard stops.
-    </p>
   ) : null;
 }

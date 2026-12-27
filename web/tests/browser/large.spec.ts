@@ -33,6 +33,22 @@ test("on a small phone with text twice as large, no page scrolls sideways", asyn
   }
 });
 
+test("on a small phone with text twice as large, a demo says so where there is room for it", async ({ page, orchard }) => {
+  only("phone");
+  await twice(page);
+  orchard.mock.demo = true;
+  await orchard.open();
+  await page.goto(`${orchard.url}#/tasks/t-guide`);
+  const bar = page.locator("header[data-frame]");
+  await expect(bar.getByRole("link", { name: /^Next/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await bar.getByRole("button", { name: /^Open the sidebar/ }).click();
+  const chip = page.getByRole("button", { name: "Demo", exact: true });
+  await expect(chip).toBeInViewport({ ratio: 1 });
+  await chip.click();
+  await expect(page.getByRole("dialog", { name: "This is a demo" })).toBeInViewport({ ratio: 1 });
+});
+
 test("on a small phone with text twice as large, the bar names the page, and a decision keeps its signs apart", async ({ page, orchard }) => {
   only("phone");
   await twice(page);
