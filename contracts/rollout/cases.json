@@ -90,6 +90,11 @@
       "why": "that turning off is not enough, without what else is",
       "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 100% for 1 day", "watch: ask me", "if a number turns bad: turn it off", "off is enough: no", "clean up: 1 day after everyone has it", "```"],
       "says": "The schedule of “menu”: “off is enough” is “yes”, or “no, because …” with what else has to happen."
+    },
+    {
+      "why": "two schedules for one flag",
+      "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 100% for 1 day", "watch: ask me", "if a number turns bad: turn it off", "off is enough: yes", "clean up: 1 day after everyone has it", "```", "And then:", "```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 100% for 1 day", "watch: ask me", "if a number turns bad: turn it off", "off is enough: yes", "clean up: 1 day after everyone has it", "```"],
+      "says": "The design has two schedules for “menu”."
     }
   ]
 }

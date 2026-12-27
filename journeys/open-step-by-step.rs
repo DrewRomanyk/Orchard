@@ -599,6 +599,20 @@ async fn of_two_hosts_one_moves_it() -> Result<()> {
     Ok(())
 }
 
+/// Somebody else looked after this Host did, so what it saw is old.
+#[tokio::test]
+async fn only_the_newest_look_at_the_flag_decides() -> Result<()> {
+    let menu = Menu::open().await?;
+    let turn = menu.view().await?.turn;
+    let place = AtPlace::Looked(menu.look_at_place().await?);
+    let old = menu.look_at_flag().await?;
+    menu.look_at_flag().await?;
+    let moved = menu.decide_after(turn, old, place).await?;
+    assert_eq!(moved, FlagMove::Stale);
+    assert_eq!(menu.started().await?, 0);
+    Ok(())
+}
+
 /// What nobody knows is found out at the flag itself.
 #[tokio::test]
 async fn a_lost_answer_is_neither_done_again_nor_taken_for_done() -> Result<()> {
@@ -903,11 +917,45 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
     let store = &menu.desk.store;
     let old = store.let_move(tap(), &menu.task, (2, 1), &rights).await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    let nobody_linked = ["something else".to_owned()];
+    let of_another = MayMove {
+        numbers: &nobody_linked,
+        ..rights[0]
+    };
+    let unlinked = store
+        .let_move(tap(), &menu.task, (1, 1), &[of_another])
+        .await?;
+    assert_eq!(unlinked, Tapped::Refused(Refusal::Outdated));
     let once = named("later");
     done(store.let_move(once, &menu.task, (1, 1), &rights).await?);
     let twice = store.let_move(once, &menu.task, (1, 1), &rights).await?;
     assert_eq!(twice, Tapped::Repeat(menu.task.clone()));
     assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
+
+    // One flag has one schedule that moves it, whichever task it is.
+    let rights = [menu.may_move(&whole)];
+    let store = &menu.desk.store;
+    let other = new_task(&menu.desk, &design(&whole)).await?;
+    for theirs in ["menu", "production", "errors"] {
+        link(store, "home", linked(theirs, &other)).await?;
+    }
+    let shown = Approve {
+        plan: menu.desk.plan(&other).await?.version,
+        revision: 1,
+        newest: 1,
+        publication: 0,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        rollouts: &rights,
+    };
+    let no = store.approve(tap(), &other, shown).await?;
+    let Tapped::Refused(Refusal::Schedule(why)) = no else {
+        panic!("{no:?}")
+    };
+    assert!(why.contains("“A new menu” already"), "{why}");
     Ok(())
 }
 
@@ -944,6 +992,16 @@ async fn a_task_with_an_open_flag_does_not_just_end() -> Result<()> {
         waited_for_by: &[],
         note: "Not worth it",
     };
+    // One that ended all the same goes nowhere.
+    let over = "INSERT INTO drops(space,task,at,by,note) SELECT space,id,1,'Kim','' FROM tasks";
+    sqlx::query(over).execute(&menu.desk.raw).await?;
+    let held = Next::Stands(Why::Hold(Hold::TaskIsOver));
+    assert_eq!(menu.later(DAY).await?, held);
+    assert_eq!(menu.wrote, [10.0]);
+    sqlx::query("DELETE FROM drops")
+        .execute(&menu.desk.raw)
+        .await?;
+
     let store = &menu.desk.store;
     let dropped = store.drop_task(tap(), &menu.task, drops()).await?;
     assert!(

@@ -239,6 +239,17 @@ fn a_crossed_limit_turns_it_off_whatever_else_holds_it() {
             assert!(then.off);
         }
     }
+    // And however good everything is, none of them lets it go up.
+    for hold in holds.into_iter().flatten() {
+        let numbers = [Some(good())];
+        let given = Now {
+            hold: Some(hold),
+            ..now(&numbers)
+        };
+        let (then, said) = next(&schedule(), &given);
+        assert_eq!(said, Next::Stands(Why::Hold(hold)));
+        assert_eq!(then.since, NOW, "its time begins again");
+    }
     // Nobody has it, so the number is not its fault.
     let given = Now {
         share: Some(0.0),
