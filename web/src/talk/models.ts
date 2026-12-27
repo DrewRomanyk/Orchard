@@ -1,4 +1,6 @@
-import type { Asks, Id, Models, OfferedModel, Run } from "../api/types.ts";
+import type { Read } from "../api/host.ts";
+import * as paths from "../api/paths.ts";
+import type { Account, Asks, Id, Models, OfferedModel, Run } from "../api/types.ts";
 
 const big = (words: string) => words.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
@@ -63,6 +65,13 @@ export const defaultOf = (list: OfferedModel[] | undefined): OfferedModel | unde
 /** Whether the tool's list does not have it. A list that leaves some out cannot say so, and no list says nothing. */
 export const isGone = (name: string | undefined, offered: Models | undefined): boolean =>
   name !== undefined && Boolean(offered?.models.length) && offered?.cutBy === undefined && !listed(name, offered?.models);
+
+/** Whether the full name of `model`, or of the default without one, stands only in the tool's list. Asking for that can start the tool. A plugin names no default. */
+export const needsList = ({ kind, plugin }: Account, model: string | undefined): boolean => (model !== undefined ? isShort(model) : kind !== "stand_in" && plugin === undefined);
+
+/** What has to be read before a line can say for good who goes on with these. */
+export const namedBy = (account: Account | undefined, asks: Asks | undefined): Read<Models>[] =>
+  (account && needsList(account, asks?.model) ? [paths.read.models(account.id)] : []);
 
 /** The next run of a new agent. A short name such as "opus" can stand for another model than in the last run, so only the choice counts. */
 export const nextAs = (asks: Asks | undefined): Knows => ({ next: true, ...(asks && { asks }) });

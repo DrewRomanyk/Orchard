@@ -124,18 +124,6 @@ test("one tap in the row lets the worker go on, and sends what the page of the q
 
 const only = (change: (codex: Account, mock: Mock) => void) => (mock: Mock) => change(mock.world.accounts.find(({ id }) => id === "acc-codex")!, mock);
 /** Whatever the page of the question says a word about before the start. */
-test("Home opens all the time, so it asks no tool which model it would take, not even for what a short name stands for", async ({ page, orchard }) => {
-  // Home may ask for the name of an agent at work that nobody named, so these are named.
-  for (const { phaseDetails } of orchard.mock.world.tasks) for (const { run } of phaseDetails) if (run && !run.endedAt) run.models = [{ name: "gpt-large", answered: true }];
-  // The tool lists it as something newer.
-  orchard.mock.offers.set("acc-codex", [{ name: "opus", standsFor: "claude-opus-9", isDefault: true }]);
-  orchard.mock.phase("t-replay-build")[0].run!.asks = { model: "opus", effort: "high" };
-  await orchard.open();
-  await expect(row(page, REPLAY)).toContainText("Then Build goes on with Codex, Opus · high, on your ChatGPT plan");
-  await page.waitForTimeout(500);
-  expect(orchard.mock.askedForModels).toBe(0);
-});
-
 const UNUSUAL: Record<string, (mock: Mock) => void> = {
   "the account is paid by use": only((codex) => (codex.byUse = { mark: "m1", number: 1 })),
   "the account is at its limit": only((codex) => (codex.limit = { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } as NonNullable<Account["limit"]>)),
@@ -166,7 +154,7 @@ for (const [name, change] of Object.entries(UNUSUAL)) {
     expect(orchard.sent()).toEqual([]);
   });
 }
-for (const [what, path] of [["accounts", "accounts"], ["projects", "projects"], ["limits", "accounts/acc-codex/left"]]) {
+for (const [what, path] of [["accounts", "accounts"], ["projects", "projects"], ["limits", "accounts/acc-codex/left"], ["names of the models", "accounts/acc-codex/models"]]) {
   test(`a question is only opened from its row until the ${what} have loaded`, async ({ page, orchard }) => {
     let free = () => undefined as void;
     const late = new Promise<void>((resolve) => { free = resolve; });
@@ -179,6 +167,33 @@ for (const [what, path] of [["accounts", "accounts"], ["projects", "projects"], 
     await expect(question.getByRole("button")).toHaveCount(0);
     free();
     await expect(question.getByRole("button")).toHaveCount(2);
+  });
+}
+
+// In Home that is all of the row, because it grows with what comes later.
+for (const [where, address, of, says] of [["a row of Home", "home", "#main td:nth-child(2)", REPLAY], ["the page of a question", "tasks/t-replay", "#main p", "Build goes on with"]] as const) {
+  test(`${where} is whole from the start, with the model, also if the tool takes a moment for its list`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const run = mock.phase("t-replay-build")[0].run!;
+    Object.assign(run, { accountId: "acc-claude", asks: { model: "opus" }, signedIn: "somebody-1" });
+    mock.world.tasks.find(({ id }) => id === "t-replay")!.agent = "acc-claude";
+    mock.world.accounts.find(({ id }) => id === "acc-claude")!.signedIn = "somebody-1";
+    mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6" }]);
+    let [arrived, again] = [false, 0];
+    await page.route("**/api/accounts/acc-claude/models", async (route) => { await new Promise((late) => setTimeout(late, 500)); arrived = true; await route.continue(); });
+    page.on("request", (one) => void (again += Number(arrived && one.url().endsWith("/api/tasks/t-replay"))));
+    await page.addInitScript(({ of, says }) => {
+      const shown: string[] = [];
+      Object.assign(window, { shown });
+      new MutationObserver(() => {
+        const now = [...document.querySelectorAll(of)].map((one) => one.textContent).find((text) => text.includes(says));
+        if (now !== undefined && shown.at(-1) !== now) shown.push(now);
+      }).observe(document, { subtree: true, childList: true, characterData: true });
+    }, { of, says });
+    await orchard.open(address);
+    await expect(page.locator("#main").getByText("Build goes on with Claude Code, Opus 5.6, on your Claude plan")).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
+    expect(again, "what the page waited for is not read again when it is shown").toBe(0);
   });
 }
 

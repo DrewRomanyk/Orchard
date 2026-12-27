@@ -25,7 +25,7 @@ export const PaidBy = ({ account }: { account: Account }) => (
 );
 
 /** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
-export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; unasked?: boolean; exact?: boolean }) {
+export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean }) {
   return (
     <>
       <Is account={account} of={{ ...of, next: true }} {...rest} inSentence />
@@ -40,17 +40,17 @@ export function AgentWords({ account, of = {}, ...rest }: { account: Account; of
  * Who does the next run, in the same words as `AgentWords`. `goesOn` is the last run of the agent that would go on, see
  * `lastOfAgent`.
  */
-export function NextAgent({ account, asks, goesOn, ...rest }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined; unasked?: boolean }) {
-  return <AgentWords account={account} of={goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks)} {...rest} />;
+export function NextAgent({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined }) {
+  return <AgentWords account={account} of={goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks)} />;
 }
 
 /**
  * Its tool can still refuse to go on. Then a new agent begins in the same run, and that can have another model if nobody named
- * one. `unasked` as for `Agent`.
+ * one.
  */
-export function IfNew({ account, asks, goesOn, unasked = false }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined; unasked?: boolean }) {
+export function IfNew({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined }) {
   const same = goesOn && account.kind !== "stand_in" && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
-  const asked = same !== undefined && !unasked && account.plugin === undefined;
+  const asked = same !== undefined && account.plugin === undefined;
   const offered = useRead(asked ? paths.read.models(account.id) : undefined);
   if (!same || (asked && !offered.value && !offered.refusal)) return null;
   const list = offered.value?.models, usual = defaultOf(list);

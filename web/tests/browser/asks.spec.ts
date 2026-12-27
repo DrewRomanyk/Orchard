@@ -145,19 +145,25 @@ function goesOnWithClaude({ mock }: { mock: Mock }) {
   task.phaseDetails.unshift(before("Reproduce", "acc-claude", 40, { sharesAgent: true }), before("Verify", "acc-codex", 20, {}));
 }
 
-test("a step starts with the agent of its phase, and the page says when a choice begins a new one", async ({ page, orchard }) => {
+test("a step starts with the agent of its phase, and nobody makes up a name for a model that is not known", async ({ page, orchard }) => {
+  goesOnWithClaude(orchard);
+  await orchard.open("tasks/t-logs");
+  const start = page.getByRole("region", { name: "Start Build" });
+  // Nobody knows its model, so the page says no other name, and what a new one would do.
+  await expect(chosen(start)).toHaveAccessibleName("Agent and model: Claude Code, Same model");
+  await expect(start.getByText("If it cannot go on, a new agent takes over, and Claude Code chooses its model.")).toBeVisible();
+  const open = await picker(start);
+  await expect(open.locator("[aria-current]")).toHaveText("Same modelThe same agent goes on");
+  await audit(page);
+});
+
+test("the page says when a choice begins a new agent, and the way back to the same one", async ({ page, orchard }) => {
   goesOnWithClaude(orchard);
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   const note = start.getByText("With this choice a new agent takes over from the saved work.");
-  // Nobody knows its model, so the page says no other name, and what a new one would do.
   await expect(chosen(start)).toHaveAccessibleName("Agent and model: Claude Code, Same model");
-  await expect(start.getByText("If it cannot go on, a new agent takes over, and Claude Code chooses its model.")).toBeVisible();
   await expect(note).toHaveCount(0);
-  const open = await picker(start);
-  await expect(open.locator("[aria-current]")).toHaveText("Same modelThe same agent goes on");
-  await audit(page);
-  await page.keyboard.press("Escape");
   await asksFor(start, "Haiku 9");
   await expect(note).toBeVisible();
   await takes(start, /^Codex/);
