@@ -212,8 +212,8 @@ impl Store {
 
     /// The tool could not go on, and it is certain that its agent did nothing and that nothing of it is
     /// left. So a new one starts in the same run, by the same right. That happens once, because the
-    /// run then has a conversation of its own. `None` if anything of this is not so, or if it `is_to_end`,
-    /// as in [`Store::decide_agent`].
+    /// run then has a conversation of its own. `None` if anything of this is not so, or if it `is_to_end`.
+    /// That is asked once it is its turn to write, because the line can be long.
     pub async fn begin_anew(
         &self,
         worker: &Worker,

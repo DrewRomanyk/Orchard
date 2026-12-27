@@ -5,7 +5,12 @@
 
 mod program;
 
-use std::{path::Path, thread, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -366,12 +371,26 @@ fn without_a_number_nothing_goes_back() {
 #[test]
 fn a_read_that_fails_starts_no_try() {
     let (world, orchard) = world();
-    runs(
-        &world.place,
-        &["say Bye.\nfinish\n".into(), hands_in("right")],
+    // The start reads that table too, so it goes only once the agent is there.
+    let (gone, waits) = (world.place.path("gone"), world.place.path("waits.sh"));
+    let until = format!("until [ -e '{}' ]; do sleep 0.05; done", gone.display());
+    fs::write(&waits, until).unwrap();
+    let first = format!(
+        "say I begin\nrun sh {}\nsay Bye.\nfinish\n",
+        waits.display()
     );
-    world.place.rows("ALTER TABLE reached RENAME TO away");
+    runs(&world.place, &[first, hands_in("right")]);
     let task = begun(&orchard, &world, 3);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !orchard
+        .log_text(phase(&orchard.task(&task), "Implement"))
+        .contains("I begin")
+    {
+        assert!(Instant::now() < deadline, "it never began");
+        thread::sleep(Duration::from_millis(40));
+    }
+    world.place.rows("ALTER TABLE reached RENAME TO away");
+    fs::write(gone, "").unwrap();
     let ended = orchard.until_status(&task, "Implement", "stopped");
     assert_eq!(phase(&ended, "Implement").get("tries"), None, "{ended}");
     stays_with(&orchard, &world, &task, 1);

@@ -211,7 +211,7 @@ struct Watched {
     answers: HashMap<Tool, Reading<String>>,
     /// Its agent knows its assignment, so its brief has only what is new.
     only_news: bool,
-    /// Its tool shortened its conversation in this run, so whatever it knew from before can be gone.
+    /// Its tool said so. From then on only a whole brief counts.
     is_shortened: bool,
 }
 
@@ -589,6 +589,8 @@ struct Ready<'a> {
     assignment: Assignment,
     token: &'a str,
     talk: Option<&'a Talk>,
+    /// The model that somebody chose for this run.
+    asked: Option<&'a str>,
 }
 
 /// What became of it.
@@ -826,6 +828,7 @@ impl Orchard {
                 },
                 token: &token,
                 talk: talk.as_ref(),
+                asked,
             };
             let (ended, recorded) = match self.start_agent(worker, ready, told).await? {
                 Started::Ended(ended, recorded) => (ended, recorded),
@@ -869,6 +872,7 @@ impl Orchard {
             assignment,
             token,
             talk,
+            asked,
         } = ready;
         let outside = self.outside.get().ok_or_else(not_listening)?;
         let guard = GuardCommand {
@@ -887,7 +891,6 @@ impl Orchard {
             port: outside.port,
             take: outside.tools.of(token),
         };
-        let asked = assignment.model.clone();
         let prepares = adapter.clone();
         let start = move || {
             // Of a process of this run before this one, which is gone.
@@ -940,10 +943,8 @@ impl Orchard {
             return Ok(Started::Stopped);
         };
         fault::point("agent runs");
-        // An agent that goes on keeps its model, also if nobody can name it.
-        if !talk.is_some_and(|talk| talk.goes_on) {
-            self.note_default(worker, account, kind, asked.as_deref());
-        }
+        let had = talk.and_then(|talk| talk.model.clone());
+        self.note_default(worker, account, kind, (asked, had));
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Started::Ended(ended, recorded))
     }
@@ -1176,14 +1177,21 @@ impl Orchard {
         ended
     }
 
+    async fn brief_may_be_gone(&self, worker: &Worker) {
+        if let Err(error) = self.store.brief_may_be_gone(worker).await {
+            eprintln!("That a conversation was shortened was lost: {error}");
+        }
+    }
+
     /// Codex does not say which model works, unless the service takes another one. So this keeps the one
-    /// that it asks for by itself, before the next version has another. The agent does not wait for it.
+    /// that it asks for by itself, before the next version has another. Whoever goes on keeps the one that
+    /// it `had`. The agent does not wait for it.
     pub(super) fn note_default(
         &self,
         worker: &Worker,
         account: &str,
         kind: Kind,
-        asked: Option<&str>,
+        (asked, had): (Option<&str>, Option<String>),
     ) {
         if kind != Kind::Codex || asked.is_some() {
             return;
@@ -1191,7 +1199,8 @@ impl Orchard {
         let (worker, account) = (worker.clone(), account.to_owned());
         self.spawn(|orchard| async move {
             let tools = orchard.clone();
-            let found = blocking(move || tools.tools.default_model(&account)).await;
+            let found = blocking(move || had.or_else(|| tools.tools.default_model(&account)));
+            let found = found.await;
             if let Ok(Some(model)) = found {
                 orchard.keep_model(&worker, model, false).await;
             }
