@@ -892,3 +892,45 @@ fn a_crash_while_trying_npm_leaves_no_probe() {
     assert!(running().is_empty(), "{:?}", running());
     host.stop();
 }
+
+#[test]
+fn a_file_open_in_the_host_does_not_reach_git() {
+    let place = Place::new();
+    let file = place.path("inherited");
+    let ran = place.path("ran");
+    place.before_git(&format!(
+        "echo yes > '{}'\n(echo leaked >&9) 2>/dev/null || :",
+        ran.display()
+    ));
+    place.program_in_scripts(
+        "with-file",
+        &format!(
+            "#!/bin/sh\nexec 9>'{}'\nexec '{}' \"$@\"\n",
+            file.display(),
+            env!("CARGO_BIN_EXE_orchard")
+        ),
+    );
+    let host = Orchard::start_build(&place.scripts().join("with-file"), &place, None);
+    host.add_project(&place);
+    host.stop();
+    assert!(ran.exists());
+    assert_eq!(fs::read_to_string(file).unwrap(), "");
+}
+
+#[test]
+fn recovery_waits_for_the_last_guard() {
+    use orchard_host::data::DataFolder;
+    let place = Place::new();
+    let data = place.data();
+    drop(DataFolder::open(&data).unwrap());
+    let guard = fs::File::open(data.join("programs.lock")).unwrap();
+    guard.lock_shared().unwrap();
+    std::thread::scope(|scope| {
+        let opening = scope.spawn(|| DataFolder::open(&data));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let early = opening.is_finished();
+        drop(guard);
+        opening.join().unwrap().unwrap();
+        assert!(!early, "recovery ran while a guard was still working");
+    });
+}

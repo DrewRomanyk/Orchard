@@ -3,7 +3,6 @@ use std::{
     ffi::OsStr,
     fs::File,
     io::{Read, Write},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::mpsc::{self, Receiver},
@@ -151,8 +150,7 @@ fn output_while(
     may_go_on: &dyn Fn() -> Result<()>,
 ) -> Result<Output> {
     let until = Instant::now() + limit;
-    command
-        .process_group(0)
+    crate::guard::own::separate(&mut command)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

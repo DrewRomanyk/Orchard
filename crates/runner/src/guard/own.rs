@@ -57,8 +57,15 @@ pub fn named(program: &OsStr, name: &OsStr) -> Command {
         .arg(std::process::id().to_string())
         .arg(LOCK.get().map_or(OsStr::new(""), |path| path.as_os_str()))
         .arg(program)
-        .arg(name)
-        .process_group(0);
+        .arg(name);
+    command
+}
+
+/// The guard makes its own session. A direct launch still needs a separate group.
+pub(crate) fn separate(command: &mut Command) -> &mut Command {
+    if HOST.get().is_none() {
+        command.process_group(0);
+    }
     command
 }
 
@@ -92,6 +99,7 @@ pub fn main() -> ExitCode {
 }
 
 fn run() -> io::Result<u8> {
+    rustix::process::setsid()?;
     let mut args = env::args_os().skip(2);
     let missing = || io::Error::other("incomplete command");
     let parent = args
@@ -126,7 +134,7 @@ fn run() -> io::Result<u8> {
     let group = Pid::from_child(&child);
     let mut delay = Duration::from_micros(250);
     #[cfg(not(target_os = "linux"))]
-    let mut tree = crate::group::Tree::new(child.id());
+    let mut tree = crate::group::Tree::new(std::process::id());
     while !crate::group::has_ended(child.id())? {
         if parent_id() != parent || force.load(Ordering::Relaxed) {
             #[cfg(not(target_os = "linux"))]
@@ -145,6 +153,15 @@ fn run() -> io::Result<u8> {
     // The leader is our unreaped child until after the last signal.
     let _ = kill_process_group(group, Signal::KILL);
     let status = child.wait()?;
+    #[cfg(not(target_os = "linux"))]
+    if parent_id() != parent || force.load(Ordering::Relaxed) {
+        while !tree
+            .stop_others(&mut || {})
+            .is_ok_and(|left| left.is_empty())
+        {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
     #[cfg(target_os = "linux")]
     crate::below::finish_children();
     let code = status

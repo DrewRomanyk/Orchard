@@ -1,7 +1,6 @@
 use std::{
     env,
     io::{self, Read, Write},
-    os::unix::process::CommandExt,
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     sync::{
@@ -129,7 +128,7 @@ pub fn talk<T>(
     mut hears: impl FnMut(&str) -> Next<T>,
 ) -> io::Result<Talked<T>> {
     let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
-    let mut child = spawning(command.stderr(Stdio::null()).process_group(0))?;
+    let mut child = spawning(crate::guard::own::separate(command.stderr(Stdio::null())))?;
     let mut to = child.stdin.take().expect("it was asked for");
     let out = collect(child.stdout.take().expect("it was asked for"), 1 << 20);
     let end = Instant::now() + limit;
@@ -202,7 +201,7 @@ fn run_up_to(
     alone: Option<Look>,
 ) -> io::Result<Option<Answer>> {
     let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = spawning(command.process_group(0))?;
+    let mut child = spawning(crate::guard::own::separate(command))?;
     let out = collect(child.stdout.take().expect("it was asked for"), most);
     let err = collect(child.stderr.take().expect("it was asked for"), most);
     let end = Instant::now() + limit;

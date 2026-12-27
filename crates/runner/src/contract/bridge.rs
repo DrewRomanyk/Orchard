@@ -4,10 +4,7 @@ use std::{
     io::{self, Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
-        unix::{
-            fs::{MetadataExt, OpenOptionsExt},
-            process::CommandExt,
-        },
+        unix::fs::{MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
     process::{Child, ExitStatus, Stdio},
@@ -131,18 +128,17 @@ impl Call {
             .split_first()
             .ok_or_else(|| io::Error::other("It names no program."))?;
         check_data(&bridge.data)?;
-        let child = spawning(
+        let child = spawning(crate::guard::own::separate(
             crate::guard::own::command(program)
                 .args(args)
                 .current_dir(&bridge.folder)
                 .env_clear()
                 .envs(bridge.env.iter().map(|(name, value)| (name, value)))
                 .env(DATA, &bridge.data)
-                .process_group(0)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
-        )?;
+        ))?;
         Ok(Self {
             child,
             collected: false,

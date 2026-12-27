@@ -26,7 +26,9 @@ pub(crate) struct Group {
 impl Group {
     /// `patience` is how long it gets to end after it was asked to.
     pub fn start(command: &mut Command, patience: Duration) -> io::Result<Self> {
-        own_group(command);
+        if GUARD.get().is_none() {
+            own_group(command);
+        }
         let child = command.spawn()?;
         Ok(Self {
             child,
