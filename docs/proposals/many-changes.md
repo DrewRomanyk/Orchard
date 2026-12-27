@@ -102,6 +102,20 @@ The owner, on 2026-12-27: nobody should have to know before the design whether a
 - **To turn a phase on gives no other right.** If the workflow lets Orchard move a flag by itself, that stands beside the button, with the flag and its steps. "Always needs a person" still wins.
 - **The approval names its choice,** and the Host compares it again when it stores the tap. A changed workflow turns on nothing in a task that is already approved.
 
+## When a flag may open
+
+The owner, on 2026-12-27: a flag does not have to wait for all changes of its task.
+
+- **The design names for each flag** the changes that it needs, where they have to run, its steps, the numbers to watch with their limits, and what happens if one turns bad. It also says if turning the flag off is not enough, for example because data was written in a new form. All of it is approved with the design.
+- **Merged is not live.** Orchard knows today what is merged. What runs in a place it has to learn from a source, such as GitHub's deployments or a tool of the company. The question is whether that contains the merge, as one deployment often carries several. Without a source it asks the owner once. It never guesses, and time that went by says nothing.
+- **A deployment can be taken back.** Then the flag moves no further, and the page says why. If nobody knows any more what runs, it stands still too.
+- **A change behind a flag that is already open** reaches people as soon as it is live, without steps of its own. So the design says which flag a change is behind, and the question about that change says how many people get it at once. The owner goes on, gives it a flag of its own, or lets it wait.
+- **An agent can read the logs before each step,** if the workflow offers that and the project has a source for logs. It sees what numbers miss, begins fresh each time, and can only hold back: Orchard moves the flag, and only if the numbers are good and the agent says "clear". Logs hold words of strangers, so that agent has no other right. "Cannot tell" is no "clear": the flag stands still, and the owner is asked after a time that the design names. As logs can hold data about people, the project has to say yes once that a provider of models gets them. The approval of the design names the agent, its account and how often it may start.
+- **A task ends when its flag is gone.** After some days at 100%, as the design says, the agent that builds removes it from the code, with a pull request like any other. The question about it says that going back takes a new change from then on. Only when that is live everywhere, also in versions of an app that people still have, the flag itself is deleted, which is a right of its own. The other way round, code that still runs would get the default and could take the feature away. If the flag is turned back before, none of this begins.
+- **Some flags stay on purpose.** The design says for each when it goes, or why it stays.
+- **A task that only waits for days** is quiet: it needs nobody, and does not count as work in progress.
+- **The steps of a flag or a pull request come from its artifact,** because companies and repositories differ. No page has them built in.
+
 ## What changes inside
 
 - **Today** a phase belongs to a task and leaves one commit, a chain of phases ends in one pull request, and flags are artifacts beside it that no step knows.
@@ -123,7 +137,7 @@ The owner, on 2026-12-27: nobody should have to know before the design whether a
 | 1 | One change: failed checks go back to the agent a limited number of times, agents check and review by themselves, the owner is asked once, with the proof. A task goes on after a used-up plan or a crash. | Large |
 | 2 | One change: the draft pull request, with the owner's review and the tab of the agents beside it | Large |
 | 3 | Several changes, side by side and on top of each other | Large |
-| 4 | Rollout: a flag that is turned back waits for its fix | Medium |
+| 4 | Rollout: a flag opens once its changes are live, and one that is turned back waits for its fix | Large |
 | 5 | Comments: answer, mark, stop a loop | Large |
 | 6 | Designs elsewhere, from a file in the repository on | Medium each |
 
