@@ -70,7 +70,10 @@ fn the_format_is_the_one_of_the_contract() {
     let cases: Json = serde_json::from_str(cases).unwrap();
     let text = |lines: &Json| {
         let lines = lines.as_array().unwrap().iter();
-        lines.map(|line| line.as_str().unwrap()).collect::<Vec<_>>().join("\n")
+        lines
+            .map(|line| line.as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("\n")
     };
     for one in cases["read"].as_array().unwrap() {
         let read = named(&text(&one["design"])).unwrap();
@@ -83,12 +86,20 @@ fn the_format_is_the_one_of_the_contract() {
     }
     // Whatever line is missing, nobody can approve it.
     let whole = BLOCK.lines().collect::<Vec<_>>();
-    for (at, line) in whole.iter().enumerate().filter(|(_, line)| !line.starts_with("with")) {
+    for (at, line) in whole
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| !line.starts_with("with"))
+    {
         let mut rest = whole.clone();
         rest.remove(at);
         let design = format!("# Menu\n\n{BEGINS}\n{}\n{ENDS}\n", rest.join("\n"));
         let name = line.split_once(':').unwrap().0;
-        assert!(named(&design).unwrap_err().ends_with(&format!("does not say “{name}”.")));
+        assert!(
+            named(&design)
+                .unwrap_err()
+                .ends_with(&format!("does not say “{name}”."))
+        );
     }
 }
 
@@ -102,16 +113,37 @@ fn it_goes_up_one_step_once_every_number_was_good_for_the_whole_time() {
 
 #[test]
 fn what_is_unknown_old_or_little_holds_the_step() {
-    let short = Measured { until: NOW - 60_000, ..good() };
-    let old = Measured { until: NOW - FRESH - 1, ..good() };
-    let few = Measured { samples: 499.0, ..good() };
-    let late = Measured { from: NOW - HOUR, ..good() };
-    let watching = Why::Watching { over: DAY - 60_000, of: DAY };
+    let short = Measured {
+        until: NOW - 60_000,
+        ..good()
+    };
+    let old = Measured {
+        until: NOW - FRESH - 1,
+        ..good()
+    };
+    let few = Measured {
+        samples: 499.0,
+        ..good()
+    };
+    let late = Measured {
+        from: NOW - HOUR,
+        ..good()
+    };
+    let watching = Why::Watching {
+        over: DAY - 60_000,
+        of: DAY,
+    };
     for (measured, why) in [
         (None, Why::NumberUnknown(0)),
         (Some(short), watching),
         (Some(old), Why::NumberUnknown(0)),
-        (Some(few), Why::TooLittle { watch: 0, has: 499.0 }),
+        (
+            Some(few),
+            Why::TooLittle {
+                watch: 0,
+                has: 499.0,
+            },
+        ),
         (Some(late), Why::Gap(0)),
     ] {
         let numbers = [measured];
@@ -124,14 +156,24 @@ fn what_is_unknown_old_or_little_holds_the_step() {
         }
     }
     // A source that nobody asked is not a good one.
-    assert_eq!(next(&schedule(), &now(&[])).1, Next::Stands(Why::NumberUnknown(0)));
+    assert_eq!(
+        next(&schedule(), &now(&[])).1,
+        Next::Stands(Why::NumberUnknown(0))
+    );
 }
 
 #[test]
 fn a_number_that_is_not_good_makes_the_time_begin_again() {
-    let numbers = [Some(Measured { highest: 0.15, until: NOW - 1_000, ..good() })];
+    let numbers = [Some(Measured {
+        highest: 0.15,
+        until: NOW - 1_000,
+        ..good()
+    })];
     let (then, said) = next(&schedule(), &now(&numbers));
-    let bad = Crossed { watch: 0, value: 0.15 };
+    let bad = Crossed {
+        watch: 0,
+        value: 0.15,
+    };
     assert_eq!(said, Next::Stands(Why::NotGood(bad)));
     // The next look asks from where this one knew, so nothing in between is lost.
     assert_eq!((then.since, then.read_to), (NOW, NOW - 1_000));
@@ -139,8 +181,14 @@ fn a_number_that_is_not_good_makes_the_time_begin_again() {
 
 #[test]
 fn a_crossed_limit_turns_it_off_whatever_else_holds_it() {
-    let numbers = [Some(Measured { highest: 0.2, ..good() })];
-    let bad = Some(Crossed { watch: 0, value: 0.2 });
+    let numbers = [Some(Measured {
+        highest: 0.2,
+        ..good()
+    })];
+    let bad = Some(Crossed {
+        watch: 0,
+        value: 0.2,
+    });
     let holds = [
         None,
         Some(Hold::Owner),
@@ -151,15 +199,28 @@ fn a_crossed_limit_turns_it_off_whatever_else_holds_it() {
         Some(Hold::LinkEnded),
     ];
     for hold in holds {
-        for (share, live) in [(Some(10.0), &Live::Yes), (Some(70.0), &Live::NotMerged), (None, &Live::Yes)] {
-            let given = Now { hold, share, live, ..now(&numbers) };
+        for (share, live) in [
+            (Some(10.0), &Live::Yes),
+            (Some(70.0), &Live::NotMerged),
+            (None, &Live::Yes),
+        ] {
+            let given = Now {
+                hold,
+                share,
+                live,
+                ..now(&numbers)
+            };
             let (then, said) = next(&schedule(), &given);
             assert_eq!(said, Next::Off(bad), "{hold:?} {share:?}");
             assert!(then.off);
         }
     }
     // Nobody has it, so the number is not its fault.
-    let given = Now { share: Some(0.0), at: At { share: 0.0, ..at() }, ..now(&numbers) };
+    let given = Now {
+        share: Some(0.0),
+        at: At { share: 0.0, ..at() },
+        ..now(&numbers)
+    };
     assert_eq!(next(&schedule(), &given).1, Next::Up(10.0));
 }
 
@@ -168,19 +229,47 @@ fn only_the_owner_lets_it_go_up_again() {
     let numbers = [Some(good())];
     let off = At { off: true, ..at() };
     // It is not off before somebody saw that.
-    let (then, said) = next(&schedule(), &Now { at: off, ..now(&numbers) });
+    let (then, said) = next(
+        &schedule(),
+        &Now {
+            at: off,
+            ..now(&numbers)
+        },
+    );
     assert_eq!((said, then.off), (Next::Off(None), true));
-    let given = Now { at: off, share: None, ..now(&numbers) };
+    let given = Now {
+        at: off,
+        share: None,
+        ..now(&numbers)
+    };
     assert_eq!(next(&schedule(), &given).1, Next::Off(None));
-    let given = Now { at: off, share: Some(0.0), ..now(&numbers) };
+    let given = Now {
+        at: off,
+        share: Some(0.0),
+        ..now(&numbers)
+    };
     let (then, said) = next(&schedule(), &given);
     assert_eq!(said, Next::Asks(Ask::Again(10.0)));
     assert_eq!((then.share, then.off, then.read_to), (0.0, true, NOW));
     // Somebody opens it by hand after that. Nobody turns that off without a reason.
-    let given = Now { at: then, share: Some(20.0), ..now(&numbers) };
-    assert_eq!(next(&schedule(), &given).1, Next::Asks(Ask::MovedByHand(20.0)));
-    let bad = [Some(Measured { highest: 9.0, ..good() })];
-    let given = Now { at: then, share: Some(20.0), ..now(&bad) };
+    let given = Now {
+        at: then,
+        share: Some(20.0),
+        ..now(&numbers)
+    };
+    assert_eq!(
+        next(&schedule(), &given).1,
+        Next::Asks(Ask::MovedByHand(20.0))
+    );
+    let bad = [Some(Measured {
+        highest: 9.0,
+        ..good()
+    })];
+    let given = Now {
+        at: then,
+        share: Some(20.0),
+        ..now(&bad)
+    };
     let (then, said) = next(&schedule(), &given);
     assert!(matches!(said, Next::Off(Some(_))));
     assert!(is(then.share, 20.0));
@@ -192,37 +281,74 @@ fn turning_off_is_tried_again_with_growing_pauses() {
     let off = At { off: true, ..at() };
     for (tries, pause) in [(1, 1), (2, 5), (3, 15), (4, 60), (9, 60)] {
         for ended in [Ended::Refused, Ended::Unsure, Ended::Did] {
-            let at_ = |ago: i64| Tried { tries, at: NOW - ago * 60_000, ..tried(10.0, 0.0, ended) };
-            let given = |ago| Now { at: off, tried: Some(at_(ago)), ..now(&numbers) };
+            let at_ = |ago: i64| Tried {
+                tries,
+                at: NOW - ago * 60_000,
+                ..tried(10.0, 0.0, ended)
+            };
+            let given = |ago| Now {
+                at: off,
+                tried: Some(at_(ago)),
+                ..now(&numbers)
+            };
             assert_eq!(next(&schedule(), &given(pause)).1, Next::Off(None));
             let waits = Next::Stands(Why::TriesAt(NOW + 60_000));
             assert_eq!(next(&schedule(), &given(pause - 1)).1, waits);
         }
     }
     // The clock went back by a year.
-    let late = Tried { at: NOW + 365 * DAY, ..tried(10.0, 0.0, Ended::Refused) };
-    let given = Now { at: off, tried: Some(late), ..now(&numbers) };
+    let late = Tried {
+        at: NOW + 365 * DAY,
+        ..tried(10.0, 0.0, Ended::Refused)
+    };
+    let given = Now {
+        at: off,
+        tried: Some(late),
+        ..now(&numbers)
+    };
     assert_eq!(next(&schedule(), &given).1, Next::Off(None));
 }
 
 #[test]
 fn only_a_reading_says_that_it_moved() {
     let numbers = [Some(good())];
-    let with = |share, tried| Now { share: Some(share), tried: Some(tried), ..now(&numbers) };
+    let with = |share, tried| Now {
+        share: Some(share),
+        tried: Some(tried),
+        ..now(&numbers)
+    };
     for ended in [Ended::Did, Ended::Refused, Ended::Unsure] {
         let (then, said) = next(&schedule(), &with(50.0, tried(10.0, 50.0, ended)));
         assert_eq!((then.share, then.since, then.read_to), (50.0, NOW, NOW));
-        assert!(matches!(said, Next::Stands(Why::Watching { .. })), "{said:?}");
+        assert!(
+            matches!(said, Next::Stands(Why::Watching { .. })),
+            "{said:?}"
+        );
     }
     let said = |tried| next(&schedule(), &with(10.0, tried)).1;
-    assert_eq!(said(tried(10.0, 50.0, Ended::Running)), Next::Stands(Why::Moving));
-    assert_eq!(said(tried(10.0, 50.0, Ended::Unsure)), Next::Asks(Ask::Unsure));
+    assert_eq!(
+        said(tried(10.0, 50.0, Ended::Running)),
+        Next::Stands(Why::Moving)
+    );
+    assert_eq!(
+        said(tried(10.0, 50.0, Ended::Unsure)),
+        Next::Asks(Ask::Unsure)
+    );
     assert_eq!(said(tried(10.0, 50.0, Ended::Did)), Next::Asks(Ask::Unsure));
     assert_eq!(said(tried(10.0, 50.0, Ended::Refused)), Next::Up(50.0));
-    let just = |ended| Tried { at: NOW, ..tried(10.0, 50.0, ended) };
+    let just = |ended| Tried {
+        at: NOW,
+        ..tried(10.0, 50.0, ended)
+    };
     assert_eq!(said(just(Ended::Did)), Next::Stands(Why::Moving));
-    assert_eq!(said(just(Ended::Refused)), Next::Stands(Why::TriesAt(NOW + 60_000)));
-    let often = Tried { tries: MOST_TRIES, ..tried(10.0, 50.0, Ended::Refused) };
+    assert_eq!(
+        said(just(Ended::Refused)),
+        Next::Stands(Why::TriesAt(NOW + 60_000))
+    );
+    let often = Tried {
+        tries: MOST_TRIES,
+        ..tried(10.0, 50.0, Ended::Refused)
+    };
     assert_eq!(said(often), Next::Asks(Ask::CannotMove));
 }
 
@@ -230,21 +356,39 @@ fn only_a_reading_says_that_it_moved() {
 fn a_move_by_hand_stands_still_and_asks() {
     let numbers = [Some(good())];
     for share in [0.0, 9.0, 50.0, 100.0] {
-        let given = Now { share: Some(share), ..now(&numbers) };
+        let given = Now {
+            share: Some(share),
+            ..now(&numbers)
+        };
         let (then, said) = next(&schedule(), &given);
         assert_eq!(said, Next::Asks(Ask::MovedByHand(share)));
         assert_eq!((then.share, then.since), (10.0, NOW));
     }
-    let given = Now { as_agreed: false, ..now(&numbers) };
+    let given = Now {
+        as_agreed: false,
+        ..now(&numbers)
+    };
     assert_eq!(next(&schedule(), &given).1, Next::Asks(Ask::ChangedByHand));
     // Its rule says no share any more. That is another thing than a flag that nobody can read.
-    let given = Now { as_agreed: false, share: None, ..now(&numbers) };
+    let given = Now {
+        as_agreed: false,
+        share: None,
+        ..now(&numbers)
+    };
     assert_eq!(next(&schedule(), &given).1, Next::Asks(Ask::ChangedByHand));
-    let given = Now { share: None, ..now(&numbers) };
+    let given = Now {
+        share: None,
+        ..now(&numbers)
+    };
     assert_eq!(next(&schedule(), &given).1, Next::Stands(Why::FlagUnknown));
     // One that is off gives nobody anything, whatever is prepared in it.
     let at = At { share: 0.0, ..at() };
-    let given = Now { as_agreed: false, share: Some(0.0), at, ..now(&numbers) };
+    let given = Now {
+        as_agreed: false,
+        share: Some(0.0),
+        at,
+        ..now(&numbers)
+    };
     assert_eq!(next(&schedule(), &given).1, Next::Up(10.0));
 }
 
@@ -255,12 +399,20 @@ fn it_goes_nowhere_unless_its_change_runs() {
     for (live, said) in [
         (Live::NotMerged, Next::Stands(Why::NotMerged)),
         (Live::Not(says()), Next::Stands(Why::NotLive(says()))),
-        (Live::CannotTell(says()), Next::Stands(Why::CannotTellLive(says()))),
+        (
+            Live::CannotTell(says()),
+            Next::Stands(Why::CannotTellLive(says())),
+        ),
         (Live::OwnerSays, Next::Asks(Ask::IsLive)),
     ] {
         for share in [0.0, 10.0] {
             let at = At { share, ..at() };
-            let given = Now { at, share: Some(share), live: &live, ..now(&numbers) };
+            let given = Now {
+                at,
+                share: Some(share),
+                live: &live,
+                ..now(&numbers)
+            };
             let (then, found) = next(&schedule(), &given);
             assert_eq!(found, said);
             // It was not there, so the time until now does not count.
@@ -272,30 +424,75 @@ fn it_goes_nowhere_unless_its_change_runs() {
 #[test]
 fn a_clock_that_went_back_makes_the_time_begin_again() {
     let numbers = [Some(good())];
-    let at = At { asked_at: NOW + HOUR, since: NOW - DAY, ..at() };
-    let (then, said) = next(&schedule(), &Now { at, ..now(&numbers) });
+    let at = At {
+        asked_at: NOW + HOUR,
+        since: NOW - DAY,
+        ..at()
+    };
+    let (then, said) = next(
+        &schedule(),
+        &Now {
+            at,
+            ..now(&numbers)
+        },
+    );
     assert_eq!(said, Next::Stands(Why::ClockWentBack));
     assert_eq!((then.since, then.asked_at), (NOW, NOW));
     // A correction by some seconds is none.
-    let at = At { asked_at: NOW + 5_000, ..at };
-    assert_eq!(next(&schedule(), &Now { at, ..now(&numbers) }).1, Next::Up(50.0));
+    let at = At {
+        asked_at: NOW + 5_000,
+        ..at
+    };
+    assert_eq!(
+        next(
+            &schedule(),
+            &Now {
+                at,
+                ..now(&numbers)
+            }
+        )
+        .1,
+        Next::Up(50.0)
+    );
 }
 
 #[test]
 fn a_clock_that_jumped_ahead_moves_nothing() {
     // It says that a day is over, and the source knows only the first minute of it.
-    let numbers = [Some(Measured { from: NOW - DAY, until: NOW - DAY + 60_000, ..good() })];
-    assert_eq!(next(&schedule(), &now(&numbers)).1, Next::Stands(Why::NumberUnknown(0)));
+    let numbers = [Some(Measured {
+        from: NOW - DAY,
+        until: NOW - DAY + 60_000,
+        ..good()
+    })];
+    assert_eq!(
+        next(&schedule(), &now(&numbers)).1,
+        Next::Stands(Why::NumberUnknown(0))
+    );
 }
 
 #[test]
 fn after_a_long_sleep_there_is_one_step_and_not_two() {
-    let week = At { since: NOW - 7 * DAY, read_to: NOW - 7 * DAY, asked_at: NOW - 7 * DAY, ..at() };
-    let numbers = [Some(Measured { from: NOW - 7 * DAY, ..good() })];
-    let given = Now { at: week, ..now(&numbers) };
+    let week = At {
+        since: NOW - 7 * DAY,
+        read_to: NOW - 7 * DAY,
+        asked_at: NOW - 7 * DAY,
+        ..at()
+    };
+    let numbers = [Some(Measured {
+        from: NOW - 7 * DAY,
+        ..good()
+    })];
+    let given = Now {
+        at: week,
+        ..now(&numbers)
+    };
     let (_, said) = next(&schedule(), &given);
     assert_eq!(said, Next::Up(50.0));
-    let moved = Now { share: Some(50.0), tried: Some(tried(10.0, 50.0, Ended::Did)), ..given };
+    let moved = Now {
+        share: Some(50.0),
+        tried: Some(tried(10.0, 50.0, Ended::Did)),
+        ..given
+    };
     let (then, said) = next(&schedule(), &moved);
     assert_eq!((then.share, then.since), (50.0, NOW));
     assert!(matches!(said, Next::Stands(_)), "{said:?}");
@@ -308,44 +505,112 @@ fn without_a_number_the_owner_lets_each_step_come() {
         "watch: ask me",
     );
     let schedule = Schedule::read(&ask).unwrap();
-    assert_eq!(next(&schedule, &now(&[])).1, Next::Asks(Ask::NextStep(50.0)));
+    assert_eq!(
+        next(&schedule, &now(&[])).1,
+        Next::Asks(Ask::NextStep(50.0))
+    );
     let yes = At { next: true, ..at() };
-    assert_eq!(next(&schedule, &Now { at: yes, ..now(&[]) }).1, Next::Up(50.0));
+    assert_eq!(
+        next(
+            &schedule,
+            &Now {
+                at: yes,
+                ..now(&[])
+            }
+        )
+        .1,
+        Next::Up(50.0)
+    );
     // Their yes is for one step.
     let tried = Some(tried(10.0, 50.0, Ended::Did));
-    let (then, _) = next(&schedule, &Now { at: yes, share: Some(50.0), tried, ..now(&[]) });
+    let (then, _) = next(
+        &schedule,
+        &Now {
+            at: yes,
+            share: Some(50.0),
+            tried,
+            ..now(&[])
+        },
+    );
     assert!(!then.next);
     // And it does not shorten the step.
-    let early = At { since: NOW - HOUR, ..yes };
-    let watching = Why::Watching { over: HOUR, of: DAY };
-    assert_eq!(next(&schedule, &Now { at: early, ..now(&[]) }).1, Next::Stands(watching));
+    let early = At {
+        since: NOW - HOUR,
+        ..yes
+    };
+    let watching = Why::Watching {
+        over: HOUR,
+        of: DAY,
+    };
+    assert_eq!(
+        next(
+            &schedule,
+            &Now {
+                at: early,
+                ..now(&[])
+            }
+        )
+        .1,
+        Next::Stands(watching)
+    );
 }
 
 #[test]
 fn it_is_done_after_the_time_of_the_last_step() {
-    let last = At { share: 100.0, ..at() };
+    let last = At {
+        share: 100.0,
+        ..at()
+    };
     let numbers = [Some(good())];
-    let given = Now { at: last, share: Some(100.0), ..now(&numbers) };
+    let given = Now {
+        at: last,
+        share: Some(100.0),
+        ..now(&numbers)
+    };
     assert_eq!(next(&schedule(), &given).1, Next::Done);
-    let early = [Some(Measured { until: NOW - 60_000, ..good() })];
-    let given = Now { at: last, share: Some(100.0), ..now(&early) };
-    assert!(matches!(next(&schedule(), &given).1, Next::Stands(Why::Watching { .. })));
+    let early = [Some(Measured {
+        until: NOW - 60_000,
+        ..good()
+    })];
+    let given = Now {
+        at: last,
+        share: Some(100.0),
+        ..now(&early)
+    };
+    assert!(matches!(
+        next(&schedule(), &given).1,
+        Next::Stands(Why::Watching { .. })
+    ));
 }
 
 #[test]
 fn a_share_between_two_steps_goes_on_with_the_next_one() {
     let numbers = [Some(good())];
-    let at = At { share: 30.0, ..at() };
-    let given = Now { at, share: Some(30.0), ..now(&numbers) };
+    let at = At {
+        share: 30.0,
+        ..at()
+    };
+    let given = Now {
+        at,
+        share: Some(30.0),
+        ..now(&numbers)
+    };
     assert_eq!(next(&schedule(), &given).1, Next::Up(50.0));
 }
 
 #[test]
 fn a_number_can_be_worse_when_it_is_lower() {
-    let speed = BLOCK.replace("good up to 0.1, off from 0.2", "good from 99.5, off below 99");
+    let speed = BLOCK.replace(
+        "good up to 0.1, off from 0.2",
+        "good from 99.5, off below 99",
+    );
     let schedule = Schedule::read(&speed).unwrap();
     let said = |lowest| {
-        let numbers = [Some(Measured { highest: 100.0, lowest, ..good() })];
+        let numbers = [Some(Measured {
+            highest: 100.0,
+            lowest,
+            ..good()
+        })];
         next(&schedule, &now(&numbers)).1
     };
     assert_eq!(said(99.5), Next::Up(50.0));

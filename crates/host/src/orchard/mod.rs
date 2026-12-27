@@ -51,6 +51,7 @@ mod reading;
 mod repair;
 mod review_text;
 mod reviews;
+mod rollouts;
 mod rooms;
 mod runs;
 mod sending;
@@ -64,7 +65,7 @@ mod who_may;
 mod worker;
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io,
     ops::Deref,
     path::PathBuf,
@@ -163,6 +164,8 @@ pub struct Parts {
     /// One at a time, so that a file which nothing shows in the end can be removed again.
     attaching: tokio::sync::Mutex<()>,
     artifacts: artifacts::Looks,
+    /// The rollouts that go on by themselves right now.
+    moving: Mutex<BTreeSet<String>>,
     /// Something can be read now that could not be read before.
     look_soon: Notify,
     /// Something happened that a kind may want to hear.
@@ -383,6 +386,7 @@ impl Orchard {
             panels: Panels::default(),
             attaching: tokio::sync::Mutex::default(),
             artifacts: artifacts::Looks::default(),
+            moving: Mutex::default(),
             look_soon: Notify::new(),
             moments_soon: Notify::new(),
             checks: checks::Checks::default(),
@@ -574,6 +578,9 @@ impl Orchard {
             self.ask_tools(Ask::Due);
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);
+            }
+            if let Err(refusal) = self.move_flags().await {
+                eprintln!("The flags could not be looked up: {}", refusal.message);
             }
             if swept.is_none_or(|at| at.elapsed() >= SWEEP) {
                 swept = Some(tokio::time::Instant::now());

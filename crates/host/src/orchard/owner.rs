@@ -33,6 +33,7 @@ use super::{
     projects::{
         check_how_to_try, check_new, is_without_git, real_folder, repository_of, same_repository,
     },
+    rollouts::Rights,
     runner,
     runs::Why,
     show::{self, Around, Copied},
@@ -238,6 +239,14 @@ pub(super) fn refused(why: No) -> Refusal {
             "This tool does not say who is signed in at the moment. So nothing can start by itself \
              on it, only with a tap on Start.",
         ),
+        No::Schedule(why) => return Refusal::new(Problem::Invalid, why),
+        No::FlagIsOpen(title) => {
+            let words = format!(
+                "Orchard still watches the flag “{title}”, and somebody has it. Turn it off or leave it \
+                 first, on the page of its task."
+            );
+            return Refusal::new(Problem::Blocked, words);
+        }
         No::InitiativeComplete(name) => {
             let words = format!("“{name}” is complete. Open it again first.");
             return Refusal::new(Problem::Blocked, words);
@@ -400,6 +409,8 @@ impl Orchard {
                 .collect(),
             news: self.store.news_for_owner(SPACE).await?,
             actions: self.store.open_actions(SPACE).await?,
+            rollouts: self.store.rollouts(SPACE).await?,
+            outside: self.titles_of_artifacts().await?,
             chosen: Vec::new(),
             by_lead: BTreeMap::new(),
             without: BTreeMap::new(),
@@ -506,6 +517,7 @@ impl Orchard {
         }
         shown.wish = self.wish_on_page(&view, &project).await?;
         shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
+        let shown = self.with_rollouts(shown).await?;
         self.with_artifacts(shown).await
     }
 
@@ -849,6 +861,14 @@ impl OwnerDesk for Orchard {
         confirm: ConfirmPlace,
     ) -> Reply<Artifact> {
         self.is_there(owner, artifact, confirm).await
+    }
+
+    async fn let_move(&self, owner: &str, task: &str, new: LetMove) -> Reply<Task> {
+        self.let_move_by_owner(owner, task, new).await
+    }
+
+    async fn move_rollout(&self, owner: &str, rollout: &str, new: MoveRollout) -> Reply<Task> {
+        self.move_by_owner(owner, rollout, new).await
     }
 
     async fn act(&self, owner: &str, artifact: &str, new: ActOnArtifact) -> Reply<ArtifactAction> {
@@ -1991,6 +2011,8 @@ impl OwnerDesk for Orchard {
             }
             None => None,
         };
+        let read = approval.rollouts.as_deref().unwrap_or_default();
+        let rights = self.rights(tap, task, approval.revision, read).await?;
         let shown = Approve {
             revision: approval.revision,
             newest: approval.newest,
@@ -2001,12 +2023,14 @@ impl OwnerDesk for Orchard {
             outdates: &approval.outdates,
             left_out: approval.left_out.as_deref(),
             starts,
+            rollouts: &rights.given(),
         };
         let done = did(self.store.approve(tap, task, shown).await?)?;
         let done = done.map(|published| published.fenced);
         self.end_cut_off(done, "approve recorded", Why::NewDesign)
             .await?;
         self.changed();
+        self.flags_soon(task).await?;
         self.full_task(task).await
     }
 

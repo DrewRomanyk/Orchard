@@ -94,7 +94,10 @@ pub fn named(design: &str) -> Result<Vec<Schedule>, String> {
         .collect::<Result<_, _>>()?;
     let mut flags = BTreeSet::new();
     match all.iter().find(|one| !flags.insert(&*one.flag)) {
-        Some(twice) => Err(format!("The design has two schedules for “{}”.", twice.flag)),
+        Some(twice) => Err(format!(
+            "The design has two schedules for “{}”.",
+            twice.flag
+        )),
         None => Ok(all),
     }
 }
@@ -182,7 +185,9 @@ impl Schedule {
         one(FLAG)?;
         let with = all(WITH).into_iter().map(|pair| {
             let (name, value) = pair.split_once('=').ok_or_else(|| {
-                wrong(format!("“{WITH}” needs a name, = and a value, not “{pair}”."))
+                wrong(format!(
+                    "“{WITH}” needs a name, = and a value, not “{pair}”."
+                ))
             })?;
             Ok((name.trim().to_owned(), value.trim().to_owned()))
         });
@@ -278,11 +283,19 @@ impl Watch {
         }
     }
 
-    fn worst(&self, measured: &Measured) -> f64 {
+    pub fn worst(&self, measured: &Measured) -> f64 {
         match self.worse {
             Worse::Higher => measured.highest,
             Worse::Lower => measured.lowest,
         }
+    }
+
+    pub fn crosses(&self, measured: &Measured) -> bool {
+        self.is_crossed(self.worst(measured))
+    }
+
+    pub fn goes(&self, measured: &Measured) -> bool {
+        self.is_good(self.worst(measured))
     }
 
     fn is_crossed(&self, value: f64) -> bool {
@@ -318,7 +331,10 @@ fn steps(text: &str) -> Result<Vec<Step>, String> {
         if !(HOUR..=LONGEST_STEP).contains(&step.lasts) {
             return Err(format!("“{one}” has to last 1 hour to 60 days."));
         }
-        if all.last().is_some_and(|last| last.share + SAME >= step.share) {
+        if all
+            .last()
+            .is_some_and(|last| last.share + SAME >= step.share)
+        {
             return Err("each step has to be more than the one before.".into());
         }
         all.push(step);
@@ -540,14 +556,20 @@ pub enum Why {
     NotLive(String),
     CannotTellLive(String),
     /// Everything is good, and this much of the time is over.
-    Watching { over: i64, of: i64 },
+    Watching {
+        over: i64,
+        of: i64,
+    },
     /// This one was not good, so the time began again.
     NotGood(Crossed),
     /// Nobody knows this one now.
     NumberUnknown(usize),
     /// Nobody knows how this one was for a while, so the time began again.
     Gap(usize),
-    TooLittle { watch: usize, has: f64 },
+    TooLittle {
+        watch: usize,
+        has: f64,
+    },
     ClockWentBack,
 }
 
@@ -610,7 +632,12 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     };
     if share <= SAME && (at.off || at.share <= SAME) {
         // Nobody has it, so what was measured until now says nothing about it.
-        at = At { share: 0.0, since: now, read_to: now, ..at };
+        at = At {
+            share: 0.0,
+            since: now,
+            read_to: now,
+            ..at
+        };
     }
     if at.off && share <= SAME {
         let first = schedule.steps.first().map_or(0.0, |step| step.share);
@@ -719,7 +746,11 @@ fn time_over(schedule: &Schedule, given: &Now<'_>, at: At) -> Result<(At, i64), 
     let gap = since - at.since;
     let at = match gap {
         0 => at,
-        _ => At { since, read_to: since, ..at },
+        _ => At {
+            since,
+            read_to: since,
+            ..at
+        },
     };
     // Many sources only know their first value a little later.
     match gap > FRESH {

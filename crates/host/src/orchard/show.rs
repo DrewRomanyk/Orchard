@@ -5,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) use orchard_core::moment::moment;
 use orchard_core::{
     AccountKind as Plan, Budget as Spending,
     accept::Need,
@@ -21,12 +22,11 @@ use orchard_core::{
     tries::{Next, No, capital},
     wait::{Step, accepted},
 };
-pub(super) use orchard_core::moment::moment;
 use orchard_packs as packs;
 use orchard_store as store;
 
 use super::{
-    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer,
+    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer, rollouts,
     runs::OutOfSight, upstream::Asked,
 };
 use crate::{
@@ -68,6 +68,10 @@ pub struct Around {
     pub news: Vec<store::ForOwner>,
     /// Actions on artifacts that wait for the owner.
     pub actions: Vec<store::ActionView>,
+    /// The flags that Orchard moves.
+    pub rollouts: Vec<store::RolloutView>,
+    /// The title of each artifact, by ID.
+    pub outside: BTreeMap<String, String>,
     /// What a phase would start without, by phase.
     pub without: BTreeMap<String, StartsWithout>,
     /// Why nobody knows how a pull request stands now, by the ID of the record.
@@ -484,6 +488,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 .and_then(|snapshot| untouched(&snapshot.workflow, &view.text)),
         },
         artifacts: vec![],
+        rollouts: vec![],
+        rollout_plans: None,
         phase_details: (0..view.phases.len())
             .map(|position| phase(view, position, snapshot.as_ref().ok(), around))
             .collect(),
@@ -1900,8 +1906,8 @@ enum Asks<'a> {
 /// and the mark beside the project all show what is left after this, so they count alike.
 fn may_ask(what: Asks, paused: &[String]) -> bool {
     match what {
-        // Half of it is outside of this computer already.
-        Asks::Task(_, InboxKind::PullRequest) => true,
+        // Half of it is outside of this computer already, or people have it.
+        Asks::Task(_, InboxKind::PullRequest | InboxKind::Rollout) => true,
         Asks::Task(task, _) => !task.plan.held,
         Asks::Project(project) => !paused.iter().any(|id| id == project),
     }
@@ -2168,7 +2174,10 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
     for position in 0..task.phases.len() {
         items.extend(phase_item(task, position, all, around));
     }
-    let mine = |one: &&store::ActionView| one.for_task.as_ref() == Some(&task.id);
+    let moves = rollouts::own_actions(&around.rollouts);
+    let mine = |one: &&store::ActionView| {
+        one.for_task.as_ref() == Some(&task.id) && !moves.contains(&*one.id)
+    };
     for one in around.actions.iter().filter(mine) {
         // The row names the task too, and often both are called the same.
         let same = one.of == task.title;
@@ -2213,6 +2222,24 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             artifact_id: Some(one.artifact.clone()),
             action_id: Some(one.id.clone()),
             at: moment(one.ended_at.unwrap_or(one.at)),
+            ..item(task)
+        });
+    }
+    for one in around.rollouts.iter().filter(|one| one.task == task.id) {
+        let Some(detail) = rollouts::asks_owner(one, &around.outside) else {
+            continue;
+        };
+        items.push(InboxItem {
+            id: format!("{}:rollout:{}", task.id, one.id),
+            section: Section::NeedsYou,
+            kind: InboxKind::Rollout,
+            title: match one.flag_title == task.title {
+                true => "Its flag stands still".into(),
+                false => format!("The flag {} stands still", one.flag_title),
+            },
+            detail,
+            artifact_id: Some(one.flag.clone()),
+            at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
             ..item(task)
         });
     }

@@ -2016,11 +2016,7 @@ fn setting(file: SettingFile) -> Result<(Input, Value), String> {
 }
 
 /// Whoever turns off or gives a share has nothing else to say, so everything has to be here.
-fn by_share(
-    file: ShareFile,
-    fields: &[Titled],
-    actions: &[KindAction],
-) -> Result<ByShare, String> {
+fn by_share(file: ShareFile, fields: &[Titled], actions: &[KindAction]) -> Result<ByShare, String> {
     let field = fields.iter().find(|one| one.field.name == file.field);
     ensure(
         field.is_some_and(|one| one.field.of == Type::Number),

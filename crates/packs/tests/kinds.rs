@@ -117,7 +117,9 @@ fn values(all: Value) -> Values {
 fn steps(kind: &str, now: Value) -> Vec<bool> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
     let kind = Kind::load(&folder.join(kind)).unwrap();
-    kind.steps_at(&values(now)).map(|(_, reached)| reached).collect()
+    kind.steps_at(&values(now))
+        .map(|(_, reached)| reached)
+        .collect()
 }
 
 #[test]
