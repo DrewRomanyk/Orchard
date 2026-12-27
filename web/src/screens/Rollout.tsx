@@ -17,7 +17,7 @@ export function Rollout({ task, project, artifacts }: { task: Task; project: Pro
         <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
           <p>It ships behind the flag <code><Inert text={flag} /></code>. Nobody linked that flag to this task, so Orchard only knows what somebody said about it.</p>
           <ul className="grid list-none gap-1 text-muted-foreground">
-            {phasesOf(task, project).find(({ key }) => key === "rollout")?.steps.map(({ key, word, is }) => <li key={key}>{word}: {is === "past" ? "yes" : "not yet, as far as anybody said"}</li>)}
+            {phasesOf(task, project).find(({ part }) => part === "rollout")?.steps.map(({ key, word, is }) => <li key={key}>{word}: {is === "past" ? "yes" : "not yet, as far as anybody said"}</li>)}
           </ul>
         </div>
       )}

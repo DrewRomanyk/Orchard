@@ -16,48 +16,73 @@
       "properties": { "decides": { "$ref": "#/$defs/decides" } }
     },
     "phases": {
+      "description": "Phases with their steps. Or a flat list of steps, where each has an agent of its own.",
       "type": "array",
       "minItems": 1,
       "maxItems": 12,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["name", "purpose", "readOnly", "skills", "proof"],
-        "properties": {
-          "name": { "$ref": "#/$defs/text", "maxLength": 60 },
-          "purpose": { "$ref": "#/$defs/text", "maxLength": 2000 },
-          "readOnly": { "type": "boolean" },
-          "skills": {
-            "type": "array", "maxItems": 64, "uniqueItems": true,
-            "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
-          },
-          "proof": { "$ref": "#/$defs/text", "maxLength": 1000 },
-          "earlierResults": {
-            "description": "Names of earlier phases of this workflow. Without it, the worker gets the results of all of them.",
-            "type": "array", "maxItems": 12, "uniqueItems": true,
-            "items": { "$ref": "#/$defs/text", "maxLength": 60 }
-          },
-          "review": {
-            "description": "This phase is the independent review of what earlier phases changed.",
-            "const": true
-          },
-          "accept": { "$ref": "#/$defs/accept" }
-        },
-        "if": { "properties": { "readOnly": { "const": false } } },
-        "then": { "properties": {
-          "review": false,
-          "accept": { "properties": { "needs": {
-            "description": "Nobody has reviewed what this phase itself changed.",
-            "items": { "enum": ["checks_passed"] }
-          } } }
-        } }
-      }
+      "oneOf": [
+        { "items": { "$ref": "#/$defs/phase" } },
+        { "items": { "$ref": "#/$defs/step", "properties": { "ownAgent": false } } }
+      ]
     }
   },
   "$defs": {
+    "phase": {
+      "description": "One agent does its steps in one conversation, except for a review and a step with ownAgent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "steps"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text", "maxLength": 60 },
+        "steps": {
+          "type": "array", "minItems": 1, "maxItems": 12,
+          "prefixItems": [{ "$ref": "#/$defs/step", "properties": { "ownAgent": false } }],
+          "items": { "$ref": "#/$defs/step", "not": { "required": ["review", "ownAgent"] } }
+        }
+      },
+      "if": { "properties": { "steps": { "prefixItems": [{ "required": ["review"] }] } } },
+      "then": { "properties": { "steps": { "maxItems": 1 } } }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "purpose", "readOnly", "skills", "proof"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text", "maxLength": 60 },
+        "purpose": { "$ref": "#/$defs/text", "maxLength": 2000 },
+        "readOnly": { "type": "boolean" },
+        "skills": {
+          "type": "array", "maxItems": 64, "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
+        },
+        "proof": { "$ref": "#/$defs/text", "maxLength": 1000 },
+        "ownAgent": {
+          "description": "Another agent than the one of the phase does this step. After it, the agent of the phase goes on.",
+          "const": true
+        },
+        "earlierResults": {
+          "description": "Names of earlier steps of this workflow. Without it, the worker gets the results of all of them.",
+          "type": "array", "maxItems": 12, "uniqueItems": true,
+          "items": { "$ref": "#/$defs/text", "maxLength": 60 }
+        },
+        "review": {
+          "description": "This step is the independent review of what earlier ones changed.",
+          "const": true
+        },
+        "accept": { "$ref": "#/$defs/accept" }
+      },
+      "if": { "properties": { "readOnly": { "const": false } } },
+      "then": { "properties": {
+        "review": false,
+        "accept": { "properties": { "needs": {
+          "description": "Nobody has reviewed what this step itself changed.",
+          "items": { "enum": ["checks_passed"] }
+        } } }
+      } }
+    },
     "decides": { "enum": ["owner", "lead_when_sure", "lead"] },
     "accept": {
-      "description": "Who should accept the phase's result. It counts only once the owner confirmed it for a project.",
+      "description": "Who should accept the step's result. It counts only once the owner confirmed it for a project.",
       "type": "object",
       "additionalProperties": false,
       "required": ["decides"],

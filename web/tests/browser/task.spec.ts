@@ -182,6 +182,49 @@ for (const twice of [false, true]) {
   });
 }
 
+for (const many of [false, true]) {
+  test(`the timeline has the phases that the workflow names${many ? ", also many of them" : ""}`, async ({ page, orchard }) => {
+    const task = orchard.mock.task("t-late");
+    const [first, last] = task.phaseDetails;
+    const steps = many
+      ? Array.from({ length: 12 }, (_, i) => [`Step ${i + 1}`, `Untersuchungsausschuss ${i + 1}`, true] as const)
+      : [["Reproduce", "Build", true], ["Fix", "Build", true], ["Verify", "Build", false], ["Write it down", "Look back", true]] as const;
+    task.phaseDetails = steps.map(([name, partOf, sharesAgent], i) => ({ ...structuredClone(i ? last! : first!), name, partOf, ...(sharesAgent && { sharesAgent }), ...(i ? { id: `t-late-${i}` } : {}) }));
+    await orchard.open("tasks/t-late");
+    const way = page.getByRole("list", { name: "The way of this task" });
+    const named = [...new Set(steps.map(([, partOf]) => partOf))];
+    await expect(way.getByRole("heading")).toHaveText(["Design", ...named]);
+    const of = (name: string) => page.getByRole("list", { name: `Steps of ${name}`, exact: true }).getByRole("listitem");
+    if (!many) await expect(of("Build")).toHaveText([/^Reproduce/, /^Fix/, /^Verify/]);
+    await expect(of(named.at(-1)!)).toHaveText([many ? /^Step 12/ : /^Write it down/, /^Your OK/, /^Merged/]);
+    await expect(step(page, steps[0][0]).first()).toHaveAttribute("aria-current", "step");
+    // Each card has room for its words, however many there are.
+    for (const card of await way.locator(":scope > li").all()) expect((await card.boundingBox())!.width).toBeGreaterThan(150);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await audit(page);
+    await way.getByRole("link", { name: named.at(-1)!, exact: true }).click();
+    await expect(page).toHaveURL(/tasks\/t-late/);
+  });
+}
+
+test("a phase is done without its last steps, and one whose work was dropped is not", async ({ page, orchard }) => {
+  const task = orchard.mock.task("t-late");
+  const [first, last] = task.phaseDetails;
+  const made = (name: string, partOf: string, status: "done" | "left_out" | "ready", from: typeof first) => ({ ...structuredClone(from!), id: `t-late-${name}`, name, partOf, status });
+  task.phaseDetails = [made("Implement", "Build", "done", first), made("Review", "Build", "left_out", last), made("Write", "Look back", "ready", last)];
+  await orchard.open("tasks/t-late");
+  const phase = (name: string) => page.getByRole("list", { name: "The way of this task" }).locator(":scope > li").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(phase("Build")).toContainText(/^Build\s*Done/);
+  await expect(phase("Look back")).not.toContainText("Done");
+  // Here the owner let nothing be: the task ended before the review was there.
+  task.phaseDetails[1]!.status = "ready";
+  task.stage = "dropped";
+  orchard.mock.changed([task.id]);
+  await page.reload();
+  await expect(phase("Build").getByRole("listitem")).toHaveText([/^Implement/, /^Review.*Left out/]);
+  await expect(phase("Build")).not.toContainText("Done");
+});
+
 test("what a line of the result opens stands beside the task, and Back leads to that line", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late");
   for (const [name, has] of [["Changes", "crates/store/src/saves.rs"], ["Checks", "Recovery journey"]] as const) {
