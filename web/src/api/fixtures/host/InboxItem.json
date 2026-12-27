@@ -368,5 +368,25 @@
     "taskId": "t-1",
     "title": "Wake a snoozed task?",
     "why": "The test passed."
+  },
+  {
+    "actionId": "action-1",
+    "artifactId": "artifact-1",
+    "at": "2026-12-21T22:20:00Z",
+    "detail": "Build",
+    "id": "i-1",
+    "kind": "rollout",
+    "phaseId": "p-1",
+    "project": "Orchard",
+    "requestId": "q-1",
+    "section": "needs_you",
+    "step": {
+      "at": "2026-12-21T22:20:00Z",
+      "kind": "ran",
+      "text": "cargo test alarm"
+    },
+    "taskId": "t-1",
+    "title": "Wake a snoozed task?",
+    "why": "The test passed."
   }
 ]

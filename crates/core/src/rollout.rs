@@ -726,7 +726,11 @@ fn time_over(schedule: &Schedule, given: &Now<'_>, at: At) -> Result<(At, i64), 
     for (watch, wanted) in schedule.watch.iter().enumerate() {
         let measured = given.numbers.get(watch).copied().flatten();
         let Some(measured) = measured.filter(|one| now - one.until <= FRESH) else {
-            return Err((at, Why::NumberUnknown(watch)));
+            // The step began with this look, so there was nothing to ask for yet.
+            return match at.since == now {
+                true => Ok((at, 0)),
+                false => Err((at, Why::NumberUnknown(watch))),
+            };
         };
         let value = wanted.worst(&measured);
         if !wanted.is_good(value) {

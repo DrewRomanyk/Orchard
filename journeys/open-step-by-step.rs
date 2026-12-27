@@ -217,6 +217,11 @@ impl Menu {
     }
 
     async fn merge(&self) -> Result<()> {
+        // The result that was merged is of no interest here, so nobody made one.
+        let mut raw = self.desk.raw.acquire().await?;
+        sqlx::query("PRAGMA foreign_keys=OFF")
+            .execute(&mut *raw)
+            .await?;
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as)
@@ -224,8 +229,11 @@ impl Menu {
                 '',1,'Kim','w','opened','yes',1,'merged','c1')",
         )
         .bind(&self.task)
-        .execute(&self.desk.raw)
+        .execute(&mut *raw)
         .await?;
+        sqlx::query("PRAGMA foreign_keys=ON")
+            .execute(&mut *raw)
+            .await?;
         Ok(())
     }
 
@@ -884,9 +892,9 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
     let old = store.let_move(tap(), &menu.task, (2, 1), &rights).await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
     let once = named("later");
-    for _ in 0..2 {
-        done(store.let_move(once, &menu.task, (1, 1), &rights).await?);
-    }
+    done(store.let_move(once, &menu.task, (1, 1), &rights).await?);
+    let twice = store.let_move(once, &menu.task, (1, 1), &rights).await?;
+    assert_eq!(twice, Tapped::Repeat(menu.task.clone()));
     assert_eq!(menu.tick().await?, Next::Stands(Why::NotMerged));
     Ok(())
 }

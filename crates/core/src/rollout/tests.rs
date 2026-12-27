@@ -160,6 +160,16 @@ fn what_is_unknown_old_or_little_holds_the_step() {
         next(&schedule(), &now(&[])).1,
         Next::Stands(Why::NumberUnknown(0))
     );
+    // The step was seen for the first time just now, and nobody could ask for its numbers before.
+    let begins = Now {
+        at: At { share: 0.0, ..at() },
+        tried: Some(tried(0.0, 10.0, Ended::Did)),
+        ..now(&[None])
+    };
+    assert_eq!(
+        next(&schedule(), &begins).1,
+        Next::Stands(Why::Watching { over: 0, of: DAY })
+    );
 }
 
 #[test]
