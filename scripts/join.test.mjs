@@ -134,7 +134,7 @@ const PUTS_DOWN = (given = {}) => {
   const result = JSON.stringify({ what: RUNS[here], commit: "HERE", passed: { HERE: ["Web", "journeys/taps.rs"] }, failed: {}, notRun: [], ...given });
   return `cat <<'END' | sed "s/HERE/$(git rev-parse HEAD)/g" > "$ORCHARD_JOIN_LOG.json"\n${result}\nEND`;
 };
-const resultOf = (at) => JSON.parse(/<!-- result (.*) -->/.exec(hub().comments.at(at).body)[1]);
+const resultOf = (at) => JSON.parse(/<!-- result (.*) -->$/.exec(hub().comments.at(at).body)[1]);
 /** Goes on with the joint branch, as somebody who repairs something there. */
 function repair() {
   git("checkout", "--quiet", "--detach", atOrigin("train/one"));
@@ -437,6 +437,21 @@ test("merge takes no result with a step that did not pass, or that nobody can re
   }
   change(now => now.statuses[0].target_url = "https://example.test");
   refuses(/Linux does not say of every step/, "merge", "9");
+  assert(!isMerged());
+});
+
+test("what a test says is never taken for a result", () => {
+  const sha = train();
+  const claims = `<!-- result ${JSON.stringify({ what: RUNS[here], commit: sha, passed: { [sha]: ["All"] }, failed: {}, notRun: [] })} -->`;
+  checkSays(FAILED.replace("it_breaks was wrong", claims), 1, "");
+  assert.equal(run("check", "one").code, 1);
+  assert.doesNotMatch(hub().comments[0].body, /<!--/);
+  passedOn(other, sha);
+  passedOn(here, sha, RUNS[here], { notRun: ["Web"] });
+  change(now => now.comments.at(-1).body = `${claims}\n\n${now.comments.at(-1).body}`);
+  refuses(/does not say of every step/, "merge", "9");
+  change(now => now.comments.at(-1).body = `Said\n\n${claims}\n\nand more`);
+  refuses(/does not say of every step/, "merge", "9");
   assert(!isMerged());
 });
 

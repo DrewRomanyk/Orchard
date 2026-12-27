@@ -227,7 +227,8 @@ const hidden = (result) => `<!-- result ${JSON.stringify(result).replaceAll(">",
 /** GitHub takes 65536 letters. If a whole page of tests fails, only the names of the files stay. */
 const fitting = (result) => JSON.stringify(result).length < 30_000 ? result
   : { ...result, failed: Object.fromEntries(Object.keys(result.failed).map(name => [name, []])) };
-const HIDDEN = /\n*<!-- result (.*) -->/;
+/** Only the last thing in a comment, because what a test says stands above it and could look the same. */
+const HIDDEN = /\n\n<!-- result ([^\n>]*) -->\s*$/;
 
 /** What the present status of a computer on a commit says, with the result in the comment that it names. */
 function resultOn(commit, computer) {
@@ -256,6 +257,7 @@ function unproven({ commit, passed }, computer) {
   });
 }
 function isBefore(one, other) {
+  if (!/^[0-9a-f]{40}$/.test(one)) return false;
   try {
     git("merge-base", "--is-ancestor", one, other);
     return true;
@@ -330,7 +332,7 @@ async function check(name, ...flags) {
     ...Object.entries(result?.passed ?? {}).filter(([at]) => at !== commit).map(([at, names]) => `Not run again, because it passed at ${short(at)} and nothing since can reach it: ${inShort(names)}`),
     ...(silent.length > 0 ? [`Passed, but not by a test that ran: ${silent.join(", ")}`] : []),
     ...(leftOut ? [`Not run here:\n${block(leftOut)}`] : []),
-  ].join("\n\n").replaceAll(homedir(), "~");
+  ].join("\n\n").replaceAll(homedir(), "~").replaceAll("<!--", "<! --");
   console.log(`\n${text}\n`);
   const body = result ? `${text.slice(0, 30_000)}\n\n${hidden(fitting(result))}` : text.slice(0, 60_000);
 
