@@ -1256,18 +1256,32 @@ async fn evidence_that_was_taken_back_belongs_to_no_later_result() -> Result<()>
     Ok(())
 }
 
-/// Before 55 evidence was only words, and no result said how to try it.
+/// Before 56 evidence was only words, and no result said how to try it.
+#[tokio::test]
+async fn evidence_of_number_55_stays_and_new_one_can_show_a_file() -> Result<()> {
+    evidence_stays_from("PRAGMA user_version = 55;").await
+}
+
+/// Before 55 also no yes said how often to try.
 #[tokio::test]
 async fn evidence_of_number_54_stays_and_new_one_can_show_a_file() -> Result<()> {
+    evidence_stays_from(
+        "DROP TABLE went_on; ALTER TABLE beforehand DROP COLUMN tries;
+        ALTER TABLE runs DROP COLUMN reason; PRAGMA user_version = 54;",
+    )
+    .await
+}
+
+async fn evidence_stays_from(number: &'static str) -> Result<()> {
     let team = Team::open().await?;
     let worker = team.start(&team.phases[0]).await?;
     team.one.save(&worker, saving(0, "c0")).await?;
     let said = NewEvidence::said("It works", "I ran it", "Silence");
     assert_eq!(team.one.attach(&worker, said).await?, Attached::Done);
     let before = "DROP TABLE evidence_files; ALTER TABLE evidence DROP COLUMN point;
-        ALTER TABLE evidence DROP COLUMN chart; ALTER TABLE results DROP COLUMN how_to_try;
-        PRAGMA user_version = 54;";
+        ALTER TABLE evidence DROP COLUMN chart; ALTER TABLE results DROP COLUMN how_to_try;";
     sqlx::raw_sql(before).execute(&team.raw).await?;
+    sqlx::raw_sql(number).execute(&team.raw).await?;
     let store = Store::open(&team._dir.path().join("orchard.db")).await?;
     let evidence = async || -> Result<_> {
         let task = store.task("home", &team.task).await?.unwrap();

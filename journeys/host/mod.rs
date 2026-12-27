@@ -180,6 +180,12 @@ impl OwnerDesk for Desk {
         Ok(samples::pull_request())
     }
 
+    async fn changes(&self, phase: &str, of: &str, since: Option<&str>) -> Reply<Changes> {
+        let from = since.map(|since| format!(" since {since}"));
+        self.note(format!("changes {phase} {of}{}", from.unwrap_or_default()));
+        Ok(samples::changes())
+    }
+
     async fn panel(&self, address: &str) -> Reply<String> {
         match address {
             PANEL => Ok(A_PANEL.into()),
@@ -267,7 +273,6 @@ impl OwnerDesk for Desk {
         read phase_step(phase: &str, n: i64) -> AgentStep = samples::a_step();
         read lead_step(project: &str, n: i64) -> AgentStep = samples::a_step();
         read thread_step(thread: &str, n: i64) -> AgentStep = samples::a_step();
-        read changes(phase: &str, of: &str) -> Changes = samples::changes();
         read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
         read review_text(task: &str) -> ReviewText = samples::review_text();
         read thread(thread: &str) -> Thread = samples::thread(LeadStatus::Idle);

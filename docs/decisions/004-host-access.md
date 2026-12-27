@@ -52,6 +52,6 @@ The risks, and what is done about each:
 ## What a worker hears
 
 - **Handled is what the worker says,** and no proof. So the owner's notes and answers stay in the brief as `takenUp` until the owner accepts a result of that worker or a later one.
-- **A returned result is the first thing the next worker reads,** as `returned`, unless a new approval overtook it.
+- **A returned result is the first thing the next worker reads,** as `returned`, unless a new approval overtook it. The same place says when Orchard sent the work back by itself, and that no person wrote that.
 
 **A small contract checker** takes the place of a JSON Schema package with about 45 packages for a dozen keywords. It runs the same refused examples as [check-contracts.py](../../scripts/check-contracts.py). Replace it if a contract needs more.

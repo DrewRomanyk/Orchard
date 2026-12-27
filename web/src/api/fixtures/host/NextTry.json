@@ -1,0 +1,18 @@
+[
+  {
+    "is": "later",
+    "says": "Unit failed, and all 3 tries are used up."
+  },
+  {
+    "is": "again",
+    "says": "Unit failed, and all 3 tries are used up."
+  },
+  {
+    "is": "interrupted",
+    "says": "Unit failed, and all 3 tries are used up."
+  },
+  {
+    "is": "owner",
+    "says": "Unit failed, and all 3 tries are used up."
+  }
+]

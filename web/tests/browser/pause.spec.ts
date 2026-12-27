@@ -20,7 +20,7 @@ function approved({ mock }: Orchard, id: string): void {
   delete first!.blockedBy;
   for (const phase of later) phase.status = "blocked";
   task.requests = [];
-  task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: [first!.id], by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, says: "" };
+  task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: [first!.id], by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, tries: 0, triesUsed: 0, says: "" };
   task.startsBefore = { number: 1, holds: true };
 }
 
