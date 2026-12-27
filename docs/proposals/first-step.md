@@ -1,6 +1,6 @@
 # The first step: one change that repairs itself
 
-Step 1 of [one task, many changes](https://github.com/DrewRomanyk/Orchard/blob/docs/many-changes/docs/proposals/many-changes.md): what fails goes back to the agent, agents check and review by themselves, and the owner is asked once. Nothing of it is built. Drafts, one yes that also merges, and several changes come later.
+Step 1 of [one task, many changes](many-changes.md): what fails goes back to the agent, agents check and review by themselves, and the owner is asked once. Nothing of it is built. Drafts, one yes that also merges, and several changes come later.
 
 **A try** begins when Orchard sends work back after a no, and ends with the next result. The first build is none. A change has three, shared by its checks and its reviewers.
 
