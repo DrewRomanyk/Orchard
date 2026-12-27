@@ -17,6 +17,7 @@ use crate::{
     events::HostEvent,
     initiatives::open_for,
     left_out::{ends, is_left_out},
+    own_words::DECIDED,
     read::HowToTry,
     requests::GoesOn,
     reviews::is_of_pull_request,
@@ -26,10 +27,6 @@ use crate::{
     who_accepts::in_force,
     workers::{Progress, Saving, Worker, ended_with, is_active, save_in},
 };
-
-/// The key of a note that says why the owner decided something. It is on record with the decision, so it
-/// stays as it is.
-const DECIDED: &str = "decided";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Finished {

@@ -67,7 +67,7 @@ test("words that come too late stay with the owner, and the message stays as the
   await expect(mine(page, "Think long")).toContainText(/The agent got it at/);
   await expect(page.getByRole("textbox", { name: "Your message" })).toHaveValue("Think short about this");
   await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("An agent has the earlier words already. Copy these into a new message.");
-  await page.getByRole("button", { name: "Leave it as it was" }).click();
+  await page.getByRole("button", { name: "Throw these away" }).click();
   await expect(page.getByRole("textbox", { name: "Your message" })).toHaveCount(0);
   await expect(mine(page, "Think long").getByRole("button")).toHaveCount(0);
   expect(orchard.sent()).toEqual([]);
@@ -86,4 +86,89 @@ test("a message that another tab changed is read again before it gets other word
   await page.getByRole("button", { name: "Change it" }).click();
   await expect(mine(page, "Think short about this")).toBeVisible();
   expect(orchard.sent().at(-1)!.body).toMatchObject({ was: "Think twice about this", text: "Think short about this" });
+});
+
+test("a second tap at the place of Send never lands on the Stop that came beside it", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  orchard.mock.threads.ends(one, "stopped");
+  await orchard.open("threads/h3");
+  const start = page.getByRole("button", { name: "Send it now" });
+  await expect(start).toBeEnabled();
+  await expect(page.locator("[data-moved]")).toHaveCount(0);
+  const { x, y, height } = (await start.boundingBox())!;
+  await page.mouse.click(x + 12, y + height / 2);
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+  const at = (await stop.boundingBox())!;
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await expect(page.getByText("The page had just moved this button, so nothing was sent.")).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/threads/h3/messages"]);
+});
+
+test("Interrupt stays chosen as long as the words, and becomes a start only if the owner says so", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  await orchard.open("threads/h3");
+  const box = page.getByRole("textbox", { name: "Write back" });
+  await box.fill("Leave that and look at the test");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await page.goto(`${orchard.url}#/threads/h1`);
+  await expect(page.locator("h1")).toHaveText(/^Should a finished task/);
+  await page.goto(`${orchard.url}#/threads/h3`);
+  await expect(box).toHaveValue("Leave that and look at the test");
+  await expect(page.getByRole("radio", { name: "Interrupt" })).toBeChecked();
+  orchard.mock.threads.ends(one, "finished");
+  orchard.mock.changed([], [], [one.id]);
+  await expect(page.getByText("You chose Interrupt, and the agent has ended.")).toBeVisible();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await box.press("Enter");
+  await audit(page);
+  const messages = () => orchard.sent().filter(({ path }) => path.endsWith("/messages"));
+  expect(messages()).toEqual([]);
+  await page.getByRole("button", { name: "Send it as a new message" }).click();
+  await box.fill("Leave that and look at the test");
+  await send(page).click();
+  await expect(box).toHaveValue("");
+  expect(messages().map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Leave that and look at the test", working: false })]);
+});
+
+test("a new wording stays with the owner when its message is taken back elsewhere, or a worker has dealt with it", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  await orchard.open("threads/h3");
+  await page.getByRole("textbox", { name: "Write back" }).fill("Never mind the tests");
+  await send(page).click();
+  await mine(page, "Never mind the tests").getByRole("button", { name: "Change", exact: true }).click();
+  const wording = page.getByRole("textbox", { name: "Your message" });
+  await wording.fill("Never mind the slow tests");
+  Object.assign(one.talk.at(-1)!, { text: "", state: "answered", fate: { state: "taken_back", mayChange: false, mayTakeBack: false } });
+  orchard.mock.changed([], [], [one.id]);
+  await expect(page.getByText(/^You took a message back/)).toBeVisible();
+  await expect(wording).toHaveValue("Never mind the slow tests");
+  await expect(page.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("The message that you were changing does not wait any more. Copy these words into a new one.");
+  await page.getByRole("button", { name: "Throw these away" }).click();
+  await expect(wording).toHaveCount(0);
+
+  // On the page of the task, without its conversation.
+  const [phase] = orchard.mock.phase("t-pays-review");
+  phase.waiting = [{ id: "m7", kind: "note", text: "Louder", at: new Date().toISOString(), fate: { state: "waits", mayChange: true, mayTakeBack: true } }];
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await wording.fill("Softer");
+  phase.waiting = [];
+  orchard.mock.changed(["t-pays"]);
+  await expect(page.getByText("On its way to the worker")).toHaveCount(0);
+  await expect(wording).toHaveValue("Softer");
+});
+
+test("an older message that is not among the newest is never said to be read", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  const [first] = one.talk;
+  one.talk.push(...Array.from({ length: 100 }, (_, i) => ({ ...first!, n: first!.n + i + 1, text: "", state: "answered" as const, fate: { state: "taken_back" as const, mayChange: false, mayTakeBack: false } })));
+  await orchard.open("threads/h3");
+  await expect(page.getByText(/^You took a message back/).last()).toBeVisible();
+  await expect(async () => {
+    await page.mouse.move(600, 300);
+    await page.mouse.wheel(0, -20_000);
+    await expect(mine(page, "Think long")).toBeVisible({ timeout: 500 });
+  }).toPass();
+  await expect(mine(page, "Think long")).not.toContainText("Read");
 });

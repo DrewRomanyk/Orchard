@@ -1122,7 +1122,10 @@ export class Mock {
     if (kind === "phases" && part === "notes" && more === "change") {
       const [phase, task] = this.phase(id);
       if (!repeat) this.#reword(phase.waiting.find((one) => one.id === (body as T.ChangeWords).message), body, [task.id], [task.projectId]);
+      // Another wording is another note, or a tap that starts a worker could rest on the old one.
+      const { message, text } = body as T.ChangeWords;
       phase.waiting = phase.waiting.filter(({ fate }) => fate?.state !== "taken_back");
+      if (!repeat && text !== undefined) phase.waiting = phase.waiting.map((one) => (one.id === message ? { ...one, id: randomUUID() } : one));
       return this.#full(task);
     }
     if (kind === "previews" || kind === "phases" && part === "preview") return this.#preview(kind === "phases" ? id : undefined, body);

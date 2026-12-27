@@ -6,7 +6,7 @@ import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
-import { Became, Reword, type Rewords } from "../talk/Own.tsx";
+import { Became, LateWording, Reword, type Rewords } from "../talk/Own.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -52,7 +52,10 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 }
 
 /** The messages that a phase's worker has not dealt with yet. */
-export const Waiting = ({ phase, task, title }: { phase: Phase; task: Task; title: string }) => <Told messages={phase.waiting} title={title} of={phase} rewords={notesOf(phase, task)} />;
+export const Waiting = ({ phase, task, title }: { phase: Phase; task: Task; title: string }) => {
+  const rewords = notesOf(phase, task);
+  return <><Told messages={phase.waiting} title={title} of={phase} rewords={rewords} /><LateWording to={rewords} here={phase.waiting.map(({ id }) => id)} /></>;
+};
 
 /** What was said to a phase, whole and in order. */
 function Told({ messages, title, of, rewords, children }: { messages: Message[]; title: string; of: Phase; rewords?: Rewords; children?: ReactNode }) {

@@ -8,6 +8,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    events::HostEvent,
     talk::Talk,
     values::json,
 };
@@ -36,7 +37,7 @@ pub struct Fate {
 
 impl Fate {
     /// By the word that a query has for it. `begins` waits too, and a thread begins with it. `stays`
-    /// waits, and is the reason of a decision.
+    /// waits, and somebody else has it: it is the reason of a decision, or a Lead read it with its thread.
     pub(crate) fn named(name: &str, given: Option<String>) -> Self {
         Self {
             state: match name {
@@ -119,14 +120,15 @@ impl Store {
             None if fate.may_change && !fate.may_take_back => {
                 return Ok(Refusal::ThreadBegins.into());
             }
+            _ if !fate.may_change && fate.at.is_some() => return Ok(Refusal::AlreadyGiven.into()),
             _ if !fate.may_change => return Ok(Refusal::Outdated.into()),
             _ => {}
         }
         match (of, says) {
-            (OwnWords::Phase(_), Some(says)) => {
-                reword_note(&mut tx, tap.space, message, says).await?;
-            }
-            (OwnWords::Phase(_), None) => {
+            (OwnWords::Phase(phase), says) => {
+                if let Some(says) = says {
+                    note_again(&mut tx, tap, phase, message, says).await?;
+                }
                 sqlx::query("UPDATE deliveries SET state='withdrawn' WHERE space=? AND id=?")
                     .bind(tap.space)
                     .bind(message)
@@ -243,32 +245,53 @@ async fn in_phase(
     Ok(found.map(|(says, fate, given)| (says, Fate::named(&fate, given))))
 }
 
-/// The page hears of a change of its delivery and not of one of the event.
-async fn reword_note(
+/// Another wording is another note. A tap that starts a worker names the notes that were on screen, so
+/// one from a page with the old words is refused.
+async fn note_again(
     tx: &mut SqliteConnection,
-    space: &str,
+    tap: Tap<'_>,
+    phase: &str,
     delivery: i64,
     says: &str,
 ) -> Result<()> {
-    sqlx::query(
-        "UPDATE events SET value=? WHERE space=? AND seq=(SELECT seq FROM deliveries WHERE id=?)",
+    let (artifact, revision): (String, String) = sqlx::query_as(
+        "SELECT e.artifact, e.revision FROM deliveries d JOIN events e USING(space,seq)
+        WHERE d.space=? AND d.id=?",
     )
-    .bind(says)
-    .bind(space)
+    .bind(tap.space)
     .bind(delivery)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await?;
-    sqlx::query("UPDATE deliveries SET state=state WHERE id=?")
-        .bind(delivery)
-        .execute(tx)
-        .await?;
-    Ok(())
+    let note = HostEvent {
+        artifact: &artifact,
+        kind: NOTE,
+        revision: &revision,
+        key: "",
+        value: says,
+        author: tap.owner,
+    };
+    note.send(tx, tap.space, phase).await
 }
+
+/// The key of a note that says why the owner decided something. It is on record with the decision, so it
+/// stays as it is.
+pub(crate) const DECIDED: &str = "decided";
 
 /// Data from before Orchard wrote down when an agent got a message. What an agent can have got
 /// already is not the owner's to change any more. For a note that waits again nobody knows, so every
-/// run that ended after it was written counts.
+/// run that ended after it was written counts. Nor does it say which notes were the reason of a decision,
+/// so all that wait stay as they are.
 pub(crate) async fn given_before(tx: &mut SqliteConnection, table: &str) -> Result<()> {
+    if table == "deliveries" {
+        sqlx::query(
+            "UPDATE events SET key=? WHERE kind=? AND connection IS NULL AND key='' AND seq IN (
+                SELECT seq FROM deliveries WHERE state='pending')",
+        )
+        .bind(DECIDED)
+        .bind(NOTE)
+        .execute(&mut *tx)
+        .await?;
+    }
     sqlx::query(match table {
         "deliveries" => {
             "UPDATE deliveries SET given='' WHERE state IN ('leased','done')
@@ -279,7 +302,11 @@ pub(crate) async fn given_before(tx: &mut SqliteConnection, table: &str) -> Resu
         "lead_messages" => {
             "UPDATE lead_messages SET given='' WHERE speaker='owner' AND generation IS NOT NULL"
         }
-        _ => "UPDATE thread_messages SET given='' WHERE speaker='owner' AND generation IS NOT NULL",
+        _ => {
+            "UPDATE thread_messages SET given='' WHERE speaker='owner' AND (generation IS NOT NULL
+            OR EXISTS (SELECT 1 FROM thread_handovers h WHERE h.space=thread_messages.space
+                AND h.phase=thread_messages.phase AND h.newest>=thread_messages.seq))"
+        }
     })
     .execute(tx)
     .await?;

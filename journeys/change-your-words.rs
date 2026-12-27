@@ -307,6 +307,43 @@ async fn a_message_to_the_lead_goes_back_with_the_thread_it_handed_over() -> Res
     Ok(())
 }
 
+/// A Lead gets a whole thread with a message, also what no agent of the thread got yet.
+#[tokio::test]
+async fn words_that_a_lead_read_with_their_thread_stay() -> Result<()> {
+    let thread = InThread::begin("Why is it slow?").await?;
+    let store = &thread.desk.store;
+    let project = &thread.desk.project;
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let second = thread.write(tap(), Some("Only at night")).await?;
+    let third = thread.write(tap(), Some("Never mind")).await?;
+    let with = UpTo {
+        thread: &thread.id,
+        newest: second,
+    };
+    let word = Word {
+        says: "Plan it",
+        thread: Some(with),
+    };
+    let shown = TalkShown::default();
+    let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
+    let lead = done(wrote.await?).unwrap();
+    assert_eq!(to_waits(&thread.fate(second).await?), WAITS);
+    let read = store.talk_for_lead(&lead.worker, 20).await?.unwrap();
+    assert_eq!(read.threads[0].lines.len(), 2);
+    for (seq, was) in [(second - 1, "Why is it slow?"), (second, "Only at night")] {
+        let refused = thread.changes(seq, was, Some("Other words")).await?;
+        assert_eq!(refused, Refusal::AlreadyGiven.into());
+    }
+    let refused = thread.changes(second, "Only at night", None).await?;
+    assert_eq!(refused, Refusal::AlreadyGiven.into());
+    // The agent of the thread did not get it, and the Lead did not get the last one.
+    let fate = thread.fate(second).await?;
+    assert_eq!(to_waits(&fate), (FateState::Waits, false, false));
+    done(thread.changes(third, "Never mind", None).await?);
+    Ok(())
+}
+
 struct OnTask {
     desk: Desk,
     task: String,
@@ -383,6 +420,10 @@ async fn a_note_can_change_until_the_worker_gets_it() -> Result<()> {
     assert!(told.contains(&on.task), "every open page hears of it");
     let refused = on.change(id, "Louder", None).await?;
     assert_eq!(refused, Refusal::Outdated.into());
+    // A tap that starts a worker names what was on screen, so other words need another name.
+    let new = on.messages().await?.0[0].id;
+    assert_ne!(new, id);
+    let id = new;
     let second = on.note("And twice", 1, true).await?;
     done(on.change(second, "And twice", None).await?);
     let refused = on.change(second, "And twice", Some("Back")).await?;
@@ -569,6 +610,7 @@ async fn data_of_number_57_never_claims_that_nobody_got_a_message() -> Result<()
         to_waits(note.fate.as_ref().unwrap())
     };
     assert_eq!(of(got), (FateState::Unsure, false, false));
-    assert_eq!(of(new), WAITS);
+    // It can be why a result went back. Those notes had no mark then.
+    assert_eq!(of(new), (FateState::Waits, false, false));
     Ok(())
 }

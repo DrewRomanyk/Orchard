@@ -17,7 +17,7 @@ import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
 import { Agent } from "./Agent.tsx";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
-import { Became, Reword, type Rewords } from "./Own.tsx";
+import { Became, LateWording, Reword, type Rewords } from "./Own.tsx";
 import { Chunks, Message, Opened, titleOf, Work } from "./Steps.tsx";
 import { Time } from "./Time.tsx";
 
@@ -66,10 +66,14 @@ function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
     keep((before) => (before[0]?.n === first.n ? prepend(before, page) : before));
     return true;
   };
-  // Only the newest messages say how they stand now. What an older one said may be over.
+  // Only the newest messages say how they stand now. What an older one said may be over, so the page claims nothing about it.
   const said = useMemo(() => {
     const now = new Set(live);
-    return all.map((one): Line => (now.has(one) || one.state === undefined ? one : { ...one, state: "answered", ...(one.fate && { fate: { ...one.fate, state: one.fate.state === "taken_back" ? "taken_back" : "read", mayChange: false, mayTakeBack: false } }) }));
+    return all.map((one): Line => {
+      if (now.has(one) || one.state === undefined) return one;
+      const { fate, ...rest } = one;
+      return { ...rest, state: "answered", ...(fate && ["read", "taken_back"].includes(fate.state) && { fate }) };
+    });
   }, [all, live]);
   // Notes to a worker have no older ones, and one that is gone was taken back.
   return { all: path === undefined ? live : said, begins: begins || path === undefined, older };
@@ -125,6 +129,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
               {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
               {!list.length && !atWork && !waiting.length && <p className="text-muted-foreground">Nothing yet.</p>}
               {waiting.map((one) => <Owner key={one.id ?? one.n} message={one} to={to} />)}
+              {to.rewords && <LateWording to={to.rewords} here={said.all.flatMap((one) => (one.fate && one.fate.state !== "taken_back" ? [one.id ?? `${one.n}`] : []))} />}
             </div>
             {room.length > 0 && (
               <Fold open={run?.ending === "failed" || run?.ending === "lost"} title={`What the program in the closed room printed (${allLines ? "" : "the last "}${count(room.length, "line")})`}>

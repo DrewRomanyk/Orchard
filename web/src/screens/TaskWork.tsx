@@ -67,7 +67,7 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
-  const { off, ways } = useWays(account);
+  const { off, ways } = useWays(`note ${phase.id}`, account, true);
   return (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />

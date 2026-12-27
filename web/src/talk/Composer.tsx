@@ -109,7 +109,7 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
   ways?: ReactNode; undo?: () => void; waits?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text" | "told"> & { set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
+    <div data-slot="words" className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
       <Textarea id={id} rows={1} aria-label={label} placeholder={placeholder} disabled={busy || told !== undefined} value={text} onChange={(event) => set(event.target.value || undefined)}
         className="max-h-[40dvh] min-h-9 touch:min-h-touch resize-none border-0 bg-transparent px-2 py-1.5 text-lg outline-none"
         onKeyDown={(event) => {
@@ -144,7 +144,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const unsure = useUnsure(to.talk);
   const sending = useSending(to.talk);
   const tap = useRef<HTMLButtonElement>(null);
-  const { off, ways } = useWays(send.payer.account);
+  const { off, ways } = useWays(written.key, send.payer.account, to.atWork, written.text.trim() !== "");
   // The answer to a tap can be lost. What it wrote is then in the conversation, and nothing is left to send.
   const arrived = told !== undefined && !change.busy && talk?.some(({ n, from, text }) => from === "owner" && n > told.newest && text === told.text);
   useEffect(() => {
@@ -161,7 +161,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const below = send.without === undefined && send.thread === undefined;
   return (
     <section aria-label={`Write to the ${to.is}`}>
-      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={tools} ways={to.atWork && ways} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
+      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={tools} ways={ways} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
         {below && to.atWork && <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />}
         <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} way={off} {...(done && { done })} {...send} />
@@ -187,7 +187,7 @@ interface Sending {
   change: Change;
   tap: RefObject<HTMLButtonElement | null>;
   off?: string | undefined;
-  /** Why the words cannot go to an agent at work in the way that the owner chose. The choice says it already. */
+  /** Why the words cannot go to an agent at work in the way that the owner chose. The field says it already. */
   way?: string | undefined;
   /** The ID of what says which files go out with it, if the agent gets any. */
   reads?: string | undefined;
@@ -225,8 +225,8 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     thread: (was, now) => (idle || was?.newest === now?.newest ? undefined : "the thread, which has a new message"),
   });
   const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? without ?? "Write your message first."
-    : !starts ? way
-    : (account && notReady(account)) ?? payer.off ?? not);
+    : way ?? (!starts ? undefined
+    : (account && notReady(account)) ?? payer.off ?? not));
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text ? undefined : "Send it now";
   return (

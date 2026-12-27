@@ -155,8 +155,9 @@ impl Talk {
         };
         let first = match self {
             Self::Lead => "",
+            // A Lead can have it that got the thread with a message.
             Self::Thread => {
-                "WHEN m.seq=(SELECT min(b.seq) FROM thread_messages b
+                "WHEN m.given IS NOT NULL THEN 'stays' WHEN m.seq=(SELECT min(b.seq) FROM thread_messages b
                     WHERE b.space=m.space AND b.phase=m.phase) THEN 'begins'"
             }
         };

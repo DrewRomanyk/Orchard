@@ -601,8 +601,8 @@ test("a tap to the Lead that rests on something older is refused after a lost an
   mock.leavesAtTap = true;
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect(field).toBeDisabled();
-  // Brought back sooner, the browser would send the tap once more by itself.
-  await expect(page.getByText("Off until Orchard answers again.")).toBeVisible();
+  // Brought back sooner, the browser would send the tap once more by itself. Stop says it too, only for a screen reader.
+  await expect(page.getByText("Off until Orchard answers again.").last()).toBeVisible();
   mock.leadReplies("prj-orchard", "I am done.");
   free = new Promise((done) => (go = done));
   mock.up = true;

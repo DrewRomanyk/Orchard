@@ -495,6 +495,17 @@ pub(crate) async fn read_for_lead(
             .bind(&with.thread)
             .execute(&mut *tx)
             .await?;
+            // The Lead works from these words, so they stay, also those that no agent of the thread got.
+            sqlx::query(
+                "UPDATE thread_messages SET given=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                WHERE space=?1 AND phase=(SELECT phase FROM threads WHERE space=?1 AND id=?2)
+                AND speaker='owner' AND seq<=?3 AND given IS NULL AND answer IS NULL",
+            )
+            .bind(&lead.space)
+            .bind(&with.thread)
+            .bind(newest)
+            .execute(&mut *tx)
+            .await?;
         }
         threads.push(ThreadForLead {
             thread: with.thread.clone(),
