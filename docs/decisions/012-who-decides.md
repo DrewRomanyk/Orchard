@@ -75,7 +75,7 @@ Also with `lead`:
 3. A check failed, is missing or still runs. Accepting despite a check is the owner's alone. After a failed one the filled button asks for changes, and accepting stands beside it (2026-12-26).
 4. The Lead wrote any part of it, or nobody can tell who did.
 5. Saying yes to a design would close an open question that only the owner can answer.
-6. A run that started by itself made it. So a phase has either a start by itself or a yes of the Lead.
+6. A run that started by itself made it. So a phase has either a start by itself or a yes of the Lead. A try is such a run too.
 7. The Lead hands it up, cannot run, or did not decide [within 15 minutes](../../crates/core/src/lead.rs). An idle Lead is never a yes.
 8. It is [the review of a pull request](016-review-of-others.md#the-code-of-somebody-else), whose author can steer what the reviewer says.
 
@@ -130,9 +130,11 @@ The owner chooses the command of a check, but what it runs lies in the repositor
 
 ### The "no" of the Lead
 
-**The Lead writes the words, and the owner sends them.** When it leaves a result to the owner, it can add what is wrong, where, and how one sees that it is repaired. "Send back" has these words in its field, marked as the Lead's. The same tap lets the phase go on, so each repair has a tap of the owner.
+**Only a check sends work back without a tap,** and only as often as [the owner's yes](003-dispatch.md#a-failed-check-goes-back) says. A result that goes back that way is not offered to the Lead. Accepting stays a decision.
 
-If a repair may ever start without a tap, the Lead needs a "no" of its own. Then it covers only what the Lead could also accept, the same commit goes to the owner, and so does the third "no" in a row.
+**The Lead writes the words, and the owner sends them.** When it leaves a result to the owner, it can add what is wrong, where, and how one sees that it is repaired. "Send back" has these words in its field, marked as the Lead's. The same tap lets the phase go on, so each repair that the Lead asks for has a tap of the owner.
+
+If a repair in the words of the Lead may ever start without a tap, the Lead needs a "no" of its own. Then it covers only what the Lead could also accept, the same commit goes to the owner, and so does the third "no" in a row.
 
 ## Ready, merge and deploy, later
 

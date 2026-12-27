@@ -113,9 +113,9 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const artifacts: Opens = { chosen: artifact, open: openArtifact, to: toArtifact };
 
   // What had the place of the page once opens beside it.
-  const moved = made && panelOf(made.what, made.phase, made.what === "changes" ? params.get("of") ?? undefined : undefined);
+  const moved = made && panelOf(made.what, made.phase, ...(made.what === "changes" ? [params.get("of") ?? undefined, params.get("since") ?? undefined] : []));
   useEffect(() => {
-    if (moved) go(address({ panel: moved, show: undefined, phase: undefined, of: undefined, artifact: undefined }), { replace: true });
+    if (moved) go(address({ panel: moved, show: undefined, phase: undefined, of: undefined, since: undefined, artifact: undefined }), { replace: true });
   }, [moved]);
   // An address leads to its part, also from a link on this page. Back has a place of its own.
   const place = JSON.stringify([leads, named?.id, params.get("rev"), params.get("read")]);

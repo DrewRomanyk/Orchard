@@ -94,6 +94,8 @@ export function Long({ since }: { since: string }) {
 /** What happens right now. `item` is about a worker, or about a question or a result that the Lead looks at. */
 export function Now({ item: { section, kind, step, detail } }: { item: InboxItem }) {
   if (section === "waiting") return <>The Lead looks at its {kind}</>;
+  // A try says what it is about, and so does what comes before one.
+  if (!detail.startsWith("On ")) return <Inert text={detail} />;
   if (!step) return "Begins";
   return step.kind === "ran" ? <>Runs <Inert text={step.text} /></> : step.kind === "edited" ? <>Changes <Inert text={step.text} /></> : <><Inert text={detail.replace(/^On /, "")} />: <Quote text={step.text} /></>;
 }

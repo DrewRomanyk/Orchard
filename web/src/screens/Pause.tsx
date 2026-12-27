@@ -215,13 +215,14 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
   const box = useRef<HTMLElement>(null);
   useHandsOver(box, AFTER_PACE);
   const goes = task.phaseDetails.flatMap(({ name, goesOn }) => (goesOn?.holds ? [{ name, accountId: goesOn.accountId, stuck: goesOn.stuck !== undefined }] : []));
-  const starts = task.startsItself?.holds ? task.startsItself : undefined;
+  const starts = task.startsItself?.holds && task.startsItself.phaseIds.length > 0 ? task.startsItself : undefined;
+  const back = task.phaseDetails.filter(({ tries }) => tries?.next?.is === "again").map(({ name }) => name);
   const heard = useRead(held ? paths.read.pausing(project.id) : undefined).value?.goesOn.filter(({ taskId }) => taskId === task.id);
   // Before the Host says whether such a phase goes on by itself, nobody can say that nothing starts.
   const waited = task.phaseDetails.some(({ waitsFor }) => waitsFor?.ended !== undefined);
-  const shown = useShown({ pause: paused.number, pace: task.pace, goes: held && goes, heard }, {
+  const shown = useShown({ pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard }, {
     heard: (was, now) => (was && now && now.some(({ phaseId }) => !was.some((one) => one.phaseId === phaseId)) ? "what goes on then" : undefined),
-    pause: "the pause", pace: "what you said about this task while its project is paused", goes: "what goes on after your answer",
+    pause: "the pause", pace: "what you said about this task while its project is paused", goes: "what goes on after your answer", back: "what goes back by itself",
   });
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="task-paused">
@@ -231,7 +232,8 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
             {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <Inert text={accountName(accounts, accountId)} />{stuck && ", once it can"}.</Fragment>)}
             {starts && <> What you approved to start by itself then starts with <Inert text={accountName(accounts, starts.accountId)} /> once it is ready.</>}
             {heard?.map(({ phaseId, name, accountId, detail }) => <Fragment key={phaseId}> What <Inert text={name} /> waited for has happened, so it then goes on with <Inert text={accountName(accounts, accountId)} />{detail !== undefined && ", once it can"}.</Fragment>)}
-            {!goes.length && !starts && !waited && " That tap starts nothing."}</p>
+            {back.map((name) => <Fragment key={name}> <Inert text={name} /> then goes back to its agent by itself for another try.</Fragment>)}
+            {!goes.length && !starts && !back.length && !waited && " That tap starts nothing."}</p>
         : <p><Inert text={project.name} /> is paused, but not for this task. You let it go on, or you started something in it.</p>}
       <Act change={change} shown={shown} onAct={({ pause, pace }) =>
         void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace }, {

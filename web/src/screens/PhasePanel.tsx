@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import * as paths from "../api/paths.ts";
 import type { Project, Task } from "../api/types.ts";
 import { Outside } from "../components/icons.tsx";
@@ -15,6 +16,7 @@ import { Result } from "./Result.tsx";
 import { ToMade } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Head } from "./TaskHead.tsx";
+import { Tried } from "./Tries.tsx";
 
 /** What one phase of a task asks of the owner, beside the list it was opened from. `of` is "t12.p34", and with a question "t12.p34.q56". */
 export function PhasePanel({ of }: { of: string }) {
@@ -41,7 +43,7 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
     // Whatever was decided, the list stays, and the panel says what came of it.
     open: () => focusOn("title-beside"),
   };
-  const result = phase?.result && <Result key={phase.id} result={phase.result} phase={phase} view={view} />;
+  const result = phase?.result && <Fragment key={phase.id}><Tried phase={phase} view={view} /><Result result={phase.result} phase={phase} view={view} /></Fragment>;
   return (
     <div className="@container flex min-h-full flex-col [--gutter:1rem]">
       <PanelTitle name={task.title} end={<a href={address()} aria-label="Open task" title="Open task" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}>{project ? <Inert text={project.name} /> : "Your decision"}</PanelTitle>

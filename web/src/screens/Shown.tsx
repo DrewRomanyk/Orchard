@@ -23,18 +23,19 @@ import { TalkOf } from "./TaskWork.tsx";
 
 export type Made = "talk" | "changes" | "checks";
 
-/** For the address of the panel. `of` is an exact commit or a set-aside ref. */
-export const panelOf = (what: Made, { taskId, id }: Pick<Phase, "taskId" | "id">, of?: string): string => [what, taskId, id, ...(of === undefined ? [] : [of])].join(".");
+/** For the address of the panel. `of` is an exact commit or a set-aside ref. With `since` it is only what one try changed, which stands there as Git writes a range. */
+export const panelOf = (what: Made, { taskId, id }: Pick<Phase, "taskId" | "id">, of?: string, since?: string): string => [what, taskId, id, ...(of === undefined ? [] : [since === undefined ? of : `${since}..${of}`])].join(".");
 
 /** Opens it beside the task. From what stands `beside` another page already, it opens the task with it. */
-export const ToMade = ({ what, phase, of, beside, ...props }: Omit<ComponentProps<"a">, "href"> & { what: Made; phase: Phase; of?: string | undefined; beside?: true | undefined }) =>
-  (beside ? <a {...props} href={href(["tasks", phase.taskId], { panel: panelOf(what, phase, of) })} /> : <PanelLink {...props} panel={panelOf(what, phase, of)} />);
+export const ToMade = ({ what, phase, of, since, beside, ...props }: Omit<ComponentProps<"a">, "href"> & { what: Made; phase: Phase; of?: string | undefined; since?: string | undefined; beside?: true | undefined }) =>
+  (beside ? <a {...props} href={href(["tasks", phase.taskId], { panel: panelOf(what, phase, of, since) })} /> : <PanelLink {...props} panel={panelOf(what, phase, of, since)} />);
 
 const NAMES: Record<Made, string> = { talk: "Conversation", changes: "Changes", checks: "Checks" };
 
 /** `of` is "t12.p34", and for changes "t12.p34.a41f09c2be70". */
 export function MadePanel({ what, of }: { what: Made; of: string }) {
   const [taskId = "", phaseId, ...rest] = of.split(".");
+  const [commit, since] = rest.join(".").split("..").reverse();
   const loaded = useRead(paths.read.task(taskId));
   const project = useRead(paths.read.projects).value?.find((one) => one.id === loaded.value?.projectId);
   const accounts = useAccounts().value;
@@ -49,7 +50,7 @@ export function MadePanel({ what, of }: { what: Made; of: string }) {
               <div className={`mx-auto grid w-full grid-cols-[minmax(0,1fr)] gap-4 px-(--gutter) pt-4 pb-10 ${what === "changes" ? "max-w-300" : "max-w-232"}`}>
                 {!phase ? <p>This step is not here any more.</p>
                   : what === "talk" ? <TalkOf phase={phase} task={task} accounts={accounts} />
-                  : what === "changes" ? <ChangesPage phase={phase} task={task} of={rest.length ? rest.join(".") : undefined} />
+                  : what === "changes" ? <ChangesPage phase={phase} task={task} of={commit || undefined} since={since} />
                   : <ChecksPage phase={phase} task={task} project={project} />}
               </div>
               <DockPlace />
@@ -66,14 +67,15 @@ const Which = ({ on, children, ...to }: { on: boolean; phase: Phase; of?: string
 );
 
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
-function ChangesPage({ phase, of, task }: { phase: Phase; of: string | undefined; task: Task }) {
+function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | undefined; since: string | undefined; task: Task }) {
   const reviewed = task.review !== undefined;
   const runs = [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [run] : []));
   const aside = runs.find((run) => run.setAside!.ref === of);
   const newest = phase.save;
   const wanted = of ?? newest?.commit;
+  const tried = since === undefined ? undefined : phase.tries?.all.find((one) => one.from === since && one.to === of);
   const saved = wanted !== undefined && !aside;
-  const changes = useRead(wanted === undefined ? undefined : paths.read.changes(phase.id, wanted));
+  const changes = useRead(wanted === undefined ? undefined : paths.read.changes(phase.id, wanted, since));
   return (
     <>
       {runs.length > 0 && (
@@ -83,7 +85,8 @@ function ChangesPage({ phase, of, task }: { phase: Phase; of: string | undefined
         </div>
       )}
       {aside && <p className="note">Unfinished edits from after the last save. They may be half done. They are not part of any save, result or check, and the next worker does not get them.</p>}
-      {saved && newest && wanted !== newest.commit && (
+      {since !== undefined && <p className="note" role="status">This is only what {tried ? `try ${tried.n} of ${tried.of}` : "one try"} changed. <ToMade what="changes" phase={phase} of={of} className="text-primary">See all changes up to there</ToMade></p>}
+      {since === undefined && saved && newest && wanted !== newest.commit && (
         <p className="note" role="status">
           This is not the newest save. <ToMade what="changes" phase={phase} className="text-primary">See save {newest.number}</ToMade>
         </p>
@@ -94,7 +97,7 @@ function ChangesPage({ phase, of, task }: { phase: Phase; of: string | undefined
             <>
               <p className="font-sans text-base text-muted-foreground">
                 From <code>{short(answer.from)}</code> to {aside ? "the edits set aside" : <code>{short(answer.to)}</code>}
-                {saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
+                {since === undefined && saved && wanted === newest?.commit && <>, save {newest.number}: <Quote text={newest.note} /></>}
               </p>
               {answer.files.length ? <Files changes={answer} reviewed={reviewed && !aside} /> : <p>No file changed.</p>}
             </>

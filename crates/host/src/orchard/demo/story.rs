@@ -91,6 +91,9 @@ struct ToDo {
     /// The owner went on after its first phase, without those that look at it once more.
     #[serde(default)]
     is_small: bool,
+    /// The owner let its first phase start by itself, and Orchard may send that back so often. Then the
+    /// task stands still only once nothing of that is left to do.
+    tries: Option<i64>,
     /// How far it is when the owner sees it first.
     to: Stand,
     /// The same for the small world that tests begin with. Without it, the task is not in there.
@@ -531,11 +534,17 @@ impl Visitor {
             return Ok(());
         }
         let account = self.account(&told.account);
-        let task = self.approve(task, account, to == Stand::Approved).await?;
+        let by_itself = to == Stand::Approved || told.tries.is_some();
+        let task = self.approve(task, account, by_itself, told.tries).await?;
         if to == Stand::Approved {
             return Ok(());
         }
-        self.start(&task, 0, account).await?;
+        if told.tries.is_some() {
+            self.wait(&task, 0, |phase| is_proposed(phase) && !goes_back(phase))
+                .await?;
+        } else {
+            self.start(&task, 0, account).await?;
+        }
         if to == Stand::Working {
             let begun = |phase: &Phase| match phase.status {
                 PhaseStatus::Working => phase.save.is_some(),
@@ -602,7 +611,13 @@ impl Visitor {
         task.requests.iter().any(open)
     }
 
-    async fn approve(&self, task: &Task, account: &str, by_itself: bool) -> Reply<Task> {
+    async fn approve(
+        &self,
+        task: &Task,
+        account: &str,
+        by_itself: bool,
+        tries: Option<i64>,
+    ) -> Reply<Task> {
         let project = &task.summary.project_id;
         let first = ByItself {
             starts_from: self.orchard.project_view(project).await?.starts_from(),
@@ -620,6 +635,7 @@ impl Visitor {
                 holds: false,
             },
             asks: None,
+            tries,
         };
         let approval = Approval {
             request_id: Self::tap(),
@@ -1101,6 +1117,12 @@ fn is_for_now(refusal: &Refusal) -> bool {
 fn is_checked(phase: &Phase) -> bool {
     let ended = |check: &Check| !matches!(check.state, CheckState::Waiting | CheckState::Running);
     phase.checks.iter().all(ended)
+}
+
+/// Orchard goes on with it by itself.
+fn goes_back(phase: &Phase) -> bool {
+    let next = phase.tries.as_ref().and_then(|tries| tries.next.as_ref());
+    next.is_some_and(|next| matches!(next.is, TryStep::Later | TryStep::Again))
 }
 
 /// The owner can decide about its result.

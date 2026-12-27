@@ -19,6 +19,7 @@ import { Reviews } from "./Review.tsx";
 import { StepBar } from "./StepBar.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Details } from "./TaskFacts.tsx";
+import { Tried } from "./Tries.tsx";
 
 export const CHANGES = "changes";
 
@@ -61,6 +62,8 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
       <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-5">
         {newer && !result && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : "It did not get to a result."} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
         {newer && <MadeRows phase={phase} commit={newer.commit} view={view} />}
+        {/* What it does now stands above, and with it what it tried before. */}
+        {["result", "done", "left_out"].includes(phase.status) && <Tried phase={phase} view={view} />}
         {result && <Result key={result.id} result={result} phase={phase} view={view} bar={bar} />}
         {!above && view.task.stage !== "dropped" && <Notes phase={phase} />}
         {!above && <Others of={view.task.requests.filter(({ phaseId }) => phaseId === phase.id)} task={view.task} />}

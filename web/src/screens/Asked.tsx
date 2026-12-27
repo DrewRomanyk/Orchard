@@ -21,6 +21,7 @@ import type { TaskView } from "./Task.tsx";
 import { useStanding } from "./TaskHead.tsx";
 import { Sent } from "./TaskSent.tsx";
 import { AtWork } from "./TaskWork.tsx";
+import { Tried } from "./Tries.tsx";
 import { TaskWaits } from "./Waits.tsx";
 import { Wishes } from "./Wish.tsx";
 
@@ -97,9 +98,10 @@ function ResultAsks({ phase }: { phase: Phase }) {
   const { result } = phase;
   if (!result || result.decision) return null;
   const lead = result.offer?.with === "lead";
+  const again = phase.tries?.next?.is === "again" ? phase.tries.next : undefined;
   return (
     <div>
-      <p className="font-semibold">{lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
+      <p className="font-semibold">{again ? <Inert text={again.says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
       <p className="text-muted-foreground">Commit <code>{short(result.commit)}</code>. <button type="button" className="link" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</button></p>
     </div>
   );
@@ -121,6 +123,7 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
       {first && <Question key={first.id} request={first} phase={phase} view={view} correcting={false} correct={() => undefined} />}
       {!dropped && <PhaseWaits phase={phase} />}
       {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}
+      {!decided && phase.status !== "left_out" && <Tried phase={phase} view={view} />}
       {phase.status === "result" && result}
       {!dropped && !asks && begins(phase) && <Begin phase={phase} view={view} />}
       {isRunning(phase) && !dropped && <AtWork phase={phase} view={view} />}

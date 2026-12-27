@@ -1,6 +1,7 @@
 import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact } from "../api/types.ts";
 import { counts, outside } from "./points.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
+import { isRunning } from "./words.ts";
 
 /** One step in a phase of the timeline. What a workflow calls a phase, one run of an agent with its result, is a step here. */
 export interface PhaseStep {
@@ -56,7 +57,11 @@ function designSteps({ design: { latest, publication, edit } }: Task): PhaseStep
 function buildSteps(task: Task, project: Project | undefined): PhaseStep[] {
   const way = wayOf(task, project).filter(({ at }) => at !== "design");
   return way.flatMap(({ at, key, word, is }): PhaseStep[] => {
-    if (typeof at !== "string") return [{ key, word, is, phase: task.phaseDetails.find(({ id }) => id === at.phase)! }];
+    if (typeof at !== "string") {
+      const phase = task.phaseDetails.find(({ id }) => id === at.phase)!;
+      const now = isRunning(phase) ? phase.tries?.all.at(-1) : undefined;
+      return [{ key, word, is, phase, ...(now && now.summary === undefined && { says: `Try ${now.n} of ${now.of}` }) }];
+    }
     if (at !== "pull-request") return at === "reviewers" ? [] : [{ key, word, is }];
     // What happens to it at GitHub stands on its own bar, so here it is one step until it is merged.
     const waits = way.some((one) => one.at === "reviewers" && one.is === "now");
