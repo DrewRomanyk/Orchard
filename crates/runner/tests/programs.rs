@@ -40,6 +40,7 @@ fn assignment(desk: &Desk) -> Assignment {
             args: vec![],
             tools: vec![],
         },
+        conversation: None,
         token: None,
         model: None,
         effort: None,

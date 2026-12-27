@@ -8,7 +8,7 @@
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
 use crate::{
-    adapter::{Answered, Ending, Exit, LogLine, Reader, Stream, WhyNot},
+    adapter::{Answered, Ending, Exit, Heard, LogLine, Reader, Stream, WhyNot},
     error::{Result, refused},
     guard::HOLDS,
     in_room::Inside,
@@ -119,6 +119,26 @@ impl Reader for Both {
 
     fn answered(&mut self) -> Option<Answered> {
         self.reader.answered()
+    }
+
+    fn conversation(&mut self) -> Option<String> {
+        self.reader.conversation()
+    }
+
+    fn asks_for(&mut self) -> Option<String> {
+        self.reader.asks_for()
+    }
+
+    fn heard(&self, line: &LogLine) -> Option<Heard> {
+        self.reader.heard(line)
+    }
+
+    fn shortened(&mut self) -> bool {
+        self.reader.shortened()
+    }
+
+    fn did_nothing(&self) -> bool {
+        self.reader.did_nothing()
     }
 
     fn besides(&mut self, over: bool) -> Vec<LogLine> {
