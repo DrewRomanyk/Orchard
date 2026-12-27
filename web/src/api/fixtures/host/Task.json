@@ -520,6 +520,31 @@
           }
         ],
         "taskId": "t-1",
+        "tries": {
+          "all": [
+            {
+              "at": "2026-12-21T22:20:00Z",
+              "because": "Unit failed",
+              "failed": [
+                {
+                  "attempt": 1,
+                  "name": "Unit",
+                  "output": "1 failed"
+                }
+              ],
+              "from": "c1",
+              "generation": 2,
+              "n": 1,
+              "of": 3,
+              "summary": "Repaired it.",
+              "to": "c2"
+            }
+          ],
+          "next": {
+            "is": "owner",
+            "says": "Unit failed, and all 3 tries are used up."
+          }
+        },
         "waiting": [
           {
             "at": "2026-12-21T22:20:00Z",
@@ -963,7 +988,9 @@
         "p-1"
       ],
       "says": "Build starts by itself with Codex once “Alarms” is merged.",
-      "stuck": "Codex has reached its limit for now."
+      "stuck": "Codex has reached its limit for now.",
+      "tries": 3,
+      "triesUsed": 1
     },
     "title": "Quiet hours",
     "updatedAt": "2026-12-21T22:20:00Z",

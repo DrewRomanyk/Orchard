@@ -34,6 +34,7 @@ use crate::{
     runs::{Ending, LogKind, NO_RESET, Process, SetAside},
     sendings::{SendingView, sending},
     threads::{CameFrom, came_from},
+    tries::{self, TriesView},
     values::{FACTS, PhaseFacts, from_json, is_for},
     workers::{Asks, Worker},
 };
@@ -384,6 +385,7 @@ pub struct PhaseSummary {
     pub run: Option<RunView>,
     /// The newest one that a reopened phase did not undo.
     pub result: Option<ResultView>,
+    pub tries: TriesView,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1675,12 +1677,17 @@ async fn phase_summaries(
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
+    let mut tried = tries::all(&mut *tx, space, task).await?;
     let mut tasks: BTreeMap<String, Vec<PhaseSummary>> = BTreeMap::new();
     for row in &rows {
         let id: String = row.try_get("phase")?;
+        let status = PhaseFacts::from(row, Some(look))?.status;
+        let yes = look.beforehand(row.try_get("task")?);
+        let had = tried.remove(&id).unwrap_or_default();
         let phase = PhaseSummary {
+            tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
             name: row.try_get("name")?,
-            status: PhaseFacts::from(row, Some(look))?.status,
+            status,
             told_at: row.try_get("told_at")?,
             run: runs.remove(&id),
             result: results.remove(&id),

@@ -11,8 +11,8 @@ use orchard_core::{
     same_agent::{Agent, LONGEST, Why},
 };
 use orchard_store::{
-    Asks, Conversation, Ending, LogKind, Named, Now, Order, Process, Reach::HostOnly, Replaced,
-    Store, Tap, WhoGoesOn, Worker,
+    Asks, Conversation, Ending, LogKind, Named, Now, Order, Process, Reach::HostOnly, Reason,
+    Replaced, Store, Tap, WhoGoesOn, Worker,
 };
 use sqlx::Result;
 
@@ -332,6 +332,32 @@ async fn the_model_that_was_asked_for_goes_on() -> Result<()> {
     Ok(())
 }
 
+/// A line that broke, a sign-in or a limit says nothing about the conversation.
+#[tokio::test]
+async fn whoever_had_no_connection_can_still_go_on() -> Result<()> {
+    for (reason, expected) in [
+        (Reason::Connection, Agent::Same),
+        (Reason::SignedOut, Agent::Same),
+        (Reason::Limit, Agent::Same),
+        (Reason::NotReached, Agent::New(Why::Stuck)),
+        (Reason::Crashed, Agent::New(Why::Stuck)),
+    ] {
+        let hosts = Hosts::open().await?;
+        let (_, next) = hosts.second().await?;
+        hosts.one.decide_agent(&next, ME).await?.unwrap();
+        let end = hosts
+            .one
+            .end_run_for(&next, Ending::Failed, Some(reason), "", None);
+        assert!(end.await?);
+        hosts.one.confirm_stopped(&next).await?;
+        hosts.one.set_aside(&next, None).await?;
+        let third = hosts.next(&next).await?;
+        let decided = hosts.one.decide_agent(&third, ME).await?.unwrap();
+        assert_eq!(decided.agent, expected, "{reason:?}");
+    }
+    Ok(())
+}
+
 /// One right to start, and two agents at most: the one that could not go on, and one new one.
 #[tokio::test]
 async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Result<()> {
@@ -418,16 +444,16 @@ async fn what_is_over_is_listed_until_it_is_gone() -> Result<()> {
     Ok(())
 }
 
-/// Data of number 54 had none. Its runs go on with a new agent, once.
+/// Data of number 55 had none. Its runs go on with a new agent, once.
 #[tokio::test]
-async fn data_of_number_54_gets_conversations() -> Result<()> {
+async fn data_of_number_55_gets_conversations() -> Result<()> {
     let hosts = Hosts::open().await?;
     let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
     hosts.over(&first, Ending::Stopped).await?;
     let next = hosts.next(&first).await?;
     let before = "DROP TABLE conversations; ALTER TABLE runs DROP COLUMN conversation;
         ALTER TABLE runs DROP COLUMN new_agent; ALTER TABLE deletions DROP COLUMN conversations;
-        PRAGMA user_version = 54;";
+        PRAGMA user_version = 55;";
     sqlx::raw_sql(before).execute(&hosts.raw).await?;
     let host = Host::open(&hosts.dir.path().join("orchard.db")).await?;
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")

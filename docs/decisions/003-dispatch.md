@@ -22,7 +22,7 @@ Balanced sends comments only from people the owner chose, nobody at first, and a
 
 **A comment is information, never permission,** whoever wrote it. The worker fixes what fits the approved design. The rest goes to the Lead, and to the owner where [only they decide](012-who-decides.md#what-always-goes-to-the-owner). Comments from the owner's own login follow the same setting, because agents post under it too. Orchard cannot tell whether a comment hides a change of the design. The review against the accepted cases has to catch that.
 
-**When a worker fails,** only one part of the system retries.
+**When a worker fails,** only one part of the system retries. This is about the run itself. A no to its work [can go back](#a-failed-check-goes-back).
 
 | What happened | Claude subscription | Other accounts, on Balanced |
 |---|---|---|
@@ -62,11 +62,11 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 
 **Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95), and made the usual way on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Start later” only accepts it. **Since 2026-12-26 the Lead's list of new tasks does the same with one tap,** for each design that the tap approves and also where the Lead suggested no start. “Accept, start later” starts nothing and pauses nothing. A design that is still a draft starts nothing, because approving it is a right of its own, and a list starts nothing without the owner's tap. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
 
-- **It holds for** the phases, the account, the model and the effort that it names, once each. It says which person is signed in, if the tool does. On a Claude subscription it needs that.
+- **It holds for** the phases, the account, the model and the effort that it names, once each, and for [the tries](#a-failed-check-goes-back) that stood beside it. It says which person is signed in, if the tool does. On a Claude subscription it needs that.
 - **It counts only for what was on screen:** the newest revision, the newest run of each phase, also a stopped one, the pause, the person and the branches that the project's work starts from. A page that could not read the project sends no such tap. The store compares all of it [at one place](../../crates/store/src/beforehand.rs), in the transaction of the tap. So a late tap from an old page brings nothing back.
 - **It ends** if the design, the account, the person, what the task waits for, or the project's base branch or branch outside changes, also to something stricter, if the task is dropped, or if the owner takes it back. Taking back “no limit” ends every yes that waits on that account. Whatever ended stays ended, also if the change is undone. Whatever runs goes on.
 - **Going back to an older copy ends all of them.** Only the newer data knows which ones were used or taken back since.
-- **It does not cover** a restart after a failure, a comment from somebody else, or sorting what comes in. A phase that had a worker already goes on once, from its save.
+- **It does not cover** a restart after a limit, a refusal, a crash or a stop, a comment from somebody else, or sorting what comes in. A phase that had a worker already goes on once, from its save.
 - **It starts like a tap on Start,** through [the same checks](../../crates/host/src/orchard/first.rs), with the budget of that moment. If something is in the way, such as a pause, a limit or a budget that nobody set, the approval is kept, the owner reads why, and Orchard tries again every minute. That a worker's end is not confirmed counts as such a reason after 15 seconds. No tool is asked meanwhile.
 - **It needs the merge that it waited for** in the commit that it would start from. If that is missing or [nobody can tell](../../contracts/waits/README.md#who-said-that-a-point-is-reached), the owner decides with a tap.
 - **The tool is asked right before the start and once more before the agent.** If it is signed in with a key by now, or gives no answer, nothing starts. If the second answer differs, the approval of this phase is used up although no agent ran. To give it back, Orchard would need a sure sign that nothing of the first worker ever ran.
@@ -75,6 +75,30 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 The rule is in [`core`](../../crates/core/src/beforehand.rs).
 
 **Each project has a usual agent,** which is an account, a model and an effort. It is only chosen already where the owner starts something, and permits nothing. The agent that a task or a phase had last wins over it. Without either, the page proposes the agent of the task in the project that changed last, or else the only one that can start (2026-12-26). That is nearly always the one that worked there last, but the list of tasks does not say when an agent worked, and any change of a task counts. The page only proposes it and promises no more. As long as a tool has not said whether it can start, no other one counts as the only one. It keeps that while the owner reads, because other tasks go on meanwhile. The button names the agent, and what the owner has to know about it stays open beside it. A project keeps only an agent that the owner took themselves. Where one was proposed, they have to tick that too.
+
+### A failed check goes back
+
+**Accepted on 2026-12-26 with [the first step](../proposals/first-step.md).** The owner's yes also says how often Orchard may send work back by itself after a no: 3 times at first, and 0 is as before. All phases of the yes share that number, and the page says how many runs it can lead to.
+
+| What ended | Then |
+|---|---|
+| A required check of a result failed, and all of them have ended | A try: the same phase goes on from its save, and reads what the check printed |
+| The agent ended without a result or a question | A try of the same phase |
+| The tries are used up, a check failed twice with the same words, or a try changed no file | The owner decides, and reads what failed each time and what each try changed |
+| A limit, a refusal, a sign-in, a stop, a crash, a lost run or a closed Orchard | Nothing. It is no try and says nothing about the work. |
+| A check was stopped or skipped, nobody knows how it ended, or another task ran another command under its name on the same commit | Nothing, as before |
+
+- **Only the last phase that changes files goes back for a check.** An earlier one can leave a failing test on purpose.
+- **“Tried” and “started” are one step.** The [store](../../crates/store/src/tries.rs) works out from the checks, the yes and the earlier tries what is due, does it again in the transaction that makes the worker, and counts there. So a crash neither loses nor doubles a try, and a tap of the owner at the same moment wins or loses as a whole.
+- **It is the same right.** All that ends the yes ends its tries, and they need the same person, budget and checks as every start. The yes now holds as long as a try is left, so the owner can take it back while its last phase works. That run goes on, and nothing comes after it.
+- **It can end while everything is accepted,** because the owner can open a phase again. And a run that works for another person ends it for good, also if the owner tapped that run.
+- **A run that was interrupted belongs to its try.** Whoever continues it uses up no other one.
+- **“Ask for changes” is no try,** and gives one more run after the last one.
+- **What Orchard sends back is no word of the owner.** The brief says that nobody read it, and what a check printed stands there as data.
+- **What the owner undid is no reason for a try.** If they open earlier work again, a run or a try of a later phase from before that says nothing any more. It only still counts as used.
+- **A yes from before, and a tap of an old page, have 0 tries.**
+
+The rule is in [`core`](../../crates/core/src/tries.rs), with a [journey](../../journeys/tries-again.rs).
 
 ### An answer lets its phase go on
 
@@ -93,7 +117,7 @@ The rule is in [`core`](../../crates/core/src/beforehand.rs).
 
 **The owner decided on 2026-12-26** that a workflow will say for each step whether the same agent goes on or a new one begins. No workflow says it yet. Until then the same one goes on wherever that is safe, and the page says which of the two it was, and why.
 
-- **It is no new right.** Each run still needs its own start. Folder, sandbox, rights, budget and the token for Orchard's tools are those of the new run. What a stranger's text said earlier in the conversation permits nothing later.
+- **It is no new right.** Each run still needs its own start, a tap or [a try](#a-failed-check-goes-back). Folder, sandbox, rights, budget and the token for Orchard's tools are those of the new run. What a stranger's text said earlier in the conversation permits nothing later.
 - **It goes on only within its phase,** with the same approved design, account, person and model. The effort can differ. The run before has to be proven over, and the agent must have read its whole assignment. Whatever Orchard does not know means a new agent.
 - **A phase that begins anew gets a new one,** and so does each review. [A maker still reviews nothing of its own](012-who-decides.md#what-makes-a-review-independent).
 - **It ends when it is long.** The limit is a guess and stands in the [rule](../../crates/core/src/same_agent.rs), the one place that decides all of this.

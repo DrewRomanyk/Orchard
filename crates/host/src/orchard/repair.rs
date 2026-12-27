@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use orchard_runner::{Attempt, CheckRoom, Recorded};
-use orchard_store::{Ending, LogKind, Loose};
+use orchard_store::{Ending, LogKind, Loose, Reason};
 use tokio::{task::JoinHandle, time::timeout};
 
 use super::{
@@ -115,7 +115,7 @@ impl Orchard {
 
     async fn settle_one(self, run: Loose) {
         let end = if run.active {
-            End::new(Ending::Lost, "Orchard stopped while this was running.")
+            End::new(Ending::Lost, "Orchard stopped while this was running.").because(Reason::Lost)
         } else {
             // Something else ended it before. If that is recorded already, it holds.
             End::new(Ending::Stopped, "It was stopped before Orchard ended.")

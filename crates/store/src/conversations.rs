@@ -49,7 +49,8 @@ const LAST: &str = "SELECT r.*, c.person, c.state='kept' AND c.read_brief=1
             AND c.session IS NOT NULL AS is_kept,
         c.session, p.redo_after>=r.generation AS begins_anew, w.stopped=1
             AND (r.aside_files IS NOT NULL OR r.process_group IS NULL) AS is_over,
-        r.ending='failed' AND r.limited_until IS NULL AND r.conversation<>r.generation
+        r.ending='failed' AND r.conversation<>r.generation
+            AND coalesce(r.reason,'') NOT IN ('limit','signed_out','connection')
             AND NOT EXISTS (SELECT 1 FROM reached e WHERE e.space=r.space AND e.phase=r.phase
                 AND e.generation=r.generation) AS was_stuck,
 c.model AS had,

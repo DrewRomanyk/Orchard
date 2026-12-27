@@ -22,7 +22,8 @@ use orchard_runner::{
     stop_hidden,
 };
 use orchard_store::{
-    Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, SetAside, Standing, Worker,
+    Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, Reason as Because, SetAside,
+    Standing, Worker,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -560,6 +561,8 @@ fn is_work(event: &Event) -> bool {
 /// How a run ended, for the store.
 pub struct End {
     pub ending: Ending,
+    /// Only [`Because::NoResult`] lets anything start again.
+    pub reason: Option<Because>,
     pub detail: String,
     pub limited_until: Option<i64>,
 }
@@ -568,8 +571,28 @@ impl End {
     pub fn new(ending: Ending, detail: impl Into<String>) -> Self {
         Self {
             ending,
+            reason: None,
             detail: detail.into(),
             limited_until: None,
+        }
+    }
+
+    pub fn because(self, reason: Because) -> Self {
+        Self {
+            reason: Some(reason),
+            ..self
+        }
+    }
+
+    pub fn stopped() -> Self {
+        Self::new(Ending::Stopped, "")
+    }
+
+    pub fn told(why: Why) -> Self {
+        let end = Self::new(Ending::Stopped, why.words());
+        match why {
+            Why::Closing => end.because(Because::Closed),
+            _ => end,
         }
     }
 }
@@ -638,7 +661,7 @@ impl Orchard {
         let ended = self.run(worker, account, who, told).await;
         let why = *told.borrow();
         match ended {
-            Ok(None) => (End::new(Ending::Stopped, why.map_or("", Why::words)), None),
+            Ok(None) => (why.map_or_else(End::stopped, End::told), None),
             Ok(Some((ended, process))) => {
                 let left = (!ended.stopped.confirmed)
                     .then_some(Remains::Process(process, ended.stopped.known));
@@ -652,7 +675,8 @@ impl Orchard {
                     detail += " You approved one start by itself, and this was it. The next one needs \
                                your tap.";
                 }
-                (End::new(Ending::Failed, detail), None)
+                let end = End::new(Ending::Failed, detail).because(Because::NotStarted);
+                (end, None)
             }
         }
     }
@@ -1135,30 +1159,44 @@ impl Orchard {
     /// What the end of a process says about the run.
     pub(super) async fn meaning(&self, worker: &Worker, exit: Exit, why: Option<Why>) -> End {
         match why {
-            Some(Why::NoTools) => return End::new(Ending::Failed, Why::NoTools.words()),
-            Some(why) => return End::new(Ending::Stopped, why.words()),
+            Some(Why::NoTools) => {
+                let end = End::new(Ending::Failed, Why::NoTools.words());
+                return end.because(Because::NotReached);
+            }
+            Some(why) => return End::told(why),
             None => {}
         }
         let reached =
             self.live.has_called(worker) || self.store.has_reached(worker).await.unwrap_or(true);
         match exit {
-            Exit::Stopped => End::new(Ending::Stopped, ""),
+            Exit::Stopped => End::stopped(),
             // Without Orchard's tools an agent can still talk and end well.
             Exit::Finished if !reached => {
                 End::new(Ending::Failed, "The agent never reached Orchard.")
+                    .because(Because::NotReached)
             }
             Exit::Finished => End::new(
                 Ending::Failed,
                 "It ended its turn without a result or a question.",
-            ),
+            )
+            .because(Because::NoResult),
             Exit::Failed {
                 failure,
                 sure,
                 detail,
             } => {
+                let reason = match failure {
+                    Failure::UsageLimit { .. } => Because::Limit,
+                    Failure::SignedOut => Because::SignedOut,
+                    Failure::PermissionDenied => Because::NotAllowed,
+                    Failure::Refusal => Because::Refused,
+                    Failure::Connection => Because::Connection,
+                    Failure::Unknown => Because::Crashed,
+                };
                 let (detail, limited_until) = self.failure(worker, failure, sure, &detail).await;
                 End {
                     ending: Ending::Failed,
+                    reason: Some(reason),
                     detail,
                     limited_until,
                 }
@@ -1201,12 +1239,13 @@ impl Orchard {
     ) -> Reply<()> {
         let End {
             ending,
+            reason,
             detail,
             limited_until,
         } = end;
         let detail = self.tokens.hide(&detail);
         // The first ending holds. This also fences, so nothing can be saved from here on.
-        let news = self.store.end_run(worker, ending, &detail, limited_until);
+        let news = (self.store).end_run_for(worker, ending, reason, &detail, limited_until);
         if news.await? && !detail.is_empty() {
             let kind = match ending {
                 Ending::Failed | Ending::Lost => LogKind::Problem,

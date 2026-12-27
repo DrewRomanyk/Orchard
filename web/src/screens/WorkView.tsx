@@ -8,7 +8,7 @@ import { Glyph } from "../frame/Glyph.tsx";
 import { useLines, type Waiting } from "../frame/lines.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { WORK, type Work } from "../frame/Sidebar.tsx";
-import { groupColor, groupOf, GROUPS, inWords, live, mergedColor, needing, phaseDot, unseenIn, type Group, type State } from "../frame/state.ts";
+import { beforeTry, groupColor, groupOf, GROUPS, inWords, live, mergedColor, needing, phaseDot, unseenIn, type Group, type State } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
@@ -280,6 +280,8 @@ export function What({ one: { task, state, group, about, needs }, tasks, artifac
   }
   if (group === "done") return state === "dropped" ? "Dropped" : <Inert text={withoutOf(task.phases).replace(/^, w/, "W")} />;
   if (about.some(({ section }) => section === "paused")) return "Its project is paused";
+  const goesBack = beforeTry(task, about);
+  if (goesBack !== undefined) return <Inert text={goesBack} />;
   const [first, ...more] = task.waits.filter((wait, i, all) => all.findIndex(({ on }) => on === wait.on) === i);
   if (!first) return task.phases.some(({ status }) => status === "waits") ? "For news" : null;
   const other = tasks.find(({ id }) => id === first.on)?.title;
@@ -295,7 +297,7 @@ function stepsOf({ task, state, about }: Shown) {
   if (needs.has(undefined)) needs.add(task.phases.find(({ status }) => status !== "done")?.id);
   const steps = task.phases.map((phase) => ({
     key: phase.id,
-    label: `${plain(phase.name)}: ${phaseWord[phase.status].toLowerCase()}`,
+    label: `${plain(phase.name)}: ${beforeTry({ phases: [phase] }, about) ?? phaseWord[phase.status].toLowerCase()}`,
     dot: phaseDot(phase, needs),
   }));
   const all = task.onlyReads ? steps : [...steps, { key: "merged", label: `Merged: ${state === "done" ? "done" : "not yet"}`, dot: mergedColor(state === "done") }];

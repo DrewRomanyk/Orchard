@@ -229,6 +229,10 @@ pub(super) fn refused(why: No) -> Refusal {
             let words = format!("{phase} has already started. Stop it there.");
             return Refusal::new(Problem::Blocked, words);
         }
+        No::TooManyTries => (
+            Problem::Invalid,
+            "Orchard sends work back 3 times at most. Choose a smaller number.",
+        ),
         No::NobodyNamed => (
             Problem::Blocked,
             "This tool does not say who is signed in at the moment. So nothing can start by itself \
@@ -1046,11 +1050,22 @@ impl OwnerDesk for Orchard {
         self.step_of(phase, n).await
     }
 
-    async fn changes(&self, phase: &str, of: &str) -> Reply<Changes> {
+    async fn changes(&self, phase: &str, of: &str, since: Option<&str>) -> Reply<Changes> {
         let task = self.task_view(&self.task_of(phase).await?).await?;
         // Only what this phase made can be looked at, whatever else is in Orchard's copy.
         let from = self.store.compared_with(SPACE, phase, of).await?;
         let from = from.ok_or_else(|| nothing_here("edits"))?;
+        let from = match since {
+            Some(since) => {
+                let all = task.summary.phases.iter().filter(|one| one.id == phase);
+                let mut tries = all.flat_map(|one| &one.tries.all);
+                let known = tries.any(|one| one.from == since && one.to.as_deref() == Some(of));
+                known
+                    .then(|| since.to_owned())
+                    .ok_or_else(|| nothing_here("try"))?
+            }
+            None => from,
+        };
         let copy = self.copy_of(&task.summary.project).await?;
         let from = match &task.review {
             // The reviewer's folder was not exactly the commit, and that was not its own edit.
@@ -1847,6 +1862,7 @@ impl OwnerDesk for Orchard {
             flags: &flags,
             usual: usual.as_ref().map(Option::as_ref),
             pause: accept.pause,
+            tries: accept.tries.unwrap_or(0),
         };
         let accepted = self.store.accept_proposal(tap, screen, &today);
         match accepted.await? {
@@ -1956,6 +1972,7 @@ impl OwnerDesk for Orchard {
                     pause: pause_shown(starts.pause, starts.pace),
                     keep: starts.keep == Some(true),
                     starts_from: &starts.starts_from,
+                    tries: starts.tries.unwrap_or(0),
                     ..self.by_itself(tap, account, who, &asks).await?
                 };
                 Some(by_itself)
@@ -1994,6 +2011,7 @@ impl OwnerDesk for Orchard {
                 before: starts_shown(&new.before),
                 pause: pause_shown(new.pause, new.pace),
                 starts_from: &new.starts_from,
+                tries: new.tries.unwrap_or(0),
                 ..starts.await?
             },
             publication: new.publication,

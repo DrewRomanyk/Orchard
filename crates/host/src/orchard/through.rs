@@ -13,7 +13,7 @@ use orchard_runner::{
     },
     this_start,
 };
-use orchard_store::{Ending, LogKind, Now, PluginAccount, PluginRun, Worker};
+use orchard_store::{Ending, LogKind, Now, PluginAccount, PluginRun, Reason, Worker};
 use tokio::{
     sync::watch,
     time::{Instant, sleep, sleep_until},
@@ -153,9 +153,13 @@ impl Orchard {
                     true => "Orchard could not go on with it.",
                     false => "It could not start.",
                 };
-                End::new(Ending::Failed, format!("{what} {}", refusal.message))
+                let reason = match begun.asked {
+                    true => Reason::Connection,
+                    false => Reason::NotStarted,
+                };
+                End::new(Ending::Failed, format!("{what} {}", refusal.message)).because(reason)
             }
-            _ => End::new(Ending::Stopped, why.map_or("", Why::words)),
+            _ => why.map_or_else(End::stopped, End::told),
         };
         let Begun { run, room, .. } = begun;
         (end, run.map(|run| Remains::Plugin(run, room)))

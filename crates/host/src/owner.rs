@@ -85,8 +85,9 @@ struct Would {
 }
 
 #[derive(Deserialize)]
-struct Of {
+struct Edits {
     of: String,
+    since: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -304,8 +305,9 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         ),
         read(
             "/api/phases/{id}/changes",
-            async |State(app): Host<D>, Path(id): Given, Query(edits): Query<Of>| {
-                app.desk.changes(&id, &edits.of).await.map(Json)
+            async |State(app): Host<D>, Path(id): Given, Query(edits): Query<Edits>| {
+                let since = edits.since.as_deref();
+                app.desk.changes(&id, &edits.of, since).await.map(Json)
             },
         ),
         read(

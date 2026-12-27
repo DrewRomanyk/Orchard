@@ -752,6 +752,10 @@ CREATE TABLE IF NOT EXISTS runs (
     asked_effort TEXT,
     -- As in `beforehand`, when the Host launched it. Empty also for a run from before this column.
     signed_in TEXT,
+    -- Why it ended without what it was for, see `Reason` in runs.rs. NULL if the owner or Orchard's
+    -- rules ended it, if nobody knows, and for a run from before this column.
+    reason TEXT CHECK (reason IN ('no_result', 'not_started', 'not_reached', 'limit', 'refused',
+        'not_allowed', 'signed_out', 'connection', 'crashed', 'closed', 'lost')),
     -- The run with which the conversation of this one's agent began: itself, or an earlier one if the
     -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and for a Lead,
     -- in a thread and before this column.
@@ -2222,6 +2226,9 @@ CREATE TABLE IF NOT EXISTS beforehand (
     without TEXT,
     -- What the owner took back, if `ended` is 'taken_back' and it was not this yes itself.
     because TEXT CHECK (because IN ('budget', 'starts_from')),
+    -- How often Orchard may send work back by itself after a no, for all its phases together. A yes
+    -- from before this column has none.
+    tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id),
     FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
 ) STRICT;
@@ -2237,6 +2244,25 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     PRIMARY KEY (number, phase),
     FOREIGN KEY (number) REFERENCES beforehand (number),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
+) STRICT;
+
+-- Each run that Orchard started after another one of the same phase, because the yes `number` still
+-- covered that. The run before it is the one with the generation before. `n` says which try of that yes
+-- it is, or is NULL if it is none. `failed` has the checks that failed then, as [name, attempt, output],
+-- because another run of a check takes its output away. Nothing changes a row later.
+CREATE TABLE IF NOT EXISTS went_on (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 1),
+    number INTEGER NOT NULL,
+    n INTEGER CHECK (n > 0),
+    because TEXT NOT NULL CHECK (because IN ('checks', 'no_result')),
+    failed TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(failed)),
+    PRIMARY KEY (space, phase, generation),
+    UNIQUE (number, n),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (number) REFERENCES beforehand (number),
+    CHECK ((because = 'checks') = (json_array_length(failed) > 0))
 ) STRICT;
 
 CREATE TRIGGER IF NOT EXISTS beforehand_insert AFTER INSERT ON beforehand BEGIN

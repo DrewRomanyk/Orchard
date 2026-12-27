@@ -116,7 +116,8 @@ desk! {
         /// The step of the line with this number, with all its texts.
         phase_step(phase: &str, n: i64) -> AgentStep;
         /// `of` is one exact commit or one ref of unfinished edits.
-        changes(phase: &str, of: &str) -> Changes;
+        /// `since` is where one of its tries began, and `of` then where that ended.
+        changes(phase: &str, of: &str, since: Option<&str>) -> Changes;
         /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
         /// other ones is refused.
         newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
@@ -439,7 +440,8 @@ macro_rules! told {
 told! {
     struct Brief {
         /// Says that the owner sent back or reopened the result of this phase, and where their note
-        /// is. That note is the order for this run, so it stands before everything else.
+        /// is. That note is the order for this run, so it stands before everything else. Or it says that
+        /// Orchard sent the work back by itself, and what failed. No person wrote that.
         #[serde(skip_serializing_if = "Option::is_none")]
         returned: Option<String>,
         /// The agent knows its assignment from its last run, and what is left out here.

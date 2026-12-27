@@ -25,6 +25,7 @@ mod run_for;
 pub mod same_agent;
 pub mod stack;
 pub mod touched;
+pub mod tries;
 pub mod wait;
 
 pub use run_for::RunFor;
