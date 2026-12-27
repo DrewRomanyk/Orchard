@@ -210,16 +210,88 @@ const TESTS = {
     const reading = await look(github, folder, [sha(3)]);
     assert.deepEqual([reading.fields.state, reading.contains[0].is, reading.more, reading.entries.length], ["runs", "yes", true, 30]);
     // Another one came between two pages, so the last of the first page comes twice.
-    github.troubles = [{ on: "POST /graphql", does: (own) => { const page = own(); github.deploy(sha(4), "QUEUED"); return page; } }];
+    const another = { on: "POST /graphql", does: (own) => { const page = own(); github.deploy(sha(4), "QUEUED"); return page; } };
+    github.troubles = [another];
     assert.deepEqual(await answers(github, folder, sha(3)), ["runs", "yes"]);
     github.say(three, "INACTIVE");
     assert.deepEqual(await answers(github, folder, sha(3)), ["taken_back", "no"]);
     for (let at = 0; at < 200; at++) github.deploy(sha(4), "QUEUED");
     github.requests = [];
     const [state, is] = await answers(github, folder, sha(3));
-    assert.deepEqual([state, is, github.requests.length], ["unknown", "cannot_tell", 3]);
+    // Three pages, and the first two once more.
+    assert.deepEqual([state, is, github.requests.length], ["unknown", "cannot_tell", 5]);
+    github.troubles = Array.from({ length: 12 }, () => another);
+    assert.equal((await seen(github, folder)).unknown, "The deployments changed each time while they were read. The next look tries again.");
     github.troubles = [{ on: "POST /graphql", does: () => undefined }, { on: "POST /graphql", does: () => ({ status: 502, body: "" }) }];
     assert.equal((await seen(github, folder)).unknown, "GitHub has a problem of its own (502).");
+  },
+
+  async "one that is too old to be read can have ended last"(folder) {
+    const github = new GitHub();
+    const old = github.deploy(sha(1));
+    for (let at = 0; at < 299; at++) github.deploy(sha(1), "QUEUED");
+    const three = github.deploy(sha(3), "SUCCESS");
+    assert.deepEqual(await answers(github, folder, sha(3), sha(4)), ["runs", "yes", "no"]);
+    github.say(old, "SUCCESS", { keeps: true });
+    assert.deepEqual(await answers(github, folder, sha(3), sha(4)), ["unknown", "cannot_tell", "cannot_tell"]);
+    github.say(three, "SUCCESS", { keeps: true });
+    assert.deepEqual(await answers(github, folder, sha(3)), ["runs", "yes"]);
+    github.deploy(sha(4), "FAILURE");
+    assert.deepEqual(await answers(github, folder, sha(3)), ["failed", "cannot_tell"]);
+  },
+
+  async "two pages of two moments tell nothing that was never so"(folder) {
+    const github = new GitHub();
+    github.page = 1;
+    const three = github.deploy(sha(3), "IN_PROGRESS");
+    const one = github.deploy(sha(1), "QUEUED");
+    // The first page still says that this one waits, and the second one that the other one is there.
+    github.troubles = [{ on: "POST /graphql", does: (own) => {
+      const page = own();
+      github.say(one, "SUCCESS");
+      github.say(three, "SUCCESS", { keeps: true });
+      return page;
+    } }];
+    const during = await answers(github, folder, sha(3));
+    github.troubles = [];
+    assert.deepEqual(during, await answers(github, folder, sha(3)));
+    assert.equal(during[1], "cannot_tell");
+  },
+
+  async "one that failed and waits again can still have left a part"(folder) {
+    const github = new GitHub();
+    github.deploy(sha(3), "SUCCESS");
+    const one = github.deploy(sha(1), "IN_PROGRESS", "FAILURE");
+    assert.deepEqual(await answers(github, folder, sha(3)), ["failed", "cannot_tell"]);
+    github.say(one, "QUEUED");
+    assert.deepEqual(await answers(github, folder, sha(3)), ["unknown", "cannot_tell"]);
+  },
+
+  async "what was there before the one that was taken back"(folder) {
+    // The older one ended last, so it was there before.
+    const late = new GitHub();
+    const three = late.deploy(sha(3), "IN_PROGRESS");
+    late.deploy(sha(1), "SUCCESS");
+    late.say(three, "SUCCESS");
+    late.say(late.deploy(sha(4), "SUCCESS"), "INACTIVE");
+    assert.deepEqual(await answers(late, folder, sha(3), sha(4)), ["taken_back", "cannot_tell", "no"]);
+    // One that failed was never there.
+    const failed = new GitHub();
+    failed.deploy(sha(3), "SUCCESS");
+    failed.say(failed.deploy(sha(1), "FAILURE"), "INACTIVE");
+    failed.say(failed.deploy(sha(4), "SUCCESS"), "INACTIVE");
+    assert.deepEqual(await answers(failed, folder, sha(3), sha(4)), ["taken_back", "cannot_tell", "no"]);
+    // One that lost its history can have been there.
+    const lost = new GitHub();
+    lost.deploy(sha(1), "SUCCESS");
+    lost.deploy(sha(3), "INACTIVE");
+    lost.say(lost.deploy(sha(4), "SUCCESS"), "INACTIVE");
+    assert.deepEqual(await answers(lost, folder, sha(3), sha(4)), ["taken_back", "cannot_tell", "no"]);
+    // The same commit was there twice, and only the second time was taken back.
+    const twice = new GitHub();
+    twice.deploy(sha(3), "SUCCESS");
+    twice.say(twice.deploy(sha(3), "SUCCESS"), "INACTIVE");
+    assert.deepEqual(await answers(twice, folder, sha(3)), ["taken_back", "cannot_tell"]);
   },
 
   async "a place that is gone, and one that nobody may see"(folder) {
@@ -293,7 +365,7 @@ const FAULTS = [
   ["one deployment brings several merges, and the history says which", "look.mjs", "`${base}...${commit}`", "`${commit}...${base}`"],
   ["an older commit that is deployed again turns a yes into a no", "look.mjs", "behind: false", "behind: true"],
   ["an older commit that is deployed again turns a yes into a no", "look.mjs", "{ behind: true, ahead: false", "{ behind: false, ahead: false"],
-  ["one that was taken back leaves no yes", "runs.mjs", "const sure = !away && ", "const sure = "],
+  ["one that was taken back leaves no yes", "runs.mjs", "const sure = !isHidden && !away && ", "const sure = !isHidden && "],
   ["one that was taken back leaves no yes", "look.mjs", "went_back: now.takenBack ? true : wentBack", "went_back: wentBack"],
   ["one that was taken back leaves no yes", "look.mjs", "if (!runs.length && !takenBack)", "if (!runs.length)"],
   ["one that succeeds late does not hide a newer one", "runs.mjs", "if (!(one.created < later.created)) return false;", ""],
@@ -305,9 +377,9 @@ const FAULTS = [
   ["one that is under way, or failed, or says nothing", "runs.mjs", '["open", "silent", "failed", "unclear"].includes(is)', '["open", "failed", "unclear"].includes(is)'],
   ["one that is under way, or failed, or says nothing", "runs.mjs", '["open", "silent", "failed", "unclear"].includes(is)', '["silent", "failed", "unclear"].includes(is)'],
   ["one that is under way, or failed, or says nothing", "runs.mjs", '["open", "silent", "failed", "unclear"].includes(is)', '["open", "silent", "failed"].includes(is)'],
-  ["one that waits for somebody has changed nothing", "runs.mjs", 'return success || cut ? "unclear" : "waits"', 'return "unclear"'],
+  ["one that waits for somebody has changed nothing", "runs.mjs", '.includes(state)) ? "unclear" : "waits"', '.includes(state)) ? "unclear" : "unclear"'],
   ["one that waits for somebody has changed nothing", "runs.mjs", '["INACTIVE", ...NEVER_BEGAN].includes(state)) ? "waits" : "failed"', '["INACTIVE"].includes(state)) ? "waits" : "failed"'],
-  ["one that succeeded and is deployed anew can be on its way out", "runs.mjs", 'return success || cut ? "unclear" : "waits"', 'return "waits"'],
+  ["one that succeeded and is deployed anew can be on its way out", "runs.mjs", '.includes(state)) ? "unclear" : "waits"', '.includes(state)) ? "waits" : "waits"'],
   ["one that succeeded and is deployed anew can be on its way out", "runs.mjs", "return one.said < later.created;", "return true;"],
   ["old ones that lost their history", "runs.mjs", 'if (cut || states.every(({ state }) => state === "INACTIVE")) return "unclear";', ""],
   ["old ones that lost their history", "runs.mjs", 'states.find(({ state }) => state !== "INACTIVE")', "states[0]"],
@@ -318,8 +390,17 @@ const FAULTS = [
   ["a commit that GitHub does not know any more", "look.mjs", "if (!COMMIT.test(change)) return", "if (false) return"],
   ["a comparison that breaks off is no answer", "look.mjs", "error instanceof Refused && !error.notBefore", "true"],
   ["a comparison that breaks off is no answer", "look.mjs", "error instanceof Refused && !error.notBefore", "error instanceof Refused"],
-  ["more than one page of deployments", "look.mjs", "if (!hasNextPage || all.length >= MOST)", "if (true)"],
-  ["more than one page of deployments", "look.mjs", "isCut: hasNextPage", "isCut: false"],
+  ["more than one page of deployments", "look.mjs", "if (hasNextPage && count < MOST)", "if (false)"],
+  ["more than one page of deployments", "look.mjs", "isCut: pages.at(-1).deployments.pageInfo.hasNextPage", "isCut: false"],
+  ["more than one page of deployments", "look.mjs", "cursors.slice(0, -1)", "cursors"],
+  ["one that is too old to be read can have ended last", "runs.mjs", "isCut && once[0]?.id !== ended", "false"],
+  ["one that is too old to be read can have ended last", "runs.mjs", "isCut && once[0]?.id !== ended", "isCut"],
+  ["one that is too old to be read can have ended last", "look.mjs", "if (isHidden) return", "if (false) return"],
+  ["one that is too old to be read can have ended last", "runs.mjs", " && !maybe.some(({ id }) => id === ended)", ""],
+  ["two pages of two moments tell nothing that was never so", "look.mjs", "if (!isDeepStrictEqual(again, pages.slice(0, -1))) continue;", ""],
+  ["one that failed and waits again can still have left a part", "runs.mjs", 'cut || !states.every(({ state }) => ["INACTIVE", ...NEVER_BEGAN].includes(state)) ? "unclear"', 'cut || success ? "unclear"'],
+  ["what was there before the one that was taken back", "runs.mjs", "!others.some((later) => replaces(later, one))", "one === others[0]"],
+  ["what was there before the one that was taken back", "runs.mjs", "[...others, ...lost]", "others"],
   ["a place that is gone, and one that nobody may see", "look.mjs", "if (!node.environment) throw", "if (false) throw"],
   ["a place that is gone, and one that nobody may see", "main.mjs", "unknown: message,", "gone: message,"],
   ["a place that is gone, and one that nobody may see", "look.mjs", "if (node.deployments.nodes.some((one) => !one?.statuses)) throw", "if (false) throw"],

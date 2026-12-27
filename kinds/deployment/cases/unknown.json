@@ -16,7 +16,7 @@
                 "name": "shop",
                 "nameWithOwner": "cafe/shop",
                 "url": "https://github.com/cafe/shop",
-                "environment": {"name":"production"},
+                "environment": {"name":"production","latestCompletedDeployment":{"databaseId":9001}},
                 "deployments": {
                   "totalCount": 1,
                   "pageInfo": {"hasNextPage":false,"endCursor":"1"},
@@ -116,7 +116,13 @@
           "body": {
             "data": {
               "viewer": {"login":"kim"},
-              "node": {"name":"shop","nameWithOwner":"cafe/shop","url":"https://github.com/cafe/shop","environment":{"name":"production"},"deployments":null}
+              "node": {
+                "name": "shop",
+                "nameWithOwner": "cafe/shop",
+                "url": "https://github.com/cafe/shop",
+                "environment": {"name":"production","latestCompletedDeployment":{"databaseId":9001}},
+                "deployments": null
+              }
             },
             "errors": [{"type":"FORBIDDEN","path":["node","deployments"],"message":"Resource not accessible by personal access token"}]
           }
@@ -179,7 +185,7 @@
                 "name": "shop",
                 "nameWithOwner": "cafe/shop",
                 "url": "https://github.com/cafe/shop",
-                "environment": {"name":"production"},
+                "environment": {"name":"production","latestCompletedDeployment":{"databaseId":9001}},
                 "deployments": {
                   "totalCount": 1,
                   "pageInfo": {"hasNextPage":false,"endCursor":"1"},

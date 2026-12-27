@@ -44,6 +44,13 @@ export class GitHub {
     for (const other of this.deployments) if (other !== one && other.states[0]?.state === "SUCCESS") other.states.unshift({ state: "INACTIVE", createdAt: this.time(), environmentUrl: "" });
   }
 
+  /** The one that ended last, and not the one that was created last. Public repositories showed that. */
+  get ended() {
+    const ends = this.deployments.flatMap((one) => one.states.filter(({ state }) => ["SUCCESS", "FAILURE", "ERROR"].includes(state)).map(({ createdAt }) => ({ one, createdAt })));
+    const last = ends.reduce((known, end) => (known && known.createdAt >= end.createdAt ? known : end), undefined);
+    return last ? { databaseId: last.one.databaseId } : null;
+  }
+
   /** The history that a commit has. Undefined for one that GitHub does not know. */
   history(commit) {
     if (!this.parents.has(commit)) return undefined;
@@ -119,7 +126,7 @@ export class GitHub {
   look({ id, place, places, after }) {
     assert.deepEqual(places, [place]);
     if (id !== this.id) return { data: { viewer: { login: "kim" }, node: null }, errors: [{ type: "NOT_FOUND", path: ["node"], message: `Could not resolve to a node with the global id of '${id}'` }] };
-    const environment = this.isHere(place) ? { name: this.place } : null;
+    const environment = this.isHere(place) ? { name: this.place, latestCompletedDeployment: this.ended } : null;
     const errors = environment ? [] : [{ type: "NOT_FOUND", path: ["node", "environment"], message: `Could not resolve to an Environment with the name ${place}` }];
     let deployments = null;
     if (this.mayRead) {

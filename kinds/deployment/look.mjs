@@ -1,4 +1,5 @@
 // Reads one place of one repository: what runs there now, and whether that contains a change.
+import { isDeepStrictEqual } from "node:util";
 import { graphql, Refused, send } from "./github.mjs";
 import { whatRuns } from "./runs.mjs";
 
@@ -11,7 +12,7 @@ const ALL = `query($id: ID!, $place: String!, $places: [String!]!, $after: Strin
   viewer { login }
   node(id: $id) { ... on Repository {
     nameWithOwner name url
-    environment(name: $place) { name }
+    environment(name: $place) { name latestCompletedDeployment { databaseId } }
     deployments(environments: $places, first: ${PAGE}, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
       totalCount pageInfo { hasNextPage endCursor }
       nodes { databaseId commitOid createdAt task latestEnvironment description
@@ -21,18 +22,35 @@ const ALL = `query($id: ID!, $place: String!, $places: [String!]!, $after: Strin
   } }
 }`;
 
+async function page(host, repository, place, after) {
+  const { node, hidden } = await graphql(host, ALL, { id: repository, place, places: [place], after });
+  if (hidden.has("deployments") || !node.deployments) throw new Error("GitHub does not show the deployments of this repository. This account may not read them.");
+  if (!node.environment) throw new Error("GitHub does not show this place any more. It was deleted, or this account may not see it.");
+  if (node.deployments.nodes.some((one) => !one?.statuses)) throw new Error("GitHub showed only a part of the deployments.");
+  return node;
+}
+
+/**
+ * Two pages are of two moments, and together they can tell what was never so. A status only ever comes on top, so if
+ * each page but the last one is the same afterwards, all of them were so while the last one was read.
+ */
 async function read(host, repository, place) {
-  const all = [];
-  for (let after = null; ;) {
-    const { node, hidden } = await graphql(host, ALL, { id: repository, place, places: [place], after });
-    if (hidden.has("deployments") || !node.deployments) throw new Error("GitHub does not show the deployments of this repository. This account may not read them.");
-    if (!node.environment) throw new Error("GitHub does not show this place any more. It was deleted, or this account may not see it.");
-    if (node.deployments.nodes.some((one) => !one?.statuses)) throw new Error("GitHub showed only a part of the deployments.");
-    all.push(...node.deployments.nodes);
-    const { hasNextPage, endCursor } = node.deployments.pageInfo;
-    if (!hasNextPage || all.length >= MOST) return { repository: node, all: [...new Map(all.map((one) => [one.databaseId, one])).values()], isCut: hasNextPage };
-    after = endCursor;
+  for (let tries = 0; tries < 3; tries++) {
+    const pages = [];
+    const cursors = [null];
+    let count = 0;
+    for (const after of cursors) {
+      pages.push(await page(host, repository, place, after));
+      const { nodes, pageInfo: { hasNextPage, endCursor } } = pages.at(-1).deployments;
+      count += nodes.length;
+      if (hasNextPage && count < MOST) cursors.push(endCursor);
+    }
+    const again = await Promise.all(cursors.slice(0, -1).map((after) => page(host, repository, place, after)));
+    if (!isDeepStrictEqual(again, pages.slice(0, -1))) continue;
+    const all = pages.flatMap(({ deployments }) => deployments.nodes);
+    return { repository: pages[0], all, isCut: pages.at(-1).deployments.pageInfo.hasNextPage };
   }
+  throw new Error("The deployments changed each time while they were read. The next look tries again.");
 }
 
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -70,9 +88,10 @@ const sentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
  * Yes needs somebody who says what is there, and everything that can be there has to contain the change. No needs that
  * nothing of it does.
  */
-async function contains(change, { sure, runs, maybe, takenBack }, compare, url) {
+async function contains(change, { sure, isHidden, runs, maybe, takenBack }, compare, url) {
   const answer = (is, says, commit) => ({ version: change, is, says: sentence(says), ...(commit && { link: commit === change ? `${url}/commit/${change}` : `${url}/compare/${change}...${commit}` }) });
   if (!COMMIT.test(change)) return answer("cannot_tell", "this is no commit");
+  if (isHidden) return answer("cannot_tell", `there are more than ${MOST} newer deployments, and an older one can have ended last`);
   if (!runs.length && !takenBack) return answer("cannot_tell", maybe.length ? `GitHub knows none that succeeded, and ${WHY[maybe[0].is](maybe[0])}` : "GitHub knows no deployment there that succeeded");
   const has = [];
   for (const one of [...runs, ...maybe]) {
@@ -120,7 +139,7 @@ export const linkOf = (url, place) => `${url}/deployments/${encodeURIComponent(p
 export async function look(host, id, place, changes = []) {
   const { repository, all, isCut } = await read(host, id, place);
   const { environment, name, nameWithOwner, url } = repository;
-  const now = whatRuns(all, environment.name, isCut);
+  const now = whatRuns(all, environment.name, isCut, environment.latestCompletedDeployment?.databaseId);
   const compare = comparer(host, repository);
 
   // Without the older commit nobody can say it.

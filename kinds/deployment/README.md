@@ -24,16 +24,19 @@ GitHub has no "this runs now", so everything that could be there counts:
 
 - **Several can be "active" at once.** For production GitHub does not take the older ones out. One takes the place of another if it was created later and succeeded later. If neither did, both count.
 - **One under way, one that failed and one without a status count too,** until a later one succeeded.
-- **One that waits for somebody's yes** has changed nothing.
-- **"Inactive" without a successor** means that it was taken away. What was there before may be back, and nobody says so.
+- **One that waits for somebody's yes** has changed nothing, unless it began once before.
+- **"Inactive" without a successor** means that it was taken away. What was there before may be back, and nobody says so. So its change is a no only if nothing that can have been there before has it, and `cannot_tell` otherwise.
 
-It is a **yes** if one is there for sure and everything that could be there has the change. It is a **no** if nothing of that has it. Everything else is **cannot tell**: a commit that GitHub does not know any more, a history of its own, an account that may not read the code, more than 300 newer deployments. The time is never a reason.
+It is a **yes** if one is there for sure and everything that could be there has the change. It is a **no** if nothing of that has it. Everything else is **cannot tell**: a commit that GitHub does not know any more, a history of its own, an account that may not read the code. The time is never a reason.
+
+**A look reads the newest 300 deployments.** An older one can still end after all of them. GitHub names the one that ended last (`latestCompletedDeployment`), so if there are more than 300, there is an answer only while that one is among those read and succeeded. Several pages are read twice, because two pages of two moments could show together what was never so.
 
 **What it cannot see:**
 
 - **A change that was reverted is still in the history.** So the answer stays yes after a revert was deployed.
 - A change that was picked onto another branch, or squashed again, is another commit. The answer is no then, although its content is there.
 - If several parts of one repository are deployed to one place, GitHub does not say which deployment belongs to which part, and the last one counts for all. Give each part a place of its own.
+- One that began more than 300 deployments ago and is still under way shows only when it ends.
 - A tool that switches back to an older build without telling GitHub, as the instant rollback of some hosts does, shows nowhere here.
 
 ## A place that is gone

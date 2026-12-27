@@ -3,7 +3,10 @@
 
 use orchard_core::{
     RunFor,
-    artifact::{Contained, Contains, Entry, Event, Field, How, Look, Reading, Signed, Type, Value, Values, When},
+    artifact::{
+        Contained, Contains, Entry, Event, Field, How, Look, Reading, Signed, Type, Value, Values,
+        When,
+    },
 };
 use orchard_store::{
     About, CanAct, Kept, LinkIds, NewLink, OfEvent, OfKind, Seen, Store, Tap, Tapped, TaskNews,

@@ -35,7 +35,8 @@ const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.m
 /// These are real, but `demo.mjs` stands before them. It begins the small server of the kind's own tests.
 const JIRA: Files = kind!("jira-ticket": "kind.json" "main.mjs" "look.mjs" "act.mjs" "jira.mjs" "words.mjs" "stand-in.mjs" "panel.html");
 const SLACK: Files = kind!("slack-thread": "kind.json" "main.mjs" "look.mjs" "act.mjs" "slack.mjs" "words.mjs" "stand-in.mjs" "panel.html");
-const DEPLOYMENT: Files = kind!("deployment": "kind.json" "main.mjs" "look.mjs" "runs.mjs" "github.mjs" "stand-in.mjs");
+const DEPLOYMENT: Files =
+    kind!("deployment": "kind.json" "main.mjs" "look.mjs" "runs.mjs" "github.mjs" "stand-in.mjs");
 /// Slack names a conversation after the moment of its first message, so the demo has to choose it.
 const BEGAN: &str = "slack-began";
 /// What is different in two of Ridgeline's repositories.
@@ -161,8 +162,14 @@ impl Demo {
     }
 
     fn kinds(&self) -> [PathBuf; 5] {
-        ["pull-request", "flag-file", "jira-ticket", "slack-thread", "deployment"]
-            .map(|kind| self.own_kinds().join(kind))
+        [
+            "pull-request",
+            "flag-file",
+            "jira-ticket",
+            "slack-thread",
+            "deployment",
+        ]
+        .map(|kind| self.own_kinds().join(kind))
     }
 
     /// The owner's folder of the project with this name.
@@ -554,7 +561,8 @@ mod tests {
             let find = json!({ "question": "find", "text": link });
             let id = ask(&deployment, program, &find)["found"]["id"].clone();
             let commits = [head(repository), "0".repeat(40)];
-            let look = json!({ "question": "look", "artifacts": [{ "id": id, "contains": commits }] });
+            let look =
+                json!({ "question": "look", "artifacts": [{ "id": id, "contains": commits }] });
             let reading = ask(&deployment, program, &look)["reading"].clone();
             assert_eq!(reading["fields"]["state"], "runs", "{reading}");
             let is = [0, 1].map(|at| reading["contains"][at]["is"].clone());

@@ -34,13 +34,15 @@ const CHANGES: &str = "SELECT l.task, s.merged_as FROM artifact_links l
     JOIN sendings s ON s.space=l.space AND s.task=l.task AND s.merged_as IS NOT NULL
     LEFT JOIN plans p ON p.space=l.space AND p.task=l.task
     WHERE l.space=?1 AND l.artifact=?2 AND l.ended IS NULL
-    GROUP BY l.task, s.merged_as ORDER BY p.done IS NOT NULL, max(s.rowid) DESC";
+    GROUP BY l.task, s.merged_as ORDER BY p.done IS NOT NULL, max(s.merge) DESC, max(s.rowid) DESC";
 
-/// Part of the condition of [`Store::to_look`]: the task `l.task` is finished, and nobody has said yet
+/// Part of the condition of [`Store::to_look`]: the task `l.task` is finished, and nobody says now
 /// that the artifact `a` contains its change, or that is still new. `?2` is how old it can be then.
-pub(crate) const STILL_WANTED: &str = "a.contains IS NOT NULL AND EXISTS (SELECT 1 FROM sendings s
+/// Nobody knows whether one can tell it that nobody ever read.
+pub(crate) const STILL_WANTED: &str = "(a.contains IS NOT NULL OR a.digest='')
+    AND EXISTS (SELECT 1 FROM sendings s
     WHERE s.space=l.space AND s.task=l.task AND s.merged_as IS NOT NULL
-    AND (a.changed_at>?2 OR NOT EXISTS (SELECT 1 FROM json_each(a.contains) c
+    AND (a.changed_at>?2 OR a.gone OR a.why IS NOT NULL OR NOT EXISTS (SELECT 1 FROM json_each(a.contains) c
         WHERE c.value->>'version'=s.merged_as AND c.value->>'is'='yes')))";
 
 pub(crate) fn to_text(all: Option<&[Contained]>) -> Option<String> {
@@ -81,6 +83,27 @@ async fn changes(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Resu
         .await?;
     let change = |(task, version)| Change { task, version };
     Ok(rows.into_iter().map(change).collect())
+}
+
+/// Those that `now` has no answer for, with the last clear one. A look asks about a few at a time, and
+/// one that it left out is no news once somebody asks about it again.
+pub(crate) async fn left_out(
+    tx: &mut SqliteConnection,
+    (space, artifact): (&str, &str),
+    before: &[Contained],
+    now: &[Contained],
+) -> Result<Vec<Contained>> {
+    let mut all: Vec<Contained> = vec![];
+    for Change { version, .. } in changes(tx, space, artifact).await? {
+        if now.iter().chain(&all).all(|one| one.version != version) {
+            let known = before.iter().find(|one| one.version == version);
+            all.push(Contained {
+                last: known.and_then(|one| one.last),
+                ..Contained::cannot_tell(&version, "The last look did not ask about it.")
+            });
+        }
+    }
+    Ok(all)
 }
 
 /// The change that this news is about. Only the tasks that made it hear of it.

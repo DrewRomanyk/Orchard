@@ -182,6 +182,7 @@ Merged is not live. Some artifacts carry the changes of others: a deployment, a 
 - `says` names what the answer rests on. It is text of others, so the owner reads it and no agent gets it.
 - **It is a part of the reading and no question of its own,** so an answer never belongs to another state than the fields beside it, and it has the number of that reading. It counts for that look only. If a later look cannot read the artifact, or it is gone, each answer becomes `cannot_tell`. Whoever wants to act looks anew before that.
 - A change that the program leaves out is `cannot_tell`. An answer about one that nobody asked about, or two about the same one, make the reading unusable.
+- A change beyond the 16 is `cannot_tell` too, and the last clear answer about it stays for the next comparison.
 
 | Event | `suggests` | When |
 |---|---|---|

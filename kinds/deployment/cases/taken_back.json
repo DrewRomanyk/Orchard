@@ -19,7 +19,7 @@
                 "name": "shop",
                 "nameWithOwner": "cafe/shop",
                 "url": "https://github.com/cafe/shop",
-                "environment": {"name":"production"},
+                "environment": {"name":"production","latestCompletedDeployment":{"databaseId":9002}},
                 "deployments": {
                   "totalCount": 2,
                   "pageInfo": {"hasNextPage":false,"endCursor":"2"},
@@ -137,7 +137,7 @@
                 "name": "shop",
                 "nameWithOwner": "cafe/shop",
                 "url": "https://github.com/cafe/shop",
-                "environment": {"name":"production"},
+                "environment": {"name":"production","latestCompletedDeployment":{"databaseId":9002}},
                 "deployments": {
                   "totalCount": 2,
                   "pageInfo": {"hasNextPage":false,"endCursor":"2"},
@@ -261,7 +261,7 @@
                 "name": "shop",
                 "nameWithOwner": "cafe/shop",
                 "url": "https://github.com/cafe/shop",
-                "environment": {"name":"production"},
+                "environment": {"name":"production","latestCompletedDeployment":{"databaseId":9003}},
                 "deployments": {
                   "totalCount": 3,
                   "pageInfo": {"hasNextPage":false,"endCursor":"3"},

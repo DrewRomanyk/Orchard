@@ -144,7 +144,7 @@ pub struct ArtifactView {
     pub unseen: i64,
     /// Where it is, and whether that counts.
     pub place: Where,
-    /// Whether it contains the changes that somebody asked about. `None` if its kind cannot tell. If the
+    /// Whether it contains the changes of the tasks that it is linked to. `None` if its kind cannot tell. If the
     /// last look could not read it, nobody can tell.
     pub contains: Option<Vec<Contained>>,
     /// Actions that wait for the owner.
@@ -521,10 +521,12 @@ async fn keep_reading(
     let fields = values_json(&reading.fields);
     let parts = parts_json(look.parts.as_ref());
     let mut now_has = look.contains.clone();
-    let turned = match &mut now_has {
-        Some(now) => Contained::turned(&contained::of(row)?.unwrap_or_default(), now),
-        None => vec![],
-    };
+    let mut turned = vec![];
+    if let Some(now) = &mut now_has {
+        let known = contained::of(row)?.unwrap_or_default();
+        turned = Contained::turned(&known, now);
+        now.extend(contained::left_out(tx, (space, id), &known, now).await?);
+    }
     if !first && !anew {
         news.extend(turned);
     }
