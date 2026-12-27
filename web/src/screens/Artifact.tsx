@@ -625,8 +625,8 @@ const ENDED: Record<Exclude<ArtifactAction["state"], "asks">, string> = {
   running: "is at work", asked: "was asked for", did: "", refused: "was refused", unsure: "may have happened", did_not: "did not happen", declined: "was dismissed", outdated: "was not sent in time",
 };
 
-/** Blue as long as somebody is at work on it, and green only for what happened. */
-const toneOf = ({ state, request }: ArtifactAction): string => (state === "did" || request?.state === "happened" ? "bg-primary" : state === "asked" && (request?.state === "asked" || request?.state === "running") ? "bg-working" : "bg-destructive");
+/** The color of work as long as somebody is at work on it, and the color of what is done only for what happened. */
+const toneOf = ({ state, request }: ArtifactAction): string => (state === "did" || request?.state === "happened" ? "bg-done" : state === "asked" && (request?.state === "asked" || request?.state === "running") ? "bg-working" : "bg-destructive");
 
 function Did({ action, of, artifact, kind, open, again }: { action: ArtifactAction; of: KindAction | undefined; artifact: Artifact; kind: Kind | undefined; open: (url: string) => void; again: ((question: Question) => void) | undefined }) {
   const { state, title, says, why } = action;

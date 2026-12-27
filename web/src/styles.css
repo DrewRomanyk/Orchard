@@ -4,11 +4,9 @@
   --line: light-dark(#cedbd4, #394940);
   --edge: light-dark(#75897f, #7d9487);
   --green: light-dark(#116645, #8ee3b3);
-  /* Done, passed or added. Stays green in every theme. */
-  --good: light-dark(#116645, #8ee3b3);
-  --red: light-dark(#9c2f24, #ffb0a3);
+  --red: var(--color-destructive);
   --wash: light-dark(#eef6ef, #192e26);
-  --blush: light-dark(#fdebe7, #3b2320);
+  --blush: var(--color-destructive-soft);
   --paper: light-dark(#fff, #111b17);
   --ground: light-dark(#f7faf7, #0c1411);
   --sans: system-ui, -apple-system, "Segoe UI", sans-serif;

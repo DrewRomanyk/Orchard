@@ -87,7 +87,7 @@ test("a theme previews itself in light and dark, tints the whole page, and keeps
     document.body.append(probe);
     const color = (value: string) => { probe.style.color = value; return getComputedStyle(probe).color; };
     const all = ["--background", "--muted", "--popover", "--border", "--primary"].map((name) => color(`var(${name})`));
-    const [old, needs] = [["--ground", "--line", "--green"].map((name) => color(`var(${name})`)), ["--color-needs", "--color-needs-fill", "--good"].map((name) => color(`var(${name})`))];
+    const [old, needs] = [["--ground", "--line", "--green"].map((name) => color(`var(${name})`)), ["--color-needs", "--color-needs-fill", "--red"].map((name) => color(`var(${name})`))];
     probe.remove();
     const samples = (scheme: "light" | "dark") =>
       [...document.querySelectorAll(`[role=radiogroup] [data-theme] [data-scheme="${scheme}"]`)].map((one) => getComputedStyle(one).backgroundColor);
@@ -133,6 +133,65 @@ test("a theme previews itself in light and dark, tints the whole page, and keeps
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "plum");
 });
+
+test("the colors for states follow the choice at once, in every preview and on the pages, and stay", async ({ page, orchard }) => {
+  await orchard.open("settings/appearance");
+  const choice = page.getByRole("radiogroup", { name: "Colors for states" });
+  const themes = page.getByRole("radiogroup", { name: "Theme" });
+  await expect(choice.getByRole("radio", { name: "Standard" })).toBeChecked();
+  const panes = themes.locator("[data-scheme]");
+  /** The color of one state in each preview. */
+  const inPanes = (word: string) => panes.evaluateAll((all, word) => all.map((pane) => {
+    const words = [...pane.querySelectorAll("*")].filter((one) => one.textContent!.trim() === word);
+    return getComputedStyle(words.at(-1)!).color;
+  }), word);
+  const rows = { Merged: await inPanes("Merged"), Failed: await inPanes("Failed"), Working: await inPanes("Working"), "+15": await inPanes("+15"), "−2": await inPanes("−2") };
+  const needs = await inPanes("Needs you");
+  expect(needs).toHaveLength(2 * (OTHER_THEMES.length + 1));
+
+  await choice.getByRole("radio", { name: "Standard" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(choice.getByRole("radio", { name: "Blue and orange" })).toBeChecked();
+  for (const [word, before] of Object.entries(rows)) {
+    await expect.poll(async () => (await inPanes(word)).some((color, i) => color === before[i]), word).toBe(false);
+  }
+  expect(await inPanes("Needs you")).toEqual(needs);
+  // The old look takes them from the same place.
+  expect(await page.evaluate(() => {
+    const bad = document.body.appendChild(Object.assign(document.createElement("p"), { className: "note bad" }));
+    const color = getComputedStyle(bad).borderTopColor;
+    bad.remove();
+    return color;
+  })).toBe("rgb(125, 12, 28)");
+  await audit(page);
+
+  // A preview is what the page then has.
+  const merged = (await inPanes("Merged"))[0]!;
+  expect(merged).toBe("rgb(15, 104, 192)");
+  await page.goto(`${orchard.url}#/work`);
+  await page.reload();
+  const done = page.locator("#main svg.text-done").filter({ visible: true }).first();
+  await expect(done).toHaveCSS("color", merged);
+
+  await page.goto(`${orchard.url}#/settings/appearance`);
+  await choice.getByRole("radio", { name: "Standard" }).check();
+  await expect.poll(() => inPanes("Merged")).toEqual(rows.Merged);
+  await expect(page.locator("html")).not.toHaveAttribute("data-states");
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the pages can be read with blue and orange, ${colorScheme}`, async ({ page, orchard }) => {
+    await page.emulateMedia({ colorScheme });
+    await orchard.open("settings/appearance");
+    await page.getByRole("radio", { name: "Blue and orange" }).check();
+    for (const address of ["settings/appearance", "work", "needs-you", "kinds", "tasks/t-late?show=changes", "tasks/t-late?show=checks", "tasks/t-aside", "tasks/t-replay?show=design"]) {
+      await page.goto(`${orchard.url}#/${address}`);
+      await expect(page.locator("#main [aria-busy=true]").filter({ visible: true })).toHaveCount(0);
+      await expect(page.locator("#main h1").filter({ visible: true })).toBeVisible();
+      await audit(page);
+    }
+  });
+}
 
 test("text size and reduced motion apply live and survive reload", async ({ page, orchard }) => {
   await orchard.open("settings/appearance");
@@ -239,6 +298,7 @@ test("the chosen look is there before the large script runs", async ({ page, orc
   await orchard.open("settings/appearance");
   await page.getByRole("radio", { name: "Dark" }).check();
   await page.getByRole("radio", { name: "Stone" }).check();
+  await page.getByRole("radio", { name: "Blue and orange" }).check();
   await page.getByRole("radio", { name: "Large" }).check();
   await page.getByRole("radio", { name: "Reduce" }).check();
   await page.route("**/assets/*.js", (route) => route.abort());
@@ -248,6 +308,8 @@ test("the chosen look is there before the large script runs", async ({ page, orc
   await expect(html).toHaveCSS("color-scheme", "dark");
   await expect(html).toHaveAttribute("data-text", "large");
   await expect(html).toHaveAttribute("data-motion", "reduce");
+  await expect(html).toHaveAttribute("data-states", "blue-orange");
+  expect(await html.evaluate((el) => getComputedStyle(el).getPropertyValue("--color-done").trim())).toBe("light-dark(#0f68c0, #56a0fa)");
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(28, 27, 24)");
   // What is not known does nothing.
   await page.evaluate(() => localStorage.setItem("orchard.settings", '{"scheme":"dark","theme":"<b>","text":"huge"}'));

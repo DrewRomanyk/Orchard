@@ -24,7 +24,8 @@
   --color-ring: var(--ring);
 }
 
-/* The same in every theme. Most of these colors mean something. */
+/* The same in every theme. Most of these colors mean something. Those of the states are only here and in the
+   other set further down, so a screen takes them from here and mixes none of its own. */
 @theme {
   --color-shade: light-dark(rgb(23 42 37 / .3), rgb(0 0 0 / .55));
 
@@ -102,6 +103,18 @@
   @media (min-width: 40rem) { :root { --side: 14.125rem; } }
   @media (min-width: 67.5rem) { :root { --side: 16.75rem; } }
   @media (min-width: 40rem) { :root[data-sidebar="folded"] { --side: 3.25rem; } }
+
+  /* The states for whoever sees red and green alike: done or added is blue, working violet, failed or removed a deep
+     red. What needs the owner stays amber, which is the orange. A test compares every pair for three kinds of
+     color blindness. */
+  [data-states="blue-orange"] {
+    --color-destructive: light-dark(#7d0c1c, #ef7070);
+    --color-destructive-soft: light-dark(#fbe8ea, #42211f);
+    --color-working: light-dark(#4d1f94, #d6ccff);
+    --color-working-soft: light-dark(#f0e9fb, #302a4a);
+    --color-done: light-dark(#0f68c0, #56a0fa);
+    --color-done-soft: light-dark(#e4effb, #142c47);
+  }
 
   /* A theme tints every surface and keeps the contrasts of Orchard's own, which a test compares. The list
      counts for whatever carries its name, so a sample can show a theme that is not chosen. */
