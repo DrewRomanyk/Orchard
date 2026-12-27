@@ -72,8 +72,6 @@ test("a phase has the conversation of its agent, and only the steps of that agen
   const of = task(work);
   assert.deepEqual(phasesOf(of, undefined).map(({ talk }) => talk?.id), [undefined, "fix", undefined]);
 });
-  assert.equal(lastOfAgent(task([...work, review]), review), undefined);
-});
 
 test("the run whose agent goes on is the one that the Host names, also an older one of another step", () => {
   const [first, second] = [{ ...run("2026-12-21T09:00:00Z"), generation: 1 }, { ...run("2026-12-21T10:00:00Z"), generation: 2 }] as [Run, Run];
