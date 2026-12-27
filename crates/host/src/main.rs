@@ -624,16 +624,16 @@ const AGREE_AGAIN: &str = "\
 Nothing that you allowed to happen by itself goes along, because only the newer data knows what you \
 took back since. The older Orchard asks you again, as far as it has these:
   - work that starts by itself, with its next tries
-  - accepted work that is not in your repository yet: accept it again
   - the rules for what happens without asking you, and who accepts a result
   - a Lead that starts by itself
   - accounts that start work by themselves, and their budget
   - people whose comments go to an agent
   - kinds, with what you set differently there, and plugins with their accounts
   - connected tools: connect each of them again
-Checks that still waited do not run. All else is as it was then. A project that you paused \
-or put away since is not, and an account that you removed since is there again. Look at these before \
-you start work.";
+Checks that still waited do not run. Accepted work that is not in your repository yet, and that you \
+took back since, is open again with the phases after it.
+All else is as it was then. A project that you paused or put away since is not, and an account that \
+you removed since is there again. Look at these before you start work.";
 
 /// Two agents would work on the same phase if one of the newer Orchard's still did.
 fn say_what_runs(

@@ -402,26 +402,28 @@ fn going_back_lets_nothing_act_that_the_owner_only_allowed_before() {
 /// Orchard adds accepted work to the repository by itself, also later if something was in the way. The
 /// owner can have taken their yes back in between, and the older Orchard would add it all the same.
 #[test]
-fn accepted_work_that_did_not_arrive_waits_for_another_yes_after_going_back() {
-    for taken_back in ["reopened", "dropped"] {
+fn accepted_work_that_the_owner_took_back_since_does_not_arrive_after_going_back() {
+    for since in ["reopened", "dropped", "unreadable", "nothing"] {
         let place = Place::new();
+        let done = "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n";
         place.script(
             "implement",
-            "write quiet.txt Hush\ncall finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+            &format!("== run 1\nwrite quiet.txt Hush\n{done}== run 2\nwrite quiet.txt Low\n{done}"),
         );
+        place.script("verify", done);
         let orchard = start_older(&place);
         let project = orchard.add_project_with(&place, &json!([]));
-        let arrived = orchard.add_task(&project, "Loud hours");
-        orchard.start_phase(&arrived, PART);
-        orchard.until_status(&arrived, PART, "result");
-        orchard.accept(&arrived, PART, true);
         let task = orchard.add_task(&project, "Quiet hours");
         orchard.start_phase(&task, PART);
         let view = orchard.until_status(&task, PART, "result");
         let branch = text(&phase(&view, PART)["branch"]).to_owned();
         place.git(&["branch", &branch, "main"]);
-        let done = phase(&orchard.accept(&task, PART, true), PART).clone();
-        assert_eq!(done["delivery"]["state"], "failed", "{done}");
+        let implement = phase(&orchard.accept(&task, PART, true), PART).clone();
+        assert_eq!(implement["delivery"]["state"], "failed", "{implement}");
+        orchard.start_phase(&task, "Verify");
+        orchard.until_status(&task, "Verify", "result");
+        let view = orchard.accept(&task, "Verify", true);
+        let verify = phase(&view, "Verify").clone();
         orchard.stop();
         let number = match std::env::var_os("ORCHARD_OLDER") {
             Some(_) => self::number(&place),
@@ -429,37 +431,69 @@ fn accepted_work_that_did_not_arrive_waits_for_another_yes_after_going_back() {
         };
 
         let orchard = Orchard::start(&place);
-        if taken_back == "dropped" {
-            let body = dropping(&orchard.task(&task));
-            orchard.tap(&format!("/api/tasks/{task}/drop"), &body);
-        } else {
-            let reopen = json!({
-                "resultId": done["result"]["id"], "publication": 1, "undoes": [], "closes": [],
-                "saves": [], "note": "No, not like this.",
-            });
-            let path = format!("/api/phases/{}/reopen", text(&done["id"]));
-            orchard.tap(&path, &reopen);
+        match since {
+            "dropped" => {
+                let body = dropping(&orchard.task(&task));
+                orchard.tap(&format!("/api/tasks/{task}/drop"), &body);
+            }
+            "reopened" => {
+                let reopen = json!({
+                    "resultId": implement["result"]["id"], "publication": 1, "undoes": [verify["result"]["id"]], "closes": [],
+                    "saves": [{ "phaseId": verify["id"], "number": verify["save"]["number"] }],
+                    "note": "No, not like this.",
+                });
+                let path = format!("/api/phases/{}/reopen", text(&implement["id"]));
+                orchard.tap(&path, &reopen);
+            }
+            _ => {}
         }
         orchard.stop();
         place.git(&["branch", "-D", &branch]);
-        went_back(&place, &[], &format!("{number}\n"));
+        let arguments: &[&str] = match since {
+            "unreadable" => {
+                fs::write(place.data().join("private/orchard.db"), "nothing").unwrap();
+                &["--runs-may-go-on"]
+            }
+            _ => &[],
+        };
+        went_back(&place, arguments, &format!("{number}\n"));
 
         let there = || place.git(&["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
         let orchard = start_older(&place);
+        if since == "nothing" {
+            until("arrived", || there().contains(&branch).then_some(()));
+            let view = orchard.task(&task);
+            assert_eq!(phase(&view, PART)["status"], "done", "{view}");
+            assert_eq!(phase(&view, "Verify")["status"], "done", "{view}");
+            orchard.stop();
+            continue;
+        }
         std::thread::sleep(std::time::Duration::from_secs(2));
-        assert!(
-            !there().contains(&branch),
-            "{taken_back}: it came by itself"
-        );
+        assert!(!there().contains(&branch), "{since}: it came by itself");
         let view = orchard.task(&task);
-        assert_eq!(phase(&view, PART)["status"], "result", "{view}");
-        // What had arrived is no question any more.
-        let other = orchard.task(&arrived);
-        assert_eq!(phase(&other, PART)["status"], "done", "{other}");
+        assert_eq!(phase(&view, PART)["status"], "stopped", "{view}");
+        // Verify looked at the work that the owner did not want.
+        assert_eq!(phase(&view, "Verify")["status"], "blocked", "{view}");
+        let inbox = orchard.get("/api/inbox").to_string();
+        assert!(inbox.contains("You accepted this work"), "{inbox}");
+        let (path, mut again) = resume(&view, PART);
+        if number < 54 {
+            // An older program with `ORCHARD_OLDER` still asked for this.
+            again["reviewed"] = false.into();
+        }
+        orchard.tap(&path, &again);
+        orchard.until(&task, PART, |one| {
+            one["status"] == "result" && one["run"]["generation"] == 2
+        });
         let view = orchard.accept(&task, PART, true);
-        assert_eq!(phase(&view, PART)["status"], "done", "{view}");
-        assert_eq!(phase(&view, PART)["delivery"]["state"], "delivered");
-        assert!(there().contains(&branch));
+        assert_eq!(
+            phase(&view, PART)["delivery"]["state"],
+            "delivered",
+            "{view}"
+        );
+        assert_eq!(phase(&view, "Verify")["status"], "continue", "{view}");
+        let file = format!("{branch}:quiet.txt");
+        assert!(place.git(&["show", &file]).contains("Low"));
         orchard.stop();
     }
 }
@@ -522,7 +556,7 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
             "people whose comments go to an agent",
             "plugins with their accounts",
             "connect each of them again",
-            "accepted work that is not in your repository yet",
+            "Accepted work that is not in your repository yet, and that you took back since,",
             "Checks that still waited do not run.",
             "A project that you paused",
         ] {
