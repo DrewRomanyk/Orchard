@@ -9,7 +9,7 @@ use std::{
     fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -218,7 +218,7 @@ struct Git<'a> {
 
 impl Git<'_> {
     fn run(&self, folder: &Path, args: &[&str]) -> io::Result<()> {
-        let done = Command::new("git")
+        let done = orchard_runner::guard::own::command("git")
             .args([
                 "-c",
                 "user.name=Ridgeline",
@@ -284,7 +284,7 @@ mod tests {
     use crate::orchard::show::slug;
 
     fn ask(folder: &Path, program: &[&str], question: &Value) -> Value {
-        let mut child = Command::new(program[0])
+        let mut child = std::process::Command::new(program[0])
             .args(&program[1..])
             .current_dir(folder)
             .stdin(Stdio::piped())

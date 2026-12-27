@@ -125,6 +125,7 @@ fn main() -> ExitCode {
         Some("mcp") => mcp(args),
         Some("token") => token(args),
         // Orchard starts these itself.
+        Some("guard-own") => return orchard_runner::guard::own::main(),
         Some("guard") => return orchard_runner::guard::main(&args.collect::<Vec<_>>()),
         Some("stand-in") => return orchard_runner::stand_in::main(),
         Some(orchard_runner::limits::LIMITED) => {
@@ -307,6 +308,7 @@ fn open_more_files() {
 }
 
 fn serve(mut serve: Serve) -> Result<(), Stop> {
+    orchard_runner::guard::own::install()?;
     open_more_files();
     let path = env::var("PATH").unwrap_or_default();
     let demo = serve.demo.then(|| Demo::new(&path)).transpose()?;
@@ -318,6 +320,12 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
         Stop::Usage("There is no home folder, so say where to keep data with --data.".into())
     })?;
     let data = DataFolder::open(place)?;
+    orchard_runner::guard::own::in_folder(&data.path().join("programs.lock"));
+    orchard_packs::guard_programs(
+        orchard_runner::guard::own::named,
+        orchard_runner::guard::own::spawn,
+        orchard_runner::guard::own::force,
+    );
     let runtime = tokio::runtime::Runtime::new()?;
     let outcome = runtime.block_on(host(&serve, &data, path, demo.as_ref()));
     // Before the folder is given back, so nothing of this Host can still write to it.

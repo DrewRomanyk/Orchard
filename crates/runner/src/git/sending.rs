@@ -1,11 +1,6 @@
 //! Nothing is sent here. See decision 014.
 
-use std::{
-    fmt, fs,
-    path::Path,
-    process::{Command, Output},
-    time::Duration,
-};
+use std::{fmt, fs, path::Path, process::Output, time::Duration};
 
 use serde::Deserialize;
 
@@ -207,7 +202,7 @@ impl SignIn {
     }
 
     fn run(&self, args: &[&str], input: &[u8]) -> Result<Output> {
-        let mut command = Command::new(&self.program);
+        let mut command = crate::guard::own::command(&self.program);
         command
             .args(args)
             .env_clear()
