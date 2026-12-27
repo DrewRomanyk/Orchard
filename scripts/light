@@ -1,6 +1,7 @@
 #!/bin/bash
-# light <command>: runs a small job beside a heavy one, in one of two places. Waits if both are taken,
-# and whoever came first is first.
+# light <command>: runs a small job beside others, in one of six places. While a check runs in the lane
+# or less than 7 GB of memory is available there are three, and below 5 GB only one. Waits if all are taken, and
+# whoever came first is first.
 #   scripts/light mise exec -- cargo test --locked -p orchard-host --test sign-in
 # For single test files, one crate and a review's own cases. All browser tests and Cargo for the whole
 # workspace belong behind heavy.lock, and a whole check in the lane.
@@ -19,16 +20,36 @@ room() {
 inside() {
   local pid=$$
   while [ "${pid:-0}" -gt 1 ]; do
-    [ -z "$(find "/proc/$pid/fd" -lname "$here/light-[12].lock" -print -quit 2>/dev/null)" ] || return 0
+    [ -z "$(find "/proc/$pid/fd" -lname "$here/light-[1-6].lock" -print -quit 2>/dev/null)" ] || return 0
     pid=$(sed -n 's/^PPid:\t//p' /proc/"$pid"/status 2>/dev/null)
   done
   return 1
 }
+lane() { { read -r group && { read -r free || true; }; } 2>/dev/null < "$here/lane/last-group" && [ -d "$group" ]; }
+# A job that builds the Host's tests took up to 2.5 GB, so this leaves room for one more and for the lane to
+# grow. One place always stays, so that nobody waits for memory that something else keeps.
+allowed() {
+  local name size
+  most=6
+  while read -r name size _; do [ "$name" != MemAvailable: ] || break; done < /proc/meminfo
+  ! lane && [ "$size" -ge $((${LIGHT_MUCH_MEMORY:-7} * 1024 * 1024)) ] || most=3
+  [ "$size" -ge $((${LIGHT_LEAST_MEMORY:-5} * 1024 * 1024)) ] || most=1
+}
+# Copies of this script from before 2026-12-27 know only places 1 and 2, and count nothing. Those of that day know
+# and count 1 to 4. So this takes the highest one that is free, which leaves the others to them, and one above 2
+# only if so many are allowed.
 take() {
-  for n in 1 2; do
-    exec 9>"$here/light-$n.lock"
-    flock -n 9 && return
+  local held=0 one
+  allowed
+  n=
+  for one in 1 2 3 4 5 6; do
+    exec 7>"$here/light-$one.lock"
+    if ! flock -n 7; then held=$((held + 1))
+    elif [ "$one" -le 2 ] || [ "$one" -le "$most" ]; then exec 9>&7; n=$one
+    fi
+    exec 7>&-
   done
+  [ -z "$n" ] || [ "$held" -ge "$most" ] || return 0
   exec 9>&-
   return 1
 }
@@ -40,7 +61,7 @@ if ! inside; then
   until take; do sleep 0.2 8>&-; done
   exec 8>&-
   room
-  echo "light: place $n of 2" >&2
+  echo "light: place $n, of $most now" >&2
 fi
 export CARGO_BUILD_JOBS=4 RUST_TEST_THREADS=2
 # Playwright takes half of all cores and knows no variable for it.
@@ -48,7 +69,7 @@ case " $* " in
   *" --workers"* | *" -j "*) ;;
   *playwright\ test* | *test:browser* | *test:host*) set -- "$@" --workers=2 ;;
 esac
-if { read -r group && read -r free; } 2>/dev/null < "$here/lane/last-group" && [ -d "$group" ] && [ -n "$free" ]; then
+if lane && [ -n "$free" ]; then
   set -- taskset -c "$free" "$@"
 fi
 # Without the lock, so that something it leaves behind does not keep the place.

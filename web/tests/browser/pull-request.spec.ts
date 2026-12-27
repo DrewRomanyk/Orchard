@@ -20,7 +20,7 @@ const card = (page: Page): Locator => page.getByRole("main").filter({ has: page.
 
 async function look(page: Page, orchard: Orchard): Promise<Locator> {
   await orchard.open("tasks/t-index");
-  await expect(step(page, "Pull request")).toHaveAttribute("aria-current", "page");
+  await expect(step(page, "Pull request")).toHaveAttribute("aria-current", "step");
   await expect(card(page).getByLabel("Title")).toBeVisible();
   return card(page);
 }
@@ -77,22 +77,22 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   expect(words).toMatchObject({ title: "One index for all journeys", text: "My own words" });
 
   mock.sent(task);
-  await expect(standing(page)).toContainText("Accepted, on its way");
-  await expect(step(page, "Checks and reviewers")).toHaveAttribute("aria-current", "page");
+  await expect(standing(page)).toContainText("Accepted, not finished yet");
+  await expect(step(page, "Pull request")).toHaveAttribute("aria-current", "step");
   const link = part.getByRole("link", { name: "GitHub" });
   await expect(link).toHaveAttribute("href", "https://github.com/tide/timer/pull/7");
   await expect(part).toContainText("Open");
   await audit(page);
   mock.merged("t-index");
   // The work can be there in some other way, so that says nothing about the pull request.
-  await expect(step(page, "Merged")).toHaveAttribute("aria-current", "page");
+  await expect(step(page, "Merged")).toHaveText(/, done$/);
   await expect(part.getByRole("heading", { name: /#7$/ })).toBeVisible();
   // Somebody took the merge back.
   const merged = task.plan.words.at(-1)!;
   task.plan.words.push({ ...merged, number: merged.number + 1, reached: false });
   task.stage = "on_its_way";
   mock.changed([task.id], [task.projectId]);
-  await expect(step(page, "Merged"), "nobody got there yet").toHaveCount(0);
+  await expect(step(page, "Merged"), "nobody got there yet").toHaveText(/, later$/);
 });
 
 function sends() {
@@ -493,13 +493,13 @@ test("the card says what is true of a pull request once the task went on", async
   const word = { point: "merged" as const, resultId: "res-index-r", at: "2026-12-23T11:00:00Z", readAt: "2026-12-23T11:00:00Z", fresh: true, proof: "" };
   await says("Marked as not merged in next.", () => { task.plan.words = [{ ...word, number: 1, by: "owner", reached: false }]; mock.merged(task.id); });
   expect(task.stage).toBe("on_its_way");
-  await expect(step(page, "Merged")).toHaveCount(0);
+  await expect(step(page, "Merged")).toHaveText(/, later$/);
   const known = await more(page, "Say whether it is merged…");
   await expect(known.getByRole("region", { name: "Is it merged?" })).toContainText("Counts as not merged.");
   await page.keyboard.press("Escape");
   task.plan.words.push({ ...word, number: 999, by: "owner", reached: true });
   mock.changed([task.id], [task.projectId]);
-  await expect(step(page, "Merged")).toHaveAttribute("aria-current", "page");
+  await expect(step(page, "Merged")).toHaveText(/, done$/);
   await says("Newer result accepted.", () => { task.plan.words.pop(); later(task); });
   later(task, "res-index-r");
   task.plan.words = [];

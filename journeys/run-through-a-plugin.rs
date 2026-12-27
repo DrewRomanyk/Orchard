@@ -100,6 +100,25 @@ def go():
         cwd=place["folder"], stdin=subprocess.DEVNULL, stdout=(files / "said").open("w"),
         stderr=(files / "said").open("a"), start_new_session=True,
     )
+    if product.get("stuck"):
+        # The worst moment: the agent works, and no note says so yet.
+        (PLACE / "begun.new").write_text(str(agent.pid))
+        (PLACE / "begun.new").rename(PLACE / "begun")
+        while not (PLACE / "looked").exists():
+            time.sleep(0.02)
+        if product["stuck"] == "fails":
+            sys.exit(3)
+        if product["stuck"] == "is silent":
+            sys.exit(0)
+        if product["stuck"] == "refuses":
+            return {"is": "refused", "why": "It has no room"}
+        if product["stuck"] == "talks":
+            try:
+                sys.stdout.write("x" * (17 << 20))
+            except BrokenPipeError:
+                (PLACE / "ended by itself").touch()
+                sys.exit(1)
+        time.sleep(600)
     note({**notes(), "agent": agent.pid})
     return {"is": "started"}
 
@@ -556,7 +575,7 @@ fn a_build_and_a_plugin_that_moved_keep_what_is_theirs_and_say_what_is_not() {
     for part in [
         format!("belongs to the workshop from {}.", before.display()),
         format!("the workshop from {} now", now.display()),
-        "Agree to it on the Accounts page, sign it in".into(),
+        "Agree to it on the Agents and plans page, sign it in".into(),
     ] {
         assert!(why.contains(&part), "{why}");
     }
@@ -1723,6 +1742,178 @@ fn a_host_that_goes_leaves_no_agent_behind() {
     }
 }
 
+/// The agent of a call to `go` that is not over yet. Only the program of that call knows it.
+fn begun_only(shop: &Workshop) -> Begun {
+    let began = Instant::now();
+    loop {
+        if let Ok(agent) = fs::read_to_string(shop.place.path("begun")) {
+            assert!(lives(&agent));
+            assert!(shop.notes()["agent"].is_null());
+            let agent = Begun {
+                started: started(&agent),
+                agent,
+            };
+            fs::write(shop.place.path("looked"), "").unwrap();
+            return agent;
+        }
+        assert!(began.elapsed().as_secs() < 40, "it never began");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Orchard goes while the plugin still starts the agent. No note names that agent, so it has to end with
+/// the call, or it would work on beside the next one while the plugin says that nothing is left.
+#[test]
+fn an_agent_whose_start_was_not_over_ends_with_the_host() {
+    for dies in [false, true] {
+        let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": "waits" }), "hang");
+        let task = shop.begin();
+        let agent = begun_only(&shop);
+        if dies {
+            shop.host.signal("-KILL");
+            shop.host.died();
+        } else {
+            shop.host.stop();
+        }
+        shop.host = Orchard::start(&shop.place);
+        assert!(!lives(&agent), "it goes on after its start was cut");
+        let view = shop.host.until_status(&task, "Implement", "stopped");
+        let run = &phase(&view, "Implement")["run"];
+        let why = text(&run["detail"]);
+        let words = match dies {
+            true => "Orchard stopped while this was running.",
+            false => "Orchard was closed",
+        };
+        assert!(why.contains(words), "{run:#}");
+        shop.until_clean();
+        assert_eq!(shop.starts(), 1);
+        shop.host.stop();
+    }
+}
+
+/// However the start breaks off, no note names that agent. So it has to end, or the next one would work
+/// beside it. And nobody else gets the blame.
+fn a_start_breaks_off(how: &str) {
+    let product = |blind: bool| json!({ "proves": "yes", "stuck": how, "blind": blind });
+    let script = "call get_brief {}\nhang";
+    let mut shop = Workshop::like(&product(true), script);
+    shop.host.stop();
+    shop.host = Orchard::start_as(&shop.place, Some(("ORCHARD_LIMITS", "go=8000")));
+    let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+    plugin_when(&shop.host, "confirmed", confirmed);
+    let task = shop.begin();
+    let agent = begun_only(&shop);
+    shop.until_said(&task, "gave no clear answer to the start");
+    let first_closed = shop.place.path("ended by itself").exists();
+    let goes_on = lives(&agent);
+    assert!(
+        !first_closed,
+        "it was cut off first, and its agent goes on: {goes_on}"
+    );
+    let can_be_lost = cfg!(target_os = "macos") && matches!(how, "fails" | "is silent");
+    if !can_be_lost {
+        assert!(!lives(&agent), "it goes on after its start broke off");
+    }
+    // Some looks bring nothing, and the agent may have called Orchard before.
+    shop.until_said(&task, "cannot see this agent now");
+    behaves(&shop.place, &product(false));
+    if can_be_lost {
+        // #643: its status claims more than Orchard knows, so nothing here may rely on that.
+        let is_unclear = |part: &Value| {
+            let why = part["run"]["detail"].as_str();
+            why.is_some_and(|why| why.contains("Its start gave no clear answer"))
+        };
+        shop.host.until(&task, "Implement", is_unclear);
+        std::thread::sleep(Duration::from_secs(3));
+        let task = shop.host.task(&task);
+        assert_eq!(phase(&task, "Implement")["run"]["generation"], 1);
+        assert_eq!(shop.starts(), 1);
+        shop.host.stop();
+        return;
+    }
+    let view = shop.host.until_status(&task, "Implement", "stopped");
+    let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
+    assert!(why.contains("Its start gave no clear answer"), "{why}");
+    shop.until_clean();
+    assert_eq!(shop.starts(), 1);
+    shop.host.stop();
+}
+
+#[test]
+fn an_agent_whose_start_takes_too_long_ends_with_it() {
+    a_start_breaks_off("waits");
+}
+
+#[test]
+fn an_agent_whose_start_fails_ends_with_it() {
+    a_start_breaks_off("fails");
+}
+
+#[test]
+fn an_agent_whose_start_says_nothing_ends_with_it() {
+    a_start_breaks_off("is silent");
+}
+
+/// The plugin says that nothing was started, and that has to be so. A Mac cannot see to it, so there the
+/// contract asks for it, and Orchard repeats what the plugin said.
+#[test]
+fn an_agent_whose_start_was_refused_ends_with_it() {
+    let shop = Workshop::like(&json!({ "proves": "yes", "stuck": "refuses" }), "hang");
+    let task = shop.begin();
+    let agent = begun_only(&shop);
+    let view = shop.host.until_status(&task, "Implement", "stopped");
+    let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
+    let says = "The plugin workshop did not start the agent. It says: It has no room.";
+    assert!(why.contains(says), "{why}");
+    if !cfg!(target_os = "macos") {
+        assert!(!lives(&agent), "it goes on after its start was refused");
+    }
+    shop.until_clean();
+    assert_eq!(shop.starts(), 1);
+    shop.host.stop();
+}
+
+#[test]
+fn an_agent_whose_start_says_too_much_ends_with_it() {
+    a_start_breaks_off("talks");
+}
+
+/// The call is over, and the Host dies before it has read the answer. This is the guard alone, because
+/// nobody can stop a whole Host there. A Mac cannot find such an agent any more.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_whose_start_was_never_heard_ends_with_the_host() {
+    let place = Place::new();
+    let file = place.path("agent");
+    let call = format!(
+        "setsid sleep 60 </dev/null >/dev/null 2>&1 & echo $! > '{0}.new'; sleep 0.5; \
+         mv '{0}.new' '{0}'",
+        file.display()
+    );
+    let mut host = Command::new("/bin/sh")
+        .args(["-c", "\"$0\" guard-own $$ '' /bin/sh sh -c \"$1\" & wait"])
+        .arg(own(env!("CARGO_BIN_EXE_orchard")))
+        .arg(call)
+        .env("ORCHARD_GUARD_AFTER", "ask")
+        .spawn()
+        .unwrap();
+    let began = Instant::now();
+    while !file.exists() {
+        assert!(began.elapsed().as_secs() < 40, "it never began");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let agent = fs::read_to_string(file).unwrap().trim().to_owned();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(lives(&agent), "nobody has said yet that it has to end");
+    host.kill().unwrap();
+    host.wait().unwrap();
+    let began = Instant::now();
+    while lives(&agent) {
+        assert!(began.elapsed().as_secs() < 20, "it goes on");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// It died right before it asked for the start. Nobody knows that, so nobody asks again.
 #[test]
 fn a_start_that_was_never_sent_is_not_made_up_for() {
@@ -2093,7 +2284,14 @@ fn that_somebody_wrote_to_the_agent_stays_with_the_work() {
 /// Its first yes to something that it has not heard counts for nothing. The next one does.
 #[test]
 fn a_lead_hears_that_somebody_wrote_to_the_agent_before_its_yes_counts() {
-    let shop = Workshop::new("yes", HANDS_IN);
+    let mut shop = Workshop::new("yes", HANDS_IN);
+    // Once the agent ended, it is known that nobody wrote. So Orchard may not end it on its own here,
+    // however long a busy computer takes for the rest.
+    shop.host.stop();
+    let stays = ("ORCHARD_LIMITS", "look around=1000|last words=600000");
+    shop.host = Orchard::start_as(&shop.place, Some(stays));
+    let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
+    plugin_when(&shop.host, "described", is_ready);
     shop.place.script("lead", "hang\n");
     let project = shop.host.add_project(&shop.place);
     shop.host.add_lead(&project);
@@ -2269,7 +2467,7 @@ fn nobody_goes_back_while_an_agent_of_the_newer_orchard_works() {
     let why = String::from_utf8(refused.stderr).unwrap();
     assert!(!refused.status.success(), "{why}");
     assert!(
-        why.contains("first agree to that plugin on the Accounts page"),
+        why.contains("first agree to that plugin on the Agents and plans page"),
         "{why}"
     );
     assert!(lives(&agent));
@@ -2284,6 +2482,40 @@ fn nobody_goes_back_while_an_agent_of_the_newer_orchard_works() {
     let why = String::from_utf8(done.stderr).unwrap();
     assert!(done.status.success(), "{why}");
     assert_eq!(shop.place.rows(number), [older.to_string()]);
+}
+
+/// The agent of a start that broke off. It ends with the test, also with one that fails.
+struct Begun {
+    agent: String,
+    /// Another process can have its number later.
+    started: String,
+}
+
+impl std::ops::Deref for Begun {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.agent
+    }
+}
+
+impl Drop for Begun {
+    fn drop(&mut self) {
+        if !self.started.is_empty() && started(&self.agent) == self.started {
+            let kill = ["-KILL", &self.agent];
+            let _ = std::process::Command::new("kill").args(kill).status();
+        }
+    }
+}
+
+/// Nothing if it has ended, or if nobody can tell.
+fn started(process: &str) -> String {
+    let asked = std::process::Command::new("ps")
+        .args(["-o", "lstart=", "-p", process])
+        .output();
+    asked.map_or(String::new(), |said| {
+        String::from_utf8_lossy(&said.stdout).trim().into()
+    })
 }
 
 fn lives(process: &str) -> bool {

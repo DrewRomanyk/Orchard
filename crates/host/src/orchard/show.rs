@@ -776,6 +776,7 @@ fn phase(
         purpose: full.purpose.clone(),
         proof: full.proof.clone(),
         read_only: full.read_only,
+        review: full.review.then_some(true),
         status: status(line.status),
         blocked_by: match line.status {
             Status::Blocked(why) => Some(match why {
@@ -877,6 +878,13 @@ fn phase(
         taken_up: full.taken_up.iter().map(message).collect(),
         part_of: full.part_of.clone(),
         shares_agent: full.shares_agent.then_some(true),
+        same_agent: full
+            .same_agent
+            .clone()
+            .map(|(phase_id, generation)| RunOfTask {
+                phase_id,
+                generation,
+            }),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }
@@ -1659,6 +1667,7 @@ pub fn model(model: orchard_runner::Model) -> OfferedModel {
         title,
         stands_for: model.stands_for,
         efforts: Some(model.efforts),
+        is_default: model.is_default.then_some(true),
     }
 }
 
@@ -1773,7 +1782,7 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
              before that is settled. The log of that phase says why. If nobody can prove that it \
-             has ended, you can accept that once for its account, on the Accounts page."
+             has ended, you can accept that once for its account, on the Agents and plans page."
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",

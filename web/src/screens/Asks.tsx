@@ -5,6 +5,7 @@ import type { Account, Asks, Models, OfferedModel, Phase } from "../api/types.ts
 import { Button } from "../components/button.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Segmented } from "../components/segmented.tsx";
+import { defaultOf } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { Field, Wait } from "../ui/parts.tsx";
 import { same } from "../ui/shown.ts";
@@ -76,6 +77,8 @@ interface Choose {
   alone?: boolean;
   /** Where the owner chose before. */
   phase?: Phase | undefined;
+  /** The same agent can go on, and nobody named its model. It keeps the one that it has, also if that is not the default any more. */
+  keeps?: boolean;
 }
 
 /** The one place to choose a model and an effort. The Host asks the tool for its list once this is drawn, so it belongs behind a tap. */
@@ -122,9 +125,10 @@ const USUAL = ["low", "medium", "high"];
 /** A tool names its most usual models first. So many stand there before the owner asks for all. */
 const FIRST = 3;
 
-function Pick({ group, account, asking: { asks, other }, onAsk, alone, offered: { models, why, cutBy } }: Choose & { offered: Models }) {
+function Pick({ group, account, asking: { asks, other }, onAsk, alone, keeps, offered: { models, why, cutBy } }: Choose & { offered: Models }) {
   const list = useId();
   const listed = models.find((one) => one.name === asks.model);
+  const usual = defaultOf(models);
   const [all, showAll] = useState(false);
   // One more would take no more room than the button.
   const short = !all && models.length > FIRST + 1;
@@ -151,7 +155,7 @@ function Pick({ group, account, asking: { asks, other }, onAsk, alone, offered: 
       <fieldset className="w-full">
         <legend id={list} tabIndex={-1} className="font-semibold">Which model?</legend>
         <Choices>
-          <Choice group={`model ${group}`} checked={!writes && asks.model === undefined} onChoose={() => take(undefined)} title="Default"><Inert text={account.name} /> chooses.</Choice>
+          <Choice group={`model ${group}`} checked={!writes && asks.model === undefined} onChoose={() => take(undefined)} title="Default">{keeps && "If the same agent goes on, it keeps its model. For a new one, "}<Inert text={account.name} /> {usual === undefined ? "chooses" : <>takes <Inert text={usual} /></>}.</Choice>
           {models.filter((one, i) => !short || i < FIRST || one === listed).map((one) => (
             <Choice key={one.name} group={`model ${group}`} checked={!writes && one === listed} onChoose={() => take(one)} title={<Inert text={called(one, models)} />} />
           ))}

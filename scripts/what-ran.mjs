@@ -1,0 +1,55 @@
+// Reads the output of check.mjs, for join.mjs and for github/checks.mjs.
+
+/** The end of an output. */
+export const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join("\n");
+
+/** What the output of `check.mjs --verbose` says. */
+export function read(log) {
+  const at = log.lastIndexOf("\nWhat ran: ");
+  const [table, leftOut = ""] = at < 0 ? [""] : log.slice(at).split("\nLeft out, so this is not the whole suite:\n");
+  const steps = [...table.matchAll(/^(pass   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
+    is = is.trim();
+    const from = log.indexOf(`\n== ${name}: `);
+    const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is} ${took}  ${name}\n`, from));
+    return { is, name, said, ...count(said) };
+  });
+  const sum = (what) => steps.reduce((all, one) => all + one[what], 0);
+  const ran = /^\nWhat ran: (.+), [\d.]+ s:$/m.exec(table)?.[1];
+  return { steps, ran, passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
+}
+
+/** The tests in the output of cargo, node, playwright and unittest. */
+function count(said) {
+  const sum = (...patterns) => patterns.flatMap(pattern => [...said.matchAll(pattern)]).reduce((all, [, number]) => all + Number(number), 0);
+  const failed = sum(/^test result: .*; (\d+) failed;/gm, /^(?:# )?fail (\d+)$/gm, /^ +(\d+) failed$/gm);
+  const skipped = sum(/^test result: .*; (\d+) ignored;/gm, /^(?:# )?skipped (\d+)$/gm, /^ +(\d+) skipped$/gm);
+  const passed = sum(/^test result: \w+\. (\d+) passed;/gm, /^(?:# )?pass (\d+)$/gm, /^ +(\d+) passed \(/gm);
+  const python = {
+    ran: sum(/^Ran (\d+) tests? in /gm),
+    failed: sum(/^FAILED \(.*\bfailures=(\d+)/gm, /^FAILED \(.*\berrors=(\d+)/gm),
+    skipped: sum(/^(?:OK|FAILED) \(.*\bskipped=(\d+)/gm),
+  };
+  // It counts a skipped part of a test too, so this can be too few and never too many.
+  const ran = Math.max(0, python.ran - python.failed - python.skipped);
+  return { passed: passed + ran, failed: failed + python.failed, skipped: skipped + python.skipped };
+}
+
+/** The names at the end of rust-tests.mjs, each with the program that it belongs to. */
+const failedInRust = (said) => /^The longest: .*\n\nfailures:\n((?: {4}\S.*\n)+)/m.exec(said)?.[1].trim().split(/\n +/) ?? [];
+
+/** The names of the tests that failed, in the words of rust-tests.mjs, cargo, node, playwright and unittest. */
+export function failedTests(said) {
+  const rust = failedInRust(said);
+  return rust.length > 0 ? rust : [...new Set([
+    /^test (.+) \.\.\. FAILED$/gm, /^\s*✖ (?!failing tests)(.+?) \([\d.]+ms\)$/gm, /^ +\d+\) (\[.+?\] › .+?)[ ─]*$/gm, /^(?:FAIL|ERROR): (.+)$/gm,
+  ].flatMap(pattern => [...said.replaceAll(/\x1b\[[\d;]*m/g, "").matchAll(pattern)].map(([, name]) => name)))];
+}
+
+/** Without what passed: with --verbose rust-tests.mjs shows that too, and a test can panic on purpose and pass. */
+export function ofFailed(said) {
+  const parts = failedInRust(said).map((name) => {
+    const from = said.indexOf(`---- ${name} stdout ----\n`);
+    return from < 0 ? "" : said.slice(from).split(/\n(?=---- \S+ \S+ stdout ----$| {5}Running |The longest: )/m)[0];
+  }).filter(Boolean);
+  return parts.length > 0 ? parts.join("\n\n") : said;
+}

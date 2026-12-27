@@ -5,7 +5,12 @@
 
 mod program;
 
-use std::{path::Path, thread, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
 use program::*;
 use serde_json::{Value, json};
@@ -359,6 +364,46 @@ fn without_a_number_nothing_goes_back() {
             "{status}: {why}"
         );
     }
+    orchard.stop();
+}
+
+/// The agent never called Orchard, and nobody can read whether it did. That is no word about the work.
+#[test]
+fn a_read_that_fails_starts_no_try() {
+    let (world, orchard) = world();
+    // The start reads that table too, so it goes only once the agent is there.
+    let (gone, waits) = (world.place.path("gone"), world.place.path("waits.sh"));
+    let until = format!("until [ -e '{}' ]; do sleep 0.05; done", gone.display());
+    fs::write(&waits, until).unwrap();
+    let first = format!(
+        "say I begin\nrun sh {}\nsay Bye.\nfinish\n",
+        waits.display()
+    );
+    runs(&world.place, &[first, hands_in("right")]);
+    let task = begun(&orchard, &world, 3);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !orchard
+        .log_text(phase(&orchard.task(&task), "Implement"))
+        .contains("I begin")
+    {
+        assert!(Instant::now() < deadline, "it never began");
+        thread::sleep(Duration::from_millis(40));
+    }
+    world.place.rows("ALTER TABLE reached RENAME TO away");
+    fs::write(gone, "").unwrap();
+    // The page reads that table too, so it comes back once the end of the run is on record.
+    let over = "SELECT ending FROM runs WHERE ending IS NOT NULL";
+    while world.place.rows(over).is_empty() {
+        assert!(Instant::now() < deadline, "it never ended");
+        thread::sleep(Duration::from_millis(40));
+    }
+    world.place.rows("ALTER TABLE away RENAME TO reached");
+    let ended = orchard.until_status(&task, "Implement", "stopped");
+    assert_eq!(phase(&ended, "Implement").get("tries"), None, "{ended}");
+    stays_with(&orchard, &world, &task, 1);
+    let run = &phase(&ended, "Implement")["run"];
+    let says = text(&run["detail"]);
+    assert!(says.contains("could not read whether"), "{run}");
     orchard.stop();
 }
 

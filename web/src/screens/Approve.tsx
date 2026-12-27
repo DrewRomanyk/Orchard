@@ -105,7 +105,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       {begins && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />}
       <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
-      <Decide next={<Follows view={view} />}>
+      <Decide about={<span>Design r{revision}</span>} next={<Follows view={view} />}>
         {write && <Button variant="outline" onClick={write}>Edit the design</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>

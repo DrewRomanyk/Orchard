@@ -198,6 +198,7 @@
         "take": "git …"
       }
     },
+    "review": true,
     "run": {
       "accountId": "codex",
       "agent": "The same agent goes on.",
@@ -212,6 +213,10 @@
       "revision": 1,
       "signedIn": "m1",
       "startedAt": "2026-12-21T22:20:00Z"
+    },
+    "sameAgent": {
+      "generation": 2,
+      "phaseId": "p-0"
     },
     "save": {
       "at": "2026-12-21T22:20:00Z",

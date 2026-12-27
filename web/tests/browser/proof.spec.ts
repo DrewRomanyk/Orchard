@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { everyWay } from "../../mock/proof.ts";
-import { audit, dock, expect, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, made, test, type Orchard } from "./orchard.ts";
 
 const card = (page: Page) => page.getByRole("region", { name: "Result of Build" });
 const part = (page: Page) => card(page).getByRole("region", { name: "What the worker shows" });
@@ -29,11 +29,11 @@ test("the first thing in a result is what the worker shows, apart from the check
   await expect(part(page)).not.toContainText("A late save changes nothing.");
   await audit(page);
   const top = async (what: ReturnType<Page["getByRole"]>) => (await what.boundingBox())!.y;
-  const [shows, says, changes] = [await top(part(page)), await top(card(page).getByRole("group", { name: "What the worker says it made" })), await top(card(page).getByRole("button", { name: /^Changes/ }))];
+  const [shows, says, changes] = [await top(part(page)), await top(card(page).getByRole("group", { name: "What the worker says it made" })), await top(card(page).getByRole("link", { name: /^Changes/ }))];
   expect(says).toBeLessThan(shows);
   expect(shows, "before anything technical").toBeLessThan(changes);
   await expect(dock(page).getByRole("button", { name: "Ask for changes" }), "the decision is on the screen with it").toBeInViewport();
-  await card(page).getByRole("button", { name: /^Checks/ }).click();
+  await card(page).getByRole("link", { name: /^Checks/ }).click();
   await expect(page.getByText("Shown in: .orchard-proof/saves-before.webp and .orchard-proof/saves-now.webp")).toBeVisible();
 });
 
@@ -42,7 +42,10 @@ test("nothing moves while pictures are on their way, and one that does not come 
   const held = new Promise<void>((done) => { go = done; });
   await page.route("**/api/evidence/*", async (route) => { await held; await route.continue(); });
   await orchard.open("tasks/t-late");
-  const below = card(page).getByRole("button", { name: /^Changes/ });
+  const below = card(page).getByRole("link", { name: /^Changes/ });
+  await expect(below).toBeVisible();
+  // Until it is connected, "Try it" says so in a line of its own.
+  await expect(card(page)).not.toContainText("Off until Orchard answers again");
   const before = await below.boundingBox();
   go();
   await expect.poll(() => widths(page)).toEqual([1120, 1120]);
@@ -57,6 +60,23 @@ test("nothing moves while pictures are on their way, and one that does not come 
   await page.unrouteAll();
   await part(page).getByRole("button", { name: "Try again" }).click();
   await expect(part(page).getByRole("img", { name: "Before, Now by Late by" })).toBeVisible();
+});
+
+test("the pictures are still there after a look at the changes, and every card is as wide as before", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-late");
+  await expect.poll(() => widths(page)).toEqual([1120, 1120]);
+  const cards = () => part(page).getByRole("listitem").evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().width)));
+  const before = await cards();
+  expect(before.length).toBeGreaterThan(1);
+  for (let n = 0; n < 2; n++) {
+    await card(page).getByRole("link", { name: /^Changes/ }).click();
+    await expect(page.getByText("crates/store/src/saves.rs").first()).toBeVisible();
+    await page.goBack();
+    await expect(part(page).getByRole("button", { name: `See it large: ${PAIR}` })).toBeVisible();
+    await expect.poll(() => widths(page)).toEqual([1120, 1120]);
+    await expect.poll(cards).toEqual(before);
+    await expect(part(page)).not.toContainText(/cannot show|could not be loaded/);
+  }
 });
 
 test("a picture opens large, the arrow keys go on to the next one, and a slider shows how it was", async ({ page, orchard }) => {
@@ -121,6 +141,8 @@ test("a page runs only after a tap, and only in a closed frame", async ({ page, 
   await all(orchard, page);
   await expect(page.locator("iframe")).toHaveCount(0);
   await one(page, "How long a save takes, in milliseconds").getByRole("button", { name: /^See it large/ }).click();
+  // Keys before that go to the page below.
+  await expect(large(page).getByRole("heading")).toBeFocused();
   for (let n = 0; n < 3; n++) await page.keyboard.press("ArrowRight");
   await expect(large(page)).toHaveAccessibleName("The whole report as a page");
   await expect(page.locator("iframe"), "to go past it is no tap").toHaveCount(0);
@@ -133,6 +155,27 @@ test("a page runs only after a tap, and only in a closed frame", async ({ page, 
   await expect(page.frameLocator("iframe").getByText("Drawn by the page")).toBeVisible();
   await audit(page);
   await page.keyboard.press("Escape");
+});
+
+test("an arrow key counts as soon as the opened view is on the screen, also before it has the focus", async ({ page, orchard }) => {
+  await all(orchard, page);
+  const opens = one(page, "How long a save takes, in milliseconds").getByRole("button", { name: /^See it large/ });
+  // The focus comes with the next frame that is drawn, and a busy computer draws it late. Here it does not come until then.
+  await page.evaluate(() => {
+    const draws = window.requestAnimationFrame;
+    const late: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (then) => late.push(then);
+    Object.assign(window, { drawn: () => { window.requestAnimationFrame = draws; late.forEach((then) => draws(then)); } });
+  });
+  await opens.click();
+  await expect(large(page)).toBeVisible();
+  expect(await large(page).evaluate((view) => view.contains(document.activeElement)), "the focus is not there yet").toBe(false);
+  for (let n = 0; n < 3; n++) await page.keyboard.press("ArrowRight");
+  await expect(large(page)).toHaveAccessibleName("The whole report as a page");
+  await page.evaluate(() => (window as unknown as { drawn: () => void }).drawn());
+  await expect(large(page).getByRole("heading", { name: "The whole report as a page" })).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(large(page)).not.toHaveAccessibleName("The whole report as a page");
 });
 
 test("whatever a worker writes into it stays text", async ({ page, orchard }) => {
@@ -169,6 +212,7 @@ test("the proof of a result that was sent back makes room for how the phase goes
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await expect(page.getByRole("region", { name: "Continue Build" })).toBeInViewport();
   await expect(part(page)).toHaveCount(0);
+  await made(page, "Build");
   await card(page).getByText("What the worker showed").click();
   await expect(part(page).getByRole("listitem")).toHaveCount(2);
   await audit(page);

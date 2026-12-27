@@ -1,0 +1,139 @@
+import type { ArtifactSummary, InboxItem, Phase, Project, Run, Task, TaskArtifact } from "../api/types.ts";
+import { counts, outside } from "./points.ts";
+import { isLast, wayOf, type WayStep } from "./way.ts";
+import { isRunning } from "./words.ts";
+
+/** One step in a phase of the timeline. What a workflow calls a phase, one run of an agent with its result, is a step here. */
+export interface PhaseStep {
+  key: string;
+  word: string;
+  is: WayStep["is"];
+  /** What of it stands at its end, such as the revision that was approved. */
+  says?: string;
+  phase?: Phase;
+}
+
+export interface TaskPhase {
+  key: string;
+  /** What of the page it leads to. The phases of the workflow all lead to what was made. */
+  part: "design" | "build" | "rollout";
+  word: string;
+  steps: PhaseStep[];
+  /** Whose conversation this phase has. A reviewer has none to offer: what counts is what it found. */
+  talk?: Phase;
+}
+
+export const isFlag = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "flag";
+const isPull = ({ icon }: Pick<ArtifactSummary, "icon">): boolean => icon === "pull_request";
+/** Those that Orchard did not open itself. The one that it opened stands with what it sent. */
+export const pullsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isPull(artifact) && !(task.pullRequest?.state === "opened" && task.pullRequest.artifactId === artifact.id));
+export const hasOwnPart = (artifact: Pick<ArtifactSummary, "icon">): boolean => isFlag(artifact) || isPull(artifact);
+export const flagsOf = (task: Task): TaskArtifact[] => task.artifacts.filter(({ artifact }) => isFlag(artifact));
+export const hasRollout = (task: Task): boolean => task.plan.flag !== undefined || flagsOf(task).length > 0;
+
+/** Whether an agent only reviewed what others of this task made. The review of somebody else's change is the work of its task. */
+export const isReviewer = (task: Task, phase: Phase): boolean => phase.review === true && !task.review;
+
+const lastBegun = (steps: Phase[]): Phase | undefined => steps
+  .filter(({ run }) => run !== undefined)
+  .reduce<Phase | undefined>((last, step) => (last && last.run!.startedAt > step.run!.startedAt ? last : step), undefined);
+
+/** Of steps that one agent does, the last one that began. In a flat list each has its own, and the last one that is no review counts. */
+const talkOf = (task: Task, steps: Phase[]): Phase | undefined =>
+  lastBegun(steps.some(({ sharesAgent }) => sharesAgent) ? steps.filter(({ sharesAgent }) => sharesAgent) : steps.filter((step) => !isReviewer(task, step)));
+
+/** The last run of the agent that goes on with this step, unless the owner takes another one. Only the Host knows whose that is. */
+export function lastOfAgent(task: Task, { sameAgent }: Phase): Run | undefined {
+  const step = sameAgent && task.phaseDetails.find(({ id }) => id === sameAgent.phaseId);
+  return step && [...(step.run ? [step.run] : []), ...step.history].find(({ generation }) => generation === sameAgent!.generation);
+}
+
+/**
+ * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
+ * phase without a name. Working out a design comes before them, and a flag of the task after them.
+ */
+export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
+  const groups: Phase[][] = [];
+  for (const step of task.phaseDetails) {
+    const last = groups.at(-1);
+    if (last && last[0]!.partOf === step.partOf) last.push(step);
+    else groups.push([step]);
+  }
+  const steps = buildSteps(task, project);
+  return [
+    // Nobody works out a design to review a change of somebody else.
+    ...(task.review ? [] : [{ key: "design", part: "design", word: "Design", steps: designSteps(task) } as const]),
+    ...groups.map((group, i): TaskPhase => {
+      const talk = talkOf(task, group);
+      return {
+        key: `work-${i}`, part: "build", word: group[0]!.partOf ?? (task.review ? "Review" : "Build"), ...(talk && { talk }),
+        // What follows the workflow, such as the owner's OK, is about all of its work, so it ends the last phase.
+        steps: steps.filter(({ phase }) => (phase ? group.includes(phase) : i === groups.length - 1)),
+      };
+    }),
+    ...(hasRollout(task) ? [{ key: "rollout", part: "rollout", word: "Rollout", steps: rolloutSteps(task) } as const] : []),
+  ];
+}
+
+function designSteps({ design: { latest, publication, edit } }: Task): PhaseStep[] {
+  return [
+    { key: "written", word: "Written", is: "past", says: `r${latest.number}` },
+    ...(publication ? [{ key: "approved", word: "Approved", is: "past", says: `r${publication.revision}` } as const] : []),
+    ...(!publication || edit ? [{ key: "design", word: publication ? "Your next yes" : "Your yes", is: "now" } as const] : []),
+  ];
+}
+
+function buildSteps(task: Task, project: Project | undefined): PhaseStep[] {
+  const way = wayOf(task, project).filter(({ at }) => at !== "design");
+  return way.flatMap(({ at, key, word, is }): PhaseStep[] => {
+    if (typeof at !== "string") {
+      const phase = task.phaseDetails.find(({ id }) => id === at.phase)!;
+      const now = isRunning(phase) ? phase.tries?.all.at(-1) : undefined;
+      return [{ key, word, is, phase, ...(now && now.summary === undefined && { says: `Try ${now.n} of ${now.of}` }) }];
+    }
+    if (at !== "pull-request") return at === "reviewers" ? [] : [{ key, word, is }];
+    // What happens to it at GitHub stands on its own bar, so here it is one step until it is merged.
+    const waits = way.some((one) => one.at === "reviewers" && one.is === "now");
+    const { pullRequest: sent } = task;
+    return [{ key, word, is: waits ? "now" : is, ...(sent?.number !== undefined && { says: `#${sent.number}` }) }];
+  });
+}
+
+const POINT = { merged: "Merged", flag_some: "On for some people", flag_everyone: "On for everyone" };
+
+function rolloutSteps(task: Task): PhaseStep[] {
+  const flags = flagsOf(task);
+  const several = flags.length > 1;
+  const own = flags.flatMap(({ artifact: { id, title, state, steps } }): PhaseStep[] => {
+    // What was read of it before says nothing about now, so such a flag is not done with it.
+    if (state === "gone") return [{ key: id, word: title, is: "left", says: "Gone" }];
+    if (state === "new") return [{ key: id, word: title, is: "now", says: "Not read yet" }];
+    const next = state === "known" ? steps.findIndex(({ reached }) => !reached) : -1;
+    return [
+      ...steps.map((step, i): PhaseStep => ({
+        key: `${id}-${i}`, word: several ? `${title}: ${step.title}` : step.title, is: step.reached ? "past" : i === next && next > 0 ? "now" : "later",
+      })),
+      ...(state === "unknown" ? [{ key: id, word: title, is: "now", says: "Cannot be read now" } as const] : []),
+    ];
+  });
+  if (own.length > 0) return own;
+  const about = { resultId: task.phaseDetails.findLast((phase) => isLast(task, phase))?.result?.id ?? "", flag: task.plan.flag };
+  // Nobody linked the flag, so all that is known is what somebody said about it.
+  return outside(task.plan.flag).filter((point) => point !== "merged")
+    .map((point) => ({ key: point, word: POINT[point], is: counts(task.plan.words, about, point) === "reached" ? "past" : "later" }));
+}
+
+/** The step that something in the inbox is about. */
+export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem, "kind" | "phaseId" | "artifactId">): string | undefined {
+  if (kind === "approve_design") return "design";
+  if (artifactId !== undefined) {
+    // It can be here before what it is about is.
+    if (artifactId === task.pullRequest?.artifactId) return "pull-request";
+    const about = task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact;
+    return about && (isPull(about) ? "pull-request" : isFlag(about) ? "rollout" : undefined);
+  }
+  if (kind === "pull_request" || kind === "wish") return "pull-request";
+  const phase = task.phaseDetails.find(({ id }) => id === phaseId);
+  if ((kind === "result" || kind === "branch") && phase && isLast(task, phase)) return "ok";
+  return phase && `phase-${phase.id}`;
+}

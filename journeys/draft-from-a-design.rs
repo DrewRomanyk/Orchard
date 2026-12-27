@@ -347,13 +347,13 @@ fn ends(how: Ends, after_the_first: bool) {
 
 #[test]
 fn a_newer_design_a_pause_and_a_word_of_the_owner_end_it() {
-    std::thread::scope(|all| {
-        for how in [Ends::Design, Ends::Pause, Ends::AskFirst] {
+    for how in [Ends::Design, Ends::Pause, Ends::AskFirst] {
+        std::thread::scope(|all| {
             for after_the_first in [false, true] {
                 all.spawn(move || ends(how, after_the_first));
             }
-        }
-    });
+        });
+    }
 }
 
 /// The owner decides while Orchard sends the draft. Until it asks for the pull request that still counts.

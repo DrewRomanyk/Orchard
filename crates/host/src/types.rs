@@ -1188,6 +1188,8 @@ sent! {
         /// Absent if Orchard never sent it back and does not consider that now.
         tries: Tries,
         run: Run,
+        /// Present if it is the independent review of what earlier phases changed.
+        review: bool,
         save: Save,
         result: PhaseResult,
         /// Whether the owner's repository has `branch` with the accepted result. Absent before one
@@ -1199,6 +1201,16 @@ sent! {
         /// See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task.
         part_of: String,
         shares_agent: bool,
+        /// The run whose agent goes on here, with the model that it had, unless the owner chooses another
+        /// account or model. Its tool can still refuse, and then a new one takes over. Absent if a new one
+        /// begins in any case.
+        same_agent: RunOfTask,
+    }
+
+    /// A run of any step of the same task.
+    struct RunOfTask {
+        phase_id: Id,
+        generation: i64,
     }
 
     struct Run {
@@ -1916,6 +1928,8 @@ sent! {
         /// How hard it can think, from little to much, in the tool's words. Absent if nobody knows,
         /// and empty if there is nothing to choose.
         efforts: Vec<String>,
+        /// The tool takes this one if nobody asks for one. Absent if nobody knows.
+        is_default: bool,
     }
 
     /// What an account's tool says about its limits. Orchard keeps it in memory only.

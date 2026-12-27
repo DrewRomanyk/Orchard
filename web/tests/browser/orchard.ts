@@ -195,11 +195,33 @@ export async function toSettings(page: Page): Promise<void> {
 /** The bar at the bottom, with what the owner decides now. */
 export const dock = (page: Page): Locator => page.locator("#dock");
 
-/** A step on the way of a task. It is a link, unless nobody got there yet. */
-export const step = (page: Page, name: string): Locator =>
-  page.getByRole("list", { name: "The way of this task" }).getByRole("link", { name: new RegExp(`^${name} ?, `) });
+/** A step in the timeline of a task, with how it stands. It is no link, because all that it made stands on the same page. */
+export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: "The way of this task" }).getByRole("list", { name: /^Steps of / }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
 
-/** What a task is at, and who worked on it last. */
+/** A part of a task on its page. */
+export const part = (page: Page, name: "Design" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
+
+/** Opens what a step made, if it is folded, and gives it. */
+export async function made(page: Page, name: string): Promise<Locator> {
+  const one = page.getByRole("region", { name: /^(Changes|Review)$/ }).getByRole("listitem").filter({ has: page.locator("[id^=made-]").getByText(name, { exact: true }) }).first();
+  await expect(one).toBeVisible();
+  // What waits for the owner cannot be folded.
+  if (!await one.getByRole("region", { name: `Result of ${name}` }).isVisible()) await one.locator("summary").first().click();
+  return one;
+}
+
+/** The same after a tap on this, once the decision is there. Until then the result is still open, and folds a moment later. */
+export async function madeAfter(tap: Locator, name: string): Promise<Locator> {
+  await tap.click();
+  await expect(tap).toHaveCount(0);
+  return made(tap.page(), name);
+}
+
+/** What stands beside the task, and on a phone in its place. */
+export const beside = (page: Page, name: "Conversation" | "Changes" | "Checks" | "This task" | "Thread"): Locator =>
+  page.getByRole("complementary", { name }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) }) }));
+
+/** What a task is at. */
 export const standing = (page: Page): Locator => page.locator("#main header p").first();
 
 /** Opens the menu of a task, takes this from it, and gives the window that it opens. */
@@ -226,7 +248,7 @@ export async function takes(part: Page | Locator, name: string | RegExp): Promis
 export async function about(page: Page): Promise<Locator> {
   await page.getByRole("link", { name: "About this task" }).click();
   // On a phone it takes the place of the page.
-  const panel = page.getByRole("complementary", { name: "This task" }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: "This task" }) }));
+  const panel = beside(page, "This task");
   await expect(panel).toBeVisible();
   return panel;
 }
@@ -242,6 +264,8 @@ export async function startLater(page: Page): Promise<Locator> {
 export async function audit(page: Page): Promise<void> {
   // A page that still loads has no heading yet, while the sidebar beside it is already there.
   await expect(page.locator("h1:not([inert] *)").first(), "a page needs an h1").toBeVisible();
+  // One that is still closing has lost its words already.
+  await expect(page.locator("[role=dialog][data-closed]")).toHaveCount(0);
   const found = await page.evaluate(async () => {
     // A question that is still opening is a little smaller, and so is everything in it. What turns for ever is no opening.
     const opening = document.getAnimations().filter((one) => one instanceof CSSTransition);

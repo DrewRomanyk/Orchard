@@ -513,7 +513,8 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         let host = Orchard::start(&place);
         let account = text(&ready(&host)["id"]).to_owned();
         let models = host.get(&format!("/api/accounts/{account}/models"));
-        let named = json!([{ "name": "main.models.opus" }, { "name": "main.models.small" }]);
+        let named = json!([{ "name": "main.models.opus", "isDefault": true },
+            { "name": "main.models.small" }]);
         assert_eq!(models["models"], named);
 
         let project = host.add_project(&place);
@@ -565,14 +566,10 @@ fn the_owner_chooses_the_model_and_the_effort_of_a_run() {
         assert_eq!(after["run"].get("asks"), None);
         assert_eq!(after["history"][0]["asks"], asks);
         assert_eq!(after["history"][0]["models"], other);
-        // Codex says nothing as long as it is the one that it asked for.
-        let same = json!([{ "name": "main.models.opus", "answered": true }]);
-        let same = if program == "claude" {
-            same
-        } else {
-            Value::Null
-        };
-        assert_eq!(after["run"]["models"], same);
+        // Codex says nothing as long as it is the one that it asked for, so Orchard notes its default
+        // beside the run.
+        let same = json!([{ "name": "main.models.opus", "answered": program == "claude" }]);
+        wait_for(|| phase(&host.task(&task), "Implement")["run"]["models"] == same);
         assert_eq!(after["chosenBefore"], before, "it is still offered");
         assert_eq!(sent()[4..], ["main.models.opus"; 4]);
         assert!(!args().windows(2).any(|two| two == flag), "{:?}", args());
@@ -610,7 +607,8 @@ fn an_effort_that_the_tool_does_not_have_starts_nothing() {
     let why = "No model of this tool has the effort high.";
     assert_eq!(host.refused(&path, &body), (422, why.into()));
     let models = host.get("/api/accounts/codex/models");
-    let six = json!([{ "name": "six", "title": "Six", "efforts": ["low", "ultra"] }]);
+    let six =
+        json!([{ "name": "six", "title": "Six", "efforts": ["low", "ultra"], "isDefault": true }]);
     assert_eq!(models, json!({ "models": six }));
     assert_eq!(fs::read_to_string(listed).unwrap(), ".", "asked once");
     assert_eq!(phase(&host.task(&task), "Implement").get("run"), None);

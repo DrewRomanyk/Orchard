@@ -29,7 +29,7 @@ use crate::types::{Problem, Refusal, WithoutMerge};
 /// How long a start waits for all the repositories that it asks.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// How old what was read for an earlier try may be when the next one begins.
-const STILL_NEW: Duration = Duration::from_secs(60);
+pub(super) const STILL_NEW: Duration = Duration::from_secs(60);
 
 pub(super) fn patience() -> Duration {
     fault::patience().unwrap_or(PATIENCE)

@@ -1,4 +1,4 @@
-import { Component, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Component, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import type { Evidence, EvidenceFile } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -39,7 +39,7 @@ export function Proof({ evidence }: { evidence: Evidence[] }) {
   return (
     <section aria-labelledby={id} className="@container grid grid-cols-[minmax(0,1fr)] gap-2">
       <h3 id={id} className="font-semibold">What the worker shows</h3>
-      <ul className={cn("grid list-none grid-cols-[minmax(0,1fr)] gap-3", all.length > 1 && "@xl:grid-cols-2", all.length === 2 && "@xl:grid-cols-[1.45fr_1fr]")}>
+      <ul className={cn("grid list-none grid-cols-[minmax(0,1fr)] gap-3", all.length > 1 && "@xl:grid-cols-2", all.length === 2 && "@xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]")}>
         {shown.map((one, n) => <Card key={one.file.id} one={one} onLarge={(run = false) => setLarge({ n, run })} />)}
       </ul>
       {all.length > shown.length && <Button variant="outline" className="justify-self-start" onClick={() => setMore(true)}>Show {all.length - shown.length} more</Button>}
@@ -81,18 +81,18 @@ class Holds extends Component<{ children: ReactNode }> {
   }
 }
 
-/** What is not a picture, in a card or `large`. */
-function Inside({ one, large = false }: { one: Shows; large?: boolean }) {
+/** What is not a picture, in a card or `large`. A file can be so large that the page stands still while it is read, so that happens once. */
+const Inside = memo(function Inside({ one, large = false }: { one: Shows; large?: boolean }) {
   const { file, chart } = one;
   const got = useFile(file.id);
   const { url, text } = got;
+  const rows = useMemo(() => (file.sort === "table" && text !== undefined ? rowsOf(text) : undefined), [file.sort, text]);
   if (file.sort === "video") {
     return url === undefined ? <Waits got={got} /> : <video src={url} controls playsInline preload="metadata" className="size-full bg-black object-contain" />;
   }
   if (text === undefined) return <Waits got={got} />;
   const box = cn("size-full bg-background px-3.5 py-3", large ? "overflow-auto" : "overflow-hidden");
   if (file.sort === "table") {
-    const rows = rowsOf(text);
     if (rows && chart && !large) return <ProofChart rows={rows} chart={chart} className={box} />;
     return (
       <div className={cn(box, large && "grid content-start gap-4")}>
@@ -102,7 +102,7 @@ function Inside({ one, large = false }: { one: Shows; large?: boolean }) {
     );
   }
   return <div className={box}>{file.sort === "data" ? <Data text={text} most={large ? 50 : 4} /> : <Doc text={text.slice(0, large ? SIGNS : 2000)} top={large ? 3 : 4} />}</div>;
-}
+});
 
 /** It keeps its place while the file is on its way, and says if it does not come. */
 function Waits({ got }: { got: File }) {
@@ -188,17 +188,22 @@ function Large({ all, one, n, run, onMove, onClose }: { all: Shows[]; one: Shows
   const [raw, setRaw] = useState<number>();
   const [ran, runs] = useState(run ? one.file.id : undefined);
   const { file, before, claim, method, observed, point } = one;
-  const keys = (event: KeyboardEvent) => {
-    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (!step || !all[n + step] || (event.target as Element).closest(OWN_ARROWS)) return;
-    event.preventDefault();
-    onMove(n + step);
-  };
+  // On the whole page, because this is on the screen a moment before it has the focus, and a key counts from then on.
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => {
+      const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+      if (!step || !all[n + step] || (event.target as Element).closest(OWN_ARROWS)) return;
+      event.preventDefault();
+      onMove(n + step);
+    };
+    document.addEventListener("keydown", keys);
+    return () => document.removeEventListener("keydown", keys);
+  });
   const title = useRef<HTMLHeadingElement>(null);
   const hasRaw = file.sort === "table" || file.sort === "data" || file.sort === "text";
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent initialFocus={title} onKeyDown={keys} className="h-[calc(100dvh-2rem)] max-w-[min(100%-2rem,82rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-3">
+      <DialogContent initialFocus={title} className="h-[calc(100dvh-2rem)] max-w-[min(100%-2rem,82rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-3">
         <DialogTitle ref={title} tabIndex={-1} className="pr-10 outline-none"><Inert text={claim} /></DialogTitle>
         <div key={file.id} className="grid min-h-0 grid-cols-[minmax(0,1fr)] overflow-auto rounded-md border border-border bg-muted">
           {file.sort === "picture" ? (

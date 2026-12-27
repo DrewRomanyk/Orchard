@@ -20,7 +20,7 @@ use crate::{
     Named, PluginRun, Steered, Store, archives,
     board::{Board, Look, PlanView},
     checks::{CheckState, ProjectCheck},
-    conversations,
+    conversations::{self, could_go_on},
     home::{self, Priorities, Step},
     initiatives::{asking, members},
     leads::Lead,
@@ -460,6 +460,9 @@ pub struct PhaseView {
     /// See [`crate::NewPhase`].
     pub part_of: Option<String>,
     pub shares_agent: bool,
+    /// The run whose agent goes on here, by step and generation, if its tool can and nobody chooses another
+    /// one. `None` also while no run can follow.
+    pub same_agent: Option<(String, i64)>,
     pub skills: Vec<String>,
     /// Where the work that counts started. For a phase that did not start, where it will, if
     /// the phase before it decides that.
@@ -2139,6 +2142,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let board = Board::if_waiting(tx, space, Some(task)).await?;
     let words = board.as_ref().map(Board::words).unwrap_or_default();
     let look = board.as_ref().map(|board| board.look(&words));
+    let mut can_follow = vec![];
     let phases = rows.iter().map(|row| {
         let facts = PhaseFacts::from(row, look.as_ref())?;
         let id: String = row.try_get("phase")?;
@@ -2160,6 +2164,10 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             Status::Waits,
         ]
         .contains(&facts.status);
+        // An answer or the word about a result can start one too.
+        if may_start || matches!(facts.status, Status::Asks | Status::Result) {
+            can_follow.push((id.clone(), row.try_get("publication")?));
+        }
         let other_runs = may_start && row.try_get("other_runs")?;
         Ok(PhaseView {
             purpose: row.try_get("purpose")?,
@@ -2168,6 +2176,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             review: row.try_get("review")?,
             part_of: row.try_get("part_of")?,
             shares_agent: row.try_get("shares_agent")?,
+            same_agent: None,
             skills: from_json(row.try_get("skills")?)?,
             base: facts.started_from,
             blocked: (old.and_then(|old| {
@@ -2198,7 +2207,13 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             id,
         })
     });
-    phases.collect()
+    let mut phases = phases.collect::<Result<Vec<_>>>()?;
+    for (id, publication) in can_follow {
+        let same_agent = could_go_on(tx, (space, &id), publication).await?;
+        let phase = phases.iter_mut().find(|phase| phase.id == id);
+        phase.expect("it is one of them").same_agent = same_agent;
+    }
+    Ok(phases)
 }
 
 fn fenced(row: &SqliteRow) -> Result<Fenced> {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Becomes, FinishPullRequest, LeavePullRequest, LeftBranch, Project, PullRequest, Sends, SendPullRequest, SentPullRequest, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -14,12 +14,13 @@ import { heard } from "../ui/points.ts";
 import { same, useShown, type Names } from "../ui/shown.ts";
 import { fromWord } from "../ui/kinds.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { actsMore, actsThen, checkWord, count, list, short, withoutOf } from "../ui/words.ts";
+import { actsMore, actsThen, checkWord, count, short, withoutOf } from "../ui/words.ts";
 import { delivered } from "./Drop.tsx";
 import { prState, type PrState } from "./pullRequestView.ts";
 import { PrBadge } from "./PullState.tsx";
 import { Files } from "./Files.tsx";
 import { Asked, Decline, Theirs } from "./Wish.tsx";
+import { Wrong } from "./Wrong.tsx";
 
 const HEAD = "pull-request";
 const Name = ({ of }: { of: string }) => <code><Inert text={of} /></code>;
@@ -34,16 +35,18 @@ interface Looking {
 const anew = ({ shown }: SentPullRequest) => `${shown.id}.${shown.tries}`;
 
 /** The way of a finished task to GitHub: filled-in form, one tap to open, and tracked status after. */
-export function PullRequestPart({ task, project, quiet = false, next, ...open }: Looking & {
+export function PullRequestPart({ task, project, quiet = false, free = true, next, ...open }: Looking & {
   /** The page shows already what is there. */
   quiet?: boolean;
+  /** Nothing else has the bar at the bottom. */
+  free?: boolean;
   task: Task; project: Project | undefined; next: ReactNode;
 }) {
   const result = delivered(task);
   const may = task.stage === "on_its_way" && result !== undefined && !task.plan.merged.includes(result);
   const sent = task.pullRequest;
   const box = (inside: ReactNode) => (
-    <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-3">
+    <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-3 not-has-[>:not(h2,:empty)]:absolute">
       <h2 id={HEAD} tabIndex={-1} className="sr-only">Pull request</h2>
       {inside}
     </section>
@@ -51,7 +54,7 @@ export function PullRequestPart({ task, project, quiet = false, next, ...open }:
   if (sent) {
     return box(
       <>
-        <Sent task={task} project={project} sent={sent} result={result} may={may} next={next} quiet={quiet} {...open} />
+        <Sent task={task} project={project} sent={sent} result={result} may={may} next={next} quiet={quiet} free={free} {...open} />
         {sent.notLinked && <p className="text-sm text-muted-foreground">Linking pull request to this task…</p>}
       </>,
     );
@@ -210,20 +213,9 @@ function Stays({ number, says, address }: { number: number; says: { title: strin
 }
 
 /** What goes where, as whom, and who can read it there. */
-export const Goes = ({ of: { of: { sends }, title } }: { of: Ready }) => (
+const Goes = ({ of: { of: { sends }, title } }: { of: Ready }) => (
   <>{sends.onto ? <>A commit onto #{sends.onto}</> : <>“<Inert text={title} />”</>} goes to <Name of={sends.repository} /> as <Inert text={sends.author} />. {sends.public ? "Everybody can read it." : sends.internal ? "Everybody in the company that owns it can read it." : "It is private."}</>
 );
-
-/**
- * Whether that line says all there is to know before the tap. It names whatever `WhatGoes` says beside the line, so
- * something new there needs its place here.
- */
-export function goesPlainly(task: Task, { of, written, problem, title, text }: Ready): boolean {
-  const { sends, leaves } = of;
-  return !of.wish && !problem && !leaves.length && !sends.programs.length && !of.programsUnsure && !sends.notPassed.length && !of.mergedUnsure && of.conflicts?.length === 0
-    && !sends.becomes?.byItself.length && !of.create?.unsure && !(sends.onto && of.stays) && !written.old && !written.oldTitle && !withoutOf(task.phaseDetails) && !(of.instead && task.pullRequest?.state === "half")
-    && seen(title) === title && seen(text) === text && !text.includes("<!--");
-}
 
 /** What is usual needs no words: a private repository, the base that the project has for it, no program that comes along, and Orchard's own way to open it. See decision 014. */
 const isUsual = ({ sends, programsUnsure }: PullRequest, upstream: Project["upstream"]): boolean =>
@@ -330,7 +322,7 @@ export function WhatGoes({ task, project, one, busy, folded = false }: { task: T
       )}
       {/* The sign above the title says it once it is accepted. */}
       {without && (folded || untold) && <p className="note"><b>Accepted<Inert text={without} />.</b>{untold && " Not noted in the text."}</p>}
-      {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed at acceptance:</b> <Inert text={list(sends.notPassed.map((c) => `${c.name} (${checkWord[c.state].toLowerCase()})`))} />.</p>}
+      {sends.notPassed.length > 0 && <p className="note"><b>{count(sends.notPassed.length, "check")} had not passed at acceptance:</b> {sends.notPassed.map((c, i, all) => <Fragment key={c.name}>{i > 0 && (i === all.length - 1 ? " and " : ", ")}<Inert text={c.name} /> ({c.state === "fail" ? <Wrong>{checkWord.fail.toLowerCase()}</Wrong> : checkWord[c.state].toLowerCase()})</Fragment>)}.</p>}
       {of.mergedUnsure && <p className="note"><b>Base branch <Name of={sends.base} /> changed lines merged earlier.</b></p>}
       <Conflicts of={of} />
       <AutoRules of={becomes} />
@@ -385,7 +377,7 @@ export function standsOf(task: Task, sent: SentPullRequest): PrState | undefined
   return sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);
 }
 
-function Sent({ task, project, sent, result, may, next: coming, quiet, looking, look }: Looking & { next: ReactNode; quiet: boolean; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
+function Sent({ task, project, sent, result, may, next: coming, quiet, free, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
   const address = addressOf(sent);
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Inert text={sent.problem} /></p>;
@@ -410,7 +402,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
         <div className="flex flex-wrap items-center gap-2">
           {state && <PrBadge state={state} />}
           {link}
-          <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} />{early ? " · by itself, not accepted yet" : sent.allowedBy && " · by rule"}</span>
+          <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} /></span>
         </div>
       )}
       {problem}
@@ -436,19 +428,24 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
           <Button onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Add latest commit" : "Open another pull request"}</Button>
         </Decide>
       )}
-      {sent.state === "half" && (may || early) && <Finish task={task} sent={sent} own={own} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
-      <More title="What was sent">{() => (
-        <Facts rows={[
-          [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
-          ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
-          ["Commit", <code>{short(sent.commit)}</code>],
-          [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
-          ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
-        ]} />
-      )}</More>
+      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
+      {sent.state !== "opened" && <WhatWasSent sent={sent} />}
     </>
   );
 }
+
+/** Who let it go out, and what that was. */
+export const WhatWasSent = ({ sent }: { sent: SentPullRequest }) => (
+  <More title="What was sent">{() => (
+    <Facts rows={[
+      [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
+      ["Branch", <><Name of={sent.branch} /> → <Name of={sent.base} /></>],
+      ["Commit", <code>{short(sent.commit)}</code>],
+      [sent.allowedBy ? "Opened" : "Opened by you", <><When at={sent.sentAt} />{sent.draft && " (draft)"}</>],
+      ...(sent.allowedBy ? [["Rule", <Inert text={sent.allowedBy} />] as [string, ReactNode]] : []),
+    ]} />
+  )}</More>
+);
 
 /** What reopening leaves at GitHub, for the owner to read before that tap. */
 export function StaysSent({ task, sent }: { task: Task; sent: SentPullRequest }) {

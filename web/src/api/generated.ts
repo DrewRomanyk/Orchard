@@ -491,6 +491,11 @@ export type Artifact = {
    */
   reading: number,
   fields: Array<ArtifactField>,
+  /**
+   * Its way from the beginning to the end, as its kind says it. Empty for a kind that names none,
+   * and before the first reading.
+   */
+  steps: Array<ArtifactStep>,
   links: Array<ArtifactLink>,
   /** How many of its actions wait for the owner. */
   asks: number,
@@ -634,6 +639,13 @@ export type ArtifactNews = {
  */
 export type ArtifactState = "new" | "known" | "unknown" | "gone";
 
+export type ArtifactStep = {
+  title: string,
+  reached: boolean,
+  /** The name of the field that says more about it. */
+  shows?: string,
+};
+
 export type ArtifactSummary = {
   id: string,
   kindId: string,
@@ -647,6 +659,11 @@ export type ArtifactSummary = {
    */
   reading: number,
   fields: Array<ArtifactField>,
+  /**
+   * Its way from the beginning to the end, as its kind says it. Empty for a kind that names none,
+   * and before the first reading.
+   */
+  steps: Array<ArtifactStep>,
   links: Array<ArtifactLink>,
   /** How many of its actions wait for the owner. */
   asks: number,
@@ -2530,6 +2547,8 @@ export type OfferedModel = {
    * and empty if there is nothing to choose.
    */
   efforts?: Array<string>,
+  /** The tool takes this one if nobody asks for one. Absent if nobody knows. */
+  isDefault?: boolean,
 };
 
 export type OlderChecks = {
@@ -2745,6 +2764,8 @@ export type Phase = {
   /** Absent if Orchard never sent it back and does not consider that now. */
   tries?: Tries,
   run?: Run,
+  /** Present if it is the independent review of what earlier phases changed. */
+  review?: boolean,
   save?: Save,
   result?: PhaseResult,
   /**
@@ -2758,6 +2779,12 @@ export type Phase = {
   /** See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task. */
   partOf?: string,
   sharesAgent?: boolean,
+  /**
+   * The run whose agent goes on here, with the model that it had, unless the owner chooses another
+   * account or model. Its tool can still refuse, and then a new one takes over. Absent if a new one
+   * begins in any case.
+   */
+  sameAgent?: RunOfTask,
 };
 
 export type PhaseLine = {
@@ -3575,6 +3602,12 @@ export type RunChecks = {
   /** The newest save, and what every required check said about it. */
   commit: string,
   checks: Array<SeenCheck>,
+};
+
+/** A run of any step of the same task. */
+export type RunOfTask = {
+  phaseId: string,
+  generation: number,
 };
 
 /** Two tasks can have the same commit. Then it counts for both, and this names the first. */
@@ -5066,13 +5099,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", drafts: "YesToDrafts" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
   ArtifactNews: { entry: "ArtifactEntry", request: "AskedNews" },
   ArtifactState: ["new", "known", "unknown", "gone"],
-  ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
+  ArtifactSummary: { state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   AskedNews: { state: "AskedState" },
   AskedOnce: { state: "AskedState", why: "AskedWhy" },
   AskedOutside: { state: "AskedState", tries: "AskedOnce", why: "AskedWhy", stopped: "AskedStop" },
@@ -5181,7 +5214,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PartKind: ["extension", "kind", "connector", "runner"],
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
-  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],

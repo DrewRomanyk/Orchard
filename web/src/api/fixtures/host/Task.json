@@ -162,6 +162,13 @@
           "readAt": "2026-12-21T22:20:00Z",
           "reading": 3,
           "state": "known",
+          "steps": [
+            {
+              "reached": true,
+              "shows": "test",
+              "title": "Tested"
+            }
+          ],
           "title": "New menu",
           "unseen": 2,
           "version": "9c1d",
@@ -518,6 +525,7 @@
             "take": "git …"
           }
         },
+        "review": true,
         "run": {
           "accountId": "codex",
           "agent": "The same agent goes on.",
@@ -532,6 +540,10 @@
           "revision": 1,
           "signedIn": "m1",
           "startedAt": "2026-12-21T22:20:00Z"
+        },
+        "sameAgent": {
+          "generation": 2,
+          "phaseId": "p-0"
         },
         "save": {
           "at": "2026-12-21T22:20:00Z",

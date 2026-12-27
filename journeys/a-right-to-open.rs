@@ -839,7 +839,7 @@ async fn going_back_to_a_copy_ends_the_right_in_it() -> Result<()> {
     let folder = tempfile::tempdir()?;
     let copy = folder.path().join("copy.db");
     orchard_store::copy_data(&office.desk.file, &copy).await?;
-    orchard_store::end_approvals(&copy).await?;
+    orchard_store::end_what_was_allowed(&copy, &office.desk.file).await?;
     let store = Store::open(&copy).await?;
     assert_eq!(store.to_create("home").await?, []);
     assert_eq!(store.draft_right("home", &task).await?, None);

@@ -46,6 +46,10 @@
           "title": "Keep a place for ten minutes while somebody pays",
           "to": "merged",
           "account": "codex",
+          "asks": {
+            "model": "gpt-6.2-sol",
+            "effort": "high"
+          },
           "outcome": "Nobody loses their place while they look for their card.",
           "acceptance": [
             "Whoever taps Book has the place for ten minutes.",
@@ -60,6 +64,10 @@
           "title": "Show free places before signing in",
           "to": "result",
           "account": "claude",
+          "asks": {
+            "model": "opus",
+            "effort": "high"
+          },
           "outcome": "People see whether a class still has places before they make an account.",
           "acceptance": [
             "Without signing in, each class says “Places free”, “3 places left” or “Full”.",
@@ -81,6 +89,10 @@
           "title": "Members can move a booking to another day",
           "to": "working",
           "account": "claude",
+          "asks": {
+            "model": "sonnet",
+            "effort": "medium"
+          },
           "outcome": "A member who cannot come on Monday takes Sunday instead, without losing the place.",
           "acceptance": [
             "The list offers the same class on other days, in all three gyms, and only if a place is free.",
@@ -100,6 +112,10 @@
           "title": "Cancel a booking up to two hours before",
           "to": "asks",
           "account": "claude",
+          "asks": {
+            "model": "opus",
+            "effort": "xhigh"
+          },
           "outcome": "A member who cannot come gives the place back in time for somebody else.",
           "acceptance": [
             "Until two hours before the class, the member gets the money back.",
@@ -122,6 +138,10 @@
           "title": "Offer a waiting list when a class is full",
           "to": "approved",
           "account": "codex",
+          "asks": {
+            "model": "gpt-6-luna",
+            "effort": "medium"
+          },
           "outcome": "Whoever finds a class full gets a place as soon as somebody else gives theirs back.",
           "acceptance": [
             "Whoever waits longest is first.",
@@ -173,6 +193,10 @@
           "title": "Name classes so that beginners find theirs",
           "to": "design",
           "account": "claude",
+          "asks": {
+            "model": "opus",
+            "effort": "high"
+          },
           "outcome": "Somebody who has never climbed knows which class is for them.",
           "acceptance": [
             "No class has a name that one has to know already, such as “technique” or “intermediate”.",
@@ -201,6 +225,10 @@
           "title": "Show the day pass as a code for the door",
           "to": "approved",
           "account": "claude",
+          "asks": {
+            "model": "sonnet",
+            "effort": "medium"
+          },
           "outcome": "A guest with a pass opens the door without anybody at the desk.",
           "acceptance": [
             "Each pass has a code of six signs that one can read aloud.",
@@ -221,6 +249,10 @@
           "title": "Open on the gym somebody chose last",
           "to": "continue",
           "account": "claude",
+          "asks": {
+            "model": "opus",
+            "effort": "xhigh"
+          },
           "outcome": "Whoever always climbs in the same gym sees its classes at once.",
           "acceptance": [
             "The page opens on the gym that was chosen last on this device.",
@@ -235,6 +267,9 @@
           "title": "Say what to bring to a class",
           "to": "result",
           "account": "antigravity",
+          "asks": {
+            "model": "gemini-4-hydrogen-high"
+          },
           "outcome": "Nobody comes without shoes, and nobody buys a harness that they could have borrowed.",
           "acceptance": [
             "Each class says in one sentence what to bring.",
@@ -293,6 +328,10 @@
           "title": "Refunds go back to the card that paid",
           "to": "working",
           "account": "codex",
+          "asks": {
+            "model": "gpt-6.2-sol",
+            "effort": "high"
+          },
           "outcome": "A member gets their money back where it came from, and not as credit.",
           "acceptance": [
             "A refund goes to the card of the payment.",
@@ -325,6 +364,10 @@
           "title": "Charge once when somebody taps Pay twice",
           "to": "open",
           "account": "codex",
+          "asks": {
+            "model": "gpt-6-luna",
+            "effort": "medium"
+          },
           "outcome": "Nobody pays twice for one class, however often they tap.",
           "acceptance": [
             "Two taps on Pay take the money once.",

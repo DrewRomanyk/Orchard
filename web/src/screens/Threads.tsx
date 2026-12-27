@@ -7,9 +7,10 @@ import type { Account, PutAway, Run, SeeThread, StartThread, Thread, ThreadMessa
 import { Button, buttonVariants } from "../components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { Dots, Plus } from "../components/icons.tsx";
+import { Dots, Outside, Plus } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { ThreadGlyph } from "../frame/Glyph.tsx";
+import { PanelTitle } from "../frame/SidePanel.tsx";
 import { CLEANS_UP, Composer, Field, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { nextAs } from "../talk/models.ts";
 import { Conversation } from "../talk/Conversation.tsx";
@@ -160,7 +161,7 @@ function Begin({ last }: { last: Thread | undefined }) {
 
 /** Who answers in a thread. The owner can choose another account, model or effort for each message. */
 function ThreadTool({ group, accounts, payer, last, disabled, pick }: { group: string; accounts: Account[] | undefined; payer: ReturnType<typeof usePayer>; last?: Run; disabled: boolean; pick: (account: string) => void }) {
-  if (accounts && !accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Accounts</a>.</span>;
+  if (accounts && !accounts.length) return <span>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>.</span>;
   return <Tool account={payer.payer.account} of={nextAs(payer.asking.asks, last?.accountId === payer.payer.account?.id ? last : undefined)} who="thread" disabled={disabled}><Pays group={group} accounts={accounts} payer={payer} pick={pick} /></Tool>;
 }
 
@@ -182,6 +183,25 @@ export function ThreadPage({ id }: { id: string }) {
           <Became thread={thread} />
           <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} foot={<Reply thread={thread} talk={talk} accounts={accounts} />} />
           <Seen key={`seen ${id}`} thread={thread} talk={talk} />
+        </div>
+      )}
+    </WaitPage>
+  );
+}
+
+/** The same conversation beside another page, such as the task that came out of it. */
+export function ThreadPanel({ id }: { id: string }) {
+  const [thread, talk] = [useRead(paths.read.thread(id)), useRead(paths.read.threadTalk(id))];
+  const accounts = useAccounts().value;
+  return (
+    <WaitPage of={together({ thread, talk })} name="thread">
+      {({ thread, talk }) => (
+        <div className="flex grow flex-col">
+          <PanelTitle name={thread.begins} end={<a href={href(["threads", id])} aria-label="Open thread" title="Open thread" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}><Inert text={thread.begins} /></PanelTitle>
+          <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3">
+            <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} foot={<Reply thread={thread} talk={talk} accounts={accounts} />} />
+            <Seen key={`seen ${id}`} thread={thread} talk={talk} />
+          </div>
         </div>
       )}
     </WaitPage>

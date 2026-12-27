@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, startLater, step, test, type Orchard } from "./orchard.ts";
+import { audit, expect, startLater, test, type Orchard } from "./orchard.ts";
 
 // A new design starts with the hints of its workflow. Whoever approves it reads which of them still stand there.
 
@@ -29,7 +29,7 @@ test("a design says beside its approval what still has the words of the template
   await page.getByRole("button", { name: /^Save/ }).click();
   await expect(says).toHaveText("Details still has the words of the template. The agent gets it as it is.");
   await (await startLater(page)).click();
-  await step(page, "Design").click();
+  await page.getByRole("link", { name: "Design", exact: true }).click();
   await expect(page.getByText("Approved r2", { exact: true })).toBeVisible();
   await expect(says).toHaveCount(0);
 });

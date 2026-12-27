@@ -28,6 +28,9 @@ const ME: Now<'_> = Now {
     had: None,
 };
 
+/// The run is not to end meanwhile.
+const STAYS: fn() -> bool = || false;
+
 struct Hosts {
     one: Host,
     two: Host,
@@ -46,9 +49,6 @@ fn policy() -> RoutePolicy {
         balanced: true,
     }
 }
-
-/// The run is not to end meanwhile.
-const STAYS: fn() -> bool = || false;
 
 impl Hosts {
     async fn open() -> Result<Self> {
@@ -186,13 +186,6 @@ async fn a_run_that_is_to_end_while_it_waits_for_the_data_decides_nothing() -> R
     assert_eq!(decided?, None);
     let decided = hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
     assert_eq!(decided.agent, Agent::Same);
-
-    // Nor does another one take its place then.
-    let anew = hosts.one.begin_anew(&next, Why::Stuck, ME, || true).await?;
-    assert_eq!(anew, None);
-    assert_eq!(hosts.finished().await?, [0; 0]);
-    let anew = hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?;
-    assert_eq!(why(anew), Why::Stuck);
     Ok(())
 }
 
@@ -328,6 +321,30 @@ async fn only_whoever_worked_goes_on() -> Result<()> {
     let fifth = hosts.next(&fourth).await?;
     let decided = hosts.one.decide_agent(&fifth, ME, STAYS).await?;
     assert_eq!(why(decided), Why::Stuck);
+    Ok(())
+}
+
+/// Another program can keep the data for itself for a while, and Orchard is closed meanwhile.
+#[tokio::test]
+async fn nobody_takes_the_place_of_another_in_a_run_that_is_to_end() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (_, next) = hosts.second().await?;
+    hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
+    let held = hosts.raw.begin_with("BEGIN IMMEDIATE").await?;
+    let closes = AtomicBool::new(false);
+    let is_to_end = || closes.load(Ordering::SeqCst);
+    let anew = hosts.one.begin_anew(&next, Why::Stuck, ME, is_to_end);
+    let ends = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        closes.store(true, Ordering::SeqCst);
+        held.rollback().await
+    };
+    let (anew, ended) = tokio::join!(anew, ends);
+    ended?;
+    assert_eq!(anew?, None);
+    assert_eq!(hosts.finished().await?, [0; 0]);
+    let anew = hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?;
+    assert_eq!(why(anew), Why::Stuck);
     Ok(())
 }
 

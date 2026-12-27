@@ -1,41 +1,27 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, HelpRequest, Phase, Project, Task } from "../api/types.ts";
-import { ROWS } from "../components/row.tsx";
+import type { Account, Phase, Project, Task } from "../api/types.ts";
 import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
-import { Inert } from "../text/Text.tsx";
-import { arrive } from "../ui/focus.ts";
-import { Place, Quote, Title, WaitPage } from "../ui/parts.tsx";
-import { back, go, href, type Params } from "../ui/route.ts";
-import { focusOn, useRead, useWide } from "../ui/use.ts";
-import { isLast, keyOf, placeIn, wayOf, type At, type Tab } from "../ui/way.ts";
-import { isRunning } from "../ui/words.ts";
-import { ArtifactPage, PhaseWaits } from "./Artifact.tsx";
+import { Place, WaitPage, When } from "../ui/parts.tsx";
+import { hasRollout, phasesOf } from "../ui/phases.ts";
+import { cameBack, closePanel, go, href, withPanel, type Params } from "../ui/route.ts";
+import { focusOn, useAnswered, useDraft, useRead, useStatus, useWide } from "../ui/use.ts";
+import { placeIn } from "../ui/way.ts";
+import { ArtifactPage } from "./Artifact.tsx";
 import { ArtifactsPart, BesideArtifact, type Opens } from "./Artifacts.tsx";
+import { Asked, hasBar, useNamed } from "./Asked.tsx";
 import { AsksThere } from "./AsksThere.tsx";
-import { Begin, Waiting } from "./Begin.tsx";
+import { Changes, CHANGES } from "./Changes.tsx";
 import { DesignView } from "./DesignView.tsx";
 import { Dropped } from "./Drop.tsx";
-import { goesOnWithOlder } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
-import { begins } from "./Next.tsx";
+import { leadTo, Part } from "./Part.tsx";
 import { PausedTask } from "./Pause.tsx";
-import { PullRequestPart } from "./PullRequest.tsx";
-import { decides, Question } from "./Question.tsx";
-import { Result } from "./Result.tsx";
-import { Reviews } from "./Review.tsx";
-import { ReviewTextPart } from "./ReviewText.tsx";
-import { ChangesPage, ChecksPage } from "./Shown.tsx";
+import { Rollout, ROLLOUT } from "./Rollout.tsx";
+import { panelOf } from "./Shown.tsx";
 import { TaskBar } from "./TaskBar.tsx";
-import { Details } from "./TaskFacts.tsx";
 import { Head } from "./TaskHead.tsx";
-import { Sent } from "./TaskSent.tsx";
-import { DidSoFar, Works } from "./TaskWork.tsx";
-import { Tried } from "./Tries.tsx";
-import { TaskWaits } from "./Waits.tsx";
-import { Wishes } from "./Wish.tsx";
-
-export type Show = "design" | "changes" | "checks" | "log";
+import { Timeline } from "./Timeline.tsx";
 
 export interface TaskView {
   task: Task;
@@ -43,10 +29,10 @@ export interface TaskView {
   /** Orchard answered, but without the project. */
   projectUnread: boolean;
   accounts: Account[] | undefined;
-  /** Opens something that a phase made. Back leads to where one was. */
-  show: (what: Show, more?: Params) => void;
-  /** Opens what the task is at now, or this phase. */
-  open: (phase?: Phase) => void;
+  /** Shows the design, or an older revision of it. */
+  design: (more?: { rev?: number; read?: "exact" }) => void;
+  /** Goes to what the task is at now. */
+  open: () => void;
   /** It stands beside another page, which stays there after a decision. */
   beside?: true;
 }
@@ -56,10 +42,11 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   const { value: projects, refusal } = useRead(paths.read.projects);
   const accounts = useAccounts().value;
   const artifact = params.get("artifact");
+  const whole = useWhole();
   // Without room beside the task it is a page of its own, at the same address.
   if (!useRoom() && artifact !== null) return <ArtifactPage key={artifact} taskId={id} id={artifact} />;
   return (
-    <WaitPage of={loaded} name="task">
+    <WaitPage of={whole || loaded.refusal ? loaded : {}} name="task">
       {(task) => (
         <Loaded task={task} project={projects?.find((p) => p.id === task.projectId)} projectUnread={refusal !== undefined && !projects} accounts={accounts} params={params} />
       )}
@@ -67,49 +54,71 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   );
 }
 
+/** Unseen behind a panel, the page itself reads nothing, and a task that nobody reads is forgotten with the next news. */
+export function KeepsTask({ id }: { id: string }) {
+  useRead(paths.read.task(id));
+  return null;
+}
+
+/** What these say, and that a button cannot be used yet, moves the rest of a task. So it begins with them, unless they take longer than this. */
+function useWhole(): boolean {
+  const answered = useAnswered([paths.read.inbox, paths.read.projects, paths.read.accounts]);
+  const { online } = useStatus();
+  const [whole, begin] = useState(false);
+  if (answered && online && !whole) begin(true);
+  useEffect(() => {
+    const timer = setTimeout(() => begin(true), 1_000);
+    return () => clearTimeout(timer);
+  }, []);
+  return whole;
+}
+
 const useRoom = () => useWide("(min-width: 67.5rem)");
 
-const TITLES: Record<Tab, string> = { changes: "Changes", checks: "Checks" };
+const DESIGN = "design";
 
-const addressIn = (task: Task, to: At | undefined, more: Params = {}): string =>
-  href(["tasks", task.id], { ...(typeof to === "string" ? { show: to } : { phase: to?.phase }), ...more });
-
-/** Every step with the address of what it made. */
-export const stepsOf = (task: Task, project: Project | undefined, at: At, panel?: string) => wayOf(task, project).map((step) => {
-  const its = typeof step.at === "string" ? undefined : task.phaseDetails.find(({ id }) => id === (step.at as { phase: string }).phase);
-  // What the last phase made is under "Your OK", so its own step says how.
-  const did = its?.run && (["done", "result"].includes(its.status) && isLast(task, its));
-  return { ...step, to: step.is === "later" ? undefined : addressIn(task, step.is === "now" ? undefined : step.at, { panel, ...(step.is !== "now" && did && { show: "log" }) }), here: step.key === keyOf(at) };
-});
-
-/** One task: where it stands, its way, and one thing below that. Everything that is open stands in the address. */
+/** One task on one page: where it stands, what is asked of the owner, and then all that it has. Only what has a bar of its own opens beside it. */
 function Loaded({ task, project, projectUnread, accounts, params }: {
   task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
-  const { at, tab, log, phase } = placeIn(task, project, params);
+  const [draft] = useDraft(`design ${task.id}`);
+  const { at, phase, named, leads, made } = placeIn(task, project, params, draft !== undefined);
+  const question = useNamed(task, params.get("question"), params.has("correct"));
   // A panel of the frame takes the room beside the task. What stood there comes back when it closes.
   const panel = params.get("panel") ?? undefined;
   const wide = useRoom() && !panel;
   const artifact = panel ? undefined : params.get("artifact") ?? undefined;
   const opener = useRef<HTMLElement | null>(null);
-  const exact = params.get("read") === "exact";
   const dropped = task.stage === "dropped";
+  const rev = Number(params.get("rev")) || undefined;
+  const exact = params.get("read") === "exact";
+
+  // It is open while it needs the owner or they came for it. What they are reading never folds by itself.
+  const wanted = !dropped && at === "design" || leads === "design";
+  const [design, setDesign] = useState({ wanted, open: wanted });
+  if (design.wanted !== wanted) setDesign({ wanted, open: wanted || design.open });
+  const unfold = (open: boolean) => setDesign((now) => ({ ...now, open }));
 
   /** `next` over what is open now. Whatever only belongs to another place goes. */
   const address = (next: Params = {}) => {
     const all: Params = { ...Object.fromEntries(params), beside: undefined, view: undefined, ...next };
     if (all.show !== "design") { delete all.rev; delete all.read; }
-    if (all.show !== "changes") { delete all.of; delete all.since; }
     return href(["tasks", task.id], all);
   };
-  const place = (to: At | undefined, more: Params = {}) => addressIn(task, to, { panel, ...more });
-  const show: TaskView["show"] = (what, more) => {
-    if (!tab) opener.current = document.activeElement as HTMLElement | null;
-    const its = what === "design" ? {} : { phase: phase?.id };
-    go(address({ show: what, ...its, question: undefined, correct: undefined, of: undefined, since: undefined, rev: undefined, read: undefined, ...more }), tab || what === "design" && at === "design" ? { replace: true } : { opened: true });
-    if (what === "changes" || what === "checks") scrollTo(0, 0);
-    else focusOn(what === "log" ? "did" : "design");
+  const toDesign = () => { unfold(true); setTimeout(() => leadTo(DESIGN)); };
+  const view: TaskView = {
+    task, project, projectUnread, accounts,
+    design: (more = {}) => {
+      go(address({ show: "design", rev: undefined, read: undefined, ...more }), params.get("show") === "design" ? { replace: true } : { opened: true });
+      toDesign();
+    },
+    open: () => {
+      unfold(false);
+      go(href(["tasks", task.id], { panel }));
+      focusOn("title");
+    },
   };
+
   const toArtifact = (one: string) => address({ artifact: one, panel: undefined });
   const openArtifact = (one: string) => {
     opener.current = document.activeElement as HTMLElement | null;
@@ -121,68 +130,59 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     if (opener.current?.checkVisibility()) opener.current.focus({ preventScroll: true });
     else focusOn("title");
   };
-  const last = useRef(tab);
-  useEffect(() => {
-    // Back returns to what opened it, or after a reload to the line that does.
-    if (last.current && !tab) arrive(opener.current?.checkVisibility() ? opener.current : document.getElementById(`opens-${last.current}`) ?? document.getElementById("title"));
-    last.current = tab;
-  }, [tab]);
-
-  const view: TaskView = {
-    task, project, projectUnread, accounts, show,
-    open: (next) => { go(place(next && { phase: next.id })); focusOn("title"); },
-  };
   const artifacts: Opens = { chosen: artifact, open: openArtifact, to: toArtifact };
-  const key = keyOf(at);
-  const above = typeof at !== "string" || at === "ok";
-  const covers: Covers | undefined = tab && {
-    // What one try changed is not all that a yes is about.
-    commit: params.has("since") ? undefined : (tab === "changes" ? params.get("of") : undefined) ?? phase?.save?.commit,
-    back: phase?.status === "result" ? "See the result" : "Back to the task",
-    leave: () => back(address({ show: undefined, of: undefined, since: undefined })),
+
+  // What had the place of the page once opens beside it.
+  const moved = made && panelOf(made.what, made.phase, ...(made.what === "changes" ? [params.get("of") ?? undefined, params.get("since") ?? undefined] : []));
+  useEffect(() => {
+    if (moved) go(address({ panel: moved, show: undefined, phase: undefined, of: undefined, since: undefined, artifact: undefined }), { replace: true });
+  }, [moved]);
+  // An address leads to its part, also from a link on this page. Back has a place of its own.
+  const place = JSON.stringify([leads, named?.id, params.get("rev"), params.get("read")]);
+  const first = useRef(true);
+  useEffect(() => {
+    const begins = first.current;
+    first.current = false;
+    if (cameBack() || moved) return;
+    if (leads === "changes" && named) leadTo(`r-${named.id}`, CHANGES);
+    else if (leads) leadTo(leads);
+    else if (!begins && !params.has("question")) focusOn("title");
+  }, [place]);
+
+  const asks = at !== "design" && hasBar(question, task);
+  const waits = typeof at === "string" ? at === "ok" : phase?.status === "result";
+  const bar = !dropped && !asks && waits && phase?.result && !phase.result.decision ? phase : undefined;
+  // Nothing else has the bar at the bottom.
+  const free = !bar && !asks && at !== "design";
+  const covers = coversIn(panel, task, bar);
+  const { latest, publication, edit } = task.design;
+  const parts = {
+    design: { to: address({ show: "design" }), lead: toDesign },
+    build: { to: address({ show: "build" }), lead: () => leadTo(CHANGES) },
+    rollout: { to: address({ show: "rollout" }), lead: () => leadTo(ROLLOUT) },
   };
-  // The field for the worker is the last thing below what it writes, so while it works these stand above that. The facts are in the panel.
-  const about = (works: boolean) => at !== "design" && (
-    <>
-      {task.review && <Reviews of={task.review} projectId={task.projectId} />}
-      {at === "ok" && <ReviewTextPart task={task} />}
-      <ArtifactsPart task={task} line={works} {...artifacts} />
-      {phase && at !== "pull-request" && !works && <Details phase={phase} view={view} />}
-    </>
-  );
   return (
     <div className={`grid grow bg-background font-sans text-base ${artifact ? "grid-cols-[minmax(0,1fr)_minmax(0,clamp(25rem,45%,48rem))]" : "grid-cols-[minmax(0,1fr)]"}`}>
       <div className="@container min-w-0">
         <div className="flex min-h-full flex-col [--gutter:1rem] @2xl:[--gutter:2rem]">
-          <TaskBar task={task} view={view} phase={phase} design={at === "design" ? { exact, turn: () => show("design", { rev: params.get("rev") ?? undefined, read: exact ? undefined : "exact" }) } : undefined} />
-          <div className={`mx-auto w-full px-(--gutter) pt-4 pb-10 @2xl:pt-7 ${tab === "changes" ? "max-w-300" : "max-w-232"}`}>
-            {tab && phase ? (
-              <div key={phase.id} className="grid grid-cols-[minmax(0,1fr)] gap-4">
-                <Title name={`${TITLES[tab]}: ${task.title}`} className="font-sans text-xl font-bold tracking-normal">{TITLES[tab]}</Title>
-                {tab === "changes" ? <ChangesPage phase={phase} view={view} of={params.get("of") ?? undefined} since={params.get("since") ?? undefined} /> : <ChecksPage phase={phase} view={view} />}
-              </div>
-            ) : <Head task={task} accounts={accounts} steps={stepsOf(task, project, at, panel)} />}
-            {/* It stays while its changes or its checks are open, so that nothing the owner chose is lost. */}
+          <TaskBar task={task} view={view} phase={named ?? phase} design={{ exact, turn: () => view.design({ ...(rev !== undefined && { rev }), ...(!exact && { read: "exact" }) }) }} />
+          <div className="mx-auto grid w-full max-w-232 grid-cols-[minmax(0,1fr)] gap-5 px-(--gutter) pt-4 pb-10 @2xl:pt-7">
+            <Head task={task} accounts={accounts} />
+            <Timeline task={task} phases={phasesOf(task, project)} accounts={accounts} parts={parts} />
             <Covered value={covers}>
-            <div hidden={tab !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-6 [&_details:not(details_*,[role=log]_*)]:-my-2">
               <Place id="task" />
               {dropped && <Dropped task={task} />}
-              <PausedTask task={task} project={project} accounts={view.accounts} />
-              <AsksThere task={task} free={typeof at !== "string" || at === "reviewers"} artifacts={artifacts} />
-              {above && task.design.edit && !dropped && (
-                <p className="note">{goesOnWithOlder(task)} <a href={place("design")}>Read it</a></p>
+              <PausedTask task={task} project={project} accounts={accounts} />
+              <AsksThere task={task} free={free} artifacts={artifacts} />
+              <Asked view={view} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
+              {!task.review && (
+                <Part id={DESIGN} title="Design" folds={{ open: design.open, set: unfold }} says={!publication ? `r${latest.number}, not approved yet` : edit ? `r${latest.number} waits for your yes, r${publication.revision} counts` : <>r{publication.revision}, approved by you <When at={publication.at} /></>}>
+                  <DesignView view={view} revision={rev} exact={exact} bar={at === "design"} />
+                </Part>
               )}
-              {above && !dropped && task.pullRequest?.beforeYes && <PullRequestPart task={task} project={project} looking={undefined} look={() => {}} next={null} />}
-              <div key={key} className="grid grid-cols-[minmax(0,1fr)] gap-6">
-                {at === "design" ? <DesignView view={view} revision={Number(params.get("rev")) || undefined} exact={exact} />
-                  : at === "ok" ? phase?.result && <><Tried phase={phase} view={view} /><Result result={phase.result} phase={phase} view={view} /></>
-                  : typeof at === "string" ? <Sent at={at} view={view} artifacts={artifacts} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
-                  : phase && <PhaseBody key={phase.id} phase={phase} view={view} log={log === true} question={params.get("question")} correct={params.has("correct")} about={about} />}
-              </div>
-              {above && <Wishes task={task} />}
-              {at === "ok" && phase && <Others of={task.requests.filter((one) => one.phaseId === phase.id && one.state === "open")} task={task} />}
-              {typeof at === "string" && about(false)}
-            </div>
+              <Changes view={view} artifacts={artifacts} bar={bar} merges={!dropped && at === "merged"} free={free} named={named} asked={typeof at === "string" && at !== "design" ? undefined : phase} />
+              {hasRollout(task) && <Rollout task={task} project={project} artifacts={artifacts} />}
+              <ArtifactsPart task={task} {...artifacts} />
             </Covered>
           </div>
           <DockPlace />
@@ -193,71 +193,18 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   );
 }
 
-/** Everything about one phase until its result is accepted: what it asks, what it does, or what it waits for. */
-export function PhaseBody({ phase, view, log, question, correct, about: rest }: { phase: Phase; view: TaskView; log: boolean; question: string | null; correct: boolean; about?: (works: boolean) => ReactNode }) {
-  const { task } = view;
-  const mine = task.requests.filter((r) => r.phaseId === phase.id);
-  const dropped = task.stage === "dropped";
-  const open = mine.filter((r) => r.state === "open");
-  const named = mine.find((r) => r.id === question);
-  const own = phase.result;
-  // One at a time, because one bar at the bottom decides. The others stand below it, each as a line.
-  const first = named ?? (own && phase.status === "result" ? undefined : open.find((r) => r.with === "owner") ?? open[0]);
-  const others = mine.filter((r) => r !== first);
-  // Each question starts as its address says.
-  const [{ about, correcting }, set] = useState({ about: first?.id, correcting: correct });
-  if (about !== first?.id) set({ about: first?.id, correcting: correct });
-  // The question has the bar then, and what the phase waits for comes back after it.
-  const asks = first !== undefined && decides(first, phase, task, correcting);
-  const result = named || isLast(task, phase) ? undefined : own;
-  const starts = !dropped && !asks && begins(phase);
-  const working = isRunning(phase) && !dropped && !asks;
-  const quiet = !working && phase.run !== undefined;
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-6" id="phase">
-      <h2 className="sr-only"><Inert text={phase.name} /></h2>
-      <Place id={`phase ${phase.id}`} />
-      {first && <Question key={first.id} request={first} phase={phase} view={view} focus={named !== undefined} correcting={correcting} correct={(yes) => set({ about: first.id, correcting: yes })} />}
-      {!dropped && <PhaseWaits phase={phase} />}
-      {phase.status === "blocked" && !dropped && <TaskWaits task={task} phase={phase} accounts={view.accounts} />}
-      <Tried phase={phase} view={view} />
-      {result && <Result result={result} phase={phase} view={view} />}
-      {starts && <Begin phase={phase} view={view} />}
-      {working && rest?.(true)}
-      {working && <Works phase={phase} view={view} />}
-      {!dropped && !begins(phase) && <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
-        : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this"
-        : phase.status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Waiting for the next worker"} />}
-      <Others of={others} task={task} result={named && own && phase} />
-      {quiet && <DidSoFar phase={phase} open={log} alone={!first && !result && !starts} />}
-      {!working && rest?.(false)}
-    </div>
-  );
+/**
+ * Beside the page can stand something else than what the owner decides about: other changes or checks than those of the result that
+ * waits, or older changes while anything else waits. Nobody says yes while they read those.
+ */
+function coversIn(panel: string | undefined, task: Task, bar: Phase | undefined): Covers | undefined {
+  const [what, taskId, phaseId, ...rest] = panel?.split(".") ?? [];
+  if (what !== "changes" && what !== "checks" || taskId !== task.id) return undefined;
+  const phase = task.phaseDetails.find(({ id }) => id === phaseId);
+  const newest = phase?.save?.commit ?? phase?.result?.commit;
+  const shown = rest.join(".") || newest;
+  if (!bar) return what === "checks" || shown?.split("..").at(-1) === newest ? undefined : { back: "Close these older changes", leave: closePanel };
+  const { commit } = bar.result!;
+  if (what === "checks" ? phaseId === bar.id : shown === commit) return undefined;
+  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, what === "checks" ? panelOf(what, bar) : panelOf(what, bar, commit)), { replace: true }) };
 }
-
-const LINE = "flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 px-1.5 py-2 touch:py-0";
-const LINK = "text-foreground no-underline hover:underline touch:flex touch:min-h-touch touch:items-center";
-
-/** What else there is about a phase. Each opens in the place of what stands above. */
-function Others({ of, task, result }: { of: HelpRequest[]; task: Task; result?: Phase | undefined }) {
-  if (of.length === 0 && !result) return null;
-  return (
-    <section aria-label="What else there is">
-      <ul className={ROWS}>
-        {result && (
-          <li className={LINE}>
-            <a className={LINK} href={href(["tasks", task.id], { phase: result.id })}>The result of <Inert text={result.name} /></a>
-            <span className="text-sm text-muted-foreground">{result.status === "result" ? "Waits for you" : "Decided"}</span>
-          </li>
-        )}
-        {of.map((r) => (
-          <li key={r.id} className={LINE}>
-            <a className={LINK} href={href(["tasks", task.id], { phase: r.phaseId, question: r.id })}><Quote text={r.ask} /></a>
-            <span className="text-sm text-muted-foreground">{r.state === "open" ? r.with === "lead" ? "With the Lead" : "Also open" : r.state === "closed" ? "Closed" : "Answered"}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-

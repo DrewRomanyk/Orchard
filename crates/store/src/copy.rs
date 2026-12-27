@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use sqlx::{ConnectOptions, Connection, Error, Result, sqlite::SqliteConnectOptions};
+use sqlx::{
+    ConnectOptions, Connection, Error, Result, Row, SqliteConnection,
+    sqlite::{SqliteConnectOptions, SqliteRow},
+};
 
 use crate::{FOR_OTHERS, Worker};
 
@@ -124,44 +127,529 @@ pub async fn copy_data(file: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Ends everything in this copy that the owner approved to start by itself. What became of it after the
-/// copy was made is only in the newer data: it can have started, or the owner took it back. A copy of
-/// an older version can be from before there was any of it.
-pub async fn end_approvals(file: &Path) -> Result<()> {
+/// Something that the owner allowed once, and that then acts without another tap of theirs.
+struct Allowed {
+    table: &'static str,
+    /// What ending it needs. A copy of an older version can be from before one of them.
+    columns: &'static [&'static str],
+    ends: &'static str,
+}
+
+/// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
+/// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
+/// Orchard knows it.
+const ALLOWED: [Allowed; 17] = [
+    // With its tries, and with an answer that lets a phase go on.
+    Allowed {
+        table: "beforehand",
+        columns: &["ended"],
+        ends: "UPDATE beforehand SET ended='taken_back' WHERE ended IS NULL",
+    },
+    // Also those that open something new. What one of them began needs that it still counts.
+    Allowed {
+        table: "action_rules",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE action_rules SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    // It can have a rule in it, and that would count again with the next yes to the kind.
+    Allowed {
+        table: "kind_overrides",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE kind_overrides SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "kind_yes",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE kind_yes SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "news_people",
+        columns: &[],
+        ends: "DELETE FROM news_people",
+    },
+    Allowed {
+        table: "who_accepts",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE who_accepts SET ended_by='Orchard',
+            ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "projects",
+        columns: &["lead_starts_itself"],
+        ends: "UPDATE projects SET lead_starts_itself=0 WHERE lead_starts_itself=1",
+    },
+    Allowed {
+        table: "accounts",
+        columns: &["balanced"],
+        ends: "UPDATE accounts SET balanced=0 WHERE balanced=1",
+    },
+    // One that is used up stays so.
+    Allowed {
+        table: "accounts",
+        columns: &["budget"],
+        ends: "UPDATE accounts SET budget='not_set' WHERE budget IN ('no_limit','left')",
+    },
+    Allowed {
+        table: "plugins",
+        columns: &["agreed", "agreed_at"],
+        ends: "UPDATE plugins SET agreed=NULL, agreed_at=NULL WHERE agreed IS NOT NULL",
+    },
+    // What they accepted about its risk ends when they confirm it again.
+    Allowed {
+        table: "plugin_accounts",
+        columns: &["holds"],
+        ends: "UPDATE plugin_accounts SET holds=0 WHERE holds=1",
+    },
+    // Each start of Orchard gives those that count a new token.
+    Allowed {
+        table: "readers",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE readers SET ended_by='Orchard',
+            ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE ended_at IS NULL",
+    },
+    // The owner can have changed what these run. They start with Orchard.
+    Allowed {
+        table: "checks",
+        columns: &["state"],
+        ends: "UPDATE checks SET state='cancelled', output='' WHERE state IN ('waiting','running')",
+    },
+    // It goes on once by itself, also where the older Orchard looks at nothing else.
+    Allowed {
+        table: "sendings",
+        columns: &["allowed_by", "rule_ended"],
+        ends: "UPDATE sendings SET rule_ended=1 WHERE allowed_by IS NOT NULL
+            AND state IN ('half','sending')",
+    },
+    // A draft before the yes to the work. It can be open already, and this copy knows nothing of it.
+    Allowed {
+        table: "draft_rights",
+        columns: &["ended_by", "ended_at"],
+        ends: "UPDATE draft_rights SET ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    Allowed {
+        table: "sendings",
+        columns: &["by_design", "rule_ended"],
+        ends: "UPDATE sendings SET rule_ended=1 WHERE by_design IS NOT NULL
+            AND state IN ('half','sending')",
+    },
+    // Later runs of the newer data went on in them, and nobody can take that out again.
+    Allowed {
+        table: "conversations",
+        columns: &["state"],
+        ends: "UPDATE conversations SET state='leaves' WHERE state='kept'",
+    },
+];
+
+/// Ends everything in this copy that would act by itself because the owner allowed it once. What became
+/// of it after the copy was made is only in the newer data: it can be used up, or the owner took it back.
+/// All of it or nothing.
+///
+/// `newer` is that data. It also says which accepted work the owner still wants.
+pub async fn end_what_was_allowed(file: &Path, newer: &Path) -> Result<()> {
+    // Nobody may be able to read it any more, and that is a reason to go back.
+    let newer = accepted_in(newer).await.unwrap_or_default();
     let mut copy = there(file).connect().await?;
-    for (table, end) in [
-        (
-            "beforehand",
-            "UPDATE beforehand SET ended='taken_back' WHERE ended IS NULL",
-        ),
-        // Later runs of the newer data went on in them, and nobody can take that out again.
-        (
-            "conversations",
-            "UPDATE conversations SET state='leaves' WHERE state='kept'",
-        ),
-        // Its draft can be open already, and this copy knows nothing of it.
-        (
-            "draft_rights",
-            "UPDATE draft_rights SET ended_by='went back',
-                ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
-        ),
-    ] {
-        let has_some: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
-        )
-        .bind(table)
-        .fetch_one(&mut copy)
-        .await?;
-        if has_some {
-            sqlx::query(end).execute(&mut copy).await?;
+    let mut tx = copy.begin().await?;
+    for one in &ALLOWED {
+        let has: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+            .bind(one.table)
+            .fetch_all(&mut *tx)
+            .await?;
+        let is_there = |column: &&str| has.iter().any(|name| name == column);
+        if !has.is_empty() && one.columns.iter().all(is_there) {
+            sqlx::query(one.ends).execute(&mut *tx).await?;
         }
     }
+    open_again(&mut tx, &newer).await?;
+    tx.commit().await?;
     copy.close().await
 }
+
+/// A result that the owner accepted, and whose branch belongs into their repository.
+struct Accepted {
+    space: String,
+    result: String,
+    files: String,
+    decided_at: String,
+    phase: String,
+    task: String,
+    position: i64,
+    arrived: bool,
+    /// The task is dropped or its project is put away. Then Orchard adds nothing.
+    rests: bool,
+}
+
+impl Accepted {
+    /// Whether this is the same yes in other data. Data that went back gives the same names again to
+    /// other work.
+    fn is(&self, other: &Self) -> bool {
+        let of =
+            |one: &Self| [&one.space, &one.result, &one.files, &one.decided_at].map(String::clone);
+        of(self) == of(other)
+    }
+}
+
+async fn accepted_in(file: &Path) -> Result<Vec<Accepted>> {
+    let mut data = there(file).connect().await?;
+    let all = accepted(&mut data).await?;
+    data.close().await?;
+    Ok(all)
+}
+
+async fn accepted(data: &mut SqliteConnection) -> Result<Vec<Accepted>> {
+    // No project could be put away before there was this view.
+    let can_be_away: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name='archived_projects')",
+    )
+    .fetch_one(&mut *data)
+    .await?;
+    let away = match can_be_away {
+        true => {
+            "EXISTS (SELECT 1 FROM archived_projects j WHERE j.space=p.space AND j.project=p.project)"
+        }
+        false => "0",
+    };
+    let sql = format!(
+        "SELECT r.space, r.id AS result, r.files, r.decided_at, r.phase, p.task, p.position,
+            g.at IS NOT NULL AS arrived, {away} OR EXISTS (SELECT 1 FROM drops d
+                WHERE d.space=p.space AND d.task=p.task AND d.taken_up IS NULL) AS rests
+        FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        LEFT JOIN given g ON g.space=r.space AND g.result=r.id
+        WHERE r.decision='accepted' AND r.superseded=0 AND p.read_only=0"
+    );
+    let rows = sqlx::query(&sql).fetch_all(data).await?;
+    let read = |row: &SqliteRow| {
+        Ok(Accepted {
+            space: row.try_get("space")?,
+            result: row.try_get("result")?,
+            files: row.try_get("files")?,
+            decided_at: row.try_get("decided_at")?,
+            phase: row.try_get("phase")?,
+            task: row.try_get("task")?,
+            position: row.try_get("position")?,
+            arrived: row.try_get("arrived")?,
+            rests: row.try_get("rests")?,
+        })
+    };
+    rows.iter().map(read).collect()
+}
+
+/// Orchard adds accepted work to the owner's repository by itself, also long after the tap if something
+/// was in the way. So work that did not arrive, and that the owner does not want any more, is opened
+/// again here as [`crate::Store::reopen`] does it. Only to ask for the same yes once more would leave
+/// the phases after it accepted, and those looked at the old work.
+async fn open_again(tx: &mut SqliteConnection, newer: &[Accepted]) -> Result<()> {
+    for owed in accepted(tx).await? {
+        // What rested already when the copy was made still needs a tap before anything arrives.
+        let is_wanted = |now: &Accepted| now.is(&owed) && (owed.rests || !now.rests);
+        if owed.arrived || newer.iter().any(is_wanted) {
+            continue;
+        }
+        let Accepted {
+            space,
+            phase,
+            task,
+            position,
+            ..
+        } = owed;
+        for sql in [
+            "UPDATE results SET superseded=1 WHERE space=?1 AND phase IN
+                (SELECT id FROM phases WHERE space=?1 AND task=?2 AND position>=?3)",
+            "UPDATE requests SET state='closed' WHERE space=?1 AND state='open' AND phase IN
+                (SELECT id FROM phases WHERE space=?1 AND task=?2 AND position>?3)",
+            "UPDATE phases SET redo_after=(SELECT coalesce(max(w.generation),0) FROM workers w
+                    WHERE w.space=phases.space AND w.phase=phases.id)
+                WHERE space=?1 AND task=?2 AND position>?3",
+        ] {
+            sqlx::query(sql)
+                .bind(&space)
+                .bind(&task)
+                .bind(position)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for sql in [
+            "UPDATE plans SET done=NULL WHERE space=? AND task=? AND done IS NOT NULL",
+            "UPDATE initiatives SET version=version+1, confirmed=NULL, confirmed_by=NULL,
+                opened_again=CAST(unixepoch('subsec')*1000 AS INTEGER)
+            WHERE (space,id) IN (SELECT space, initiative FROM members WHERE space=? AND task=?)
+            AND confirmed IS NOT NULL",
+        ] {
+            sqlx::query(sql)
+                .bind(&space)
+                .bind(&task)
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query(
+            "UPDATE runs SET detail=?1 WHERE space=?2 AND phase=?3 AND generation=(SELECT
+                max(generation) FROM runs WHERE space=?2 AND phase=?3)",
+        )
+        .bind(OPENED_AGAIN)
+        .bind(&space)
+        .bind(&phase)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+const OPENED_AGAIN: &str = "You accepted this work, and Orchard had not added its branch to your \
+    repository yet. Since then you opened it again, dropped the task or put the project away, or \
+    nobody can tell. So this phase is open again, with the phases after it.";
 
 /// Changes nothing about how the file is kept.
 fn there(file: &Path) -> SqliteConnectOptions {
     SqliteConnectOptions::new()
         .filename(file)
         .busy_timeout(FOR_OTHERS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Store;
+
+    /// One row of each, and what says that it still counts.
+    const COUNTS: [(&str, &str); 16] = [
+        (
+            "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
+            VALUES ('s','t',1,'Drew','a',1,1,0)",
+            "SELECT count(*) FROM beforehand WHERE ended IS NULL",
+        ),
+        (
+            "INSERT INTO action_rules(space,project,number,kind,action,who,choice,says,digest,set_by,
+                set_at)
+            VALUES ('s','p',1,'k','merge','by_itself','{}','','','Drew',1)",
+            "SELECT count(*) FROM action_rules WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
+            VALUES ('s','k',1,'{}','','Drew',1)",
+            "SELECT count(*) FROM kind_overrides WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO kind_yes(space,kind,digest,files,at,by) VALUES ('s','k','','{}',1,'Drew')",
+            "SELECT count(*) FROM kind_yes WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO news_people(space,kind,person,name,everyone,since)
+            VALUES ('s','k','','',1,0)",
+            "SELECT count(*) FROM news_people",
+        ),
+        (
+            "INSERT INTO who_accepts(space,project,number,workflow,snapshot,phases,set_by)
+            VALUES ('s','p',1,'w','{}','[]','Drew')",
+            "SELECT count(*) FROM who_accepts WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO projects(space,id,name,repo,git,base,checks,lead_account,lead_starts_itself)
+            VALUES ('s','p','','','','','[]','a',1)",
+            "SELECT count(*) FROM projects WHERE lead_starts_itself=1",
+        ),
+        (
+            "INSERT INTO accounts(space,id,name,kind,balanced) VALUES ('s','a','','codex',1)",
+            "SELECT count(*) FROM accounts WHERE balanced=1",
+        ),
+        (
+            "INSERT INTO accounts(space,id,name,kind,budget) VALUES ('s','b','','codex','no_limit')",
+            "SELECT count(*) FROM accounts WHERE budget IN ('no_limit','left')",
+        ),
+        (
+            "INSERT INTO plugins(space,id,folder,name,agreed,agreed_at)
+            VALUES ('s','g','/g','','{}','then')",
+            "SELECT count(*) FROM plugins WHERE agreed IS NOT NULL",
+        ),
+        (
+            "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+            VALUES ('s','a','g','x','','','')",
+            "SELECT count(*) FROM plugin_accounts WHERE holds=1",
+        ),
+        (
+            "INSERT INTO readers(space,id,name,token,sees,allowed_by)
+            VALUES ('s','r','notes',hex(randomblob(32)),'every_project','Drew')",
+            "SELECT count(*) FROM readers WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO checks(space,project,files,name) VALUES ('s','p','c','tests')",
+            "SELECT count(*) FROM checks WHERE state IN ('waiting','running')",
+        ),
+        (
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+                files,author,title,text,credit,at,sent_by,commit_id,state,allowed_by)
+            VALUES ('s','w','t','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
+            "SELECT count(*) FROM sendings WHERE rule_ended=0 AND allowed_by IS NOT NULL",
+        ),
+        (
+            "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
+                files,author,title,text,credit,at,sent_by,commit_id,state,by_design)
+            VALUES ('s','d','u','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
+            "SELECT count(*) FROM sendings WHERE rule_ended=0 AND by_design IS NOT NULL",
+        ),
+        (
+            "INSERT INTO draft_rights(space,task,publication,revision,pause,kind,digest,binds,says,
+                set_by,set_at)
+            VALUES ('s','t',1,1,0,'k','','{}','','Drew',1)",
+            "SELECT count(*) FROM draft_rights WHERE ended_at IS NULL",
+        ),
+    ];
+
+    async fn counting(data: &mut SqliteConnection) -> Vec<(&'static str, i64)> {
+        let mut all = vec![];
+        for (_, counts) in COUNTS {
+            let found = sqlx::query_scalar(counts).fetch_one(&mut *data).await;
+            all.push((counts, found.unwrap()));
+        }
+        all
+    }
+
+    #[tokio::test]
+    async fn nothing_that_the_owner_allowed_once_counts_in_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        Store::open(&file).await.unwrap().0.close().await;
+        // Each row stands for itself here.
+        let mut data = there(&file).foreign_keys(false).connect().await.unwrap();
+        for (one, _) in COUNTS {
+            sqlx::query(one).execute(&mut data).await.unwrap();
+        }
+        // A budget that is used up is no yes.
+        let spent =
+            "INSERT INTO accounts(space,id,name,kind,budget) VALUES ('s','c','','codex','spent')";
+        sqlx::query(spent).execute(&mut data).await.unwrap();
+        assert!(
+            counting(&mut data)
+                .await
+                .iter()
+                .all(|(_, count)| *count == 1)
+        );
+
+        end_what_was_allowed(&file, &dir.path().join("none"))
+            .await
+            .unwrap();
+        let left = counting(&mut data).await;
+        assert!(left.iter().all(|(_, count)| *count == 0), "{left:?}");
+        let budgets = "SELECT budget FROM accounts ORDER BY id";
+        let budgets: Vec<String> = sqlx::query_scalar(budgets)
+            .fetch_all(&mut data)
+            .await
+            .unwrap();
+        assert_eq!(budgets, ["not_set", "not_set", "spent"]);
+    }
+
+    const PHASES: &str = "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
+            read_only,skills)
+        VALUES ('s','x','p','t',1,'','','',1,'[]'), ('s','i','p','t',2,'','','',0,'[]'),
+            ('s','v','p','t',3,'','','',1,'[]'), ('s','o','p','u',1,'','','',0,'[]')";
+
+    /// A task whose work did not arrive, with a phase before and one after it, and a task whose work did.
+    const ACCEPTED: [&str; 9] = [
+        PHASES,
+        "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+        VALUES ('s','x',1,'fenced',0,0), ('s','i',1,'fenced',0,0), ('s','v',4,'fenced',0,0)",
+        "INSERT INTO runs(space,phase,generation,account,publication,base) VALUES ('s','i',1,'a',1,'')",
+        "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,decision,
+            decided_by,decided_at)
+        SELECT 's', 'r'||id, id, 1, 1, '', 1, '', '[]', 'accepted', 'Drew', 'then' FROM phases",
+        "INSERT INTO given(space,result,branch,at) VALUES ('s','ro','b','then'), ('s','ri','b',NULL)",
+        "INSERT INTO requests(space,id,task,phase,generation,publication,kind,blocking,content,with_lead)
+        SELECT 's', 'q'||id, 't', id, 1, 1, '', 1, '', 0 FROM phases WHERE id IN ('x','v')",
+        "INSERT INTO plans(space,task,done) VALUES ('s','t',1), ('s','u',1)",
+        "INSERT INTO initiatives(space,id,project,name,goal,reached_when,confirmed,confirmed_by)
+        VALUES ('s','m','p','','','',1,'Drew'), ('s','n','p','','','',1,'Drew')",
+        "INSERT INTO members(space,task,project,initiative) VALUES ('s','t','p','m'), ('s','u','p','n')",
+    ];
+
+    /// What still holds: the results, the open questions, what is done, the initiatives, what counts again
+    /// from a later run on, and whether the owner reads why.
+    const HOLDS: &str = "SELECT (SELECT group_concat(id,' ' ORDER BY id) FROM results WHERE superseded=0)
+        ||'|'||(SELECT group_concat(id,' ' ORDER BY id) FROM requests WHERE state='open')
+        ||'|'||(SELECT group_concat(task,' ' ORDER BY task) FROM plans WHERE done IS NOT NULL)
+        ||'|'||(SELECT group_concat(id,' ' ORDER BY id) FROM initiatives WHERE confirmed IS NOT NULL)
+        ||'|'||(SELECT coalesce(group_concat(id||redo_after,' ' ORDER BY id),'') FROM phases WHERE redo_after>0)
+        ||'|'||(SELECT count(*) FROM runs WHERE detail<>'')";
+
+    #[tokio::test]
+    async fn work_that_did_not_arrive_is_open_again_unless_the_newer_data_still_wants_it() {
+        let holds = "ri ro rv rx|qv qx|t u|m n||0";
+        let opened = "ro rx|qx|u|n|v4|1";
+        let pause = "INSERT INTO pauses(number,space,project,at,by) VALUES (1,'s','p',1,'Drew')";
+        let away = "INSERT INTO archives(pause) VALUES (1)";
+        let dropped = "INSERT INTO drops(space,task,at,by,note) VALUES ('s','t',1,'Drew','')";
+        let taken_up = "UPDATE drops SET taken_up=2, taken_up_by='Drew'";
+        let reopened = "UPDATE results SET superseded=1 WHERE id='ri'";
+        for (before, since, wanted) in [
+            (vec![], vec![], true),
+            (vec![], vec![pause], true),
+            (vec![], vec![dropped, taken_up], true),
+            (vec![], vec![reopened], false),
+            (vec![], vec![dropped], false),
+            (vec![], vec![pause, away], false),
+            // It rested already, so nothing arrives before another tap.
+            (vec![dropped], vec![], true),
+            (vec![pause, away], vec![], true),
+            (vec![dropped], vec![reopened], false),
+            // This data went back once, and there the same name is for other work.
+            (
+                vec![],
+                vec!["UPDATE results SET files='other' WHERE id='ri'"],
+                false,
+            ),
+            (
+                vec![],
+                vec!["UPDATE results SET decided_at='later' WHERE id='ri'"],
+                false,
+            ),
+            (vec![], vec!["DROP TABLE drops"], false),
+            // From before a project could be put away.
+            (vec!["DROP VIEW archived_projects"], vec![], true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let [copy, newer] = ["copy", "newer"].map(|name| dir.path().join(name));
+            for (file, more) in [(&copy, &vec![]), (&newer, &since)] {
+                Store::open(file).await.unwrap().0.close().await;
+                let mut data = there(file).foreign_keys(false).connect().await.unwrap();
+                for sql in ACCEPTED.iter().chain(&before).chain(more) {
+                    sqlx::query(sql).execute(&mut data).await.unwrap();
+                }
+                data.close().await.unwrap();
+            }
+            end_what_was_allowed(&copy, &newer).await.unwrap();
+            let mut data = there(&copy).connect().await.unwrap();
+            let left: String = sqlx::query_scalar(HOLDS)
+                .fetch_one(&mut data)
+                .await
+                .unwrap();
+            assert_eq!(
+                left,
+                if wanted { holds } else { opened },
+                "{before:?} {since:?}"
+            );
+        }
+    }
+
+    /// An older copy can be from before one of them. In data of today a name that is wrong would end
+    /// nothing, and nobody would hear of it.
+    #[tokio::test]
+    async fn everything_that_ends_is_there_today() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        Store::open(&file).await.unwrap().0.close().await;
+        let mut data = there(&file).connect().await.unwrap();
+        for Allowed { table, columns, .. } in ALLOWED {
+            let has: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
+                .bind(table)
+                .fetch_all(&mut data)
+                .await
+                .unwrap();
+            assert!(!has.is_empty(), "{table}");
+            for column in columns {
+                assert!(has.iter().any(|name| name == column), "{table}.{column}");
+            }
+        }
+    }
 }

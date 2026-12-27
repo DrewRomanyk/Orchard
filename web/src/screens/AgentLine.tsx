@@ -1,10 +1,12 @@
 import { type ReactNode, useId, useState } from "react";
-import type { Account, Agent, Id, Phase, Project } from "../api/types.ts";
+import * as paths from "../api/paths.ts";
+import type { Account, Agent, Asks, Id, Phase, Project, Run } from "../api/types.ts";
 import { Choice, Choices, Tick } from "../components/choice.tsx";
 import { Agent as Is } from "../talk/Agent.tsx";
-import { nextAs, type Knows } from "../talk/models.ts";
+import { defaultOf, goesOnAs, inFull, isSameAgent, modelOf, nextAs, type Knows } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
 import { href } from "../ui/route.ts";
+import { useRead } from "../ui/use.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { type Choosing, ChooseAsks, useAsks } from "./Asks.tsx";
 import { LeftOn } from "./Left.tsx";
@@ -14,16 +16,35 @@ import { hasLimits } from "./whatIsLeft.ts";
 
 const PLANS = { codex: "ChatGPT", claude: "Claude", antigravity: "Google" };
 
-/** Who works, how, and who pays, inside a sentence. `of` is its last run, or what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
+/** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
 export function AgentWords({ account, of = {} }: { account: Account; of?: Knows | undefined }) {
   return (
     <>
-      <Is account={account} of={of} />
+      <Is account={account} of={{ ...of, next: true }} />
       {account.kind === "stand_in" ? ", which costs nothing"
         : account.plugin === undefined && account.byUse === undefined ? `, on your ${PLANS[account.kind]} plan`
         : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
     </>
   );
+}
+
+/**
+ * Who does the next run, in the same words as `AgentWords`. `goesOn` is the last run of the agent that would go on, see
+ * `lastOfAgent`, and without one `last` is what this account did before.
+ */
+export function NextAgent({ account, asks, goesOn, last }: { account: Account; asks: Asks | undefined; goesOn: Run | undefined; last?: Run | undefined }) {
+  const same = goesOn && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
+  return <AgentWords account={account} of={same ? goesOnAs(asks, same) : nextAs(asks, last?.accountId === account.id ? last : undefined)} />;
+}
+
+/** Its tool can still refuse to go on. Then a new agent begins in the same run, and that can have another model if nobody chose one. */
+export function IfNew({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: Run | undefined }) {
+  const same = goesOn && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : undefined;
+  const list = useRead(same && account.kind !== "stand_in" && account.plugin === undefined ? paths.read.models(account.id) : undefined).value?.models;
+  const usual = defaultOf(list);
+  const had = same && modelOf(same);
+  if (usual === undefined || (had !== undefined && inFull(had, list) === usual)) return null;
+  return <p className="text-muted-foreground">If it cannot go on, a new agent takes over with <Inert text={usual} />.</p>;
 }
 
 /**
@@ -133,7 +154,7 @@ export function useAgent(about: string, { usual, sure }: { usual: Agent | undefi
 }
 
 /** Which agent starts, everything about it that the owner can choose, and what they have to know before the tap. */
-export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
+export function AgentLine({ id, accounts, of, whyNot, phase, goesOn, alone = false }: {
   /** Different for each place on the page. */
   id: string;
   accounts: Account[] | undefined;
@@ -141,26 +162,30 @@ export function AgentLine({ id, accounts, of, whyNot, phase, alone = false }: {
   whyNot: (account: Account) => ReactNode;
   /** Where the owner chose before. */
   phase?: Phase | undefined;
+  /** The last run of the agent that would go on here, see `lastOfAgent`. */
+  goesOn?: Run | undefined;
   /** See `ChooseAsks` and `BeforeStart`. */
   alone?: boolean;
 }) {
   const { accountId, pick, choosing, open, setOpen, keep } = of;
   const account = accounts?.find((a) => a.id === accountId);
   if (!accounts) return <p className="text-muted-foreground">The accounts have not loaded.</p>;
-  if (accounts.length === 0) return <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Accounts</a>.</p>;
+  if (accounts.length === 0) return <p className="text-muted-foreground">No agent tool was found. Look at <a href={href(["accounts"])}>Agents and plans</a>.</p>;
   const choices = () => (
     <>
       <Agents group={`account ${id}`} accounts={accounts} chosen={accountId} whyNot={whyNot} pick={pick} />
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
       {/* Nobody knows yet whether these are ready, so asking can help. One that is signed out needs more than that. */}
       {accounts.map((a) => <AskAgain key={a.id} account={a} useful={Boolean(a.asking) && !a.needsRestart} />)}
-      {account && <ChooseAsks key={account.id} alone={alone} group={id} phase={phase} account={account} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />}
+      {account && <ChooseAsks key={account.id} alone={alone} group={id} phase={phase} account={account} keeps={goesOn?.accountId === account.id && goesOn.asks?.model === undefined} asking={choosing.of(account.id)} onAsk={(next) => choosing.ask(account.id, next)} />}
     </>
   );
   if (!account && !of.sure) return <p className="text-muted-foreground">The agent has not loaded.</p>;
   return (
     <>
-      <Changeable open={open} setOpen={setOpen} choices={choices}>{account && <AgentWords account={account} of={nextAs(choosing.of(account.id).asks, phase?.run?.accountId === account.id ? phase.run : undefined)} />}</Changeable>
+      <Changeable open={open} setOpen={setOpen} choices={choices}>{account && <NextAgent account={account} asks={choosing.of(account.id).asks} goesOn={goesOn} last={phase?.run} />}</Changeable>
+      {account && !open && <IfNew account={account} asks={choosing.of(account.id).asks} goesOn={goesOn} />}
+      {account && goesOn && !isSameAgent(goesOn, account.id, choosing.of(account.id).asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {account && <BeforeStart account={account} who="worker" alone={alone} />}
     </>
   );

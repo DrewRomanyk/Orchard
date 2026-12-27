@@ -42,7 +42,15 @@ async function until(what, why) {
   for (const end = performance.now() + 20_000; !what(); await pause(20)) assert(performance.now() < end, `It never came: ${why}`);
 }
 const there = (name) => until(() => says(name), name);
-const lives = (pid) => existsSync(`/proc/${pid}`) && !/^State:\tZ/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+/** It can end at any moment, also between two looks. So this takes only one. */
+function lives(pid) {
+  try {
+    return !/^State:\tZ/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+  } catch (error) {
+    if (["ENOENT", "ESRCH"].includes(error.code)) return false;
+    throw error;
+  }
+}
 const lastLine = (one) => one.said.trim().split("\n").at(-1);
 
 test("one command says once how it ended, in words and by its code", async () => {
@@ -74,6 +82,12 @@ test("a check has its processors, says which are for the pages, and weighs more 
   const parts = split();
   assert.deepEqual(one.said.split("\n").slice(1, 4), [parts?.lane ?? `0-${cpus().length - 1}`, `${parts?.pages ?? ""} ${parts?.others ?? ""}`, "10000"]);
   assert.deepEqual([split(8), split(16)], [undefined, { pages: "0-5", others: "6-13", lane: "0-13", free: "14,15" }]);
+});
+
+test("a check gets nothing that a job of GitHub adds", async () => {
+  const one = lane("x", "a", 'echo "<$GH_TOKEN$GITHUB_TOKEN$ACTIONS_RUNTIME_TOKEN$RUNNER_TEMP$CI$ORCHARD_OWN>"', { GH_TOKEN: "a", GITHUB_TOKEN: "b", ACTIONS_RUNTIME_TOKEN: "c", RUNNER_TEMP: "d", CI: "true", ORCHARD_OWN: "own" });
+  assert.equal(await one.ends, 0, one.said);
+  assert.match(one.said, /^<own>$/m);
 });
 
 test("checks of different branches run one after the other, in their order", async () => {
@@ -166,23 +180,121 @@ test("the lane ends only what is in a scope of its own", async () => {
   assert(lives(stranger.child.pid));
 });
 
-test("light has two places, the third waits, and one inside another takes none", async () => {
-  const env = { LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0" };
-  const both = ["one", "two"].map(name => start(LIGHT, ["bash", "-c", `echo ran > $HOME/${name}; until [ -e $HOME/go ]; do sleep 0.05; done; ${LIGHT} true`], env));
-  await Promise.all(["one", "two"].map(there));
-  const third = start(LIGHT, ["bash", "-c", "echo $CARGO_BUILD_JOBS > $HOME/three"], env);
-  await pause(600);
-  assert.equal(says("three"), "");
-  writeFileSync(file("go"), "");
-  assert.deepEqual(await Promise.all([...both, third].map(one => one.ends)), [0, 0, 0]);
-  assert.equal(says("three"), "4");
+const ROOMY = { LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0", LIGHT_LEAST_MEMORY: "0", LIGHT_MUCH_MEMORY: "0" };
+/** A small job that says it runs, and ends once it is let go. */
+const HOLD = 'echo ran > $HOME/$0; until [ -e $HOME/go-$0 ]; do sleep 0.05; done';
+const light = (name, env) => start(LIGHT, ["bash", "-c", HOLD, name], { ...ROOMY, ...env });
+/** What copies of light did that had two places. They stay in other worktrees for a while. */
+const oldLight = (name) => start("bash", ["-c", `cd $HOME/.cache/orchard; exec 8> light-gate.lock; flock 8
+  until for n in 1 2; do exec 9> light-$n.lock; flock -n 9 && break; done; do exec 9>&-; sleep 0.1 8>&-; done
+  exec 8>&-; (${HOLD}) 9>&- & trap "kill $!" TERM; wait`, name]);
+const letGo = (...names) => names.forEach(name => writeFileSync(file(`go-${name}`), ""));
+const waits = async (name) => {
+  await pause(700);
+  assert.equal(says(name), "", `${name} has to wait`);
+};
+/** How the program that it started is called, and in what the kernel lets that wait. /proc/locks hides a lock whose first owner is gone. */
+function child(one) {
+  try {
+    const [pid] = readFileSync(`/proc/${one.child.pid}/task/${one.child.pid}/children`, "utf8").split(" ");
+    return ["comm", "wchan"].map(what => readFileSync(`/proc/${pid}/${what}`, "utf8").trim()).join(" ");
+  } catch {
+    return "";
+  }
+}
+/** What light reads to know that a check runs. */
+function laneRuns() {
+  mkdirSync(file(".cache/orchard/lane"), { recursive: true });
+  writeFileSync(file(".cache/orchard/lane/last-group"), `${home}\n\n`);
+}
+
+const SIX = ["one", "two", "three", "four", "five", "six"];
+test("light has six places, the seventh waits, and one inside another takes none", async () => {
+  const six = SIX.map(name => start(LIGHT, ["bash", "-c", `${HOLD}; ${LIGHT} true`, name], ROOMY));
+  await Promise.all(SIX.map(there));
+  const seventh = start(LIGHT, ["bash", "-c", "echo $CARGO_BUILD_JOBS > $HOME/seven"], ROOMY);
+  await waits("seven");
+  // The highest place. The others are still taken while it asks for one more.
+  letGo("one");
+  await there("seven");
+  letGo(...SIX);
+  assert.deepEqual(await Promise.all([...six, seventh].map(one => one.ends)), [0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(says("seven"), "4");
+});
+
+test("light has three places while a check runs, and counts who began before it", async () => {
+  SIX.forEach(name => light(name));
+  await Promise.all(SIX.map(there));
+  laneRuns();
+  light("seven");
+  letGo("one", "two", "three");
+  await waits("seven");
+  letGo("four");
+  await there("seven");
+  light("eight");
+  await waits("eight");
+  letGo("five", "six", "seven");
+  await there("eight");
+  letGo("eight");
+});
+
+test("light has three places while memory is short", async () => {
+  const short = { LIGHT_MUCH_MEMORY: "100000" };
+  ["one", "two", "three"].forEach(name => light(name, short));
+  await Promise.all(["one", "two", "three"].map(there));
+  light("four", short);
+  await waits("four");
+  letGo("one");
+  await there("four");
+  letGo("two", "three", "four");
+});
+
+test("with too little memory light runs one after the other, in their order", async () => {
+  const little = { LIGHT_LEAST_MEMORY: "100000" }, names = ["one", "two", "three", "four"];
+  light("one", little);
+  await there("one");
+  for (const name of names.slice(1)) {
+    const next = light(name, little);
+    // Each has to stand in line before the next one comes. What it says comes a moment before that.
+    // The first in the line looks for a place every now and then, the others sleep until they have the lock.
+    await until(() => (name === "two" ? /^sleep / : /^flock .*lock_inode/).test(child(next)), name);
+  }
+  for (const [at, name] of names.entries()) {
+    await there(name);
+    if (names[at + 1]) await waits(names[at + 1]);
+    letGo(name);
+  }
+});
+
+test("light leaves their two places to older copies of it, and together they are no more than allowed", async () => {
+  const four = SIX.slice(0, 4);
+  four.forEach(name => light(name));
+  await Promise.all(four.map(there));
+  ["old-one", "old-two"].forEach(oldLight);
+  await Promise.all(["old-one", "old-two"].map(there));
+  light("five");
+  await waits("five");
+  letGo("old-one");
+  await there("five");
+  letGo(...four, "five", "old-two");
+  await Promise.all(started.map(one => one.ends));
+  // With three places, the third is the only one that an older copy cannot see.
+  laneRuns();
+  ["six", "seven"].forEach(name => light(name));
+  await Promise.all(["six", "seven"].map(there));
+  oldLight("old-three");
+  await there("old-three");
+  oldLight("old-four");
+  await waits("old-four");
+  letGo("six", "seven");
+  await there("old-four");
+  letGo("old-three", "old-four");
 });
 
 test("light keeps to the processors that the lane leaves free, and only while a check runs", { skip: !split() && "Too few processors" }, async () => {
-  const env = { LIGHT_MOST_USED: "100000", LIGHT_LEAST_FREE: "0" };
   // From others than the free ones, because whoever runs these tests can be there already.
   const where = async () => {
-    const one = start("taskset", ["-c", "0,1", LIGHT, "bash", "-c", "taskset -cp $$"], env);
+    const one = start("taskset", ["-c", "0,1", LIGHT, "bash", "-c", "taskset -cp $$"], ROOMY);
     assert.equal(await one.ends, 0, one.said);
     return one.said.trim().split(" ").at(-1);
   };
