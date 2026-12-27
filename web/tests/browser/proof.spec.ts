@@ -141,6 +141,8 @@ test("a page runs only after a tap, and only in a closed frame", async ({ page, 
   await all(orchard, page);
   await expect(page.locator("iframe")).toHaveCount(0);
   await one(page, "How long a save takes, in milliseconds").getByRole("button", { name: /^See it large/ }).click();
+  // Keys before that go to the page below.
+  await expect(large(page).getByRole("heading")).toBeFocused();
   for (let n = 0; n < 3; n++) await page.keyboard.press("ArrowRight");
   await expect(large(page)).toHaveAccessibleName("The whole report as a page");
   await expect(page.locator("iframe"), "to go past it is no tap").toHaveCount(0);

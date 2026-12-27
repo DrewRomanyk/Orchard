@@ -1,4 +1,4 @@
-import { Component, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Component, memo, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "cn";
 import type { Evidence, EvidenceFile } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -81,18 +81,18 @@ class Holds extends Component<{ children: ReactNode }> {
   }
 }
 
-/** What is not a picture, in a card or `large`. */
-function Inside({ one, large = false }: { one: Shows; large?: boolean }) {
+/** What is not a picture, in a card or `large`. A file can be so large that the page stands still while it is read, so that happens once. */
+const Inside = memo(function Inside({ one, large = false }: { one: Shows; large?: boolean }) {
   const { file, chart } = one;
   const got = useFile(file.id);
   const { url, text } = got;
+  const rows = useMemo(() => (file.sort === "table" && text !== undefined ? rowsOf(text) : undefined), [file.sort, text]);
   if (file.sort === "video") {
     return url === undefined ? <Waits got={got} /> : <video src={url} controls playsInline preload="metadata" className="size-full bg-black object-contain" />;
   }
   if (text === undefined) return <Waits got={got} />;
   const box = cn("size-full bg-background px-3.5 py-3", large ? "overflow-auto" : "overflow-hidden");
   if (file.sort === "table") {
-    const rows = rowsOf(text);
     if (rows && chart && !large) return <ProofChart rows={rows} chart={chart} className={box} />;
     return (
       <div className={cn(box, large && "grid content-start gap-4")}>
@@ -102,7 +102,7 @@ function Inside({ one, large = false }: { one: Shows; large?: boolean }) {
     );
   }
   return <div className={box}>{file.sort === "data" ? <Data text={text} most={large ? 50 : 4} /> : <Doc text={text.slice(0, large ? SIGNS : 2000)} top={large ? 3 : 4} />}</div>;
-}
+});
 
 /** It keeps its place while the file is on its way, and says if it does not come. */
 function Waits({ got }: { got: File }) {
