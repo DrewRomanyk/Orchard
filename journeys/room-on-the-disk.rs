@@ -995,6 +995,29 @@ fn a_file_that_comes_beside_the_downloads_at_the_last_moment_stays() {
     }
 }
 
+/// Between the two looks the downloads have a name that no check knows.
+#[test]
+fn downloads_that_a_crash_left_set_aside_come_back_to_their_project() {
+    let mut world = World::new(PLENTY);
+    let project = world.project();
+    world.stop();
+    let own = world.data("prepared").join(&project);
+    fs::create_dir_all(own.join("orchard")).unwrap();
+    fs::write(own.join("orchard/bun.lock"), "0".repeat(40)).unwrap();
+    fs::create_dir_all(own.join("bun")).unwrap();
+    fs::write(own.join("bun/large"), "Downloads").unwrap();
+    world.dies(&[
+        ("ORCHARD_LIMITS", &*at_once()),
+        ("ORCHARD_DIE_AT", "downloads set aside"),
+    ]);
+    assert!(!own.exists());
+    world.start(&[]);
+    cleaned();
+    let left = all(&world.data("prepared"));
+    assert_eq!(left, std::slice::from_ref(&own));
+    assert!(own.join("bun/large").is_file() && own.join("orchard/bun.lock").is_file());
+}
+
 /// Somebody else has the copies just as one was compared. If Orchard waited for its turn, the owner could
 /// delete the branch meanwhile.
 #[test]

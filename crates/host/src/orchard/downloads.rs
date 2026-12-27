@@ -251,6 +251,7 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
     if !is_folder(root) {
         return;
     }
+    bring_back(root, held);
     let entries = fs::read_dir(root).into_iter().flatten().flatten();
     let found = entries.filter(|entry| {
         let is_half = entry.file_name().to_string_lossy().starts_with('.');
@@ -305,14 +306,31 @@ fn set_aside(folder: &Path) -> orchard_runner::Result<Option<PathBuf>> {
     if can_come_back(&aside) {
         return move_away(&aside);
     }
-    if let Err(error) = fs::rename(&aside, folder) {
+    put_back(&aside, folder);
+    Ok(None)
+}
+
+fn put_back(aside: &Path, folder: &Path) {
+    if let Err(error) = fs::rename(aside, folder) {
         eprintln!(
-            "What stood in {} is in {} now, with something that Orchard did not put there: {error}",
+            "Downloads that stood in {} are in {} now, and the owner can have put something beside \
+             them: {error}",
             folder.display(),
             aside.display()
         );
     }
-    Ok(None)
+}
+
+/// What a crash left set aside. Its project would miss it, and whoever put something beside it too.
+fn bring_back(root: &Path, held: &RwLock<()>) {
+    let _alone = held.write().unwrap_or_else(PoisonError::into_inner);
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let aside = entry.path();
+        let own = own_place(&aside);
+        if own != aside && is_folder(&aside) {
+            put_back(&aside, &own);
+        }
+    }
 }
 
 /// Where the downloads of the project belong, also if a crash left these set aside.
@@ -464,6 +482,25 @@ mod tests {
             let place = own_place(&Path::new("/prepared").join(name));
             assert_eq!(place, Path::new("/prepared").join(own));
         }
+    }
+
+    #[test]
+    fn what_a_crash_left_set_aside_comes_back_unless_its_place_is_taken() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |file: &str| {
+            let file = root.path().join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        };
+        write("j1.1.aside/by-hand");
+        write("j2.1.aside/by-hand");
+        write("j2/new");
+        std::os::unix::fs::symlink(root.path().join("j2"), root.path().join("j3.1.aside")).unwrap();
+        bring_back(root.path(), &RwLock::new(()));
+        for there in ["j1/by-hand", "j2.1.aside/by-hand", "j2/new", "j3.1.aside"] {
+            assert!(root.path().join(there).exists(), "{there}");
+        }
+        assert!(!root.path().join("j3").exists());
     }
 
     #[test]

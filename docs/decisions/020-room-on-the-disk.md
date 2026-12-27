@@ -6,7 +6,7 @@ What Orchard keeps in its data folder:
 
 | What | How large | When it goes | What is lost with it |
 |---|---|---|---|
-| Work folder, scratch, readable copy and notes of a run | A checkout with its history, and all that was built in it | Once the run ended and its edits are saved. If that fails, Orchard tries again every minute | What the project ignores. Also what an agent put aside in that folder's own Git, by a stash or on another branch ([#648](https://github.com/DrewRomanyk/Orchard/issues/648)) |
+| Work folder, scratch, readable copy and notes of a run | A checkout with its history, and all that was built in it | Once the run ended and its edits are saved. If that fails, Orchard tries again every minute | What the project ignores. Also what an agent put aside in that folder's own Git, by a stash or on another branch, and what lies in another folder named `.git` that Git does not take for a repository ([#648](https://github.com/DrewRomanyk/Orchard/issues/648)) |
 | Folders of checks and tries | The same, and on Linux the downloads once more | When they end, or when the next Orchard starts | Nothing of Orchard's. What the owner puts into such a folder of Orchard's goes too ([#649](https://github.com/DrewRomanyk/Orchard/issues/649)) |
 | Looks at pull requests | 200 MB each | After an hour, or if all of them take more than 1 GB | One has to look again |
 | What tools wrote about bad ends | 512 KB each | After 7 days, or over 50 MB | Clues |
