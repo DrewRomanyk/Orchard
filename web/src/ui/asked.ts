@@ -17,6 +17,12 @@ export function requestSaid({ state, why, stopped }: Pick<AskedOutside, "state" 
   }[state];
 }
 
+/** Its dot in what happened, beside the words: at work until there is an end, and done only if it happened. */
+export function actionColor({ state, request }: { state: ArtifactAction["state"]; request?: Pick<AskedOutside, "state"> }): string {
+  if (state === "did" || request?.state === "happened") return "bg-done";
+  return (state === "running" || state === "asked") && request?.state !== "failed" && request?.state !== "no_answer" ? "bg-working" : "bg-destructive";
+}
+
 const WHY: Partial<Record<AskedWhy, string>> = { real: "Another try would fail as well.", flaky: "It looks like a fault of the machines.", unknown: "Nobody can tell why." };
 const STOPPED: Partial<Record<AskedStop, string>> = {
   new_version: "There is another version now, so the count begins anew.", condition: "Something that it needs is not so any more.", no_rule: "Only you can ask again.", last_try: "There is no try left.",
