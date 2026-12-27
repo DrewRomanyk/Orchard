@@ -617,6 +617,19 @@ async fn only_a_brief_that_arrived_counts_as_read() {
     bridge.call("take_messages", json!({})).await;
     assert_eq!(last_said().as_ref(), briefs().first());
 
+    // Whoever asks for both at once has not read the first yet, however late the second one is.
+    let both = [("one", "get_brief"), ("two", "take_messages")].map(|(id, tool)| {
+        let params = json!({"name": tool, "arguments": {}});
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}).to_string()
+    });
+    bridge
+        .write(format!("{}\n", both.join("\n")).as_bytes())
+        .await;
+    (bridge.next().await, bridge.next().await);
+    assert_eq!(last_said().as_ref(), briefs().first());
+    bridge.call("take_messages", json!({})).await;
+    assert_eq!(last_said().unwrap(), briefs().join(","));
+
     // The client gives up on the next one, and hears nothing of the answer.
     *host.desk.slow_brief.lock().unwrap() = Duration::from_millis(500);
     let params = json!({"name": "get_brief", "arguments": {}});
@@ -624,15 +637,14 @@ async fn only_a_brief_that_arrived_counts_as_read() {
         .send(json!({"jsonrpc": "2.0", "id": "gone", "method": "tools/call", "params": params}))
         .await;
     let deadline = Instant::now() + Duration::from_secs(20);
-    while briefs().len() < 2 && Instant::now() < deadline {
+    while briefs().len() < 3 && Instant::now() < deadline {
         sleep(Duration::from_millis(10)).await;
     }
     bridge
         .send(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "gone"}}))
         .await;
     bridge.call("take_messages", json!({})).await;
-    assert_eq!(briefs().len(), 2);
-    assert_eq!(last_said().as_ref(), briefs().first(), "not the second one");
+    assert_eq!(last_said().unwrap(), briefs()[..2].join(","));
 }
 
 /// The same state behind a Host at any port, as if it came back from the disk.

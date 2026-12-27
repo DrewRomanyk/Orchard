@@ -82,6 +82,10 @@ impl Orchard {
             }
             None => None,
         };
+        // Asking a tool for its model can take a while too.
+        if told.borrow().is_some() {
+            return Ok(None);
+        }
         let now = Now {
             keeps,
             person: person.as_deref(),

@@ -2,7 +2,10 @@
 //! Orchard, so it comes in parts that none of them cuts. A Lead's yes to a result needs every part
 //! of it, and a phase ends only after every part of the brief.
 
-use std::{collections::BTreeSet, mem::take};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem::take,
+};
 
 use orchard_core::{delivery::RESULT, touched::Touched};
 use orchard_runner::{Changes, Commit, steers};
@@ -30,6 +33,10 @@ const ENOUGH: usize = 1_000;
 pub struct Reading<P = Vec<ResultPiece>> {
     parts: Vec<P>,
     given: BTreeSet<usize>,
+    /// Which call got which part, and the parts of which its bridge said that they arrived. An answer can get
+    /// lost, or its call can be cancelled.
+    sent: BTreeMap<String, usize>,
+    arrived: BTreeSet<usize>,
     /// The plugins of which it says that somebody wrote to their agents.
     steered: BTreeSet<String>,
 }
@@ -39,6 +46,8 @@ impl Reading {
         Self {
             parts: cut(pieces),
             given: BTreeSet::new(),
+            sent: BTreeMap::new(),
+            arrived: BTreeSet::new(),
             steered,
         }
     }
@@ -71,12 +80,27 @@ impl Reading<String> {
         Self {
             parts,
             given: BTreeSet::new(),
+            sent: BTreeMap::new(),
+            arrived: BTreeSet::new(),
             steered: BTreeSet::new(),
         }
     }
 
     pub fn is_of(&self, text: &str) -> bool {
         self.parts.concat() == text
+    }
+
+    pub fn send(&mut self, part: usize, call: &str) -> Option<String> {
+        let text = self.give(part)?;
+        self.sent.insert(call.into(), part);
+        Some(text)
+    }
+
+    /// Whether every part of it arrived, now that the answers to these calls did.
+    pub fn arrives<'a>(&mut self, calls: impl Iterator<Item = &'a str>) -> bool {
+        let parts = calls.filter_map(|call| self.sent.get(call));
+        self.arrived.extend(parts);
+        self.arrived.len() == self.parts.len()
     }
 }
 

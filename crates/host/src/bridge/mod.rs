@@ -41,6 +41,8 @@ const EARLIER: [&str; 2] = ["2025-11-25", "2025-06-18"];
 pub(crate) const LONGEST_MESSAGE: usize = 1024 * 1024;
 /// How long calls may still take once the client closed the input.
 const LAST_CALLS: Duration = Duration::from_secs(5);
+/// So many calls for a brief stand in one header at most.
+const MOST_PARTS: usize = 64;
 
 pub(crate) const INSTRUCTIONS: &str = "Start with get_brief, then take_messages. If the exact \
     text of your brief is gone after a summary of the conversation or otherwise, call get_brief \
@@ -82,7 +84,8 @@ fn no_such_method() -> Value {
 /// one thread, because calls are answered in the order their tasks were started.
 pub async fn run(speaks: Speaks) -> io::Result<()> {
     let (out, messages) = mpsc::unbounded_channel();
-    let writer = tokio::spawn(write(messages));
+    let arrived = Arc::<Mutex<Vec<String>>>::default();
+    let writer = tokio::spawn(write(messages, arrived.clone()));
     let bridge = Arc::new(Bridge {
         link: Link::new(speaks),
         out,
@@ -92,7 +95,8 @@ pub async fn run(speaks: Speaks) -> io::Result<()> {
         turn: tokio::sync::Mutex::new(()),
         open: Mutex::default(),
         received: AtomicU64::new(0),
-        brief: Mutex::default(),
+        leaves: Mutex::default(),
+        arrived,
     });
     let mut input = BufReader::new(stdin());
     tokio::pin!(writer);
@@ -115,13 +119,33 @@ pub async fn run(speaks: Speaks) -> io::Result<()> {
 }
 
 /// The only place that writes to standard output, one whole message per line.
-async fn write(mut messages: mpsc::UnboundedReceiver<Value>) -> io::Result<()> {
+async fn write(
+    mut messages: mpsc::UnboundedReceiver<Message>,
+    arrived: Arc<Mutex<Vec<String>>>,
+) -> io::Result<()> {
     let mut output = stdout();
-    while let Some(message) = messages.recv().await {
-        output.write_all(format!("{message}\n").as_bytes()).await?;
+    while let Some(Message { text, brief }) = messages.recv().await {
+        output.write_all(format!("{text}\n").as_bytes()).await?;
         output.flush().await?;
+        if let Some(call) = brief {
+            let mut arrived = lock(&arrived);
+            // A brief with more parts than this never counts as read, so a new agent begins.
+            let too_many = (arrived.len() + 1).saturating_sub(MOST_PARTS);
+            arrived.drain(..too_many);
+            arrived.push(call);
+        }
     }
     Ok(())
+}
+
+struct Message {
+    text: Value,
+    /// The ID of the call that gets a brief with it.
+    brief: Option<String>,
+}
+
+fn lock<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 enum Line {
@@ -153,7 +177,7 @@ async fn next_line(input: &mut BufReader<Stdin>) -> io::Result<Line> {
 
 struct Bridge {
     link: Link,
-    out: mpsc::UnboundedSender<Value>,
+    out: mpsc::UnboundedSender<Message>,
     /// An earlier revision was agreed on with `initialize`.
     greeted: AtomicBool,
     ended: AtomicBool,
@@ -165,16 +189,10 @@ struct Bridge {
     /// answer it. A client can use the ID of a cancelled request again while it still runs.
     open: Mutex<HashMap<String, u64>>,
     received: AtomicU64,
-    brief: Mutex<Brief>,
-}
-
-/// The Host has to know whether an answer with a brief arrived, and only whoever hands it on does.
-#[derive(Default)]
-struct Brief {
-    /// The number of the request that gets one, and the ID of its call.
-    leaves: Option<(u64, String)>,
-    /// The call with the last one that its tool got.
-    arrived: Option<String>,
+    /// The request whose answer has a brief, by its number, and the ID of its call.
+    leaves: Mutex<Option<(u64, String)>>,
+    /// The calls for a brief whose answers were written. See [`crate::proof::HAS_BRIEF`].
+    arrived: Arc<Mutex<Vec<String>>>,
 }
 
 impl Bridge {
@@ -243,10 +261,14 @@ impl Bridge {
                 let list = json!({ "tools": bridge.list(until).await.map_err(failed_list)? });
                 Ok(if modern { cacheable(whole(list)) } else { list })
             }),
-            ("tools/call", _) => self.later(id, |number, until| async move {
-                let result = bridge.call(number, &params, until).await?;
-                Ok(if modern { whole(result) } else { result })
-            }),
+            ("tools/call", _) => {
+                // Whoever asks for this now has read these. What is written while it waits proves nothing.
+                let has_brief = lock(&self.arrived).join(",");
+                self.later(id, |number, until| async move {
+                    let result = bridge.call(number, &params, &has_brief, until).await?;
+                    Ok(if modern { whole(result) } else { result })
+                })
+            }
             // It belongs to the other kind of revision.
             _ => self.fail(Some(id), no_such_method()),
         }
@@ -321,7 +343,7 @@ impl Bridge {
     }
 
     /// What the model should know comes back as a result. An error is only for a broken request.
-    async fn call(&self, number: u64, params: &Value, until: Instant) -> Answer {
+    async fn call(&self, number: u64, params: &Value, has_brief: &str, until: Instant) -> Answer {
         let Some(name) = params["name"].as_str() else {
             return Err(error(INVALID_PARAMS, "`tools/call` needs a `name`."));
         };
@@ -352,15 +374,15 @@ impl Bridge {
             }
             Ok(_) => {
                 let session = session(params);
-                let (call, has_brief) = (random::<16>(), self.brief().arrived.clone());
+                let call = random::<16>();
                 let ids = Ids {
                     session: session.as_deref(),
                     call: Some(&call),
-                    has_brief: has_brief.as_deref(),
+                    has_brief: Some(has_brief).filter(|calls| !calls.is_empty()),
                 };
                 let said = self.link.call(name, arguments, ids, until).await;
                 if said.is_ok() && name == Tool::GetBrief.name() {
-                    self.brief().leaves = Some((number, call));
+                    *lock(&self.leaves) = Some((number, call));
                 }
                 said
             }
@@ -402,21 +424,15 @@ impl Bridge {
             let mut open = bridge.requests();
             if open.get(&key) == Some(&number) {
                 open.remove(&key);
-                bridge.reply(id, answer);
-                let mut brief = bridge.brief();
-                if let Some((_, call)) = brief.leaves.take_if(|(leaves, _)| *leaves == number) {
-                    brief.arrived = Some(call);
-                }
+                let mut leaves = lock(&bridge.leaves);
+                let brief = leaves.take_if(|(request, _)| *request == number);
+                bridge.reply_with(id, answer, brief.map(|(_, call)| call));
             }
         });
     }
 
     fn requests(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
-        self.open.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn brief(&self) -> std::sync::MutexGuard<'_, Brief> {
-        self.brief.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.open)
     }
 
     async fn idle(&self) {
@@ -426,8 +442,15 @@ impl Bridge {
     }
 
     fn reply(&self, id: Value, answer: Answer) {
+        self.reply_with(id, answer, None);
+    }
+
+    fn reply_with(&self, id: Value, answer: Answer, brief: Option<String>) {
         match answer {
-            Ok(result) => self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+            Ok(result) => self.send(Message {
+                text: json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                brief,
+            }),
             Err(error) => self.fail(Some(id), error),
         }
     }
@@ -437,10 +460,13 @@ impl Bridge {
         if let Some(id) = id {
             message["id"] = id;
         }
-        self.send(message);
+        self.send(Message {
+            text: message,
+            brief: None,
+        });
     }
 
-    fn send(&self, message: Value) {
+    fn send(&self, message: Message) {
         // If the client stopped reading, `run` ends for that reason.
         let _ = self.out.send(message);
     }

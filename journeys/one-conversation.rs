@@ -625,31 +625,21 @@ async fn a_review_shares_its_agent_with_nobody() -> Result<()> {
     Ok(())
 }
 
-/// Data of number 56 knew no phases of several steps. A task from then keeps an agent for each, and a
-/// conversation that began then goes on. But a brief counted as read then before anybody had it, so only
-/// something that its agent handed in proves it.
+/// Data of the version before knew no phases of several steps. A task from then keeps an agent for each. A
+/// brief counted as read there when it was sent, which proves nothing, so a new agent begins once.
 #[tokio::test]
-async fn data_of_number_56_keeps_its_agents() -> Result<()> {
-    comes_from_56(false).await?;
-    comes_from_56(true).await
-}
-
-async fn comes_from_56(handed_in: bool) -> Result<()> {
+async fn data_from_before_phases_keeps_an_agent_for_each_step() -> Result<()> {
     let hosts = Hosts::open().await?;
-    let (first, next) = hosts.second().await?;
-    let before = "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
+    let (_, next) = hosts.second().await?;
+    let before = format!(
+        "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN part_of; ALTER TABLE runs DROP COLUMN conversation_in;
-        ALTER TABLE runs DROP COLUMN read_step; PRAGMA user_version = 56;";
-    sqlx::raw_sql(before).execute(&hosts.raw).await?;
-    if handed_in {
-        let asked = "INSERT INTO requests(space,id,task,phase,generation,publication,kind,blocking,
-                content,state,with_lead)
-            SELECT p.space,'q1',p.task,r.phase,r.generation,r.publication,'question',1,'{}','answered',0
-            FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase WHERE r.generation=?";
-        let asked = sqlx::query(asked).bind(first.generation);
-        asked.execute(&hosts.raw).await?;
-    }
-    let host = Host::open(&hosts.dir.path().join("orchard.db")).await?;
+        ALTER TABLE runs DROP COLUMN read_step; PRAGMA user_version = {};",
+        orchard_store::VERSION - 1
+    );
+    sqlx::raw_sql(&before).execute(&hosts.raw).await?;
+    let place = hosts.dir.path().join("orchard.db");
+    let host = Host::open(&place).await?;
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&hosts.raw)
         .await?;
@@ -659,14 +649,14 @@ async fn comes_from_56(handed_in: bool) -> Result<()> {
             .fetch_one(&hosts.raw)
             .await?;
     assert_eq!(kept, (None, false));
-    let decided = host.decide_agent(&next, ME).await?;
-    if !handed_in {
-        assert_eq!(why(decided), Why::NotKept);
-        return Ok(());
-    }
-    assert_eq!(decided.unwrap().agent, Agent::Same);
-    let known = host.known(&next).await?.unwrap();
-    assert!(known.this_step);
-    assert_eq!(known.runs, [(PHASE.into(), first.generation)].into());
+    assert_eq!(why(host.decide_agent(&next, ME).await?), Why::NotKept);
+
+    // Its successor goes on as ever, also after Orchard was opened once more.
+    hosts.works(&next).await?;
+    hosts.over(&next, Ending::Stopped).await?;
+    let last = hosts.next(&next).await?;
+    let host = Host::open(&place).await?;
+    let decided = host.decide_agent(&last, ME).await?.unwrap();
+    assert_eq!(decided.agent, Agent::Same);
     Ok(())
 }

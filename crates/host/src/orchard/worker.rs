@@ -681,9 +681,9 @@ impl WorkerDesk for Orchard {
         // Also if the database does not take it, because then the call is refused and not missing.
         self.live.called(&worker);
         self.store.reach(&worker).await?;
-        if has_brief.is_some_and(|call| self.live.sent_brief_with(&worker, call)) {
+        if has_brief.is_some_and(|calls| self.live.brief_arrives(&worker, calls)) {
             self.store.read_its_brief(&worker).await?;
-            self.live.sent_brief(&worker, None);
+            self.live.has_brief(&worker);
         }
         Ok(())
     }
@@ -713,13 +713,8 @@ impl WorkerDesk for Orchard {
     ) -> Reply<AnswerPart> {
         let again = format!("Call {} again without `part`.", tool.name());
         let holder = holder(worker);
-        let why = match self.live.answer(&holder, tool, text, part) {
-            Answer::Part { text, of } => {
-                if tool == Tool::GetBrief && self.live.left(&holder, tool).is_empty() {
-                    self.live.sent_brief(&holder, Some(call.into()));
-                }
-                return Ok(AnswerPart { text, part, of });
-            }
+        let why = match self.live.answer(&holder, call, tool, text, part) {
+            Answer::Part { text, of } => return Ok(AnswerPart { text, part, of }),
             Answer::NoSuch { of } => format!("There is no part {part}. The last one is {of}."),
             Answer::Changed => format!(
                 "This changed since you read part 1, so the parts do not belong together any \

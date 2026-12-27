@@ -193,8 +193,8 @@ struct Watched {
     knows_tools: bool,
     /// Its agent called one of them, whatever came of it.
     called: bool,
-    /// The call that got the last part of its brief, until its bridge says that the answer arrived.
-    sent_brief: Option<String>,
+    /// Every part of its brief arrived, and the store knows.
+    has_brief: bool,
     /// When its tool last wrote anything, in Unix milliseconds.
     last_sign: Option<i64>,
     /// Until then the pages need not hear of it again.
@@ -270,7 +270,7 @@ impl Live {
             calls,
             knows_tools: false,
             called: false,
-            sent_brief: None,
+            has_brief: false,
             last_sign: None,
             told_until: None,
             unseen: None,
@@ -361,15 +361,20 @@ impl Live {
         }
     }
 
-    pub fn sent_brief(&self, worker: &Worker, call: Option<String>) {
-        if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
-            one.sent_brief = call;
-        }
+    /// The answers to these calls for a brief arrived. Whether the store has to hear that all of it did.
+    pub fn brief_arrives(&self, worker: &Worker, calls: &str) -> bool {
+        let mut live = lock(&self.0);
+        let Some(one) = live.get_mut(&key(worker)).filter(|one| !one.has_brief) else {
+            return false;
+        };
+        let brief = one.answers.get_mut(&Tool::GetBrief);
+        brief.is_some_and(|brief| brief.arrives(calls.split(',')))
     }
 
-    pub fn sent_brief_with(&self, worker: &Worker, call: &str) -> bool {
-        let live = lock(&self.0);
-        (live.get(&key(worker))).is_some_and(|one| one.sent_brief.as_deref() == Some(call))
+    pub fn has_brief(&self, worker: &Worker) {
+        if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
+            one.has_brief = true;
+        }
     }
 
     /// How many parts this result has, if the run can read it already.
@@ -445,9 +450,16 @@ impl Live {
         }
     }
 
-    /// Part `part` of what `tool` answers, and how many there are. `text` is the whole answer if it
+    /// Part `part` of what `tool` answers to `call`, and how many there are. `text` is the whole answer if it
     /// was made anew. The parts come from it then, unless the run already reads the same words.
-    pub fn answer(&self, worker: &Worker, tool: Tool, text: Option<&str>, part: usize) -> Answer {
+    pub fn answer(
+        &self,
+        worker: &Worker,
+        call: &str,
+        tool: Tool,
+        text: Option<&str>,
+        part: usize,
+    ) -> Answer {
         let mut live = lock(&self.0);
         let Some(run) = live.get_mut(&key(worker)) else {
             return match text {
@@ -475,7 +487,7 @@ impl Live {
             return Answer::NotHere;
         };
         let of = reading.parts();
-        match reading.give(part) {
+        match reading.send(part, call) {
             Some(text) => Answer::Part { text, of },
             None => Answer::NoSuch { of },
         }
@@ -1822,15 +1834,35 @@ fn the_pages_hear_of_signs_without_a_line_once_a_minute() {
     }
 }
 
-/// A bridge can say it of an earlier brief, while a newer one is still on its way.
+/// Each part of a brief can get lost by itself, and an earlier brief says nothing about a newer one.
 #[test]
-fn only_the_brief_that_was_sent_last_can_arrive() {
+fn a_brief_arrived_once_each_of_its_parts_did() {
     let (live, worker) = (Live::default(), run_of("p1"));
     let _told = live.add(&worker);
-    assert!(!live.sent_brief_with(&worker, "a"));
-    live.sent_brief(&worker, Some("a".into()));
-    assert!(!live.sent_brief_with(&worker, "b"));
-    assert!(live.sent_brief_with(&worker, "a"));
+    let get = |call: &str, text: &str, part| {
+        let given = live.answer(&worker, call, Tool::GetBrief, Some(text), part);
+        assert!(matches!(given, Answer::Part { of, .. } if of == text.len().div_ceil(19_000)));
+    };
+    assert!(!live.brief_arrives(&worker, "a"), "nobody asked");
+    let (long, other) = ("x".repeat(50_000), "y".repeat(100));
+    for (call, part) in [("a", 1), ("b", 2), ("c", 3)] {
+        get(call, &long, part);
+    }
+    assert!(!live.brief_arrives(&worker, "a,c"));
+    assert!(!live.brief_arrives(&worker, "a,c,unknown"));
+    get("d", &long, 1);
+    assert!(
+        !live.brief_arrives(&worker, "a,c,d"),
+        "the second is missing"
+    );
+    get("e", &long, 2);
+    assert!(live.brief_arrives(&worker, "c,d,e"), "it came again");
+
+    get("f", &other, 1);
+    assert!(!live.brief_arrives(&worker, "a,b,c,d,e"));
+    assert!(live.brief_arrives(&worker, "f"));
+    live.has_brief(&worker);
+    assert!(!live.brief_arrives(&worker, "f"), "the store knows");
 }
 
 #[cfg(test)]
