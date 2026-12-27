@@ -128,17 +128,19 @@ impl Call {
             .split_first()
             .ok_or_else(|| io::Error::other("It names no program."))?;
         check_data(&bridge.data)?;
-        let child = spawning(crate::guard::own::separate(
-            crate::guard::own::command(program)
-                .args(args)
-                .current_dir(&bridge.folder)
-                .env_clear()
-                .envs(bridge.env.iter().map(|(name, value)| (name, value)))
-                .env(DATA, &bridge.data)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped()),
-        ))?;
+        let mut command = crate::guard::own::command(program);
+        command
+            .args(args)
+            .current_dir(&bridge.folder)
+            .env_clear()
+            .envs(bridge.env.iter().map(|(name, value)| (name, value)))
+            .env(DATA, &bridge.data)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // An agent that this call starts in a group of its own is wanted, and the plugin ends it later.
+        crate::guard::own::leave_detached(&mut command);
+        let child = spawning(crate::guard::own::separate(&mut command))?;
         Ok(Self {
             child,
             collected: false,

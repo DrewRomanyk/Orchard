@@ -132,6 +132,8 @@ struct Followed<'a> {
     look: Look,
     /// The plugin said that the agent started, or there was a sign of it.
     is_sure: bool,
+    /// The start took too long. Then Orchard ended the call with all that it had started.
+    was_cut: bool,
 }
 
 impl Orchard {
@@ -362,7 +364,7 @@ impl Orchard {
             drop(turn);
             plugin.go(&asked, limit)
         };
-        let mut went = pin!(self.call(GO, go));
+        let mut went = pin!(self.call(fault::limit("go", GO), go));
         let went = match held {
             None => went.await?,
             Some(room) => match patience.wait_in_room(&mut went).await {
@@ -379,6 +381,7 @@ impl Orchard {
             },
         };
         fault::point("agent runs");
+        let was_cut = matches!(went, Err(NoAnswer::TimeUp));
         let unsure = match went {
             Ok(Started::Started) => None,
             Ok(Started::Refused { why }) => {
@@ -424,6 +427,7 @@ impl Orchard {
                 wait: 1000.try_into().unwrap_or_else(|_| unreachable!()),
             },
             is_sure: unsure.is_none(),
+            was_cut,
         };
         self.follow(followed, &mut patience, begun).await
     }
@@ -489,8 +493,20 @@ impl Orchard {
                             self.write_down(worker, &new).await;
                         }
                         State::Over { end, .. } => {
+                            // Nobody saw it at work after that, so no one else ended it.
+                            let by_us = followed.was_cut && !followed.is_sure;
+                            let how = match end {
+                                contract::End::Interrupted if by_us => Exit::Failed {
+                                    failure: Failure::Unknown,
+                                    sure: false,
+                                    detail: "Its start took too long, so Orchard ended that call \
+                                             with all that it had started."
+                                        .into(),
+                                },
+                                _ => exit(id, end),
+                            };
                             return Ok(match self.last_calls(worker, patience).await {
-                                true => Some(exit(id, end)),
+                                true => Some(how),
                                 false => None,
                             });
                         }

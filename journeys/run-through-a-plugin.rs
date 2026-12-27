@@ -100,6 +100,11 @@ def go():
         cwd=place["folder"], stdin=subprocess.DEVNULL, stdout=(files / "said").open("w"),
         stderr=(files / "said").open("a"), start_new_session=True,
     )
+    if product.get("stuck"):
+        # The worst moment: the agent works, and no note says so yet.
+        (PLACE / "begun.new").write_text(str(agent.pid))
+        (PLACE / "begun.new").rename(PLACE / "begun")
+        time.sleep(600)
     note({**notes(), "agent": agent.pid})
     return {"is": "started"}
 
@@ -1721,6 +1726,70 @@ fn a_host_that_goes_leaves_no_agent_behind() {
         assert_eq!(starts.lines().count(), 1);
         shop.host.stop();
     }
+}
+
+/// The agent of a call to `go` that is not over yet. Only the program of that call knows it.
+fn begun_only(shop: &Workshop) -> String {
+    let began = Instant::now();
+    loop {
+        if let Ok(agent) = fs::read_to_string(shop.place.path("begun")) {
+            assert!(lives(&agent));
+            assert!(shop.notes()["agent"].is_null());
+            return agent;
+        }
+        assert!(began.elapsed().as_secs() < 40, "it never began");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Orchard goes while the plugin still starts the agent. No note names that agent, so it has to end with
+/// the call, or it would work on beside the next one while the plugin says that nothing is left.
+#[test]
+fn an_agent_whose_start_was_not_over_ends_with_the_host() {
+    for dies in [false, true] {
+        let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": true }), "hang");
+        let task = shop.begin();
+        let agent = begun_only(&shop);
+        if dies {
+            shop.host.signal("-KILL");
+            shop.host.died();
+        } else {
+            shop.host.stop();
+        }
+        shop.host = Orchard::start(&shop.place);
+        assert!(!lives(&agent), "it goes on after its start was cut");
+        let view = shop.host.until_status(&task, "Implement", "stopped");
+        let run = &phase(&view, "Implement")["run"];
+        let why = text(&run["detail"]);
+        let words = match dies {
+            true => "Orchard stopped while this was running.",
+            false => "Orchard was closed",
+        };
+        assert!(why.contains(words), "{run:#}");
+        shop.until_clean();
+        assert_eq!(shop.starts(), 1);
+        shop.host.stop();
+    }
+}
+
+/// Nobody else ended that agent, so nobody else gets the blame.
+#[test]
+fn an_agent_whose_start_takes_too_long_ends_and_is_not_started_again() {
+    let mut shop = Workshop::like(&json!({ "proves": "yes", "stuck": true }), "hang");
+    shop.host.stop();
+    shop.host = Orchard::start_as(&shop.place, Some(("ORCHARD_LIMITS", "go=8000")));
+    let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+    plugin_when(&shop.host, "confirmed", confirmed);
+    let task = shop.begin();
+    let agent = begun_only(&shop);
+    shop.until_said(&task, "gave no clear answer to the start");
+    assert!(!lives(&agent), "it goes on after its start was cut");
+    let view = shop.host.until_status(&task, "Implement", "stopped");
+    let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
+    assert!(why.contains("Its start took too long"), "{why}");
+    shop.until_clean();
+    assert_eq!(shop.starts(), 1);
+    shop.host.stop();
 }
 
 /// It died right before it asked for the start. Nobody knows that, so nobody asks again.

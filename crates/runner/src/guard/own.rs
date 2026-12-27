@@ -1,5 +1,9 @@
 //! The Host's own short commands need all three streams, including stdin. Like the leash,
 //! this guard watches its parent. Unlike a worker it never has to be found again by number.
+//!
+//! If the Host is gone or gives a command up, everything ends that the command started. If the command
+//! ends by itself, the caller decides what goes on: nothing, what [`leave_detached`] allows, or all of
+//! it with [`leave_background`].
 
 use std::{
     env,
@@ -96,13 +100,15 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     crate::group::spawning(command)
 }
 
+/// What the command left goes on after its own end, such as the browser that the owner signs in with.
 pub(crate) fn leave_background(command: &mut Command) {
     if HOST.get().is_some() {
         command.env(AFTER, "leave");
     }
 }
 
-pub(crate) fn group_only(command: &mut Command) {
+/// What moved to a group of its own goes on after the command's own end, and the rest of its group ends.
+pub(crate) fn leave_detached(command: &mut Command) {
     if HOST.get().is_some() {
         command.env(AFTER, "group");
     }
@@ -234,6 +240,8 @@ fn run() -> io::Result<u8> {
             thread::sleep(Duration::from_millis(100));
         }
     }
+    // Only Linux gives this process what detached itself. On a Mac nobody can tell any more whose it
+    // was once its parent has ended, so there it goes on.
     #[cfg(target_os = "linux")]
     if interrupted || after.is_empty() {
         crate::below::finish_children();
