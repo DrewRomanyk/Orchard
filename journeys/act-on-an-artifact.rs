@@ -862,7 +862,8 @@ fn runs(pid: &str) -> bool {
 
 fn assert_gone(place: &Place, name: &str) {
     let pid = fs::read_to_string(place.path(name)).unwrap();
-    assert!(!runs(&pid), "{pid} still runs");
+    let pid = pid.trim();
+    assert!(!runs(pid), "{pid} still runs");
 }
 
 #[test]
@@ -1041,21 +1042,24 @@ fn a_kind_that_has_answered_leaves_nothing() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// Git tidies up in a session of its own after it has ended.
+/// Git tidies up in a session of its own after it has ended. The rest of what it started ends with it.
 #[test]
 fn what_git_detached_goes_on_after_its_end() {
     let place = Place::new();
-    let pid = place.path("tidies");
+    let (pid, stays) = (place.path("tidies"), place.path("stays"));
     place.before_git(&format!(
         "if mkdir '{once}' 2>/dev/null; then\n\
          /usr/bin/perl -MPOSIX -e 'setsid; open F, \">\", \"{pid}.new\"; print F $$; close F; \
          rename \"{pid}.new\", \"{pid}\"; exec \"sleep\", \"60\"' </dev/null >/dev/null 2>&1 &\n\
+         sleep 60 </dev/null >/dev/null 2>&1 &\necho $! > '{stays}'\n\
          while [ ! -e '{pid}' ]; do sleep 0.05; done\nfi",
         once = place.path("once").display(),
         pid = pid.display(),
+        stays = stays.display(),
     ));
     let host = Orchard::start(&place);
     host.add_project(&place);
+    assert_gone(&place, "stays");
     let pid = fs::read_to_string(pid).unwrap();
     assert!(runs(&pid), "it was ended with Git");
     let ended = std::process::Command::new("/bin/kill").arg(&pid).status();
