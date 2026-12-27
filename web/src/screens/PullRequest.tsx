@@ -43,7 +43,7 @@ export function PullRequestPart({ task, project, quiet = false, next, ...open }:
   const may = task.stage === "on_its_way" && result !== undefined && !task.plan.merged.includes(result);
   const sent = task.pullRequest;
   const box = (inside: ReactNode) => (
-    <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-3">
+    <section aria-labelledby={HEAD} className="grid grid-cols-[minmax(0,1fr)] gap-3 has-[>h2:only-child]:absolute">
       <h2 id={HEAD} tabIndex={-1} className="sr-only">Pull request</h2>
       {inside}
     </section>

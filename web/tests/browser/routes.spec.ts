@@ -63,6 +63,10 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/nowhere", "There is nothing at this address", undefined],
     ["#/tasks", "There is nothing at this address", undefined],
   ],
+  "from before the changes stood beside the task": [
+    // Where there is no room they stand in its place.
+    ["#/tasks/t-late?phase=t-late-build&show=changes", /^(Refuse late saves from a stopped worker|Changes of Build)$/, "Refuse late saves"],
+  ],
   "from before the page had a router": [
     ["", "Home", "Home"],
     ["#/", "Home", "Home"],
@@ -71,8 +75,6 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/projects/", "Projects", "Settings"],
     ["#/projects/new", "Which repository?", undefined],
     ["#/projects/prj-orchard/new", "New task", undefined],
-    // They stand beside the task, or in its place where there is no room.
-    ["#/tasks/t-late?phase=t-late-build&show=changes", /^(Refuse late saves from a stopped worker|Changes of Build)$/, "Refuse late saves"],
     ["#/accounts", "Accounts", "Settings"],
     ["#/packs", "Workflows", "Settings"],
   ],
