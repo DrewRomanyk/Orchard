@@ -109,6 +109,7 @@ impl Desk {
             workflow: "w",
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
+            initiative: None,
         };
         let task = done(one.create_task(tap(), task, None).await?);
         let shown = Approve {

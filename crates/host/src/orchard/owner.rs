@@ -1769,6 +1769,9 @@ impl OwnerDesk for Orchard {
         } else if write.about.is_some() {
             let why = "Say what the Lead should know or do about that.";
             return Err(Refusal::new(Problem::Invalid, why));
+        } else if write.initiative.is_some() {
+            let why = "Say what the Lead should do in the initiative.";
+            return Err(Refusal::new(Problem::Invalid, why));
         }
         let tap = tap(owner, &write.request_id);
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
@@ -1806,6 +1809,7 @@ impl OwnerDesk for Orchard {
                 thread: &up_to.thread_id,
                 newest: up_to.newest,
             }),
+            initiative: write.initiative.as_deref(),
         });
         // What the Lead asks its tool for is its own setting, which the store reads.
         let order = Order {
@@ -1977,6 +1981,7 @@ impl OwnerDesk for Orchard {
             workflow: &workflow.name,
             snapshot: &kept.text,
             phases: &phases,
+            initiative: new.initiative.as_deref(),
         };
         let _turn = self.owner_turn.lock().await;
         let done = self.store.create_task(tap, task, began);

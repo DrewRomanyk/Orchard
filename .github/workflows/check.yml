@@ -1,0 +1,73 @@
+# Starts the checks on the owner's computer. docs/decisions/005-join.md says why this may do so little:
+# no action from elsewhere, no secret, and nothing that somebody else wrote is ever a part of a command.
+name: Linux
+on:
+  pull_request:
+    branches: [next]
+    types: [opened, reopened, synchronize, ready_for_review, labeled]
+  push:
+    branches: [next]
+permissions:
+  contents: read
+  statuses: write
+  checks: write
+# A newer push of a pull request stops the check of the older one. On next one goes on to its end, and only the newest waits.
+# Another label asks for nothing, and a draft with the label "check" had its check before it was ready. Those stop none.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'next' || (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && github.run_id || github.event.number }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+jobs:
+  check:
+    # Nobody may take the end of a job that checked nothing for a check that passed. So none is ever skipped, which GitHub
+    # counts as good, and each writes the status that counts.
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
+    runs-on: orchard-athena
+    # With the time it waits in the lane, where several checks of up to an hour can be before it.
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      KIND: ${{ (github.event.action == 'labeled' && github.event.label.name != 'check' || github.event.action == 'ready_for_review' && contains(github.event.pull_request.labels.*.name, 'check')) && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
+    steps:
+      - name: Say what happens
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case $KIND in
+            check) says='The check runs, or waits in the lane.' ;;
+            draft) says='Not checked, because it is a draft. The label "check" asks for it.' ;;
+            *)
+              # In a line of its own, so that the job fails if GitHub does not answer.
+              there=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '[.statuses[] | select(.context == "Linux")] | length')
+              [ "$there" = 0 ] || exit 0
+              says='Not checked. The label "check" asks for it, also if it is taken off and put on again.' ;;
+          esac
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=pending -f description="$says"
+      - name: Fetch exactly this commit
+        if: env.KIND == 'check'
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -d .git ] || git init --quiet
+          rm -f .git/*.lock
+          git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin +refs/heads/next:refs/remotes/origin/next "$SHA"
+          git checkout --quiet --force --detach "$SHA"
+          git clean -ffdxq -e /target -e /web/node_modules
+          [ -f scripts/github/checks.mjs ] || { echo "This commit is older than the checks that GitHub starts. Merge next into the branch."; exit 1; }
+      - name: Check
+        if: env.KIND == 'check'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/github/checks.mjs run
+      - name: Result
+        if: always() && env.KIND == 'check'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$SHA" ] && [ -f scripts/github/checks.mjs ]; then exec mise exec -- node scripts/github/checks.mjs say; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=error -f description='No result: this commit was not there to check. The log says why.'
+          exit 1

@@ -31,6 +31,8 @@ test("a task lists its artifacts, and each opens beside it or as a page of its o
   const pull = part(page, "Changes").getByRole("region", { name: "Pull request #482 Show who pays before every start", exact: true });
   await expect(pull).toContainText("Needs you");
   await expect(pull.getByRole("listitem")).toHaveText([/^Ready for review.*, reached$/, /^Checks.*, not reached$/, /^Reviews.*, reached$/, /^Merged.*, not reached$/]);
+  // A check stands at what is reached, so its color is not all that says so.
+  for (const [i, signs] of [1, 0, 1, 0].entries()) await expect(pull.getByRole("listitem").nth(i).locator("svg")).toHaveCount(signs);
   await expect(pull.getByRole("link", { name: "Pull request #482 Show who pays before every start", exact: true })).toBeVisible();
   const list = part(page, "Rollout");
   await expect(list.getByRole("link", { name: "Flag who-pays", exact: true })).toBeVisible();
@@ -911,6 +913,30 @@ test("where an agent may write a comment, the page says that bots listen there",
   await choose.getByRole("radio", { name: /^By itself/ }).check();
   await expect(choose.getByLabel("The whole rule")).not.toContainText("orders to bots");
 });
+
+for (const height of [130, 600]) {
+  test(`a tap below a panel counts, also if the panel becomes ${height} px high during it`, async ({ page, orchard }) => {
+    orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+    await orchard.open(FLAG);
+    const [line, its] = [page.getByText(/^All actions and permissions/), page.locator('iframe[title="Panel by orchard/flag-file"]')];
+    const frame = (await (await its.elementHandle())!.contentFrame())!;
+    await frame.waitForFunction("typeof say === 'function'");
+    // Here neither the browser nor the page keeps the line in its place.
+    await line.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    const at = async () => (await line.boundingBox())!;
+    const was = await at();
+    await page.mouse.move(was.x + 20, was.y + was.height / 2);
+    await page.mouse.down();
+    await frame.evaluate(`${READY} say("ui/notifications/size-changed", { height: ${height} });`);
+    // It has 300 ms to say its height, and nothing on the page tells that they are over.
+    await page.waitForTimeout(600);
+    expect((await at()).y, "it stands still under the finger").toBe(was.y);
+    await page.mouse.up();
+    await expect(doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" })).toBeVisible();
+    await expect(its).toHaveAttribute("data-shown");
+    expect(await its.evaluate((el) => el.clientHeight), "it gets it after the tap").toBe(height);
+  });
+}
 
 for (const late of ["kinds", "artifacts/art-flag"]) {
   test(`a yes names the words on screen, also while ${late} is still the old answer`, async ({ page, orchard }) => {

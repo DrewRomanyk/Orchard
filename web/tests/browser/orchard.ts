@@ -175,16 +175,14 @@ export async function pick(page: Page, name: string): Promise<void> {
   await tapRow(page.getByRole("menuitem", { name, exact: true }));
 }
 
-/** Turns the thread on the page into a task. The button stands beside the menu, and in it only where a phone has no room. */
+/** Opens the panel that turns the thread on the page into a task. */
 export async function turnIntoTask(page: Page): Promise<void> {
-  const button = page.getByRole("link", { name: "Turn into a task" });
-  const more = page.getByRole("button", { name: "More about this thread" });
-  await expect(more).toBeVisible();
-  if (page.viewportSize()!.width >= 640) return button.click();
-  await expect(button).toBeHidden();
-  await more.click();
-  await tapRow(page.getByRole("menuitem", { name: "Turn into a task" }));
+  await page.getByRole("link", { name: "Turn into a task" }).click();
+  await expect(page.getByRole("heading", { name: "Turn into a task" })).toBeVisible();
 }
+
+/** That panel. On a phone it takes the place of the page. */
+export const turning = (page: Page): Locator => page.getByRole("complementary", { name: "Turn into a task" }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: "Turn into a task" }) }));
 
 /** Opens the settings from the page of a project, the same way. */
 export async function toSettings(page: Page): Promise<void> {
@@ -264,6 +262,8 @@ export async function startLater(page: Page): Promise<Locator> {
 export async function audit(page: Page): Promise<void> {
   // A page that still loads has no heading yet, while the sidebar beside it is already there.
   await expect(page.locator("h1:not([inert] *)").first(), "a page needs an h1").toBeVisible();
+  // One that is still closing has lost its words already.
+  await expect(page.locator("[role=dialog][data-closed]")).toHaveCount(0);
   const found = await page.evaluate(async () => {
     // A question that is still opening is a little smaller, and so is everything in it. What turns for ever is no opening.
     const opening = document.getAnimations().filter((one) => one instanceof CSSTransition);

@@ -12,6 +12,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    initiatives::takes_no_more,
     lead_marks::{self, Mark},
     leads::{Lead, allow_time, end_overdue, may_act},
     pauses::{For, is_same},
@@ -36,6 +37,8 @@ pub struct Word<'a> {
     pub thread: Option<UpTo<'a>>,
     /// What they had before them, as the page showed it above their words.
     pub about: Option<&'a MessageAbout>,
+    /// They want it in this initiative of the project.
+    pub initiative: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,7 @@ impl<'a> From<&'a str> for Word<'a> {
             says,
             thread: None,
             about: None,
+            initiative: None,
         }
     }
 }
@@ -83,6 +87,13 @@ pub struct WithThread {
     pub begins: String,
     /// The owner handed it over up to this message.
     pub newest: i64,
+}
+
+/// The initiative in which the owner wants what they ask of a Lead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WishedIn {
+    pub initiative: String,
+    pub name: String,
 }
 
 /// What the owner saw of the Lead and of the conversation when they wrote.
@@ -124,6 +135,7 @@ pub struct TalkView {
     pub about: Option<MessageAbout>,
     /// The lines that stand below this message, oldest first.
     pub marks: Vec<Mark>,
+    pub initiative: Option<WishedIn>,
 }
 
 /// What came of a Lead's message to the owner.
@@ -170,7 +182,9 @@ impl Talk {
         let more = match self {
             Self::Lead => {
                 " LEFT JOIN thread_handovers x ON x.message=m.seq
-                LEFT JOIN threads t ON t.space=x.space AND t.phase=x.phase"
+                LEFT JOIN threads t ON t.space=x.space AND t.phase=x.phase
+                LEFT JOIN wished_in g ON g.message=m.seq
+                LEFT JOIN initiatives i ON i.space=g.space AND i.id=g.initiative"
             }
             Self::Thread => {
                 " LEFT JOIN thread_reads f ON f.space=m.space AND f.phase=m.phase
@@ -185,9 +199,10 @@ impl Talk {
                     'says', o.says) FROM lead_abouts o WHERE o.message=m.seq),
                 (SELECT json_group_array(json_object('number', k.number, 'at', k.at,
                     'what', k.what, 'was', json(k.was), 'now', json(k.now), 'ended', k.ended)
-                    ORDER BY k.number) FROM lead_marks k WHERE k.after=m.seq)"
+                    ORDER BY k.number) FROM lead_marks k WHERE k.after=m.seq),
+                i.id, i.name"
             }
-            Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL",
+            Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL, NULL, NULL",
         };
         format!(
             "SELECT m.seq, m.written_by, m.says, m.at, CASE
@@ -222,10 +237,27 @@ pub(crate) type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 pub(crate) fn view(row: Row) -> TalkView {
-    let (seq, by, says, at, state, branch, commit, thread, newest, begins, about, marks) = row;
+    let (
+        seq,
+        by,
+        says,
+        at,
+        state,
+        branch,
+        commit,
+        thread,
+        newest,
+        begins,
+        about,
+        marks,
+        initiative,
+        name,
+    ) = row;
     TalkView {
         seq,
         by,
@@ -246,6 +278,7 @@ pub(crate) fn view(row: Row) -> TalkView {
         }),
         about: about.map(|about| read(&about)),
         marks: marks.map_or_else(Vec::new, |marks| read(&marks)),
+        initiative: (initiative.zip(name)).map(|(initiative, name)| WishedIn { initiative, name }),
     }
 }
 
@@ -298,6 +331,7 @@ impl Store {
             .filter(|says| !says.is_empty());
         let thread = word.and_then(|word| word.thread);
         let about = word.and_then(|word| word.about);
+        let initiative = word.and_then(|word| word.initiative);
         let what = json(&(
             ("write-to-lead", project, says, order.account),
             (shown.generation, shown.working, LOOKED, shown.newest),
@@ -309,6 +343,10 @@ impl Store {
         let what = match (shown.mark, about) {
             (0, None) => what,
             (mark, about) => json(&(what, "below", mark, about)),
+        };
+        let what = match initiative {
+            None => what,
+            Some(initiative) => json(&(what, "in", initiative)),
         };
         let what = with_pause(what, order.pause);
         let space = tap.space;
@@ -354,7 +392,13 @@ impl Store {
         if !working && !is_same(&mut tx, space, project, order.pause.number).await? {
             return Ok(Refusal::Outdated.into());
         }
-        if says.is_none() && (working || !unanswered || thread.is_some() || about.is_some()) {
+        if says.is_none()
+            && (working
+                || !unanswered
+                || thread.is_some()
+                || about.is_some()
+                || initiative.is_some())
+        {
             return Ok(Refusal::NoteNeeded.into());
         }
         let owner = Trigger::OwnerRequest;
@@ -392,6 +436,17 @@ impl Store {
                 && !keep_about(&mut tx, space, project, message, about).await?
             {
                 return Ok(Refusal::Missing.into());
+            }
+            if let Some(initiative) = initiative {
+                if let Some(not) = takes_no_more(&mut tx, space, project, initiative).await? {
+                    return Ok(not.into());
+                }
+                sqlx::query("INSERT INTO wished_in(message,space,initiative) VALUES (?,?,?)")
+                    .bind(message)
+                    .bind(space)
+                    .bind(initiative)
+                    .execute(&mut *tx)
+                    .await?;
             }
         }
         let mut handed = None;

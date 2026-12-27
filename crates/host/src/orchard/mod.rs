@@ -16,6 +16,7 @@ mod beforehand;
 mod brief;
 mod bundles;
 mod checks;
+mod conversations;
 mod demo;
 mod downloads;
 mod drafts;
@@ -192,9 +193,13 @@ pub struct Parts {
     looks: Mutex<HashMap<String, merges::Look>>,
     /// The last answer in each project.
     fits: Mutex<HashMap<String, (fits::Sides, fits::Fits)>>,
+    /// What git is asked about the newer base of each phase.
+    would_bring: Mutex<HashMap<String, newer::Asking>>,
     /// When a start of a task was tried for which a repository was too slow, until the next try.
     too_slow: Mutex<HashMap<(String, first::StartedBy), tokio::time::Instant>>,
     /// Git locks a file while it makes a copy or reads a branch, and refuses a second one.
+    /// Held while conversations that are over are removed.
+    forgetting: tokio::sync::Mutex<()>,
     copies: tokio::sync::Mutex<HashMap<PathBuf, orchard_runner::Project>>,
     reading_head: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Shared by whoever looks into the folders of a project, and taken alone by the tap that deletes it.
@@ -399,7 +404,9 @@ impl Orchard {
             offered: Mutex::default(),
             looks: Mutex::default(),
             fits: Mutex::default(),
+            would_bring: Mutex::default(),
             too_slow: Mutex::default(),
+            forgetting: tokio::sync::Mutex::default(),
             copies: tokio::sync::Mutex::default(),
             reading_head: Mutex::default(),
             looking: Mutex::default(),
@@ -567,6 +574,7 @@ impl Orchard {
         loop {
             self.stop_overdue_leads().await;
             self.throw_away_old_drafts().await;
+            self.wake_snoozed().await;
             self.ask_tools(Ask::Due);
             if let Err(refusal) = self.look_outside().await {
                 eprintln!("What is outside could not be read: {}", refusal.message);
@@ -582,6 +590,7 @@ impl Orchard {
                     looking = Some(self.spawn(look));
                 }
                 self.forget_old_tool_logs().await;
+                self.spawn(|orchard| async move { orchard.forget_conversations().await });
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(
                         "Unfinished runs could not be looked up: {}",

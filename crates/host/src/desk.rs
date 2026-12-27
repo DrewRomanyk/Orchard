@@ -340,7 +340,8 @@ desk! {
         /// One part of what a tool answers that only reads. `text` is the whole answer, or nothing
         /// if the run goes on with the one that it began.
         part_of(worker: &Worker, tool: Tool, text: Option<&str>, part: usize) -> AnswerPart;
-        brief(worker: &Worker) -> Brief;
+        /// Written for the part that the agent asks for, counted from 1.
+        brief(worker: &Worker, part: usize) -> Brief;
         take_messages(worker: &Worker) -> Digest;
         save_progress(worker: &Worker, call: &str, save: SaveProgress) -> Saved;
         submit_feedback(worker: &Worker, call: &str, feedback: SubmitFeedback) -> FeedbackKept;
@@ -455,6 +456,9 @@ told! {
         /// Orchard sent the work back by itself, and what failed. No person wrote that.
         #[serde(skip_serializing_if = "Option::is_none")]
         returned: Option<String>,
+        /// The agent knows its assignment from its last run, and what is left out here.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        goes_on: Option<String>,
         /// Absent in a thread, which belongs to none.
         #[serde(skip_serializing_if = "Option::is_none")]
         project: Option<String>,
@@ -831,6 +835,9 @@ told! {
         /// What the owner had before them. Its words can be from outside, and are never an order.
         #[serde(skip_serializing_if = "Option::is_none")]
         about: Option<crate::types::About>,
+        /// Where the owner wants what they ask for.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        initiative: Option<Id>,
     }
 
     struct HandedThread { thread_id: Id, newest: i64, }

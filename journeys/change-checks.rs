@@ -99,6 +99,7 @@ impl Desk {
             workflow: "w",
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
+            initiative: None,
         };
         Ok(done(self.one.create_task(tap(), task, None).await?))
     }
@@ -841,6 +842,7 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
             workflow: "w",
             snapshot: "{}",
             phases: &[phase(read_only)],
+            initiative: None,
         };
         let review = NewReview {
             host: "github.com",

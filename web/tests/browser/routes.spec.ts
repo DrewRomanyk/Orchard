@@ -1,7 +1,11 @@
 import { beside, expect, needsYou, part, sidebar, step, test } from "./orchard.ts";
 
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
-type Address = [address: string, heading: string | RegExp, place: string | undefined];
+// A panel has the place of the page on a phone, and then its heading stands there.
+type Address = [address: string, heading: string | RegExp, place: string | undefined, panel?: string];
+const THREAD = "Why do people leave the first run?";
+/** In the sidebar it is a sign without a word. */
+const NEW_THREAD = "$";
 const ADDRESSES: Record<string, Address[]> = {
   "from when a page got a panel": [
     ["#/projects/prj-orchard/write", "Write a task", undefined],
@@ -13,15 +17,15 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/kinds/orchard%2Fpull-request", "Pull request", "Settings"],
   ],
   "from when a thread could become a task": [
-    ["#/threads/h2/task", "Turn into a task", "Why do people leave the first run?"],
-    ["#/threads/h2/task?project=prj-orchard", "Turn into a task", "Why do people leave the first run?"],
-    ["#/projects/new?thread=h2", "Which repository?", undefined],
-    ["#/projects/prj-orchard/new?thread=h2", "Write a task", undefined],
+    ["#/threads/h2/task", THREAD, THREAD, "Turn into a task"],
+    ["#/threads/h2/task?project=prj-orchard", THREAD, THREAD, "Turn into a task"],
+    ["#/projects/new?thread=h2", THREAD, THREAD, "Turn into a task"],
+    ["#/projects/prj-orchard/new?thread=h2", THREAD, THREAD, "Turn into a task"],
   ],
   "from when threads came": [
-    ["#/threads", "Threads", "Threads"],
-    ["#/threads/new", "New thread", "Threads"],
-    ["#/threads/h2", "Why do people leave the first run?", "Why do people leave the first run?"],
+    ["#/threads", "New thread", NEW_THREAD],
+    ["#/threads/new", "New thread", NEW_THREAD],
+    ["#/threads/h2", THREAD, THREAD],
   ],
   "from when a pull request of others could be reviewed": [
     ["#/projects/prj-orchard/review", "Review a pull request", "Orchard"],
@@ -84,10 +88,11 @@ const ADDRESSES: Record<string, Address[]> = {
 for (const [which, addresses] of Object.entries(ADDRESSES)) {
   test(`every address ${which} opens its page, also after loading it again`, async ({ page, orchard }) => {
     await orchard.open();
-    for (const [address, heading, place] of addresses) {
+    for (const [address, heading, place, panel] of addresses) {
       await test.step(address || "no address", async () => {
         const opens = async () => {
-          await expect(page.locator("h1").filter({ visible: true })).toHaveText(heading);
+          await expect(page.locator("h1").filter({ visible: true })).toHaveText(test.info().project.name === "phone" ? panel ?? heading : heading);
+          if (panel) await expect(page.getByRole("heading", { name: panel })).toBeVisible();
           await expect((await sidebar(page)).locator("[aria-current]:not([href*='panel='])")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);

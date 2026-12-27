@@ -23,10 +23,10 @@ use orchard_core::{
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
     Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewSending, NewWish, NewsView, NotNow, PauseShown, Plan, Planned,
-    Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped,
-    ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting, WaitsFor, Wanted,
-    WantedAction, WarningView, Wished, Worker,
+    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewsView, NotNow, PauseShown,
+    Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown, Stops, Store,
+    TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting,
+    WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -170,6 +170,68 @@ async fn an_initiative_is_kept_and_a_task_is_in_one_of_its_own_project() -> Resu
     assert_eq!(desk.shows(&first).await?.wanted_by, None);
     let nowhere = store.create_initiative(tap(), "j99", AIM).await?;
     assert_eq!(nowhere, Tapped::Refused(Refusal::Missing));
+    Ok(())
+}
+
+/// The owner writes a task for an initiative. It is in it from the start, or there is no task.
+#[tokio::test]
+async fn a_task_is_written_into_an_open_initiative_of_its_project_or_not_at_all() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let it = desk.initiative().await?;
+    let elsewhere = new_project(store).await?;
+    let foreign = done(store.create_initiative(tap(), &elsewhere, AIM).await?);
+    let over = desk.initiative().await?;
+    let task = desk.with(&over, desk.ready("A").await?).await?;
+    desk.accept_all(&task).await?;
+    desk.merged(&task, true).await?;
+    done(desk.complete(&over).await?);
+    let phase = NewPhase {
+        name: "Implement",
+        purpose: "",
+        proof: "",
+        read_only: false,
+        review: false,
+        skills: &[],
+    };
+    let new = |initiative| NewTask {
+        project: &desk.project,
+        title: "Written",
+        outcome: "",
+        design: "",
+        workflow: "feature",
+        snapshot: "{}",
+        phases: std::slice::from_ref(&phase),
+        initiative,
+    };
+    let before = store.tasks("home").await?.len();
+    for (initiative, why) in [
+        (&*foreign, Refusal::Missing),
+        ("i99", Refusal::Missing),
+        (&*over, Refusal::InitiativeComplete(AIM.name.into())),
+    ] {
+        let refused = store
+            .create_task(tap(), new(Some(initiative)), None)
+            .await?;
+        assert_eq!(refused, Tapped::Refused(why));
+    }
+    assert_eq!(store.tasks("home").await?.len(), before);
+    let made = done(
+        store
+            .create_task(named("one"), new(Some(&it)), None)
+            .await?,
+    );
+    assert_eq!(desk.shows(&it).await?.tasks, [&*made]);
+    let again = store
+        .create_task(named("one"), new(Some(&it)), None)
+        .await?;
+    assert_eq!(again, Tapped::Repeat(made));
+    let other = store.create_task(named("one"), new(None), None).await?;
+    assert!(
+        matches!(other, Tapped::Refused(_)),
+        "another task: {other:?}"
+    );
+    assert_eq!(desk.shows(&it).await?.tasks.len(), 1);
     Ok(())
 }
 
@@ -1019,6 +1081,7 @@ const STILL: &[(&str, &str)] = &[
     ("write_in_thread", "about a thread, which has no task"),
     ("see_thread", "about a thread, which has no task"),
     ("put_away", "about a thread, which has no task"),
+    ("wake_threads", "about a thread, which has no task"),
     ("let_draft", "about a connected tool"),
     ("leave_draft", "a text for the owner, and no task"),
     ("opened_draft", "a text for the owner, and no task"),
@@ -1039,6 +1102,8 @@ const STILL: &[(&str, &str)] = &[
     ("begin_call", "needs a worker that is not cut off"),
     ("repeat_save", "needs a worker that is not cut off"),
     ("keep_feedback", "needs a worker that is not cut off"),
+    ("decide_agent", "needs a worker that is not cut off"),
+    ("begin_anew", "needs a worker that is not cut off"),
     ("record_process", "needs a worker that is not cut off"),
     ("record_plugin", "needs a worker that is not cut off"),
     ("record_go", "needs a worker that is not cut off"),
@@ -1054,6 +1119,38 @@ const STILL: &[(&str, &str)] = &[
     ("log_from_plugin", "how the last worker ended"),
     ("name_model", "how the last worker ended"),
     ("record_steered", "how the last worker ended"),
+    (
+        "name_conversation",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "conversation_asks_for",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "read_its_brief",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "brief_arrived",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "brief_may_be_gone",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "person_is_unknown",
+        "only says what is true of the last worker's conversation",
+    ),
+    (
+        "finished_conversations",
+        "only removes the last worker's conversation",
+    ),
+    (
+        "conversation_gone",
+        "only says that a conversation is removed",
+    ),
     ("reach", "how the last worker ended"),
     ("start_check", "a check that began before"),
     ("end_check", "a check that began before"),

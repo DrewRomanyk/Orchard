@@ -184,7 +184,12 @@ impl Orchard {
                         }
                         Event::Line(line) => lines.push(new_line(line)),
                         Event::Ended(ended) => how = Some(in_words(ended.ending)),
-                        Event::Sign | Event::Answered(_) => {}
+                        Event::Sign
+                        | Event::Answered(_)
+                        | Event::Conversation(_)
+                        | Event::AsksFor(_)
+                        | Event::Heard(_)
+                        | Event::Shortened => {}
                     }
                 }
                 orchard.write_steps(&worker, lines).await;

@@ -439,6 +439,7 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
             newest: with.newest,
         }),
         about: told.about,
+        initiative: told.initiative.map(|wished| wished.initiative_id),
     }
 }
 
@@ -545,6 +546,10 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             says: about.says,
         }),
         marks: message.marks.into_iter().map(mark).collect(),
+        initiative: message.initiative.map(|wished| WishedIn {
+            initiative_id: wished.initiative,
+            name: wished.name,
+        }),
     }
 }
 
@@ -1047,6 +1052,7 @@ pub fn run(run: &store::RunView) -> Run {
         generation: run.generation,
         account_id: run.account.clone(),
         signed_in: run.signed_in.clone(),
+        agent: run.agent.and_then(orchard_core::same_agent::Agent::says),
         started_at: run.started_at.clone(),
         own_logins: run.own_logins,
         last_sign: None,

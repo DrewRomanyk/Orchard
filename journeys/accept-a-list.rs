@@ -1218,6 +1218,7 @@ async fn a_line_names_only_a_thread_that_its_lead_got() -> Result<()> {
             newest,
         }),
         about: None,
+        initiative: None,
     };
     let shown = TalkShown::default();
     let wrote = store.write_to_lead(tap(), &desk.project, Some(word), shown, "base", order());
@@ -1313,6 +1314,7 @@ async fn threads_that_are_too_long_together_reach_the_lead_one_after_the_other()
             says: "Do it",
             thread: Some(UpTo { thread, newest }),
             about: None,
+            initiative: None,
         };
         let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
         Ok(done(wrote.await?).map(|handed| handed.worker))

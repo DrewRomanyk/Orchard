@@ -2159,6 +2159,8 @@ export type LeadMessage = {
   thread?: WithThread,
   /** Only for the owner's. */
   about?: About,
+  /** Only for the owner's: where they want what they ask for. */
+  initiative?: WishedIn,
 };
 
 /** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
@@ -2486,6 +2488,8 @@ export type NewTask = {
    * Not together with a draft.
    */
   thread?: string,
+  /** An open one of the project, to which it then belongs. */
+  initiative?: string,
 };
 
 export type NewWait = {
@@ -3239,12 +3243,26 @@ export type PullRequest = {
   conflicts?: Array<string>,
 };
 
-/** The owner puts a thread away, or takes it back. It starts, stops and deletes nothing. */
+/**
+ * The owner settles a thread, snoozes it or takes it back. It starts, stops and deletes nothing, and
+ * nothing starts once the time is over.
+ */
 export type PutAway = {
   requestId: string,
   away: boolean,
-  /** `Thread.newest` on screen. A later message brings a thread back by itself. */
+  /**
+   * Only with `away`: it comes back then, in milliseconds since 1970. That is at most a year from
+   * now. Without it the thread is settled.
+   */
+  until?: number,
+  /**
+   * What was on screen: `Thread.newest`, the generation of its newest run, and whether that was at
+   * work. A run can end without a message, so the last message alone does not say it. A later
+   * message brings a thread back by itself.
+   */
   newest: number,
+  generation: number,
+  working: boolean,
 };
 
 /** Takes one off the page that is out of date. It decides nothing. */
@@ -3567,6 +3585,11 @@ export type Run = {
    * from before Orchard kept that.
    */
   signedIn?: string,
+  /**
+   * One sentence: the same agent goes on from the run before, or a new one took over and why.
+   * Absent at the first one of a phase, and for a run from before Orchard decided that.
+   */
+  agent?: string,
   /** Absent if the owner chose nothing. */
   asks?: Asks,
   /**
@@ -4544,6 +4567,7 @@ export type Thread = {
   at: string,
   /** `stopped` says that the last run did not end normally, also if the owner stopped it. */
   status: LeadStatus,
+  place: ThreadPlace,
   /**
    * Orchard still cleans up after the last run, so no other one can start yet. That takes a
    * moment. If it takes long, the log says why.
@@ -4566,11 +4590,20 @@ export type Thread = {
   /**
    * A message of the owner has no answer, no agent is at work and nothing of the last run is
    * left, so it needs a tap. `POST /api/threads/:id/messages` without a text starts an agent
-   * for it. This is when the owner wrote the oldest of them. Absent while it is away.
+   * for it. This is when the owner wrote the oldest of them. Absent while it is
+   * snoozed or settled.
    */
   waits?: string,
-  /** When the owner put it away. The next message in it brings it back. */
-  away?: string,
+  /**
+   * When it comes back by itself, only while it is snoozed. The next message in it brings it back
+   * before that.
+   */
+  until?: string,
+  /**
+   * The time until which it was snoozed, once that came. Absent again as soon as a page showed it,
+   * see `POST /api/threads/:id/seen`.
+   */
+  back?: string,
   /** The folder that it reads for good. Absent if it reads none. */
   reads?: FolderRead,
 };
@@ -4587,6 +4620,16 @@ export type ThreadMessage = {
   /** Only for an agent's, in a thread that reads a folder: what it had of it. */
   read?: ReadAt,
 };
+
+/**
+ * Whose turn it is in a thread, and its place in a list.
+ * - `yours`: the agent answered, asks something or failed, and the owner put it away neither for a
+ * while nor for good.
+ * - `working`: an agent is at work.
+ * - `snoozed`: away until `Thread.until`.
+ * - `settled`: away until the owner takes it back.
+ */
+export type ThreadPlace = "yours" | "working" | "snoozed" | "settled";
 
 export type ThrowAwayDraft = {
   requestId: string,
@@ -4903,6 +4946,11 @@ export type WishToSend = {
   problem?: string,
 };
 
+export type WishedIn = {
+  initiativeId: string,
+  name: string,
+};
+
 export type With = "lead" | "owner";
 
 /**
@@ -5034,6 +5082,8 @@ export type WriteToLead = {
   thread?: UpTo,
   /** Goes with the text, as it stood on screen. */
   about?: About,
+  /** With a text: the open initiative of the project in which the owner wants it. */
+  initiative?: string,
   /** The Lead's account, which this may start. */
   accountId: string,
   /** `Account.signedIn` on screen. Not compared if the Lead was at work, because nothing starts. */
@@ -5164,7 +5214,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
   LeadMark: { what: "MarkKind", was: "Agent", now: "Agent" },
-  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", thread: "WithThread", about: "About" },
+  LeadMessage: { from: "With", marks: "LeadMark", state: "TalkState", thread: "WithThread", about: "About", initiative: "WishedIn" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -5282,8 +5332,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
-  Thread: { status: "LeadStatus", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
+  Thread: { status: "LeadStatus", place: "ThreadPlace", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
   ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
+  ThreadPlace: ["yours", "working", "snoozed", "settled"],
   Tone: ["good", "warn", "bad"],
   ToolAnswer: { account: "Account" },
   Trial: { check: "CheckCommand", state: "CheckState" },

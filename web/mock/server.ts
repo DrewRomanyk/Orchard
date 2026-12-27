@@ -297,9 +297,9 @@ export class Mock {
   }
 
   /** The owner's message without the tap that starts the Lead, as after a restart. */
-  leftForLead(projectId: string, text: string, thread?: T.WithThread, about?: T.About): void {
+  leftForLead(projectId: string, text: string, thread?: T.WithThread, about?: T.About, initiative?: T.WishedIn): void {
     const talk = this.#talk(projectId);
-    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits", ...(thread && { thread }), ...(about && { about }) });
+    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits", ...(thread && { thread }), ...(about && { about }), ...(initiative && { initiative }) });
     this.changed([], [projectId]);
   }
 
@@ -370,11 +370,20 @@ export class Mock {
       && this.#talk(id).some((one) => one.state === "waits" || one.state === "with_lead")).map(({ id }) => id).sort();
   }
 
+  /** The initiative in which the owner wants something new, if it still takes that. */
+  #openIn(projectId: string, id: string | undefined): T.InitiativeSummary | undefined {
+    if (id === undefined) return undefined;
+    const one = found(this.initiatives.find((one) => one.id === id && one.projectId === projectId));
+    if (one.confirmedAt !== undefined) throw new Refused("blocked", `“${one.name}” is complete. Open it again first.`);
+    return one;
+  }
+
   #writeToLead(projectId: string, body: T.WriteToLead): void {
     const text = body.text?.trim();
     if (text === "") throw new Refused("invalid", "The message is empty.");
     if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
     if (text === undefined && body.thread) throw new Refused("invalid", "Say what the Lead should do with the thread.");
+    if (text === undefined && body.initiative) throw new Refused("invalid", "Say what the Lead should do in the initiative.");
     const account = this.#account(body.accountId);
     if (!body.working && !account.available && !account.limit) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
     if (!body.working) {
@@ -396,10 +405,11 @@ export class Mock {
     if (!working && lead.isEnding)
       throw new Refused("blocked", "Orchard has not confirmed yet that the last worker stopped. If this takes longer than a minute, the end of its log says what may still run. End that, or restart your computer.");
     if (text !== undefined) {
+      const initiative = this.#openIn(projectId, body.initiative);
       const thread = body.thread && this.thread(body.thread.threadId);
       const no = thread && this.threads.handOver(thread, projectId, body.thread!.newest);
       if (no) throw new Refused(...no);
-      this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest }, body.about);
+      this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest }, body.about, initiative && { initiativeId: initiative.id, name: initiative.name });
       if (thread) this.changed([], [], [thread.id]);
     }
     lead.had = 0;
@@ -1996,11 +2006,12 @@ export class Mock {
     if (body.fingerprint !== flow.fingerprint) throw outdated("The pack of this workflow has changed.");
     if (body.draft !== undefined && body.thread !== undefined) throw new Refused("invalid", "A task begins with a draft or with a thread, not with both.");
     const thread = body.thread === undefined ? undefined : found(this.threads.get(body.thread));
+    const initiative = this.#openIn(projectId, body.initiative);
     const draft = body.draft === undefined ? undefined : this.#endDraft(body.draft);
     const id = `t-${randomUUID()}`;
     const cameFrom = thread && this.threads.becomes(thread, { taskId: id, title: body.title });
     const task: T.Task = {
-      ...(draft && { draftedBy: draft.tool }), ...(cameFrom && { cameFrom }),
+      ...(draft && { draftedBy: draft.tool }), ...(cameFrom && { cameFrom }), ...(initiative && { initiativeId: initiative.id }),
       id, projectId, title: body.title, outcome: body.outcome, workflow: flow.name, updatedAt: iso(), phases: [], requests: [], ...structuredClone(alone),
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
@@ -2011,6 +2022,7 @@ export class Mock {
     };
     this.world.texts.set(id, new Map([[1, body.design]]));
     this.world.tasks.push(task);
+    initiative?.tasks.push(id);
     project.openTasks++;
     this.changed([id], [projectId], thread && [thread.id]);
     return this.#full(task);

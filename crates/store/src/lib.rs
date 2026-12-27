@@ -8,6 +8,7 @@ mod beforehand;
 mod board;
 mod checks;
 mod commands;
+mod conversations;
 mod copy;
 mod drafts;
 mod drops;
@@ -50,7 +51,7 @@ pub use action_rules::{
     Allowed, ByRule, Draft, NewRule, NotNow, PreparedAction, RuleHere, RulePlace, RuleView,
     RulesFor, ToActFor,
 };
-pub use archives::{ArchivedProject, Archiving, OpenPullRequest, SeenArchiving};
+pub use archives::{ArchivedProject, Archiving, Deleted, OpenPullRequest, SeenArchiving};
 pub use artifact_actions::{
     ActionBy, ActionEnd, ActionState, ActionView, ActionWords, Made as MadeArtifact, NewAction,
     SentYes, Wanted, WantedAction,
@@ -68,6 +69,7 @@ pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsVi
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
+pub use conversations::{Conversation, Now, WhoGoesOn};
 pub use copy::{
     NotStopped, copy_data, data_number, end_what_was_allowed, not_stopped, now_on_the_clock,
     on_the_clock,
@@ -114,12 +116,12 @@ pub use sessions::Role;
 pub use sqlx::Error;
 pub use talk::{
     AboutKind, MessageAbout, Said as LeadSaid, TalkForLead, TalkShown, TalkState, TalkView,
-    ThreadForLead, UpTo, WithThread, Word,
+    ThreadForLead, UpTo, WishedIn, WithThread, Word,
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
 pub use threads::{
-    Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo, NewFolder,
-    ReadAt, ThreadView,
+    Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo,
+    NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
 };
 pub use tries::{TriesView, TryView};
 pub use waits::{Impossible, NewWait, Plan, Planned};
@@ -585,6 +587,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1))",
         ),
         ("artifacts", "place", "TEXT"),
+        ("threads_away", "until", "INTEGER"),
+        (
+            "threads_away",
+            "back",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (back IN (0, 1))",
+        ),
         ("artifacts", "place_before", "TEXT"),
         (
             "sendings",
@@ -642,6 +650,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (json_valid(how_to_try))",
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
+        ("runs", "conversation", "INTEGER"),
+        ("runs", "new_agent", "TEXT"),
+        (
+            "deletions",
+            "conversations",
+            "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conversations))",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)
@@ -655,6 +670,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 // A reading came after these long ago, so the next one says nothing about them.
                 tx.execute(
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
+                )
+                .await?;
+            }
+            if (table, column) == ("threads_away", "until") {
+                // A run that began after that can have failed without a word, and nobody would see it.
+                tx.execute(
+                    "DELETE FROM threads_away WHERE EXISTS (SELECT 1 FROM threads t
+                        JOIN runs r ON r.space=t.space AND r.phase=t.phase
+                        WHERE t.space=threads_away.space AND t.id=threads_away.id
+                        AND r.started_at>threads_away.at)",
                 )
                 .await?;
             }

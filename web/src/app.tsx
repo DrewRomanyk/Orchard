@@ -115,7 +115,7 @@ function placeOf([first = "", id, more]: string[]): Here {
   if (["", "home", "inbox", "needs-you", "answers"].includes(first)) return { page: "home" };
   if (first === "tasks") return { page: "tasks", task: id };
   if (first === "initiatives") return { page: "initiatives", initiative: id };
-  if (first === "threads") return id === undefined ? { page: "threads" } : id === "new" ? { page: "new-thread" } : { page: "thread", thread: id };
+  if (first === "threads") return id === undefined || id === "new" ? { page: "new-thread" } : { page: "thread", thread: id };
   if (first !== "projects") return { page: ["accounts", "packs", "kinds", "connected-tools"].includes(first) ? "settings" : first };
   if (id === undefined) return { page: "settings" };
   return id === "new" ? { page: "new-project" } : { page: more === "new" || more === "write" ? "new-task" : "projects", project: id };
