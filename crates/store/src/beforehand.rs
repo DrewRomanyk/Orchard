@@ -7,6 +7,7 @@ use orchard_core::{
     beforehand::{Ended, Since, ended},
     handoff::{Asker, Blocked},
     phase::Status,
+    tries::{MOST, says},
 };
 use sqlx::{Result, Row, SqliteConnection};
 
@@ -17,7 +18,9 @@ use crate::{
     pauses::{For, PauseShown, is_paced, pace},
     projects::{Agent, kind_named, set_agent, starts_from, stored_policy},
     read::{limits, lines},
+    results::outdate_proposal,
     tasks::project_of,
+    tries::{due, went_on},
     values::json,
     workers::{Asks, Handed, Next, Order, Worker, first_worker, hand_over, startable},
 };
@@ -42,6 +45,9 @@ pub struct ByItself<'a> {
     pub keep: bool,
     /// [`crate::ProjectView::starts_from`] on screen.
     pub starts_from: &'a str,
+    /// How often Orchard may send work back by itself, for all the phases together. See
+    /// [`orchard_core::tries`].
+    pub tries: i64,
 }
 
 /// How a task stood on the page when the owner said yes to more than one start of now. Whatever
@@ -95,6 +101,9 @@ pub struct StartsView {
     pub phases: Vec<String>,
     pub asks: Asks,
     pub ended: Option<Ended>,
+    /// See [`ByItself::tries`], and how many of them were used.
+    pub tries: i64,
+    pub used: i64,
     /// What starts when, or why nothing does any more.
     pub says: String,
 }
@@ -121,6 +130,8 @@ pub struct ToStart {
     pub limited: bool,
     /// The generation that the new worker follows, or 0 for the first one.
     pub follows: i64,
+    /// It is a try, so the last result or the lack of one goes back. See [`orchard_core::tries`].
+    pub again: bool,
     /// It is for an answer, and not for the approval of a design.
     pub answers: bool,
     /// The number of that approval, and when it was given in Unix milliseconds.
@@ -153,6 +164,13 @@ pub(crate) struct Beforehand {
     pub asks: Asks,
     /// Those that got no worker since, in order.
     pub phases: Vec<Named>,
+    /// Those that got one, in order. A try is for one of them.
+    pub begun: Vec<Named>,
+    /// See [`ByItself::tries`].
+    pub tries: i64,
+    pub used: i64,
+    /// The last phase of the task that changes files, by its ID and name.
+    pub change: Option<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -161,6 +179,8 @@ pub(crate) struct Named {
     pub position: u32,
     /// See [`ToStart::follows`].
     pub follows: i64,
+    /// Accepted or left out.
+    pub over: bool,
 }
 
 impl Beforehand {
@@ -169,6 +189,28 @@ impl Beforehand {
             number: self.number,
             holds: self.ended.is_none(),
         }
+    }
+
+    /// The first phase that a try can still be for. Not one that has not begun, because its own start
+    /// says that.
+    pub fn may_try(&self) -> Option<&Named> {
+        let open = self.begun.iter().find(|phase| !phase.over);
+        open.filter(|_| self.used < self.tries)
+    }
+
+    /// What its tries lead to, or nothing without one.
+    pub fn says_tries(&self) -> Option<String> {
+        let left = self.tries - self.used;
+        let mut open = (self.begun.iter().chain(&self.phases)).filter(|phase| !phase.over);
+        let change = (self.change.as_ref())
+            .filter(|(id, _)| open.any(|phase| phase.id == *id))
+            .map(|(_, name)| &**name);
+        (left > 0).then(|| says(change, left, self.used))
+    }
+
+    /// Something can still start because of it.
+    fn has_left(&self) -> bool {
+        !self.phases.is_empty() || self.may_try().is_some()
     }
 
     /// By phase, for one with an answer.
@@ -246,7 +288,9 @@ impl Store {
         let Some((_, one)) = all.into_iter().find(|(_, one)| one.number == number) else {
             return Ok(Refusal::Outdated.into());
         };
-        if let (true, Some(phase)) = (one.phases.is_empty(), one.working) {
+        if !one.has_left()
+            && let Some(phase) = one.working
+        {
             return Ok(Refusal::HasStarted(phase).into());
         }
         if !end(&mut tx, number, "taken_back").await? {
@@ -264,7 +308,8 @@ impl Store {
         ready(&mut *self.0.begin().await?, space, None).await
     }
 
-    /// Start the next worker of a phase, because the owner approved that beforehand or with an answer.
+    /// Start the next worker of a phase, because the owner approved that beforehand or with an answer. If
+    /// it is a try, what goes back is worked out here anew, and it is counted in the same step.
     /// `base` counts for the first worker of a task, and is the newest commit of the base branch.
     /// `signed_in` is who is signed in to the tool now, see [`ByItself::signed_in`].
     pub async fn start_approved(
@@ -290,7 +335,14 @@ impl Store {
             let one = one.phases.iter().find(|one| one.id == phase);
             one.map(|one| one.follows)
         };
-        let found = (found.iter()).find_map(|(_, one)| Some((one, names(one)?)));
+        let mut again = None;
+        let mut found = (found.iter()).find_map(|(_, one)| Some((one.clone(), names(one)?)));
+        if found.is_none()
+            && let Some((one, last, no)) = due(&mut tx, space, &task, phase).await?
+        {
+            found = Some((one, last));
+            again = Some(no);
+        }
         let same = |one: &Beforehand| (&*one.account, &one.asks) == (order.account, order.asks);
         let Some((one, follows)) = found.filter(|(one, _)| same(one)) else {
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
@@ -308,6 +360,9 @@ impl Store {
         // Another run can have found the limit a moment ago.
         if limits(&mut *tx, space).await?.contains_key(order.account) {
             return Ok(Err(Refusal::Handoff(Blocked::Denied)));
+        }
+        if again.is_some() {
+            outdate_proposal(&mut tx, space, phase).await?;
         }
         let handed = if follows == 0 {
             let by = Trigger::ApprovedStart;
@@ -334,7 +389,10 @@ impl Store {
                 Next::Refused(refusal) => Err(refusal),
             }
         };
-        if handed.is_ok() {
+        if let Ok(handed) = &handed {
+            if let Some(no) = &again {
+                went_on(&mut tx, &handed.worker, &one, no).await?;
+            }
             tx.commit().await?;
         }
         Ok(handed)
@@ -377,8 +435,11 @@ pub(crate) async fn end_because(
     let sql = format!(
         "UPDATE beforehand SET ended='taken_back', because=?2
         WHERE space=?1 AND ended IS NULL AND {of} AND EXISTS (SELECT 1 FROM beforehand_phases s
-            WHERE s.number=beforehand.number AND NOT EXISTS (SELECT 1 FROM workers w
-                WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows))"
+            WHERE s.number=beforehand.number AND (NOT EXISTS (SELECT 1 FROM workers w
+                WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows)
+            OR tries>(SELECT count(n) FROM went_on g WHERE g.number=s.number)
+            AND EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=s.space AND f.phase=s.phase
+                AND f.accepted=0 AND f.left_out=0)))"
     );
     let end = sqlx::query(&sql).bind(space).bind(word).bind(id);
     end.execute(tx).await?;
@@ -394,7 +455,7 @@ async fn given(
 ) -> Result<Vec<(String, Beforehand)>> {
     let mut all = answered(tx, space, task).await?;
     all.extend(read(tx, space, task).await?);
-    all.retain(|(_, one)| one.ended.is_none() && !one.phases.is_empty());
+    all.retain(|(_, one)| one.ended.is_none() && one.has_left());
     Ok(all)
 }
 
@@ -431,17 +492,26 @@ pub(crate) async fn ready(
                     ),
                 }
             };
-            let Some(phase) = one.phases.iter().find(|phase| can(phase)) else {
+            let next = one.phases.iter().find(|phase| can(phase));
+            let next = match (next, one.may_try()) {
+                (Some(phase), _) => Some((phase.id.clone(), phase.follows, false)),
+                (None, Some(phase)) => due(&mut *tx, space, &task.id, &phase.id)
+                    .await?
+                    .map(|(_, last, _)| (phase.id.clone(), last, true)),
+                (None, None) => None,
+            };
+            let Some((phase, follows, again)) = next else {
                 continue;
             };
-            if found.iter().any(|other| other.phase == phase.id) {
+            if found.iter().any(|other| other.phase == phase) {
                 continue;
             }
             found.push(ToStart {
                 task: task.id.clone(),
-                phase: phase.id.clone(),
+                phase,
                 limited: limited.contains_key(&one.account),
-                follows: phase.follows,
+                follows,
+                again,
                 answers: one.answers,
                 account: one.account.clone(),
                 asks: one.asks.clone(),
@@ -534,8 +604,17 @@ pub(crate) fn told(starts: Option<ByItself<'_>>) -> String {
         let StartsShown { number, holds } = starts.before;
         let before = (number, holds);
         let what = (starts.account, phases, before, starts.pause, starts.keep);
-        starts.asks.with(json(&(what, starts.starts_from)))
+        let said = starts.asks.with(json(&(what, starts.starts_from)));
+        with_tries(said, starts.tries)
     })
+}
+
+/// A tap without a number says what it always said, so that it can come again after an update.
+pub(crate) fn with_tries(said: String, tries: i64) -> String {
+    match tries {
+        0 => said,
+        tries => json(&(said, "tries", tries)),
+    }
 }
 
 /// Which phases an approval can name.
@@ -558,6 +637,9 @@ pub(crate) async fn add(
     let space = tap.space;
     let account = starts.account;
     let phases: BTreeSet<_> = starts.phases.iter().map(|(id, _)| &**id).collect();
+    if !(0..=MOST).contains(&starts.tries) {
+        return Ok(Err(Refusal::TooManyTries));
+    }
     let Some(stored) = stored_policy(tx, space, account).await? else {
         return Ok(Err(Refusal::Missing));
     };
@@ -603,6 +685,7 @@ pub(crate) async fn add(
         asks: starts.asks,
         answers: None,
         without: None,
+        tries: starts.tries,
     };
     Ok(Ok(write(tx, tap, task, on, &phases).await?))
 }
@@ -613,6 +696,7 @@ struct On<'a> {
     asks: &'a Asks,
     answers: Option<&'a str>,
     without: Option<&'a str>,
+    tries: i64,
 }
 
 /// The phase that asked goes on, on the account of the run with this generation and for whoever was
@@ -642,6 +726,8 @@ pub(crate) async fn add_answer(
         asks: &Asks::from(&run)?,
         answers: Some(about),
         without,
+        // The yes to the design keeps its own.
+        tries: 0,
     };
     write(tx, tap, run.try_get("task")?, on, &[(phase, generation)]).await?;
     Ok(())
@@ -659,8 +745,8 @@ async fn write(
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
         "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
-            answers,without,publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+            answers,without,tries,publication,revision,plan)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
             (SELECT max(number) FROM publications WHERE space=?1 AND task=?2),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT version FROM plans WHERE space=?1 AND task=?2) RETURNING number",
@@ -675,6 +761,7 @@ async fn write(
     .bind(&on.asks.effort)
     .bind(on.answers)
     .bind(on.without)
+    .bind(on.tries)
     .fetch_one(&mut *tx)
     .await?;
     for (phase, follows) in phases {
@@ -723,7 +810,9 @@ async fn select(
 ) -> Result<Vec<(String, Beforehand)>> {
     let sql = format!(
         "SELECT b.number, b.task, b.account, a.name, a.kind, b.by, b.at, b.ended, b.because, b.signed_in,
-        b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort,
+        b.answers IS NOT NULL AS answers, b.without, b.asked_model, b.asked_effort, b.tries,
+        (SELECT count(n) FROM went_on g WHERE g.number=b.number) AS used,
+        c.id AS change, c.name AS change_name,
         (SELECT p.name FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
             JOIN workers w ON w.space=p.space AND w.phase=p.id
             WHERE s.number=b.number AND w.state='active' AND w.generation>s.follows LIMIT 1)
@@ -743,6 +832,8 @@ async fn select(
             AS left_out
         FROM beforehand b JOIN accounts a ON a.space=b.space AND a.id=b.account
         JOIN plans p ON p.space=b.space AND p.task=b.task
+        LEFT JOIN phases c ON c.space=b.space AND c.task=b.task AND c.position=(SELECT max(l.position)
+            FROM phases l WHERE l.space=b.space AND l.task=b.task AND l.read_only=0)
         WHERE b.space=?1 AND (?2 IS NULL OR b.task=?2) AND {which} ORDER BY b.number"
     );
     let rows = sqlx::query(&sql).bind(space).bind(task);
@@ -750,13 +841,18 @@ async fn select(
     let mut all = Vec::new();
     for row in &rows {
         let number: i64 = row.try_get("number")?;
-        let phases: Vec<(String, u32, i64)> = sqlx::query_as(
-            "SELECT p.id, p.position, b.follows FROM beforehand_phases b
-            JOIN phases p ON p.space=b.space AND p.id=b.phase
-            WHERE b.number=? AND NOT EXISTS (SELECT 1 FROM workers w WHERE w.space=p.space
-                AND w.phase=p.id AND w.generation>b.follows) ORDER BY p.position",
+        let tries: i64 = row.try_get("tries")?;
+        // Only a yes with tries asks further, because this is read for every task again and again.
+        let phases: Vec<(String, u32, i64, bool, bool)> = sqlx::query_as(
+            "SELECT p.id, p.position, b.follows, EXISTS (SELECT 1 FROM workers w
+                WHERE w.space=p.space AND w.phase=p.id AND w.generation>b.follows) AS begun,
+            ?2=0 OR (SELECT f.accepted OR f.left_out FROM phase_facts f
+                WHERE f.space=p.space AND f.phase=p.id) AS over
+            FROM beforehand_phases b JOIN phases p ON p.space=b.space AND p.id=b.phase
+            WHERE b.number=?1 ORDER BY p.position",
         )
         .bind(number)
+        .bind(tries)
         .fetch_all(&mut *tx)
         .await?;
         let end: Option<&str> = row.try_get("ended")?;
@@ -773,11 +869,19 @@ async fn select(
             waits: row.try_get("waits")?,
             reopened: row.try_get("reopened")?,
         };
-        let phases = phases.into_iter().map(|(id, position, follows)| Named {
-            id,
-            position,
-            follows,
-        });
+        let named = phases
+            .into_iter()
+            .map(|(id, position, follows, has, over)| {
+                let phase = Named {
+                    id,
+                    position,
+                    follows,
+                    over,
+                };
+                (has, phase)
+            });
+        let (begun, phases): (Vec<_>, Vec<_>) = named.partition(|(has, _)| *has);
+        let only = |all: Vec<(bool, Named)>| all.into_iter().map(|(_, one)| one).collect();
         let one = Beforehand {
             number,
             account: row.try_get("account")?,
@@ -792,7 +896,11 @@ async fn select(
             answers: row.try_get("answers")?,
             without: row.try_get("without")?,
             asks: Asks::from(row)?,
-            phases: phases.collect(),
+            phases: only(phases),
+            begun: only(begun),
+            tries,
+            used: row.try_get("used")?,
+            change: Option::zip(row.try_get("change")?, row.try_get("change_name")?),
         };
         all.push((row.try_get("task")?, one));
     }

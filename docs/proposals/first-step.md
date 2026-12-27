@@ -1,6 +1,6 @@
 # The first step: one change that repairs itself
 
-Step 1 of [one task, many changes](many-changes.md): what fails goes back to the agent, agents check and review by themselves, and the owner is asked once. Nothing of it is built. Drafts, one yes that also merges, and several changes come later.
+Step 1 of [one task, many changes](many-changes.md): what fails goes back to the agent, agents check and review by themselves, and the owner is asked once. **[Part 1](#the-cut) is built.** Drafts, one yes that also merges, and several changes come later.
 
 **A try** begins when Orchard sends work back after a no, and ends with the next result. The first build is none. A change has three, shared by its checks and its reviewers.
 
@@ -15,7 +15,7 @@ A small task with "Build a change", which is Implement, Verify and Review. A dec
 | The plan runs out in the middle | **6:** also Continue, once somebody notices | **3.** "Goes on at 14:00" |
 | The third try fails | **4** by then, and the owner still decides | **1** by then. "Needs you" shows what failed each time, what was changed, and the Lead's advice. The owner asks for changes, accepts anyway or changes the design. |
 
-Beside "Approve and start" stands: "Codex builds, verifies and reviews. After a no it tries again, 3 times at most, so up to 12 runs. A run that was interrupted goes on, 10 times at most in all. The Lead looks once if the tries are not enough." The number can be changed there, also to 0, which is today's way.
+Beside "Approve and start" stands: "Codex builds, verifies and reviews. After a no it tries again, 3 times at most, so up to 12 runs. A run that was interrupted goes on, 10 times at most in all. The Lead looks once if the tries are not enough." The number can be changed there, also to 0, which is today's way. Before part 3 a try is one run, because Verify and Review do not look again by themselves. So part 1 says up to 6 runs.
 
 ## What is there today
 
@@ -23,7 +23,7 @@ Beside "Approve and start" stands: "Codex builds, verifies and reviews. After a 
 - **What the Lead lacks:** used-up tries never wake it. It gets nothing from "Approve and start", because such a run counts as one that began by itself (`may_take_from`). On a Claude plan it never wakes without a tap.
 - **Nothing goes on after a limit, a refusal, a crash or a lost run** until the owner taps. The stored ending is only "failed" for a limit, a refusal and a crash alike, with a sentence and the time of a limit. Closing Orchard is stored as "stopped", with only a sentence that says why.
 - **A worker has no time limit.** Only a Lead and a thread have one.
-- **A failed check starts nothing.** The owner has to accept despite it, or ask for changes. What failed after the run waits for the next worker.
+- **A failed check starts nothing** without part 1. The owner has to accept despite it, or ask for changes. What failed after the run waits for the next worker.
 - **A right to start** is one row in `beforehand` with one start for each phase that it names. The next worker of a phase uses that start up, in the step that stores that worker.
 - **The next phase needs an accepted result,** so Verify and Review wait for a tap although they may start.
 
@@ -45,12 +45,14 @@ Beside "Approve and start" stands: "Codex builds, verifies and reviews. After a 
 
 - **Three interruptions in a row without a new save, or ten under one yes,** go to the owner. So the yes names every run that it can lead to.
 - **"The same words"** leaves out numbers and paths. A repeat that this misses costs one more try.
+- **"Changed no file" compares commits.** It does not count for a check that fails after a try that only had to end with a result: that one did what it was for. An edit that was made and undone in one try counts as a change, which costs one more try.
+- **Checks that still run need nobody.** The task stands under "Being worked on" until they have ended, and the owner can decide before that.
 - **Only the last phase that changes files is repaired.** "Fix a bug" saves a failing test in Reproduce on purpose, so that phase stays the owner's.
 - **The Lead advises and starts nothing.** After 15 minutes the owner has it in any case. A conflict or a finished stage wakes it only once later steps bring them.
 
 ## Data and rights
 
-- **The yes gets a number of tries,** and later a second account with its person. A new table, `went_on`, has a row for each run that Orchard started after another: the yes, the run before, the reason, and whether it is a try. `runs` keeps its ending and gets the reason beside it, such as a limit, a refusal or a closed Orchard.
+- **The yes gets a number of tries,** and later a second account with its person. A new table, `went_on`, has a row for each run that Orchard started after another: the yes, the reason with the checks that failed, and which try of the yes it is, or none. The run before is the one with the next smaller number. `runs` keeps its ending and gets the reason beside it, such as a limit, a refusal or a closed Orchard.
 - **"Tried" and "started" are one step.** That a repair is due follows from the checks, the yes and the rows. One transaction compares them again, puts the result aside, writes the row and makes the worker.
 - **The yes has to outlive its phases.** Today `end_because` passes over a yes whose phases all began, `ask_first` refuses to take it back while the last one works, and `started_on` ends it when another account starts.
 - **What Orchard sends back is no word of the owner,** and a finding is a reviewer's claim. The brief says whose it is.

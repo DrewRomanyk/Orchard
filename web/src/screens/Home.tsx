@@ -367,7 +367,7 @@ function Running({ item, title, agent, ticket }: { item: InboxItem; title: strin
         <Now item={item} />
       </p></td>
       <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">
-        {!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.replace(/^On /, "")} />)}
+        {!lead && (account ? <Agent account={account} of={phase?.run} bare /> : <Inert text={item.detail.startsWith("On ") ? item.detail.slice(3) : ""} />)}
       </td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={item.at} /></td>
     </tr>

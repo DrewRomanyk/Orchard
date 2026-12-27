@@ -49,6 +49,54 @@ impl Ending {
     }
 }
 
+/// Why a run ended without what it was for. Stored beside its [`Ending`], which stays as it was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// The agent ended its turn without a result or a question. Only this one is about the work, see
+    /// [`orchard_core::tries`].
+    NoResult,
+    NotStarted,
+    /// The agent never used Orchard's tools.
+    NotReached,
+    Limit,
+    Refused,
+    NotAllowed,
+    SignedOut,
+    Connection,
+    /// The tool ended with an error that Orchard does not know.
+    Crashed,
+    /// Orchard was closed.
+    Closed,
+    /// Orchard was not running, so nobody knows.
+    Lost,
+}
+
+const REASONS: [(Reason, &str); 11] = [
+    (Reason::NoResult, "no_result"),
+    (Reason::NotStarted, "not_started"),
+    (Reason::NotReached, "not_reached"),
+    (Reason::Limit, "limit"),
+    (Reason::Refused, "refused"),
+    (Reason::NotAllowed, "not_allowed"),
+    (Reason::SignedOut, "signed_out"),
+    (Reason::Connection, "connection"),
+    (Reason::Crashed, "crashed"),
+    (Reason::Closed, "closed"),
+    (Reason::Lost, "lost"),
+];
+
+impl Reason {
+    pub(crate) fn name(self) -> &'static str {
+        let found = REASONS.iter().find(|(known, _)| *known == self);
+        found.expect("every reason is listed").1
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        let found = REASONS.iter().find(|(_, known)| *known == name);
+        found.map(|(reason, _)| *reason)
+    }
+}
+
 /// A process group with its start time, because the system reuses the number.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
@@ -208,8 +256,22 @@ impl Store {
         detail: &str,
         limited_until: Option<i64>,
     ) -> Result<bool> {
+        self.end_run_for(worker, ending, None, detail, limited_until)
+            .await
+    }
+
+    /// The same with the reason, if the Host knows one. A run that the owner stopped or that was fenced
+    /// before did not end because of its work.
+    pub async fn end_run_for(
+        &self,
+        worker: &Worker,
+        ending: Ending,
+        reason: Option<Reason>,
+        detail: &str,
+        limited_until: Option<i64>,
+    ) -> Result<bool> {
         let mut tx = self.write().await?;
-        let ended = close_run(&mut tx, worker, ending, detail, limited_until).await?;
+        let ended = close_run_for(&mut tx, worker, ending, reason, detail, limited_until).await?;
         tx.commit().await?;
         Ok(ended)
     }
@@ -334,17 +396,30 @@ pub(crate) async fn close_run(
     detail: &str,
     limited_until: Option<i64>,
 ) -> Result<bool> {
+    close_run_for(tx, worker, ending, None, detail, limited_until).await
+}
+
+async fn close_run_for(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    ending: Ending,
+    reason: Option<Reason>,
+    detail: &str,
+    limited_until: Option<i64>,
+) -> Result<bool> {
     let was_active = fence(tx, worker).await?;
+    let reason = reason.filter(|reason| was_active || *reason != Reason::NoResult);
     let ending = match ending {
         Ending::Finished | Ending::Asked if !was_active => Ending::Stopped,
         _ => ending,
     };
     let ended = sqlx::query(
         "UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-        ending=iif(owner_stopped=1,'stopped',?), detail=?, limited_until=?
-        WHERE space=? AND phase=? AND generation=? AND ending IS NULL",
+        ending=iif(owner_stopped=1,'stopped',?), reason=iif(owner_stopped=1,NULL,?), detail=?,
+        limited_until=? WHERE space=? AND phase=? AND generation=? AND ending IS NULL",
     )
     .bind(ending.name())
+    .bind(reason.map(Reason::name))
     .bind(one_line(detail))
     .bind(limited_until)
     .bind(&worker.space)

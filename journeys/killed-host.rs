@@ -573,6 +573,62 @@ fn a_folder_that_has_to_be_kept_is_found_after_every_death() {
     }
 }
 
+/// A check failed, and Orchard sends the work back by itself. Counting that try and starting it are one
+/// step, and the Host dies right before and right after it.
+#[test]
+fn a_try_is_neither_lost_nor_doubled() {
+    let place = Place::new();
+    let hands_in = "write quiet.txt Loud.\ncall take_messages {}\n\
+                    call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+    let script = format!("{hands_in}== run 2\ncall get_brief {{}}\nhang\n");
+    place.script("implement", &script);
+    let tries = || place.number("SELECT count(*) FROM went_on").unwrap();
+    let runs = || place.number("SELECT count(*) FROM runs").unwrap();
+
+    let host = Orchard::start_and_die_at(&place, Some("try is due"));
+    host.allow_spending();
+    let checks = json!([{ "name": "Quiet", "command": ["grep", "-q", "Hush", "quiet.txt"] }]);
+    let project = host.add_project_with(&place, &checks);
+    let task = host.tap(
+        &format!("/api/projects/{project}/tasks"),
+        &json!({
+            "title": "Quiet hours", "outcome": "At night nothing rings.",
+            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "design": DESIGN,
+        }),
+    );
+    let mut yes = approval(&task);
+    yes["requestId"] = new_id().into();
+    yes["startsItself"] = json!({
+        "accountId": STAND_IN, "signedIn": host.signed_in(STAND_IN),
+        "phases": seen_phases(&task, &["Implement"]), "startsFrom": host.starts_from(&task),
+        "before": before(&task), "tries": 3,
+    });
+    let task = text(&task["id"]);
+    host.tap(&format!("/api/tasks/{task}/approve"), &yes);
+    host.died();
+    assert_eq!((tries(), runs()), (0, 1));
+
+    // The next one does it once, and dies when that is stored.
+    let host = Orchard::start_and_die_at(&place, Some("tried again"));
+    host.died();
+    assert_eq!((tries(), runs()), (1, 2));
+
+    // Its run is lost. That is no second try, and nothing starts before the owner continues it.
+    let host = Orchard::start(&place);
+    let lost = host.until_status(task, "Implement", "stopped");
+    let next = &phase(&lost, "Implement")["tries"]["next"];
+    assert_eq!(next["is"], "interrupted", "{next}");
+    // Orchard looks at every change for what may start.
+    host.add_task(&project, "Another one");
+    sleep(Duration::from_millis(300));
+    assert_eq!((tries(), runs()), (1, 2));
+    host.resume(task, "Implement");
+    host.until_status(task, "Implement", "working");
+    assert_eq!((tries(), runs()), (1, 3));
+    host.stop();
+}
+
 /// Moments that nobody chose, counted in what the Host did. A time would let it get further on a
 /// faster computer. The seed only makes a failure repeatable.
 #[test]

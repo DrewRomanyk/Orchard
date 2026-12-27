@@ -1,0 +1,102 @@
+import { useState } from "react";
+import type { Phase, Task, Try } from "../api/types.ts";
+import { Button } from "../components/button.tsx";
+import { Segmented } from "../components/segmented.tsx";
+import { Doc, Inert, Said } from "../text/Text.tsx";
+import { More, Output, When } from "../ui/parts.tsx";
+import { isRunning, triesSay } from "../ui/words.ts";
+import { Changeable } from "./AgentLine.tsx";
+import { AskMeFirst, StartsItself } from "./ByItself.tsx";
+import { CheckSign } from "./Shown.tsx";
+import type { TaskView } from "./Task.tsx";
+
+/** What stands there before the owner chooses. The Host takes no more. */
+export const MOST = 3;
+
+const OFTEN = { 0: "Never", 1: "Once", 2: "Twice", 3: "3 times" };
+
+/** Beside a start: how often Orchard may send the work back by itself, and how many runs that can be. */
+export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: number) => void } & Omit<Parameters<typeof triesSay>[0], "tries">) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Changeable changes="how often it tries again" open={open} setOpen={setOpen} choices={() => (
+      <fieldset>
+        <legend className="mb-1.5 font-semibold">How often may it try again by itself?</legend>
+        <Segmented aria-label="How often may it try again by itself?" options={OFTEN} value={String(tries) as `${keyof typeof OFTEN}`} onValueChange={(next) => set(Number(next))} />
+      </fieldset>
+    )}><Inert text={triesSay({ tries, ...what })} /></Changeable>
+  );
+}
+
+const titleOf = ({ n, of, because }: Try) => `Try ${n} of ${of}: ${because}`;
+
+/** What Orchard sent back by itself in this phase, and what comes next. Every try stays to be read. */
+export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
+  const { task } = view;
+  const all = phase.tries?.all ?? [];
+  const working = isRunning(phase) && task.stage !== "dropped";
+  const last = all.at(-1);
+  const now = working && last?.summary === undefined ? last : undefined;
+  const after = working && task.startsItself?.holds && task.startsItself.tries > 0;
+  if (!phase.tries && !after) return null;
+  return (
+    <section aria-label="Tries" className="grid grid-cols-[minmax(0,1fr)] gap-3">
+      {now && <p className="font-semibold"><Inert text={titleOf(now)} /></p>}
+      {task.stage !== "dropped" && <Next phase={phase} task={task} />}
+      {all.length > 0 && (
+        <ol aria-label="Each try" className="grid list-none grid-cols-[minmax(0,1fr)]">
+          {all.map((one) => <li key={one.generation}><More title={one === now ? "What failed before this try" : <Inert text={titleOf(one)} />}>{() => <One of={one} phase={phase} view={view} ended={one !== now} />}</More></li>)}
+        </ol>
+      )}
+      {after && <More title="What comes by itself after this">{() => <StartsItself task={task} accounts={view.accounts} />}</More>}
+    </section>
+  );
+}
+
+function Next({ phase, task }: { phase: Phase; task: Task }) {
+  const next = phase.tries?.next;
+  if (!next) return null;
+  const yes = task.startsItself?.holds ? task.startsItself : undefined;
+  if (next.is === "owner") {
+    return (
+      <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
+        <p><b><Inert text={next.says} /></b> It is yours to decide.</p>
+        {phase.status === "result" && <Failures of={phase.checks.filter(({ state }) => state === "fail")} />}
+      </div>
+    );
+  }
+  if (next.is === "interrupted") return <p className="note"><Inert text={next.says} /></p>;
+  const stuck = next.is === "again" ? yes?.stuck : undefined;
+  return (
+    <>
+      <p><Inert text={next.says} /></p>
+      {stuck && <p className="note"><b>It could not go back yet:</b> <Inert text={stuck} /> Orchard tries again.</p>}
+      {yes && <AskMeFirst task={task} number={yes.number} focus="title" />}
+    </>
+  );
+}
+
+function One({ of, phase, view, ended }: { of: Try; phase: Phase; view: TaskView; ended: boolean }) {
+  const { failed, summary, from, to } = of;
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">Orchard sent the work back, <When at={of.at} /></p>
+      {failed.length > 0 ? <Failures of={failed} /> : <p>The agent before it ended without a result or a question.</p>}
+      {summary !== undefined ? <Said plain by="What the worker says it made"><Doc text={summary} top={5} /></Said> : ended && <p>This try ended without a result.</p>}
+      {to !== undefined && to !== from ? <Button variant="link" className="h-auto px-0" onClick={() => view.show("changes", { phase: phase.id, of: to, since: from })}>See what this try changed</Button>
+        : ended && <p>It saved no change to a file.</p>}
+    </>
+  );
+}
+
+/** What each check printed that failed. */
+const Failures = ({ of }: { of: { name: string; output?: string | undefined }[] }) => (
+  <ul className="grid w-full list-none grid-cols-[minmax(0,1fr)] gap-2">
+    {of.map(({ name, output }) => (
+      <li key={name}>
+        <p className="flex items-center gap-2"><CheckSign state="fail" /><span><b><Inert text={name} /></b> failed</span></p>
+        {output && <div className="pl-6"><Output text={output} state="fail" /></div>}
+      </li>
+    ))}
+  </ul>
+);

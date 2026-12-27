@@ -163,6 +163,7 @@ impl Screen {
         };
         let accounts = self.starts.values().map(|account| (*account, on));
         let accept = Accept {
+            tries: 0,
             number,
             starts: &self.starts,
             asks: &self.asks,
@@ -615,6 +616,7 @@ async fn only_the_newest_list_as_it_was_shown_counts() -> Result<()> {
     later.insert(CHANGE.into(), r#"{"version":2}"#.into());
     let screen = Screen::of(store, newer).await?;
     let accept = Accept {
+        tries: 0,
         number: newer,
         starts: &BTreeMap::new(),
         asks: &BTreeMap::new(),

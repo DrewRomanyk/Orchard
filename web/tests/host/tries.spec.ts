@@ -1,0 +1,124 @@
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { dock, needsYou, sidebar, step, tapRow } from "../browser/orchard.ts";
+import { expect, test, type Orchard } from "./orchard.ts";
+
+/** One run that writes this and hands it in. */
+const handsIn = (words: string) => `
+call get_brief {}
+call take_messages {}
+write notes.md ${words}
+call finish_phase {"summary": "Wrote ${words}", "gaps": [], "handled": "$ids"}
+finish
+`;
+
+const CHECK = 'echo "The notes say: $(cat notes.md)"\ngrep -q right notes.md\n';
+
+/** A new task whose only check passes on the word "right", and the page on which its design waits. */
+async function toApprove(page: Page, orchard: Orchard, runs: string[], check = CHECK) {
+  orchard.script("implement", runs.map((run, i) => `== run ${i + 1}\n${run}`).join("\n"));
+  writeFileSync(join(orchard.repo, "check.sh"), check);
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Drew", "-c", "user.email=drew@example.com", ...args], { cwd: orchard.repo });
+  git("add", ".");
+  git("commit", "--quiet", "--message=A check");
+  await orchard.open("accounts");
+  const standIn = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stand-in", exact: true }) });
+  await standIn.getByRole("button", { name: "Allow without a limit" }).click();
+  await expect(standIn.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
+  await page.goto(`${orchard.url}#/projects/new`);
+  await page.getByLabel("Repository folder").fill(orchard.repo);
+  await page.getByLabel("Name", { exact: true }).fill("Bells");
+  await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
+  await page.getByRole("button", { name: "Add a check" }).click();
+  await page.getByLabel("Name of check 1").fill("Unit tests");
+  await page.getByLabel("Command of check 1").fill("sh check.sh");
+  await page.getByRole("button", { name: "Add project" }).click();
+  await (await sidebar(page)).getByRole("button", { name: "New", exact: true }).click();
+  await tapRow(page.getByRole("menuitem", { name: "Task" }));
+  await page.getByRole("link", { name: "Write it myself" }).click();
+  await page.getByLabel("Title").fill("Quiet hours");
+  await page.getByLabel("Outcome").fill("At night nothing rings.");
+  await page.getByRole("radio", { name: /^Build a change/ }).check();
+  await page.getByRole("button", { name: "Create task" }).click();
+  await expect(page.getByRole("region", { name: "Approve r1" })).toBeVisible();
+}
+
+const approve = (page: Page) => dock(page).getByRole("button", { name: "Approve and start with Stand-in" });
+const often = async (page: Page, name: string) => {
+  await page.getByRole("button", { name: "Change how often it tries again" }).click();
+  await page.getByRole("radiogroup", { name: "How often may it try again by itself?" }).getByRole("radio", { name, exact: true }).check();
+};
+
+test("a check that fails goes back as often as the owner said, and each try can be read", async ({ page, orchard }) => {
+  await toApprove(page, orchard, ["one", "two", "right"].map(handsIn));
+  const yes = page.getByRole("region", { name: "Approve r1" });
+  await expect(yes).toContainText("If a check of Implement fails, or an agent ends without a result, Orchard sends the work back by itself, 3 times at most. So up to 6 runs");
+  await often(page, "Never");
+  await expect(yes).toContainText("or an agent ends without a result, it waits for you");
+  await page.getByRole("radio", { name: "Twice", exact: true }).check();
+  await expect(yes).toContainText("2 times at most. So up to 5 runs");
+  await approve(page).click();
+
+  const tries = page.getByRole("region", { name: "Tries" });
+  await expect(tries.getByText("Try 2 of 2: Unit tests failed")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible();
+  const [tap] = orchard.sent().filter(({ path }) => path.endsWith("/approve"));
+  expect(tap!.body).toMatchObject({ startsItself: { tries: 2 } });
+
+  await tries.getByText("Try 1 of 2: Unit tests failed").click();
+  await expect(tries).toContainText("The notes say: one");
+  await expect(tries).toContainText("Wrote two");
+  await tries.getByRole("button", { name: "See what this try changed" }).click();
+  await expect(page.getByText("This is only what try 1 of 2 changed.")).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("two");
+  await expect(dock(page).getByRole("button", { name: "Accept", exact: true }), "nobody accepts all by a part of it").toHaveCount(0);
+  await page.getByRole("button", { name: "See all changes up to there" }).click();
+  await expect(page.getByText("This is only what")).toHaveCount(0);
+  await page.goBack();
+
+  // Nothing is accepted without the owner.
+  await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, now$/);
+  await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+});
+
+test("after the last try the owner has it, with what failed and one more run for their own words", async ({ page, orchard }) => {
+  await toApprove(page, orchard, ["one", "two", "right"].map(handsIn));
+  await often(page, "Once");
+  await approve(page).click();
+  const tries = page.getByRole("region", { name: "Tries" });
+  await expect(tries.getByText("Unit tests failed, and the one try is used up.")).toBeVisible();
+  await expect(tries).toContainText("The notes say: two");
+  await tries.getByText("Try 1 of 1: Unit tests failed").click();
+  await expect(tries).toContainText("The notes say: one");
+
+  const task = page.url();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await needsYou(page, 1);
+  await expect(page.getByRole("main")).toContainText("Unit tests failed, and the one try is used up.");
+  await page.goto(task);
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await dock(page).getByRole("textbox").fill("Say it right.");
+  await dock(page).getByRole("button", { name: "Ask for changes" }).click();
+  await expect(page.getByRole("button", { name: "Checks The one that must pass did" })).toBeVisible();
+  await expect(tries.getByText("is used up")).toHaveCount(0);
+  await expect(tries.getByText("Try 1 of 1: Unit tests failed")).toBeVisible();
+});
+
+test("while the checks run nothing needs the owner, and they can take the tries back", async ({ page, orchard }) => {
+  await toApprove(page, orchard, ["one", "right"].map(handsIn), "sleep 300\n");
+  await approve(page).click();
+  const tries = page.getByRole("region", { name: "Tries" });
+  await expect(tries.getByText("If one fails, Orchard sends the work back by itself. That would be try 1 of 3.")).toBeVisible();
+  const task = page.url();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.getByRole("region", { name: "Being worked on" })).toContainText("Its checks run. If one fails, the work goes back by itself.");
+  await page.goto(task);
+  await tries.getByRole("button", { name: "Ask me first" }).click();
+  await expect(tries).toHaveCount(0);
+  await expect(dock(page).getByRole("button", { name: "Ask for changes" })).toBeVisible();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await needsYou(page, 1);
+  await expect(page.getByRole("main")).toContainText("Wrote one");
+});

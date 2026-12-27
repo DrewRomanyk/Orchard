@@ -207,7 +207,7 @@ test("a phase that starts by itself says which merge it waits for", async ({ pag
   await form.getByRole("button", SAVE).click();
   await expect(page.getByRole("region", { name: "Waits for this" })).toBeVisible();
   // Another list would take back what the owner approved, so that comes after it.
-  task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: task.phaseDetails.map((p) => p.id), by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, says: "" };
+  task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: task.phaseDetails.map((p) => p.id), by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, tries: 0, triesUsed: 0, says: "" };
   mock.changed(["t-logs"], []);
   const itself = page.getByRole("region", { name: "Starts by itself", exact: true });
   await expect(itself).toContainText("Build starts by itself with Codex once “Refuse late saves from a stopped worker” is merged. Then Review does too, as soon as it can.");
@@ -284,7 +284,7 @@ test("a list that changed meanwhile is shown, and the owner says which one count
 test("the owner reads that a change of the waits ends what starts by itself", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.task("t-logs");
-  task.startsItself = { number: 1, accountId: "acc-claude", phaseIds: ["t-logs-review"], by: "Sam", at: new Date().toISOString(), holds: true, says: "" };
+  task.startsItself = { number: 1, accountId: "acc-claude", phaseIds: ["t-logs-review"], by: "Sam", at: new Date().toISOString(), holds: true, tries: 0, triesUsed: 0, says: "" };
   task.startsBefore = { number: 1, holds: true };
   await orchard.open("tasks/t-logs");
   const form = await change(page);
@@ -533,7 +533,7 @@ test("what another window changed around the list holds the tap", async ({ page,
     await expect(save).toHaveAttribute("aria-disabled", "false");
   };
 
-  task.startsItself = { number: 1, accountId: "acc-claude", phaseIds: ["t-logs-review"], by: "Sam", at: new Date().toISOString(), holds: true, says: "" };
+  task.startsItself = { number: 1, accountId: "acc-claude", phaseIds: ["t-logs-review"], by: "Sam", at: new Date().toISOString(), holds: true, tries: 0, triesUsed: 0, says: "" };
   task.startsBefore = { number: 1, holds: true };
   mock.changed(["t-logs"]);
   await held("what starts by itself");
