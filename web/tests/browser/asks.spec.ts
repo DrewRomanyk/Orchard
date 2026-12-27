@@ -36,28 +36,29 @@ test("the owner chooses the model and the effort of a start, and the page always
   await says(card, "Codex, GPT Small");
 });
 
-test("an effort goes along to a model that has it, and the start asks for what stands there", async ({ page, orchard }) => {
+test("an effort goes along to a model that has it, and falls away with one that has none", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const card = start(page);
   await asksFor(card, "GPT Small", "low");
   await says(card, "Codex, GPT Small · low");
   await asksFor(card, "GPT Large");
   await says(card, "Codex, GPT Large · low");
-  await asksFor(card, "GPT Small");
-
   // Another tool has other models, and one without efforts keeps none.
   await asksFor(card, "Haiku 9");
   await says(card, "Claude Code, Haiku 9");
   await expect(card).toContainText("On your Claude plan");
   await expect(await picker(card)).toContainText("This model has no choice of effort.");
-  await page.keyboard.press("Escape");
-  await asksFor(card, "GPT Small", "low");
+});
+
+test("a start asks for exactly what stands there, and then nothing is left of the choice", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  await asksFor(start(page), "GPT Small", "low");
+  await says(start(page), "Codex, GPT Small · low");
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
   await expect(page.getByText("Codex is working on Build")).toBeAttached();
   expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-codex", asks: { model: "gpt-small", effort: "low" } });
   await about(page);
   await expect(page.getByRole("definition").filter({ hasText: "gpt-small with low effort" })).toBeVisible();
-
   await loadsANewerPage(page, orchard);
 });
 
