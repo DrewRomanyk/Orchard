@@ -144,7 +144,12 @@ fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
             .expect("it did not end")
         {
             Event::Line(line) => lines.push(line.text),
-            Event::Sign | Event::Answered(_) => {}
+            Event::Sign
+            | Event::Answered(_)
+            | Event::Conversation(_)
+            | Event::AsksFor(_)
+            | Event::Heard(_)
+            | Event::Shortened => {}
             Event::Ended(ended) => return (lines, ended),
         }
     }
@@ -320,7 +325,12 @@ print("again", len(again), "and then", opened())
             while said.last().is_none_or(|line| line != "full") {
                 match events.recv_timeout(Duration::from_secs(20)).unwrap() {
                     Event::Line(line) => said.push(line.text),
-                    Event::Sign | Event::Answered(_) => {}
+                    Event::Sign
+                    | Event::Answered(_)
+                    | Event::Conversation(_)
+                    | Event::AsksFor(_)
+                    | Event::Heard(_)
+                    | Event::Shortened => {}
                     Event::Ended(ended) => panic!("{said:?} {ended:?}"),
                 }
             }

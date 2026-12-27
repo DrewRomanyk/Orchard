@@ -849,7 +849,10 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     );
     assert_eq!(desk.lists().await?, (1, 0));
     let left = desk.store.deletions("home").await?;
-    assert_eq!((&*left[0].0, left[0].1.len()), (&*own, 3 + PHASES.len()));
+    assert_eq!(
+        (&*left[0].project, left[0].runs.len()),
+        (&*own, 3 + PHASES.len())
+    );
     desk.store.deleted("home", &own).await?;
     let after = rows(&desk).await?;
     for word in ["Secret", &format!("'{own}'"), &format!("'{task}'")] {

@@ -664,6 +664,7 @@ fn going_back_can_break_off_after_every_step() {
         "work",
         "kept",
         "private/runs",
+        "private/conversations",
         "private/projects",
         "private/notes",
     ];
@@ -697,7 +698,7 @@ fn going_back_can_break_off_after_every_step() {
             break;
         }
     }
-    assert_eq!(steps, 11);
+    assert_eq!(steps, 12);
 }
 
 #[test]
@@ -803,7 +804,7 @@ fn going_back_across_both_steps_restores_the_original_rules_and_sendings() {
     assert_eq!(counts(), [""; 0], "it would merge by itself again");
 }
 
-/// Before 57 the owner could mark no model. What they mark is the same in every browser, and goes with the
+/// Before 61 the owner could mark no model. What they mark is the same in every browser, and goes with the
 /// newer data if they go back.
 #[test]
 fn marked_models_are_kept_and_data_from_before_them_can_be_upgraded_and_restored() {
@@ -811,11 +812,11 @@ fn marked_models_are_kept_and_data_from_before_them_can_be_upgraded_and_restored
     let orchard = Orchard::start(&place);
     orchard.stop();
     place.rows("DROP TABLE favorites");
-    assert_eq!(make_older(&place), 56);
+    let older = make_older(&place);
 
     let orchard = Orchard::start(&place);
     assert_eq!(number(&place), orchard_store::VERSION);
-    assert_eq!(copies(&place), ["data-56".to_owned()].into());
+    assert_eq!(copies(&place), [format!("data-{older}")].into());
     let marks = || orchard.get("/api/favorites");
     assert_eq!(marks(), json!([]));
     let path = format!("/api/accounts/{STAND_IN}/favorite");
@@ -851,8 +852,8 @@ fn marked_models_are_kept_and_data_from_before_them_can_be_upgraded_and_restored
     assert_eq!(orchard.get("/api/favorites"), of(&["gpt-6-sol"]));
     orchard.stop();
 
-    went_back(&place, &[], "56\n");
-    assert_eq!(number(&place), 56);
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(number(&place), older);
     let table = "SELECT count(*) FROM sqlite_master WHERE name = 'favorites'";
     assert_eq!(place.number(table), Some(0));
     let orchard = Orchard::start(&place);
