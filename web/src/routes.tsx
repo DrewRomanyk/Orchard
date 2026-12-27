@@ -119,7 +119,7 @@ export function Pages() {
     last.current = page;
     return returnToSpot(stayed);
   }, [place]);
-  const task = place.path[0] === "tasks" ? place.path[1] : undefined;
+  const task = place.hash.length <= LONGEST && place.path[0] === "tasks" ? place.path[1] : undefined;
   // The window can also get narrow while the page is there.
   useEffect(() => { if (!instead) seen.current = task; });
   // A task that was there stays behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would
