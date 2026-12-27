@@ -510,6 +510,8 @@ export class Mock {
         const open = task.requests.find((r) => r.phaseId === phase.id && r.state === "open");
         if (phase.status === "asks" && open) {
           add({ ...at, section: open.with === "lead" ? "waiting" : "needs_you", kind: "question", title: open.ask, detail: task.title, requestId: open.id, at: open.askedAt });
+        } else if (phase.status === "result" && phase.tries?.next?.is === "later") {
+          add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run. If one fails, the work goes back by itself.", at: phase.result!.at });
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
         } else if (phase.status === "stopped") {

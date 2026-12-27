@@ -105,10 +105,12 @@ function ResultAsks({ phase }: { phase: Phase }) {
   const { result } = phase;
   if (!result || result.decision) return null;
   const lead = result.offer?.with === "lead";
-  const again = phase.tries?.next?.is === "again" ? phase.tries.next : undefined;
+  const next = phase.tries?.next;
+  // While its checks run, and once one failed, Orchard has it. The owner may step in at the bottom, but nobody asks them to.
+  const goesBack = next?.is === "later" || next?.is === "again" ? next : undefined;
   return (
     <div>
-      <p className="font-semibold">{again ? <Inert text={again.says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
+      <p className="font-semibold">{goesBack ? <Inert text={goesBack.says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
       <p className="text-muted-foreground">Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
     </div>
   );
