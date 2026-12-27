@@ -278,6 +278,16 @@ impl Desk {
     }
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
+        self.start_on(task, position, "base").await
+    }
+
+    /// The same if the phases before it changed the files to these.
+    pub async fn start_on(
+        &self,
+        task: &str,
+        position: usize,
+        base: &str,
+    ) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
         let order = Order {
             pause: self.sees(task).await?,
@@ -286,7 +296,7 @@ impl Desk {
         };
         let (phase, _, ran, _) = &phases[position];
         if *ran == 0 {
-            let start = self.store.start(tap(), phase, "base", &[], &[], order);
+            let start = self.store.start(tap(), phase, base, &[], &[], order);
             return start.await;
         }
         let view = self.store.task("home", task).await?.unwrap();
@@ -294,7 +304,7 @@ impl Desk {
         let waiting: Vec<_> = view.waiting.iter().map(|message| message.id).collect();
         let shown = Shown {
             generation: *ran,
-            base: "base",
+            base,
             save: view.save.as_ref().map_or(0, |save| save.number),
             set_aside: None,
             earlier: &[],

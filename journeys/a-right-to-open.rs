@@ -15,7 +15,7 @@ use orchard_core::{
 use orchard_store::{
     ActionWords, Decide, DraftRight, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old,
     Refusal, RulePlace, Running, SendingState, Stood, Stops, Store, Tapped, There, ToCreate,
-    UpstreamView, WishState, WishView, Wished, Worker,
+    UpstreamView, Verdict, WishState, WishView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -636,6 +636,8 @@ fn a_draft(result: &str, files: &str, onto: Option<i64>) -> NewSending {
     NewSending {
         files: files.into(),
         draft: true,
+        // It goes on top of what is there.
+        parent: onto.map_or("base", |_| "sent").into(),
         onto,
         ..sending(result)
     }
@@ -728,7 +730,8 @@ async fn a_repair_goes_onto_the_draft_and_nothing_takes_its_place() -> Result<()
     }
     let id = office.is_open(&of, "one").await?;
     assert_eq!(office.due(&task).await?, None);
-    let sent = store.send_by_rule("home", &of, &a_draft(&first, "one", None), (None, HOW), 5);
+    let twice = a_draft(&first, "one", None);
+    let sent = store.send_by_rule("home", &of, &twice, (None, HOW), 5);
     assert_eq!(sent.await?, None, "not twice");
 
     // The same files once more are nothing new.
@@ -781,7 +784,7 @@ async fn accepting_the_work_makes_the_draft_its_pull_request() -> Result<()> {
     done(desk.decide(store, tap(), &first).await?);
     assert_eq!(result_of(&task).await?, first, "two phases are left");
     for position in [1, 2] {
-        let handed = done(desk.start(&task, position).await?);
+        let handed = done(desk.start_on(&task, position, "one").await?);
         store.lease(&handed.worker, order().policy).await?;
         let result = desk.propose_with(&handed, "one").await?;
         done(desk.decide(store, tap(), &result).await?);

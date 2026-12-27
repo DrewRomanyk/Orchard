@@ -648,6 +648,7 @@ impl Visitor {
             outdates: vec![],
             left_out: None,
             starts_itself: by_itself.then_some(first),
+            drafts: None,
         };
         let id = &task.summary.id;
         self.orchard.approve(&self.owner, id, approval).await

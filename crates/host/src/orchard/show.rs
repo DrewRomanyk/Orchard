@@ -539,6 +539,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         // Only who knows the kinds can tell whether it is out of date.
         wish: None,
         said_no: None,
+        drafts: None,
         pull_request: view
             .sending
             .as_ref()

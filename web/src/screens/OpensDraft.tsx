@@ -1,6 +1,6 @@
 import { useState } from "react";
+import type { Read } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
-import type { Read } from "../api/paths.ts";
 import type { AllowsDrafts, EndDrafts, MayDraft, Task, YesToDrafts } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";

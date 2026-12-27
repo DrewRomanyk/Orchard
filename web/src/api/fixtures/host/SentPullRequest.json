@@ -1,6 +1,7 @@
 [
   {
     "base": "next",
+    "beforeYes": false,
     "branch": "orchard/t1-alarms",
     "changed": false,
     "commit": "c2",
@@ -24,7 +25,8 @@
       "tries": 1
     },
     "state": "sending",
-    "title": "Alarms"
+    "title": "Alarms",
+    "work": "c1"
   },
   {
     "base": "next",
@@ -40,6 +42,7 @@
       "opens": false,
       "title": "Pull request"
     },
+    "beforeYes": false,
     "branch": "orchard/t1-alarms",
     "changed": false,
     "commit": "c2",
@@ -64,13 +67,15 @@
       "tries": 1
     },
     "state": "half",
-    "title": "Alarms"
+    "title": "Alarms",
+    "work": "c1"
   },
   {
     "address": "https://github.com/tide/timer/pull/7",
     "allowedBy": "Orchard opens a pull request by itself.",
     "artifactId": "a1",
     "base": "next",
+    "beforeYes": true,
     "branch": "orchard/t1-alarms",
     "changed": false,
     "commit": "c2",
@@ -97,6 +102,7 @@
     "stands": "open",
     "state": "opened",
     "title": "Alarms",
-    "wish": "w1"
+    "wish": "w1",
+    "work": "c1"
   }
 ]

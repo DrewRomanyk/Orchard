@@ -119,7 +119,7 @@ test("an older pull request does not take the place of the next phase", async ({
   // The phase was sent to GitHub once and reopened since.
   orchard.mock.task("t-late").pullRequest = {
     shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "closed", resultId: "res-older", host: "github.com", repository: "tide/timer",
-    base: "next", branch: "orchard/t-late", commit: "8fb29250", title: "Late saves", sentAt: "2026-12-20T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, number: 7,
+    base: "next", branch: "orchard/t-late", commit: "8fb29250", title: "Late saves", sentAt: "2026-12-20T10:00:00Z", left: [], changed: false, onto: false, draft: false, notLinked: false, beforeYes: false, work: "8fb29250", number: 7,
   };
   await orchard.open("tasks/t-late");
   await accept(page).click();

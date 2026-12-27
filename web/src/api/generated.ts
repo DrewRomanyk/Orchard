@@ -48,6 +48,11 @@ export type AcceptProposal = {
   pause?: number,
   /** As in `ByItself`, for each task of `starts`. Absent without one. */
   tries?: number,
+  /**
+   * With the same tap: Orchard may open the work of each task as a draft whose design this
+   * approves.
+   */
+  drafts?: YesToDrafts,
 };
 
 export type AcceptRisk = {
@@ -312,6 +317,19 @@ export type AllowReader = {
   name: string,
 };
 
+/**
+ * Orchard opens a draft of the work by itself, and puts later work of the task onto it. It ends with
+ * another version of the design, with a pause, and with a no.
+ */
+export type AllowsDrafts = {
+  /** Send it back to end it. */
+  number: number,
+  /** What the owner said yes to. */
+  says: string,
+  by: string,
+  at: string,
+};
+
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Answer = {
   requestId: string,
@@ -373,6 +391,8 @@ export type Approval = {
   leftOut?: string,
   /** With the same tap: these phases start by themselves from now on. */
   startsItself?: ByItself,
+  /** With the same tap: Orchard may open the work of this task as a draft. */
+  drafts?: YesToDrafts,
 };
 
 /**
@@ -1284,6 +1304,13 @@ export type EarlierReview = {
   title: string,
   /** The commit that it was about. */
   version: string,
+};
+
+/** Nothing more of the task goes to its place without a tap. */
+export type EndDrafts = {
+  requestId: string,
+  /** `AllowsDrafts.number` on screen. */
+  number: number,
 };
 
 export type EndRules = {
@@ -2307,6 +2334,17 @@ export type MayCreateNow = {
   at: string,
   /** Why it does nothing now. */
   rests?: string,
+};
+
+/** What the owner can allow with the approval of a design. Empty if no pull request comes of it. */
+export type MayDraft = {
+  /** What Orchard would do. Send it and `shown` back to allow it. */
+  says?: string,
+  shown?: string,
+  /** Why nobody can allow it here. */
+  why?: string,
+  /** Orchard opens one by itself in this project anyway, once the owner accepted the work. */
+  afterYes?: boolean,
 };
 
 /**
@@ -3793,6 +3831,13 @@ export type SentPullRequest = {
   onto: boolean,
   /** It was opened as a draft, or should be. */
   draft: boolean,
+  /**
+   * The approved design let Orchard send it, and nobody accepted this work as it is there yet.
+   * `result_id` can then be one that waits for its checks, or that was sent back.
+   */
+  beforeYes: boolean,
+  /** The save whose files it has, as in `PhaseResult.commit`. */
+  work: string,
   /** It is open, and a kind that the owner allowed did not find it yet. Orchard tries again. */
   notLinked: boolean,
   /** The right of the owner that sent it without a tap, in the words that they said yes to. */
@@ -4349,6 +4394,8 @@ export type Task = {
   wish?: Wish,
   /** Absent once the owner sent something themselves, or let their right count here again. */
   saidNo?: SaidNo,
+  /** The owner allowed it with the design, and it counts now. */
+  drafts?: AllowsDrafts,
   id: string,
   projectId: string,
   title: string,
@@ -4989,11 +5036,17 @@ export type WriteToLead = {
   pause?: number,
 };
 
+/** Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated. */
+export type YesToDrafts = {
+  says: string,
+  shown: string,
+};
+
 /** The words of each state, and what holds one. For `known.ts`. */
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],
-  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
+  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
   Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", byUse: "PaidByUse" },
@@ -5010,7 +5063,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answer: { continues: "Continues" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
-  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
+  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", drafts: "YesToDrafts" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
   Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", links: "ArtifactLink" },
@@ -5209,7 +5262,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

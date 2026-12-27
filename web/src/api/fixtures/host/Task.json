@@ -295,6 +295,12 @@
       }
     },
     "draftedBy": "Claude Code",
+    "drafts": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "number": 1,
+      "says": "As soon as the work of this task is handed in, Orchard opens it."
+    },
     "followed": [
       "t-4"
     ],
@@ -905,6 +911,7 @@
         "opens": false,
         "title": "Pull request"
       },
+      "beforeYes": false,
       "branch": "orchard/t1-alarms",
       "changed": false,
       "commit": "c2",
@@ -929,7 +936,8 @@
         "tries": 1
       },
       "state": "half",
-      "title": "Alarms"
+      "title": "Alarms",
+      "work": "c1"
     },
     "requests": [
       {
