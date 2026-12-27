@@ -1,0 +1,346 @@
+//! A workflow has phases, and a phase has steps. One agent does the steps of a phase in one conversation,
+//! except for those that say otherwise and for a review.
+
+mod program;
+
+use std::{
+    fs,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::json;
+
+const FIX_A_BUG: &str = "engineering/fix-a-bug";
+const FIRST: &str = "Reproduce";
+const NEXT: &str = "Fix";
+/// It has `ownAgent`.
+const OWN: &str = "Verify";
+const SAME: &str = "The same agent goes on.";
+
+/// It remembers something, says what its brief has, and hands in a result.
+const WORKS: &str = r#"
+recall
+call get_brief {}
+call take_messages {}
+remember the bells
+write reproduced.md It rings at night.
+call finish_phase {"summary": "Reproduced by ringing", "gaps": [], "handled": "$ids"}
+finish
+"#;
+const GOES_ON: &str = r#"
+recall
+call get_brief {}
+call take_messages {}
+remember the repair
+write fixed.md It is quiet.
+call finish_phase {"summary": "Repaired", "gaps": [], "handled": "$ids"}
+finish
+"#;
+/// The same for a run that asks for everything again.
+const LOST: &str = r#"
+recall
+call get_brief {}
+call take_messages {}
+say It is gone.
+call get_brief {}
+write fixed.md It is quiet.
+call finish_phase {"summary": "Repaired", "gaps": [], "handled": "$ids"}
+finish
+"#;
+
+struct Story {
+    place: Place,
+    task: String,
+}
+
+impl Story {
+    fn new() -> (Self, Orchard) {
+        let place = Place::new();
+        place.script("reproduce", WORKS);
+        place.script("fix", GOES_ON);
+        place.script("verify", WORKS);
+        fs::write(place.scripts().join("signed-in"), "kim").unwrap();
+        let orchard = Orchard::start(&place);
+        let project = orchard.add_project_with(&place, &json!([]));
+        let task = orchard.add_task_with(&project, "Quiet hours", FIX_A_BUG);
+        (Self { place, task }, orchard)
+    }
+
+    /// The owner accepted the first step.
+    fn with_the_first_step() -> (Self, Orchard) {
+        let (story, orchard) = Self::new();
+        story.does(&orchard, FIRST);
+        orchard.accept(&story.task, FIRST, true);
+        (story, orchard)
+    }
+
+    fn does(&self, orchard: &Orchard, step: &str) -> (String, String) {
+        orchard.start_phase(&self.task, step);
+        self.after(orchard, step, "result")
+    }
+
+    /// What the page says of the newest run of a step, and everything that its agents said.
+    fn after(&self, orchard: &Orchard, step: &str, status: &str) -> (String, String) {
+        let task = orchard.until_status(&self.task, step, status);
+        let step = phase(&task, step);
+        let agent = step["run"]["agent"].as_str().unwrap_or_default();
+        (agent.into(), orchard.log_text(step))
+    }
+
+    fn generation(&self, orchard: &Orchard, step: &str) -> Option<i64> {
+        phase(&orchard.task(&self.task), step)["run"]["generation"].as_i64()
+    }
+
+    fn reopen(&self, orchard: &Orchard, step: &str) {
+        let task = orchard.task(&self.task);
+        let later = task["phaseDetails"].as_array().unwrap().iter();
+        let later = later.skip_while(|one| one["name"] != step).skip(1);
+        let later: Vec<_> = later.filter(|one| one["save"].is_object()).collect();
+        let saves = (later.iter())
+            .map(|one| json!({ "phaseId": one["id"], "number": one["save"]["number"] }));
+        let undoes = later.iter().filter(|one| one["status"] == "done");
+        let undoes: Vec<_> = undoes.map(|one| &one["result"]["id"]).collect();
+        let step = phase(&task, step);
+        let body = json!({ "resultId": step["result"]["id"], "publication": 1, "undoes": undoes,
+            "closes": [], "saves": saves.collect::<Vec<_>>(), "note": "It also rings at noon." });
+        let path = format!("/api/phases/{}/reopen", text(&step["id"]));
+        orchard.tap(&path, &body);
+    }
+
+    fn conversations(&self) -> usize {
+        let kept = self.place.data().join("private/conversations");
+        fs::read_dir(kept).into_iter().flatten().count()
+    }
+
+    fn until_kept(&self, how_many: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while self.conversations() != how_many {
+            assert!(
+                Instant::now() < deadline,
+                "{} are kept",
+                self.conversations()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+fn a_new_one(why: &str) -> String {
+    format!("A new agent took over, because {why}.")
+}
+
+/// The brief that a run read, as its log has it.
+fn has_its_whole_brief(log: &str) -> bool {
+    // The design, and Orchard's own skill.
+    log.contains("Between 22") && log.contains("name: work-on-orchard")
+}
+
+#[test]
+fn the_agent_of_a_phase_goes_on_with_its_next_step() {
+    let (story, orchard) = Story::new();
+    let (agent, log) = story.does(&orchard, FIRST);
+    assert_eq!(agent, "");
+    assert!(has_its_whole_brief(&log), "{log}");
+    orchard.accept(&story.task, FIRST, true);
+    // It goes on, but nothing starts without the right to it.
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(story.generation(&orchard, NEXT), None);
+
+    let (agent, log) = story.does(&orchard, NEXT);
+    assert_eq!(agent, SAME);
+    assert_eq!(story.generation(&orchard, NEXT), Some(1));
+    assert!(log.contains("I remember: run 1, the bells"), "{log}");
+    // Only what is new to it: this step and its skill, and which results are its own.
+    assert!(!has_its_whole_brief(&log), "{log}");
+    assert!(log.contains("another step of the same task"), "{log}");
+    assert!(
+        log.contains("Repair the cause that Reproduce found"),
+        "{log}"
+    );
+    assert!(log.contains("name: implement"), "{log}");
+    assert!(!log.contains("name: investigate"), "{log}");
+    assert!(log.contains("\"yours\": true"), "{log}");
+    assert!(!log.contains("Reproduced by ringing"), "{log}");
+
+    // Asked for changes, it knows the step.
+    let task = orchard.task(&story.task);
+    let (path, mut body) = decide(&task, NEXT, "send_back");
+    body["note"] = "Also for the alarm.".into();
+    orchard.tap(&path, &body);
+    story.place.script("fix", LOST);
+    orchard.resume(&story.task, NEXT);
+    let (agent, log) = story.after(&orchard, NEXT, "result");
+    assert_eq!(agent, SAME);
+    let (_, second) = log.rsplit_once("I remember").unwrap();
+    let (first, again) = second.split_once("It is gone.").unwrap();
+    assert!(first.contains("the repair"), "{first}");
+    assert!(first.contains("what is new or may have changed"), "{first}");
+    assert!(!first.contains("name: implement"), "{first}");
+    // Whoever lost it gets everything, also the words of the step before.
+    assert!(has_its_whole_brief(again), "{again}");
+    assert!(again.contains("Reproduced by ringing"), "{again}");
+    orchard.accept(&story.task, NEXT, true);
+
+    let (agent, log) = story.does(&orchard, OWN);
+    assert_eq!(agent, "", "it is the first of its own");
+    assert!(log.contains("I remember: run 1\n"), "{log}");
+    assert!(!log.contains("the bells\n"), "{log}");
+    assert!(has_its_whole_brief(&log), "{log}");
+    assert!(log.contains("Reproduced by ringing"), "{log}");
+    assert!(!log.contains("\"yours\""), "{log}");
+    orchard.accept(&story.task, OWN, true);
+    story.until_kept(0);
+    orchard.stop();
+}
+
+/// It knows nothing of the first step but what Orchard kept, and hears that whole, with whose words they
+/// are. A step with an agent of its own hears only results.
+#[test]
+fn another_model_gets_a_new_agent_that_hears_what_the_first_one_was_told() {
+    let (story, orchard) = Story::new();
+    story.does(&orchard, FIRST);
+    let task = orchard.task(&story.task);
+    let (path, mut body) = decide(&task, FIRST, "send_back");
+    body["note"] = "The bells of the church stay.".into();
+    orchard.tap(&path, &body);
+    orchard.resume(&story.task, FIRST);
+    story.after(&orchard, FIRST, "result");
+    orchard.accept(&story.task, FIRST, true);
+
+    let (path, mut body) = start(&orchard.task(&story.task), NEXT);
+    body["asks"] = json!({ "model": "bigger" });
+    orchard.tap(&path, &body);
+    let (agent, log) = story.after(&orchard, NEXT, "result");
+    assert_eq!(agent, a_new_one("the model is another"));
+    assert!(log.contains("I remember: run 1\n"), "{log}");
+    assert!(has_its_whole_brief(&log), "{log}");
+    let (_, before) = log.split_once("\"toldBefore\"").expect("it hears it");
+    assert!(before.contains("The bells of the church stay."), "{before}");
+    assert!(before.contains("\"phase\": \"Reproduce\""), "{before}");
+    assert!(before.contains("\"kind\": \"note\""), "{before}");
+    // Nobody goes on with the first one any more.
+    story.until_kept(1);
+    orchard.accept(&story.task, NEXT, true);
+
+    let (_, log) = story.does(&orchard, OWN);
+    assert!(!log.contains("toldBefore"), "{log}");
+    assert!(!log.contains("The bells of the church"), "{log}");
+    orchard.stop();
+}
+
+/// The agent would still believe in work that is gone, so the opened step and the ones after it get a
+/// new one.
+#[test]
+fn a_step_that_is_opened_again_gets_a_new_agent_if_later_work_is_undone() {
+    let (story, orchard) = Story::with_the_first_step();
+    story.does(&orchard, NEXT);
+    orchard.accept(&story.task, NEXT, true);
+    story.reopen(&orchard, FIRST);
+    orchard.resume(&story.task, FIRST);
+    let (agent, log) = story.after(&orchard, FIRST, "result");
+    assert_eq!(
+        agent,
+        a_new_one("the last one still had work in mind that is undone now")
+    );
+    assert!(log.contains("I remember: run 2\n"), "{log}");
+    orchard.accept(&story.task, FIRST, true);
+    orchard.resume(&story.task, NEXT);
+    let (agent, log) = story.after(&orchard, NEXT, "result");
+    assert_eq!(agent, SAME, "with the new one of the step before");
+    assert!(log.contains("I remember: run 2, the bells"), "{log}");
+    story.until_kept(1);
+    orchard.stop();
+
+    // Nothing after it was done yet, so nothing that it believes is gone.
+    let (story, orchard) = Story::with_the_first_step();
+    story.reopen(&orchard, FIRST);
+    orchard.resume(&story.task, FIRST);
+    let (agent, _) = story.after(&orchard, FIRST, "result");
+    assert_eq!(agent, SAME);
+    orchard.stop();
+}
+
+/// The owner accepts and starts while the agent still says its last words. Two never talk in one
+/// conversation, so the next step waits for the end of the first, and not for ever.
+#[test]
+fn the_next_step_waits_until_the_last_run_is_over() {
+    for (limit, seconds, agent) in [
+        ("last run=20000", 2, SAME.to_owned()),
+        // However slow this computer is, it still runs when the next one asks.
+        (
+            "last run=1",
+            50,
+            a_new_one("the last one may still be running"),
+        ),
+    ] {
+        let slow = format!("wait {seconds}\nremember the end\nfinish\n");
+        let slow = WORKS.replace("finish\n", &slow);
+        let (story, orchard) = Story::new();
+        orchard.stop();
+        story.place.script("reproduce", &slow);
+        let limits = format!("last words=60000|last calls=1000|{limit}");
+        let orchard = Orchard::start_as(&story.place, Some(("ORCHARD_LIMITS", &limits)));
+        orchard.start_phase(&story.task, FIRST);
+        orchard.until(&story.task, FIRST, |step| step["status"] == "result");
+        orchard.accept(&story.task, FIRST, true);
+        let (found, log) = story.does(&orchard, NEXT);
+        assert_eq!(found, agent, "{limit}");
+        assert_eq!(log.contains("the bells, the end"), agent == SAME, "{log}");
+        assert_eq!(story.generation(&orchard, NEXT), Some(1));
+        orchard.stop();
+    }
+}
+
+/// Each time one run is lost, nothing starts by itself, and the next tap goes on from there. The step is
+/// still new to an agent that never read about it.
+#[test]
+fn a_host_that_dies_between_two_steps_runs_nothing_twice() {
+    for point in [
+        "start recorded",
+        "agent decided",
+        "process recorded",
+        "agent runs",
+    ] {
+        let (story, orchard) = Story::with_the_first_step();
+        orchard.stop();
+        story.place.script("fix", "say I begin\nhang");
+        let orchard = Orchard::start_and_die_at(&story.place, Some(point));
+        let (path, body) = start(&orchard.task(&story.task), NEXT);
+        let _ = orchard.try_tap(&path, &body);
+        orchard.died();
+
+        story.place.script("fix", GOES_ON);
+        let orchard = Orchard::start(&story.place);
+        orchard.until_status(&story.task, NEXT, "stopped");
+        assert_eq!(story.generation(&orchard, NEXT), Some(1), "{point}");
+        orchard.resume(&story.task, NEXT);
+        let (agent, log) = story.after(&orchard, NEXT, "result");
+        assert_eq!(agent, SAME, "{point}");
+        assert_eq!(story.generation(&orchard, NEXT), Some(2), "{point}");
+        assert!(log.contains("run 1, the bells"), "{point}: {log}");
+        assert!(log.contains("name: implement"), "{point}: {log}");
+        assert!(!has_its_whole_brief(&log), "{point}: {log}");
+        orchard.stop();
+    }
+}
+
+/// The one yes to all steps names each run. That one agent does several of them adds none, and each has
+/// the account that the yes named.
+#[test]
+fn a_yes_to_every_step_starts_each_of_them_once() {
+    let (story, orchard) = Story::new();
+    orchard.allow_spending();
+    let task = orchard.task(&story.task);
+    let (path, body) = by_itself(&orchard, &task, STAND_IN, &[FIRST, NEXT, OWN]);
+    orchard.tap(&path, &body);
+    for step in [FIRST, NEXT, OWN] {
+        let (agent, _) = story.after(&orchard, step, "result");
+        assert_eq!(agent == SAME, step == NEXT, "{step}");
+        assert_eq!(story.generation(&orchard, step), Some(1), "{step}");
+        orchard.accept(&story.task, step, true);
+    }
+    let runs = story.place.number("SELECT count(*) FROM runs");
+    assert_eq!(runs, Some(3));
+    orchard.stop();
+}

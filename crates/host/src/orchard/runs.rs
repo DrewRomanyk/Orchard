@@ -97,6 +97,18 @@ pub const GOES_ON: &str = concat!(
      After success end your turn."
 );
 
+/// For the same agent when it begins the next step of its phase.
+pub const NEXT_STEP: &str = concat!(
+    "You go on as the same Orchard worker on the same task, now with another step of it, in a new run. \
+     Your last run is over. ",
+    the_tools!(),
+    " At first get_brief tells which step this is and only what is new to you. Work only in this \
+     folder. It is a new one with the work that was accepted: the one before is gone, and so are \
+     edits that you had not saved. Only what this run lets you read, write and call counts, whatever \
+     stands earlier in this conversation. Checkpoint with save_progress. End as before with \
+     finish_phase, request_help or wait_for. After success end your turn."
+);
+
 pub const LEAD: &str = concat!(
     "You are the Lead of one Orchard project. ",
     the_tools!(),
@@ -181,6 +193,8 @@ struct Watched {
     knows_tools: bool,
     /// Its agent called one of them, whatever came of it.
     called: bool,
+    /// Its whole brief went out, and nobody knows yet whether it arrived.
+    sent_brief: bool,
     /// When its tool last wrote anything, in Unix milliseconds.
     last_sign: Option<i64>,
     /// Until then the pages need not hear of it again.
@@ -256,6 +270,7 @@ impl Live {
             calls,
             knows_tools: false,
             called: false,
+            sent_brief: false,
             last_sign: None,
             told_until: None,
             unseen: None,
@@ -340,9 +355,20 @@ impl Live {
         }
     }
 
-    pub fn called(&self, worker: &Worker) {
+    /// Whether this shows for the first time that its whole brief arrived.
+    pub fn called(&self, worker: &Worker) -> bool {
+        match lock(&self.0).get_mut(&key(worker)) {
+            Some(one) => {
+                one.called = true;
+                std::mem::take(&mut one.sent_brief)
+            }
+            None => false,
+        }
+    }
+
+    pub fn sent_brief(&self, worker: &Worker) {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
-            one.called = true;
+            one.sent_brief = true;
         }
     }
 
@@ -542,7 +568,12 @@ enum Started {
 
 fn talking(assignment: Assignment, talk: &Talk) -> Assignment {
     Assignment {
-        task: if talk.goes_on { GOES_ON } else { WORKER }.into(),
+        task: match (talk.goes_on, talk.knows_step) {
+            (true, true) => GOES_ON,
+            (true, false) => NEXT_STEP,
+            (false, _) => WORKER,
+        }
+        .into(),
         model: assignment.model.or_else(|| talk.model.clone()),
         conversation: talk.kept.clone(),
         ..assignment
@@ -722,7 +753,7 @@ impl Orchard {
         let mut talk = None;
         if standing.is_for.task().is_some() {
             talk = self
-                .who_goes_on(worker, account, who.as_ref(), &adapter)
+                .who_goes_on(worker, account, who.as_ref(), &adapter, told)
                 .await?;
             if talk.is_none() {
                 return Ok(None);

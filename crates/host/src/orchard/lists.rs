@@ -209,6 +209,8 @@ fn workflow(id: &str, view: &ProposalView, packs: &[types::Pack]) -> ProposalWor
         proof: phase.proof.clone(),
         read_only: phase.read_only,
         skills: phase.skills.clone(),
+        part_of: phase.part_of.clone(),
+        shares_agent: phase.shares_agent.then_some(true),
         review: phase.review.then_some(true),
         // A list keeps nothing of it.
         accept: None,

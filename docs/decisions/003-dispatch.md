@@ -115,13 +115,15 @@ The rule is in [`core`](../../crates/core/src/tries.rs), with a [journey](../../
 
 ### The same agent goes on
 
-**The owner decided on 2026-12-26** that a workflow will say for each step whether the same agent goes on or a new one begins. No workflow says it yet. Until then the same one goes on wherever that is safe, and the page says which of the two it was, and why.
+**The owner decided on 2026-12-26** that a workflow says for each step whether the same agent goes on or a new one begins. Since 2026-12-27 its [phases](../../contracts/pack/README.md) say it: a phase has one agent and one conversation for its steps. In a flat list, and in a task from before, each step has an agent of its own, which goes on only within that step. The page says which of the two it was, and why. The code and the data call a step a phase, because that was its name before.
 
 - **It is no new right.** Each run still needs its own start, a tap or [a try](#a-failed-check-goes-back). Folder, sandbox, rights, budget and the token for Orchard's tools are those of the new run. What a stranger's text said earlier in the conversation permits nothing later.
-- **It goes on only within its phase,** with the same approved design, account, person and model. The effort can differ. The run before has to be proven over, and the agent must have read its whole assignment. Whatever Orchard does not know means a new agent.
-- **A phase that begins anew gets a new one,** and so does each review. [A maker still reviews nothing of its own](012-who-decides.md#what-makes-a-review-independent).
+- **It goes on only within its phase of the workflow,** never into a review or out of one, and not into a step with `ownAgent`. It needs the same approved design, account, person and model. The effort can differ. The run before has to be proven over, also if it was in the step before, and the next one waits up to a minute for that. The agent must have read its whole assignment. Whatever Orchard does not know means a new agent.
+- **A step that begins anew gets a new one,** and so does each review. If an earlier step is opened again, the agent that did a later one would still believe in work that is undone. So a new one begins there too. [A maker still reviews nothing of its own](012-who-decides.md#what-makes-a-review-independent).
 - **It ends when it is long.** The limit is a guess and stands in the [rule](../../crates/core/src/same_agent.rs), the one place that decides all of this.
 - **It reads only what is new,** and what others made before its step, because their checks can have ended since. It gets everything again when it asks a second time, because its tool may have shortened the conversation.
+- **The next step is new to it.** It gets the purpose, the proof, the rights and the skills of that step, and its own earlier results only by name. It counts as told once it calls Orchard again after that.
+- **Whoever takes over in the middle of a phase** gets the whole brief, and what the owner and the Lead said in the steps before, each with whose it is. A review and a step with `ownAgent` never get that, because they have to look for themselves.
 - **One new agent may take its place within the same start,** if its tool ended by itself and surely did nothing: no model answered, it never called Orchard, and nothing of it is left. In every other case the run is over, and the next one needs its own start.
 - **What is kept goes with the work:** when the task is finished or dropped, when a new agent takes over, and when its project is deleted. If it cannot be removed, Orchard tries again. After going back to an older Orchard, what lies in the tool's own folder stays there until the tool removes it.
 

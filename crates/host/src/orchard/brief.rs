@@ -5,13 +5,16 @@ use std::path::Path;
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{
-    AccountView, FolderRead, Named, PhaseSummary, PhaseView, ResultView, Returned, RunView,
-    TaskView, TryView, Worker,
+    AccountView, FolderRead, Known, MessageView, Named, PhaseSummary, PhaseView, ResultView,
+    Returned, RunView, TaskView, TryView, Worker,
 };
 
 use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, show};
 use crate::{
-    desk::{ApprovedDesign, Brief, BriefTask, Checked, Claim, EarlierResult, MadeBy, SkillToRead},
+    desk::{
+        ApprovedDesign, Brief, BriefTask, Checked, Claim, EarlierResult, MadeBy, SkillToRead,
+        ToldBefore,
+    },
     secret::hash,
     types::{Problem, Refusal, Save},
 };
@@ -70,6 +73,7 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
         newer_base: None,
         earlier: vec![],
         taken_up: vec![],
+        told_before: vec![],
         commands: None,
         project_files: reads.map(|(_, files)| files),
         artifacts: vec![],
@@ -357,6 +361,7 @@ fn earlier(
     position: usize,
     snapshot: &Snapshot,
     accounts: &[AccountView],
+    known: Option<&Known>,
 ) -> Vec<EarlierResult> {
     let results = told_about(view, position, snapshot).map(|(line, full, result)| {
         let run = full.runs.iter().find(|r| r.generation == result.generation);
@@ -366,7 +371,12 @@ fn earlier(
             method: one.method.clone(),
             observed: one.observed.clone(),
         });
-        let (evidence, left_out) = handed_on(claims.collect());
+        let run_of = (full.id.clone(), result.generation);
+        let is_yours = known.is_some_and(|known| known.runs.contains(&run_of));
+        let (evidence, left_out) = match is_yours {
+            true => (vec![], None),
+            false => handed_on(claims.collect()),
+        };
         let is_saved = |s: &orchard_store::SaveView| s.commit == result.commit;
         let checks = full.checks.iter().map(|check| Checked {
             name: check.name.clone(),
@@ -374,11 +384,12 @@ fn earlier(
         });
         EarlierResult {
             phase: line.name.clone(),
+            yours: is_yours.then_some(true),
             by: made_by(run, accounts),
             base_commit: full.base.clone(),
             commit: result.commit.clone(),
-            summary: result.summary.clone(),
-            gaps: result.gaps.clone(),
+            summary: (!is_yours).then(|| result.summary.clone()),
+            gaps: (!is_yours).then(|| result.gaps.clone()),
             evidence,
             // They are about the last save, so not about another commit.
             checks: checks
@@ -422,6 +433,13 @@ const REVIEW_OF_OTHERS: &str = "This phase reviews a pull request. Name what you
     you should have looked at and could not. End with one word in `review`: `clear` if `gaps` is \
     empty and every finding is `small`, otherwise `findings`. The word is yours, and Orchard does \
     not test it.";
+
+/// For the agent of a phase that begins the next one of its steps.
+const NEXT_STEP: &str = "You go on in your own conversation with another step of the same task, which \
+    `phase` names. Its purpose, its proof and what it lets you do are new. Do this step only. The \
+    design is the one that you read, so it is left out, and so are the skills that you read. \
+    `earlier` has the results that were accepted, and `yours` marks your own ones. If the exact text \
+    of something is gone, call get_brief again: from then on it gives everything.";
 
 const GOES_ON: &str = "You go on in your own conversation. This tells what is new or may have changed \
     since your last run. The design and the skills are the ones that you read, so they are \
@@ -477,7 +495,7 @@ impl Orchard {
     }
 
     /// With `only_news` it leaves out what its agent has in its conversation and what cannot have changed
-    /// since: a new design gives the phase a new agent.
+    /// since: a new design gives the phase a new agent. A step that is new to it gets its own part.
     pub(super) async fn write_brief(&self, worker: &Worker, only_news: bool) -> Reply<Brief> {
         let standing = self.standing(worker).await?;
         let (project, task) = match &standing.is_for {
@@ -518,6 +536,7 @@ impl Orchard {
                 newer_base: None,
                 earlier: vec![],
                 taken_up: vec![],
+                told_before: vec![],
                 commands: None,
                 project_files: Some(files.to_string_lossy().into()),
                 artifacts: vec![],
@@ -530,6 +549,10 @@ impl Orchard {
         let phase = &view.phases[position];
         let snapshot = snapshot(&view)?;
         let accounts = self.store.accounts(SPACE).await?;
+        let known = match only_news {
+            true => self.store.known(worker).await?,
+            false => None,
+        };
         // Orchard's own words come first. `kept` made sure that this name is Orchard's.
         let is_own = |skill: &&Skill| skill.name == FOR_WORKERS;
         let own = snapshot.skills.iter().filter(is_own);
@@ -537,12 +560,30 @@ impl Orchard {
         let others = others.filter(|skill| phase.skills.contains(&skill.name));
         let skills = (own.map(|skill| to_read(skill, OWN_PACK)))
             .chain(others.map(|skill| to_read(skill, &snapshot.pack)));
+        let has_read = |skill: &SkillToRead| match &known {
+            Some(known) => skill.name == FOR_WORKERS || known.skills.contains(&skill.name),
+            None => false,
+        };
+        let told_before = match &known {
+            Some(_) => vec![],
+            None => self.store.told_before(worker).await?,
+        };
+        let again_here = |one: &MessageView| phase.taken_up.iter().any(|here| here.id == one.id);
+        let told_before = (told_before.iter())
+            .filter(|(_, one)| !again_here(one))
+            .map(|(phase, one)| ToldBefore {
+                phase: phase.clone(),
+                said: show::message(one),
+            });
         let again = show::within(&view.summary.phases[position].tries).map(sent_back);
         let returned = [again, returned(phase)].into_iter().flatten();
         let returned = returned.collect::<Vec<_>>().join("\n\n");
         Ok(Brief {
             returned: Some(returned).filter(|returned| !returned.is_empty()),
-            goes_on: only_news.then(|| GOES_ON.into()),
+            goes_on: (known.as_ref()).map(|known| match known.this_step {
+                true => GOES_ON.into(),
+                false => NEXT_STEP.into(),
+            }),
             project: Some(project.name),
             task: Some(BriefTask {
                 title: view.summary.title.clone(),
@@ -557,9 +598,9 @@ impl Orchard {
                 Some(_) => REVIEW_OF_OTHERS.into(),
                 None => REVIEW.into(),
             }),
-            design: match only_news {
-                true => None,
-                false => self.design_of(&view).await?,
+            design: match known {
+                Some(_) => None,
+                None => self.design_of(&view).await?,
             },
             last_save: last_save.filter(|_| phase.save.is_some()),
             base_commit: phase.base.clone(),
@@ -567,12 +608,13 @@ impl Orchard {
                 .filter(|joined| !joined.settled)
                 .map(newer::told),
             // Its checks can have ended since.
-            earlier: earlier(&view, position, &snapshot, &accounts),
+            earlier: earlier(&view, position, &snapshot, &accounts, known.as_ref()),
             taken_up: phase.taken_up.iter().map(show::message).collect(),
+            told_before: told_before.collect(),
             commands: self.programs.told(worker),
             project_files: None,
             artifacts: self.linked_to(task).await?,
-            skills: skills.filter(|_| !only_news).collect(),
+            skills: skills.filter(|skill| !has_read(skill)).collect(),
         })
     }
 }

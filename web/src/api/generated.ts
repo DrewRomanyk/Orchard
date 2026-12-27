@@ -2673,6 +2673,9 @@ export type Phase = {
   /** Set while a new worker cannot start, in plain words. */
   handoffBlocked?: string,
   waitsFor?: PhaseWait,
+  /** See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task. */
+  partOf?: string,
+  sharesAgent?: boolean,
 };
 
 export type PhaseLine = {
@@ -4854,6 +4857,16 @@ export type WorkflowPhase = {
   proof: string,
   readOnly: boolean,
   skills: Array<string>,
+  /**
+   * The name of the phase that it belongs to. What is called a phase here is a step of it. Absent if
+   * the workflow is a flat list.
+   */
+  partOf?: string,
+  /**
+   * Present if the agent of that phase does it, in one conversation with the other steps there that
+   * have this. Any other step has an agent of its own.
+   */
+  sharesAgent?: boolean,
   /** Present if it is the independent review, which ends with a word. */
   review?: boolean,
   /**

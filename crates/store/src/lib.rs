@@ -67,7 +67,7 @@ pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsVi
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
-pub use conversations::{Conversation, Now, WhoGoesOn};
+pub use conversations::{Conversation, Known, Now, WhoGoesOn};
 pub use copy::{
     NotStopped, copy_data, data_number, end_approvals, not_stopped, now_on_the_clock, on_the_clock,
 };
@@ -628,6 +628,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "deletions",
             "conversations",
             "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conversations))",
+        ),
+        ("runs", "conversation_in", "TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase AND conversation > 0))"),
+        (
+            "runs",
+            "read_step",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (read_step IN (0, 1))",
         ),
         // A task from before keeps an agent for each of its steps.
         ("phases", "part_of", "TEXT"),

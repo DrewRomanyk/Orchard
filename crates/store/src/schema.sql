@@ -193,6 +193,15 @@ CREATE TABLE IF NOT EXISTS reviews (
     FOREIGN KEY (space, follows) REFERENCES tasks (space, id)
 ) STRICT;
 
+-- Whose runs can be in one conversation: each row of `phases` with itself, and with every other step of
+-- its task that the agent of the same phase of the workflow does.
+CREATE VIEW IF NOT EXISTS one_agent AS
+SELECT space, id AS phase, id AS step FROM phases
+UNION ALL
+SELECT a.space, a.id, b.id FROM phases a
+JOIN phases b ON b.space = a.space AND b.task = a.task AND b.part_of = a.part_of AND b.id <> a.id
+WHERE a.shares_agent = 1 AND b.shares_agent = 1;
+
 CREATE UNIQUE INDEX IF NOT EXISTS one_lead ON phases (space, project) WHERE task IS NULL;
 
 CREATE TABLE IF NOT EXISTS revisions (
@@ -767,6 +776,12 @@ CREATE TABLE IF NOT EXISTS runs (
     -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and for a Lead,
     -- in a thread and before this column.
     conversation INTEGER,
+    -- The row of `phases` whose run that was, if it is not the one of this run. Then the agent of an
+    -- earlier step goes on in this one.
+    conversation_in TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase AND conversation > 0)),
+    -- Such an agent got everything about this step. For the step with which a conversation began, the
+    -- conversation says it.
+    read_step INTEGER NOT NULL DEFAULT 0 CHECK (read_step IN (0, 1)),
     -- Why a new agent took over, in the words of same_agent.rs in core.
     new_agent TEXT,
     PRIMARY KEY (space, phase, generation),

@@ -139,7 +139,7 @@ async fn one_run_at_a_time_has_a_conversation() -> Result<()> {
         model: Some("big".into()),
     };
     assert_eq!(goes_on.conversation, Some(its));
-    assert!(hosts.two.goes_on_in_one(&next).await?);
+    assert!(hosts.two.known(&next).await?.unwrap().this_step);
 
     // The next one gets it only after this one is proven over.
     assert!(hosts.one.end_run(&next, Ending::Lost, "", None).await?);
@@ -383,7 +383,7 @@ async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Resul
     let new = a.or(b);
     assert_eq!(new.clone().unwrap().conversation.unwrap().began, 2);
     assert_eq!(why(new), Why::Stuck);
-    assert!(!hosts.one.goes_on_in_one(&next).await?);
+    assert_eq!(hosts.one.known(&next).await?, None);
     // Its process gets the place of the one that is gone, and no other one after that.
     assert!(hosts.one.record_process(&next, &process(8)).await?);
     assert!(!hosts.one.record_process(&next, &process(9)).await?);
@@ -451,7 +451,8 @@ async fn data_of_number_55_gets_conversations() -> Result<()> {
     let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
     hosts.over(&first, Ending::Stopped).await?;
     let next = hosts.next(&first).await?;
-    let before = "DROP TABLE conversations; ALTER TABLE runs DROP COLUMN conversation;
+    let before = "DROP TABLE conversations; ALTER TABLE runs DROP COLUMN conversation_in;
+        ALTER TABLE runs DROP COLUMN read_step; ALTER TABLE runs DROP COLUMN conversation;
         ALTER TABLE runs DROP COLUMN new_agent; ALTER TABLE deletions DROP COLUMN conversations;
         PRAGMA user_version = 55;";
     sqlx::raw_sql(before).execute(&hosts.raw).await?;
@@ -469,5 +470,149 @@ async fn data_of_number_55_gets_conversations() -> Result<()> {
     let third = hosts.next(&next).await?;
     let decided = host.decide_agent(&third, ME).await?.unwrap();
     assert_eq!(decided.agent, Agent::Same);
+    Ok(())
+}
+
+impl Hosts {
+    /// The task of [`PHASE`] gets another step, `fix`, and one agent does both.
+    async fn with_two_steps() -> Result<Self> {
+        let hosts = Self::open().await?;
+        hosts.one.ready("home", PHASE).await?;
+        let steps = "UPDATE phases SET part_of='Build', shares_agent=1;
+            INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
+                part_of,shares_agent)
+            SELECT space,'fix',project,task,2,'Fix','','',0,'[\"implement\"]','Build',1 FROM phases";
+        sqlx::raw_sql(steps).execute(&hosts.raw).await?;
+        Ok(hosts)
+    }
+
+    /// As the store does it at the owner's tap. What allows one is not what these cases are about.
+    async fn begins_the_next_step(&self) -> Result<Worker> {
+        for start in [
+            "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+                VALUES ('home','fix',1,'active',0,0)",
+            "INSERT INTO runs(space,phase,generation,account,publication,base,started_at)
+                SELECT space,'fix',1,account,publication,base,started_at FROM runs
+                WHERE phase='build' AND generation=1",
+        ] {
+            sqlx::query(start).execute(&self.raw).await?;
+        }
+        Ok(Worker {
+            space: "home".into(),
+            phase: "fix".into(),
+            generation: 1,
+        })
+    }
+}
+
+/// A conversation goes over to the next step as a whole, and what it holds of that step is its own thing.
+#[tokio::test]
+async fn one_conversation_holds_the_steps_of_a_phase() -> Result<()> {
+    let hosts = Hosts::with_two_steps().await?;
+    let first = hosts.first().await?;
+    assert!(
+        hosts.one.last_is_over(&first).await?,
+        "nobody was before it"
+    );
+    hosts
+        .one
+        .end_run(&first, Ending::Finished, "", None)
+        .await?;
+    let next = hosts.begins_the_next_step().await?;
+    assert!(!hosts.two.last_is_over(&next).await?);
+    hosts.one.confirm_stopped(&first).await?;
+    hosts.one.set_aside(&first, None).await?;
+    assert!(hosts.two.last_is_over(&next).await?);
+
+    let decided = hosts.one.decide_agent(&next, ME).await?.unwrap();
+    assert_eq!(decided.agent, Agent::Same);
+    let its = decided.conversation.unwrap();
+    assert_eq!((&*its.phase, its.began), (PHASE, 1));
+    let known = hosts.one.known(&next).await?.unwrap();
+    assert!(!known.this_step, "it never read about it");
+    assert!(known.runs.contains(&(PHASE.into(), 1)));
+    assert!(hosts.finished().await?.is_empty());
+
+    // The first one is over, and nobody who comes now takes the conversation from the second.
+    let again = hosts.next(&first).await?;
+    let decided = hosts.two.decide_agent(&again, ME).await?;
+    assert_eq!(why(decided), Why::NotOver);
+    assert!(hosts.finished().await?.is_empty(), "a run is still in it");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_step_is_known_once_its_agent_read_about_it() -> Result<()> {
+    for reads in [false, true] {
+        let hosts = Hosts::with_two_steps().await?;
+        let first = hosts.first().await?;
+        hosts.over(&first, Ending::Finished).await?;
+        let next = hosts.begins_the_next_step().await?;
+        hosts.one.decide_agent(&next, ME).await?.unwrap();
+        if reads {
+            hosts.one.read_its_brief(&next).await?;
+        }
+        hosts.over(&next, Ending::Stopped).await?;
+        // Only whoever has no step before it goes on without an accepted result.
+        let alone = "UPDATE phases SET position=3 WHERE id='build';
+            UPDATE phases SET position=1 WHERE id='fix'";
+        sqlx::raw_sql(alone).execute(&hosts.raw).await?;
+        let last = hosts.next(&next).await?;
+        let decided = hosts.one.decide_agent(&last, ME).await?.unwrap();
+        assert_eq!(decided.agent, Agent::Same);
+        let known = hosts.one.known(&last).await?.unwrap();
+        assert_eq!(known.this_step, reads);
+        assert_eq!(known.skills.contains("implement"), reads);
+    }
+    Ok(())
+}
+
+/// The table says so itself, whatever a workflow or a program that writes to it says.
+#[tokio::test]
+async fn a_review_shares_its_agent_with_nobody() -> Result<()> {
+    let hosts = Hosts::with_two_steps().await?;
+    for wrong in [
+        "UPDATE phases SET review=1 WHERE id='fix'",
+        "UPDATE phases SET part_of=NULL WHERE id='fix'",
+    ] {
+        assert!(sqlx::query(wrong).execute(&hosts.raw).await.is_err());
+    }
+    let own = "UPDATE phases SET shares_agent=0, review=1 WHERE id='fix'";
+    sqlx::query(own).execute(&hosts.raw).await?;
+    let first = hosts.first().await?;
+    hosts.over(&first, Ending::Finished).await?;
+    let review = hosts.begins_the_next_step().await?;
+    let decided = hosts.one.decide_agent(&review, ME).await?.unwrap();
+    assert_eq!(decided.agent, Agent::First);
+    assert_eq!(decided.conversation.unwrap().phase, "fix");
+    assert_eq!(hosts.one.known(&review).await?, None);
+    Ok(())
+}
+
+/// Data of number 56 knew no phases of several steps. A task from then keeps an agent for each, and a
+/// conversation that began then goes on.
+#[tokio::test]
+async fn data_of_number_56_keeps_its_agents() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (first, next) = hosts.second().await?;
+    let before = "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
+        ALTER TABLE phases DROP COLUMN part_of; ALTER TABLE runs DROP COLUMN conversation_in;
+        ALTER TABLE runs DROP COLUMN read_step; PRAGMA user_version = 56;";
+    sqlx::raw_sql(before).execute(&hosts.raw).await?;
+    let host = Host::open(&hosts.dir.path().join("orchard.db")).await?;
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&hosts.raw)
+        .await?;
+    assert_eq!(version, orchard_store::VERSION);
+    let kept: (Option<String>, bool) =
+        sqlx::query_as("SELECT part_of, shares_agent FROM phases WHERE id='build'")
+            .fetch_one(&hosts.raw)
+            .await?;
+    assert_eq!(kept, (None, false));
+    let decided = host.decide_agent(&next, ME).await?.unwrap();
+    assert_eq!(decided.agent, Agent::Same);
+    let known = host.known(&next).await?.unwrap();
+    assert!(known.this_step);
+    assert_eq!(known.runs, [(PHASE.into(), first.generation)].into());
     Ok(())
 }

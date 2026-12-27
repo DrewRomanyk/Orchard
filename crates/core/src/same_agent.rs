@@ -6,12 +6,16 @@
 /// brings all of them along, and a tool that has to shorten its conversation forgets by itself.
 pub const LONGEST: i64 = 400_000;
 
-/// The last run of the phase, and what is known now.
+/// The last run that the same agent could go on from, and what is known now. That is one of this step, or
+/// of an earlier step of the same phase of the workflow, if both are for the agent of that phase.
 #[derive(Clone, Copy, Debug)]
 #[allow(clippy::struct_excessive_bools)] // Each is a fact of its own.
 pub struct Facts<'a> {
     /// The phase begins anew, because work before it changed. So does a review of repaired work.
     pub begins_anew: bool,
+    /// The conversation has work in it that is undone now, because an earlier step was opened again. Its
+    /// agent would still believe in it.
+    pub has_undone: bool,
     pub same_design: bool,
     pub same_account: bool,
     /// Who was signed in then and who is now. `None` if the tool did not say.
@@ -41,6 +45,7 @@ pub enum Agent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
     BeginsAnew,
+    HasUndone,
     NewDesign,
     OtherAccount,
     OtherPerson,
@@ -55,11 +60,16 @@ pub enum Why {
 }
 
 /// How the store names them, and the words after "because".
-const WHY: [(Why, &str, &str); 12] = [
+const WHY: [(Why, &str, &str); 13] = [
     (
         Why::BeginsAnew,
         "begins_anew",
         "work before this step changed",
+    ),
+    (
+        Why::HasUndone,
+        "has_undone",
+        "the last one still had work in mind that is undone now",
     ),
     (Why::NewDesign, "new_design", "a new design was approved"),
     (Why::OtherAccount, "other_account", "the account is another"),
@@ -133,9 +143,10 @@ impl Agent {
     }
 }
 
-/// `None` for the first run of a phase. The first reason that holds is the one that is told.
+/// `None` for the first run of its phase. The first reason that holds is the one that is told.
 ///
-/// The same one goes on only inside of its own phase, so nobody who made something reviews it here.
+/// The same one goes on only inside of its own phase of the workflow, and never into a review or out of
+/// one, so nobody who made something reviews it here. The store looks for `last` only where that holds.
 pub fn next(last: Option<Facts<'_>>) -> Agent {
     let Some(last) = last else {
         return Agent::First;
@@ -152,6 +163,7 @@ pub fn next(last: Option<Facts<'_>>) -> Agent {
     };
     let first = |holds: bool, why| holds.then_some(why);
     let why = first(last.begins_anew, Why::BeginsAnew)
+        .or(first(last.has_undone, Why::HasUndone))
         .or(first(!last.same_design, Why::NewDesign))
         .or(first(!last.same_account, Why::OtherAccount))
         .or(first(!last.tool_can, Why::ToolCannot))
@@ -170,6 +182,7 @@ mod tests {
 
     const GOOD: Facts<'static> = Facts {
         begins_anew: false,
+        has_undone: false,
         same_design: true,
         same_account: true,
         people: (Some("kim"), Some("kim")),
@@ -187,8 +200,9 @@ mod tests {
         assert_eq!(next(None), Agent::First);
         assert_eq!(next(Some(GOOD)), Agent::Same);
         type Change<'a> = &'a dyn Fn(&mut Facts<'static>);
-        let changed: [(Change<'_>, Why); 14] = [
+        let changed: [(Change<'_>, Why); 15] = [
             (&|f| f.begins_anew = true, Why::BeginsAnew),
+            (&|f| f.has_undone = true, Why::HasUndone),
             (&|f| f.same_design = false, Why::NewDesign),
             (&|f| f.same_account = false, Why::OtherAccount),
             (&|f| f.people.1 = Some("lee"), Why::OtherPerson),

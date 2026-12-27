@@ -861,6 +861,8 @@ fn phase(
             .map(waiting)
             .collect(),
         taken_up: full.taken_up.iter().map(message).collect(),
+        part_of: full.part_of.clone(),
+        shares_agent: full.shares_agent.then_some(true),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }
@@ -1722,6 +1724,8 @@ pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
                 proof: phase.proof.clone(),
                 read_only: phase.read_only,
                 skills: phase.skills.clone(),
+                part_of: phase.phase.clone(),
+                shares_agent: phase.shares_agent().then_some(true),
                 review: phase.review,
                 accept: phase.accept.as_ref().and_then(suggested),
             })

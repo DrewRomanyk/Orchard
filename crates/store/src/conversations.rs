@@ -1,18 +1,23 @@
 //! The conversations that agents had with their models, as far as a tool keeps them, and which run
 //! goes on in which one. What was said lies with the tool or in Orchard's private folder, never here.
 
+use std::collections::BTreeSet;
+
 use orchard_core::same_agent::{self, Agent, Facts, Why};
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Store,
+    values::from_json,
     workers::{Worker, is_active},
 };
 
 /// A long text of one line counts only as far as an agent can have got it.
 const MOST_OF_ONE: i64 = 40_000;
 
-/// Belongs to one phase, and begins with one run of it.
+/// Begins with one run. Later runs of the same phase go on in it, and in a workflow with phases of several
+/// steps also those of the other steps that the same agent does. What the store calls a phase is a step
+/// there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conversation {
     pub space: String,
@@ -37,6 +42,17 @@ pub struct Now<'a> {
     pub had: Option<&'a str>,
 }
 
+/// What an agent has in its conversation from the runs before.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    /// Everything about the step of this run. Otherwise it is new to the agent.
+    pub this_step: bool,
+    /// By name.
+    pub skills: BTreeSet<String>,
+    /// By phase and generation. Whatever these handed in, the agent said itself.
+    pub runs: BTreeSet<(String, i64)>,
+}
+
 /// Which conversation a run has. `conversation` is `None` if nothing of it is kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WhoGoesOn {
@@ -44,24 +60,39 @@ pub struct WhoGoesOn {
     pub conversation: Option<Conversation>,
 }
 
-/// The run before this one that got as far as having an agent. One that never did changed nothing.
-const LAST: &str = "SELECT r.*, c.person, c.state='kept' AND c.read_brief=1
-            AND c.session IS NOT NULL AS is_kept,
-        c.session, p.redo_after>=r.generation AS begins_anew, w.stopped=1
+/// What a run and a conversation have in common.
+const OF_RUN: &str = "(phase,began)=(SELECT coalesce(conversation_in,phase), conversation FROM runs
+    WHERE space=?1 AND phase=?2 AND generation=?3)";
+
+/// The run before this one that got as far as having an agent, of all whose agent this one could be. One
+/// that never did changed nothing. Runs of several steps are in the order of their start.
+const LAST: &str = "SELECT r.*, coalesce(r.conversation_in,r.phase) AS talk_phase,
+        c.person, c.state='kept' AND c.read_brief=1 AND c.session IS NOT NULL AS is_kept,
+        c.session, r.phase=?2 AND p.redo_after>=r.generation AS begins_anew,
+        EXISTS (SELECT 1 FROM runs o JOIN phases q ON q.space=o.space AND q.id=o.phase
+            WHERE o.space=r.space AND o.conversation=r.conversation
+            AND coalesce(o.conversation_in,o.phase)=coalesce(r.conversation_in,r.phase)
+            AND o.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+            AND q.redo_after>=o.generation) AS has_undone,
+        w.stopped=1
             AND (r.aside_files IS NOT NULL OR r.process_group IS NULL) AS is_over,
-        r.ending='failed' AND r.conversation<>r.generation
+        r.ending='failed' AND (r.conversation_in IS NOT NULL OR r.conversation<>r.generation)
             AND coalesce(r.reason,'') NOT IN ('limit','signed_out','connection')
             AND NOT EXISTS (SELECT 1 FROM reached e WHERE e.space=r.space AND e.phase=r.phase
                 AND e.generation=r.generation) AS was_stuck,
 c.model AS had,
         (SELECT coalesce(sum(min(length(l.text),?4)+min(length(coalesce(l.whole,l.step,'')),?4)),0)
             FROM log_lines l JOIN runs o USING(space,phase,generation)
-            WHERE o.space=r.space AND o.phase=r.phase AND o.conversation=r.conversation) AS length
+            WHERE o.space=r.space AND o.conversation=r.conversation
+            AND o.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+            AND coalesce(o.conversation_in,o.phase)=coalesce(r.conversation_in,r.phase)) AS length
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
-    LEFT JOIN conversations c ON c.space=r.space AND c.phase=r.phase AND c.began=r.conversation
-    WHERE r.space=?1 AND r.phase=?2 AND r.generation<?3 AND r.conversation IS NOT NULL
-    ORDER BY r.generation DESC LIMIT 1";
+    LEFT JOIN conversations c ON c.space=r.space AND c.phase=coalesce(r.conversation_in,r.phase)
+        AND c.began=r.conversation
+    WHERE r.space=?1 AND r.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+    AND (r.phase<>?2 OR r.generation<?3) AND r.conversation IS NOT NULL
+    ORDER BY r.rowid DESC LIMIT 1";
 
 async fn last(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<SqliteRow>> {
     let last = sqlx::query(LAST)
@@ -75,7 +106,7 @@ async fn last(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Sqlit
 fn conversation(row: &SqliteRow, model: &str) -> Result<Conversation> {
     Ok(Conversation {
         space: row.try_get("space")?,
-        phase: row.try_get("phase")?,
+        phase: row.try_get("talk_phase")?,
         began: row.try_get("conversation")?,
         account: row.try_get("account")?,
         session: row.try_get("session")?,
@@ -97,8 +128,8 @@ impl Store {
     }
 
     /// Says once for a run of a task whether the same agent goes on, right before its agent starts. From
-    /// then on the conversation is this run's, and no other one gets it before this one is over: a phase
-    /// has one worker at a time, and the next one can come only after its end is proven.
+    /// then on the conversation is this run's, and no other one gets it before this one is over: whoever
+    /// comes next asks whether the end of this one is proven, also in a later step.
     ///
     /// `None` if the run is over already or this was decided before.
     pub async fn decide_agent(&self, worker: &Worker, now: Now<'_>) -> Result<Option<WhoGoesOn>> {
@@ -120,6 +151,7 @@ impl Store {
         let agent = match &before {
             Some(last) => same_agent::next(Some(Facts {
                 begins_anew: last.try_get("begins_anew")?,
+                has_undone: last.try_get("has_undone")?,
                 same_design: is_same::<i64>(last, &own, "publication")?,
                 same_account: is_same::<String>(last, &own, "account")?,
                 people: (last.try_get("person")?, now.person),
@@ -135,14 +167,14 @@ impl Store {
                 length: last.try_get("length")?,
             })),
             None if worker.generation == 1 => Agent::First,
-            // From before Orchard kept any.
+            // From before Orchard kept any. No step before it has an agent either then.
             None => Agent::New(Why::NotKept),
         };
         let decided = match (agent, &before) {
             (Agent::Same, Some(last)) => {
                 let mut goes_on = conversation(last, "had")?;
                 goes_on.model = now.had.map(Into::into).or(goes_on.model);
-                has(&mut tx, worker, goes_on.began, None).await?;
+                has(&mut tx, worker, (&goes_on.phase, goes_on.began), None).await?;
                 WhoGoesOn {
                     agent,
                     conversation: Some(goes_on),
@@ -167,7 +199,7 @@ impl Store {
         let may: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM runs r JOIN workers w USING(space,phase,generation)
                 WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3 AND w.state='active'
-                AND r.conversation BETWEEN 1 AND r.generation-1
+                AND (r.conversation_in IS NOT NULL OR r.conversation BETWEEN 1 AND r.generation-1)
                 AND NOT EXISTS (SELECT 1 FROM reached e WHERE e.space=?1 AND e.phase=?2
                     AND e.generation=?3)
                 AND NOT EXISTS (SELECT 1 FROM left_running l WHERE l.space=?1 AND l.phase=?2
@@ -199,61 +231,93 @@ impl Store {
     /// Whoever was signed in when this conversation began may be another one by now. So nobody goes on
     /// with it later.
     pub async fn person_is_unknown(&self, worker: &Worker) -> Result<()> {
-        let forget = sqlx::query(
-            "UPDATE conversations SET person=NULL WHERE space=?1 AND phase=?2
-            AND began=(SELECT conversation FROM runs WHERE space=?1 AND phase=?2 AND generation=?3)",
-        );
-        let forget = forget.bind(&worker.space).bind(&worker.phase);
+        let forget = format!("UPDATE conversations SET person=NULL WHERE space=?1 AND {OF_RUN}");
+        let forget = sqlx::query(&forget).bind(&worker.space).bind(&worker.phase);
         self.change(forget.bind(worker.generation)).await?;
         Ok(())
     }
 
     /// The tool said how it calls the conversation of this run. The first name holds.
     pub async fn name_conversation(&self, worker: &Worker, session: &str) -> Result<()> {
-        let name = sqlx::query(
-            "UPDATE conversations SET session=?1 WHERE space=?2 AND phase=?3 AND session IS NULL
-            AND began=(SELECT conversation FROM runs WHERE space=?2 AND phase=?3 AND generation=?4)",
+        let name = format!(
+            "UPDATE conversations SET session=?4 WHERE space=?1 AND session IS NULL AND {OF_RUN}"
         );
-        let name = name.bind(session).bind(&worker.space).bind(&worker.phase);
-        self.change(name.bind(worker.generation)).await?;
+        let name = sqlx::query(&name).bind(&worker.space).bind(&worker.phase);
+        self.change(name.bind(worker.generation).bind(session))
+            .await?;
         Ok(())
     }
 
     /// The tool said which model it asks for in the conversation of this run. The first one holds,
     /// because another one gets another conversation.
     pub async fn conversation_asks_for(&self, worker: &Worker, model: &str) -> Result<()> {
-        let name = sqlx::query(
-            "UPDATE conversations SET model=?1 WHERE space=?2 AND phase=?3 AND model IS NULL
-            AND began=(SELECT conversation FROM runs WHERE space=?2 AND phase=?3 AND generation=?4)",
+        let name = format!(
+            "UPDATE conversations SET model=?4 WHERE space=?1 AND model IS NULL AND {OF_RUN}"
         );
-        let name = name.bind(model).bind(&worker.space).bind(&worker.phase);
-        self.change(name.bind(worker.generation)).await?;
+        let name = sqlx::query(&name).bind(&worker.space).bind(&worker.phase);
+        self.change(name.bind(worker.generation).bind(model))
+            .await?;
         Ok(())
     }
 
-    /// The agent got every part of its whole assignment in this conversation, so the next run can leave
+    /// The agent has everything about the step of this run in its conversation, so a later run can leave
     /// out what it knows. Whoever never got it has nothing to go on with.
     pub async fn read_its_brief(&self, worker: &Worker) -> Result<()> {
-        let read = sqlx::query(
-            "UPDATE conversations SET read_brief=1 WHERE space=?1 AND phase=?2 AND read_brief=0
-            AND began=(SELECT conversation FROM runs WHERE space=?1 AND phase=?2 AND generation=?3)",
-        );
-        let read = read.bind(&worker.space).bind(&worker.phase);
-        self.change(read.bind(worker.generation)).await?;
-        Ok(())
+        let mut tx = self.write().await?;
+        let step = "UPDATE runs SET read_step=1 WHERE space=? AND phase=? AND generation=?
+            AND conversation_in IS NOT NULL";
+        let step = sqlx::query(step).bind(&worker.space).bind(&worker.phase);
+        let other = step.bind(worker.generation).execute(&mut *tx).await?;
+        if other.rows_affected() == 0 {
+            let all = format!(
+                "UPDATE conversations SET read_brief=1 WHERE space=?1 AND read_brief=0 AND {OF_RUN}"
+            );
+            let all = sqlx::query(&all).bind(&worker.space).bind(&worker.phase);
+            all.bind(worker.generation).execute(&mut *tx).await?;
+        }
+        tx.commit().await
     }
 
-    /// Whether the agent of this run knows its assignment from a run before.
-    pub async fn goes_on_in_one(&self, worker: &Worker) -> Result<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM runs WHERE space=? AND phase=? AND generation=?
-                AND conversation BETWEEN 1 AND generation-1)",
+    /// What the agent of this run has in its conversation from the runs before. `None` if it begins with
+    /// this run.
+    pub async fn known(&self, worker: &Worker) -> Result<Option<Known>> {
+        let mut tx = self.0.begin().await?;
+        let runs: Vec<(String, i64, bool, String)> = sqlx::query_as(
+            "SELECT r.phase, r.generation,
+                r.read_step=1 OR r.conversation_in IS NULL AND c.read_brief=1, p.skills
+            FROM runs n JOIN runs r ON r.space=n.space AND r.conversation=n.conversation
+                AND coalesce(r.conversation_in,r.phase)=coalesce(n.conversation_in,n.phase)
+                AND r.phase IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+                AND (r.phase<>n.phase OR r.generation<n.generation)
+            JOIN phases p ON p.space=r.space AND p.id=r.phase
+            JOIN conversations c ON c.space=r.space AND c.began=r.conversation
+                AND c.phase=coalesce(r.conversation_in,r.phase)
+            WHERE n.space=?1 AND n.phase=?2 AND n.generation=?3 AND n.conversation>0",
         )
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
-        .fetch_one(&self.0)
-        .await
+        .fetch_all(&mut *tx)
+        .await?;
+        if runs.is_empty() {
+            return Ok(None);
+        }
+        let mut known = Known::default();
+        for (phase, generation, read, skills) in runs {
+            if read {
+                known.this_step |= phase == worker.phase;
+                known.skills.extend(from_json::<Vec<String>>(&skills)?);
+            }
+            known.runs.insert((phase, generation));
+        }
+        Ok(Some(known))
+    }
+
+    /// Whether nothing is left of the run whose agent this one could be. True if there is none.
+    pub async fn last_is_over(&self, worker: &Worker) -> Result<bool> {
+        let mut tx = self.0.begin().await?;
+        let last = last(&mut tx, worker).await?;
+        last.map_or(Ok(true), |last| last.try_get("is_over"))
     }
 
     /// The conversations that no run can go on with any more. From here on none does. Remove what is kept
@@ -262,10 +326,14 @@ impl Store {
         const OVER: &str = "FROM conversations c JOIN phases p ON p.space=c.space AND p.id=c.phase
             WHERE c.space=?1 AND c.state='kept'
             AND NOT EXISTS (SELECT 1 FROM runs r JOIN workers w USING(space,phase,generation)
-                WHERE r.space=c.space AND r.phase=c.phase AND r.conversation=c.began
-                AND w.stopped=0)
-            AND (EXISTS (SELECT 1 FROM runs r WHERE r.space=c.space AND r.phase=c.phase
-                    AND r.generation>c.began AND r.conversation<>c.began)
+                WHERE r.space=c.space AND r.conversation=c.began
+                AND r.phase IN (SELECT step FROM one_agent WHERE space=c.space AND phase=c.phase)
+                AND coalesce(r.conversation_in,r.phase)=c.phase AND w.stopped=0)
+            AND (EXISTS (SELECT 1 FROM runs r JOIN runs b
+                        ON b.space=c.space AND b.phase=c.phase AND b.generation=c.began
+                    WHERE r.space=c.space AND r.rowid>b.rowid AND r.conversation IS NOT NULL
+                    AND r.phase IN (SELECT step FROM one_agent WHERE space=c.space AND phase=c.phase)
+                    AND (coalesce(r.conversation_in,r.phase)<>c.phase OR r.conversation<>c.began))
                 OR EXISTS (SELECT 1 FROM drops d WHERE d.space=c.space AND d.task=p.task
                     AND d.taken_up IS NULL)
                 OR NOT EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=c.space
@@ -282,7 +350,7 @@ impl Store {
             self.change(sqlx::query(&leave).bind(space)).await?;
         }
         let rows = sqlx::query(
-            "SELECT space, phase, began AS conversation, account, session, NULL AS had
+            "SELECT space, phase AS talk_phase, began AS conversation, account, session, NULL AS had
             FROM conversations WHERE space=? AND state='leaves' ORDER BY rowid",
         )
         .bind(space)
@@ -321,13 +389,13 @@ async fn begin(
         Agent::First | Agent::Same => None,
     };
     if !now.keeps {
-        has(tx, worker, 0, why).await?;
+        has(tx, worker, (&worker.phase, 0), why).await?;
         return Ok(WhoGoesOn {
             agent,
             conversation: None,
         });
     }
-    has(tx, worker, worker.generation, why).await?;
+    has(tx, worker, (&worker.phase, worker.generation), why).await?;
     let account = sqlx::query_scalar(
         "INSERT INTO conversations(space,phase,began,account,person)
         SELECT space,phase,generation,account,?4 FROM runs
@@ -356,13 +424,15 @@ async fn begin(
 async fn has(
     tx: &mut SqliteConnection,
     worker: &Worker,
-    began: i64,
+    (phase, began): (&str, i64),
     why: Option<Why>,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE runs SET conversation=?, new_agent=? WHERE space=? AND phase=? AND generation=?",
+        "UPDATE runs SET conversation=?, conversation_in=?, new_agent=?
+        WHERE space=? AND phase=? AND generation=?",
     )
     .bind(began)
+    .bind((phase != worker.phase).then_some(phase))
     .bind(why.map(Why::name))
     .bind(&worker.space)
     .bind(&worker.phase)
@@ -378,8 +448,10 @@ pub(crate) fn agent(row: &SqliteRow) -> Result<Option<Agent>> {
         return Ok(None);
     };
     let why: Option<&str> = row.try_get("new_agent")?;
+    let of_another_step = row.try_get::<Option<&str>, _>("conversation_in")?.is_some();
     Ok(Some(match why.and_then(Why::named) {
         Some(why) => Agent::New(why),
+        None if of_another_step => Agent::Same,
         None if (1..row.try_get("generation")?).contains(&began) => Agent::Same,
         None => Agent::First,
     }))

@@ -432,6 +432,9 @@ pub struct PhaseView {
     pub read_only: bool,
     /// It is the independent review.
     pub review: bool,
+    /// See [`crate::NewPhase`].
+    pub part_of: Option<String>,
+    pub shares_agent: bool,
     pub skills: Vec<String>,
     /// Where the work that counts started. For a phase that did not start, where it will, if
     /// the phase before it decides that.
@@ -1404,6 +1407,20 @@ async fn lead(
     }))
 }
 
+impl Store {
+    /// What the agent of this step's phase heard in the steps up to this one, with the name of each.
+    pub async fn told_before(&self, worker: &Worker) -> Result<Vec<(String, MessageView)>> {
+        let rows = sqlx::query(TOLD_BEFORE)
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .fetch_all(&self.0)
+            .await?;
+        (rows.iter())
+            .map(|row| Ok((row.try_get("name")?, MessageView::from(row)?)))
+            .collect()
+    }
+}
+
 impl TaskSummary {
     /// The part of it that a list shows, the same as [`Store::task_lines`] gives.
     pub fn line(&self) -> TaskLine {
@@ -1913,11 +1930,10 @@ const JOINED: &str = "SELECT j.*,
     JOIN phases p ON p.space=j.space AND p.id=j.phase
     WHERE j.space=?1 AND p.task=?2 ORDER BY j.save";
 
-/// A worker marks a message as handled by itself, and that is no proof. So what was said stays
-/// readable until the owner accepted a result of the worker that took it up, or of a later one. It
-/// does not come back if that result is reopened: it was fulfilled once, and the owner says what is
-/// wrong now. An answer that decides nothing any more is left out, and an old note is marked.
-const TAKEN_UP: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at,
+/// Whatever a worker marked as handled and what still counts of it.
+macro_rules! said {
+    () => {
+        "SELECT d.phase, p.name, d.id, e.kind, e.key, e.value, e.author, e.at,
     coalesce(o.consequence,'') AS consequence, '' AS output, '' AS ran_on,
     e.kind='note' AND (d.generation<=p.redo_after OR e.revision<>(SELECT max(b.number)
         FROM publications b WHERE b.space=p.space AND b.task=p.task)) AS outdated
@@ -1926,15 +1942,37 @@ const TAKEN_UP: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, 
     LEFT JOIN requests q ON q.space=d.space AND q.id=e.artifact
     LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
-    WHERE d.space=?1 AND p.task=?2 AND d.state='done' AND e.connection IS NULL
-    AND d.generation > coalesce((SELECT max(r.generation) FROM results r
-        WHERE r.space=d.space AND r.phase=d.phase AND r.decision='accepted'),0)
+    WHERE d.space=?1 AND d.state='done' AND e.connection IS NULL
     AND (e.kind='note' OR e.kind IN ('decision','interpretation') AND q.generation>p.redo_after
         AND q.publication=(SELECT max(b.number) FROM publications b
             WHERE b.space=p.space AND b.task=p.task))
     AND NOT (e.kind='interpretation' AND EXISTS (SELECT 1 FROM answers n
         WHERE n.space=d.space AND n.request=e.artifact AND n.kind='decision'))
-    ORDER BY d.seq";
+    "
+    };
+}
+
+/// A worker marks a message as handled by itself, and that is no proof. So what was said stays
+/// readable until the owner accepted a result of the worker that took it up, or of a later one. It
+/// does not come back if that result is reopened: it was fulfilled once, and the owner says what is
+/// wrong now. An answer that decides nothing any more is left out, and an old note is marked.
+const TAKEN_UP: &str = concat!(
+    said!(),
+    "AND p.task=?2 AND d.generation > coalesce((SELECT max(r.generation) FROM results r
+        WHERE r.space=d.space AND r.phase=d.phase AND r.decision='accepted'),0)
+    ORDER BY d.seq"
+);
+
+/// The same for an agent that takes over the work of another one in the middle of a phase of the
+/// workflow: what that one heard in the steps up to this one, also if a result was accepted since. A step
+/// with an agent of its own gets nothing of this.
+const TOLD_BEFORE: &str = concat!(
+    "SELECT * FROM (",
+    said!(),
+    "AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+    AND p.position<=(SELECT position FROM phases WHERE space=?1 AND id=?2)
+    ORDER BY d.seq) WHERE outdated=0"
+);
 
 async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<PhaseView>> {
     let of = (space, task);
@@ -1945,7 +1983,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let mut joined = by_phase(tx, JOINED, of, JoinedView::from).await?;
     let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
     let rows = sqlx::query(
-        "SELECT f.*, p.purpose, p.proof, p.read_only, p.review, p.skills, s.note AS save_note, s.at AS save_at,
+        "SELECT f.*, p.purpose, p.proof, p.read_only, p.review, p.part_of, p.shares_agent, p.skills, s.note AS save_note, s.at AS save_at,
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.automatic,
         (SELECT o.let_go FROM ran_on o WHERE o.space=f.space AND o.phase=f.phase
             AND o.generation=f.generation) AS had_process,
@@ -1995,6 +2033,8 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             proof: row.try_get("proof")?,
             read_only: row.try_get("read_only")?,
             review: row.try_get("review")?,
+            part_of: row.try_get("part_of")?,
+            shares_agent: row.try_get("shares_agent")?,
             skills: from_json(row.try_get("skills")?)?,
             base: facts.started_from,
             blocked: (old.and_then(|old| {
