@@ -278,6 +278,7 @@ fn an_approval_without_it_opens_nothing_and_an_old_page_gives_nothing() {
     assert_eq!(orchard.task(&next)["design"]["publication"], Value::Null);
     let says = orchard.get(&may_draft(&next))["says"].clone();
     assert!(text(&says).contains("Everybody can read it"), "{says}");
+    let late = yes(&orchard, &next);
 
     // Without a place no pull request comes of it, and nobody is asked.
     let at = orchard.get("/api/projects")[0]["upstream"].clone();
@@ -287,6 +288,8 @@ fn an_approval_without_it_opens_nothing_and_an_old_page_gives_nothing() {
         &json!({ "was": was }),
     );
     assert_eq!(orchard.get(&may_draft(&next)), json!({}));
+    let (status, why) = orchard.refused(&approve(&next), &late);
+    assert_eq!(status, 409, "{why}");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

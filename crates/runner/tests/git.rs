@@ -3311,7 +3311,15 @@ fn nothing_goes_onto_a_pull_request_that_changed() {
     assert!(half.why.contains("is for other now"), "{half:?}");
     assert_eq!(half.got, Got::NOTHING);
     assert_eq!(has().trim(), first.as_str());
-    fs::write(there.path("form"), form).unwrap();
+
+    // Nobody accepted this commit yet, and somebody made the pull request ready.
+    fs::write(there.path("form"), &form).unwrap();
+    there.one.draft = true;
+    let half = there.send().unwrap_err();
+    assert!(half.why.contains("is no draft any more"), "{half:?}");
+    assert_eq!(half.got, Got::NOTHING);
+    assert_eq!(has().trim(), first.as_str());
+    there.one.draft = false;
 
     // It is closed between the look and the push. Nobody knows at once whether it has the commit.
     fs::write(there.path("head"), first.as_str()).unwrap();

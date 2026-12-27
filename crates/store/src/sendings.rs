@@ -427,6 +427,15 @@ pub(crate) async fn sending(
     }))
 }
 
+/// An opened one `s` that no artifact stands for yet, if it is what the task has at its place now. Also
+/// while a later commit for it did not get there, because what is open has to be followed all the same.
+const NOT_LINKED: &str = "s.state='opened' AND s.artifact IS NULL AND (s.later IS NULL
+    OR EXISTS (SELECT 1 FROM sendings n WHERE n.space=s.space AND n.task=s.task AND n.state='half'
+        AND n.later IS NULL AND (n.host,n.repository,n.onto)=(s.host,s.repository,s.number))
+    AND NOT EXISTS (SELECT 1 FROM sendings n WHERE n.space=s.space AND n.task=s.task
+        AND n.state='opened' AND n.rowid>s.rowid
+        AND (n.host,n.repository,n.number)=(s.host,s.repository,s.number)))";
+
 /// Whether this is about the accepted result of the whole task, or `of_design` a draft before that, goes
 /// where the project's work goes, and is opened by whom the owner chose. Asked in the transaction of
 /// every tap that sends.
@@ -937,14 +946,24 @@ impl Store {
     }
 
     /// The last question before the commit leaves, after looks at the place that can have taken minutes.
-    /// Nothing is there yet, so a no of the owner still counts until [`Store::may_ask`].
+    /// Nothing is there yet, so a no of the owner still counts until [`Store::may_ask`]. A later commit is
+    /// in the pull request as soon as it arrives, so for that one this comes last.
     pub async fn may_push(
         &self,
         space: &str,
         shown: (&str, i64),
     ) -> Result<std::result::Result<(), Stops>> {
-        self.before_request(async |tx| still_goes(tx, space, shown).await)
-            .await
+        self.before_request(async |tx| {
+            let may = still_goes(tx, space, shown).await?;
+            if may.is_ok() {
+                let later =
+                    "UPDATE sendings SET asked=1 WHERE space=? AND id=? AND onto IS NOT NULL";
+                let later = sqlx::query(later).bind(space).bind(shown.0);
+                later.execute(&mut *tx).await?;
+            }
+            Ok(may)
+        })
+        .await
     }
 
     /// The same before Orchard asks for the pull request, after a push that can have taken minutes. From
@@ -1316,15 +1335,15 @@ impl Store {
     /// Those of tasks that somebody still works with. One from before kinds could open any counts as
     /// long as it is open.
     pub async fn unlinked_sendings(&self, space: &str) -> Result<Vec<Unlinked>> {
-        let all = sqlx::query(
-            "SELECT s.* FROM sendings s WHERE s.space=? AND s.state='opened' AND s.artifact IS NULL
-                AND s.later IS NULL AND (s.confirms IS NOT NULL OR s.stood='open')
+        let all = sqlx::query(&format!(
+            "SELECT s.* FROM sendings s WHERE s.space=? AND {NOT_LINKED}
+                AND (s.confirms IS NOT NULL OR s.stood='open')
                 AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=s.space AND d.task=s.task
                     AND d.taken_up IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM tasks t JOIN archived_projects j ON j.space=t.space
                     AND j.project=t.project WHERE t.space=s.space AND t.id=s.task)
-            ORDER BY s.rowid",
-        )
+            ORDER BY s.rowid"
+        ))
         .bind(space)
         .fetch_all(&self.0)
         .await?;
@@ -1358,11 +1377,10 @@ impl Store {
             link: address,
         } = found;
         let mut tx = self.write().await?;
-        let one: Option<(String, String, Option<String>, String)> = sqlx::query_as(
-            "SELECT task, result, iif(verified AND as_sent, confirms, NULL), sent_by
-                FROM sendings WHERE space=? AND id=?
-                AND state='opened' AND artifact IS NULL AND later IS NULL",
-        )
+        let one: Option<(String, String, Option<String>, String)> = sqlx::query_as(&format!(
+            "SELECT s.task, s.result, iif(s.verified AND s.as_sent, s.confirms, NULL), s.sent_by
+                FROM sendings s WHERE s.space=? AND s.id=? AND {NOT_LINKED}"
+        ))
         .bind(space)
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -1437,12 +1455,18 @@ impl Store {
                 (ids.artifact, LinkedSending::Linked)
             }
         };
-        sqlx::query("UPDATE sendings SET artifact=? WHERE space=? AND id=?")
-            .bind(&artifact)
-            .bind(space)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        // With the later commit that did not get there.
+        sqlx::query(
+            "UPDATE sendings AS n SET artifact=?1 WHERE n.space=?2 AND (n.id=?3 OR n.artifact IS NULL
+                AND n.state='half' AND n.later IS NULL AND EXISTS (SELECT 1 FROM sendings s
+                    WHERE s.space=?2 AND s.id=?3 AND s.task=n.task
+                    AND (s.host,s.repository,s.number)=(n.host,n.repository,n.onto)))",
+        )
+        .bind(&artifact)
+        .bind(space)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(linked)
     }

@@ -13,9 +13,9 @@ use orchard_core::{
     may_create::{Bound, Right},
 };
 use orchard_store::{
-    ActionWords, Decide, DraftRight, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old,
-    Refusal, RulePlace, Running, SendingState, Stood, Stops, Store, Tapped, There, ToCreate,
-    UpstreamView, Verdict, WishState, WishView, Wished, Worker,
+    ActionWords, Decide, DraftRight, FoundSending, LeadStarted, LinkedSending, NewAction, NewRule,
+    NewSending, NewWish, Old, Refusal, RulePlace, Running, SendingState, Stood, Stops, Store,
+    Tapped, There, ToCreate, UpstreamView, Verdict, WishState, WishView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -847,5 +847,117 @@ async fn going_back_to_a_copy_ends_the_right_in_it() -> Result<()> {
         office.due(&task).await?.is_some(),
         "the data itself did not change"
     );
+    Ok(())
+}
+
+/// Number 58 knew only the right of a project. What that began goes on, and an approval from then opens
+/// nothing before the owner accepted the work.
+#[tokio::test]
+async fn data_of_number_58_keeps_what_was_sent_and_gives_no_right() -> Result<()> {
+    let mut office = Office::open(Who::ByItself).await?;
+    let sent = office.accepted("Sent").await?;
+    let of = office.due(&sent).await?.expect("it is due");
+    let new = sending(&of.result);
+    let going = (office.desk.store).send_by_rule("home", &of, &new, (None, HOW), 5);
+    let going = going.await?.expect("it goes");
+    let task = office.desk.task("Old").await?;
+    office.desk.approve(&task).await?;
+    let before =
+        "DROP VIEW links_for_rules; DROP VIEW drafts_before_yes; DROP TRIGGER drafts_accepted;
+        DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert; DROP TABLE draft_rights;
+        ALTER TABLE sendings DROP COLUMN by_design; PRAGMA user_version = 58;";
+    sqlx::raw_sql(before).execute(&office.desk.raw).await?;
+    office.desk.restart().await?;
+
+    let store = &office.desk.store;
+    assert_eq!(store.draft_right("home", &task).await?, None);
+    office.hands_in(&task, "one").await?;
+    assert_eq!(office.due(&task).await?, None);
+    let now = store.task("home", &sent).await?.unwrap().sending.unwrap();
+    assert_eq!((&now.id, now.of_design), (&going.id, false));
+    assert_eq!(now.allowed.map(|by| by.goes_on), Some(true));
+    assert_eq!(store.may_push("home", (&now.id, 1)).await?, Ok(()));
+    // The same data takes the new right.
+    let new = office.drafts("New").await?;
+    office.hands_in(&new, "one").await?;
+    assert!(office.due(&new).await?.is_some());
+    Ok(())
+}
+
+/// A later commit is in the pull request once it arrives, and nobody asks GitHub for anything after it.
+#[tokio::test]
+async fn a_no_to_a_repair_counts_until_it_leaves() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let store = &office.desk.store;
+    for left in [false, true] {
+        let task = office.drafts("A").await?;
+        let first = office.hands_in(&task, "one").await?;
+        let of = office.due(&task).await?.expect("it is due");
+        office.is_open(&of, "one").await?;
+        office.send_back(&first, "one").await?;
+        office.hands_in(&task, "two").await?;
+        let of = office.due(&task).await?.expect("the repair is due");
+        let new = a_draft(&of.result, "two", Some(7));
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        let sent = sent.await?.expect("it goes");
+        if left {
+            assert_eq!(store.may_push("home", (&sent.id, 1)).await?, Ok(()));
+        }
+        let wish = sent.allowed.unwrap().wish.unwrap();
+        let no = store.decline_wish(tap(), &task, &wish).await?;
+        assert_eq!(no == Tapped::Done(()), !left, "{no:?}");
+        assert_eq!(store.draft_right("home", &task).await?.is_some(), left);
+        if !left {
+            let may = store.may_push("home", (&sent.id, 1)).await?;
+            assert_eq!(may, Err(Stops::Declined));
+        }
+    }
+    Ok(())
+}
+
+/// The draft is open and nobody has read it there yet, when a later commit for it stops half way.
+#[tokio::test]
+async fn an_open_draft_is_linked_also_while_its_repair_did_not_arrive() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let store = &office.desk.store;
+    let task = office.drafts("A").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let id = office.is_open(&of, "one").await?;
+    let unlinked = async || -> Result<Vec<String>> {
+        let all = store.unlinked_sendings("home").await?;
+        Ok(all.into_iter().map(|one| one.id).collect())
+    };
+    assert_eq!(unlinked().await?, [&*id]);
+    office.send_back(&first, "one").await?;
+    office.hands_in(&task, "two").await?;
+    let of = office.due(&task).await?.expect("the repair is due");
+    let new = a_draft(&of.result, "two", Some(7));
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    let sent = sent.await?.expect("it goes");
+    assert!(unlinked().await?.is_empty(), "it can arrive now");
+    let half = SendingState::Half {
+        why: "You paused it.".into(),
+        seen: String::new(),
+    };
+    let there = There {
+        branch: Some(false),
+        request: Some(false),
+    };
+    store.sent("home", (&sent.id, 1), &half, there).await?;
+    assert_eq!(unlinked().await?, [&*id]);
+    let found = FoundSending {
+        kind: KIND,
+        theirs: "7",
+        place: Some("tide/timer"),
+        title: "Alarms",
+        link: Some("https://github.com/tide/timer/pull/7"),
+    };
+    let linked = store.link_sending("home", &id, found, 5).await?;
+    assert_eq!(linked, LinkedSending::Linked);
+    assert!(unlinked().await?.is_empty());
+    let now = store.task("home", &task).await?.unwrap().sending.unwrap();
+    assert_eq!(now.id, sent.id);
+    assert!(now.artifact.is_some(), "the page finds it");
     Ok(())
 }
