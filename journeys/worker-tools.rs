@@ -614,6 +614,8 @@ async fn only_a_brief_that_arrived_counts_as_read() {
     let briefs = || host.desk.briefs.lock().unwrap().clone();
     assert!(!bridge.call("get_brief", json!({})).await.1);
     assert_eq!(last_said(), None, "it cannot know that yet");
+    // The first call after it can be too early, and never the second.
+    bridge.call("take_messages", json!({})).await;
     bridge.call("take_messages", json!({})).await;
     assert_eq!(last_said().as_ref(), briefs().first());
 
@@ -627,6 +629,7 @@ async fn only_a_brief_that_arrived_counts_as_read() {
         .await;
     (bridge.next().await, bridge.next().await);
     assert_eq!(last_said().as_ref(), briefs().first());
+    bridge.call("take_messages", json!({})).await;
     bridge.call("take_messages", json!({})).await;
     assert_eq!(last_said().unwrap(), briefs().join(","));
 
@@ -647,49 +650,39 @@ async fn only_a_brief_that_arrived_counts_as_read() {
     assert_eq!(last_said().unwrap(), briefs()[..2].join(","));
 }
 
-/// A tool that does not read keeps the bridge at its answer. What it cancels meanwhile never happens, and an
-/// answer that it cancelled proves nothing, although the bridge is on it already.
+/// A tool that does not read keeps the bridge at its answer. Whatever comes meanwhile was sent by somebody
+/// who has not read the brief. If they cancel it then, nobody hears whether they ever did.
 #[tokio::test]
-async fn what_is_cancelled_while_a_brief_is_being_written_counts_for_nothing() {
+async fn what_comes_while_a_brief_is_being_written_proves_nothing() {
     let host = host();
     let mut bridge = Bridge::greeted(&host.run_file(WORKER)).await;
-    bridge.ask(json!(1), "tools/list", json!({})).await;
-    let call = |id: &str, tool: &str, arguments: Value| {
-        let params = json!({"name": tool, "arguments": arguments});
-        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}).to_string()
+    let last_said = || host.desk.has_brief.lock().unwrap().last().cloned().unwrap();
+    let call = |id: &str, tool: &str| {
+        let params = json!({"name": tool, "arguments": {}});
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params})
     };
-    let cancel = |id: &str| {
-        json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}})
-            .to_string()
-    };
+    let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "brief"}});
     // More than a pipe takes.
     *host.desk.long_brief.lock().unwrap() = 300_000;
-    let mut briefs = 0;
-    for cancelled in ["save", "brief"] {
-        bridge
-            .write(format!("{}\n", call("brief", "get_brief", json!({}))).as_bytes())
-            .await;
-        briefs += 1;
+    let meanwhile = [call("other", "take_messages"), cancel];
+    for (at, meanwhile) in meanwhile.into_iter().enumerate() {
+        let is_cancelled = meanwhile.get("id").is_none();
+        bridge.send(call("brief", "get_brief")).await;
         let deadline = Instant::now() + Duration::from_secs(20);
-        while host.desk.briefs.lock().unwrap().len() < briefs && Instant::now() < deadline {
+        while host.desk.briefs.lock().unwrap().len() <= at && Instant::now() < deadline {
             sleep(Duration::from_millis(10)).await;
         }
         sleep(Duration::from_millis(300)).await;
-        let both = [
-            call("save", "save_progress", json!({"note": "never"})),
-            cancel(cancelled),
-        ];
-        let both = &both[usize::from(cancelled == "brief")..];
-        bridge
-            .write(format!("{}\n", both.join("\n")).as_bytes())
-            .await;
-        sleep(Duration::from_millis(100)).await;
+        bridge.send(meanwhile).await;
+        sleep(Duration::from_millis(300)).await;
         assert_eq!(bridge.next().await["id"], "brief");
+        if !is_cancelled {
+            assert_eq!(bridge.next().await["id"], "other");
+            assert_eq!(last_said(), None);
+        }
         bridge.call("take_messages", json!({})).await;
-        let done = host.desk.done();
-        assert!(!done.iter().any(|one| one.contains("never")), "{done:?}");
-        let said = host.desk.has_brief.lock().unwrap().last().cloned().unwrap();
-        assert_eq!(said.is_some(), cancelled == "save", "{said:?}");
+        bridge.call("take_messages", json!({})).await;
+        assert_eq!(last_said().is_none(), is_cancelled, "{:?}", last_said());
     }
 }
 

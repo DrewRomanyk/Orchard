@@ -26,7 +26,7 @@ use tokio::{
     time::{Instant, sleep, timeout, timeout_at},
 };
 
-use self::arrived::{Arrived, Before};
+use self::arrived::{Arrived, Before, Leaves};
 use crate::{
     ReaderTool,
     reader::PERHAPS_LEFT,
@@ -125,13 +125,10 @@ async fn write(
 ) -> io::Result<()> {
     let mut output = stdout();
     while let Some(Message { text, brief }) = messages.recv().await {
-        if let Some(call) = &brief {
-            arrived.begins(call);
-        }
         output.write_all(format!("{text}\n").as_bytes()).await?;
         output.flush().await?;
-        if brief.is_some() {
-            arrived.is_written();
+        if let Some(brief) = brief {
+            arrived.is_written(brief);
         }
     }
     Ok(())
@@ -139,8 +136,8 @@ async fn write(
 
 struct Message {
     text: Value,
-    /// The ID of the call that gets a brief with it.
-    brief: Option<String>,
+    /// If it has one.
+    brief: Option<Leaves>,
 }
 
 fn lock<T>(what: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -228,7 +225,7 @@ impl Bridge {
             // This only drops the answer. A call that already reached the Host happens there, and
             // the next one waits for it as before.
             if self.requests().remove(&id.to_string()).is_none() {
-                self.arrived.forget();
+                self.arrived.cancelled();
             }
         }
     }
@@ -371,7 +368,7 @@ impl Bridge {
             }
             Ok(_) => {
                 let session = session(params);
-                let (call, has_brief) = (random::<16>(), self.arrived.named(before).await);
+                let (call, has_brief) = (random::<16>(), self.arrived.named(&before));
                 if !self.requests().values().any(|open| *open == number) {
                     // It was cancelled while it waited, and nobody reads this.
                     return Err(error(INVALID_REQUEST, "This request was cancelled."));
@@ -379,7 +376,7 @@ impl Bridge {
                 let ids = Ids {
                     session: session.as_deref(),
                     call: Some(&call),
-                    has_brief: Some(&*has_brief).filter(|calls| !calls.is_empty()),
+                    has_brief: has_brief.as_deref(),
                 };
                 let said = self.link.call(name, arguments, ids, until).await;
                 if said.is_ok() && name == Tool::GetBrief.name() {
@@ -427,10 +424,7 @@ impl Bridge {
                 open.remove(&key);
                 let mut leaves = lock(&bridge.leaves);
                 let brief = leaves.take_if(|(request, _)| *request == number);
-                let brief = brief.map(|(_, call)| call);
-                if let Some(call) = &brief {
-                    bridge.arrived.comes(call);
-                }
+                let brief = brief.map(|(_, call)| bridge.arrived.leaves(call));
                 bridge.reply_with(id, answer, brief);
             }
         });
@@ -450,7 +444,7 @@ impl Bridge {
         self.reply_with(id, answer, None);
     }
 
-    fn reply_with(&self, id: Value, answer: Answer, brief: Option<String>) {
+    fn reply_with(&self, id: Value, answer: Answer, brief: Option<Leaves>) {
         match answer {
             Ok(result) => self.send(Message {
                 text: json!({ "jsonrpc": "2.0", "id": id, "result": result }),

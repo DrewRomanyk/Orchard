@@ -33,6 +33,9 @@ call finish_phase {"summary": "Done again", "gaps": [], "handled": "$ids"}
 finish
 "#;
 
+/// What the first call after a brief says of it can be too early.
+const READS: &str = "call get_brief {}\ncall take_messages {}\n";
+
 struct Story {
     place: Place,
     project: String,
@@ -233,7 +236,7 @@ fn an_agent_that_lost_its_brief_gets_all_of_it_again() {
 
 #[test]
 fn an_answer_and_a_stop_change_nothing_about_who_it_is() {
-    let (story, orchard) = Story::new(&format!("remember the question\n{ASKS}"));
+    let (story, orchard) = Story::new(&format!("{READS}remember the question\n{ASKS}"));
     orchard.start_phase(&story.task, PART);
     let asks = orchard.until_status(&story.task, PART, "asks");
     story.place.script(
@@ -460,7 +463,7 @@ fn a_tool_that_does_not_say_who_is_signed_in_costs_the_conversation_and_no_tap()
 fn whoever_goes_on_hears_how_a_check_of_earlier_work_ended() {
     let place = Place::new();
     place.script("implement", WORKS);
-    place.script("verify", &format!("call get_brief {{}}{ASKS}"));
+    place.script("verify", &format!("{READS}{ASKS}"));
     let orchard = Orchard::start(&place);
     let checks = json!([{ "name": "Hangs", "command": ["sh", "-c", "sleep 600"] }]);
     let project = orchard.add_project_with(&place, &checks);

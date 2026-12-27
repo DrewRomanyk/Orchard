@@ -385,7 +385,10 @@ fn a_host_that_dies_between_two_steps_runs_nothing_twice() {
 /// gets it again, unless a later call said so.
 #[test]
 fn a_brief_counts_as_read_once_a_later_call_says_that_it_arrived() {
-    for (calls, knows) in [("", false), ("call take_messages {}\n", true)] {
+    for (calls, knows) in [
+        ("", false),
+        ("call take_messages {}\ncall take_messages {}\n", true),
+    ] {
         let (story, orchard) = Story::with_the_first_step();
         let script = format!("call get_brief {{}}\n{calls}say I begin\nhang");
         story.place.script("fix", &script);
