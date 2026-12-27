@@ -381,7 +381,28 @@ fn losing_the_host_after_the_receipt_before_the_yes_writes_nothing() {
     let now = doors.host.get(&at);
     assert_eq!(now["actions"][0]["state"], "running");
     assert!(now["actions"][0]["decidedAt"].is_string(), "{now}");
+    // The program can still write after its Host is gone, so only its end counts.
+    let programs = |of: &dyn Fn(&str, &str) -> bool| -> Vec<String> {
+        let ps = std::process::Command::new("/bin/ps")
+            .args(["-A", "-o", "pid=,ppid=,command="])
+            .output();
+        let all = String::from_utf8_lossy(&ps.unwrap().stdout).into_owned();
+        let lines = all.lines().filter(|line| line.contains("main.mjs"));
+        let ids = lines.filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (id, parent) = (words.next()?, words.next()?);
+            of(id, parent).then(|| id.to_owned())
+        });
+        ids.collect()
+    };
+    let host = doors.host.id().to_string();
+    let waiting = programs(&|_, parent| parent == host);
+    assert!(!waiting.is_empty(), "nobody waits for the answer");
     doors.host.stop_with("-KILL");
+    until("the end of the program", || {
+        let left = programs(&|id, _| waiting.iter().any(|one| one == id));
+        left.is_empty().then_some(()).ok_or(json!(left))
+    });
     if file.exists() {
         let outside: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
         assert_eq!(outside["42"]["comments"], json!([]));

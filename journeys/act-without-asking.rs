@@ -747,6 +747,10 @@ fn with_a_last_question(act: &str) -> Outside {
     outside
 }
 
+const ASKS_AND_ACTS: &str = "say({ mayI: true });\n\
+    const answer = JSON.parse((await lines.next()).value);\n\
+    say(answer.yes ? act(asked) : { refused: answer.no });";
+
 #[test]
 fn an_early_refusal_is_visible_and_counts_once() {
     let outside = with_a_last_question("say({ refused: \"The check failed.\" });");
@@ -767,15 +771,13 @@ fn an_early_refusal_is_visible_and_counts_once() {
 #[test]
 fn stopping_orchard_before_the_last_question_is_no_refusal() {
     // The first program reads until somebody ends it. The one after the start asks at once.
-    let outside = with_a_last_question(
-        "if (!readFileSync(ASKED, \"utf8\").includes(\"again\")) {\n\
-           writeFileSync(ASKED, \"reads\\n\", { flag: \"a\" });\n\
-           await new Promise(() => setInterval(() => {}, 1000));\n\
-         }\n\
-         say({ mayI: true });\n\
-         const answer = JSON.parse((await lines.next()).value);\n\
-         say(answer.yes ? act(asked) : { refused: answer.no });",
-    );
+    let outside = with_a_last_question(&format!(
+        "if (!readFileSync(ASKED, \"utf8\").includes(\"again\")) {{\n\
+               writeFileSync(ASKED, \"reads\\n\", {{ flag: \"a\" }});\n\
+               await new Promise(() => setInterval(() => {{}}, 1000));\n\
+             }}\n\
+             {ASKS_AND_ACTS}"
+    ));
     let desk = Desk::open(outside, Orchard::start);
     let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
     desk.passes(&artifact);
@@ -812,5 +814,62 @@ fn stopping_orchard_before_the_last_question_is_no_refusal() {
     look(&desk.host, &artifact);
     desk.until_acted(&artifact, 1);
     assert_eq!(desk.acts(), 1);
+    desk.host.stop();
+}
+
+#[test]
+fn a_fault_of_orchard_at_the_last_question_uses_no_try() {
+    let mut fails = None;
+    let desk = Desk::open(with_a_last_question(ASKS_AND_ACTS), |place| {
+        let (host, file) = Orchard::start_and_fail_at(place, "a rule is decided");
+        fails = Some(file);
+        host
+    });
+    let fails = fails.unwrap();
+    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    desk.passes(&artifact);
+    fs::write(&fails, "").unwrap();
+    desk.let_act("by_itself", if_passed(50));
+    until("failed at the last question", || {
+        (!fails.exists()).then_some(())
+    });
+    look(&desk.host, &artifact);
+    let shown = desk.until_acted(&artifact, 1);
+    assert_eq!(shown["actions"][0]["state"], "did", "{shown}");
+    assert_eq!(desk.outside.says("new-menu")["percent"], 50);
+    assert_eq!(desk.acts(), 2);
+    desk.host.stop();
+}
+
+/// No look is due for a day, so only the end of the first one can start the second.
+#[test]
+fn a_pause_that_is_over_before_the_last_question_only_delays_the_rule() {
+    let outside = with_a_last_question(ASKS_AND_ACTS);
+    outside.rewrite("kind.json", |text| {
+        text.replacen("\"icon\"", "\"every\": 86400,\n  \"icon\"", 1)
+    });
+    let mut hold = None;
+    let desk = Desk::open(outside, |place| {
+        let (host, held) = Orchard::start_and_hold_at(place, "action asks");
+        hold = Some(held);
+        host
+    });
+    let (host, hold) = (&desk.host, hold.unwrap());
+    let artifact = link(host, &desk.outside, "new-menu", &desk.task);
+    desk.passes(&artifact);
+    hold.on();
+    desk.let_act("by_itself", if_passed(50));
+    hold.until_there();
+    let project = format!("/api/projects/{}", desk.project);
+    host.tap(&format!("{project}/pause"), &json!({"newest": 0}));
+    let pause = host.get("/api/projects")[0]["paused"]["number"].clone();
+    let on = json!({"pause": pause, "starts": []});
+    host.tap(&format!("{project}/go-on"), &on);
+    hold.go_on();
+    let shown = desk.until_acted(&artifact, 2);
+    let states = [0, 1].map(|at| text(&shown["actions"][at]["state"]));
+    assert_eq!(states, ["did", "outdated"], "{shown}");
+    assert_eq!(desk.outside.says("new-menu")["percent"], 50);
+    assert_eq!(desk.acts(), 2);
     desk.host.stop();
 }

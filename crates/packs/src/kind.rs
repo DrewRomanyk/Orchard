@@ -883,11 +883,18 @@ impl Kind {
                 ),
                 Some(Ok(())) => result,
                 Some(Err(why)) => (Acted::Refused(why), result.1),
-                None if matches!(result.0, Acted::Refused(_) | Acted::AccountChanged(_)) => result,
-                None => (
-                    Acted::Refused("The program never asked for permission to send.".into()),
-                    result.1,
-                ),
+                None => {
+                    let acted = match result.0 {
+                        known @ (Acted::Refused(_) | Acted::AccountChanged(_)) => known,
+                        Acted::Unsure(why) => Acted::Refused(format!(
+                            "{why} It had not asked for permission to send yet."
+                        )),
+                        Acted::Did { .. } | Acted::DidNot(_) => {
+                            Acted::Refused("The program never asked for permission to send.".into())
+                        }
+                    };
+                    (acted, result.1)
+                }
             };
         }
         self.outcome(ask, &body, true, None, |lines| {

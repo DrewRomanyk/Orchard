@@ -38,8 +38,20 @@ pub(super) fn account_of(there: &store::ArtifactView) -> Option<String> {
 }
 
 enum Finished {
-    Stopped,
+    /// Nothing was decided, so the next look may begin it again.
+    Undecided,
+    /// The Host said no, because something changed since its first check.
+    Overtaken,
     Sent(Option<String>),
+}
+
+/// What became of the last question of a program that acts for a rule.
+enum Decision {
+    /// It ended before it asked.
+    NotAsked,
+    /// The Host itself could not answer.
+    Failed,
+    Saved,
 }
 
 pub(super) struct Asked {
@@ -194,8 +206,14 @@ impl Orchard {
             drop(turn);
             let made = match kept {
                 Ok(Finished::Sent(made)) => made,
-                Ok(Finished::Stopped) => {
+                Ok(Finished::Undecided) => {
                     orchard.changed();
+                    return;
+                }
+                // What is there now can allow it already, such as after a short pause.
+                Ok(Finished::Overtaken) => {
+                    orchard.changed();
+                    orchard.rules_soon(&artifact);
                     return;
                 }
                 Err(refusal) => {
@@ -228,8 +246,9 @@ impl Orchard {
         let orchard = self.clone();
         let ran = self.ask_kind(known, move |kind, ask| {
             let mut id = asked.id.clone();
-            let mut answered = false;
+            let mut decision = Decision::NotAsked;
             let mut decide = || {
+                decision = Decision::Failed;
                 fault::point("action asks");
                 (ask.may_start)()?;
                 if orchard.is_closing() {
@@ -237,10 +256,13 @@ impl Orchard {
                 }
                 match &asked.last {
                     Last::Rule(plan) => {
+                        if fault::fails("a rule is decided") {
+                            return Err("Orchard could not save the decision.".into());
+                        }
                         let saved = host
                             .block_on(orchard.store.send_prepared(SPACE, plan, now()))
                             .map_err(|_| "Orchard could not save the decision.".to_owned())?;
-                        answered = true;
+                        decision = Decision::Saved;
                         id = Some(saved?);
                         fault::point("a rule began");
                     }
@@ -276,26 +298,34 @@ impl Orchard {
                 }
                 acted => acted,
             };
-            (id, end, answered)
+            (id, end, decision)
         });
-        let (mut id, acted, answered) = ran
+        let (mut id, acted, decision) = ran
             .await
-            .unwrap_or_else(|why| (old, Acted::Refused(why), false));
-        if !answered && let Some(plan) = pending {
-            // Stopping also ends its program. That says nothing about the action, so the rule is
-            // free to do it after the next start.
-            if self.is_closing() {
-                return Ok(Finished::Stopped);
+            .unwrap_or_else(|why| (old, Acted::Refused(why), Decision::Failed));
+        if let Some(plan) = pending {
+            match (decision, &acted) {
+                (Decision::Saved, _) => {}
+                // Stopping also ends the program. Neither that nor a fault of the Host says anything
+                // about the action, so no try is used.
+                (Decision::NotAsked, _) if self.is_closing() => return Ok(Finished::Undecided),
+                (Decision::Failed, Acted::Refused(why)) => {
+                    eprintln!("A rule could not act: {why}");
+                    return Ok(Finished::Undecided);
+                }
+                (Decision::Failed, _) => return Ok(Finished::Undecided),
+                (Decision::NotAsked, Acted::AccountChanged(why)) => {
+                    self.store.account_changed(SPACE, &plan, now(), why).await?;
+                    return Ok(Finished::Undecided);
+                }
+                // A refusal before the question uses a try, unless local authority ended first.
+                (Decision::NotAsked, _) => {
+                    id = self.store.send_prepared(SPACE, &plan, now()).await?.ok();
+                }
             }
-            if let Acted::AccountChanged(why) = &acted {
-                self.store.account_changed(SPACE, &plan, now(), why).await?;
-                return Ok(Finished::Stopped);
-            }
-            // Even a refusal before the question uses a try, unless local authority ended first.
-            id = self.store.send_prepared(SPACE, &plan, now()).await?.ok();
         }
         let Some(id) = id else {
-            return Ok(Finished::Stopped);
+            return Ok(Finished::Overtaken);
         };
         fault::point("a kind did it");
         self.keep_end(&id, acted, only_asks)

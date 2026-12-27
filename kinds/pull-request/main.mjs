@@ -13,7 +13,8 @@ const asked = JSON.parse((await lines.next()).value);
 
 async function permission() {
   say({ mayI: true });
-  const timeout = setTimeout(() => input.close(), 10_000);
+  // Orchard can wait over a minute for its busy database. If it ends, the input closes at once.
+  const timeout = setTimeout(() => input.close(), 90_000);
   try {
     const line = await lines.next();
     if (line.done) throw new Error("Orchard gave no answer.");
