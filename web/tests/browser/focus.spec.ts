@@ -373,16 +373,30 @@ test("the card of a pause gets the focus, also if the project arrives after a sl
   await expect(page.locator("#paused")).toBeFocused();
 });
 
-/** The field for the wish stands there already, and once the new Lead arrives, another one takes its place. */
+/**
+ * The field for the wish stands there already, and once the new Lead arrives, another one takes its place. News makes the page
+ * read once more after that, and this read never ends.
+ */
 async function newLead(page: Page, { mock, open }: Orchard) {
   mock.world.leadTalk.delete("prj-pack");
   delete mock.project("prj-pack").lead;
   await open("projects/prj-pack/new");
-  const arrives = await hold(page, "**/api/projects");
+  let [arrives, reads] = [() => {}, 0];
+  const free = new Promise<void>((done) => (arrives = done));
+  await page.route("**/api/projects", async (route) => {
+    if (mock.project("prj-pack").lead && reads++ > 0) return;
+    if (reads) await free;
+    await route.continue();
+  });
+  // The news of the change itself could come before its answer, and then the first read would not count.
+  mock.loseNews = true;
   await page.getByRole("radio", { name: /^Codex/ }).check();
   await page.getByRole("button", { name: "Make it the Lead" }).click();
   const [wish, send] = [page.locator("#wish"), page.getByRole("button", { name: "Send", exact: true })];
   await expect(wish).toBeFocused();
+  await expect.poll(() => reads).toBe(1);
+  mock.loseNews = false;
+  mock.changed([], ["prj-pack"]);
   await page.keyboard.type("Ring by day");
   await expect(send).toHaveCount(0);
   return { wish, arrive: async () => { arrives(); await expect(send).toBeVisible(); } };
@@ -390,6 +404,9 @@ async function newLead(page: Page, { mock, open }: Orchard) {
 
 test("who writes while the new Lead is on its way goes on in the same place", async ({ page, orchard }) => {
   const { wish, arrive } = await newLead(page, orchard);
+  // Only a moment away.
+  await wish.blur();
+  await wish.focus();
   for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
   await arrive();
   await expect(wish).toBeFocused();

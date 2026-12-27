@@ -255,22 +255,25 @@ async function focusLater(find: () => HTMLElement | null | undefined, host: Host
  */
 async function follow(el: HTMLElement, find: () => HTMLElement | null | undefined, host: Host): Promise<void> {
   const at = location.hash;
-  let left = false;
+  let left = document.activeElement !== el;
   // Chrome fires this also for an element that is being removed, but before it is gone. Another window leaves it active.
   const leaves = ({ target }: FocusEvent) => queueMicrotask(() => { if (target === el && el.isConnected && document.activeElement !== el) left = true; });
+  const returns = ({ target }: FocusEvent) => { if (target === el) left = false; };
   document.addEventListener("focusout", leaves, true);
+  document.addEventListener("focusin", returns, true);
   try {
-    while (document.activeElement === el && await host.nextArrived()) {
-      if (left || location.hash !== at) return;
+    while (await host.nextArrived()) {
+      if (location.hash !== at) return;
       if (el.isConnected) continue;
       const next = find();
-      if (document.activeElement !== document.body || !next) return;
+      if (left || document.activeElement !== document.body || !next) return;
       arrive(next);
       if (el instanceof HTMLTextAreaElement && next instanceof HTMLTextAreaElement) next.setSelectionRange(el.selectionStart, el.selectionEnd);
       el = next;
     }
   } finally {
     document.removeEventListener("focusout", leaves, true);
+    document.removeEventListener("focusin", returns, true);
   }
 }
 

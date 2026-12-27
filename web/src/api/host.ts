@@ -414,7 +414,10 @@ export class Host {
   async nextArrived(): Promise<boolean> {
     const loads = [...this.#entries.values()].flatMap(({ users, loading }) => (users > 0 && loading ? [loading] : []));
     if (!loads.length) return false;
-    await Promise.race(loads);
+    // An answer is drawn while its read goes on, if something changed again meanwhile.
+    let stop = () => {};
+    await Promise.race([...loads, new Promise<void>((told) => { stop = this.subscribe(told); })]);
+    stop();
     await new Promise((drawn) => setTimeout(drawn));
     return true;
   }
