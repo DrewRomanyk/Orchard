@@ -1615,7 +1615,8 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         .is_some();
     let one = match field {
         "checks" | "was" if commands => json!({ "name": "Another", "command": ["true"] }),
-        "waiting" => json!("m99"),
+        "waiting" | "message" => json!("m99"),
+        "was" if right.is_some_and(Value::is_string) => json!("Another"),
         "outdates" | "undoes" | "earlier" | "results" | "resultId" => json!("r99"),
         "waitedForBy" => json!("t99"),
         "leftOut" => json!("l99"),
@@ -2338,6 +2339,11 @@ fn tap_a_thread(taps: &mut Taps, place: &Place) {
     let route = "POST /api/threads/:id/messages";
     let told = taps.tap(route, &format!("{path}/messages"), &write);
     assert_eq!(told["newest"], 2, "sent twice, it is one message");
+    let route = "POST /api/threads/:id/messages/change";
+    let change = json!({ "message": "2", "was": "It was fast.", "text": "It was." });
+    taps.tap(route, &format!("{path}/messages/change"), &change);
+    let talk = taps.orchard.get(&format!("{path}/messages"));
+    assert_eq!(talk[1]["text"], "It was.");
     let stop = json!({ "generation": 1 });
     let ended = taps.tap("POST /api/threads/:id/stop", &format!("{path}/stop"), &stop);
     assert_eq!(ended["status"], "stopped");
@@ -2848,7 +2854,14 @@ finish
         "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
         "newest": 0,
     });
-    taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
+    let wrote = taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
+    let change = json!({ "message": wrote[0]["n"].to_string(), "was": "What is left?" });
+    let route = "POST /api/projects/:id/lead/messages/change";
+    let talk = taps.tap(route, &format!("{path}/change"), &change);
+    assert_eq!(
+        (&talk[0]["fate"]["state"], &talk[0]["text"]),
+        (&json!("taken_back"), &json!(""))
+    );
     tap_a_thread(&mut taps, &place);
     let path = format!("{question}/take");
     let take = json!({ "version": 2 });
@@ -2887,6 +2900,12 @@ finish
     let task = orchard.until_status(&id, BUILD, "stopped");
     let (path, body) = note(&task, BUILD, "And softer.");
     let task = orchard.tap(&path, &body);
+    let waits = phase(&task, BUILD)["waiting"].as_array().unwrap();
+    let noted = waits.iter().find(|one| one["text"] == "And softer.");
+    let change =
+        json!({ "message": noted.unwrap()["id"], "was": "And softer.", "text": "Softer." });
+    let route = "POST /api/phases/:id/notes/change";
+    let task = taps.tap(route, &format!("{path}/change"), &change);
     let (path, mut body) = resume(&task, BUILD);
     assert!(body["setAside"].is_string(), "{body}");
     // The result of a check may come in at any time, so the page leaves it out.

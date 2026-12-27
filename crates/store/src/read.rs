@@ -25,6 +25,7 @@ use crate::{
     initiatives::{asking, members},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
+    own_words::{Fate, note_fate},
     pauses::{self, For, PauseView},
     plugins::steered,
     projects::{Agent, budget_named, kind_named},
@@ -588,6 +589,8 @@ pub struct MessageView {
     pub outdated: bool,
     pub author: String,
     pub at: String,
+    /// What became of a note of the owner. `None` for everything else.
+    pub fate: Option<Fate>,
 }
 
 /// A question as its worker or the Lead put it.
@@ -1476,7 +1479,8 @@ async fn lead(
     .await?;
     let waiting = sqlx::query(
         "SELECT d.id, e.kind, e.artifact AS key, e.value, '' AS consequence,
-        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at FROM lead_queue q
+        '' AS ran_on, '' AS output, 0 AS outdated, e.author, e.at, NULL AS fate, d.given
+        FROM lead_queue q
         JOIN events e USING(space,seq) JOIN deliveries d USING(space,seq)
         WHERE q.space=? AND q.lead=? AND d.phase=q.lead ORDER BY q.seq",
     )
@@ -1989,7 +1993,7 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
 
 /// A check's result says nothing once the same check ended again for this phase. What a check
 /// printed is left out if another command ran under its name since.
-const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at,
+const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at, ", note_fate!(), ",
     coalesce(o.consequence,'') AS consequence, coalesce(k.output,'') AS output,
     iif(e.kind='check_changed',e.revision,'') AS ran_on, 0 AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
@@ -2008,7 +2012,7 @@ const WAITING: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e
         WHERE l.space=d.space AND l.phase=d.phase AND l.seq>d.seq
         AND n.connection IS NULL AND n.kind=e.kind AND n.key=e.key))
     AND e.connection IS NULL AND e.kind IN ('decision','interpretation','note','design','check_changed')
-    ORDER BY e.kind='check_changed', d.seq";
+    ORDER BY e.kind='check_changed', d.seq");
 
 const JOINED: &str = "SELECT j.*,
     EXISTS (SELECT 1 FROM results r WHERE r.space=j.space AND r.phase=j.phase
@@ -2021,7 +2025,10 @@ const JOINED: &str = "SELECT j.*,
 /// readable until the owner accepted a result of the worker that took it up, or of a later one. It
 /// does not come back if that result is reopened: it was fulfilled once, and the owner says what is
 /// wrong now. An answer that decides nothing any more is left out, and an old note is marked.
-const TAKEN_UP: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at,
+const TAKEN_UP: &str = concat!(
+    "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at, ",
+    note_fate!(),
+    ",
     coalesce(o.consequence,'') AS consequence, '' AS output, '' AS ran_on,
     e.kind='note' AND (d.generation<=p.redo_after OR e.revision<>(SELECT max(b.number)
         FROM publications b WHERE b.space=p.space AND b.task=p.task)) AS outdated
@@ -2038,7 +2045,8 @@ const TAKEN_UP: &str = "SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, 
             WHERE b.space=p.space AND b.task=p.task))
     AND NOT (e.kind='interpretation' AND EXISTS (SELECT 1 FROM answers n
         WHERE n.space=d.space AND n.request=e.artifact AND n.kind='decision'))
-    ORDER BY d.seq";
+    ORDER BY d.seq"
+);
 
 async fn with_files(
     tx: &mut SqliteConnection,
@@ -2225,6 +2233,10 @@ impl MessageView {
             outdated: row.try_get("outdated")?,
             author: row.try_get("author")?,
             at: row.try_get("at")?,
+            fate: match row.try_get("fate")? {
+                Some(fate) => Some(Fate::named(fate, row.try_get("given")?)),
+                None => None,
+            },
         })
     }
 }

@@ -441,6 +441,21 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
     }
 }
 
+fn fate(fate: store::Fate) -> Fate {
+    Fate {
+        state: match fate.state {
+            store::FateState::Waits => FateState::Waits,
+            store::FateState::Got => FateState::Got,
+            store::FateState::Read => FateState::Read,
+            store::FateState::Unsure => FateState::Unsure,
+            store::FateState::TakenBack => FateState::TakenBack,
+        },
+        may_change: fate.may_change,
+        may_take_back: fate.may_take_back,
+        at: fate.at,
+    }
+}
+
 pub fn talk(message: store::TalkView) -> LeadMessage {
     LeadMessage {
         n: message.seq,
@@ -456,6 +471,7 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             store::TalkState::WithLead => TalkState::WithLead,
             store::TalkState::Answered => TalkState::Answered,
         }),
+        fate: message.fate.map(fate),
         thread: message.thread.map(|with| WithThread {
             thread_id: with.thread,
             begins: with.begins,
@@ -856,9 +872,9 @@ fn phase(
         chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
-            .map(waiting)
+            .map(for_owner)
             .collect(),
-        taken_up: full.taken_up.iter().map(message).collect(),
+        taken_up: full.taken_up.iter().map(for_owner).collect(),
         handoff_blocked: full.blocked.map(|why| blocked(why).into()),
     }
 }
@@ -1141,11 +1157,13 @@ pub fn message(message: &store::MessageView) -> Message {
         text,
         at: message.at.clone(),
         check: None,
+        fate: None,
     }
 }
 
-/// The same for the owner's page, where a check says how it ended without a commit in front.
-fn waiting(message: &store::MessageView) -> Message {
+/// The same for the owner's page, where a check says how it ended without a commit in front, and a note
+/// what became of it.
+fn for_owner(message: &store::MessageView) -> Message {
     let check = (message.kind == CHECK_CHANGED).then(|| CheckNews {
         name: message.about.clone(),
         state: check_state(store::CheckState::named(&message.text)),
@@ -1154,6 +1172,7 @@ fn waiting(message: &store::MessageView) -> Message {
     });
     Message {
         check,
+        fate: message.fate.clone().map(fate),
         ..self::message(message)
     }
 }
@@ -2584,11 +2603,12 @@ mod tests {
             outdated: false,
             author: "orchard".into(),
             at: String::new(),
+            fate: None,
         };
         let agent = message(&ended);
         assert_eq!(agent.text, "Accessibility: fail, on commit cd7405edda12");
         assert_eq!(agent.check, None);
-        let check = waiting(&ended).check.unwrap();
+        let check = for_owner(&ended).check.unwrap();
         assert_eq!(
             (&*check.name, check.state),
             ("Accessibility", CheckState::Fail)
@@ -2611,6 +2631,7 @@ mod tests {
                 outdated,
                 author: "Drew".into(),
                 at: String::new(),
+                fate: None,
             })
             .text
         };

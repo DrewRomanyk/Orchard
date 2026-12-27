@@ -487,17 +487,16 @@ test("write to the Lead at work and at rest, always with the same button", async
   const mine = talk.getByRole("group", { name: "You" });
   await expect(talk).toContainText("The question about kept edits.");
   await expect(talk.getByText("The Lead").first()).toBeVisible();
-  // At work and with nothing written there is only Stop.
   await expect(stop!).toBeVisible();
-  await expect(send!).toHaveCount(0);
+  await expect(send!).toHaveAccessibleDescription("Write your message first.");
   await audit(page);
   await field.fill("  Look at the guide too.  ");
-  await expect(stop!).toHaveCount(0);
+  await expect(stop!).toBeVisible();
   await page.keyboard.press("Shift+Enter");
   await expect(field).toHaveValue("  Look at the guide too.  \n");
   if (test.info().project.name === "phone") await send!.click();
   else await page.keyboard.press("Enter");
-  await expect(mine.last()).toHaveText(/^Look at the guide too\.Waits in line · \d\d:\d\d$/);
+  await expect(mine.last()).toHaveText(/^Look at the guide too\.Waits in line · \d\d:\d\dChangeTake back$/);
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/lead/messages", body: { text: "Look at the guide too.", accountId: "acc-codex", generation: 4, working: true, newest: 2 } });
@@ -528,7 +527,7 @@ test("a message to the Lead that waits goes out without more words, and the page
   await orchard.open("projects/prj-pack/lead");
   const talk = page.getByRole("log");
   await expect(talk).toContainText(/It was stopped at .*\. You stopped it\./);
-  await expect(talk.getByRole("group", { name: "You" })).toContainText("Not read yet");
+  await expect(talk.getByRole("group", { name: "You" })).toContainText("Not read. The agent was stopped");
   await page.getByRole("button", { name: "Send it now" }).click();
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   expect(orchard.sent()).toHaveLength(1);

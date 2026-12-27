@@ -79,7 +79,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
       {/* What it does now stands above, and with it what it tried before. */}
       {(view.task.stage === "dropped" || ["result", "done", "left_out"].includes(phase.status)) && <Tried phase={phase} view={view} />}
       {result && <Result result={result} phase={phase} view={view} bar={bar} />}
-      {!above && view.task.stage !== "dropped" && <Notes phase={phase} />}
+      {!above && view.task.stage !== "dropped" && <Notes phase={phase} task={view.task} />}
       {!above && <Others of={view.task.requests.filter(({ phaseId }) => phaseId === phase.id)} task={view.task} />}
     </Made>
   );

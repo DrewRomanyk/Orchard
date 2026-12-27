@@ -20,6 +20,7 @@ import { isWaiting } from "./steps.ts";
 import { Agent } from "./Agent.tsx";
 import type { Knows } from "./models.ts";
 import type { Line, Partner } from "./Conversation.tsx";
+import { useWays } from "./Ways.tsx";
 
 // Where the owner writes to an agent. The Lead of a project and the agent of a thread go by the same rules, so there is
 // one piece of code for both.
@@ -96,9 +97,6 @@ export const ranAs = (run: Run | undefined) =>
 /** Until then the Host refuses another run. */
 export const CLEANS_UP = "Orchard still cleans up after the last run. That takes a moment.";
 
-/** What a message does while an agent works. The Host lets none finish that has not read it. */
-export const READS = <span className="px-2">It gets to this before it ends.</span>;
-
 /** The field that `Note` and `Tool` stand in, and whether a tap would send something. */
 const In = createContext({ id: "", ready: false });
 /** What the owner should know before a tap, such as what it costs. The button names those that `notesOf` finds. */
@@ -106,9 +104,9 @@ export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; childre
 export const notesOf = (id: string, account: Account | undefined, paused?: Paused) =>
   [account?.byUse !== undefined && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
 
-/** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. */
-export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, undo, waits = false, children }: {
-  undo?: () => void; waits?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text" | "told"> & { set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
+/** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. `ways` is the choice of what happens with them. */
+export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, undo, ways, waits = false, children }: {
+  ways?: ReactNode; undo?: () => void; waits?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text" | "told"> & { set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
@@ -120,6 +118,7 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
           if (text.trim() && !event.repeat) tap.current?.click();
         }} />
       {told !== undefined && !busy && <p className="px-2 text-sm">It is not known whether this arrived. If you send it again, it does not arrive twice. <button type="button" className="link" onClick={undo}>Change it</button></p>}
+      {ways}
       <div className="flex flex-wrap items-end gap-2 [&_.act]:ml-auto [&_.act]:justify-items-end">
         <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 text-sm text-muted-foreground"><In value={{ id, ready: waits || told !== undefined || text.trim() !== "" }}>{tools}</In></div>
         {children}
@@ -138,13 +137,14 @@ export const SEND = <><ArrowUp /><span className="sr-only">Send</span></>;
  */
 export function Composer({ to, talk, written, id, label, placeholder, tools, done, change, ...send }: {
   to: Answers; /** Absent until it is here. */ talk: Line[] | undefined; written: Written; id: string; label: string; placeholder: string; tools: ReactNode;
-} & Omit<Sending, "tap" | "focus">) {
-  const { set, told, tell, text } = written;
+} & Omit<Sending, "tap" | "focus" | "way">) {
+  const { set, told, tell } = written;
   const { troubles } = useContext(VoiceContext);
   const host = useHost();
   const unsure = useUnsure(to.talk);
   const sending = useSending(to.talk);
   const tap = useRef<HTMLButtonElement>(null);
+  const { off, ways } = useWays(send.payer.account);
   // The answer to a tap can be lost. What it wrote is then in the conversation, and nothing is left to send.
   const arrived = told !== undefined && !change.busy && talk?.some(({ n, from, text }) => from === "owner" && n > told.newest && text === told.text);
   useEffect(() => {
@@ -161,10 +161,10 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const below = send.without === undefined && send.thread === undefined;
   return (
     <section aria-label={`Write to the ${to.is}`}>
-      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={below && to.atWork ? <>{tools}{READS}</> : tools} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
+      <Field id={id} label={label} placeholder={placeholder} written={written} busy={change.busy} tap={tap} tools={tools} ways={to.atWork && ways} undo={() => { host.forget(to.talk); focusOn(id); }} waits={below && !to.atWork && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
-        {below && to.atWork && !text.trim() && !told ? <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />
-          : <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} {...(done && { done })} {...send} />}
+        {below && to.atWork && <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />}
+        <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} way={off} {...(done && { done })} {...send} />
       </Field>
     </section>
   );
@@ -175,7 +175,7 @@ function Stop({ to: { is, run, stop }, focus }: { to: Answers; focus: string }) 
   const change = useChange(undefined, true);
   const shown = useShown(run && { generation: run.generation }, { generation: "which run this is" });
   return (
-    <Act look="go" className={ROUND} change={change} shown={shown} onAct={(was) =>
+    <Act className={ROUND} change={change} shown={shown} onAct={(was) =>
       void change.send(stop.path, was, { say: `The ${is} was stopped`, focus, ...(stop.shows && { shows: stop.shows }) })}><Square className="fill-current" /><span className="sr-only">Stop</span></Act>
   );
 }
@@ -187,6 +187,8 @@ interface Sending {
   change: Change;
   tap: RefObject<HTMLButtonElement | null>;
   off?: string | undefined;
+  /** Why the words cannot go to an agent at work in the way that the owner chose. The choice says it already. */
+  way?: string | undefined;
   /** The ID of what says which files go out with it, if the agent gets any. */
   reads?: string | undefined;
   thread?: HandedOver;
@@ -201,7 +203,7 @@ interface Sending {
  * Sends the owner's message, and starts an agent with the same tap unless one is at work. Without words it only starts
  * one, for the messages that wait. Of all that can change meanwhile only another payer or reader stops a tap.
  */
-export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, reads, thread, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
+export function Send({ to, talk, payer, paused, written, focus, change, tap, off: not, way, reads, thread, without, done, next }: { to: Answers; talk: Line[]; written: Written } & Sending) {
   const { account } = payer;
   const { run, atWork } = to;
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
@@ -223,12 +225,12 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     thread: (was, now) => (idle || was?.newest === now?.newest ? undefined : "the thread, which has a new message"),
   });
   const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? without ?? "Write your message first."
-    : !starts ? undefined
+    : !starts ? way
     : (account && notReady(account)) ?? payer.off ?? not);
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text ? undefined : "Send it now";
   return (
-    <Act change={change} shown={shown} off={off} hush={idle} look="go" button={tap} {...(says ? { size: "sm" as const } : { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
+    <Act change={change} shown={shown} off={off} hush={idle || off !== undefined && off === way} look="go" button={tap} {...(says ? { size: "sm" as const } : { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
       about={[starts && notesOf(focus, account, paused), starts && reads, thread?.says].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;
@@ -239,7 +241,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       const over = () => written.tell(undefined);
       if (text) written.tell(told);
       void change.send<unknown, Body>(to.talk, told, {
-        say: starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} reads it before it ends`, shows: to.answers, focus, done: () => { over(); done?.(); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
+        say: starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); done?.(); }, refused: over, copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
       });
     }}>{says ?? SEND}</Act>
   );

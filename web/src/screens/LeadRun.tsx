@@ -13,7 +13,7 @@ export const leadChanged = (was: Terms, now: Terms) =>
 /** Without one, only what an earlier Lead wrote is left. */
 export const theLead = (project: Project["id"], lead: Lead | undefined): Answers => ({
   is: "Lead", talk: paths.read.leadTalk(project), answers: paths.read.leadTalk(project), log: paths.read.leadLog(project),
-  atWork: lead?.status === "working", run: lead?.run, stop: { path: `${paths.project(project)}/lead/stop` },
+  atWork: lead?.status === "working", run: lead?.run, stop: { path: `${paths.project(project)}/lead/stop` }, rewords: { path: `${paths.leadTalk(project)}/change`, shows: paths.read.leadTalk(project) },
 });
 
 /** Who pays for the Lead, shown inside the account dialog. */

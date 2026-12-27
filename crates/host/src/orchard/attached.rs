@@ -1139,6 +1139,7 @@ impl Orchard {
             (shown.pays, shown.reach) = (String::new(), String::new());
         }
         shown.starts = Starts::Ask;
+        shown.cannot.steer = "This plugin cannot pass on words while its agent works.".into();
         shown.risk = self.risk(&known);
         shown.plugin = Some(known.plugin.clone());
         // The account's ID stands for who is signed in. The plugin watches that, see decision 008.

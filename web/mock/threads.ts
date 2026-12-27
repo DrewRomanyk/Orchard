@@ -1,5 +1,6 @@
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import type { FolderRead, ReadAt, Refusal, Run, StartThread, Task, Thread, ThreadMessage, WriteInThread } from "../src/api/types.ts";
+import * as fates from "./fates.ts";
 
 type No = [error: Refusal["error"], message: string];
 
@@ -63,7 +64,7 @@ export class Threads {
   start({ text, accountId, asks }: Pick<StartThread, "text" | "accountId" | "asks">, reads?: FolderRead): KeptThread {
     const one: KeptThread = { id: `h${this.all.length + 1}`, talk: [], run: this.#run(0, accountId, asks), status: "working", seen: 0, ...(reads && { reads }) };
     this.all.push(one);
-    this.#says(one, { from: "owner", by: this.#owner, text: text.trim(), state: "waits" });
+    this.#says(one, { from: "owner", by: this.#owner, text: text.trim(), state: "waits", fate: fates.waits(true) });
     return one;
   }
 
@@ -76,7 +77,7 @@ export class Threads {
     if (body.text === undefined && (working || !talk.some(open))) return ["invalid", "Write a note, so the next worker knows why."];
     if (!working && one.isEnding)
       return ["blocked", "Orchard has not confirmed yet that the last run ended, so nothing was sent. If this takes longer than a minute, the end of its log says what may still run."];
-    if (body.text !== undefined) this.#says(one, { from: "owner", by: this.#owner, text: body.text.trim(), state: "waits" });
+    if (body.text !== undefined) this.#says(one, { from: "owner", by: this.#owner, text: body.text.trim(), state: "waits", fate: fates.waits() });
     if (!working) Object.assign(one, { status: "working", run: this.#run(run.generation, body.accountId, body.asks), ...(one.reads && at && { reads: { ...one.reads, at } }) });
     return undefined;
   }
@@ -109,18 +110,18 @@ export class Threads {
 
   /** Only an agent that looked has read what waits, some time after its start. */
   reads(one: KeptThread): void {
-    for (const message of one.talk) if (message.state === "waits") message.state = "with_lead";
+    for (const message of one.talk) if (message.state === "waits") { message.state = "with_lead"; fates.gets(message); }
   }
 
   /** It answers what it has read. */
   replies(one: KeptThread, text: string): void {
-    for (const message of one.talk) if (message.state === "with_lead") message.state = "answered";
+    for (const message of one.talk) if (message.state === "with_lead") { message.state = "answered"; fates.reads(message); }
     this.#says(one, { from: "agent", by: one.run.accountId, text, ...(one.reads && { read: one.reads.at }) });
   }
 
   /** Whatever has no answer then waits for the next run. */
   ends(one: KeptThread, ending: Run["ending"] & string, detail = ""): void {
-    for (const message of one.talk) if (message.state === "with_lead") message.state = "waits";
+    for (const message of one.talk) if (message.state === "with_lead") { message.state = "waits"; fates.leaves(message); }
     Object.assign(one.run, { endedAt: new Date().toISOString(), ending, ...(detail && { detail }) });
     one.status = ending === "finished" ? "idle" : "stopped";
   }

@@ -134,14 +134,14 @@ export function PhaseBody({ phase, view, except, result }: { phase: Phase; view:
       {phase.status === "result" && result}
       {!dropped && !asks && begins(phase) && <Begin phase={phase} view={view} />}
       {isRunning(phase) && !dropped && <AtWork phase={phase} view={view} />}
-      {!dropped && !begins(phase) && <Notes phase={phase} />}
+      {!dropped && !begins(phase) && <Notes phase={phase} task={task} />}
       <Others of={mine.filter((one) => one !== first && (!decided || one.state === "open"))} task={task} />
     </div>
   );
 }
 
 /** What the owner wrote for a worker, for as long as no worker has it. */
-export const Notes = ({ phase }: { phase: Phase }) => <Waiting phase={phase} title={isRunning(phase) ? "On its way to the worker"
+export const Notes = ({ phase, task }: { phase: Phase; task: Task }) => <Waiting phase={phase} task={task} title={isRunning(phase) ? "On its way to the worker"
   : phase.status === "done" ? "Only if you reopen this phase, its next worker gets this"
   : phase.status === "left_out" ? "Only if this phase comes back, its next worker gets this" : "Waiting for the next worker"} />;
 

@@ -17,20 +17,24 @@ import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, joinMessages, overlaps, prepend } from "./history.ts";
 import { Agent } from "./Agent.tsx";
 import { beside, inShort, isWaiting, named, reaches, read, rows, tally, within, type Did as Done, type Row } from "./steps.ts";
+import { Became, Reword, type Rewords } from "./Own.tsx";
 import { Chunks, Message, Opened, titleOf, Work } from "./Steps.tsx";
 import { Time } from "./Time.tsx";
 
 // What an agent and the owner wrote, with what the agent did in between: in a thread, with a project's Lead, and without a
 // field as the log of a task's phase. See docs/decisions/017-threads.md.
 
-export type Line = LeadMessage | ThreadMessage;
+/** A note to the worker of a task has an ID and no number. */
+export type Line = (LeadMessage | ThreadMessage) & { id?: string };
 
 /** With whom the owner writes, or whose log this is. */
 export interface Partner {
   is: "Lead" | "agent" | "worker";
   log: Read<LogLine[]>;
-  /** Absent for a worker, who does not talk with the owner. */
+  /** Absent for a worker, who answers with its work. */
   talk?: Read<Line[]>;
+  /** Where the owner changes a message that nobody got yet. */
+  rewords?: Rewords;
   atWork: boolean;
   run: Run | undefined;
   /** The runs before it, if the Host names them. */
@@ -65,9 +69,10 @@ function useHistory(path: Read<Line[]> | undefined, live: Line[]) {
   // Only the newest messages say how they stand now. What an older one said may be over.
   const said = useMemo(() => {
     const now = new Set(live);
-    return all.map((one): Line => (now.has(one) || one.state === undefined ? one : { ...one, state: "answered" }));
+    return all.map((one): Line => (now.has(one) || one.state === undefined ? one : { ...one, state: "answered", ...(one.fate && { fate: { ...one.fate, state: one.fate.state === "taken_back" ? "taken_back" : "read", mayChange: false, mayTakeBack: false } }) }));
   }, [all, live]);
-  return { all: said, begins: begins || path === undefined, older };
+  // Notes to a worker have no older ones, and one that is gone was taken back.
+  return { all: path === undefined ? live : said, begins: begins || path === undefined, older };
 }
 
 /** `foot` is where the owner writes. `opened` shows at once what the newest run did. `fromTop` begins there and not at the end. */
@@ -119,7 +124,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
               </Stays>
               {atWork && <p aria-live="off" className="flex items-center gap-2 py-1.5 text-sm text-muted-foreground"><span className="text-working"><Glyph state="working" /></span><span className="truncate"><Working run={run} all={last?.kind === "work" && last.live ? last.all : undefined} /></span></p>}
               {!list.length && !atWork && !waiting.length && <p className="text-muted-foreground">Nothing yet.</p>}
-              {waiting.map((one) => <Owner key={one.n} message={one} waits={atWork ? "Waits in line" : "Not read yet"} />)}
+              {waiting.map((one) => <Owner key={one.id ?? one.n} message={one} to={to} />)}
             </div>
             {room.length > 0 && (
               <Fold open={run?.ending === "failed" || run?.ending === "lost"} title={`What the program in the closed room printed (${allLines ? "" : "the last "}${count(room.length, "line")})`}>
@@ -195,7 +200,7 @@ function Older({ load, byItself }: { load: () => Promise<boolean>; byItself: boo
 function OneRow({ row, to, accounts, project, opened, newest, alone }: { row: Row<Line>; to: Partner; accounts: Account[] | undefined; project: string | undefined; opened: boolean; newest: boolean; alone: boolean }) {
   const { run } = to;
   switch (row.kind) {
-    case "owner": return <Owner message={row.message} />;
+    case "owner": return <Owner message={row.message} to={to} />;
     // Below another worker it stays, or its words would look like theirs.
     case "who": return alone && row.run !== undefined && row.run === to.namedElsewhere ? null : <Who row={row} to={to} accounts={accounts} newest={newest} />;
     case "said": return <Message text={row.text} at={row.at} />;
@@ -231,14 +236,18 @@ function Did({ row, to: { run, atWork, log }, opened }: { row: DidRow; to: Partn
   );
 }
 
-function Owner({ message, waits }: { message: Line; waits?: string }) {
+function Owner({ message, to: { atWork, run, rewords } }: { message: Line; to: Partner }) {
+  const { fate } = message;
+  const waits = isWaiting(message);
+  if (fate?.state === "taken_back") return <p role="group" aria-label="You" className="justify-self-end pt-5 pb-3 text-right text-sm text-muted-foreground">You took a message back · <Time at={message.at} /></p>;
   return (
     <div role="group" aria-label="You" className="grid justify-items-end gap-0.5 pt-5 pb-3">
       <div className={`grid max-w-4/5 gap-1 rounded-lg rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
         <p><Inert text={message.text} /></p>
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
       </div>
-      <p className="text-sm text-muted-foreground">{waits !== undefined && `${waits} · `}<Time at={message.at} /></p>
+      <p className="text-sm text-muted-foreground">{fate ? <><Became fate={fate} written={message.at} run={run} atWork={atWork} /> · </> : waits && `${atWork ? "Waits in line" : "Not read yet"} · `}<Time at={message.at} /></p>
+      {fate && rewords && <Reword message={message.id ?? `${message.n}`} text={message.text} fate={fate} to={rewords} />}
     </div>
   );
 }

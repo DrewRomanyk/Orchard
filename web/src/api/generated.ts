@@ -104,6 +104,7 @@ export type Account = {
    * `by_use` is there.
    */
   starts: Starts,
+  cannot: Cannot,
   why?: string,
   /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
   asking?: boolean,
@@ -882,6 +883,17 @@ export type CameFrom = {
   begins: string,
 };
 
+/**
+ * Why the owner cannot do these with their words while an agent on this account works. The words can
+ * always wait until it has finished what it does then, and the owner can always stop it.
+ */
+export type Cannot = {
+  /** The agent reads them at its next step and goes on with its work. */
+  steer: string,
+  /** It ends what it does and goes on with them, in the same conversation. */
+  interrupt: string,
+};
+
 /** All of it replaces what was there. */
 export type ChangeInitiative = {
   requestId: string,
@@ -911,6 +923,20 @@ export type ChangeProject = {
   checks: Array<CheckCommand>,
   /** The settings on screen before the change. */
   was: SettingsShown,
+};
+
+/**
+ * The owner changes what they wrote to an agent, or takes it back. It starts nothing. Refused from
+ * the moment on that an agent got it.
+ */
+export type ChangeWords = {
+  requestId: string,
+  /** `Message.id`, or `n` of a message to a Lead or in a thread, as text. */
+  message: string,
+  /** Its text on screen. */
+  was: string,
+  /** Left out, it is taken back. */
+  text?: string,
 };
 
 export type Changed = {
@@ -1358,6 +1384,29 @@ export type FailedCheck = {
   attempt: number,
   output: string,
 };
+
+export type Fate = {
+  state: FateState,
+  /**
+   * `ChangeWords` can give them another wording. Nobody got them yet, and they are not the reason
+   * of a decision.
+   */
+  mayChange: boolean,
+  /** The same call can take them back. Not the first ones of a thread. */
+  mayTakeBack: boolean,
+  /** When an agent got them last. Absent if none did, or if that was before Orchard wrote it down. */
+  at?: string,
+};
+
+/**
+ * What became of the owner's words to an agent, as far as anybody can say.
+ * - `waits`: no agent got them.
+ * - `got`: the agent at work asked for its messages and got them. It did not say more yet.
+ * - `read`: an agent answered them, or marked them as handled.
+ * - `unsure`: an agent got them and ended without a word about them. The next one gets them again.
+ * - `taken_back`: the owner took them back before any agent got them. Their text is empty.
+ */
+export type FateState = "waits" | "got" | "read" | "unsure" | "taken_back";
 
 /** What a worker or the Lead reported about its tools, its skills or Orchard itself. */
 export type Feedback = {
@@ -2124,6 +2173,8 @@ export type LeadMessage = {
    * `waits` needs a tap.
    */
   state?: TalkState,
+  /** Only for the owner's. */
+  fate?: Fate,
   /** Only for the owner's: the thread that they handed over with it. */
   thread?: WithThread,
 };
@@ -2356,6 +2407,8 @@ export type Message = {
    * names no commit. `text` is for agents and does.
    */
   check?: CheckNews,
+  /** Only for a note, and only on the owner's page. */
+  fate?: Fate,
 };
 
 /** `artifact` is news of a linked artifact, in the words of its kind and of others. */
@@ -4329,7 +4382,7 @@ export type TakeUpTask = {
 
 /**
  * `waits` is for the Lead's next look or its next run, so a Lead at work did not read it yet.
- * `with_lead` means that the run that goes on has read it.
+ * `with_lead` means that the run that goes on got it. One that the owner took back is `answered`.
  */
 export type TalkState = "waits" | "with_lead" | "answered";
 
@@ -4534,8 +4587,10 @@ export type ThreadMessage = {
   by: string,
   at: string,
   text: string,
-  /** Only for the owner's. `with_lead` means that the agent at work has read it. */
+  /** Only for the owner's. `with_lead` means that the agent at work got it. */
   state?: TalkState,
+  /** Only for the owner's. */
+  fate?: Fate,
   /** Only for an agent's, in a thread that reads a folder: what it had of it. */
   read?: ReadAt,
 };
@@ -5004,7 +5059,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
@@ -5070,6 +5125,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Evidence: { file: "EvidenceFile", before: "EvidenceFile", chart: "Chart" },
   EvidenceFile: { sort: "EvidenceSort" },
   EvidenceSort: ["picture", "video", "text", "table", "data", "page"],
+  Fate: { state: "FateState" },
+  FateState: ["waits", "got", "read", "unsure", "taken_back"],
   FieldType: ["number", "choice", "time", "yes_no", "text", "long_text", "link"],
   FileChange: { becomes: "FileKind" },
   FileHolds: ["ordinary", "program", "link", "submodule"],
@@ -5106,7 +5163,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Kinds: { refused: "Refused", attached: "Kind" },
   LatestStep: { kind: "LogKind" },
   Lead: { status: "LeadStatus", waiting: "Message", asks: "Asks", run: "Run" },
-  LeadMessage: { from: "With", state: "TalkState", thread: "WithThread" },
+  LeadMessage: { from: "With", state: "TalkState", fate: "Fate", thread: "WithThread" },
   LeadOffer: { with: "With" },
   LeadShown: { asks: "Asks" },
   LeadStatus: ["idle", "working", "stopped"],
@@ -5119,7 +5176,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LogLine: { kind: "LogKind", step: "AgentStep" },
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
-  Message: { kind: "MessageKind", check: "CheckNews" },
+  Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
   NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
@@ -5224,7 +5281,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
   Thread: { status: "LeadStatus", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
-  ThreadMessage: { from: "Speaker", state: "TalkState", read: "ReadAt" },
+  ThreadMessage: { from: "Speaker", state: "TalkState", fate: "Fate", read: "ReadAt" },
   Tone: ["good", "warn", "bad"],
   ToolAnswer: { account: "Account" },
   Trial: { check: "CheckCommand", state: "CheckState" },

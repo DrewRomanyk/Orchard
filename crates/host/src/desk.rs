@@ -219,6 +219,8 @@ desk! {
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
+        /// What the owner wrote and no agent got yet gets another wording, or is taken back.
+        change_words_to_lead(owner: &str, project: &str, change: ChangeWords) -> Vec<LeadMessage>;
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
@@ -232,6 +234,7 @@ desk! {
         resume(owner: &str, phase: &str, resume: Continue) -> Task;
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
         add_note(owner: &str, phase: &str, note: Note) -> Task;
+        change_note(owner: &str, phase: &str, change: ChangeWords) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         take_result(owner: &str, phase: &str, take: TakeResult) -> Task;
@@ -258,6 +261,7 @@ desk! {
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
         start_thread(owner: &str, start: StartThread) -> Thread;
         write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
+        change_words_in_thread(owner: &str, thread: &str, change: ChangeWords) -> Thread;
         stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
         /// Its answers are read up to this message.
         see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;

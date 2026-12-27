@@ -465,7 +465,8 @@ pub(crate) async fn read_for_lead(
         let same = handed.iter().filter(|one| one.thread == with.thread);
         let newest = same.map(|one| one.newest).max();
         let rows: Vec<Line> = sqlx::query_as(&format!(
-            "{} WHERE m.space=?1 AND {} AND m.seq<=?3 ORDER BY m.seq DESC",
+            "{} WHERE m.space=?1 AND {} AND m.seq<=?3 AND m.answer IS NOT m.seq
+            ORDER BY m.seq DESC",
             Talk::Thread.lines(),
             Talk::Thread.whose(),
         ))

@@ -114,7 +114,7 @@ test("a message to an agent at work starts nothing, and one that it left starts 
   expect(orchard.mock.thread("h1").run.generation).toBe(2);
 
   died(orchard, "h1");
-  await expect(page.getByText("Not read yet")).toHaveCount(2);
+  await expect(page.getByText("Not read. The agent lost contact")).toHaveCount(2);
   await expect((await sidebar(page)).getByRole("link", { name: /^Home/ })).toHaveText("Home9");
   await expect(await row(page, "h1")).toHaveAccessibleName(/^Should a finished task still show its log\? ?, your message waits$/);
   await closeDrawer(page);
@@ -206,7 +206,7 @@ test("the owner stops an agent, and what they wrote waits", async ({ page, orcha
   orchard.mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
   await orchard.open("threads/h3");
   await stop(page).click();
-  await expect(page.getByText("Not read yet")).toBeVisible();
+  await expect(page.getByText("Not read. The agent was stopped")).toBeVisible();
   expect(sentTo(orchard, "/h3/stop")).toEqual([expect.objectContaining({ generation: 1 })]);
 });
 

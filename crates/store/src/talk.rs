@@ -12,6 +12,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Lead, allow_time, end_overdue, may_act},
+    own_words::Fate,
     pauses::{For, is_same},
     projects::dispatch,
     threads::{ReadAt, hand_over, read_for_lead},
@@ -90,6 +91,8 @@ pub struct TalkView {
     pub read: Option<ReadAt>,
     /// What the owner handed to the Lead with this.
     pub thread: Option<WithThread>,
+    /// What became of the owner's words. `None` for what a Lead wrote.
+    pub fate: Option<Fate>,
 }
 
 /// What came of a Lead's message to the owner.
@@ -123,7 +126,7 @@ impl Talk {
         })
     }
 
-    fn table(self) -> &'static str {
+    pub(crate) fn table(self) -> &'static str {
         match self {
             Self::Lead => "lead_messages",
             Self::Thread => "thread_messages",
@@ -150,12 +153,25 @@ impl Talk {
             }
             Self::Thread => "f.branch, f.version, NULL, NULL, NULL",
         };
+        let first = match self {
+            Self::Lead => "",
+            Self::Thread => {
+                "WHEN m.seq=(SELECT min(b.seq) FROM thread_messages b
+                    WHERE b.space=m.space AND b.phase=m.phase) THEN 'begins'"
+            }
+        };
         format!(
-            "SELECT m.seq, m.written_by, m.says, m.at, CASE
+            "SELECT m.seq, m.written_by, iif(m.answer IS m.seq,'',m.says), m.at, CASE
                 WHEN m.speaker<>'owner' THEN NULL
                 WHEN m.answer IS NOT NULL THEN 'answered'
                 WHEN w.state='active' THEN 'with_lead'
-                ELSE 'waits' END, {what}
+                ELSE 'waits' END, {what}, CASE
+                WHEN m.speaker<>'owner' THEN NULL
+                WHEN m.answer=m.seq THEN 'taken_back'
+                WHEN m.answer IS NOT NULL THEN 'read'
+                WHEN w.state='active' THEN 'got'
+                WHEN m.generation IS NOT NULL THEN 'unsure'
+                {first} ELSE 'waits' END, m.given
             FROM {table} m LEFT JOIN workers w ON w.space=m.space AND w.phase=m.phase
                 AND w.generation=m.generation{more}"
         )
@@ -181,10 +197,12 @@ pub(crate) type Row = (
     Option<String>,
     Option<i64>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 pub(crate) fn view(row: Row) -> TalkView {
-    let (seq, by, says, at, state, branch, commit, thread, newest, begins) = row;
+    let (seq, by, says, at, state, branch, commit, thread, newest, begins, fate, given) = row;
     TalkView {
         seq,
         by,
@@ -203,6 +221,7 @@ pub(crate) fn view(row: Row) -> TalkView {
             begins: one_line(&begins).into(),
             newest,
         }),
+        fate: fate.map(|fate| Fate::named(&fate, given)),
     }
 }
 
@@ -464,7 +483,8 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(&format!(
-            "UPDATE {table} SET generation=?1 WHERE space=?2 AND phase=?3
+            "UPDATE {table} SET generation=?1, given=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+            WHERE space=?2 AND phase=?3
             AND speaker='owner' AND answer IS NULL AND seq<=?4 AND generation IS NOT ?1",
         ))
         .bind(lead.generation)
@@ -475,7 +495,8 @@ impl Store {
         .await?;
         allow_time(&mut tx, lead).await?;
         let all: i64 = sqlx::query_scalar(&format!(
-            "SELECT count(*) FROM {table} WHERE space=? AND phase=? AND seq<=?",
+            "SELECT count(*) FROM {table} WHERE space=? AND phase=? AND seq<=?
+            AND answer IS NOT seq",
         ))
         .bind(&lead.space)
         .bind(&lead.phase)
@@ -486,7 +507,7 @@ impl Store {
             "{lines} WHERE m.space=?1 AND m.phase=?2 AND m.seq<=?4
             AND ((m.speaker='owner' AND m.answer IS NULL)
                 OR m.seq IN (SELECT seq FROM {table} WHERE space=?1 AND phase=?2
-                    AND seq<=?4 ORDER BY seq DESC LIMIT ?3))
+                    AND seq<=?4 AND answer IS NOT seq ORDER BY seq DESC LIMIT ?3))
             ORDER BY m.seq"
         ))
         .bind(&lead.space)

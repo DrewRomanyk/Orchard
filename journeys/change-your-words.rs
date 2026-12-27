@@ -1,0 +1,574 @@
+//! What becomes of the owner's words to an agent, and until when they can change them or take them
+//! back: in a thread, with a project's Lead and with whoever works on a task. Each case runs over real
+//! connections to one SQLite file. The Host and its agents are stand-ins.
+
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod desk;
+
+use desk::*;
+use orchard_store::{
+    Change, Decide, Ending, Fate, FateState, Finds, Handed, LeadStatus, MessageView, OwnWords,
+    Progress, Receiver, Refusal, Saving, Store, TalkShown, TalkView, Tapped, UpTo, Verdict, Word,
+    Worker,
+};
+use sqlx::Result;
+
+const EMPTY: Finds<'_> = Finds {
+    base: "empty",
+    reads: None,
+};
+
+fn to_waits(fate: &Fate) -> (FateState, bool, bool) {
+    (fate.state, fate.may_change, fate.may_take_back)
+}
+
+const WAITS: (FateState, bool, bool) = (FateState::Waits, true, true);
+
+struct InThread {
+    desk: Desk,
+    id: String,
+    agent: Worker,
+}
+
+impl InThread {
+    async fn begin(says: &str) -> Result<Self> {
+        let desk = Desk::open().await?;
+        let start = (desk.store).start_thread(tap(), says, None, "empty", order());
+        let (id, handed) = done(start.await?);
+        Ok(Self {
+            desk,
+            id,
+            agent: handed.worker,
+        })
+    }
+
+    async fn write(&self, tap: orchard_store::Tap<'_>, says: Option<&str>) -> Result<i64> {
+        self.write_as(tap, says, self.shown().await?).await?;
+        Ok(self.shown().await?.newest)
+    }
+
+    async fn write_as(
+        &self,
+        tap: orchard_store::Tap<'_>,
+        says: Option<&str>,
+        shown: TalkShown,
+    ) -> Result<Tapped<Option<Handed>>> {
+        let store = &self.desk.store;
+        (store.write_in_thread(tap, &self.id, says, shown, EMPTY, order())).await
+    }
+
+    async fn shown(&self) -> Result<TalkShown> {
+        let view = self.desk.store.thread("home", &self.id).await?.unwrap();
+        Ok(TalkShown {
+            generation: view.run.generation,
+            working: view.status == LeadStatus::Working,
+            newest: view.newest,
+        })
+    }
+
+    fn change<'a>(&'a self, message: i64, was: &'a str, says: Option<&'a str>) -> Change<'a> {
+        Change {
+            of: OwnWords::Thread(&self.id),
+            message,
+            was,
+            says,
+        }
+    }
+
+    async fn changes(&self, message: i64, was: &str, says: Option<&str>) -> Result<Tapped<()>> {
+        let change = self.change(message, was, says);
+        self.desk.store.change_words(tap(), change).await
+    }
+
+    async fn line(&self, seq: i64) -> Result<TalkView> {
+        let lines = (self.desk.store).thread_before("home", &self.id, None, 50);
+        let line = lines.await?.into_iter().find(|line| line.seq == seq);
+        Ok(line.unwrap())
+    }
+
+    async fn fate(&self, seq: i64) -> Result<Fate> {
+        Ok(self.line(seq).await?.fate.unwrap())
+    }
+
+    /// What the agent reads now.
+    async fn reads(&self, agent: &Worker) -> Result<Vec<String>> {
+        let talk = self.desk.store.talk_for_lead(agent, 20).await?.unwrap();
+        assert_eq!(talk.left_out, 0);
+        Ok(talk.lines.into_iter().map(|line| line.says).collect())
+    }
+
+    async fn is_over(&self, agent: &Worker) -> Result<()> {
+        let store = &self.desk.store;
+        assert!(store.end_run(agent, Ending::Failed, "", None).await?);
+        assert!(store.confirm_stopped(agent).await?);
+        store.set_aside(agent, None).await?;
+        Ok(())
+    }
+}
+
+/// An agent gets the last wording and only that. From then on nothing changes any more.
+#[tokio::test]
+async fn words_can_change_until_an_agent_gets_them() -> Result<()> {
+    let thread = InThread::begin("Why is it slow?").await?;
+    let first = thread.shown().await?.newest;
+    let second = thread.write(tap(), Some("Look at the cash.")).await?;
+    assert_eq!(to_waits(&thread.fate(second).await?), WAITS);
+    assert_eq!(thread.fate(second).await?.at, None);
+
+    let wrong = [
+        (second, "Something else", Some("New"), Refusal::Outdated),
+        (second, "Look at the cash.", Some(" "), Refusal::NoteNeeded),
+        (99, "Look at the cash.", Some("New"), Refusal::Missing),
+    ];
+    for (message, was, says, why) in wrong {
+        let refused = thread.changes(message, was, says).await?;
+        assert_eq!(refused, why.into(), "{message} {was}");
+    }
+    let once = named("once");
+    let change = thread.change(second, "Look at the cash.", Some(" Look at the cache. "));
+    let store = &thread.desk.store;
+    let cursor = store.changes("home", None).await?.cursor;
+    done(store.change_words(once, change).await?);
+    assert_eq!(
+        store.change_words(once, change).await?,
+        Tapped::Repeat(thread.id.clone())
+    );
+    let other = thread.change(second, "Look at the cash.", Some("Another"));
+    let other = store.change_words(once, other).await?;
+    assert_eq!(other, Refusal::Conflict.into());
+    let told = store.changes("home", Some(cursor)).await?.threads;
+    assert!(told.contains(&thread.id), "every open page hears of it");
+    // A page that still shows the first wording decides nothing.
+    let late = thread.changes(second, "Look at the cash.", None).await?;
+    assert_eq!(late, Refusal::Outdated.into());
+
+    let read = thread.reads(&thread.agent).await?;
+    assert_eq!(read, ["Why is it slow?", "Look at the cache."]);
+    let got = thread.fate(second).await?;
+    assert_eq!(to_waits(&got), (FateState::Got, false, false));
+    let at = got.at.expect("it says when");
+    for (message, was) in [(first, "Why is it slow?"), (second, "Look at the cache.")] {
+        for says in [Some("New"), None] {
+            let refused = thread.changes(message, was, says).await?;
+            assert_eq!(refused, Refusal::AlreadyGiven.into(), "{message} {says:?}");
+        }
+    }
+    // It asks again and gets the same, and the time stays the one when it got it first.
+    assert_eq!(thread.reads(&thread.agent).await?, read);
+    assert_eq!(thread.fate(second).await?.at, Some(at));
+    let reply = store.reply_to_owner(&thread.agent, "a", second, "The cache.");
+    reply.await?;
+    let read = thread.fate(second).await?;
+    assert_eq!(to_waits(&read), (FateState::Read, false, false));
+    let refused = thread.changes(second, "Look at the cache.", None).await?;
+    assert_eq!(refused, Refusal::AlreadyGiven.into());
+    Ok(())
+}
+
+/// What was taken back reaches nobody, holds back nobody and does not come back, also not with the tap
+/// that wrote it.
+#[tokio::test]
+async fn words_that_were_taken_back_reach_nobody() -> Result<()> {
+    let thread = InThread::begin("Why is it slow?").await?;
+    let store = &thread.desk.store;
+    let first = thread.shown().await?.newest;
+    let kept = thread.changes(first, "Why is it slow?", None).await?;
+    assert_eq!(kept, Refusal::ThreadBegins.into(), "or it would be empty");
+    let begins = to_waits(&thread.fate(first).await?);
+    assert_eq!(begins, (FateState::Waits, true, false));
+    done(
+        thread
+            .changes(first, "Why is it slow?", Some("Why so slow?"))
+            .await?,
+    );
+    thread.reads(&thread.agent).await?;
+    let reply = store.reply_to_owner(&thread.agent, "a", first, "The cache.");
+    reply.await?;
+
+    let (shown, once) = (thread.shown().await?, named("words"));
+    let wrote = thread.write_as(once, Some("My secret"), shown).await?;
+    assert_eq!(done(wrote), None);
+    let second = thread.shown().await?.newest;
+    let after = store.standing(&thread.agent).await?.unwrap().after;
+    let saving = Saving {
+        after,
+        files: "empty",
+        handled: &[],
+        note: "",
+    };
+    let held = store.finish_lead(&thread.agent, saving).await?;
+    assert_eq!(held, Progress::OwnerWaits);
+    done(thread.changes(second, "My secret", None).await?);
+    let twice = thread.changes(second, "", None).await?;
+    assert_eq!(twice, Refusal::Outdated.into());
+
+    // The page keeps its place, so what the owner writes next is about what they see.
+    let line = thread.line(second).await?;
+    assert_eq!(line.says, "");
+    let gone = to_waits(line.fate.as_ref().unwrap());
+    assert_eq!(gone, (FateState::TakenBack, false, false));
+    assert_eq!(thread.shown().await?.newest, second);
+    let again = thread.write_as(once, Some("My secret"), shown).await?;
+    assert_eq!(again, Tapped::Repeat(thread.id.clone()));
+    let view = store.thread("home", &thread.id).await?.unwrap();
+    assert_eq!(view.waits, None, "it asks for no tap");
+    let read = thread.reads(&thread.agent).await?;
+    assert_eq!(read, ["Why so slow?", "The cache."]);
+    let answered = store.reply_to_owner(&thread.agent, "b", second, "Hm.");
+    assert_eq!(answered.await?, orchard_store::LeadSaid::NotAsked);
+    let saved = store.finish_lead(&thread.agent, saving).await?;
+    assert!(matches!(saved, Progress::Saved(_)), "{saved:?}");
+    Ok(())
+}
+
+/// An agent that got a message can end before it says anything about it. Then nobody knows whether it
+/// read it, and that is what the page says. The next one gets it again, and only a tap starts that one.
+#[tokio::test]
+async fn nobody_says_that_an_agent_read_what_it_only_got() -> Result<()> {
+    let thread = InThread::begin("One").await?;
+    let first = thread.shown().await?.newest;
+    thread.reads(&thread.agent).await?;
+    let second = thread.write(tap(), Some("Two")).await?;
+    let got = thread.fate(first).await?;
+    thread.is_over(&thread.agent).await?;
+
+    let unsure = thread.fate(first).await?;
+    assert_eq!(to_waits(&unsure), (FateState::Unsure, false, false));
+    assert_eq!(unsure.at, got.at);
+    let refused = thread.changes(first, "One", Some("Other")).await?;
+    assert_eq!(refused, Refusal::AlreadyGiven.into(), "it can have read it");
+    assert_eq!(to_waits(&thread.fate(second).await?), WAITS);
+    assert_eq!(thread.shown().await?.generation, 1, "nothing started");
+
+    // The owner can still change what nobody got, and it is for the next one.
+    done(thread.changes(second, "Two", Some("Two or three")).await?);
+    let shown = thread.shown().await?;
+    let next = done(thread.write_as(tap(), None, shown).await?).unwrap();
+    let read = thread.reads(&next.worker).await?;
+    assert_eq!(read, ["One", "Two or three"]);
+    let again = thread.fate(first).await?;
+    assert_eq!(again.state, FateState::Got);
+    assert!(again.at >= got.at, "the time of the last one that got it");
+    Ok(())
+}
+
+/// A thread that came with a message goes back together with it.
+#[tokio::test]
+async fn a_message_to_the_lead_goes_back_with_the_thread_it_handed_over() -> Result<()> {
+    let thread = InThread::begin("Why is it slow?").await?;
+    let store = &thread.desk.store;
+    let project = &thread.desk.project;
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let write = async |says, with, shown| {
+        let word = Word { says, thread: with };
+        let wrote = store.write_to_lead(tap(), project, Some(word), shown, "base", order());
+        wrote.await
+    };
+    let up_to = UpTo {
+        thread: &thread.id,
+        newest: thread.shown().await?.newest,
+    };
+    let lead = done(write("Plan it", None, TalkShown::default()).await?).unwrap();
+    let one = store.talk_before("home", project, None, 9).await?[0].seq;
+    let shown = TalkShown {
+        generation: lead.worker.generation,
+        working: true,
+        newest: one,
+    };
+    done(write("Do this", Some(up_to), shown).await?);
+    let two = store.talk_before("home", project, None, 9).await?[1].seq;
+    let change = |message, was, says| Change {
+        of: OwnWords::Lead(project),
+        message,
+        was,
+        says,
+    };
+    // Each talk knows only its own.
+    let other = Change {
+        of: OwnWords::Lead("elsewhere"),
+        ..change(two, "Do this", None)
+    };
+    let missing = store.change_words(tap(), other).await?;
+    assert_eq!(missing, Refusal::Missing.into());
+    let handed = async || store.thread("home", &thread.id).await;
+    assert_eq!(handed().await?.unwrap().handed_to.len(), 1);
+    let taken = store.change_words(tap(), change(two, "Do this", None));
+    done(taken.await?);
+    assert!(handed().await?.unwrap().handed_to.is_empty());
+    let line = &store.talk_before("home", project, None, 9).await?[1];
+    assert_eq!((&*line.says, &line.thread), ("", &None));
+    let change = store.change_words(tap(), change(one, "Plan it", Some("Plan it well")));
+    done(change.await?);
+    let talk = store.talk_for_lead(&lead.worker, 20).await?.unwrap();
+    assert!(talk.threads.is_empty());
+    let says: Vec<_> = talk.lines.iter().map(|line| &*line.says).collect();
+    assert_eq!(says, ["Plan it well"], "also the first one can change");
+    Ok(())
+}
+
+struct OnTask {
+    desk: Desk,
+    task: String,
+    phase: String,
+}
+
+impl OnTask {
+    async fn begin() -> Result<Self> {
+        let desk = Desk::open().await?;
+        let task = desk.ready("Bells").await?;
+        let phase = desk.phases(&task).await?[0].0.clone();
+        Ok(Self { desk, task, phase })
+    }
+
+    async fn note(&self, says: &str, generation: i64, working: bool) -> Result<i64> {
+        let receiver = Receiver {
+            generation,
+            working,
+            outdates: None,
+        };
+        done((self.desk.store.note(tap(), &self.phase, says, 1, receiver)).await?);
+        Ok(self.messages().await?.0.last().unwrap().id)
+    }
+
+    /// Those that wait, and those that were handled.
+    async fn messages(&self) -> Result<(Vec<MessageView>, Vec<MessageView>)> {
+        let view = self.desk.store.task("home", &self.task).await?.unwrap();
+        let phase = view.phases.into_iter().next().unwrap();
+        Ok((phase.waiting, phase.taken_up))
+    }
+
+    async fn change(&self, id: i64, was: &str, says: Option<&str>) -> Result<Tapped<()>> {
+        let change = Change {
+            of: OwnWords::Phase(&self.phase),
+            message: id,
+            was,
+            says,
+        };
+        self.desk.store.change_words(tap(), change).await
+    }
+
+    async fn fate(&self) -> Result<(FateState, bool, bool)> {
+        let (waiting, taken) = self.messages().await?;
+        let one = waiting.first().or(taken.first()).unwrap();
+        Ok(to_waits(one.fate.as_ref().unwrap()))
+    }
+
+    async fn gets(&self, worker: &Worker) -> Result<Vec<String>> {
+        let batch = self.desk.store.lease(worker, order().policy).await?;
+        let messages = batch.unwrap().messages.into_iter();
+        Ok(messages.map(|message| message.value).collect())
+    }
+}
+
+fn save(handled: &[i64], after: i64) -> Saving<'_> {
+    Saving {
+        after,
+        files: "files",
+        note: "",
+        handled,
+    }
+}
+
+#[tokio::test]
+async fn a_note_can_change_until_the_worker_gets_it() -> Result<()> {
+    let on = OnTask::begin().await?;
+    let store = &on.desk.store;
+    let worker = done(on.desk.start(&on.task, 0).await?).worker;
+    let id = on.note("Louder", 1, true).await?;
+    assert_eq!(on.fate().await?, WAITS);
+    let cursor = store.changes("home", None).await?.cursor;
+    done(on.change(id, "Louder", Some("Softer")).await?);
+    let told = store.changes("home", Some(cursor)).await?.tasks;
+    assert!(told.contains(&on.task), "every open page hears of it");
+    let refused = on.change(id, "Louder", None).await?;
+    assert_eq!(refused, Refusal::Outdated.into());
+    let second = on.note("And twice", 1, true).await?;
+    done(on.change(second, "And twice", None).await?);
+    let refused = on.change(second, "And twice", Some("Back")).await?;
+    assert_eq!(refused, Refusal::Outdated.into(), "it is gone for good");
+
+    assert_eq!(on.gets(&worker).await?, ["Softer"]);
+    assert_eq!(on.fate().await?, (FateState::Got, false, false));
+    for says in [Some("Louder"), None] {
+        let refused = on.change(id, "Softer", says).await?;
+        assert_eq!(refused, Refusal::AlreadyGiven.into());
+    }
+    let saved = store.save(&worker, save(&[id], 0)).await?;
+    assert_eq!(saved, Progress::Saved(1));
+    let (waiting, taken) = on.messages().await?;
+    assert!(waiting.is_empty());
+    let fate = taken[0].fate.as_ref().unwrap();
+    assert_eq!(fate.state, FateState::Read);
+    assert!(fate.at.is_some());
+    Ok(())
+}
+
+/// A worker cannot end while it did not get a note. One that was taken back holds back nobody.
+#[tokio::test]
+async fn a_note_that_was_taken_back_holds_back_no_result() -> Result<()> {
+    let on = OnTask::begin().await?;
+    let store = &on.desk.store;
+    let worker = done(on.desk.start(&on.task, 0).await?).worker;
+    let id = on.note("Louder", 1, true).await?;
+    let ends = async || store.finish(&worker, save(&[], 0), "Done", &[], None).await;
+    let held = ends().await?;
+    assert!(
+        matches!(&held, orchard_store::Finished::NotSaved(Progress::Unread)),
+        "{held:?}"
+    );
+    done(on.change(id, "Louder", None).await?);
+    let ended = ends().await?;
+    assert!(
+        matches!(&ended, orchard_store::Finished::Proposed(_)),
+        "{ended:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_note_that_a_lost_worker_got_goes_to_the_next_one_as_it_was() -> Result<()> {
+    let on = OnTask::begin().await?;
+    let store = &on.desk.store;
+    let worker = done(on.desk.start(&on.task, 0).await?).worker;
+    let id = on.note("Louder", 1, true).await?;
+    on.gets(&worker).await?;
+    assert!(store.end_run(&worker, Ending::Lost, "", None).await?);
+    assert_eq!(on.fate().await?, (FateState::Unsure, false, false));
+    assert!(store.confirm_stopped(&worker).await?);
+    store.set_aside(&worker, None).await?;
+    let next = done(on.desk.start(&on.task, 0).await?).worker;
+    // It waits again, and still nobody knows whether the first one read it.
+    assert_eq!(on.fate().await?, (FateState::Unsure, false, false));
+    let refused = on.change(id, "Louder", None).await?;
+    assert_eq!(refused, Refusal::AlreadyGiven.into());
+    assert_eq!(on.gets(&next).await?, ["Louder"]);
+    assert_eq!(on.fate().await?, (FateState::Got, false, false));
+    Ok(())
+}
+
+/// Why a result went back is on record, so the worker reads the same words there.
+#[tokio::test]
+async fn the_reason_of_a_decision_stays() -> Result<()> {
+    let on = OnTask::begin().await?;
+    let store = &on.desk.store;
+    let worker = done(on.desk.start(&on.task, 0).await?).worker;
+    let ended = store.finish(&worker, save(&[], 0), "Done", &[], None);
+    let orchard_store::Finished::Proposed(result) = ended.await? else {
+        panic!("no result")
+    };
+    let decide = Decide {
+        result: &result,
+        commit: "files",
+        publication: 1,
+        checks: &[],
+        verdict: Verdict::SendBack,
+        note: "Too loud",
+    };
+    done(store.decide(tap(), decide).await?);
+    let id = on.messages().await?.0[0].id;
+    assert_eq!(on.fate().await?, (FateState::Waits, false, false));
+    for says in [Some("Fine"), None] {
+        let refused = on.change(id, "Too loud", says).await?;
+        assert_eq!(refused, Refusal::Outdated.into());
+    }
+    Ok(())
+}
+
+/// The owner changes a message in the very moment in which the agent asks for it. Either it gets the
+/// new words, or the owner hears that it has the old ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_and_the_owner_never_have_different_words() -> Result<()> {
+    let thread = InThread::begin("One").await?;
+    let on = OnTask::begin().await?;
+    let worker = done(on.desk.start(&on.task, 0).await?).worker;
+    thread.reads(&thread.agent).await?;
+    let others = [&thread.desk, &on.desk].map(|desk| Store::open(&desk.file));
+    let [of_thread, of_task] = others;
+    let (of_thread, of_task) = (of_thread.await?, of_task.await?);
+    let (mut before, mut after) = (0, 0);
+    // An agent gets no more than twenty at once that have no answer.
+    for round in 0..18 {
+        let (old, new) = (format!("old {round}"), format!("new {round}"));
+        // Half of them are taken back.
+        let says = (round % 2 == 0).then_some(&*new);
+        let seq = thread.write(tap(), Some(&old)).await?;
+        let id = on.note(&old, 1, true).await?;
+        let change = thread.change(seq, &old, says);
+        let (changed, read) = tokio::join!(
+            of_thread.change_words(tap(), change),
+            thread.reads(&thread.agent)
+        );
+        let of_note = Change {
+            of: OwnWords::Phase(&on.phase),
+            message: id,
+            was: &old,
+            says,
+        };
+        let (noted, got) = tokio::join!(of_task.change_words(tap(), of_note), on.gets(&worker));
+        for (changed, read) in [(changed?, read?), (noted?, got?)] {
+            let has = |words: &str| read.iter().any(|one| one == words);
+            match changed {
+                Tapped::Done(()) => {
+                    assert!(!has(&old), "{read:?}");
+                    assert_eq!(has(&new), says.is_some(), "{read:?}");
+                    before += 1;
+                }
+                refused => {
+                    assert_eq!(refused, Refusal::AlreadyGiven.into());
+                    assert!(has(&old) && !has(&new), "{read:?}");
+                    after += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(before + after, 36);
+    Ok(())
+}
+
+/// Data of number 57 does not say when an agent got a message. Whatever one can have got stays as it is.
+#[tokio::test]
+async fn data_of_number_57_never_claims_that_nobody_got_a_message() -> Result<()> {
+    let thread = InThread::begin("One").await?;
+    let first = thread.shown().await?.newest;
+    thread.reads(&thread.agent).await?;
+    let second = thread.write(tap(), Some("Two")).await?;
+    let task = thread.desk.ready("Bells").await?;
+    let phase = thread.desk.phases(&task).await?[0].0.clone();
+    let on = OnTask {
+        task,
+        phase,
+        desk: thread.desk,
+    };
+    let worker = done(on.desk.start(&on.task, 0).await?).worker;
+    let got = on.note("Louder", 1, true).await?;
+    on.gets(&worker).await?;
+    let store = &on.desk.store;
+    assert!(store.end_run(&worker, Ending::Lost, "", None).await?);
+    assert!(store.confirm_stopped(&worker).await?);
+    store.set_aside(&worker, None).await?;
+    done(on.desk.start(&on.task, 0).await?);
+    let new = on.note("Twice", 2, true).await?;
+    let before = "ALTER TABLE deliveries DROP COLUMN given;
+        ALTER TABLE lead_messages DROP COLUMN given;
+        ALTER TABLE thread_messages DROP COLUMN given; PRAGMA user_version = 57;";
+    sqlx::raw_sql(before).execute(&on.desk.raw).await?;
+
+    let store = Store::open(&on.desk.file).await?;
+    let lines = store.thread_before("home", &thread.id, None, 9).await?;
+    let of = |seq| {
+        let line = lines.iter().find(|line| line.seq == seq).unwrap();
+        line.fate.clone().unwrap()
+    };
+    assert_eq!(to_waits(&of(first)), (FateState::Got, false, false));
+    assert_eq!(of(first).at, None, "nobody wrote that down");
+    assert_eq!(to_waits(&of(second)), WAITS);
+    let waiting = on.messages().await?.0;
+    let of = |id| {
+        let note = waiting.iter().find(|note| note.id == id).unwrap();
+        to_waits(note.fate.as_ref().unwrap())
+    };
+    assert_eq!(of(got), (FateState::Unsure, false, false));
+    assert_eq!(of(new), WAITS);
+    Ok(())
+}

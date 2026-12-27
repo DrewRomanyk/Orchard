@@ -27,6 +27,10 @@ use crate::{
     workers::{Progress, Saving, Worker, ended_with, is_active, save_in},
 };
 
+/// The key of a note that says why the owner decided something. It is on record with the decision, so it
+/// stays as it is.
+const DECIDED: &str = "decided";
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Finished {
     /// It waits for the owner. The phase is not done.
@@ -397,7 +401,14 @@ impl Store {
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
         if !accepted {
-            tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
+            tell_note(
+                &mut tx,
+                tap,
+                &found.phase,
+                facts.publication,
+                (note, DECIDED),
+            )
+            .await?;
         }
         if let Some(on) = goes_on {
             add_answer(&mut tx, tap, decide.result, &found.phase, last, on.without).await?;
@@ -569,7 +580,14 @@ impl Store {
             .await?;
         }
         let facts = &found.facts;
-        tell_note(&mut tx, tap, &found.phase, facts.publication, note).await?;
+        tell_note(
+            &mut tx,
+            tap,
+            &found.phase,
+            facts.publication,
+            (note, DECIDED),
+        )
+        .await?;
         if found.publication < facts.publication {
             tell_design(&mut tx, space, found.task(), &found.phase).await?;
         }
@@ -614,7 +632,7 @@ impl Store {
         if text.is_empty() {
             return Ok(Refusal::NoteNeeded.into());
         }
-        tell_note(&mut tx, tap, phase, publication, text).await?;
+        tell_note(&mut tx, tap, phase, publication, (text, "")).await?;
         tap.record(&mut tx, &what, phase, facts.is_for.project())
             .await?;
         tx.commit().await?;
@@ -904,7 +922,7 @@ async fn tell_note(
     tap: Tap<'_>,
     phase: &str,
     publication: i64,
-    text: &str,
+    (text, key): (&str, &str),
 ) -> Result<()> {
     outdate_proposal(tx, tap.space, phase).await?;
     let note = HostEvent {
@@ -913,7 +931,7 @@ async fn tell_note(
         revision: &publication.to_string(),
         value: text,
         author: tap.owner,
-        ..HostEvent::default()
+        key,
     };
     note.send(tx, tap.space, phase).await
 }

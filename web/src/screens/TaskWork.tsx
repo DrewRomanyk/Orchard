@@ -6,7 +6,8 @@ import { buttonVariants } from "../components/button.tsx";
 import { Square } from "../components/icons.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Agent } from "../talk/Agent.tsx";
-import { Field, READS, ROUND, SEND } from "../talk/Composer.tsx";
+import { Field, ROUND, SEND } from "../talk/Composer.tsx";
+import { useWays } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
@@ -52,7 +53,7 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
           {others.map((one) => <ToMade key={one.id} what="talk" phase={one} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}><Inert text={one.name} /></ToMade>)}
         </nav>
       )}
-      {phase.run ? <PhaseLog phase={phase} named={working && account !== undefined} /> : <p>Nobody has worked on this yet.</p>}
+      {phase.run ? <PhaseLog phase={phase} task={task} named={working && account !== undefined} /> : <p>Nobody has worked on this yet.</p>}
       {working && <Decide><Tell phase={phase} task={task} account={account} /></Decide>}
     </>
   );
@@ -66,15 +67,15 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
+  const { off, ways } = useWays(account);
   return (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />
-      <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} tools={<>
-        {account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}
-        {READS}
-      </>}>
-        {/* Whoever wrote something never finds Stop where Send was, also if their words are set aside or cannot go. */}
-        {text || words.old ? <Act look="go" className={ROUND} button={tap} change={change} shown={shown} off={!text && "Use what you wrote again, or throw it away."} onAct={(was) => send(was, id)}>{SEND}</Act> : <Stop phase={phase} task={task} />}
+      <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} ways={ways}
+        tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}>
+        <Stop phase={phase} task={task} />
+        <Act look="go" className={ROUND} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, id)}
+          off={text ? off : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."}>{SEND}</Act>
       </Field>
     </div>
   );
@@ -86,7 +87,7 @@ function Stop({ phase, task, word = false }: { phase: Phase; task: Task; word?: 
   const { generation, accountId } = phase.run!;
   const shown = useShown({ run: { generation, accountId } }, { run: "which worker this is" });
   return (
-    <Act {...(word ? { size: "sm" } : { look: "go", className: ROUND })} title={phase.save ? "Stop. Everything up to its last save is kept" : "Stop. It has not saved anything yet"} change={change} shown={shown} onAct={(was) =>
+    <Act {...(word ? { size: "sm" } : { className: ROUND })} title={phase.save ? "Stop. Everything up to its last save is kept" : "Stop. It has not saved anything yet"} change={change} shown={shown} onAct={(was) =>
       void change.send(`${paths.phase(phase.id)}/stop`, { generation: was.run.generation }, { say: `${phase.name} was stopped`, shows: paths.read.task(task.id), focus: ["talk", "title"] })}>
       <Square className="fill-current" /><span className={word ? "" : "sr-only"}>Stop</span>
     </Act>

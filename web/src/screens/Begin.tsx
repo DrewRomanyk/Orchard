@@ -6,17 +6,18 @@ import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
+import { Became, Reword, type Rewords } from "../talk/Own.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
-import { checkWord, count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
+import { checkWord, count, howItEnded, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
 import { notNamed, sentAsks } from "./Asks.tsx";
 import { AskAgain, askingFirst } from "./AskAgain.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
-import { CheckSign, ToMade } from "./Shown.tsx";
+import { CheckSign, notesOf, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
@@ -51,22 +52,22 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
 }
 
 /** The messages that a phase's worker has not dealt with yet. */
-export const Waiting = ({ phase, title }: { phase: Phase; title: string }) => <Told messages={phase.waiting} title={title} of={phase} />;
+export const Waiting = ({ phase, task, title }: { phase: Phase; task: Task; title: string }) => <Told messages={phase.waiting} title={title} of={phase} rewords={notesOf(phase, task)} />;
 
 /** What was said to a phase, whole and in order. */
-function Told({ messages, title, of, children }: { messages: Message[]; title: string; of: Phase; children?: ReactNode }) {
+function Told({ messages, title, of, rewords, children }: { messages: Message[]; title: string; of: Phase; rewords?: Rewords; children?: ReactNode }) {
   return messages.length > 0 && (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-1 font-sans text-base">
       <h3 className="font-semibold">{title}</h3>
       {children}
-      <Messages all={messages} of={of} />
+      <Messages all={messages} of={of} rewords={rewords} />
     </section>
   );
 }
 
-const Messages = ({ all, of }: { all: Message[]; of: Phase }) => (
+const Messages = ({ all, of, rewords }: { all: Message[]; of: Phase; rewords?: Rewords | undefined }) => (
   <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
-    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}</li>)}
+    {all.map((m) => <li key={m.id}>{m.check ? <Ended check={m.check} of={of} /> : <Said by={messageWord[m.kind]}><Doc text={m.text} top={5} /></Said>}{m.fate && rewords && <><p className="text-sm text-muted-foreground"><Became fate={m.fate} written={m.at} run={of.run} atWork={isRunning(of)} /></p><Reword message={m.id} text={m.text} fate={m.fate} to={rewords} /></>}</li>)}
   </ul>
 );
 
@@ -215,7 +216,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold"><Inert text={goesOn.says} /></h2>
         {held && <p>Not before the project or this task goes on.</p>}
         {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
-        <Waiting phase={phase} title="It gets this first" />
+        <Waiting phase={phase} task={task} title="It gets this first" />
         <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />
       </section>
     );
@@ -252,7 +253,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </>
       )}
       {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
-      <Waiting phase={phase} title="The next worker gets this first" />
+      <Waiting phase={phase} task={task} title="The next worker gets this first" />
       <DesignWaits view={view} />
       <AgentLine id={phase.id} accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
       {/* The choices ask for all of them. */}

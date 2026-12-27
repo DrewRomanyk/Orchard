@@ -167,7 +167,7 @@ function ThreadTool({ group, accounts, payer, last, disabled, pick }: { group: s
 
 export const theAgent = ({ id, status, run }: Thread): Answers => ({
   is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run,
-  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) },
+  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) }, rewords: { path: `${paths.read.threadTalk(id)}/change`, shows: paths.read.thread(id) },
 });
 
 export function ThreadPage({ id }: { id: string }) {

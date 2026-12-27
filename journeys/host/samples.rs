@@ -293,6 +293,7 @@ pub fn full_phase() -> Phase {
                 commit: s("abc123"),
                 output: s("1 failed"),
             }),
+            fate: (kind == MessageKind::Note).then(|| fate(FateState::Waits)),
         }),
         taken_up: vec![Message {
             id: s("m-0"),
@@ -300,6 +301,7 @@ pub fn full_phase() -> Phase {
             text: s("Keep the old name too."),
             at: s(AT),
             check: None,
+            fate: Some(fate(FateState::Read)),
         }],
         blocked_by: Some(s("Its design is not approved.")),
         starts_without: Some(WithoutMerge {
@@ -604,6 +606,25 @@ pub fn initiative() -> Initiative {
     }
 }
 
+/// What became of the owner's words in this state.
+pub fn fate(state: FateState) -> Fate {
+    let waits = state == FateState::Waits;
+    Fate {
+        state,
+        may_change: waits,
+        may_take_back: waits,
+        at: (!waits && state != FateState::TakenBack).then(|| s(AT)),
+    }
+}
+
+fn fate_at(state: TalkState) -> FateState {
+    match state {
+        TalkState::Waits => FateState::Waits,
+        TalkState::WithLead => FateState::Got,
+        TalkState::Answered => FateState::Read,
+    }
+}
+
 /// One of the owner in this state, or one of the Lead.
 pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
     LeadMessage {
@@ -621,6 +642,7 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
             begins: s("Why is the export slow?"),
             newest: 4,
         }),
+        fate: state.map(|state| fate(fate_at(state))),
         state,
     }
 }
@@ -1081,6 +1103,7 @@ pub fn lead(status: LeadStatus) -> Lead {
             text: s("Where do tests live?"),
             at: s(AT),
             check: None,
+            fate: None,
         }],
         run: working.then(run),
         detail: working.then(|| s("It is busy.")),
@@ -1159,6 +1182,10 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         pays: s("Your plan"),
         budget,
         starts,
+        cannot: Cannot {
+            steer: s("It takes no words while it works."),
+            interrupt: s("Orchard cannot do this yet."),
+        },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
             until: s("2026-12-27T09:30:00Z"),
@@ -1342,6 +1369,7 @@ pub fn thread_message(state: Option<TalkState>) -> ThreadMessage {
         at: s(AT),
         text: s("Why is the export slow?"),
         state,
+        fate: state.map(|state| fate(fate_at(state))),
         read: state.is_none().then(read_at),
     }
 }
@@ -1859,6 +1887,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "Note",
             json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
             "working": true, "outdates": "r"}),
+        ),
+        (
+            "ChangeWords",
+            json!({"requestId": "1", "message": "m1", "was": "n", "text": "m"}),
         ),
         (
             "AddBranch",
