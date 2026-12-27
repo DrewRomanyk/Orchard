@@ -41,6 +41,8 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "More about this task" }).click();
   await pressed.hover();
+  await page.getByRole("menu").evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+  await pressed.hover();
   await page.mouse.down();
   await late.hover();
   await page.mouse.up();
