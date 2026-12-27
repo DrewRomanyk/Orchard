@@ -1,5 +1,6 @@
 //! A folder can say that it belongs to any repository on this computer. The owner sees which one
 //! before they connect it, and Orchard never uses another one after that.
+#![cfg_attr(on_a_mac_too, doc = "Folders behind links, and names in two spellings")]
 
 mod program;
 

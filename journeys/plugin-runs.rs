@@ -7,6 +7,7 @@
 //!
 //! The last cases come before all of that: the owner attaches a plugin, signs it in and confirms
 //! an account of it.
+#![cfg_attr(on_a_mac_too, doc = "No closed rooms, and other processes")]
 
 mod program;
 

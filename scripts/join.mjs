@@ -1,10 +1,10 @@
-// Joins finished pull requests into one commit, which is tested once on a Mac and once on Linux:
+// Joins finished pull requests into one commit. Linux tests all of it once, and a Mac what can differ there:
 //
 //   node scripts/join.mjs status                     what is open, what stands on what, what conflicts
 //   node scripts/join.mjs make <name> <number…>      joins them in this order, as the branch train/<name>
 //   node scripts/join.mjs check <name>               tests it on this computer and writes down the result
 //   node scripts/join.mjs open <name> [more text]    opens its pull request, or writes its text anew
-//   node scripts/join.mjs merge <number>             merges it, if both computers passed exactly this commit
+//   node scripts/join.mjs merge <number>             merges it, if both computers passed their part of exactly this commit
 //
 // Results are kept at GitHub, on the commit: a status with the verdict, which `merge` reads, and a
 // comment with the details, which `open` copies. They prove that somebody who may write to this
@@ -21,8 +21,14 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const cache = join(homedir(), ".cache/orchard");
 const home = join(cache, "join");
-const COMPUTERS = { darwin: "Mac", linux: "Linux" };
+/** `runs` is what `check.mjs` calls it at its end. A result only counts for that, so the name of its status has it too. */
+const COMPUTERS = {
+  darwin: { name: "Mac", runs: "the Mac's part", flags: "--mac" },
+  linux: { name: "Linux", runs: "the whole", flags: "--browser" },
+};
 const computer = COMPUTERS[process.platform];
+const statusOf = ({ name, runs }) => `join/${name}: ${runs}`;
+const begins = ({ name, runs }, commit) => `**${name}, ${runs}, at ${short(commit)}: `;
 const short = (sha) => sha.slice(0, 7);
 
 class Refused extends Error {}
@@ -184,7 +190,7 @@ const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-lines).join
 
 /** What the output of `check.mjs --verbose` says. */
 function read(log) {
-  const at = log.lastIndexOf("\nAll of it, ");
+  const at = log.lastIndexOf("\nWhat ran: ");
   const [table, leftOut = ""] = at < 0 ? [""] : log.slice(at).split("\nLeft out, so this is not the whole suite:\n");
   const steps = [...table.matchAll(/^(pass   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
     is = is.trim();
@@ -193,7 +199,8 @@ function read(log) {
     return { is, name, said, ...count(said) };
   });
   const sum = (what) => steps.reduce((all, one) => all + one[what], 0);
-  return { steps, passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
+  const ran = /^\nWhat ran: (.+), [\d.]+ s:$/m.exec(table)?.[1];
+  return { steps, ran, passed: sum("passed"), failed: sum("failed"), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
 }
 
 /** The tests in the output of cargo, node, playwright and unittest. */
@@ -227,23 +234,24 @@ async function check(name) {
   const log = join(home, `${name}-${short(commit)}.log`);
   console.log(`${branch} is at ${short(commit)}. The log: ${log}`);
   const code = await locked(folder, log, "mise exec -- pnpm --dir web install --frozen-lockfile && "
-    + (computer === "Linux" ? "mise exec -- pnpm --dir web exec playwright install chromium && " : "")
-    + "mise exec -- node scripts/check.mjs --verbose" + (computer === "Linux" ? " --browser" : ""));
+    + (computer.name === "Linux" ? "mise exec -- pnpm --dir web exec playwright install chromium && " : "")
+    + "mise exec -- node scripts/check.mjs --verbose " + computer.flags);
   if (there("rev-parse", "HEAD") !== commit || there("status", "--porcelain")) {
     refuse(`The files in ${folder} changed during the check, so its result belongs to no commit. Nothing was written down.`);
   }
 
   const said = readFileSync(log, "utf8");
-  const { steps, passed, failed, skipped, leftOut } = read(said);
-  const good = code === 0 && passed > 0 && failed === 0;
+  const { steps, ran, passed, failed, skipped, leftOut } = read(said);
+  const good = code === 0 && passed > 0 && failed === 0 && ran === computer.runs;
   const numbers = `${passed} passed, ${failed} failed, ${skipped} skipped`;
   const wrong = steps.filter(one => one.is === "FAIL").map(one => [one.name, one.said]);
+  if (ran && ran !== computer.runs) wrong.push([`It ran ${ran}, and not ${computer.runs}`, said]);
   if (!good && wrong.length === 0) wrong.push([`It ended with ${code}, and no step says why`, said]);
   const notRun = steps.filter(one => one.is === "not run").map(one => one.name);
   const silent = steps.filter(one => one.is === "pass" && one.passed === 0).map(one => one.name);
   const block = (text) => `~~~~~\n${text}\n~~~~~`;
   const text = [
-    `**${computer}, at ${short(commit)}: ${good ? "passed" : "FAILED"}.** ${numbers}.`,
+    `${begins(computer, commit)}${good ? "passed" : "FAILED"}.** ${numbers}.`,
     ...wrong.map(([name, said]) => `**${name}**\n${block(last(said))}`),
     ...(notRun.length > 0 ? [`Not run, because something before it failed: ${notRun.join(", ")}`] : []),
     ...(silent.length > 0 ? [`Passed, but not by a test that ran: ${silent.join(", ")}`] : []),
@@ -252,7 +260,7 @@ async function check(name) {
   console.log(`\n${text}\n`);
 
   const { html_url } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/comments`, "-f", `body=${text}`)));
-  again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "-f", `context=join/${computer}`,
+  again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "-f", `context=${statusOf(computer)}`,
     "-f", `state=${good ? "success" : "failure"}`, "-f", `description=${numbers}`, "-f", `target_url=${html_url}`));
   console.log(`Written down: ${html_url}`);
   if (!good) process.exitCode = 1;
@@ -279,9 +287,9 @@ function open(name, ...more) {
     ...alongWith(commit, parts.map(([, number]) => Number(number)), openPulls()).map(one => `${one} (came along with another)`),
   ];
   const said = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/comments?per_page=100`)).map(one => one.body);
-  const results = Object.values(COMPUTERS).flatMap((name) => {
-    const own = said.filter(text => text.startsWith(`**${name}, at ${short(commit)}: `));
-    return own.length > 0 ? own : [`**${name}:** no result for ${short(commit)} yet.`];
+  const results = Object.values(COMPUTERS).flatMap((one) => {
+    const own = said.filter(text => text.startsWith(begins(one, commit)));
+    return own.length > 0 ? own : [`**${one.name}, ${one.runs}:** no result for ${short(commit)} yet.`];
   });
   const text = [
     `${contains.length} pull requests joined into one commit, so that they are tested once together.`,
@@ -304,10 +312,11 @@ function merge(number) {
   if (baseRefName !== "next" || !headRefName.startsWith("train/")) refuse(`#${number} goes from ${headRefName} into ${baseRefName}. This only merges train/… into next.`);
   if (branches()[headRefName] !== headRefOid) refuse(`${headRefName} has moved on from ${short(headRefOid)}.`);
   const { statuses } = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${headRefOid}/status?per_page=100`));
-  for (const name of Object.values(COMPUTERS)) {
-    const result = statuses.find(one => one.context === `join/${name}`);
-    if (result?.state !== "success") refuse(`${name} ${result ? "did not pass" : "has no result for"} ${short(headRefOid)}.`);
-    console.log(`${name}: ${result.description}`);
+  for (const computer of Object.values(COMPUTERS)) {
+    const { name, runs } = computer;
+    const result = statuses.find(one => one.context === statusOf(computer));
+    if (result?.state !== "success") refuse(`${name} ${result ? "did not pass" : "has no result of"} ${runs} for ${short(headRefOid)}.`);
+    console.log(`${name}, ${runs}: ${result.description}`);
   }
   fetch(headRefOid);
   const since = git("rev-list", "--count", "--no-merges", `${headRefOid}..origin/next`);

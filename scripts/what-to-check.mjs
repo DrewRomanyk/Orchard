@@ -77,12 +77,20 @@ export const changedFiles = (folder, since) => [
   ["ls-files", "--others", "--exclude-standard", "-z"],
 ].flatMap(args => execFileSync("git", args, { cwd: folder, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(Boolean));
 
+/** What a Mac runs beside the tests with a mark: programs that ask for the system. T3 Code runs on the owner's Mac. */
+export const MACS_PART = { runners: true, join: true, tidy: true };
+
+/** Whether a program of tests runs whole for what changed, so that the Mac's part need not repeat it. */
+export const runsAnyway = (need, { crate, target }) =>
+  need.rust.includes(crate) && (target !== "killed-host" || need.killed) || need.tests.some(one => one.target === target);
+
 /**
  * `uses` maps each crate to the crates of the workspace that it depends on. `testsWith` says which
- * programs of tests a file of a journey is part of, see `rust-files.mjs`.
+ * programs of tests a file of a journey is part of, see `rust-files.mjs`. `needsAMac` says whether a
+ * file has to be tried on a Mac, see `on-a-mac.mjs`. `mac` has those files, because only a Mac can do it.
  */
-export function whatToCheck(files, uses, testsWith = () => []) {
-  const need = { unknown: [], tests: [], contracts: false, runners: false, pack: false, callers: false, join: false, tidy: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
+export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () => false) {
+  const need = { mac: files.filter(file => needsAMac(file)), unknown: [], tests: [], contracts: false, runners: false, pack: false, callers: false, join: false, tidy: false, web: false, page: false, killed: false, kinds: new Set(), rust: new Set(), browser: new Set() };
   for (const file of files) {
     // Only the programs that it is part of can break.
     const tests = file.startsWith("journeys/") && file.endsWith(".rs") ? testsWith(file) : [];
@@ -103,6 +111,7 @@ export function whatToCheck(files, uses, testsWith = () => []) {
     browser.forEach(name => need.browser.add(name));
   }
   if (need.unknown.length > 0) {
+    need.mac = [...new Set([...need.mac, ...need.unknown])];
     need.contracts = need.runners = need.pack = need.callers = need.join = need.tidy = need.web = need.page = need.killed = true;
     need.kinds = new Set(EVERY_KIND);
     need.rust = new Set(Object.keys(uses));

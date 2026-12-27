@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
@@ -214,6 +215,21 @@ function checkChoice() {
   }
 }
 
+// A test without the mark runs only on Linux, so a wrong mark must not be ignored in silence.
+function checkMarks() {
+  const root = process.cwd();
+  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "crates", "journeys"], { encoding: "utf8" })
+    .split("\n").filter(file => file.endsWith(".rs") && existsSync(file));
+  assert.deepEqual(wrongMarks(root, packages, files), [], "scripts/on-a-mac.mjs says how a test is marked for a Mac");
+  assert(markedPrograms(root, packages).length > 0 && taggedRuns(root).length > 0, "Nothing is marked for a Mac");
+  // Whoever changes these has to try it on a Mac.
+  const why = (...files) => whatToCheck(files, {}, undefined, file => needsAMac(root, packages, file)).mac;
+  const mac = ["crates/runner/src/sandbox/mac.rs", "crates/runner/src/group.rs", "crates/host/src/data.rs", "journeys/run-through-a-plugin.rs",
+    "runners/t3-code/leftovers.mjs", "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
+  assert.deepEqual(why(...mac, "crates/runner/src/sandbox/linux.rs", "crates/runner/tests/way_in.rs", "crates/core/src/lib.rs", "README.md"), mac);
+  assert.deepEqual(why("Cargo.lock"), ["Cargo.lock"]);
+}
+
 // Whatever changed has to be seen, or the choice above is about too little.
 function checkChanged() {
   const folder = mkdtempSync(join(tmpdir(), "orchard-changed-"));
@@ -242,6 +258,7 @@ function checkChanged() {
 checkSkills();
 checkChoice();
 checkChanged();
+checkMarks();
 checkCommands();
 checkBoundaries();
 checkDocs();

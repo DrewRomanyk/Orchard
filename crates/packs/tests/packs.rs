@@ -1,4 +1,5 @@
 //! Real folders, starting from the examples in `contracts/pack` and `contracts/bundle`.
+#![cfg_attr(on_a_mac_too, doc = "Links, rights and spellings of files on its disk")]
 
 use std::{
     fs,
