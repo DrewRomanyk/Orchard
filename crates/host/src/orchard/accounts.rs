@@ -2103,19 +2103,22 @@ mod tests {
         let started = setup.await.unwrap();
         let started = started.start(SPACE, "build", orchard_store::Reach::HostOnly);
         let worker = started.await.unwrap().unwrap();
-        orchard.note_default(&worker, "codex", Kind::Claude, None);
-        orchard.note_default(&worker, "codex", Kind::Codex, Some("small"));
+        orchard.note_default(&worker, "codex", Kind::Claude, (None, Some("old".into())));
+        orchard.note_default(&worker, "codex", Kind::Codex, (Some("small"), None));
         let begun = orchard.work.receiver_count();
         assert_eq!(begun, 0, "these say it, or were told");
-        orchard.note_default(&worker, "codex", Kind::Codex, None);
-        let heard = tokio::time::timeout(Duration::from_secs(20), orchard.news.notified());
-        assert!(heard.await.is_ok());
-        let again = Named {
-            model: "big".into(),
-            answered: false,
-        };
-        let is_news = orchard.store.name_model(&worker, &again).await.unwrap();
-        assert!(!is_news, "it is kept already");
+        // One that goes on keeps what it had, whatever the default is by now.
+        for (had, kept) in [(None, "big"), (Some("old".to_owned()), "old")] {
+            orchard.note_default(&worker, "codex", Kind::Codex, (None, had));
+            let heard = tokio::time::timeout(Duration::from_secs(20), orchard.news.notified());
+            assert!(heard.await.is_ok());
+            let again = Named {
+                model: kept.into(),
+                answered: false,
+            };
+            let is_news = orchard.store.name_model(&worker, &again).await.unwrap();
+            assert!(!is_news, "{kept} is kept already");
+        }
 
         // Whoever answers again after another one is the last one again.
         let mut news = Vec::new();

@@ -249,11 +249,11 @@ function Who({ row: { run: generation, by }, to, accounts, newest }: { row: Extr
   const id = by ?? run?.accountId;
   const account = accounts?.find((one) => one.id === id);
   return (
-    <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 pt-2 pb-0.5 text-sm wrap-anywhere text-muted-foreground">
+    <div className="pt-2 pb-0.5 text-sm wrap-anywhere text-muted-foreground"><p className="flex min-w-0 flex-wrap items-center gap-x-1.5">
       {to.is === "Lead" && <><LeadFace asks={false} /><b className="font-semibold text-foreground">The Lead</b>{id !== undefined && <span aria-hidden="true">·</span>}</>}
       {account ? <Agent account={account} of={run?.accountId === id ? run : undefined} /> : id !== undefined ? <Inert text={id} /> : to.is !== "Lead" && "An agent"}
       {to.is === "worker" && generation !== undefined && generation > 1 && <span>· Worker {generation}</span>}
-    </p>
+    </p>{run?.agent && <p>{run.agent}</p>}</div>
   );
 }
 
