@@ -254,7 +254,7 @@ pub fn kept(pack: &Pack, workflow: &str, own: &Pack) -> Option<Kept> {
 pub fn snapshot(view: &TaskView) -> Reply<Snapshot> {
     let read = serde_json::from_str::<Snapshot>(&view.snapshot).ok();
     let names = view.summary.phases.iter().map(|phase| &phase.name);
-    let fits = |s: &Snapshot| s.workflow.phases.iter().map(|p| &p.name).eq(names);
+    let fits = |s: &Snapshot| s.workflow.steps.iter().map(|step| &step.name).eq(names);
     read.filter(fits).ok_or_else(|| {
         Refusal::new(
             Problem::Blocked,
@@ -339,7 +339,7 @@ pub fn told_about<'a>(
     position: usize,
     snapshot: &'a Snapshot,
 ) -> impl Iterator<Item = (&'a PhaseSummary, &'a PhaseView, &'a ResultView)> {
-    let named = &snapshot.workflow.phases[position].earlier_results;
+    let named = &snapshot.workflow.steps[position].earlier_results;
     let before = view.summary.phases.iter().zip(&view.phases).take(position);
     let before =
         before.filter(move |(line, _)| named.as_ref().is_none_or(|n| n.contains(&line.name)));

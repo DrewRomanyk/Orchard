@@ -89,6 +89,8 @@ impl Desk {
             proof: "",
             read_only,
             review: read_only,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {
@@ -830,6 +832,8 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
         proof: "",
         read_only,
         review: true,
+        part_of: None,
+        shares_agent: false,
         skills: &[],
     };
     let start = async |tap, read_only, checks: &[ProjectCheck]| {

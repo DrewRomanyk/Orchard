@@ -32,6 +32,11 @@ pub struct NewTask<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct NewPhase<'a> {
     pub name: &'a str,
+    /// The name of the phase of its workflow. What the store calls a phase is a step of one.
+    /// `None` if the workflow is a flat list.
+    pub part_of: Option<&'a str>,
+    /// The agent of `part_of` does it, together with all others there that share it.
+    pub shares_agent: bool,
     pub purpose: &'a str,
     /// What must be shown before it counts as finished.
     pub proof: &'a str,
@@ -346,7 +351,7 @@ pub(crate) async fn insert(
         let phase_id = new_id(tx, "p").await?;
         sqlx::query(
             "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
-            read_only,review,skills) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            read_only,review,skills,part_of,shares_agent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&phase_id)
@@ -359,6 +364,8 @@ pub(crate) async fn insert(
         .bind(phase.read_only)
         .bind(phase.review)
         .bind(json(phase.skills))
+        .bind(phase.part_of)
+        .bind(phase.shares_agent)
         .execute(&mut *tx)
         .await?;
         phases.push(phase_id);

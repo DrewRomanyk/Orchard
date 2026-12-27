@@ -132,6 +132,11 @@ pub struct Workflow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkflowPhase {
     pub name: String,
+    /// A list from before there were phases of several steps says nothing of these two.
+    #[serde(default)]
+    pub part_of: Option<String>,
+    #[serde(default)]
+    pub shares_agent: bool,
     pub purpose: String,
     pub proof: String,
     pub read_only: bool,
@@ -861,6 +866,8 @@ async fn create(
         proof: &phase.proof,
         read_only: phase.read_only,
         review: phase.review,
+        part_of: phase.part_of.as_deref(),
+        shares_agent: phase.shares_agent,
         skills: &phase.skills,
     });
     let new = NewTask {

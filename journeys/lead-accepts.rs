@@ -121,6 +121,8 @@ impl Trial {
             proof: "",
             read_only: review,
             review,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {

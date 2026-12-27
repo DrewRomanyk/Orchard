@@ -183,7 +183,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 55;
+pub const VERSION: i64 = 56;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -620,6 +620,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER REFERENCES lead_messages (seq)",
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
+        // A task from before keeps an agent for each of its steps.
+        ("phases", "part_of", "TEXT"),
+        (
+            "phases",
+            "shares_agent",
+            "INTEGER NOT NULL DEFAULT 0
+                CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
+        ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
             .bind(table)

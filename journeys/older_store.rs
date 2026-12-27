@@ -92,6 +92,8 @@ impl Host {
             proof: "",
             read_only: false,
             review: false,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {

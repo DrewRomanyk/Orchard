@@ -14,17 +14,36 @@ example/
 
 **SKILL.md** starts with `name`, equal to its folder, and a quoted one-line `description`. It is the only file in its folder, because a worker receives this text and nothing beside it.
 
-**[workflow.json](workflow.schema.json)** has ordered `phases`. A design is approved before the first one starts. What the names of a phase's fields do not say:
+**[workflow.json](workflow.schema.json)** has ordered `phases`, and each has a `name` and ordered `steps`. A design is approved before the first step starts.
+
+```json
+"phases": [
+  { "name": "Build", "steps": [
+    { "name": "Implement", "purpose": "…", "readOnly": false, "skills": [], "proof": "…" },
+    { "name": "Verify", "purpose": "…", "readOnly": true, "skills": [], "proof": "…", "ownAgent": true },
+    { "name": "Repair", "purpose": "…", "readOnly": false, "skills": [], "proof": "…" }
+  ] }
+]
+```
+
+**A phase has one agent and one conversation.** Its first step begins it, and the agent goes on with each further one. Here one agent does Implement and Repair, and another one does Verify. For another agent from some step on, begin a new phase. Each step still needs its own start and its own yes to the result. [Decision 003](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) says when Orchard begins a new agent anyway, for example because the owner chose another model.
+
+What the names of a step's fields do not say:
 
 | Field | Meaning |
 |---|---|
 | `purpose` | What to do, clear enough for a worker who has only the brief |
-| `readOnly` | True if the phase reports findings and must not change files |
+| `ownAgent` | Another agent does this step, with nothing but its brief. After it, the agent of the phase goes on. Not for the first step of a phase. |
+| `readOnly` | True if the step reports findings and must not change files |
 | `skills` | Skills of this pack to read first |
-| `proof` | What must be shown before the phase can end |
-| `earlierResults` | The earlier phases whose results the worker gets. Left out, it gets all of them. `[]` gives it none. |
-| `review` | This phase is the [independent review](../../docs/decisions/012-who-decides.md#what-makes-a-review-independent) of what earlier phases changed. It has to be `readOnly` and come after one that may change files. Its result ends with [one word](../../docs/decisions/012-who-decides.md#the-word-of-a-review), `clear` or `findings`. |
+| `proof` | What must be shown before the step can end |
+| `earlierResults` | The earlier steps whose results the worker gets, of whatever phase. Left out, it gets all of them. `[]` gives it none. A step that goes on with the agent of its phase cannot leave out what this agent knows already. |
+| `review` | This step is the [independent review](../../docs/decisions/012-who-decides.md#what-makes-a-review-independent) of what earlier ones changed. It always has an agent of its own, without `ownAgent`, and no step goes on from it. It has to be `readOnly` and come after one that may change files. Its result ends with [one word](../../docs/decisions/012-who-decides.md#the-word-of-a-review), `clear` or `findings`. |
 | `accept` | [Who should accept its result](#who-decides) |
+
+**A flat list still works.** Then `phases` holds the steps themselves, without `steps`, and each has an agent of its own. It means what it always meant, and a task keeps the same text. One file has one form.
+
+A workflow has at most 12 steps in all. No two have the same name, and no two phases. The tools of a worker and Orchard's own data call a step a phase, as in `finish_phase`, because that was its name before.
 
 **design.md** needs the headings `## Outcome`, `## Acceptance` and `## Scope`. It may add `## Money`, `## Permissions`, `## Personal data` and `## Release`. These seven are protected: the client says when an edit touches one. So each is written exactly like this, once, and whatever could hide or repeat one is refused: the same heading in another form, code blocks, HTML, a first line `---`, and text directly above a line of `-` or `=`. Other headings are allowed.
 
@@ -52,9 +71,9 @@ A workflow can suggest who approves the design and who accepts each result:
 | `needs` | |
 |---|---|
 | `checks_passed` | The project has checks, and all of them passed |
-| `independent_review` | The phase with `review` ended with `clear`. That phase can name it for itself, and so can a later one, until a phase may change files again. |
+| `independent_review` | The step with `review` ended with `clear`. That step can name it for itself, and so can a later one, until a step may change files again. |
 
-A phase is accepted before the next one starts, so the phase that makes a change can only ask for checks.
+A step is accepted before the next one starts, so the step that makes a change can only ask for checks.
 
 ## Rules
 

@@ -1,28 +1,34 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "name": "Fix a bug",
   "description": "Find out why something breaks, repair the cause and show it stays repaired. Use Build a change when the behavior was never there.",
   "phases": [
     {
-      "name": "Reproduce",
-      "purpose": "Make the reported failure happen on purpose. Record the commit, the exact steps, what was expected and what happened. Reduce the steps until removing any one of them makes the failure go away. Then add one automated test that fails for this reason, and find the first place where the state goes wrong. Save the failing test. Do not change the code under test. If the failure does not appear, report what you tried and what is missing instead of guessing a cause.",
-      "readOnly": false,
-      "skills": ["investigate"],
-      "proof": "A saved test that fails on the current code for this reason only, so it is the one failure in the project's checks. Its output, and the file and line where the state first goes wrong, with the experiment that rules out the next most likely cause."
-    },
-    {
-      "name": "Fix",
-      "purpose": "Repair the cause that Reproduce found, in the code that owns the broken rule. Do not hide the symptom, loosen the test or add a second place that enforces the same rule. Look for other callers that can break the same way and cover them if they are in Scope. If the recorded cause turns out to be wrong, say so and correct it before changing more code.",
-      "readOnly": false,
-      "skills": ["implement"],
-      "proof": "The test from Reproduce passes without being changed, and so do the project's checks. Undoing only the repair makes that test fail again."
-    },
-    {
-      "name": "Verify",
-      "purpose": "Follow the original report on the accepted commit, using the reporter's steps and not only the new test. Then try close variations: the same action twice, at another time, with other data, and after a restart. Check that data already damaged by the bug is handled or named as a gap. Do not repair anything.",
-      "readOnly": true,
-      "skills": ["verify"],
-      "proof": "The original steps and at least two variations, each with the command, what happened, and pass, fail or blocked, on one named commit. The same steps still fail on the commit before the fix."
+      "name": "Build",
+      "steps": [
+        {
+          "name": "Reproduce",
+          "purpose": "Make the reported failure happen on purpose. Record the commit, the exact steps, what was expected and what happened. Reduce the steps until removing any one of them makes the failure go away. Then add one automated test that fails for this reason, and find the first place where the state goes wrong. Save the failing test. Do not change the code under test. If the failure does not appear, report what you tried and what is missing instead of guessing a cause.",
+          "readOnly": false,
+          "skills": ["investigate"],
+          "proof": "A saved test that fails on the current code for this reason only, so it is the one failure in the project's checks. Its output, and the file and line where the state first goes wrong, with the experiment that rules out the next most likely cause."
+        },
+        {
+          "name": "Fix",
+          "purpose": "Repair the cause that Reproduce found, in the code that owns the broken rule. Do not hide the symptom, loosen the test or add a second place that enforces the same rule. Look for other callers that can break the same way and cover them if they are in Scope. If the recorded cause turns out to be wrong, say so and correct it before changing more code.",
+          "readOnly": false,
+          "skills": ["implement"],
+          "proof": "The test from Reproduce passes without being changed, and so do the project's checks. Undoing only the repair makes that test fail again."
+        },
+        {
+          "name": "Verify",
+          "purpose": "Follow the original report on the accepted commit, using the reporter's steps and not only the new test. Then try close variations: the same action twice, at another time, with other data, and after a restart. Check that data already damaged by the bug is handled or named as a gap. Do not repair anything.",
+          "readOnly": true,
+          "skills": ["verify"],
+          "ownAgent": true,
+          "proof": "The original steps and at least two variations, each with the command, what happened, and pass, fail or blocked, on one named commit. The same steps still fail on the commit before the fix."
+        }
+      ]
     }
   ]
 }

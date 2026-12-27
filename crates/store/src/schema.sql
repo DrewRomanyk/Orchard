@@ -143,6 +143,10 @@ CREATE TABLE IF NOT EXISTS tasks (
 -- the last worker whose saves and results were built on the old work and no longer count. `review`
 -- is 1 if the workflow marks the phase as the independent review. It is 0 for every task from before
 -- a review had to end with a word, so those go on as they were.
+--
+-- What a workflow calls a phase came later, and each row is one step of it. `part_of` is the name of
+-- that phase, or NULL if the workflow is a flat list and for a task from before. All rows of a task
+-- with one `part_of` and `shares_agent` have one agent and one conversation. Any other has its own.
 CREATE TABLE IF NOT EXISTS phases (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -156,6 +160,9 @@ CREATE TABLE IF NOT EXISTS phases (
     skills TEXT NOT NULL CHECK (json_valid(skills)),
     redo_after INTEGER NOT NULL DEFAULT 0,
     review INTEGER NOT NULL DEFAULT 0 CHECK (review IN (0, 1)),
+    part_of TEXT,
+    shares_agent INTEGER NOT NULL DEFAULT 0
+        CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0)),
     PRIMARY KEY (space, id),
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),

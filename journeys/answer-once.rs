@@ -335,6 +335,8 @@ impl Team {
             proof: "It is quiet",
             read_only: false,
             review: false,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {
@@ -1327,6 +1329,8 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
             proof: "It is quiet",
             read_only: true,
             review: false,
+            part_of: None,
+            shares_agent: false,
             skills: &["review".into()],
         }],
     };

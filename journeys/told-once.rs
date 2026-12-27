@@ -99,6 +99,8 @@ impl Desk {
             proof: "",
             read_only,
             review: false,
+            part_of: None,
+            shares_agent: false,
             skills: &[],
         };
         let task = NewTask {
