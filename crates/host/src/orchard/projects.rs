@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use orchard_core::RunFor;
+use orchard_core::{RunFor, identity};
 use orchard_runner::{
     Branch, Chosen, Commit, Error, Project, Repository, move_away, remove_what_moved,
 };
@@ -26,7 +26,9 @@ use super::{
     owner::{outdated, refused},
     places, runner, sentence, show,
 };
-use crate::types::{CheckCommand, CheckState, Preview, PreviewState, Problem, Refusal, Trial};
+use crate::types::{
+    CheckCommand, CheckState, Preview, PreviewState, Problem, ProjectIdentity, Refusal, Trial,
+};
 
 /// How long the newest commit of a base branch is believed for showing it. Before work starts it
 /// is always read again.
@@ -152,6 +154,32 @@ pub fn check_new(name: &str, checks: &[CheckCommand]) -> Reply<()> {
         }
     }
     Ok(())
+}
+
+/// As it is kept: the key in capitals, and the emoji in its full form.
+pub fn checked_identity(new: &ProjectIdentity) -> Reply<store::Identity> {
+    let Some(key) = identity::key(&new.key) else {
+        return refuse(
+            "A key has 2 to 4 characters: a letter from A to Z, and then more letters or digits.",
+        );
+    };
+    let Some(color) = identity::color(&new.color) else {
+        return refuse("A color is a # and six digits from 0 to f, such as #4338ca.");
+    };
+    let emoji = match new.emoji.as_deref().map(str::trim) {
+        None => None,
+        Some(typed) => match emojis::get(typed) {
+            Some(emoji) => Some(emoji.as_str().to_owned()),
+            None => return refuse("Choose exactly one emoji, and no other text."),
+        },
+    };
+    let new = ProjectIdentity {
+        icon: new.icon,
+        emoji,
+        color,
+        key,
+    };
+    Ok(show::stored_identity(&new))
 }
 
 fn plain(text: &str) -> bool {

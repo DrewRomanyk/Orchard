@@ -1,4 +1,4 @@
-import type { Kind } from "../api/types.ts";
+import type { Kind, Project } from "../api/types.ts";
 import { href, NEEDS_YOU } from "../ui/route.ts";
 import type { Work } from "./Sidebar.tsx";
 
@@ -6,6 +6,8 @@ import type { Work } from "./Sidebar.tsx";
 export interface Step {
   name: string;
   to: string;
+  /** It is this project. */
+  project?: Project;
   own?: true;
   /** It lies above a page that says itself what it is, right below. */
   above?: true;
@@ -28,7 +30,7 @@ export function wayComes([first, id]: string[], { projects, threads, initiatives
 
 /** Where an address is, from the top down. What has not loaded yet is left out, and an address that leads nowhere has no way. */
 export function whereIs([first = "", id, more]: string[], { projects, tasks, threads, initiatives }: Known, kinds?: Kind[]): Step[] {
-  const project = (of: string | undefined) => (projects ?? []).filter((one) => one.id === of).map((one): Step => ({ name: one.name, to: href(["projects", one.id]) }));
+  const project = (of: string | undefined) => (projects ?? []).filter((one) => one.id === of).map((one): Step => ({ name: one.name, to: href(["projects", one.id]), project: one }));
   const initiative = (of: string | undefined) => (initiatives.value ?? []).filter((one) => one.id === of).map((one): Step => ({ name: one.name, to: href(["initiatives", one.id]) }));
   const home = own("Home", NEEDS_YOU);
   if (["", "home", "inbox", "needs-you"].includes(first)) return [home];

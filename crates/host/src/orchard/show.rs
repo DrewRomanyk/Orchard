@@ -12,6 +12,7 @@ use orchard_core::{
     delivery::{CHECK_CHANGED, DECISION, DESIGN, INTERPRETATION, QUESTION},
     document,
     handoff::Blocked,
+    identity::ICONS,
     initiative::Standing,
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
@@ -214,6 +215,7 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
     });
     TaskSummary {
         id: task.id.clone(),
+        short_name: task.short_name.clone(),
         project_id: task.project.clone(),
         title: task.title.clone(),
         workflow: task.workflow.clone(),
@@ -1463,6 +1465,35 @@ fn upstream(of: &store::UpstreamView, asked: &Asked) -> Upstream {
     }
 }
 
+/// The store keeps the name of the icon as the page has it.
+fn identity(kept: &store::Identity) -> ProjectIdentity {
+    let icon = ProjectIcon::ALL.iter().copied();
+    let icon = icon.zip(ICONS).find(|(_, name)| *name == kept.icon);
+    ProjectIdentity {
+        icon: icon.map_or(ProjectIcon::Folder, |(icon, _)| icon),
+        emoji: kept.emoji.clone(),
+        color: kept.color.clone(),
+        key: kept.key.clone(),
+    }
+}
+
+pub fn stored_identity(shown: &ProjectIdentity) -> store::Identity {
+    store::Identity {
+        icon: ICONS[shown.icon as usize].into(),
+        emoji: shown.emoji.clone(),
+        color: shown.color.clone(),
+        key: shown.key.clone(),
+    }
+}
+
+#[test]
+fn the_page_and_the_store_mean_the_same_icon() {
+    let names: Vec<_> = (ProjectIcon::ALL.iter())
+        .map(|icon| serde_json::to_value(icon).unwrap())
+        .collect();
+    assert_eq!(names, ICONS);
+}
+
 pub fn project(
     project: &store::ProjectView,
     asked: &Asked,
@@ -1480,6 +1511,8 @@ pub fn project(
     Project {
         id: project.id.clone(),
         name: project.name.clone(),
+        identity: identity(&project.identity),
+        earlier_keys: project.earlier_keys.clone(),
         priority: ranked(project.ranked),
         repo: project.repo.clone(),
         git: project.git.clone(),
@@ -1581,6 +1614,8 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
     ArchivedProject {
         id: one.id,
         name: one.name,
+        identity: identity(&one.identity),
+        earlier_keys: one.earlier_keys,
         repo: one.repo,
         base: one.base,
         open_tasks: one.open_tasks,

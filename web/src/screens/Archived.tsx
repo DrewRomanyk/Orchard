@@ -8,6 +8,7 @@ import { Close } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Act, Field, Missing, Place, Title, Wait, When } from "../ui/parts.tsx";
+import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead } from "../ui/use.ts";
@@ -95,7 +96,7 @@ export function ArchiveArea({ project, step, archive, cancel, back }: { project:
       {step === "waits" && <p role="status">Looking what is under way in it…</p>}
       {step === "failed" && (
         <div className="note grid justify-items-start gap-2">
-          <p id="archiving" tabIndex={-1}><b>Nothing was archived.</b> Orchard could not read what is under way in <Inert text={project.name} />, and archiving can stop it.</p>
+          <p id="archiving" tabIndex={-1}><b>Nothing was archived.</b> Orchard could not read what is under way in <ProjectName of={project} />, and archiving can stop it.</p>
           <Button variant="outline" onClick={archive}>Try again</Button>
         </div>
       )}
@@ -120,7 +121,7 @@ function ArchiveIt({ project, cancel }: { project: Project; cancel: () => void }
   });
   return (
     <section className={cardVariants()} aria-labelledby="archiving">
-      <h2 id="archiving" tabIndex={-1} className="font-sans text-lg font-semibold">Archive <Inert text={project.name} />?</h2>
+      <h2 id="archiving" tabIndex={-1} className="font-sans text-lg font-semibold">Archive <ProjectName of={project} />?</h2>
       <Wait of={read} what="what is under way in it">
         {({ running, waitedForBy, halfSent }) => (
           <>
@@ -169,7 +170,7 @@ export function JustArchived() {
   }, [there]);
   return project && (
     <section ref={box} aria-label="Just archived" className="fixed bottom-4 left-1/2 z-40 flex min-h-11 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-popover py-1 pr-1 pl-4 font-sans text-base text-foreground shadow-pop">
-      <p className="flex min-w-0"><OneLine text={project.name} /><span className="shrink-0 whitespace-pre"> is archived.</span></p>
+      <p className="flex min-w-0"><ProjectLine of={project} /><span className="shrink-0 whitespace-pre"> is archived.</span></p>
       <BringBack key={project.pause} project={project} name="Undo" quiet done={() => offer(undefined)} />
       <Button variant="ghost" size="icon" aria-label="Close" onClick={() => { offer(undefined); focusOn("title"); }}><Close /></Button>
     </section>

@@ -54,6 +54,14 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   );
 }
 
+/** The address with a short name such as `RGW-14`, which opens the task at its own one. */
+export function NamedTask({ name, params }: { name: string; params: URLSearchParams }) {
+  const found = useRead(paths.read.taskNamed(name));
+  const id = found.value?.taskId;
+  useEffect(() => { if (id !== undefined) go(href(["tasks", id], Object.fromEntries(params)), { replace: true }); }, [id, params]);
+  return <WaitPage of={id === undefined ? found : {}} name="task">{() => null}</WaitPage>;
+}
+
 /** Unseen behind a panel, the page itself reads nothing, and a task that nobody reads is forgotten with the next news. */
 export function KeepsTask({ id }: { id: string }) {
   useRead(paths.read.task(id));

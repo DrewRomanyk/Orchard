@@ -111,6 +111,8 @@ desk! {
         /// Those of every project.
         tasks() -> Vec<TaskSummary>;
         task(task: &str) -> Task;
+        /// By its short name, also with a key that its project had before.
+        task_named(name: &str) -> FoundTask;
         initiatives() -> Vec<InitiativeSummary>;
         initiative(initiative: &str) -> Initiative;
         news(part: LogPart) -> Vec<NewsLine>;
@@ -215,6 +217,8 @@ desk! {
         /// Starts the project's program from a result, and answers before its page is there.
         start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
         stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
+        /// Its new key counts from now on, and the old one goes on finding its tasks.
+        set_identity(owner: &str, project: &str, set: SetIdentity) -> Project;
         set_agent(owner: &str, project: &str, set: SetAgent) -> Project;
         set_lead(owner: &str, project: &str, set: SetLead) -> Project;
         stop_lead(owner: &str, project: &str, stop: Stop) -> Project;

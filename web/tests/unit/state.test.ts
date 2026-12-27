@@ -4,7 +4,7 @@ import type { InboxItem, InitiativeSummary, PhaseStatus, TaskSummary } from "../
 import { groupOf, homeOf, inWords, leadIs, statesOf, unseenIn } from "../../src/frame/state.ts";
 
 const task = (...statuses: PhaseStatus[]): TaskSummary => ({
-  id: "t", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
+  id: "t", shortName: "TT-1", projectId: "p", title: "T", workflow: "w", updatedAt: "2026-12-22T10:00:00Z",
   phases: statuses.map((status, i) => ({ id: `t-${i}`, name: `Phase ${i}`, status })),
   stage: "open", waits: [], followed: [], waitedForBy: [], onlyReads: false, priority: { level: "normal", from: "nobody" },
 });

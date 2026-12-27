@@ -10,8 +10,17 @@
         "name": "test"
       }
     ],
+    "earlierKeys": [
+      "OLD"
+    ],
     "git": "/code/orchard/.git",
     "id": "pr-1",
+    "identity": {
+      "color": "#4338ca",
+      "emoji": "🌱",
+      "icon": "leaf",
+      "key": "RGW"
+    },
     "name": "Orchard",
     "openTasks": 1,
     "priority": {
@@ -39,6 +48,9 @@
         "name": "test"
       }
     ],
+    "earlierKeys": [
+      "OLD"
+    ],
     "git": "/code/orchard/.git",
     "howToTry": {
       "command": [
@@ -50,6 +62,12 @@
       "opens": "/needs"
     },
     "id": "pr-1",
+    "identity": {
+      "color": "#4338ca",
+      "emoji": "🌱",
+      "icon": "leaf",
+      "key": "RGW"
+    },
     "lead": {
       "accountId": "codex",
       "had": 9,
@@ -148,6 +166,9 @@
         "name": "test"
       }
     ],
+    "earlierKeys": [
+      "OLD"
+    ],
     "git": "/code/orchard/.git",
     "howToTry": {
       "command": [
@@ -159,6 +180,12 @@
       "opens": "/needs"
     },
     "id": "pr-1",
+    "identity": {
+      "color": "#4338ca",
+      "emoji": "🌱",
+      "icon": "leaf",
+      "key": "RGW"
+    },
     "lead": {
       "accountId": "codex",
       "asks": {
@@ -276,6 +303,9 @@
         "name": "test"
       }
     ],
+    "earlierKeys": [
+      "OLD"
+    ],
     "git": "/code/orchard/.git",
     "howToTry": {
       "command": [
@@ -287,6 +317,12 @@
       "opens": "/needs"
     },
     "id": "pr-1",
+    "identity": {
+      "color": "#4338ca",
+      "emoji": "🌱",
+      "icon": "leaf",
+      "key": "RGW"
+    },
     "lead": {
       "accountId": "codex",
       "had": 9,

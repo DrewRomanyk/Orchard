@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { many } from "../../mock/many.ts";
-import { audit, expect, needsYou, newThings, sidebar, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, pickProject, projectChoice, sidebar, test } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -71,13 +71,13 @@ test("what opens is unfolded, marked and in sight, from any page", async ({ page
     return nav;
   };
   await orchard.open();
-  await open("tasks/p29-39");
+  await open("tasks/p29-n39");
   await open("projects/p0");
-  await open("tasks/p14-20");
-  await open("tasks/p3-3");
+  await open("tasks/p14-n20");
+  await open("tasks/p3-n3");
   await page.goBack();
   await expect(title(page)).toContainText("15.21");
-  await expect((await sidebar(page)).locator("[aria-current]")).toHaveAttribute("href", "#/tasks/p14-20");
+  await expect((await sidebar(page)).locator("[aria-current]")).toHaveAttribute("href", "#/tasks/p14-n20");
   await expect((await sidebar(page)).locator("[aria-current]")).toBeInViewport();
 });
 
@@ -111,7 +111,7 @@ test("a task that is open moves with its state, and can be folded away", async (
 
 test("thirty projects with forty tasks each stay usable, with long names and in other scripts", async ({ page, orchard }) => {
   many(orchard.mock);
-  await orchard.open("tasks/p2-20");
+  await orchard.open("tasks/p2-n20");
   const nav = await sidebar(page);
   await expect(nav.locator("button[data-fold]").filter({ hasText: "38 more tasks · 3 working" })).toHaveCount(29);
   await expect(nav.locator("button[data-fold]").first()).toHaveAttribute("title", "3 working, 2 waiting, 33 done");
@@ -163,13 +163,12 @@ test("back and forward go through Orchard and never out of it, and stand only wh
 test("what is written in the form for a task can go to another project", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/write");
   await expect(title(page)).toHaveText("Write a task");
-  const project = page.getByLabel("Project", { exact: true });
-  await expect(project).toHaveValue("prj-pack");
+  const project = projectChoice(page);
+  await expect(project).toHaveAccessibleName("Project: Engineering pack");
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Title").press("Alt+KeyN");
-  await expect(project).toHaveValue("prj-pack");
-  await project.focus();
-  await project.selectOption({ label: "Orchard" });
+  await expect(project).toHaveAccessibleName("Project: Engineering pack");
+  await pickProject(page, "Orchard");
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\/write$/);
   await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
   await expect(project).toBeFocused();
@@ -178,14 +177,14 @@ test("what is written in the form for a task can go to another project", async (
   await page.goto(`${orchard.url}#/projects/prj-pack/write`);
   await expect(page.getByLabel("Title")).toHaveValue("");
   await page.getByLabel("Title").fill("Another one");
-  await project.selectOption({ label: "Orchard" });
+  await pickProject(page, "Orchard");
   await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
-  await project.selectOption({ label: "Engineering pack" });
+  await pickProject(page, "Engineering pack");
   await expect(page.getByLabel("Title")).toHaveValue("Another one");
   // Words that were deleted again are none.
   await page.getByLabel("Title").fill("");
-  await project.selectOption({ label: "Orchard" });
-  await project.selectOption({ label: "Engineering pack" });
+  await pickProject(page, "Orchard");
+  await pickProject(page, "Engineering pack");
   await expect(page.getByLabel("Title")).toHaveValue("Quiet hours");
   // A link leads to a new page, also to the project that was picked before.
   await page.goto(`${orchard.url}#/projects/prj-orchard/write`);
@@ -308,16 +307,16 @@ test("each initiative stands under its project with its tasks, and leaves the si
 
 test("many initiatives stay usable, and without their list each task stands under its project", async ({ page, orchard }) => {
   many(orchard.mock, 30, 40, 3);
-  await orchard.open("tasks/p2-22");
+  await orchard.open("tasks/p2-n22");
   const nav = await sidebar(page);
   await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(90);
   const row = nav.locator("[aria-current]");
-  await expect(row).toHaveAttribute("href", "#/tasks/p2-22");
+  await expect(row).toHaveAttribute("href", "#/tasks/p2-n22");
   await expect(row).toBeInViewport({ ratio: 1 });
   await audit(page);
   await page.route("**/api/initiatives", (route) => route.fulfill({ status: 403, json: { error: "forbidden", message: "No." } }));
   await page.reload();
-  await expect((await sidebar(page)).locator("[aria-current]")).toHaveAttribute("href", "#/tasks/p2-22");
+  await expect((await sidebar(page)).locator("[aria-current]")).toHaveAttribute("href", "#/tasks/p2-n22");
   await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
 });
 
@@ -334,12 +333,12 @@ test("what needs the owner is listed without the initiatives, and what is open s
   let go = () => {};
   let free = Promise.resolve();
   await page.route("**/api/initiatives", async (route) => { await free; await route.continue(); });
-  for (const address of ["projects/p9", "tasks/p9-22"]) {
+  for (const address of ["projects/p9", "tasks/p9-n22"]) {
     free = new Promise((done) => (go = done));
     await page.goto(`${orchard.url}#/${address}`);
     await page.reload();
     const nav = await sidebar(page);
-    await expect(nav.locator("a[href='#/tasks/p9-0']")).toHaveCount(1);
+    await expect(nav.locator("a[href='#/tasks/p9-n0']")).toHaveCount(1);
     await expect(nav.locator("a[href^='#/initiatives/']")).toHaveCount(0);
     await expect(nav.locator("button[data-fold]")).toHaveCount(0);
     go();
@@ -522,7 +521,7 @@ test("keeping the focus in the sidebar does not scroll it or the page, and says 
   const group = nav.locator("li:has(> a[href='#/initiatives/p20-i2'])");
   await group.locator("button[data-fold]").click();
   const stayed = nav.locator("a[href='#/initiatives/p20-i2']");
-  const row = nav.locator("a[href='#/tasks/p20-2']");
+  const row = nav.locator("a[href='#/tasks/p20-n2']");
   await stayed.evaluate((el) => el.scrollIntoView({ block: "start" }));
   await row.focus();
   if (!phone()) await page.evaluate(() => window.scrollTo(0, 400));
@@ -537,8 +536,8 @@ test("keeping the focus in the sidebar does not scroll it or the page, and says 
       (window as unknown as { __focuses: number }).__focuses++;
     }, true);
   });
-  orchard.mock.task("p20-2").stage = "dropped";
-  orchard.mock.changed(["p20-2"], ["p20"]);
+  orchard.mock.task("p20-n2").stage = "dropped";
+  orchard.mock.changed(["p20-n2"], ["p20"]);
   await expect(stayed).toBeFocused();
   expect({ row: await stayed.evaluate((el) => el.getBoundingClientRect().top), page: await page.evaluate(() => window.scrollY) }).toEqual(before);
   expect(await page.evaluate(() => (window as unknown as { __focuses: number }).__focuses)).toBe(1);

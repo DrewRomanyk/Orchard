@@ -4,9 +4,9 @@ import type { Project, Task } from "../api/types.ts";
 import { Outside } from "../components/icons.tsx";
 import { DockBeside, DockPlace } from "../frame/Bar.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
-import { Inert } from "../text/Text.tsx";
 import { Wait } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { focusOn, useRead } from "../ui/use.ts";
 import { hasBar, PhaseBody, useNamed } from "./Asked.tsx";
@@ -46,7 +46,7 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
   const result = phase?.result && <Fragment key={phase.id}><Tried phase={phase} view={view} /><Result result={phase.result} phase={phase} view={view} /></Fragment>;
   return (
     <div className="@container flex min-h-full flex-col [--gutter:1rem]">
-      <PanelTitle name={task.title} end={<a href={address()} aria-label="Open task" title="Open task" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}>{project ? <Inert text={project.name} /> : "Your decision"}</PanelTitle>
+      <PanelTitle name={task.title} end={<a href={address()} aria-label="Open task" title="Open task" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}>{project ? <ProjectName of={project} /> : "Your decision"}</PanelTitle>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 px-(--gutter) pt-4 pb-10">
         <Head beside task={task} accounts={accounts} />
         {!phase ? <p>This step is not here any more.</p> : (

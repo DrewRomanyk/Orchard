@@ -4,8 +4,10 @@ import type { Project, TaskSummary, Thread } from "../../src/api/types.ts";
 import { find } from "../../src/frame/find.ts";
 import type { State } from "../../src/frame/state.ts";
 
-const projects = [{ id: "o", name: "Orchard" }, { id: "k", name: "Café Kalender" }] as Project[];
-const task = (id: string, title: string, projectId = "o") => ({ id, title, projectId }) as TaskSummary;
+const projects = [
+  { id: "o", name: "Orchard", identity: { key: "ORC" }, earlierKeys: ["OLD", "OO"] }, { id: "k", name: "Café Kalender", identity: { key: "CK" }, earlierKeys: [] },
+] as unknown as Project[];
+const task = (id: string, title: string, projectId = "o") => ({ id, title, projectId, shortName: `${projectId === "o" ? "ORC" : "CK"}-${id}` }) as TaskSummary;
 const tasks = [
   task("1", "Index of all logs"), task("2", "Keep long logs readable"), task("3", "Logs for a year"), task("4", "Zeit für später", "k"), task("5", "予定の変更を知らせる", "k"),
 ];
@@ -65,4 +67,16 @@ test("the Lead is found for the project one is in, and for another one by its na
   assert.deepEqual(leads("write lead", "o"), ["#/projects/o/lead"]);
   assert.deepEqual(leads("lead kalender", "o"), ["#/projects/k/lead"]);
   assert.equal(find("lead", { projects }, "o").length, 0, "without one there is nothing to write to");
+});
+
+test("a task is found by its short name, also with a key that its project had before", () => {
+  const twelve = [...tasks, task("12", "Bells")];
+  const found = (query: string) => find(query, { projects, tasks: twelve, states }, "o").find(({ label }) => label === "Tasks")?.hits.map((hit) => hit.short);
+  for (const query of ["ORC-1", " orc-1 "]) assert.deepEqual(found(query)?.[0], "ORC-1", query);
+  assert.deepEqual(found("ORC-1"), ["ORC-1", "ORC-12"], "what goes on from there comes after it");
+  assert.deepEqual(found("old-12"), ["ORC-12"]);
+  assert.deepEqual(found("CK-4"), ["CK-4"]);
+  // It is a name of the other project's keys only.
+  for (const query of ["OLD-4", "CK-1", "ORC-99", "OLD-1x"]) assert.equal(found(query), undefined, query);
+  assert.deepEqual(names("ck").Projects, ["Café Kalender"]);
 });

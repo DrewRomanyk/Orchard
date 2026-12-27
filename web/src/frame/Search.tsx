@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { CommandDialog, type Found } from "../components/command.tsx";
 import { Plus } from "../components/icons.tsx";
 import { came, instead, landed } from "../ui/focus.ts";
+import { ProjectLine, TaskName } from "../ui/project.tsx";
 import { go } from "../ui/route.ts";
 import { find } from "./find.ts";
 import { Glyph } from "./Glyph.tsx";
@@ -41,9 +42,10 @@ export function Search({ open, setOpen, work, target }: {
   useLayoutEffect(() => { if (open) drawer.current = document.querySelector<HTMLElement>("header[data-frame] [aria-expanded=true]"); }, [open]);
   const groups = (query: string) => find(query, work, target).map(({ label, hits }) => ({
     label,
-    items: hits.map(({ to, name, beside, state, starts }): Found => ({
+    items: hits.map(({ to, name, beside, short, state, starts }): Found => ({
       id: `${name} ${to}`, label: name, to,
-      ...(beside === undefined ? {} : { detail: beside }),
+      ...(short && { before: <TaskName of={{ shortName: short }} /> }),
+      ...(beside && { detail: <ProjectLine of={beside} /> }),
       ...(state ? { icon: <><Glyph state={state} /><span className="sr-only">{stateWord[state]}: </span></> } : starts ? { icon: <Plus /> } : {}),
     })),
   }));

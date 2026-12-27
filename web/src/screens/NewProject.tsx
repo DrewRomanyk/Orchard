@@ -8,6 +8,7 @@ import { ArrowLeft, ChevronRight, Close, Folder } from "../components/icons.tsx"
 import { Group, Setting } from "../components/setting.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { Act, Field, Title, Unsure } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDemo, useDraft, useRead, useSettled, useUnsure, type Change } from "../ui/use.ts";
@@ -73,8 +74,8 @@ function Choose({ thread }: { thread: string | undefined }) {
             onChange={(e) => set({ ...draft, repo: e.target.value })} />}
         </Field>
         {!value && <Folders path={repo} found={found} projects={projects} next={next} choose={(path) => { set({ ...draft, repo: path }); focusOn("folders"); }} />}
-        {same?.map((one) => <p key={one.id}>Added already: <a className="text-primary" href={next(one)}>open <Inert text={one.name} /></a></p>)}
-        {archived.map((one) => <div key={one.id} className="flex flex-wrap items-center gap-3"><p>You archived this as <Inert text={one.name} />.</p><BringBack project={one} quiet /></div>)}
+        {same?.map((one) => <p key={one.id}>Added already: <a className="text-primary" href={next(one)}>open <ProjectName of={one} /></a></p>)}
+        {archived.map((one) => <div key={one.id} className="flex flex-wrap items-center gap-3"><p>You archived this as <ProjectName of={one} />.</p><BringBack project={one} quiet /></div>)}
         </fieldset>
       {value && <Found key={repo} value={value} draft={draft} set={set} change={change} taken={unsure ? [] : [...same ?? [], ...archived]} next={next} unsure={unsure} />}
     </>
@@ -112,7 +113,7 @@ function Folders({ path, found, projects, next, choose }: { path: string; found:
             return (
               <li key={one.path}>
                 {known
-                  ? <a className={ROW} href={next(known)}>{line(icon, one.name, <>Added already as <Inert text={known.name} /></>)}</a>
+                  ? <a className={ROW} href={next(known)}>{line(icon, one.name, <>Added already as <ProjectName of={known} /></>)}</a>
                   : <button type="button" className={ROW} onClick={() => choose(one.isRepository ? one.path : `${one.path}/`)}>{line(icon, one.name, one.isRepository && "Git repository")}</button>}
               </li>
             );

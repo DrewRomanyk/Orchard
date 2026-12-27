@@ -11,6 +11,7 @@ import { leadIs } from "../frame/state.ts";
 import { useWish } from "../talk/Composer.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Title, WaitPage } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { focusOn, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
@@ -44,7 +45,7 @@ function Whole({ project, work }: { project: Project; work: Work }) {
   const empty = lines?.length === 0 && tasks !== undefined && initiatives.value !== undefined && ![...tasks, ...initiatives.value].some(({ projectId }) => projectId === id);
   return (
     <Page>
-      <Title name={project.name} className="sr-only"><Inert text={project.name} /></Title>
+      <Title name={project.name} className="sr-only"><ProjectName of={project} /></Title>
       <BarEnd>
         <PriorityMenu of="project" id={id} priority={project.priority} last={<DropdownMenuItem onClick={archiving.archive}><Archive />Archive</DropdownMenuItem>}>
           {/* A phone has no room for the button. */}

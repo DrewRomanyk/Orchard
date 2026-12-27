@@ -1,7 +1,7 @@
 import { useId, useMemo, useRef, type ReactNode } from "react";
 import type { Loaded } from "../api/host.ts";
 import { read } from "../api/paths.ts";
-import type { ArtifactSummary, InboxItem, InitiativeSummary, TaskSummary } from "../api/types.ts";
+import type { ArtifactSummary, InboxItem, InitiativeSummary, Project, TaskSummary } from "../api/types.ts";
 import { ChevronDown, ChevronRight } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
@@ -13,6 +13,7 @@ import { Agent } from "../talk/Agent.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Wait } from "../ui/parts.tsx";
+import { ProjectLine, TaskName } from "../ui/project.tsx";
 import { go, href, parse, usePlace } from "../ui/route.ts";
 import { useView, type View } from "../ui/settings.ts";
 import { useDraft, useKeepPlace, useRead } from "../ui/use.ts";
@@ -82,11 +83,10 @@ export function WorkView({ work, of }: { work: Work; of: Of }) {
   const beside = lines?.filter(({ item, project }) => !item && project !== undefined && (of.project === undefined || project.id === of.project)) ?? [];
   const others = beside.filter(({ line, initiative }) => goal === undefined || (line.of === "initiative" ? initiative?.id : NONE) === goal);
   const byProject = of.project === undefined && of.initiative === undefined && (projects?.length ?? 0) > 1;
-  const names = byProject ? new Map(projects!.map(({ id, name }) => [id, name])) : undefined;
+  const names = byProject ? new Map(projects!.map((project) => [project.id, project])) : undefined;
   // By project, as they are listed. Two can have the same name, and one that is complete is still worth a look.
   const goals = of.initiative === undefined && projects ? projects.flatMap((project) => ordered(its?.filter((one) => one.projectId === project.id) ?? []).map(({ id, name, confirmedAt }) => {
-    const detail = [...(byProject ? [project.name] : []), ...(confirmedAt === undefined ? [] : [byProject ? "complete" : "Complete"])].join(", ");
-    return { value: id, name, ...(detail && { detail }) };
+    return { value: id, name, ...(byProject && { project }), ...(confirmedAt !== undefined && { detail: "Complete" }) };
   })) : [];
   const box = useRef<HTMLDivElement>(null);
   useStay(box);
@@ -189,7 +189,7 @@ function Section({ group, name = GROUPS[group], many, children }: { group: Group
   );
 }
 
-function List({ groups, others, names, tasks, artifacts, place }: { groups: Map<Group, Shown[]>; others: Waiting[]; names: Map<string, string> | undefined; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined; place: string }) {
+function List({ groups, others, names, tasks, artifacts, place }: { groups: Map<Group, Shown[]>; others: Waiting[]; names: Map<string, Project> | undefined; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined; place: string }) {
   // Whoever comes back from a task finds the list as they left it.
   const [open, unfold] = useDraft<boolean>(`all done ${place}`);
   return (Object.keys(GROUPS) as Group[]).map((group) => {
@@ -211,7 +211,7 @@ const ROW = "oneline relative grid min-h-10.5 grid-cols-[1.25rem_minmax(0,1fr)_a
 const WHAT = "col-span-2 col-start-2 row-start-2 line-clamp-2 wrap-anywhere text-muted-foreground empty:hidden @xl:col-span-1 @xl:col-start-3 @xl:row-start-1 @xl:pr-3 @xl:empty:block";
 const SINCE = "col-start-3 row-start-1 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-4 @4xl:col-start-6";
 
-function Row({ one, tasks, artifacts, project }: { one: Shown; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined; project: string | undefined }) {
+function Row({ one, tasks, artifacts, project }: { one: Shown; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined; project: Project | undefined }) {
   const { task, about, group, needs } = one;
   const { level } = task.priority;
   const since = needs?.line.since ?? about.find(({ section }) => section === "working" || section === "waiting")?.at ?? task.updatedAt;
@@ -219,8 +219,8 @@ function Row({ one, tasks, artifacts, project }: { one: Shown; tasks: TaskSummar
     <li title={stepsOf(one).label} className={ROW}>
       <span className="flex h-5 items-center text-muted-foreground"><Bars level={level} /><span className="sr-only">{priorityWord[level]}</span></span>
       <div className="min-w-0">
-        <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, group === "done" && "font-medium")}><Inert text={task.title} /></a>
-        {project !== undefined && <p className="truncate text-sm text-muted-foreground"><Inert text={project} /></p>}
+        <TaskName of={task} /> <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, group === "done" && "font-medium")}><Inert text={task.title} /></a>
+        {project && <ProjectLine of={project} className="text-sm text-muted-foreground" />}
       </div>
       <p className={cn(WHAT, group === "needs" && "text-foreground")}><What one={one} tasks={tasks} artifacts={artifacts} /></p>
       <Dots one={one} className="hidden @4xl:col-start-4 @4xl:flex" />
@@ -231,7 +231,7 @@ function Row({ one, tasks, artifacts, project }: { one: Shown; tasks: TaskSummar
 }
 
 /** What waits for the owner and is no task. */
-function Other({ one, tasks, project }: { one: Waiting; tasks: TaskSummary[]; project: string | undefined }) {
+function Other({ one, tasks, project }: { one: Waiting; tasks: TaskSummary[]; project: Project | undefined }) {
   const { kind, title, about } = saysOf(one, tasks);
   const { priority, since } = one.line;
   const panel = parse(one.to).query.get("panel");
@@ -240,7 +240,7 @@ function Other({ one, tasks, project }: { one: Waiting; tasks: TaskSummary[]; pr
       <span className="flex h-5 items-center text-muted-foreground"><Bars level={priority} /><span className="sr-only">{priorityWord[priority]}</span></span>
       <div className="min-w-0">
         {panel === null ? <a href={one.to} className={COVERS}>{title}</a> : <PanelLink panel={panel} className={COVERS}>{title}</PanelLink>}
-        {project !== undefined && <p className="truncate text-sm text-muted-foreground"><Inert text={project} /></p>}
+        {project && <ProjectLine of={project} className="text-sm text-muted-foreground" />}
       </div>
       <p className={cn(WHAT, "text-foreground")}>{about ? <>{kind}: {about}</> : kind}</p>
       <p className={SINCE}>{since !== undefined && <Long since={since} />}</p>
@@ -314,7 +314,7 @@ export function Dots({ one, className }: { one: Shown; className?: string }) {
 const MOST: Record<Group, number> = { needs: 30, working: 30, waiting: 30, done: 10 };
 
 /** Only to look at: what a task is at follows from the work, and nobody drags it. */
-function Board({ groups, names, tasks, artifacts }: { groups: Map<Group, Shown[]>; names: Map<string, string> | undefined; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined }) {
+function Board({ groups, names, tasks, artifacts }: { groups: Map<Group, Shown[]>; names: Map<string, Project> | undefined; tasks: TaskSummary[]; artifacts: ArtifactSummary[] | undefined }) {
   const id = useId();
   return (
     <div className="relative grid snap-x snap-proximity grid-cols-[repeat(4,minmax(11.5rem,1fr))] items-start gap-3 overflow-x-auto pb-2">
@@ -329,8 +329,9 @@ function Board({ groups, names, tasks, artifacts }: { groups: Map<Group, Shown[]
                 return (
                   <li key={one.task.id} title={stepsOf(one).label} className="relative grid gap-1 rounded-md border border-border bg-background px-2.75 py-2.5 text-sm hover:border-input">
                     <a href={href(["tasks", one.task.id])} data-task={one.task.id} className={COVERS}><Inert text={one.task.title} /></a>
-                    <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground empty:hidden">{names ? <Inert text={names.get(one.task.projectId) ?? ""} /> : <What one={one} tasks={tasks} artifacts={artifacts} />}</p>
-                    <span className="flex items-center justify-between text-muted-foreground"><Dots one={one} /><Bars level={level} /><span className="sr-only">{priorityWord[level]}</span></span>
+                    {names?.has(one.task.projectId) ? <ProjectLine of={names.get(one.task.projectId)!} className="text-xs text-muted-foreground" />
+                      : <p className="line-clamp-2 text-xs wrap-anywhere text-muted-foreground empty:hidden"><What one={one} tasks={tasks} artifacts={artifacts} /></p>}
+                    <span className="flex items-center justify-between text-muted-foreground"><TaskName of={one.task} /><Dots one={one} className="ml-auto pr-2" /><Bars level={level} /><span className="sr-only">{priorityWord[level]}</span></span>
                   </li>
                 );
               })}

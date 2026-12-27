@@ -5,9 +5,9 @@ import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Composer, Note, Tool, useWritten } from "../talk/Composer.tsx";
 import { nextAs } from "../talk/models.ts";
 import { Conversation } from "../talk/Conversation.tsx";
-import { Inert } from "../text/Text.tsx";
 import { arrive } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useChange, useRead } from "../ui/use.ts";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
@@ -25,7 +25,7 @@ export function LeadTalkPage({ id }: { id: string }) {
         if (!project) return <Missing title="This project does not exist" />;
         return (
           <div className={TALK}>
-            <Title name={`The Lead of ${project.name}`} focus={!project.lead} className="sr-only">The Lead of <Inert text={project.name} /></Title>
+            <Title name={`The Lead of ${project.name}`} focus={!project.lead} className="sr-only">The Lead of <ProjectName of={project} /></Title>
             <WithLead project={project} />
           </div>
         );
@@ -43,7 +43,7 @@ export function LeadPanel({ id }: { id: string }) {
         if (!project) return <PanelTitle name="Not found">This project does not exist</PanelTitle>;
         return (
           <div className="flex grow flex-col">
-            <PanelTitle name={`The Lead of ${project.name}`}>The Lead of <Inert text={project.name} /></PanelTitle>
+            <PanelTitle name={`The Lead of ${project.name}`}>The Lead of <ProjectName of={project} /></PanelTitle>
             <div className="mx-auto flex w-full max-w-[calc(var(--col-reading)+2rem)] flex-1 flex-col px-4 pt-3"><WithLead project={project} opened /></div>
           </div>
         );

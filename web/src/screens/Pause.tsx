@@ -6,6 +6,7 @@ import { cardVariants } from "../components/card.tsx";
 import { Choice, Choices } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, More, Place, Wait, When } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
@@ -89,7 +90,7 @@ function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) 
   });
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="pausing">
-      <h2 id="pausing" tabIndex={-1} className="font-sans text-lg font-semibold">Pause <Inert text={project.name} />?</h2>
+      <h2 id="pausing" tabIndex={-1} className="font-sans text-lg font-semibold">Pause <ProjectName of={project} />?</h2>
       <p>Nothing in it starts by itself then, not even what you approved, and nothing in it asks you. Your own taps still start work, one task at a time.</p>
       <Wait of={read} what="who is at work">
         {() => running.length > 0 && (
@@ -226,7 +227,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
   });
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="task-paused">
-      <h2 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><Inert text={project.name} /> is paused</> : "This task goes on"}</h2>
+      <h2 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><ProjectName of={project} /> is paused</> : "This task goes on"}</h2>
       {held
         ? <p>Paused by you, <When at={paused.at} />. Nothing of this task starts by itself. You can resume this one while the others stay paused.
             {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <Inert text={accountName(accounts, accountId)} />{stuck && ", once it can"}.</Fragment>)}
@@ -234,7 +235,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
             {heard?.map(({ phaseId, name, accountId, detail }) => <Fragment key={phaseId}> What <Inert text={name} /> waited for has happened, so it then goes on with <Inert text={accountName(accounts, accountId)} />{detail !== undefined && ", once it can"}.</Fragment>)}
             {back.map((name) => <Fragment key={name}> <Inert text={name} /> then goes back to its agent by itself for another try.</Fragment>)}
             {!goes.length && !starts && !back.length && !waited && " That tap starts nothing."}</p>
-        : <p><Inert text={project.name} /> is paused, but not for this task. You resumed it, or you started something in it.</p>}
+        : <p><ProjectName of={project} /> is paused, but not for this task. You resumed it, or you started something in it.</p>}
       <Act change={change} shown={shown} onAct={({ pause, pace }) =>
         void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace }, {
           say: held ? "This task resumed" : "This task is held again", shows: paths.read.task(task.id), focus: "task-paused",
@@ -253,7 +254,7 @@ export function PausedThere({ projects, only }: { projects: Project[] | undefine
         const project = projects?.find(({ id }) => id === there.projectId);
         return (
           <li key={there.projectId}>
-            <a className="py-1 text-primary touch:py-3" href={href(["projects", there.projectId])}>{project ? <Inert text={project.name} /> : "A project"}</a> is paused. {waitsThere(there)} there.
+            <a className="py-1 text-primary touch:py-3" href={href(["projects", there.projectId])}>{project ? <ProjectName of={project} /> : "A project"}</a> is paused. {waitsThere(there)} there.
           </li>
         );
       })}

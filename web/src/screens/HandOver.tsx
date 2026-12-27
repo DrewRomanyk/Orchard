@@ -10,6 +10,7 @@ import { isWaiting } from "../talk/steps.ts";
 import { Words } from "../talk/Steps.tsx";
 import { Inert, Said } from "../text/Text.tsx";
 import { Act, Quote, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
+import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDemo, useRead } from "../ui/use.ts";
@@ -62,7 +63,7 @@ function Where({ thread, talk, projects, chosen }: { thread: Thread; talk: Threa
           <legend className="mb-2 font-semibold">For which project?</legend>
           <Choices>
             {projects.map((one) => (
-              <Choice key={one.id} group="project" checked={one === project} disabled={under !== undefined} onChoose={() => go(href(["threads", thread.id, "task"], { project: one.id }), { replace: true })} title={<Inert text={one.name} />}>
+              <Choice key={one.id} group="project" checked={one === project} disabled={under !== undefined} onChoose={() => go(href(["threads", thread.id, "task"], { project: one.id }), { replace: true })} title={<ProjectName of={one} />}>
                 {one.lead ? <>Its Lead is on <Inert text={accountName(accounts, one.lead.accountId)} />.</> : "It has no Lead yet."}{one.paused && " It is paused."}
               </Choice>
             ))}
@@ -148,7 +149,7 @@ export function NoLead({ project, accounts }: { project: Project; accounts: Acco
   const shown = useShown(accounts && { accounts: accounts.map(terms) }, { accounts: (was, now) => accountsChanged(was, now, chosen ?? "") });
   return (
     <section aria-labelledby="no-lead" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-4">
-      <h2 id="no-lead" className="text-lg font-semibold"><Inert text={project.name} /> has no Lead yet</h2>
+      <h2 id="no-lead" className="text-lg font-semibold"><ProjectName of={project} /> has no Lead yet</h2>
       <p>The Lead is an agent that reads the project and proposes tasks. Choose the account for it.</p>
       {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
         : !accounts.length ? <p>No agent tool was found. Look at <a className={LINK} href={href(["accounts"])}>Agents and plans</a>.</p> : (
@@ -184,7 +185,7 @@ export function Became({ thread: { became, handedTo, newest } }: { thread: Threa
       {became.length > 0 && <p>Became {became.map(({ taskId, title }, i) => <span key={taskId}>{i > 0 && ", "}<a className={LINK} href={href(["tasks", taskId])}><Inert text={title} /></a></span>)}.</p>}
       {handedTo.map((to) => {
         const project = projects?.find((one) => one.id === to.projectId);
-        return <p key={to.projectId} className="text-muted-foreground">Handed to <a className={LINK} href={href(["projects", to.projectId, "lead"])}>the Lead of {project ? <Inert text={project.name} /> : "a project"}</a> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
+        return <p key={to.projectId} className="text-muted-foreground">Handed to <a className={LINK} href={href(["projects", to.projectId, "lead"])}>the Lead of {project ? <ProjectName of={project} /> : "a project"}</a> at <When at={to.at} />{to.newest < newest && ", without what came later"}.</p>;
       })}
     </>
   );

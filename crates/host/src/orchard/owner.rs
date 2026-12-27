@@ -10,7 +10,7 @@ use std::{
     time::Instant,
 };
 
-use orchard_core::{Budget as Spending, RunFor, phase::Blocker, question::Refused};
+use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
 use orchard_runner::{Becomes, Commit};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -31,7 +31,8 @@ use super::{
     newer::Together,
     nothing_here, places, plans,
     projects::{
-        check_how_to_try, check_new, is_without_git, real_folder, repository_of, same_repository,
+        check_how_to_try, check_new, checked_identity, is_without_git, real_folder, repository_of,
+        same_repository,
     },
     runner,
     runs::Why,
@@ -216,6 +217,20 @@ pub(super) fn refused(why: No) -> Refusal {
                 "“{title}” in another project waits for a task in this one. Take that wait away \
                  first. Nothing was deleted."
             );
+            return Refusal::new(Problem::Blocked, words);
+        }
+        No::KeyTaken { key, by, now } => {
+            let words = match (by, now) {
+                (Some(name), true) => format!("“{name}” has the key {key}. Choose another one."),
+                (Some(name), false) => format!(
+                    "“{name}” had the key {key} before, and its old links still use it. Choose \
+                     another one."
+                ),
+                (None, _) => format!(
+                    "A project that you deleted had the key {key}. An old link must not lead to \
+                     another task, so choose another one."
+                ),
+            };
             return Refusal::new(Problem::Blocked, words);
         }
         No::HalfSent(title) => {
@@ -1020,6 +1035,15 @@ impl OwnerDesk for Orchard {
         self.full_task(task).await
     }
 
+    async fn task_named(&self, name: &str) -> Reply<FoundTask> {
+        let found = match identity::task_name(name) {
+            Some((key, number)) => self.store.task_called(SPACE, &key, number).await?,
+            None => None,
+        };
+        let task_id = found.ok_or_else(|| nothing_here("task with this name"))?;
+        Ok(FoundTask { task_id })
+    }
+
     async fn initiatives(&self) -> Reply<Vec<InitiativeSummary>> {
         let all = self.store.initiatives(SPACE).await?;
         Ok(all.iter().map(show::initiative_line).collect())
@@ -1362,6 +1386,16 @@ impl OwnerDesk for Orchard {
         };
         did(self.store.change_project(tap, project, new, was).await?)?;
         self.forget_head(project);
+        self.changed();
+        self.full_project(project).await
+    }
+
+    async fn set_identity(&self, owner: &str, project: &str, set: SetIdentity) -> Reply<Project> {
+        let new = checked_identity(&set.identity)?;
+        let was = show::stored_identity(&set.was);
+        let _turn = self.owner_turn.lock().await;
+        let tap = tap(owner, &set.request_id);
+        did(self.store.set_identity(tap, project, &new, &was).await?)?;
         self.changed();
         self.full_project(project).await
     }

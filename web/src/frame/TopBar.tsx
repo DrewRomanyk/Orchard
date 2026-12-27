@@ -6,6 +6,7 @@ import { Menu, Search } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { OneLine } from "../text/Text.tsx";
 import { landed } from "../ui/focus.ts";
+import { ProjectLine } from "../ui/project.tsx";
 import { BarEndPlace } from "./Bar.tsx";
 import { Demo } from "./Demo.tsx";
 import { NeedsNumber } from "./Glyph.tsx";
@@ -35,7 +36,7 @@ export function Where({ steps, up = false, comes = false }: { steps: Step[]; up?
 
 const Up = ({ step }: { step: Step }) => <a href={step.to} className="flex min-h-8 min-w-0 items-center text-muted-foreground no-underline hover:underline touch:min-h-touch"><Name of={step} /></a>;
 
-const Name = ({ of: { name, own } }: { of: Step }) => (own ? <span title={name} className="block truncate">{name}</span> : <OneLine text={name} />);
+const Name = ({ of: { name, own, project } }: { of: Step }) => (project ? <ProjectLine of={project} /> : own ? <span title={name} className="block truncate">{name}</span> : <OneLine text={name} />);
 
 /** The pages with a bar of their own, and the forms for something new, whose names are long in large text. They need the room from their first moment, or something else would come under a finger. */
 const FILLS = /^(tasks|projects|initiatives|threads)\/[^/]+$|\/(new|write|new-initiative)$/;

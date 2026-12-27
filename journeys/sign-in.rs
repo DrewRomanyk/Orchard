@@ -864,6 +864,7 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("GET /api/tasks", ""),
     ("GET /api/tasks/:id", "task x"),
+    ("GET /api/task-names/:id", "task_named x"),
     ("GET /api/tasks/:id/review-text", "review_text x"),
     ("GET /api/tasks/:id/pull-request", "pull_request x accepted"),
     ("GET /api/tasks/:id/design/:revision", "design_revision x 1"),
@@ -885,6 +886,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/downloads", "downloads x"),
     ("GET /api/projects/:id/pull-request", "incoming x c1"),
     ("POST /api/projects/:id/settings", "Drew change_project x 1"),
+    ("POST /api/projects/:id/identity", "Drew set_identity x 1"),
     ("POST /api/projects/:id/upstream", "Drew set_upstream x 1"),
     (
         "POST /api/projects/:id/how-to-try",

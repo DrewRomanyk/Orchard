@@ -1,0 +1,155 @@
+import type { Locator, Page } from "@playwright/test";
+import { audit, expect, pickProject, projectChoice, sidebar, test, type Orchard } from "./orchard.ts";
+
+// A project has an icon, a color and a key, and every place that names it shows them the same way.
+
+const area = (page: Page) => page.getByRole("region", { name: "Icon, color and key" });
+const saving = (page: Page) => area(page).getByRole("button", { name: "Save", exact: true });
+const opening = (page: Page) => area(page).getByRole("button", { name: "Change the icon, color and key" });
+async function settings(orchard: Orchard, page: Page): Promise<void> {
+  await orchard.open("projects/prj-orchard/settings");
+  await opening(page).click();
+}
+/** The project where its name stands. */
+const named = (where: Page | Locator, name = "Orchard") => where.locator("[data-project-name]", { hasText: name });
+const title = (page: Page) => page.getByRole("heading", { level: 1 });
+
+test("the owner chooses an icon, a color and a key, and every page shows them", async ({ page, orchard }) => {
+  await settings(orchard, page);
+  await expect(saving(page)).toHaveAccessibleDescription("Nothing is changed.");
+  await expect(area(page).getByRole("radio", { name: "Leaf" })).toBeChecked();
+  await area(page).getByRole("radio", { name: "Rocket" }).check();
+  await area(page).getByRole("radio", { name: "Pink" }).check();
+  await area(page).getByRole("textbox", { name: "Key" }).fill("rg w");
+  await expect(area(page).getByRole("textbox", { name: "Key" })).toHaveValue("RGW");
+  // Both looks are there before it is saved, and nothing else has changed yet.
+  await expect(area(page).locator("[data-slot=identity-sample]")).toHaveText([/^Orchard.*RGW-14$/, /^Orchard.*RGW-14$/]);
+  await expect(area(page).locator("[data-slot=identity-sample] [data-mark=rocket]")).toHaveCount(2);
+  await audit(page);
+  await saving(page).click();
+  await expect(area(page)).toContainText("Tasks are called RGW-1, RGW-2 and so on");
+  expect(orchard.sent()).toMatchObject([{ path: "/api/projects/prj-orchard/identity", body: {
+    identity: { icon: "rocket", color: "#be185d", key: "RGW" }, was: { icon: "leaf", color: "#0e7490", key: "ORC" },
+  } }]);
+  for (const address of ["", "work", "projects/prj-orchard", "settings", "tasks/t-late"]) {
+    await page.goto(`${orchard.url}#/${address}`);
+    await expect(named(page).first()).toBeAttached();
+    const marks = await named(page).locator("svg[data-mark]").evaluateAll((all) => all.map((one) => one.getAttribute("data-mark")));
+    expect(new Set(marks), address).toEqual(new Set(["rocket"]));
+  }
+  await expect(title(page).locator("xpath=..")).toContainText("RGW-");
+});
+
+test("any one emoji takes the place of the icon, and a word does not", async ({ page, orchard }) => {
+  await settings(orchard, page);
+  const emoji = area(page).getByLabel("Or any emoji");
+  for (const no of ["ab", "🚀🚀", "🚀 up"]) {
+    await emoji.fill(no);
+    await expect(saving(page)).toHaveAccessibleDescription("Enter exactly one emoji, or none.");
+    await expect(area(page).locator("[data-slot=identity-sample] [data-mark=leaf]")).toHaveCount(2);
+  }
+  await emoji.fill("👩‍🚀");
+  await saving(page).click();
+  await expect.poll(() => orchard.mock.project("prj-orchard").identity.emoji).toBe("👩‍🚀");
+  await expect(named((await sidebar(page))).first().locator("svg[data-mark]")).toHaveAttribute("data-mark", "👩‍🚀");
+  await expect((await sidebar(page)).getByRole("list", { name: "Projects" }).getByRole("link", { name: "Orchard", exact: true })).toBeVisible();
+});
+
+test("a key of another project is refused with the reason, and nothing that was chosen is lost", async ({ page, orchard }) => {
+  orchard.mock.project("prj-pack").earlierKeys = ["PACK"];
+  await settings(orchard, page);
+  const key = area(page).getByRole("textbox", { name: "Key" });
+  await key.fill("R");
+  await expect(saving(page)).toHaveAccessibleDescription("A key has 2 to 4 characters and begins with a letter.");
+  await key.fill("ep");
+  await saving(page).click();
+  await expect(area(page).getByRole("alert")).toContainText("“Engineering pack” has the key EP. Choose another one.");
+  await key.fill("pack");
+  await saving(page).click();
+  await expect(area(page).getByRole("alert")).toContainText("“Engineering pack” had the key PACK before, and its old links still use it.");
+  await expect(key).toHaveValue("PACK");
+  await audit(page);
+  // What was typed is still there after another page.
+  await page.goto(`${orchard.url}#/settings`);
+  await page.goBack();
+  await expect(key).toHaveValue("PACK");
+  expect(orchard.mock.project("prj-orchard").identity.key).toBe("ORC");
+});
+
+test("a change that came meanwhile stops the tap", async ({ page, orchard }) => {
+  await settings(orchard, page);
+  await area(page).getByRole("radio", { name: "Star" }).check();
+  orchard.mock.project("prj-orchard").identity.color = "#be185d";
+  orchard.mock.changed([], ["prj-orchard"]);
+  await expect(area(page)).toContainText("the icon, the color or the key of this project");
+  expect(orchard.sent()).toEqual([]);
+  expect(orchard.mock.project("prj-orchard").identity.icon).toBe("leaf");
+});
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`a color of one's own can be seen everywhere, ${colorScheme}`, async ({ page, orchard }) => {
+    await page.emulateMedia({ colorScheme });
+    for (const color of ["#ffffff", "#000000", "#ffff00"]) {
+      orchard.mock.project("prj-orchard").identity.color = color;
+      await orchard.open("projects/prj-orchard/settings");
+      const drawn = await named(page.getByRole("main")).first().locator("svg[data-mark]").evaluate((svg) => {
+        const [tile, sign] = [svg.querySelector("rect")!, svg.querySelector("svg")!].map((el, i) => getComputedStyle(el)[i ? "stroke" : "fill"]);
+        const light = (text: string) => {
+          const [r, g, b] = text.match(/[\d.]+/g)!.slice(0, 3).map((one) => Number(one) / 255).map((one) => (one <= .04045 ? one / 12.92 : ((one + .055) / 1.055) ** 2.4));
+          return .2126 * r! + .7152 * g! + .0722 * b!;
+        };
+        const [a, b] = [light(tile!), light(sign!)];
+        return { ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05), dark: a < .3 };
+      });
+      expect(drawn.ratio, color).toBeGreaterThan(4.4);
+      expect(drawn.dark, `${color}, the tile`).toBe(colorScheme === "dark");
+    }
+    await opening(page).click();
+    await area(page).locator("input[type=color]").fill("#ffee00");
+    await expect(area(page)).toContainText("Your own color, #ffee00");
+    await audit(page);
+  });
+}
+
+test("a task is found by its short name and opened by an address with it, also with a key from before", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const project = mock.project("prj-orchard");
+  project.earlierKeys = ["OLD"];
+  await orchard.open("tasks/t-late");
+  const name = (await page.getByRole("main").locator("[data-task-name]").first().textContent())!;
+  expect(name).toMatch(/^ORC-\d+$/);
+  const number = name.split("-")[1]!;
+  const heading = await title(page).textContent();
+
+  for (const typed of [name.toLowerCase(), `OLD-${number}`]) {
+    await page.goto(`${orchard.url}#/settings`);
+    await expect(title(page)).toHaveText("Settings");
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByRole("combobox", { name: "Search" }).fill(typed);
+    await expect(page.getByRole("option").first()).toContainText(name);
+    await page.keyboard.press("Enter");
+    await expect(title(page)).toHaveText(heading!);
+  }
+  for (const address of [name, name.toLowerCase(), `OLD-${number}`]) {
+    await page.goto(`${orchard.url}#/settings`);
+    await expect(title(page)).toHaveText("Settings");
+    await page.goto(`${orchard.url}#/tasks/${address}`);
+    await expect(title(page), address).toHaveText(heading!);
+  }
+  await page.goto(`${orchard.url}#/tasks/ORC-9999`);
+  await expect(page.getByRole("main")).toContainText("This task does not exist");
+  await expect(title(page)).not.toHaveText(heading!);
+});
+
+test("a form names its project with its icon, and the keyboard picks another", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/write");
+  await expect(projectChoice(page).locator("[data-mark=box]")).toBeVisible();
+  await projectChoice(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio")).toHaveCount(2);
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await expect(projectChoice(page)).toBeFocused();
+  await pickProject(page, "Orchard");
+  await expect(projectChoice(page).locator("[data-mark=leaf]")).toBeVisible();
+});

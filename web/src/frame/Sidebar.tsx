@@ -3,7 +3,7 @@ import { together } from "../api/host.ts";
 import { read } from "../api/paths.ts";
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Folder, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, Gear, Home, List, Plus, Search as SearchIcon, Sidebar as SidebarIcon, Talk } from "../components/icons.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
 import { href, NEEDS_YOU, step, usePlace } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
@@ -16,6 +16,7 @@ import { New } from "./New.tsx";
 import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
 import { PanelLink } from "./SidePanel.tsx";
 import { homeOf, isQuiet, leadIs, live, QUIET, statesOf, type LeadIs, type State } from "./state.ts";
+import { ProjectLine } from "../ui/project.tsx";
 
 /** Where the owner is, as far as the sidebar knows it. */
 export interface Here {
@@ -302,7 +303,7 @@ function ProjectRow({ project, lead, needs, near, current }: { project: Project;
   return (
     <div className="flex">
       <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "min-w-0 flex-1 font-semibold")}>
-        <Folder className="size-4 shrink-0 text-muted-foreground" /><OneLine text={project.name} className="flex-1" />
+        <ProjectLine of={project} className="flex-1" />
         {shut && needs ? <><span className="sr-only">, needs you: </span><NeedsNumber n={needs} /></> : null}
         {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
       </a>

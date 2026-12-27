@@ -766,6 +766,9 @@ fn going_back_across_both_steps_restores_the_original_rules_and_sendings() {
     fs::create_dir_all(place.data()).unwrap();
     fs::set_permissions(place.data(), fs::Permissions::from_mode(0o700)).unwrap();
     place.new_database(include_str!("from-44.sql"));
+    let named = "SELECT count(*) FROM pragma_table_info('tasks') WHERE name='number'";
+    let names = "SELECT i.key || '-' || t.number FROM tasks t JOIN identities i
+        ON i.space=t.space AND i.project=t.project ORDER BY t.rowid";
     let columns = || {
         let count = |table: &str, column: &str| {
             place
@@ -788,6 +791,7 @@ fn going_back_across_both_steps_restores_the_original_rules_and_sendings() {
         (orchard_store::VERSION, (1, 1))
     );
     assert_eq!(copies(&place), ["data-44".to_owned()].into());
+    assert_eq!(place.rows(names), ["BEL-1", "BEL-2"]);
     let counts = || {
         place.rows(
             "SELECT 'rule' FROM action_rules WHERE ended_at IS NULL
@@ -799,6 +803,7 @@ fn going_back_across_both_steps_restores_the_original_rules_and_sendings() {
     assert_eq!(counts(), ["rule", "kind", "different", "account"]);
     went_back(&place, &[], "44\n");
     assert_eq!((number(&place), columns()), (44, (0, 0)));
+    assert_eq!(place.number(named), Some(0));
     assert_eq!(sent(), before);
     assert_eq!(counts(), [""; 0], "it would merge by itself again");
 }
