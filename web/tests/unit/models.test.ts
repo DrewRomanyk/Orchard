@@ -32,6 +32,10 @@ test("the model that answered counts, then the one that was asked for, and witho
   const fell = { asks, models: [{ name: "claude-opus-5-6", answered: false }, { name: "claude-sonnet-5-6", answered: true }] } as Parameters<typeof nextAs>[1];
   assert.equal(modelOf(fell!), "claude-sonnet-5-6");
   assert.equal(modelOf(nextAs(asks, fell)), "claude-opus-5-6");
+  // A small model that helped the first one is neither who worked nor who goes on.
+  const helped = { asks, models: [{ name: "claude-opus-5-6", answered: true }, { name: "claude-haiku-5-5", answered: true }] } as Parameters<typeof nextAs>[1];
+  assert.equal(modelOf(helped!), "claude-opus-5-6");
+  assert.equal(modelOf(nextAs(asks, helped)), "claude-opus-5-6");
 });
 
 test("a time has its day only if that is not today", () => {

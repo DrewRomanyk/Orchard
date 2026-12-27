@@ -20,17 +20,20 @@ export function modelName(id: string): string {
 /** What is known of the model of a run, or of one that is still to come. */
 export type Knows = Partial<Pick<Run, "models" | "asks">>;
 
-/** The model that answered, else the one that its tool named, else the one that the owner chose. */
+/**
+ * The first model that answered, else the first that its tool named, else the one that the owner chose. The list has them in the
+ * order in which they were named, and a tool also names the small ones that help it, such as Haiku beside Opus.
+ */
 export const modelOf = ({ models, asks }: Knows): string | undefined =>
-  models?.findLast(({ answered }) => answered)?.name ?? models?.at(-1)?.name ?? (asks?.model || undefined);
+  models?.find(({ answered }) => answered)?.name ?? models?.[0]?.name ?? (asks?.model || undefined);
 
 /** What a short name such as "opus" stands for, if the tool's list says so. */
 export const inFull = (name: string, list: OfferedModel[] | undefined): string =>
   modelName(list?.find((one) => one.name === name)?.standsFor ?? name);
 
-/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in does not count. */
+/** The next run is asked for the same model as the last one, if the owner chose the same. That another one stepped in or helped does not count. */
 export function nextAs(asks: Asks | undefined, last: Run | undefined): Knows {
   const models = last && same(asks ?? {}, last.asks ?? {}) ? last.models : undefined;
-  const model = models?.find(({ answered }) => !answered) ?? models?.findLast(({ answered }) => answered);
+  const model = models?.find(({ answered }) => !answered) ?? models?.[0];
   return { ...(asks && { asks }), ...(model && { models: [model] }) };
 }
