@@ -221,6 +221,44 @@ fn a_tap_waits_for_room_and_starts_by_itself() {
     assert!(all(&world.data("private/waits")).is_empty());
 }
 
+/// The owner stands in front of it, so it does not wait.
+#[test]
+fn a_new_project_without_room_is_refused_with_the_numbers() {
+    let world = World::new(LITTLE);
+    let repo = world.place.repo();
+    let project = json!({
+        "name": "Bells", "repo": repo, "git": repo.join(".git"), "base": "main", "checks": [],
+    });
+    let says = "The disk has 5 GB free, and this needs 10.1 GB. Make room, and then try again.";
+    let (status, why) = world.host().refused("/api/projects", &project);
+    assert_eq!((status, &*why), (422, says));
+    assert_eq!(world.host().get("/api/projects"), json!([]));
+}
+
+/// There was room at the door, and none when git wrote the files. Nothing ran, so it waits again.
+#[test]
+fn a_disk_that_fills_up_while_the_folder_is_made_sends_the_run_back_to_wait() {
+    let world = World::new(PLENTY);
+    let (fills, disk) = (world.place.path("fills"), world.place.path("disk"));
+    world.place.before_git(&format!(
+        "if [ -e '{fills}' ]; then case \"$*\" in *read-tree*--reset*) /bin/rm '{fills}'; echo \
+         '{LITTLE} 500000' > '{disk}.new'; /bin/mv '{disk}.new' '{disk}'; echo 'fatal: write error: \
+         No space left on device' >&2; exit 128;; esac; fi",
+        fills = fills.display(),
+        disk = disk.display(),
+    ));
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    fs::write(&fills, "").unwrap();
+    host.start_phase(&task, BUILD);
+    until("it waits", || waits(&host.task(&task)) == Some(SAYS));
+    assert!(!fills.exists());
+    world.free(PLENTY);
+    let done = host.until_status(&task, BUILD, "result");
+    assert_eq!(phase(&done, BUILD)["run"]["generation"], 1);
+    assert_eq!(world.runs(), 1);
+}
+
 /// The owner need not wait for it, and one that was stopped never starts.
 #[test]
 fn a_stop_ends_the_wait_and_nothing_of_it_starts() {
@@ -572,17 +610,33 @@ fn edits_that_find_no_room_are_kept_a_little_later() {
     assert!(all(&world.data("kept")).is_empty());
 }
 
-/// A folder that could not go is tried again and does not wait for the next start of Orchard.
+/// The database or a folder can refuse for a moment. Orchard comes back to it by itself, and still
+/// knows how the run ended.
 #[test]
-fn folders_that_could_not_go_are_removed_later() {
-    let world = World::new(PLENTY);
-    let host = world.host();
-    let shut = "call take_messages {}\nrun mkdir -p build/shut/in\nrun chmod 500 build/shut\n";
-    world.place.script("implement", &format!("{shut}{FINISH}"));
-    let task = host.add_task(&world.project(), "Quiet hours");
-    host.start_phase(&task, BUILD);
-    host.until_status(&task, BUILD, "result");
-    until("nothing is left", || world.made().is_empty());
+fn what_failed_at_the_end_of_a_run_is_done_later_with_the_same_words() {
+    for point in ["end recorded", "folders gone"] {
+        let mut world = World::new(PLENTY);
+        world.stop();
+        let fail = world.place.path("fail");
+        let at = format!("{point}={}", fail.display());
+        world.start(&[("ORCHARD_FAIL_AT", &at)]);
+        let host = world.host();
+        world
+            .place
+            .script("implement", "write only-here.txt Valuable.\ncrash 3\n");
+        let task = host.add_task(&world.project(), "Quiet hours");
+        fs::write(&fail, "").unwrap();
+        host.start_phase(&task, BUILD);
+        let ended = host.until_status(&task, BUILD, "stopped");
+        until("it failed once", || !fail.exists());
+        let run = &phase(&ended, BUILD)["run"];
+        let words = (&run["ending"], &run["detail"]);
+        let says = json!("It ended with code 3 without a result.");
+        assert_eq!(words, (&json!("failed"), &says), "{point}");
+        until("its folders go", || world.made().is_empty());
+        let now = host.task(&task);
+        assert_eq!(phase(&now, BUILD)["run"]["setAside"]["files"], 1, "{point}");
+    }
 }
 
 /// Ages count at once, so that everything goes that may.
@@ -794,7 +848,13 @@ fn nothing_goes_that_is_in_use() {
     });
     let before = (world.made(), all(&world.data("private/folders")));
     assert_eq!(before.1.len(), 1);
+    // Of halves only those go that somebody moved away. The others can be in the making.
+    let halves = [".p7-1.12-0.old", ".p7-2.12-3.new"].map(|half| world.data("checks").join(half));
+    for half in &halves {
+        fs::create_dir_all(half).unwrap();
+    }
     cleaned();
+    assert_eq!(halves.map(|half| half.exists()), [false, true]);
     assert_eq!((world.made(), all(&world.data("private/folders"))), before);
 }
 

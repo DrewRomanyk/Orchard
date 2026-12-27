@@ -1224,6 +1224,9 @@ impl Orchard {
             limited_until,
         } = end;
         let detail = self.tokens.hide(&detail);
+        if fault::fails("end recorded") {
+            return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+        }
         // The first ending holds. This also fences, so nothing can be saved from here on.
         let news = (self.store).end_run_for(worker, ending, reason, &detail, limited_until);
         if news.await? && !detail.is_empty() {
@@ -1539,6 +1542,9 @@ impl Orchard {
         ];
         for folder in &used {
             self.places.only_inside(folder)?;
+        }
+        if fault::fails("folders gone") {
+            return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
         }
         blocking(move || {
             used.iter()

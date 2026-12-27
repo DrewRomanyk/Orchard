@@ -2,7 +2,7 @@
 //! exactly what the last look showed, and only then its commit stays in Orchard's copy. See decision
 //! 016.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use orchard_core::room::{Kept, LOOKS};
 use orchard_packs::Pack;
@@ -40,18 +40,16 @@ pub(super) struct Offered {
     bytes: u64,
 }
 
-/// Those that go so that all of them together stay within their limit. The newest look stays, because
-/// the owner is about to read it.
-fn over(offered: &HashMap<String, Arc<Offered>>, newest: &str) -> Vec<String> {
-    let now = now();
-    let all: Vec<_> = offered.iter().collect();
-    let kept = all.iter().map(|(project, one)| Kept {
-        bytes: one.bytes,
-        unused: Duration::from_millis(u64::try_from(now - one.read_at).unwrap_or(0)),
+/// The projects whose looks go so that all of them together stay within their limit. A look has its
+/// size and its time. The newest one stays, because the owner is about to read it.
+fn over<'a>(looks: &[(&'a String, u64, i64)], newest: &str, now: i64) -> Vec<&'a String> {
+    let kept = looks.iter().map(|(project, bytes, read_at)| Kept {
+        bytes: *bytes,
+        unused: Duration::from_millis(u64::try_from(now - read_at).unwrap_or(0)),
         stays: *project == newest,
     });
     let over = LOOKS.over(&kept.collect::<Vec<_>>()).into_iter();
-    over.map(|at| all[at].0.clone()).collect()
+    over.map(|at| looks[at].0).collect()
 }
 
 impl Orchard {
@@ -94,7 +92,11 @@ impl Orchard {
         {
             let mut offered = lock(&self.offered);
             offered.insert(project.id.clone(), one);
-            for gone in over(&offered, &project.id) {
+            let looks: Vec<_> = (offered.iter())
+                .map(|(project, one)| (project, one.bytes, one.read_at))
+                .collect();
+            let gone = over(&looks, &project.id, now()).into_iter().cloned();
+            for gone in gone.collect::<Vec<_>>() {
                 offered.remove(&gone);
             }
         }
@@ -394,6 +396,22 @@ fn design(usual: &str, shown: &Incoming) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looks_make_room_for_the_newest_one_the_oldest_first() {
+        let [a, b, c] = ["a", "b", "c"].map(String::from);
+        let mb = orchard_core::room::MB;
+        let looks = |large: u64| {
+            [
+                (&a, 500 * mb, 3000),
+                (&b, 500 * mb, 1000),
+                (&c, large, 9000),
+            ]
+        };
+        assert_eq!(over(&looks(0), "c", 9000), Vec::<&String>::new());
+        assert_eq!(over(&looks(200 * mb), "c", 9000), [&b]);
+        assert_eq!(over(&looks(2000 * mb), "c", 9000), [&b, &a]);
+    }
 
     #[test]
     fn an_agent_that_nothing_holds_back_reads_nothing_from_a_strangers_copy() {

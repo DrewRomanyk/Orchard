@@ -200,7 +200,7 @@ pub fn disk(real: orchard_core::room::Disk) -> orchard_core::room::Disk {
     };
     let played = std::fs::read_to_string(&played).unwrap_or(played);
     let number = |text: &str| text.parse::<u64>().ok();
-    let numbers = played.split_once(' ');
+    let numbers = played.trim().split_once(' ');
     let numbers = numbers.and_then(|(free, whole)| Some((number(free)?, number(whole)?)));
     numbers.map_or(real, |(free, whole)| orchard_core::room::Disk {
         free: free * orchard_core::room::MB,
