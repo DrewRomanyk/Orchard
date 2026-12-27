@@ -25,7 +25,7 @@ Run in `web`, after `mise exec --`: `pnpm dev:mock` opens the page on a made-up 
 ## The page of a task
 
 - It keeps one shape from the first question to the end: the timeline, what is asked, the design, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
-- Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). No other place may assume it, because the workflow will say it one day.
+- Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). The workflow says it (`partOf`), and a flat list is one phase. Which agent would go on with a step says `lastOfAgent` there. Whether it does is for the Host.
 - The steps of an artifact's bar come from its kind (`steps` in `kind.json`) and the Host says which are reached. The page knows none by name.
 - The conversation of a reviewer is not offered, because what counts is what it found. An address that names it still opens it.
 - Without room for both, a panel has the place of the page and the task stays behind it, unseen ([`routes.tsx`](src/routes.tsx)). What the owner read there still counts, so a newer result has to be read. Its effects are off, and tests see its elements unless they ask for visible ones.

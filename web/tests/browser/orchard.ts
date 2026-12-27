@@ -196,7 +196,7 @@ export async function toSettings(page: Page): Promise<void> {
 export const dock = (page: Page): Locator => page.locator("#dock");
 
 /** A step in the timeline of a task, with how it stands. It is no link, because all that it made stands on the same page. */
-export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: /^Steps of (Design|Build|Review|Rollout)$/ }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
+export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: /^Steps of / }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
 
 /** A part of a task on its page. */
 export const part = (page: Page, name: "Design" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });

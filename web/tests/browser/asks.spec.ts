@@ -99,6 +99,40 @@ test("a model that is in no list goes to the tool as the owner writes it", async
   expect(orchard.sent()[0]!.body.asks).toEqual({ model: "gpt-next" });
 });
 
+test("a step starts with the agent of its phase, and the page says when a choice begins a new one", async ({ page, orchard }) => {
+  const [fresh, task] = orchard.mock.phase("t-logs-build");
+  const [late] = orchard.mock.phase("t-late-build");
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const before = (id: string, accountId: string, minutes: number, more: Partial<typeof late>) => ({
+    ...structuredClone(late), id: `t-logs-${id}`, taskId: task.id, name: id, status: "done" as const, partOf: "Build", ...more,
+    run: { ...structuredClone(late.run!), accountId, startedAt: ago(minutes), endedAt: ago(minutes - 1) },
+  });
+  Object.assign(fresh, { partOf: "Build", sharesAgent: true });
+  // Verify came last, but it has an agent of its own.
+  task.phaseDetails.unshift(before("Reproduce", "acc-claude", 40, { sharesAgent: true }), before("Verify", "acc-codex", 20, {}));
+  await orchard.open("tasks/t-logs");
+  const start = page.getByRole("region", { name: "Start Build" });
+  const note = start.getByText("With this choice a new agent takes over from the saved work.");
+  await expect(start).toContainText("Claude Code, Default model, on your Claude plan · Change");
+  await expect(note).toHaveCount(0);
+  await takes(start, /Claude Code/);
+  const model = start.getByRole("region", { name: "Model and effort" });
+  await expect(model.getByRole("radio", { name: "Default If the same agent goes on, it keeps its model. For a new one, Claude Code" })).toBeChecked();
+  await audit(page);
+  await model.getByRole("radio").nth(1).check();
+  await expect(note).toBeVisible();
+  await model.getByRole("radio", { name: /^Default/ }).first().check();
+  await expect(note).toHaveCount(0);
+  await takes(start, /Codex/);
+  await expect(note).toBeVisible();
+  await expect(model).not.toContainText("keeps its model");
+  await audit(page);
+  await takes(start, /Claude Code/);
+  await dock(page).getByRole("button", { name: "Start with Claude Code" }).click();
+  await expect(page.getByText("Claude Code is working on Build")).toBeAttached();
+  expect(orchard.sent()[0]!.body).toMatchObject({ accountId: "acc-claude" });
+});
+
 test("the next worker of a phase asks for the same, and an older choice is one tap away", async ({ page, orchard }) => {
   const [phase] = orchard.mock.phase("t-drafts-build");
   phase.run!.asks = { model: "gpt-large", effort: "high" };

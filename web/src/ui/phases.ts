@@ -1,4 +1,4 @@
-import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact } from "../api/types.ts";
+import type { ArtifactSummary, InboxItem, Phase, Project, Run, Task, TaskArtifact } from "../api/types.ts";
 import { counts, outside } from "./points.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
 import { isRunning } from "./words.ts";
@@ -14,7 +14,9 @@ export interface PhaseStep {
 }
 
 export interface TaskPhase {
-  key: "design" | "build" | "rollout";
+  key: string;
+  /** What of the page it leads to. The phases of the workflow all lead to what was made. */
+  part: "design" | "build" | "rollout";
   word: string;
   steps: PhaseStep[];
   /** Whose conversation this phase has. A reviewer has none to offer: what counts is what it found. */
@@ -32,21 +34,42 @@ export const hasRollout = (task: Task): boolean => task.plan.flag !== undefined 
 /** Whether an agent only reviewed what others of this task made. The review of somebody else's change is the work of its task. */
 export const isReviewer = (task: Task, phase: Phase): boolean => phase.review === true && !task.review;
 
-const talkOf = (task: Task): Phase | undefined => task.phaseDetails
-  .filter((phase) => phase.run !== undefined && !isReviewer(task, phase))
-  .reduce<Phase | undefined>((last, phase) => (last && last.run!.startedAt > phase.run!.startedAt ? last : phase), undefined);
+const lastBegun = (steps: Phase[]): Phase | undefined => steps
+  .filter(({ run }) => run !== undefined)
+  .reduce<Phase | undefined>((last, step) => (last && last.run!.startedAt > step.run!.startedAt ? last : step), undefined);
+
+/** Of steps that one agent does, the last one that began. In a flat list each has its own, and the last one that is no review counts. */
+const talkOf = (task: Task, steps: Phase[]): Phase | undefined =>
+  lastBegun(steps.some(({ sharesAgent }) => sharesAgent) ? steps.filter(({ sharesAgent }) => sharesAgent) : steps.filter((step) => !isReviewer(task, step)));
+
+/** The last run of the agent that would go on with this step. Whether it can is for the Host to say. A review never goes on with anybody. */
+export const lastOfAgent = (task: Task, step: Phase): Run | undefined =>
+  step.review ? undefined : (step.sharesAgent ? lastBegun(task.phaseDetails.filter(({ partOf, sharesAgent }) => sharesAgent && partOf === step.partOf)) : step)?.run;
 
 /**
- * The phases that this task has, each with its steps. Until a workflow says itself which of its steps belong together, all of
- * them are the phase "Build". Working out a design comes before it, and a flag of the task after it.
+ * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
+ * phase without a name. Working out a design comes before them, and a flag of the task after them.
  */
 export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
-  const talk = talkOf(task);
+  const groups: Phase[][] = [];
+  for (const step of task.phaseDetails) {
+    const last = groups.at(-1);
+    if (last && last[0]!.partOf === step.partOf) last.push(step);
+    else groups.push([step]);
+  }
+  const steps = buildSteps(task, project);
   return [
     // Nobody works out a design to review a change of somebody else.
-    ...(task.review ? [] : [{ key: "design", word: "Design", steps: designSteps(task) } as const]),
-    { key: "build", word: task.review ? "Review" : "Build", steps: buildSteps(task, project), ...(talk && { talk }) },
-    ...(hasRollout(task) ? [{ key: "rollout", word: "Rollout", steps: rolloutSteps(task) } as const] : []),
+    ...(task.review ? [] : [{ key: "design", part: "design", word: "Design", steps: designSteps(task) } as const]),
+    ...groups.map((group, i): TaskPhase => {
+      const talk = talkOf(task, group);
+      return {
+        key: `work-${i}`, part: "build", word: group[0]!.partOf ?? (task.review ? "Review" : "Build"), ...(talk && { talk }),
+        // What follows the workflow, such as the owner's OK, is about all of its work, so it ends the last phase.
+        steps: steps.filter(({ phase }) => (phase ? group.includes(phase) : i === groups.length - 1)),
+      };
+    }),
+    ...(hasRollout(task) ? [{ key: "rollout", part: "rollout", word: "Rollout", steps: rolloutSteps(task) } as const] : []),
   ];
 }
 
