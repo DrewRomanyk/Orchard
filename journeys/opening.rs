@@ -299,3 +299,64 @@ pub fn with_id(tap: &Value) -> Value {
     tap["requestId"] = new_id().into();
     tap
 }
+
+/// The worker changes a file with these steps, asks for a pull request twice and hands in.
+pub fn works(desk: &Desk, steps: &str, wish: Option<&Value>) {
+    let asks = wish.map(|wish| format!("call create_artifact {wish}\n").repeat(2));
+    let script = format!(
+        "call take_messages {{}}\nappend notes.txt x\n{steps}{}call finish_phase {{\"summary\": \
+         \"Secret words of the worker\", \"gaps\": [\"A gap\"], \"handled\": \"$ids\"}}\nfinish\n",
+        asks.unwrap_or_default()
+    );
+    desk.place.script("implement", &script);
+}
+
+/// A project whose only check runs this.
+pub fn project(orchard: &Orchard, desk: &Desk, check: &[&str]) -> String {
+    let checks = match check {
+        [] => json!([]),
+        check => json!([{ "name": "Rings", "command": check }]),
+    };
+    let project = orchard.add_project_with(&desk.place, &checks);
+    let at = json!({ "host": "github.com", "repository": "tide/timer", "branch": "main" });
+    let path = format!("/api/projects/{project}/upstream");
+    orchard.tap(&path, &json!({ "upstream": at }));
+    project
+}
+
+pub const PASSES: &[&str] = &["test", "-f", "notes.txt"];
+
+pub fn nothing_left(desk: &Desk) {
+    assert_eq!(desk.branches(), 0);
+    assert_eq!(desk.asked("create"), [Value::Null; 0]);
+    assert_eq!(desk.by_gh(), 0);
+}
+
+pub fn wish_tap(task: &str, what: &str) -> String {
+    format!("/api/tasks/{task}/wish/{what}")
+}
+
+/// Nothing of it happens, however long somebody waits. A right that acts does so at once.
+pub fn stays_so(orchard: &Orchard, desk: &Desk, task: &str) {
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(desk.asked("create"), [Value::Null; 0]);
+    let sent = orchard.task(task)["pullRequest"]["state"].clone();
+    assert!([Value::Null, json!("half")].contains(&sent), "{sent}");
+}
+
+pub fn pause(orchard: &Orchard, project: &str) {
+    let path = format!("/api/projects/{project}/pause");
+    let newest = orchard.get(&path)["newest"].clone();
+    orchard.tap(&path, &json!({ "newest": newest }));
+}
+
+pub fn go_on(orchard: &Orchard, project: &str) {
+    let newest = orchard.get(&format!("/api/projects/{project}/pause"))["newest"].clone();
+    let on = json!({ "pause": newest, "starts": [] });
+    orchard.tap(&format!("/api/projects/{project}/go-on"), &on);
+}
+
+pub fn signs_in(desk: &Desk, login: &str, id: i64) {
+    let one = json!({ "login": login, "id": id });
+    fs::write(desk.github.join("account"), one.to_string()).unwrap();
+}

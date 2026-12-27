@@ -20,6 +20,7 @@ import { goesOnWithOlder } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
 import { begins } from "./Next.tsx";
 import { PausedTask } from "./Pause.tsx";
+import { PullRequestPart } from "./PullRequest.tsx";
 import { decides, Question } from "./Question.tsx";
 import { Result } from "./Result.tsx";
 import { Reviews } from "./Review.tsx";
@@ -171,6 +172,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               {above && task.design.edit && !dropped && (
                 <p className="note">{goesOnWithOlder(task)} <a href={place("design")}>Read it</a></p>
               )}
+              {above && !dropped && task.pullRequest?.beforeYes && <PullRequestPart task={task} project={project} looking={undefined} look={() => {}} next={null} />}
               <div key={key} className="grid grid-cols-[minmax(0,1fr)] gap-6">
                 {at === "design" ? <DesignView view={view} revision={Number(params.get("rev")) || undefined} exact={exact} />
                   : at === "ok" ? phase?.result && <><Tried phase={phase} view={view} /><Result result={phase.result} phase={phase} view={view} /></>

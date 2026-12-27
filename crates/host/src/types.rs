@@ -719,6 +719,19 @@ sent! {
         wish: Wish,
         /// Absent once the owner sent something themselves, or let their right count here again.
         said_no: SaidNo,
+        /// The owner allowed it with the design, and it counts now.
+        drafts: AllowsDrafts,
+    }
+
+    /// Orchard opens a draft of the work by itself, and puts later work of the task onto it. It ends with
+    /// another version of the design, with a pause, and with a no.
+    struct AllowsDrafts {
+        /// Send it back to end it.
+        number: i64,
+        /// What the owner said yes to.
+        says: String,
+        by: String,
+        at: String,
     }
 
     /// The owner declined a wish of this task, so no right of theirs opens anything for it. An agent can
@@ -807,6 +820,11 @@ sent! {
         onto: bool,
         /// It was opened as a draft, or should be.
         draft: bool,
+        /// The approved design let Orchard send it, and nobody accepted this work as it is there yet.
+        /// `result_id` can then be one that waits for its checks, or that was sent back.
+        before_yes: bool,
+        /// The save whose files it has, as in `PhaseResult.commit`.
+        work: String,
         /// It is open, and a kind that the owner allowed did not find it yet. Orchard tries again.
         not_linked: bool,
         ;
@@ -2389,6 +2407,19 @@ sent! {
         why: String,
     }
 
+    /// What the owner can allow with the approval of a design. Empty if no pull request comes of it.
+    #[derive(Default)]
+    struct MayDraft {
+        ;
+        /// What Orchard would do. Send it and `shown` back to allow it.
+        says: String,
+        shown: String,
+        /// Why nobody can allow it here.
+        why: String,
+        /// Orchard opens one by itself in this project anyway, once the owner accepted the work.
+        after_yes: bool,
+    }
+
     struct CreateChoice {
         /// The account, the kind and exactly what the actions in the sentence do.
         shown: String,
@@ -2951,6 +2982,18 @@ received! {
         left_out: Option<Id>,
         /// With the same tap: these phases start by themselves from now on.
         starts_itself: Option<ByItself>,
+        /// With the same tap: Orchard may open the work of this task as a draft.
+        drafts: Option<YesToDrafts>,
+    }
+
+    /// Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated.
+    struct YesToDrafts { says: String, shown: String, }
+
+    /// Nothing more of the task goes to its place without a tap.
+    struct EndDrafts {
+        request_id: RequestId,
+        /// `AllowsDrafts.number` on screen.
+        number: i64,
     }
 
     /// The phases that start by themselves, and the account for that. One that had a worker goes on
@@ -3437,6 +3480,9 @@ received! {
         pause: Option<i64>,
         /// As in `ByItself`, for each task of `starts`. Absent without one.
         tries: Option<i64>,
+        /// With the same tap: Orchard may open the work of each task as a draft whose design this
+        /// approves.
+        drafts: Option<YesToDrafts>,
     }
 
     struct UsualAgent {

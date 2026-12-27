@@ -19,6 +19,7 @@ import { useUsualIn, whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, BRANCHES_CHANGED, chosenAccount, pauseChanged, pauseFor, terms } from "./facts.ts";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
+import { draftsChanged, OpensDraft, useDrafts, yesTo } from "./OpensDraft.tsx";
 import { Level } from "./Priority.tsx";
 import { CommandLine } from "./ProjectSettings.tsx";
 import { ownPriority } from "./quick.ts";
@@ -299,10 +300,13 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
   const used = [...Map.groupBy(begins, ({ accountId }) => accountId)];
   // Also one that cannot start anything now, because it can by the time of the tap.
   const watched = later ? [] : [...new Set(wants.flatMap(({ accountId }) => accountId ?? []))];
-  const shown = useShown(known && accounts ? {
+  const [approved, unapproved] = [tasks.filter((line) => line.approves), tasks.filter((line) => !line.approves)];
+  const drafts = useDrafts(project.upstream && approved.some((line) => line.workflow.phases.some((phase) => !phase.readOnly)) ? paths.read.mayDraftList(project.id) : undefined);
+  const shown = useShown(known && accounts && !drafts.loads ? {
     list: { number, tasks, checks }, from: { base, startsFrom: project.startsFrom }, flags, accounts: accounts.map((a) => ({ ...terms(a), kind: a.kind })),
-    usual, agent: project.agent, pause: pauseFor(project),
+    usual, agent: project.agent, pause: pauseFor(project), drafts: drafts.facts,
   } : undefined, {
+    drafts: draftsChanged,
     // In the same list a title or a point that it waits for can change, or where the pack of a workflow comes from.
     list: (was, now) => (was.number !== now.number ? "the list, because the Lead sent a new one" : !same(was.checks, now.checks) ? "the checks that test the work" : inTheList(was.tasks, now.tasks)),
     from: (was, now) => (was.base === now.base ? BRANCHES_CHANGED : `the base branch of the project, from ${was.base} to ${now.base}`),
@@ -314,7 +318,6 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
     agent: () => undefined,
     pause: (was, now) => (used.length ? pauseChanged(was, now) : undefined),
   });
-  const [approved, drafts] = [tasks.filter((line) => line.approves), tasks.filter((line) => !line.approves)];
   // What cannot start says so at its line, and the rest can. The button waits only where nothing is left to start, or for a tool's first answer.
   const stuck = later || !accounts ? undefined : wants.flatMap(({ line, accountId, why }) => {
     const held = why === undefined ? notNamed(choosing.of(accountId)) : !begins.length || accounts.some((a) => a.id === accountId && a.asking) ? why : undefined;
@@ -329,7 +332,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
           return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(choosing.of(accountId)) }] : [];
         }),
         ...(begins.some((one) => one.usual) && { usual: was.agent ? { agent: was.agent } : {} }),
-        ...(begins.length > 0 && { ...was.pause, tries }),
+        ...(begins.length > 0 && { ...was.pause, tries }), ...yesTo(was.drafts),
       }, { say: `${count(was.list.tasks.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: choosing.draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
   return (
@@ -352,7 +355,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
       {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
       <p>
         {approved.length > 0 && <>You approve the {approved.length === 1 ? "design" : "designs"} of <Titles of={approved} />.</>}
-        {drafts.length > 0 && <> <Titles of={drafts} /> {drafts.length === 1 ? "stays a draft" : "stay drafts"} for later.</>}
+        {unapproved.length > 0 && <> <Titles of={unapproved} /> {unapproved.length === 1 ? "stays a draft" : "stay drafts"} for later.</>}
         {approved.length > 0 && checks.length === 0 && " This project has no checks."}
       </p>
       {approved.some(({ untouched }) => untouched) && (
@@ -360,6 +363,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
           {approved.map(({ key, title, untouched }) => untouched && <p key={key}>“<Inert text={title} />”: <Inert text={stillTemplate(untouched)} /></p>)}
         </div>
       )}
+      <OpensDraft of={drafts} busy={change.busy} />
       <More title="Details">{() => (
         <>
           <Facts rows={[

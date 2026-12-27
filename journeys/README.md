@@ -14,6 +14,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Build on a change once it is merged | [`build-on-others`](build-on-others.rs), with merges, squashes and pull requests that Orchard opened |
 | Send my work, and follow it from then on | [`open-as-an-artifact`](open-as-an-artifact.rs), opened by a kind or by `gh`, with a stop at each point |
 | Let an agent ask for a pull request, and decide which ones leave without my tap | [`ask-to-open`](ask-to-open.rs), with a stop at each point |
+| Approve a design and find its work as a draft, with every repair on it | [`draft-from-a-design`](draft-from-a-design.rs), with a stop at each point and everything that ends that yes |
 | Trust a check, whatever the one before it did | [`held-checks`](held-checks.rs) |
 | Correct a project after adding it, and try a command before it becomes a check | [`project-settings`](project-settings.rs) |
 | See pictures, tables and pages of what a worker made | [`show-proof`](show-proof.rs) |

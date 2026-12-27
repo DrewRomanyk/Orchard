@@ -146,11 +146,7 @@ impl Right {
             Who::Worker => "If the worker of a task asks for it, Orchard opens its pull request",
             Who::ByItself => "Orchard opens a pull request by itself",
         };
-        let readers = match reads(one) {
-            0 => "It is private",
-            1 => "Everybody in the company that owns it can read it",
-            _ => "Everybody can read it",
-        };
+        let readers = readers(one);
         let draft = match self.draft {
             true => "It is a draft",
             false if self.words && !begins.draft_is_fixed => {
@@ -183,6 +179,30 @@ impl Right {
         )
     }
 
+    /// The same for a draft of work that nobody accepted yet, which the owner allows with the approval of a
+    /// design. `each` if that is about more than one task.
+    pub fn says_drafts(&self, begins: &Begins, each: bool) -> String {
+        let one = &self.bound;
+        let of = match each {
+            true => "each task that you approve here",
+            false => "this task",
+        };
+        format!(
+            "As soon as the work of {of} is handed in, Orchard opens it as a draft pull request, before \
+             anybody accepted it. It goes to {}/{} for {}. {}. The author is {}, and the account {} at {} \
+             opens it. {}. GitHub runs its checks there, and later work of the same task goes onto it. \
+             Everything else waits for you.",
+            one.host,
+            one.repository,
+            one.base,
+            readers(one),
+            one.author,
+            one.signed_in,
+            one.host,
+            self.whose_words(begins),
+        )
+    }
+
     fn whose_words(&self, begins: &Begins) -> String {
         // In the order of who comes first: an agent, the owner, and Orchard.
         let mut all = [vec![], vec![], vec![]];
@@ -210,6 +230,14 @@ impl Right {
             format!("Its {} {is} {end}", names.join(" and "))
         });
         said.collect::<Vec<_>>().join(". ")
+    }
+}
+
+fn readers(one: &Bound) -> &'static str {
+    match reads(one) {
+        0 => "It is private",
+        1 => "Everybody in the company that owns it can read it",
+        _ => "Everybody can read it",
     }
 }
 
@@ -486,5 +514,31 @@ mod tests {
         assert!(one.says(&begins).contains("no draft, unless the agent"));
         begins.draft_is_fixed = true;
         assert!(one.says(&begins).contains("It is no draft. "));
+    }
+
+    /// Nobody accepted the work yet, so the sentence says that and names no choice that acts by itself.
+    #[test]
+    fn the_sentence_beside_a_design_says_where_the_draft_goes_and_who_reads_it() {
+        let begins = Begins::default();
+        let mut right = right(Who::ByItself);
+        right.bound.by_itself.clear();
+        let one = right.says_drafts(&begins, false);
+        for part in [
+            "the work of this task is handed in",
+            "as a draft pull request, before anybody accepted it",
+            "github.com/tide/timer for main",
+            "It is private.",
+            "Kim <kim@example.com>",
+            "the account kim at github.com opens it",
+            "later work of the same task goes onto it",
+            "Everything else waits for you.",
+        ] {
+            assert!(one.contains(part), "{part}: {one}");
+        }
+        assert!(!one.contains("by itself"), "{one}");
+        right.bound.public = true;
+        let list = right.says_drafts(&begins, true);
+        assert!(list.contains("each task that you approve here"), "{list}");
+        assert!(list.contains("Everybody can read it."), "{list}");
     }
 }

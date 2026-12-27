@@ -1979,6 +1979,9 @@ CREATE TABLE IF NOT EXISTS members (
 -- number of the action rule that sent it without a tap, and `sent_by` then who set that rule. Orchard
 -- goes on with such a one once by itself, and after `rule_ended` only the owner does. `stopped` is how many
 -- of the `tries` ended because of what the owner did meanwhile, such as a pause. They are not that once.
+-- `by_design` is there instead of `allowed_by` for a draft that a row of `draft_rights` let be opened, or
+-- for another commit of one. Then `result` need not be accepted. Once the whole task is accepted with
+-- the same files, a trigger puts the accepted one there.
 CREATE TABLE IF NOT EXISTS sendings (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -2031,6 +2034,7 @@ CREATE TABLE IF NOT EXISTS sendings (
     wish TEXT,
     asked INTEGER NOT NULL DEFAULT 0 CHECK (asked IN (0, 1)),
     stopped INTEGER NOT NULL DEFAULT 0,
+    by_design INTEGER,
     PRIMARY KEY (space, id),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, result) REFERENCES results (space, id),
@@ -2042,6 +2046,46 @@ CREATE TABLE IF NOT EXISTS sendings (
 
 CREATE UNIQUE INDEX IF NOT EXISTS sent_once ON sendings (space, task)
     WHERE state <> 'set_aside' AND later IS NULL;
+
+-- With the approval of a design the owner let Orchard open a draft for the task, and put later commits
+-- onto it. It is for that `publication` and that `revision` of the design alone, and `pause` is the
+-- newest pause of the project then, so a later one of any of them ends it. `kind` opens it, and `digest`
+-- stands for how that kind did it then. `binds` is what `says` names, as in `action_rules`. A row never
+-- changes but for its end.
+CREATE TABLE IF NOT EXISTS draft_rights (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    publication INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    pause INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    binds TEXT NOT NULL CHECK (json_valid(binds)),
+    says TEXT NOT NULL,
+    set_by TEXT NOT NULL,
+    set_at INTEGER NOT NULL,
+    ended_by TEXT,
+    ended_at INTEGER,
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
+    CHECK ((ended_by IS NULL) = (ended_at IS NULL))
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS draft_rights_by_task ON draft_rights (space, task);
+
+-- The current draft of each task that nobody accepted as it is there.
+CREATE VIEW IF NOT EXISTS drafts_before_yes AS
+SELECT s.space, s.task, s.id, s.artifact FROM sendings s
+WHERE s.by_design IS NOT NULL AND s.state <> 'set_aside' AND s.later IS NULL
+    AND NOT EXISTS (SELECT 1 FROM task_results t
+        WHERE t.space = s.space AND t.task = s.task AND t.result = s.result);
+
+-- The links at which a rule may act: the owner confirmed them, and what is there is accepted.
+CREATE VIEW IF NOT EXISTS links_for_rules AS
+SELECT l.* FROM artifact_links l WHERE l.ended IS NULL AND l.confirmed = 1
+    AND NOT EXISTS (SELECT 1 FROM drafts_before_yes d
+        WHERE d.space = l.space AND d.task = l.task AND d.artifact = l.artifact);
 
 -- Somebody besides the owner wants to open something for the work of a task. It is about what the run
 -- `generation` of `phase` hands in, and only the owner or a rule of theirs makes anything of it. `by`
@@ -2499,6 +2543,39 @@ CREATE TRIGGER IF NOT EXISTS sendings_insert AFTER INSERT ON sendings BEGIN
 END;
 
 CREATE TRIGGER IF NOT EXISTS sendings_update AFTER UPDATE ON sendings BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+-- What the owner accepted is there already as a draft, so it counts as sent.
+CREATE TRIGGER IF NOT EXISTS drafts_accepted AFTER UPDATE OF decision ON results
+WHEN new.decision = 'accepted' BEGIN
+    UPDATE sendings SET result = (SELECT t.result FROM task_results t
+        WHERE t.space = sendings.space AND t.task = sendings.task)
+    WHERE space = new.space AND by_design IS NOT NULL AND state <> 'set_aside' AND later IS NULL
+        AND task = (SELECT p.task FROM phases p WHERE p.space = new.space AND p.id = new.phase)
+        AND files = (SELECT t.files FROM task_results t
+            WHERE t.space = sendings.space AND t.task = sendings.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_left_out AFTER INSERT ON left_out BEGIN
+    UPDATE sendings SET result = new.result
+    WHERE space = new.space AND by_design IS NOT NULL AND state <> 'set_aside' AND later IS NULL
+        AND task = new.task
+        AND files = (SELECT t.files FROM task_results t
+            WHERE t.space = new.space AND t.task = new.task AND t.result = new.result);
+END;
+
+CREATE TRIGGER IF NOT EXISTS drafts_insert AFTER INSERT ON sendings WHEN new.by_design IS NOT NULL BEGIN
+    UPDATE sendings SET result = coalesce((SELECT t.result FROM task_results t
+        WHERE t.space = new.space AND t.task = new.task AND t.files = new.files), result)
+    WHERE space = new.space AND id = new.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS draft_rights_insert AFTER INSERT ON draft_rights BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS draft_rights_update AFTER UPDATE ON draft_rights BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 

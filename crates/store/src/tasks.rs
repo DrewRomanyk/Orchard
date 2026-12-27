@@ -8,6 +8,7 @@ use crate::{
     beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
     board::{New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
+    draft_rights::{self, DraftRight},
     drafts::{End, end},
     events::HostEvent,
     left_out::{ends, is_left_out},
@@ -76,6 +77,8 @@ pub struct Approve<'a> {
     pub left_out: Option<&'a str>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
+    /// The right to open a draft without another tap, if the owner gives it with this one.
+    pub drafts: Option<DraftRight<'a>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -198,7 +201,8 @@ impl Store {
             ),
             (&closes, &stops, &outdates),
         )) + &told(shown.starts)
-            + &ends(shown.left_out);
+            + &ends(shown.left_out)
+            + &draft_rights::told(shown.drafts);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -304,6 +308,9 @@ impl Store {
             if let Err(refusal) = add(&mut tx, tap, task, starts, Had::Workers).await? {
                 return Ok(refusal.into());
             }
+        }
+        if let Some(right) = shown.drafts {
+            draft_rights::give(&mut tx, tap, task, right).await?;
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;

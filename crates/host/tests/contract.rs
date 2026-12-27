@@ -660,6 +660,10 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         ("ArtifactAction", [actions, vec![json(&action)]].concat()),
         ("Rules", vec![json(&rules())]),
         ("MayCreate", vec![json(&may_create()), json(&nobody_yet)]),
+        (
+            "MayDraft",
+            vec![json(&may_draft()), json(&MayDraft::default())],
+        ),
         ("ActionRule", vec![json(&action_rule()), json(&rule)]),
     ]
 }
@@ -743,6 +747,7 @@ const PARTS: &[&str] = &[
     "KindPlace",
     "KindSetting",
     "KindUse",
+    "AllowsDrafts",
     "MayCreateNow",
     "NeededHere",
     "OverrideProblem",
@@ -971,6 +976,8 @@ fn the_host_reads_what_the_client_sends() {
             "HandleNews" => reads::<HandleNews>(name, &body, required),
             "SetRule" => reads::<SetRule>(name, &body, required),
             "SetMayCreate" => reads::<SetMayCreate>(name, &body, required),
+            "EndDrafts" => reads::<EndDrafts>(name, &body, required),
+            "YesToDrafts" => reads::<YesToDrafts>(name, &body, required),
             "DeclineWish" => reads::<DeclineWish>(name, &body, required),
             "PutWishAway" => reads::<PutWishAway>(name, &body, required),
             "LetRuleCount" => reads::<LetRuleCount>(name, &body, required),

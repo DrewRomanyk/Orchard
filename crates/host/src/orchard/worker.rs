@@ -1076,6 +1076,8 @@ impl WorkerDesk for Orchard {
         self.after_save(&worker, &written).await;
         // Before anything else can fail, because the run is over in any case.
         self.over(&worker, project_of(&written.standing)?);
+        // The approved design can let this be opened as a draft.
+        self.create_soon();
         let made = self.just_made(&worker, call).await?;
         proposed(&made)
     }

@@ -651,6 +651,7 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         pull_request: None,
         wish: None,
         said_no: None,
+        drafts: None,
         left_out: None,
         rest: None,
         drafted_by: None,
@@ -1554,6 +1555,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "SetMayCreate",
             json!({"requestId": "1", "number": 0, "who": "worker", "draft": true, "words": false, "says": "s", "shown": "mark"}),
         ),
+        ("EndDrafts", json!({"requestId": "1", "number": 1})),
         ("DeclineWish", json!({"requestId": "1", "wish": "w"})),
         ("PutWishAway", json!({"requestId": "1", "wish": "w"})),
         (
@@ -1694,8 +1696,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
-            "asks": asks(), "startsFrom": "main", "tries": 3}}),
+            "asks": asks(), "startsFrom": "main", "tries": 3},
+            "drafts": {"says": "s", "shown": "mark"}}),
         ),
+        ("YesToDrafts", json!({"says": "s", "shown": "mark"})),
         ("SeenInitiative", json!({"id": "i", "version": 2})),
         ("SeenSetting", json!({"number": 2, "ended": true})),
         ("SeenTask", json!({"taskId": "t", "state": "[3]"})),
@@ -1888,7 +1892,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
-            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3}),
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
+            "drafts": {"says": "s", "shown": "mark"}}),
         ),
         (
             "UsualAgent",
@@ -2203,6 +2208,8 @@ pub fn sent(state: SendingState) -> SentPullRequest {
         changed: false,
         onto: false,
         draft: open,
+        before_yes: open,
+        work: s("c1"),
         not_linked: false,
         allowed_by: open.then(|| s("Orchard opens a pull request by itself.")),
         wish: open.then(|| s("w1")),
@@ -2261,6 +2268,12 @@ pub fn full_task() -> Task {
             at: s(AT),
             rule: Some(1),
             says: Some(s("Orchard opens a pull request by itself.")),
+        }),
+        drafts: Some(AllowsDrafts {
+            number: 1,
+            says: s("As soon as the work of this task is handed in, Orchard opens it."),
+            by: s("Drew"),
+            at: s(AT),
         }),
         left_out: Some(LeftOut {
             id: s("l-1"),
@@ -2785,6 +2798,17 @@ pub fn may_create() -> MayCreate {
             rests: Some(s("This project is paused.")),
         }),
         why: Some(s("Nobody opens anything there.")),
+    }
+}
+
+pub fn may_draft() -> MayDraft {
+    MayDraft {
+        says: Some(s(
+            "As soon as the work of this task is handed in, Orchard opens it.",
+        )),
+        shown: Some(s("mark")),
+        why: Some(s("GitHub does not answer.")),
+        after_yes: Some(true),
     }
 }
 

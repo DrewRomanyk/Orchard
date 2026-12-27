@@ -377,6 +377,7 @@ impl Team {
             outdates: &screen.outdates,
             left_out: None,
             starts: None,
+            drafts: None,
         };
         self.one.approve(tap, task, shown).await
     }
@@ -846,6 +847,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             outdates: &[],
             left_out: None,
             starts: None,
+            drafts: None,
         };
         let answer = team
             .one
@@ -1049,6 +1051,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         outdates: &[],
         left_out: None,
         starts: None,
+        drafts: None,
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
     assert_eq!(done(published).fenced, std::slice::from_ref(&reviewer));
@@ -2259,6 +2262,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 outdates: &[],
                 left_out: None,
                 starts: None,
+                drafts: None,
             };
             let request = format!("approve {task}");
             Ok(once(host.approve(named(&request), task, shown).await?))
@@ -5263,6 +5267,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             outdates: &screen.outdates,
             left_out: None,
             starts: None,
+            drafts: None,
         };
         team.one.approve(tap(), &team.task, shown).await
     };
@@ -5305,6 +5310,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         outdates: &[],
         left_out: None,
         starts: None,
+        drafts: None,
     };
     done(team.one.approve(tap(), &team.task, again).await?);
     done(team.one.note_now(tap(), build, "Hm", 3, None).await?);

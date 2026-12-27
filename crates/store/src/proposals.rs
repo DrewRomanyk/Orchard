@@ -18,6 +18,7 @@ use crate::{
     board::{Board, Look, New, settle},
     checks::ProjectCheck,
     commands::{Refusal, Tap, Tapped, Touches},
+    draft_rights::{self, DraftRight},
     home::rank,
     initiatives::Found,
     leads::may_act,
@@ -232,6 +233,8 @@ pub struct Accept<'a> {
     /// The number of the pause on screen. Without one the page saw none. It counts only if something
     /// starts.
     pub pause: Option<i64>,
+    /// As in [`crate::Approve::drafts`], for each task whose design this approves.
+    pub drafts: Option<DraftRight<'a>>,
 }
 
 /// An account on which lines start by themselves.
@@ -431,6 +434,7 @@ impl Store {
             usual,
             pause,
             tries,
+            drafts,
         } = accept;
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
@@ -445,7 +449,7 @@ impl Store {
             Some(number) => json(&(what, "pause", number)),
             None => what,
         };
-        let what = with_tries(what, tries);
+        let what = with_tries(what, tries) + &draft_rights::told(drafts);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(Ok(earlier.into()));
@@ -513,6 +517,9 @@ impl Store {
         }
         for line in list.tasks.iter().filter(|line| line.accept) {
             publish(&mut tx, tap, &tasks[&line.key], 1, 1).await?;
+            if let Some(right) = drafts {
+                draft_rights::give(&mut tx, tap, &tasks[&line.key], right).await?;
+            }
         }
         let all: Vec<_> = (list.tasks.iter()).map(|line| &*tasks[&line.key]).collect();
         settle(&mut tx, space, &all, New::default()).await?;

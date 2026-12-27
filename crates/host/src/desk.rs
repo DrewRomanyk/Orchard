@@ -178,6 +178,10 @@ desk! {
         rules(project: &str) -> Rules;
         /// Who may open a pull request there, and the sentence for each choice. This asks GitHub.
         may_create(project: &str) -> MayCreate;
+        /// What the owner can allow with the approval of its design: a draft without a tap. This asks GitHub.
+        may_draft(task: &str) -> MayDraft;
+        /// The same for each task of a list.
+        may_draft_list(project: &str) -> MayDraft;
         /// Reads the pull request behind a link, now. It keeps nothing for good.
         incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
@@ -228,6 +232,8 @@ desk! {
         approve(owner: &str, task: &str, approval: Approval) -> Task;
         start_by_itself(owner: &str, task: &str, start: StartByItself) -> Task;
         ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
+        /// Nothing more goes to its place without a tap. What is there stays.
+        end_drafts(owner: &str, task: &str, end: EndDrafts) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;
         resume(owner: &str, phase: &str, resume: Continue) -> Task;
         stop(owner: &str, phase: &str, stop: Stop) -> Task;

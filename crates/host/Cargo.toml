@@ -159,6 +159,10 @@ name = "open-as-an-artifact"
 path = "../../journeys/open-as-an-artifact.rs"
 
 [[test]]
+name = "draft-from-a-design"
+path = "../../journeys/draft-from-a-design.rs"
+
+[[test]]
 name = "ask-to-open"
 path = "../../journeys/ask-to-open.rs"
 

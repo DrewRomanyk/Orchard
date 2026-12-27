@@ -166,7 +166,7 @@ Agreed with the owner on 2026-12-26 for [one task, many changes](../proposals/ma
 | What the owner allowed to happen by itself there | Counts at once | **Counts for nothing.** The link waits for the owner's confirmation, or a rule could make it ready and merge what nobody accepted. |
 
 - **It gives nothing else:** no start of an agent, no acceptance, not "ready", no answer and no merge.
-- **It ends** with a new version of the design, also one that nobody approved yet, with a pause, and with a word of the owner. What is open stays open. A yes from before, or from an old page, never has it.
+- **It ends** with a new version of the design, also one that nobody approved yet, with a pause, and with a word of the owner. What is open stays open. A yes from before, or from an old page, never has it. Going back to an older copy of the data ends it as well, because that copy knows nothing of a draft that is open since.
 - **A no to a pull request of this task counts here too.** So does one that somebody closed or merged at GitHub: Orchard opens no second one by itself.
 - **What was begun goes to its end,** also if a check fails meanwhile and the work goes back. The next result goes on top of it. Otherwise a branch would stay there without its pull request.
 - **When all of the work is accepted with the same files,** the open pull request counts as the one of the accepted work. So Orchard finds its merge, and nothing is sent again.

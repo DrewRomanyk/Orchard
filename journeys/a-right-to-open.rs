@@ -13,9 +13,9 @@ use orchard_core::{
     may_create::{Bound, Right},
 };
 use orchard_store::{
-    ActionWords, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old, Refusal, RulePlace,
-    SendingState, Stops, Tapped, There, ToCreate, UpstreamView, WishState, WishView, Wished,
-    Worker,
+    ActionWords, Decide, DraftRight, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old,
+    Refusal, RulePlace, Running, SendingState, Stood, Stops, Store, Tapped, There, ToCreate,
+    UpstreamView, WishState, WishView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -555,5 +555,294 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
     desk.merged(&task, true).await?;
     let far = 24 * 60 * 60 * 1000;
     assert_eq!(store.to_look("home", far).await?, []);
+    Ok(())
+}
+
+/// With the approval of a design, for its own task alone.
+const DRAFTS: &str = "It opens a draft.";
+
+impl Office {
+    /// A task whose first phase changes files and whose others only read, approved with that right.
+    async fn drafts(&self, title: &str) -> Result<String> {
+        let task = self.desk.task(title).await?;
+        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+        reads.bind(&task).execute(&self.desk.raw).await?;
+        let right = DraftRight {
+            bound: &Bound::default(),
+            kind: KIND,
+            digest: "digest",
+            says: DRAFTS,
+        };
+        self.desk.approve_with(&task, Some(right)).await?;
+        Ok(task)
+    }
+
+    async fn hands_in(&self, task: &str, files: &str) -> Result<String> {
+        let handed = done(self.desk.start(task, 0).await?);
+        self.desk
+            .store
+            .lease(&handed.worker, order().policy)
+            .await?;
+        self.desk.propose_with(&handed, files).await
+    }
+
+    async fn send_back(&self, result: &str, commit: &str) -> Result<()> {
+        let back = Decide {
+            result,
+            commit,
+            publication: 1,
+            checks: &[],
+            verdict: Verdict::SendBack,
+            note: "Quieter.",
+        };
+        done(self.desk.store.decide(tap(), back).await?);
+        Ok(())
+    }
+
+    /// The draft of what is due now, as open at its place under number 7.
+    async fn is_open(&self, of: &ToCreate, files: &str) -> Result<String> {
+        let store = &self.desk.store;
+        let onto = store.task("home", &of.task).await?.unwrap().sending;
+        let new = a_draft(&of.result, files, onto.map(|_| 7));
+        let sent = store.send_by_rule("home", of, &new, (None, HOW), 5).await?;
+        let sent = sent.expect("it goes");
+        assert!(sent.of_design);
+        assert_eq!(store.may_push("home", (&sent.id, 1)).await?, Ok(()));
+        assert_eq!(store.may_ask("home", (&sent.id, 1)).await?, Ok(()));
+        self.stands(&sent.id, Stood::Open, (true, true)).await?;
+        Ok(sent.id)
+    }
+
+    async fn stands(&self, id: &str, stood: Stood, (as_sent, draft): (bool, bool)) -> Result<()> {
+        let state = SendingState::Opened {
+            number: 7,
+            as_sent,
+            draft,
+            stood,
+            merged_as: None,
+            by_us: true,
+        };
+        let there = There {
+            branch: Some(true),
+            request: Some(true),
+        };
+        let store = &self.desk.store;
+        store.sent("home", (id, 1), &state, there).await?;
+        store.stands("home", id, &state).await
+    }
+}
+
+fn a_draft(result: &str, files: &str, onto: Option<i64>) -> NewSending {
+    NewSending {
+        files: files.into(),
+        draft: true,
+        onto,
+        ..sending(result)
+    }
+}
+
+/// Everything that is true of the first draft is asked again in the step that sends.
+#[tokio::test]
+async fn a_draft_that_was_chosen_goes_nowhere_once_its_right_is_gone() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    for how in ["taken back", "design", "sent back", "dropped", "pause"] {
+        let task = office.drafts(how).await?;
+        assert_eq!(office.due(&task).await?, None, "nothing is handed in");
+        let result = office.hands_in(&task, "one").await?;
+        let of = office.due(&task).await?.expect("it is due");
+        assert!(of.rule.is_design());
+        match how {
+            "taken back" => {
+                let there = store.draft_right("home", &task).await?.unwrap();
+                let other = store.end_drafts(tap(), &task, there.number + 1).await?;
+                assert_eq!(other, Tapped::Refused(Refusal::Outdated));
+                done(store.end_drafts(tap(), &task, there.number).await?);
+            }
+            "design" => drop(done(store.revise(tap(), &task, "Other words", 1).await?)),
+            "pause" => drop(done(
+                store
+                    .pause(tap(), &desk.project, 0, Running::MayFinish)
+                    .await?,
+            )),
+            "sent back" => office.send_back(&result, "one").await?,
+            _ => drop(desk.drop(&task).await?),
+        }
+        assert_eq!(office.due(&task).await?, None, "{how}");
+        let new = a_draft(&of.result, "one", None);
+        let sent = store
+            .send_by_rule("home", &of, &new, (None, HOW), 5)
+            .await?;
+        assert_eq!(sent, None, "{how}");
+        let why = (HOW, "GitHub does not answer.");
+        assert!(
+            !store.wait_for_owner("home", &of, None, why, 5).await?,
+            "{how}"
+        );
+    }
+    Ok(())
+}
+
+/// The pause was there before the approval, so the draft waits with everything else, and does not end.
+#[tokio::test]
+async fn a_right_from_a_paused_project_rests_until_it_goes_on() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    done(
+        store
+            .pause(tap(), &desk.project, 0, Running::MayFinish)
+            .await?,
+    );
+    let task = office.drafts("A").await?;
+    assert!(store.draft_right("home", &task).await?.is_some());
+    done(store.go_on(tap(), &desk.project, 1, &[]).await?);
+    office.hands_in(&task, "one").await?;
+    assert!(office.due(&task).await?.is_some());
+    Ok(())
+}
+
+/// One draft at most, and each result once. What somebody did at its place leaves the rest to the owner.
+#[tokio::test]
+async fn a_repair_goes_onto_the_draft_and_nothing_takes_its_place() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let store = &office.desk.store;
+    let task = office.drafts("A").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    // It is always a draft, and nobody said yet that it belongs to the task.
+    for wrong in [
+        NewSending {
+            draft: false,
+            ..a_draft(&first, "one", None)
+        },
+        NewSending {
+            confirms: Some(KIND.into()),
+            ..a_draft(&first, "one", None)
+        },
+        a_draft(&first, "one", Some(7)),
+    ] {
+        let sent = store
+            .send_by_rule("home", &of, &wrong, (None, HOW), 5)
+            .await?;
+        assert_eq!(sent, None);
+    }
+    let id = office.is_open(&of, "one").await?;
+    assert_eq!(office.due(&task).await?, None);
+    let sent = store.send_by_rule("home", &of, &a_draft(&first, "one", None), (None, HOW), 5);
+    assert_eq!(sent.await?, None, "not twice");
+
+    // The same files once more are nothing new.
+    office.send_back(&first, "one").await?;
+    let same = office.hands_in(&task, "one").await?;
+    assert_eq!(office.due(&task).await?, None);
+    office.send_back(&same, "one").await?;
+    let second = office.hands_in(&task, "two").await?;
+    let of = office.due(&task).await?.expect("the repair is due");
+    let beside = a_draft(&second, "two", None);
+    let sent = store
+        .send_by_rule("home", &of, &beside, (None, HOW), 5)
+        .await?;
+    assert_eq!(sent, None, "no second one beside it");
+    for (stood, as_sent) in [
+        (Stood::Closed, true),
+        (Stood::Merged, true),
+        (Stood::Open, false),
+    ] {
+        office.stands(&id, stood, (as_sent, true)).await?;
+        assert_eq!(office.due(&task).await?, None, "{stood:?}");
+        let onto = a_draft(&second, "two", Some(7));
+        let sent = store
+            .send_by_rule("home", &of, &onto, (None, HOW), 5)
+            .await?;
+        assert_eq!(sent, None, "{stood:?}");
+    }
+    office.stands(&id, Stood::Open, (true, true)).await?;
+    office.is_open(&of, "two").await?;
+    let now = store.task("home", &task).await?.unwrap().sending.unwrap();
+    assert_eq!((now.what.onto, &*now.what.files), (Some(7), "two"));
+    Ok(())
+}
+
+/// The draft is the pull request of the accepted work, whichever of both comes first. The right for the
+/// whole project opens nothing beside it.
+#[tokio::test]
+async fn accepting_the_work_makes_the_draft_its_pull_request() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let result_of = async |task: &str| -> Result<String> {
+        let one = store.task("home", task).await?.unwrap().sending.unwrap();
+        Ok(one.what.result)
+    };
+    let task = office.drafts("A").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    office.is_open(&of, "one").await?;
+    assert_eq!(result_of(&task).await?, first);
+    done(desk.decide(store, tap(), &first).await?);
+    assert_eq!(result_of(&task).await?, first, "two phases are left");
+    for position in [1, 2] {
+        let handed = done(desk.start(&task, position).await?);
+        store.lease(&handed.worker, order().policy).await?;
+        let result = desk.propose_with(&handed, "one").await?;
+        done(desk.decide(store, tap(), &result).await?);
+    }
+    let last = desk.result(&task).await?.unwrap();
+    assert_ne!(last, first);
+    assert_eq!(result_of(&task).await?, last);
+    assert_eq!(office.due(&task).await?, None);
+
+    // Other files than the accepted ones are not what was accepted, so the owner sends them.
+    let task = office.drafts("B").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let id = office.is_open(&of, "one").await?;
+    office.stands(&id, Stood::Open, (true, true)).await?;
+    office.send_back(&first, "one").await?;
+    let there = store.draft_right("home", &task).await?.unwrap();
+    done(store.end_drafts(tap(), &task, there.number).await?);
+    let second = office.hands_in(&task, "two").await?;
+    done(desk.decide(store, tap(), &second).await?);
+    let rest = store.task("home", &task).await?.unwrap().rest;
+    done(store.leave_out(tap(), &task, &rest.unwrap()).await?);
+    assert_eq!(result_of(&task).await?, first);
+    assert_eq!(office.due(&task).await?, None);
+    let new = a_draft(&second, "two", Some(7));
+    done(
+        store
+            .send(tap(), &task, &new, (Some((&id, 1)), None))
+            .await?,
+    );
+    assert_eq!(result_of(&task).await?, second);
+
+    // The owner went on without the other phases, and only then the draft leaves.
+    let task = office.drafts("C").await?;
+    let first = office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    done(desk.decide(store, tap(), &first).await?);
+    let rest = store.task("home", &task).await?.unwrap().rest;
+    done(store.leave_out(tap(), &task, &rest.unwrap()).await?);
+    office.is_open(&of, "one").await?;
+    assert_eq!(result_of(&task).await?, first);
+    assert_eq!(office.due(&task).await?, None);
+    Ok(())
+}
+
+/// An older copy knows nothing of a draft that is open since, so its right would open a second one.
+#[tokio::test]
+async fn going_back_to_a_copy_ends_the_right_in_it() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let task = office.drafts("A").await?;
+    office.hands_in(&task, "one").await?;
+    let folder = tempfile::tempdir()?;
+    let copy = folder.path().join("copy.db");
+    orchard_store::copy_data(&office.desk.file, &copy).await?;
+    orchard_store::end_approvals(&copy).await?;
+    let store = Store::open(&copy).await?;
+    assert_eq!(store.to_create("home").await?, []);
+    assert_eq!(store.draft_right("home", &task).await?, None);
+    assert!(
+        office.due(&task).await?.is_some(),
+        "the data itself did not change"
+    );
     Ok(())
 }

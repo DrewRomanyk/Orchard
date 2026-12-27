@@ -7,11 +7,13 @@ import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
+import { isSent } from "../ui/way.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
+import { draftsChanged, OpensDraft, useDrafts, yesTo } from "./OpensDraft.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 
@@ -24,6 +26,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   const change = useChange("task");
   const itself = useStarting(view);
   const known = commandsOf({ task, project, projectUnread });
+  const drafts = useDrafts(project?.upstream && isSent(task) ? paths.read.mayDraft(task.id) : undefined);
   const { publication, edit, latest, untouched } = task.design;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
@@ -36,6 +39,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task),
+    drafts: drafts.facts,
   };
   const { chosen, agent: { choosing, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
@@ -43,11 +47,12 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   const starts = itself.phases.length > 0;
   const begins = starts && !later;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
-  const shown = useShown(known && (itself.sure || !begins) ? now : undefined, {
+  const shown = useShown(known && !drafts.loads && (itself.sure || !begins) ? now : undefined, {
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
+    drafts: draftsChanged,
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.
   const [taken, setTaken] = useState<CheckCommand[]>();
@@ -64,7 +69,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-      ...(startsItself && { startsItself }),
+      ...(startsItself && { startsItself }), ...yesTo(was.drafts),
     }, {
       say: (now) => `Approved r${was.revision}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
       shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
@@ -98,6 +103,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting id={`approve ${task.id}`} task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />}
+      <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
       <Decide next={<Follows view={view} />}>
         {write && <Button variant="outline" onClick={write}>Edit the design</Button>}

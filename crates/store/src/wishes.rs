@@ -16,6 +16,7 @@ use crate::{
     artifacts::{values, values_json},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    draft_rights,
     leads::may_act,
     values::{PhaseFacts, from_json, json, new_id},
 };
@@ -136,7 +137,33 @@ pub enum Wished {
     Refused(Refusal),
 }
 
-/// The right that the owner gave for a project.
+/// Whose number it is. The owner gives one for a whole project, or with the approval of a design for a
+/// draft of that one task, see [`crate::DraftRight`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gives {
+    Project(i64),
+    Design(i64),
+}
+
+impl Gives {
+    pub(crate) fn of(number: i64, is_design: bool) -> Self {
+        match is_design {
+            true => Self::Design(number),
+            false => Self::Project(number),
+        }
+    }
+
+    pub fn is_design(self) -> bool {
+        matches!(self, Self::Design(_))
+    }
+
+    pub fn number(self) -> i64 {
+        let (Self::Project(number) | Self::Design(number)) = self;
+        number
+    }
+}
+
+/// The right that the owner gave for a project, or for the draft of one task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreateRule {
     pub number: i64,
@@ -157,11 +184,11 @@ pub struct ToCreate {
     pub task: String,
     pub result: String,
     /// The number of the right. One that takes its place has another one, also with the same words.
-    pub rule: i64,
+    pub rule: Gives,
     /// What somebody asked for, if it is about the work of now.
     pub wish: Option<String>,
     /// The owner accepted the result after they gave the right. If not, only the wish is newer, and
-    /// nothing goes without that.
+    /// nothing goes without that. A right for a draft is only for results that came after it.
     pub is_new: bool,
 }
 
@@ -180,7 +207,7 @@ pub enum Stops {
 }
 
 #[derive(Serialize, Deserialize)]
-struct StoredBound {
+pub(crate) struct StoredBound {
     host: String,
     repository: String,
     base: String,
@@ -192,6 +219,45 @@ struct StoredBound {
     // Version 45 kept only titles in by_itself. None of them proves which action the owner saw.
     #[serde(default)]
     actions: Vec<(String, String, String)>,
+}
+
+impl From<StoredBound> for Bound {
+    fn from(stored: StoredBound) -> Self {
+        let then = |(action, shown, title)| Then {
+            action,
+            shown,
+            title,
+        };
+        Self {
+            host: stored.host,
+            repository: stored.repository,
+            base: stored.base,
+            public: stored.public,
+            internal: stored.internal,
+            author: stored.author,
+            account: stored.account,
+            signed_in: stored.signed_in,
+            by_itself: stored.actions.into_iter().map(then).collect(),
+        }
+    }
+}
+
+impl From<&Bound> for StoredBound {
+    fn from(bound: &Bound) -> Self {
+        let actions = bound.by_itself.iter();
+        let actions = actions.map(|one| (one.action.clone(), one.shown.clone(), one.title.clone()));
+        Self {
+            host: bound.host.clone(),
+            repository: bound.repository.clone(),
+            base: bound.base.clone(),
+            public: bound.public,
+            internal: bound.internal,
+            author: bound.author.clone(),
+            account: bound.account.clone(),
+            signed_in: bound.signed_in.clone(),
+            actions: actions.collect(),
+        }
+    }
 }
 
 /// The one that is open, or the newest of all of them.
@@ -411,25 +477,7 @@ async fn rule(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<O
             who: choice.who,
             draft: choice.input.get("draft") != Some(&Limit::Is(Value::YesNo(false))),
             words: choice.input.get("text") == Some(&Limit::Open),
-            bound: Bound {
-                host: bound.host,
-                repository: bound.repository,
-                base: bound.base,
-                public: bound.public,
-                internal: bound.internal,
-                author: bound.author,
-                account: bound.account,
-                signed_in: bound.signed_in,
-                by_itself: bound
-                    .actions
-                    .into_iter()
-                    .map(|(action, shown, title)| Then {
-                        action,
-                        shown,
-                        title,
-                    })
-                    .collect(),
-            },
+            bound: bound.into(),
         },
         says: row.try_get("says")?,
         digest: row.try_get("digest")?,
@@ -470,7 +518,7 @@ fn may(row: &SqliteRow, wish: Option<&WishView>) -> Result<Option<ToCreate>> {
         project: row.try_get("project")?,
         task: row.try_get("task")?,
         result: row.try_get("result")?,
-        rule: row.try_get("number")?,
+        rule: Gives::Project(row.try_get("number")?),
         wish: wish.map(|one| one.id.clone()),
         is_new,
     }))
@@ -479,6 +527,16 @@ fn may(row: &SqliteRow, wish: Option<&WishView>) -> Result<Option<ToCreate>> {
 /// Those for which a right can open something now, or the one of this task. What waits for the owner
 /// already stays so.
 async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Result<Vec<ToCreate>> {
+    let mut all = Vec::new();
+    // A draft comes first. Once one is there, a right for the whole project opens nothing beside it.
+    for (one, files) in draft_rights::due(tx, space, task).await? {
+        if kept_for_owner(tx, space, &one.task, &files)
+            .await?
+            .is_none()
+        {
+            all.push(one);
+        }
+    }
     let rows = sqlx::query(&format!(
         "{RIGHTS} WHERE t.space=?1 AND (?2 IS NULL OR t.task=?2)
         AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=t.space AND s.task=t.task)
@@ -488,9 +546,11 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let mut all = Vec::new();
     for row in &rows {
-        let (task, files) = (row.try_get("task")?, row.try_get("files")?);
+        let (task, files): (&str, _) = (row.try_get("task")?, row.try_get("files")?);
+        if all.iter().any(|one: &ToCreate| one.task == task) {
+            continue;
+        }
         if kept_for_owner(tx, space, task, files).await?.is_none() {
             let there = wish(tx, space, task).await?;
             let there = there.filter(|one| one.state == WishState::Asks);
@@ -507,13 +567,22 @@ pub(crate) async fn is_due(tx: &mut SqliteConnection, space: &str, of: &ToCreate
 }
 
 /// Why the right `rule` does not go on with what it began for this result and this wish, or `None` if it
-/// does.
+/// does. What a right for a draft began goes to its end, also if a check sent that result back meanwhile:
+/// the next one goes on top of it.
 pub(crate) async fn stops(
     tx: &mut SqliteConnection,
     space: &str,
     (task, result): (&str, &str),
-    (number, wish): (i64, &str),
+    (rule, wish): (Gives, &str),
 ) -> Result<Option<Stops>> {
+    let number = match rule {
+        Gives::Project(number) => number,
+        // The no also ended the right.
+        Gives::Design(_) if no(tx, space, task).await?.is_some() => {
+            return Ok(Some(Stops::Declined));
+        }
+        Gives::Design(number) => return draft_rights::rests(tx, space, task, number).await,
+    };
     let row = sqlx::query(&format!(
         "{RIGHTS} WHERE t.space=? AND t.task=? AND t.result=? AND t.number=?"
     ))
@@ -559,12 +628,16 @@ pub(crate) async fn stops(
     }))
 }
 
-/// The right with this number, if the owner accepted every result of the task themselves.
+/// The right with this number. One for a project only if the owner accepted every result of the task
+/// themselves.
 pub(crate) async fn right_for(
     tx: &mut SqliteConnection,
     space: &str,
     of: &ToCreate,
 ) -> Result<Option<CreateRule>> {
+    if let Gives::Design(number) = of.rule {
+        return draft_rights::rule(tx, space, &of.task, number).await;
+    }
     let by_owner: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             JOIN result_decisions d ON d.space=r.space AND d.result=r.id AND d.role<>'owner'
@@ -575,7 +648,7 @@ pub(crate) async fn right_for(
     .fetch_one(&mut *tx)
     .await?;
     let rule = rule(tx, space, &of.project).await?;
-    Ok(rule.filter(|rule| by_owner && rule.number == of.rule))
+    Ok(rule.filter(|rule| by_owner && Gives::Project(rule.number) == of.rule))
 }
 
 /// The wish that a right acts on. If nobody asked, it gets one of its own, so that the owner can say no
@@ -705,13 +778,17 @@ impl Store {
             return Ok(Wished::There(Box::new(there)));
         }
         let sent: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM sendings s JOIN task_results t ON t.space=s.space
-                AND t.task=s.task AND t.result=s.result
-            WHERE s.space=? AND s.task=? AND s.state<>'set_aside' AND s.later IS NULL
-            AND s.stood IS NOT 'closed')",
+            "SELECT EXISTS (SELECT 1 FROM sendings s
+            LEFT JOIN task_results t ON t.space=s.space AND t.task=s.task AND t.result=s.result
+            LEFT JOIN results o ON o.space=s.space AND o.phase=?3 AND o.generation=?4
+            WHERE s.space=?1 AND s.task=?2 AND s.state<>'set_aside' AND s.later IS NULL
+            AND s.stood IS NOT 'closed'
+            AND (t.result IS NOT NULL OR s.by_design IS NOT NULL AND s.files=o.files))",
         )
         .bind(space)
         .bind(new.task)
+        .bind(&phase)
+        .bind(generation)
         .fetch_one(&mut *tx)
         .await?;
         if sent {
@@ -767,7 +844,7 @@ impl Store {
                 ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
             WHERE space=?2 AND task=?3 AND id=?4 AND (state='open' OR state='sent' AND EXISTS (
                 SELECT 1 FROM sendings s WHERE s.space=?2 AND s.task=?3 AND s.wish=?4
-                AND s.allowed_by IS NOT NULL AND s.rule_ended=0 AND s.let_be=0
+                AND coalesce(s.allowed_by, s.by_design) IS NOT NULL AND s.rule_ended=0 AND s.let_be=0
                 AND s.later IS NULL AND (s.state='half' OR s.state='sending' AND s.asked=0)))",
         )
         .bind(tap.owner)
@@ -779,6 +856,7 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(Refusal::Outdated.into());
         }
+        draft_rights::end(&mut tx, (tap.space, task), tap.owner).await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -846,6 +924,15 @@ impl Store {
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
+    }
+
+    /// The right of the owner that counts for the draft of a task now, whatever became of it.
+    pub async fn draft_rule(&self, space: &str, task: &str) -> Result<Option<CreateRule>> {
+        let mut tx = self.0.begin().await?;
+        match draft_rights::view(&mut tx, space, task).await? {
+            Some(there) => draft_rights::rule(&mut tx, space, task, there.number).await,
+            None => Ok(None),
+        }
     }
 
     pub async fn create_rule(&self, space: &str, project: &str) -> Result<Option<CreateRule>> {
@@ -917,21 +1004,7 @@ impl Store {
                 ready: None,
                 again: None,
             };
-            let binds = StoredBound {
-                host: bound.host.clone(),
-                repository: bound.repository.clone(),
-                base: bound.base.clone(),
-                public: bound.public,
-                internal: bound.internal,
-                author: bound.author.clone(),
-                account: bound.account.clone(),
-                signed_in: bound.signed_in.clone(),
-                actions: bound
-                    .by_itself
-                    .iter()
-                    .map(|one| (one.action.clone(), one.shown.clone(), one.title.clone()))
-                    .collect(),
-            };
+            let binds = StoredBound::from(bound);
             let turn = tick(&mut tx).await?;
             sqlx::query(
                 "INSERT INTO action_rules(space,project,number,kind,action,who,choice,says,digest,

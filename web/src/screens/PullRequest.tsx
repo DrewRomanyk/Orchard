@@ -389,7 +389,9 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
   const address = addressOf(sent);
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Inert text={sent.problem} /></p>;
-  const own = result === sent.resultId;
+  // Nobody accepted what a draft by itself has, so there is no other result that could take its place.
+  const early = sent.beforeYes;
+  const own = early || result === sent.resultId;
   // An open one has what was accepted then. A closed one can be followed by another one for the same result.
   const next = may && sent.state === "opened" && (!own || sent.stands === "closed");
   if ((next || (sent.state === "half" && may)) && looking === anew(sent) && project) return <>{problem}<Proposal task={task} project={project} next={coming} leave={() => { look(undefined); focusOn(HEAD); }} /></>;
@@ -408,7 +410,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
         <div className="flex flex-wrap items-center gap-2">
           {state && <PrBadge state={state} />}
           {link}
-          <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} />{sent.allowedBy && " · by rule"}</span>
+          <span className="text-sm text-muted-foreground">· <When at={sent.sentAt} />{early ? " · by itself, not accepted yet" : sent.allowedBy && " · by rule"}</span>
         </div>
       )}
       {problem}
@@ -421,7 +423,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
               : may && own && sent.changed ? "Updated on GitHub — merge with a merge commit so Orchard detects it." : null}
           </p>
         )}
-      {(!merged || !own) && sent.state !== "sending" && <Since task={task} sent={sent} result={result} />}
+      {(!merged || !own) && sent.state !== "sending" && !early && <Since task={task} sent={sent} result={result} />}
       {sent.wish && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Decline task={task} wish={sent.wish} />
@@ -434,7 +436,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, looking, 
           <Button onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Add latest commit" : "Open another pull request"}</Button>
         </Decide>
       )}
-      {sent.state === "half" && may && <Finish task={task} sent={sent} own={own} anew={() => { look(anew(sent)); focusOn(HEAD); }} />}
+      {sent.state === "half" && (may || early) && <Finish task={task} sent={sent} own={own} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
       <More title="What was sent">{() => (
         <Facts rows={[
           [sent.onto ? "Last commit" : "Title", <Inert text={sent.title} />],
@@ -483,7 +485,7 @@ function Since({ task, sent, result }: { task: Task; sent: SentPullRequest; resu
   return null;
 }
 
-function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; own: boolean; anew: () => void }) {
+function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; own: boolean; anew: (() => void) | undefined }) {
   const change = useChange();
   const { shown: which, problem, becomes } = sent;
   const shown = useShown({ which, problem, becomes }, { which: "the pull request", problem: "how far it came", becomes: becomesChanged });
@@ -495,7 +497,7 @@ function Finish({ task, sent, own, anew }: { task: Task; sent: SentPullRequest; 
           void change.send<Task, LeavePullRequest>(paths.task(task.id) + "/pull-request/leave", { shown: was.which, problem: was.problem ?? "" }, {
             say: "Dismissed", shows: paths.read.task(task.id), focus: HEAD,
           })}>Dismiss</Act>}
-        <Button variant={own ? "outline" : "default"} onClick={anew}>Try anew</Button>
+        {anew && <Button variant={own ? "outline" : "default"} onClick={anew}>Try anew</Button>}
         {own && <Act look="go" change={change} shown={shown} late="Still checking GitHub…" onAct={(was) =>
           void change.send<Task, FinishPullRequest>(paths.task(task.id) + "/pull-request/finish", { shown: was.which, byItself: was.becomes?.byItself ?? [] }, {
             say: "Finishing pull request", shows: paths.read.task(task.id), focus: HEAD,

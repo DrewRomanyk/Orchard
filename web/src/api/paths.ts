@@ -110,5 +110,8 @@ export const read = {
   artifact: (id: T.Id) => artifact(id) as Read<T.Artifact>,
   /** Who may trigger which action in a project. */
   mayCreate: (id: T.Id) => `${project(id)}/may-create` as Read<T.MayCreate>,
+  /** What the owner can allow with the approval of a design, or of all designs in a list. */
+  mayDraft: (id: T.Id) => `${task(id)}/may-draft` as Read<T.MayDraft>,
+  mayDraftList: (id: T.Id) => `${project(id)}/may-draft` as Read<T.MayDraft>,
   rules: (id: T.Id) => `${project(id)}/rules` as Read<T.Rules>,
 };

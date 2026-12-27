@@ -139,6 +139,12 @@ pub async fn end_approvals(file: &Path) -> Result<()> {
             "conversations",
             "UPDATE conversations SET state='leaves' WHERE state='kept'",
         ),
+        // Its draft can be open already, and this copy knows nothing of it.
+        (
+            "draft_rights",
+            "UPDATE draft_rights SET ended_by='went back',
+                ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+        ),
     ] {
         let has_some: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",

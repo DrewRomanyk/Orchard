@@ -601,6 +601,19 @@ fn ended(why: &str) -> String {
     format!("{why}{end}")
 }
 
+/// Whether this is the accepted result of the whole task.
+pub(super) fn is_whole(view: &store::TaskView, result: &str) -> bool {
+    let phases = view.summary.phases.iter();
+    let mut counts = phases.filter(|phase| phase.status != orchard_core::phase::Status::LeftOut);
+    let accepted = |phase: &store::PhaseSummary| {
+        let own = phase.result.as_ref();
+        own.is_some_and(|own| own.decision.as_ref().is_some_and(|said| said.accepted))
+    };
+    counts.clone().all(accepted)
+        && (counts.next_back())
+            .is_some_and(|last| last.result.as_ref().is_some_and(|own| own.id == result))
+}
+
 pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullRequest {
     let what = &one.what;
     let (state, number, problem) = match &one.state {
@@ -700,6 +713,9 @@ pub fn sent(one: &store::SendingView, unasked: Option<&String>) -> SentPullReque
         number: number.or(what.onto),
         onto: what.onto.is_some(),
         draft: what.draft,
+        // Only who knows the whole task can tell.
+        before_yes: false,
+        work: what.files.clone(),
         // Only who knows the kinds can tell.
         not_linked: false,
         artifact_id: one.artifact.clone(),

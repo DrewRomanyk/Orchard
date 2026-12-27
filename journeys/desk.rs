@@ -15,10 +15,10 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Approve, Asked, Asking, Began, ByItself, Decide, Dropping, Finished, Handed, Impossible,
-    NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView, ProjectView, Reach,
-    Report, Saving, Says, Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped,
-    Undoes, Verdict, Wording, Worker,
+    Approve, Asked, Asking, Began, ByItself, Decide, DraftRight, Dropping, Finished, Handed,
+    Impossible, NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView,
+    ProjectView, Reach, Report, Saving, Says, Shown, StartsByItself, StartsShown, Store, Taken,
+    TakingUp, Tap, Tapped, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -158,6 +158,11 @@ impl Desk {
     }
 
     pub async fn approve(&self, task: &str) -> Result<()> {
+        self.approve_with(task, None).await
+    }
+
+    /// The same with the right to open a draft of its work.
+    pub async fn approve_with(&self, task: &str, drafts: Option<DraftRight<'_>>) -> Result<()> {
         let shown = Approve {
             revision: 1,
             newest: 1,
@@ -168,6 +173,7 @@ impl Desk {
             outdates: &[],
             left_out: None,
             starts: None,
+            drafts,
         };
         done(self.store.approve(tap(), task, shown).await?);
         Ok(())
@@ -349,9 +355,13 @@ impl Desk {
     }
 
     pub async fn propose(&self, handed: &Handed) -> Result<String> {
+        self.propose_with(handed, "base").await
+    }
+
+    pub async fn propose_with(&self, handed: &Handed, files: &str) -> Result<String> {
         let saving = Saving {
             after: handed.after,
-            files: "base",
+            files,
             note: "",
             handled: &[],
         };
@@ -367,9 +377,11 @@ impl Desk {
     }
 
     pub async fn decide(&self, store: &Store, tap: Tap<'_>, result: &str) -> Result<Tapped<()>> {
+        let commit = sqlx::query_scalar("SELECT files FROM results WHERE id=?");
+        let commit: String = commit.bind(result).fetch_one(&self.raw).await?;
         let decide = Decide {
             result,
-            commit: "base",
+            commit: &commit,
             publication: 1,
             checks: &[],
             verdict: Verdict::Accept {

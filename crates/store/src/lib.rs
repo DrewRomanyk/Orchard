@@ -10,6 +10,7 @@ mod checks;
 mod commands;
 mod conversations;
 mod copy;
+mod draft_rights;
 mod drafts;
 mod drops;
 mod events;
@@ -72,6 +73,7 @@ pub use conversations::{Conversation, Known, Now, WhoGoesOn};
 pub use copy::{
     NotStopped, copy_data, data_number, end_approvals, not_stopped, now_on_the_clock, on_the_clock,
 };
+pub use draft_rights::{DraftRight, DraftRightView};
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
 pub use home::{Ranks, Step};
@@ -126,7 +128,7 @@ pub use who_accepts::{
     Accepts, InForce, SeenSetting, SetNow, SetPhase, SetWhoAccepts, WhoAcceptsView,
 };
 pub use wishes::{
-    CreateRule, NewWish, NoView, Old, Stops, ToCreate, WishBy, WishState, WishView, Wished,
+    CreateRule, Gives, NewWish, NoView, Old, Stops, ToCreate, WishBy, WishState, WishView, Wished,
 };
 pub use words::{AcceptedCommit, Report, Says, Taken};
 pub use workers::{
@@ -186,7 +188,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 58;
+pub const VERSION: i64 = 59;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -641,6 +643,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (json_valid(how_to_try))",
         ),
         ("sendings", "stopped", "INTEGER NOT NULL DEFAULT 0"),
+        ("sendings", "by_design", "INTEGER"),
         ("runs", "conversation", "INTEGER"),
         ("runs", "new_agent", "TEXT"),
         (

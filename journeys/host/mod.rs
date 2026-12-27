@@ -282,6 +282,8 @@ impl OwnerDesk for Desk {
         read who_accepts(project: &str) -> WhoAccepts = samples::who_accepts(OnlyByTap::Plan);
         read rules(project: &str) -> Rules = samples::rules();
         read may_create(project: &str) -> MayCreate = samples::may_create();
+        read may_draft(task: &str) -> MayDraft = samples::may_draft();
+        read may_draft_list(project: &str) -> MayDraft = samples::may_draft();
         read incoming(project: &str, link: &str) -> Incoming = samples::incoming();
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
@@ -354,6 +356,7 @@ impl OwnerDesk for Desk {
         tap resume(Continue) -> Task = samples::full_task();
         tap start_by_itself(StartByItself) -> Task = samples::full_task();
         tap ask_first(AskFirst) -> Task = samples::full_task();
+        tap end_drafts(EndDrafts) -> Task = samples::full_task();
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
         tap decide_result(ResultDecision) -> Task = samples::full_task();

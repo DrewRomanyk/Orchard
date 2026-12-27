@@ -689,6 +689,13 @@ impl Request {
                 self.place.branch
             ));
         }
+        // Only work that nobody accepted yet goes onto one as a draft. Somebody may merge this one now.
+        if self.draft && !now.opened.draft {
+            return refused(format!(
+                "Pull request #{number} at {repository} is no draft any more, and nobody accepted this \
+                 commit yet."
+            ));
+        }
         Ok(())
     }
 

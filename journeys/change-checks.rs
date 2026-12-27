@@ -116,6 +116,7 @@ impl Desk {
             outdates: &[],
             left_out: None,
             starts: None,
+            drafts: None,
         };
         done(self.one.approve(tap(), task, shown).await?);
         Ok(())
@@ -506,6 +507,7 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        drafts: None,
     };
     done(desk.one.approve(tap(), &task, again).await?);
     assert_eq!(desk.view().await?.older[0].checks, old);

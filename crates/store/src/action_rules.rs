@@ -692,9 +692,8 @@ impl Store {
         sqlx::query_scalar(
             "SELECT DISTINCT x.artifact FROM artifact_actions x
             JOIN tasks t ON t.space=x.space AND t.id=x.task
-            JOIN artifact_links l ON l.space=x.space AND l.task=x.task AND l.artifact=x.artifact
+            JOIN links_for_rules l ON l.space=x.space AND l.task=x.task AND l.artifact=x.artifact
             WHERE x.space=? AND t.project=? AND x.by='rule' AND x.state='outdated'
-            AND l.ended IS NULL AND l.confirmed=1
             AND NOT EXISTS (SELECT 1 FROM artifact_actions newer WHERE newer.space=x.space
                 AND newer.artifact=x.artifact AND newer.action=x.action AND newer.rowid>x.rowid)",
         )
@@ -800,7 +799,9 @@ impl Store {
                 }
                 Err(NotNow::Rule(No::Paused)) => "The project is paused.",
                 Err(NotNow::TaskIsOver) => "The task or its initiative ended.",
-                Err(NotNow::Rule(No::NotConfirmed)) => "The link is no longer confirmed.",
+                Err(NotNow::Rule(No::NotConfirmed)) => {
+                    "The link is no longer confirmed, or nobody accepted what is there."
+                }
                 Err(NotNow::Held(_)) => "Another request is in the way.",
                 _ => "The rule, approval or work changed before it could be sent.",
             };
@@ -1101,10 +1102,10 @@ pub(crate) async fn rules_by_itself(
     of_kind: &OfKind,
 ) -> Result<Vec<RuleView>> {
     let tasks: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT l.task, t.project, a.kind FROM artifact_links l
+        "SELECT l.task, t.project, a.kind FROM links_for_rules l
         JOIN tasks t ON t.space=l.space AND t.id=l.task
         JOIN artifacts a ON a.space=l.space AND a.id=l.artifact
-        WHERE l.space=? AND l.artifact=? AND l.ended IS NULL AND l.confirmed=1 ORDER BY l.at, l.id",
+        WHERE l.space=? AND l.artifact=? ORDER BY l.at, l.id",
     )
     .bind(space)
     .bind(artifact)
@@ -1350,8 +1351,7 @@ async fn standing(
         action,
     } = place;
     let confirmed = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM artifact_links WHERE space=? AND artifact=? AND task=?
-            AND ended IS NULL AND confirmed=1)",
+        "SELECT EXISTS (SELECT 1 FROM links_for_rules WHERE space=? AND artifact=? AND task=?)",
     )
     .bind(space)
     .bind(artifact)

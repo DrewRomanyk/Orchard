@@ -88,6 +88,9 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/approve  Approval → Task
  * POST   /api/tasks/:id/start-by-itself StartByItself → Task  Its phases then start without another tap
  * POST   /api/tasks/:id/ask-first AskFirst → Task  Takes that back
+ * GET    /api/tasks/:id/may-draft          MayDraft    What the owner can allow with the approval: a draft of the work by itself. Asks GitHub
+ * GET    /api/projects/:id/may-draft       MayDraft    The same for each task of a list
+ * POST   /api/tasks/:id/end-drafts EndDrafts → Task  Nothing more of it goes there without a tap
  * POST   /api/tasks/:id/checks   RenewChecks → Task    The project's present checks count for it from now on
  * POST   /api/phases/:id/start   Start → Task
  * POST   /api/phases/:id/continue Continue → Task

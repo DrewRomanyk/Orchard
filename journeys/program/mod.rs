@@ -881,6 +881,18 @@ impl Orchard {
     }
 
     pub fn add_task_of(&self, project: &str, title: &str, workflow: &str, design: &str) -> String {
+        let id = self.draft_task(project, title, workflow, design);
+        let approval = json!({
+            "revision": 1, "newest": 1, "publication": 0, "plan": 0, "closes": [], "stops": [],
+            "outdates": [],
+        });
+        let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
+        assert_eq!(task["phaseDetails"][0]["status"], "ready");
+        id
+    }
+
+    /// One whose design nobody approved yet.
+    pub fn draft_task(&self, project: &str, title: &str, workflow: &str, design: &str) -> String {
         let task = json!({
             "title": title,
             "outcome": "At night nothing rings.",
@@ -889,15 +901,8 @@ impl Orchard {
             "design": design,
         });
         let task = self.tap(&format!("/api/projects/{project}/tasks"), &task);
-        let id = task["id"].as_str().unwrap();
         assert_eq!(task["phaseDetails"][0]["status"], "blocked");
-        let approval = json!({
-            "revision": 1, "newest": 1, "publication": 0, "plan": 0, "closes": [], "stops": [],
-            "outdates": [],
-        });
-        let task = self.tap(&format!("/api/tasks/{id}/approve"), &approval);
-        assert_eq!(task["phaseDetails"][0]["status"], "ready");
-        id.into()
+        text(&task["id"]).into()
     }
 
     pub fn task(&self, task: &str) -> Value {
