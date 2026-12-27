@@ -525,7 +525,8 @@ pub struct EvidenceView {
     pub commit: String,
     /// It is about the current save.
     pub current: bool,
-    /// The first result that was proposed with its save.
+    /// The first result that was proposed with its save or a later one, and none from after a
+    /// reopening that took this save back.
     pub result: Option<String>,
 }
 
@@ -1968,6 +1969,7 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
         SELECT 1 FROM attempt_saves a WHERE a.space=e.space AND a.phase=e.phase
         AND a.number=e.save) AS current,
         (SELECT r.id FROM results r WHERE r.space=e.space AND r.phase=e.phase AND r.save>=e.save
+        AND (s.generation>f.redo_after OR r.generation<=f.redo_after)
         ORDER BY r.save, r.generation LIMIT 1) AS result
     FROM evidence e JOIN phase_facts f ON f.space=e.space AND f.phase=e.phase
     JOIN saves s ON s.space=e.space AND s.phase=e.phase AND s.number=e.save

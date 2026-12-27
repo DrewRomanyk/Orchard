@@ -99,30 +99,23 @@ impl Orchard {
             }
             _ => None,
         };
-        let (orchard, worker) = (self.clone(), worker.clone());
-        // A worker that hangs up in between would else leave files that nothing names.
-        let work = tokio::spawn(async move {
-            let evidence = NewEvidence {
-                claim: &new.claim,
-                method: &new.method,
-                observed: &new.observed,
-                point: point.as_deref(),
-                chart: chart.as_deref(),
-                file: file.as_ref().map(|(file, _)| file),
-                before: before.as_ref().map(|(file, _)| file),
-            };
-            let _one = orchard.attaching.lock().await;
-            let mut written = vec![];
-            let files = [&file, &before].into_iter().flatten();
-            let attached = (orchard.keep_and_attach(&worker, evidence, files, &mut written)).await;
-            if !matches!(attached, Ok(Attached::Done)) {
-                orchard.forget(written).await;
-            }
-            attached
-        });
-        let attached = work
-            .await
-            .map_err(|_| refused(Problem::Failed, "Orchard could not finish this."))??;
+        let evidence = NewEvidence {
+            claim: &new.claim,
+            method: &new.method,
+            observed: &new.observed,
+            point: point.as_deref(),
+            chart: chart.as_deref(),
+            file: file.as_ref().map(|(file, _)| file),
+            before: before.as_ref().map(|(file, _)| file),
+        };
+        let _one = self.attaching.lock().await;
+        let mut written = vec![];
+        let files = [&file, &before].into_iter().flatten();
+        let attached = (self.keep_and_attach(worker, evidence, files, &mut written)).await;
+        if !matches!(attached, Ok(Attached::Done)) {
+            self.forget(written).await;
+        }
+        let attached = attached?;
         match attached {
             Attached::Done => Ok(()),
             Attached::Fenced => Err(super::worker::over()),

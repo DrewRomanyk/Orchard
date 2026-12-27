@@ -72,7 +72,7 @@ export type Block =
   /** `label` is whatever stood behind the opening fence. */
   | { kind: "code"; label: string; text: string }
   | { kind: "quote"; text: string }
-  /** Every row has as many cells as the head. */
+  /** No row has more cells than the head. A shorter one stays so: filled up, a small text could become millions of cells. */
   | { kind: "table"; head: string[]; rows: string[][] }
   | { kind: "list"; ordered: boolean; items: { depth: number; marker: string; text: string }[] };
 
@@ -107,7 +107,7 @@ export function blocks(text: string): Block[] {
       for (i++; lines[i + 1]?.includes("|"); i++) {
         const row = cells(lines[i + 1]!);
         if (row.length > head.length) break;
-        rows.push(head.map((_, n) => row[n] ?? ""));
+        rows.push(row);
       }
       out.push({ kind: "table", head, rows });
       continue;

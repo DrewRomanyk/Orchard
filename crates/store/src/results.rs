@@ -691,16 +691,18 @@ impl Store {
                 false => Attached::ShowsAnother,
             });
         }
-        // This save can be of an earlier run, and what is shown of it now still counts for this one.
+        // What this run took over counts too, because it can show things of that save.
         let held: i64 = sqlx::query_scalar(
             "SELECT coalesce(sum(f.size),0) FROM evidence_files f JOIN evidence e ON e.id=f.evidence
             JOIN saves s ON s.space=e.space AND s.phase=e.phase AND s.number=e.save
-            WHERE e.space=? AND e.phase=? AND (s.generation=? OR e.save=?)",
+            WHERE e.space=? AND e.phase=? AND (s.generation=? OR e.save=(
+                SELECT max(o.number) FROM saves o WHERE o.space=e.space AND o.phase=e.phase
+                AND o.generation<?))",
         )
         .bind(&worker.space)
         .bind(&worker.phase)
         .bind(worker.generation)
-        .bind(facts.save)
+        .bind(worker.generation)
         .fetch_one(&mut *tx)
         .await?;
         if held + new.files().map(|(_, file)| file.size).sum::<i64>() > MOST_SHOWN {

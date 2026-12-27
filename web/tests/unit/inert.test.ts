@@ -153,13 +153,15 @@ test("the time for a long text grows with its length, whatever is in it", () => 
 
 test("a table has every word of its lines, and what is no table stays as written", () => {
   assert.deepEqual(blocks("Rows:\n| A | `b|c` |\n|---|:--:|\n| 1 | x \\| y |\n| 2 |\nAfter"), [
-    { kind: "paragraph", text: "Rows:" }, { kind: "table", head: ["A", "`b|c`"], rows: [["1", "x | y"], ["2", ""]] }, { kind: "paragraph", text: "After" },
+    { kind: "paragraph", text: "Rows:" }, { kind: "table", head: ["A", "`b|c`"], rows: [["1", "x | y"], ["2"]] }, { kind: "paragraph", text: "After" },
   ]);
   // Its last words would be missing.
   assert.deepEqual(blocks("a | b\n--|--\n1 | 2 | 3").map(({ kind }) => kind), ["table", "paragraph"]);
   for (const text of ["a | b\n---", "a\n---", "a | b | c\n--|--", "a | b\nc | d"]) assert.ok(!blocks(text).some(({ kind }) => kind === "table"), text);
   // Each cell once, or a wide one would take half a minute.
   const wide = [`${"|a".repeat(20_000)}|`, `${"|-".repeat(20_000)}|`, `${"|b".repeat(20_000)}|`].join("\n");
+  const short = blocks(`${"a|".repeat(1000)}a\n${"-|".repeat(1000)}-\n${"|\n".repeat(1000)}`)[0];
+  assert.ok(short?.kind === "table" && short.rows.length === 1000 && short.rows.flat().length === 1000);
   const began = performance.now();
   assert.equal(blocks(wide)[0]?.kind, "table");
   assert.ok(performance.now() - began < 10_000);

@@ -1197,6 +1197,8 @@ async fn what_is_shown_of_a_save_that_was_taken_over_counts_too() -> Result<()> 
     };
     assert_eq!(shows("a", MOST_SHOWN).await?, Attached::Done);
     assert_eq!(shows("b", 1).await?, Attached::TooLarge);
+    team.one.save(&next, saving(1, "c1")).await?;
+    assert_eq!(shows("b", 1).await?, Attached::TooLarge, "nor after a save");
     assert!(team.one.shows_file("a").await?);
     assert!(!team.one.shows_file("b").await?);
     Ok(())
@@ -1224,6 +1226,33 @@ async fn evidence_belongs_to_the_first_result_after_it() -> Result<()> {
     let accepted = team.finish(&next.worker, next.after, "c0").await?;
     assert_ne!(accepted, sent_back);
     assert_eq!(of().await?, [Some(sent_back)]);
+    Ok(())
+}
+
+/// What a reopening took back is no proof of a result that comes after it, whatever its commit.
+#[tokio::test]
+async fn evidence_that_was_taken_back_belongs_to_no_later_result() -> Result<()> {
+    let team = Team::open().await?;
+    let (build, review) = (&team.phases[0], &team.phases[1]);
+    let built = team.complete(build, "base", "c1").await?;
+    let lost = done(
+        team.one
+            .start(tap(), review, "c1", &[], &[], on("codex", 1))
+            .await?,
+    )
+    .worker;
+    team.one.save(&lost, saving(0, "r1")).await?;
+    let said = NewEvidence::said("It works", "I ran it", "Silence");
+    assert_eq!(team.one.attach(&lost, said).await?, Attached::Done);
+    team.stopped(&lost, Ending::Failed).await?;
+    done(team.reopen(&built, "Ramps").await?);
+    let again = team.resume(build).await?;
+    let again = team.finish(&again.worker, again.after, "c2").await?;
+    done(team.decide(&again, "c2", ACCEPT, "").await?);
+    let next = team.resume(review).await?;
+    team.finish(&next.worker, next.after, "r1").await?;
+    let evidence = team.phase(review).await?.evidence;
+    assert_eq!((evidence.len(), &evidence[0].result), (1, &None));
     Ok(())
 }
 
