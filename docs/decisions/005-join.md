@@ -210,7 +210,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **For a joint pull request it runs `join.mjs check`,** so a merge asks for exactly what it asked for before.
 - **The runner renews itself,** because GitHub gives an old one no more work. Only its first version was compared with a sum written down here.
 
-**To stop it:** `systemctl --user disable --now orchard-checks`. That also ends a check that runs. To go on: `systemctl --user enable --now orchard-checks`. **To remove it:** `scripts/github/runner.sh remove`, which also signs it off at GitHub. If the computer is gone, remove it in the repository's settings under Actions, Runners.
+**To stop it:** `systemctl --user disable --now orchard-checks`. That also ends a check that runs. To go on: `systemctl --user enable --now orchard-checks`. If the computer loses power during a check, GitHub gives the runner no work until it takes that job for lost, which took about ten minutes. **To remove it:** `scripts/github/runner.sh remove`, which also signs it off at GitHub. If the computer is gone, remove it in the repository's settings under Actions, Runners.
 
 ## Left open
 
