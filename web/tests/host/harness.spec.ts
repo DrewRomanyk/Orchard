@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { sidebar, tapRow } from "../browser/orchard.ts";
+import { sidebar } from "../browser/orchard.ts";
 import { expect, type Orchard, test } from "./orchard.ts";
 
 const add = (page: Page) => page.getByRole("button", { name: "Add project" });
@@ -70,7 +70,7 @@ test("without the Host the page says so, and it comes back by itself", async ({ 
 });
 
 test("news arrives through the proxy as it happens, also after the stream broke", async ({ page, orchard, context }) => {
-  await orchard.open("threads");
+  await orchard.open("settings");
   const other = await context.newPage();
   await other.goto(await orchard.link());
   await expect(other.locator("#main")).toBeVisible();
@@ -80,7 +80,8 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   await other.getByRole("radio", { name: /Stand-in/ }).check();
   await other.keyboard.press("Escape");
   await other.getByRole("button", { name: "Send", exact: true }).click();
-  const row = page.getByRole("main").getByRole("link", { name: "Why is it slow?" });
+  const nav = await sidebar(page);
+  const row = nav.getByRole("link", { name: /^Why is it slow\?/ });
   await expect(row).toBeVisible({ timeout: 5_000 });
   await expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible();
   await expect(other.getByRole("log").getByText(/^Working/)).toHaveCount(0);
@@ -92,7 +93,10 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   orchard.dropStreams();
   await Promise.all([again, lost]);
   await expect(away).toHaveCount(0);
-  await other.getByRole("button", { name: "More about this thread" }).click();
-  await tapRow(other.getByRole("menuitem", { name: "Put away" }));
+  // Whatever the page has just heard has to stand there for a moment before a tap is meant for it too.
+  await other.waitForTimeout(1100);
+  await other.getByRole("button", { name: "Settle", exact: true }).click();
+  await expect(other.getByText("Settled. A message brings it back.")).toBeVisible();
   await expect(row).toHaveCount(0, { timeout: 5_000 });
+  await expect(nav.getByRole("button", { name: /^Settled/ })).toBeVisible();
 });
