@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 /// not notice that the Host died.
 pub(crate) fn spawning(command: &mut Command) -> io::Result<Child> {
     static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    command.spawn()
+    let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    crate::guard::own::starting(command, one)
 }
 
 /// An error if it does not end in time. It stays in the group of whoever asks, so the leash does

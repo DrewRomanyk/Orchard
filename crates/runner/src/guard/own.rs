@@ -5,7 +5,8 @@ use std::{
     env,
     ffi::OsStr,
     fs::File,
-    io,
+    io::{self, Read, Write},
+    os::fd::AsRawFd,
     os::unix::process::{CommandExt, ExitStatusExt, parent_id},
     path::{Path, PathBuf},
     process::{Child, Command, ExitCode},
@@ -88,6 +89,51 @@ pub fn force(child: &Child) {
     }
 }
 
+const REPORT: &str = "ORCHARD_GUARD_REPORT";
+const AFTER: &str = "ORCHARD_GUARD_AFTER";
+
+pub fn spawn(command: &mut Command) -> io::Result<Child> {
+    crate::group::spawning(command)
+}
+
+pub(crate) fn leave_background(command: &mut Command) {
+    if HOST.get().is_some() {
+        command.env(AFTER, "leave");
+    }
+}
+
+pub(crate) fn group_only(command: &mut Command) {
+    if HOST.get().is_some() {
+        command.env(AFTER, "group");
+    }
+}
+
+/// Report only a definite failure to start. A guard that dies without replying may already
+/// have started the action. The caller must then see a crash, never permission to try again.
+pub(crate) fn starting(
+    command: &mut Command,
+    one: std::sync::MutexGuard<'_, ()>,
+) -> io::Result<Child> {
+    if HOST
+        .get()
+        .is_none_or(|host| host.as_os_str() != command.get_program())
+        || command.get_args().next() != Some(OsStr::new("guard-own"))
+    {
+        return command.spawn();
+    }
+    let (mut read, write) = io::pipe()?;
+    rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::empty())?;
+    let mut child = command.env(REPORT, write.as_raw_fd().to_string()).spawn()?;
+    drop(write);
+    drop(one);
+    let mut bytes = [0; 4];
+    if read.read_exact(&mut bytes).is_ok() && bytes != [0; 4] {
+        let _ = child.wait();
+        return Err(io::Error::from_raw_os_error(i32::from_ne_bytes(bytes)));
+    }
+    Ok(child)
+}
+
 pub fn main() -> ExitCode {
     match run() {
         Ok(code) => ExitCode::from(code),
@@ -113,7 +159,20 @@ fn run() -> io::Result<u8> {
     if let Some(file) = &lock {
         file.lock_shared()?;
     }
+    let after = env::var(AFTER).unwrap_or_default();
+    let report = env::var(REPORT).ok().and_then(|s| s.parse::<i32>().ok());
+    let mut report = report
+        .map(|fd| File::options().write(true).open(format!("/dev/fd/{fd}")))
+        .transpose()?;
+    #[cfg(target_os = "linux")]
+    let keep = env::var(crate::leash::LEASH_END)
+        .ok()
+        .and_then(|s| s.parse::<i32>().ok());
+    #[cfg(not(target_os = "linux"))]
+    let keep: Option<i32> = None;
+    close_fds::set_fds_cloexec(3, keep.as_slice());
     let mut command = Command::new(args.next().ok_or_else(missing)?);
+    command.env_remove(REPORT).env_remove(AFTER);
     command
         .arg0(args.next().ok_or_else(missing)?)
         .args(args)
@@ -130,7 +189,17 @@ fn run() -> io::Result<u8> {
     if parent_id() != parent || stop.load(Ordering::Relaxed) || force.load(Ordering::Relaxed) {
         return Ok(1);
     }
-    let mut child = command.spawn()?;
+    let started = command.spawn();
+    if let Some(pipe) = &mut report {
+        let error = started
+            .as_ref()
+            .err()
+            .and_then(io::Error::raw_os_error)
+            .unwrap_or(0);
+        let _ = pipe.write_all(&error.to_ne_bytes());
+    }
+    drop(report);
+    let mut child = started?;
     let group = Pid::from_child(&child);
     let mut delay = Duration::from_micros(250);
     #[cfg(not(target_os = "linux"))]
@@ -151,7 +220,10 @@ fn run() -> io::Result<u8> {
         delay = (delay * 2).min(Duration::from_millis(20));
     }
     // The leader is our unreaped child until after the last signal.
-    let _ = kill_process_group(group, Signal::KILL);
+    let interrupted = parent_id() != parent || force.load(Ordering::Relaxed);
+    if interrupted || after != "leave" {
+        let _ = kill_process_group(group, Signal::KILL);
+    }
     let status = child.wait()?;
     #[cfg(not(target_os = "linux"))]
     if parent_id() != parent || force.load(Ordering::Relaxed) {
@@ -163,7 +235,12 @@ fn run() -> io::Result<u8> {
         }
     }
     #[cfg(target_os = "linux")]
-    crate::below::finish_children();
+    if interrupted || after.is_empty() {
+        crate::below::finish_children();
+    }
+    if let Some(signal) = status.signal() {
+        signal_hook::low_level::emulate_default_handler(signal)?;
+    }
     let code = status
         .code()
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(0));

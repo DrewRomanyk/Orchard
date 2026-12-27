@@ -9,29 +9,36 @@ use std::{
 };
 
 type Start = fn(&OsStr, &OsStr) -> Command;
+type Spawn = fn(&mut Command) -> io::Result<Child>;
 type Force = fn(&Child);
-static GUARD: std::sync::OnceLock<(Start, Force)> = std::sync::OnceLock::new();
+static GUARD: std::sync::OnceLock<(Start, Spawn, Force)> = std::sync::OnceLock::new();
 
 /// Installed once by the Host before any kind, extension or check runs.
-pub fn guard_programs(start: Start, force: Force) {
-    GUARD.set((start, force)).expect("only one Host");
+pub fn guard_programs(start: Start, spawn: Spawn, force: Force) {
+    GUARD.set((start, spawn, force)).expect("only one Host");
 }
 
 pub(crate) struct Group {
     pub child: Child,
+    force: Option<Force>,
     ended: bool,
     patience: Duration,
 }
 
 impl Group {
     /// `patience` is how long it gets to end after it was asked to.
-    pub fn start(command: &mut Command, patience: Duration) -> io::Result<Self> {
-        if GUARD.get().is_none() {
+    pub fn start(command: &mut Command, patience: Duration, wrapped: bool) -> io::Result<Self> {
+        let guard = GUARD.get();
+        if wrapped || guard.is_none() {
             own_group(command);
         }
-        let child = command.spawn()?;
+        let child = match guard {
+            Some((_, spawn, _)) => spawn(command)?,
+            None => command.spawn()?,
+        };
         Ok(Self {
             child,
+            force: guard.filter(|_| !wrapped).map(|g| g.2),
             ended: false,
             patience,
         })
@@ -53,7 +60,10 @@ impl Group {
                     wait();
                 }
             }
-            stop(&mut self.child);
+            match self.force {
+                Some(force) => force(&self.child),
+                None => stop(&mut self.child),
+            }
             self.ended = true;
         }
         self.child.wait()
@@ -79,7 +89,7 @@ impl Drop for Group {
 /// A script is left to the system, which looks on if its interpreter is missing and gives it to `sh` if
 /// it names none.
 #[cfg(unix)]
-pub(crate) fn by_place(path: &str, program: &OsStr) -> Command {
+pub(crate) fn by_place(path: &str, program: &OsStr, wrapped: bool) -> Command {
     use rustix::fs::{Access, access};
     let is_name = Path::new(program).file_name() == Some(program);
     let mut places = path
@@ -90,7 +100,7 @@ pub(crate) fn by_place(path: &str, program: &OsStr) -> Command {
         .find(runs)
         .filter(|place| is_name && is_native(place));
     let place = found.as_deref().map_or(program, Path::as_os_str);
-    if let Some((start, _)) = GUARD.get() {
+    if !wrapped && let Some((start, _, _)) = GUARD.get() {
         return start(place, program);
     }
     let mut command = Command::new(place);
@@ -109,7 +119,7 @@ fn is_native(program: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn by_place(_: &str, program: &OsStr) -> Command {
+pub(crate) fn by_place(_: &str, program: &OsStr, _: bool) -> Command {
     Command::new(program)
 }
 
@@ -127,9 +137,6 @@ fn ask(child: &mut Child) {
 #[cfg(unix)]
 fn stop(child: &mut Child) {
     use rustix::process::{Pid, Signal, kill_process_group};
-    if let Some((_, force)) = GUARD.get() {
-        return force(child);
-    }
     // Fails if only the ended program is left, which is the usual case.
     let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
 }
@@ -197,8 +204,11 @@ mod tests {
                 .collect();
             all.join(":")
         };
-        let found =
-            |path: &str, program: &str| by_place(path, program.as_ref()).get_program().to_owned();
+        let found = |path: &str, program: &str| {
+            by_place(path, program.as_ref(), false)
+                .get_program()
+                .to_owned()
+        };
         assert_eq!(found(&path(&all), "it"), at("first/it"));
         assert_eq!(found(&path(&all[..3]), "it"), "it");
         assert_eq!(found(&path(&["script", "first"]), "it"), "it");

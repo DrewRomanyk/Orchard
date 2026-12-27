@@ -323,6 +323,7 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
     orchard_runner::guard::own::in_folder(&data.path().join("programs.lock"));
     orchard_packs::guard_programs(
         orchard_runner::guard::own::named,
+        orchard_runner::guard::own::spawn,
         orchard_runner::guard::own::force,
     );
     let runtime = tokio::runtime::Runtime::new()?;

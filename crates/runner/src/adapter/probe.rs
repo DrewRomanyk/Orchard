@@ -76,7 +76,7 @@ pub fn answer_to(mut command: Command, says: &str, most: u64, limit: Duration) -
 
 /// `None` if it did not end in time.
 pub fn answer(command: Command, limit: Duration) -> Option<Answer> {
-    run_to_end(command, limit, &AtomicBool::new(false))
+    run_up_to(command, limit, &AtomicBool::new(false), 256 * 1024, None)
         .ok()
         .flatten()
 }
@@ -85,10 +85,11 @@ pub fn answer(command: Command, limit: Duration) -> Option<Answer> {
 /// goes on if the command itself ended, because that can be the browser that the owner signs in
 /// with.
 pub fn run_to_end(
-    command: Command,
+    mut command: Command,
     limit: Duration,
     stop: &AtomicBool,
 ) -> io::Result<Option<Answer>> {
+    crate::guard::own::leave_background(&mut command);
     run_up_to(command, limit, stop, 256 * 1024, None)
 }
 

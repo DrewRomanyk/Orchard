@@ -934,3 +934,50 @@ fn recovery_waits_for_the_last_guard() {
         assert!(!early, "recovery ran while a guard was still working");
     });
 }
+
+#[test]
+fn the_browser_of_a_finished_token_command_can_go_on() {
+    let outside = Outside::new();
+    let marker = outside.place.path("browser-finished");
+    let script = format!(
+        "(sleep 1; echo done > '{}') >/dev/null 2>&1 & echo made-up",
+        marker.display()
+    );
+    let token = json!(["/bin/sh", "-c", script]);
+    outside.rewrite("kind.json", |text| {
+        text.replace("\"icon\"", &format!("\"token\": {token}, \"icon\""))
+    });
+    let host = Orchard::start(&outside.place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    link(&host, &outside, "new-menu", &task);
+    let began = std::time::Instant::now();
+    while !marker.exists() {
+        assert!(began.elapsed().as_secs() < 10, "the browser was ended");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    host.stop();
+}
+
+#[test]
+fn a_missing_program_did_not_start_the_action() {
+    let outside = Outside::new();
+    let place = &outside.place;
+    fs::create_dir_all(place.path("tools")).unwrap();
+    place.program_in_scripts("kind-node", "#!/bin/sh\nexec node \"$@\"\n");
+    let program = place.path("tools/kind-node");
+    fs::rename(place.scripts().join("kind-node"), &program).unwrap();
+    outside.rewrite("kind.json", |text| {
+        text.replace("\"node\"", "\"kind-node\"")
+    });
+    let host = Orchard::start(place);
+    let task = a_task(&host, &outside);
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let yes = to(&host, &artifact, 30);
+    fs::remove_file(program).unwrap();
+    let done = host.tap(&at(&artifact, "/act"), &yes);
+    assert_eq!(done["state"], "refused", "{done}");
+    assert_eq!(outside.says("new-menu")["percent"], 10);
+    host.stop();
+}

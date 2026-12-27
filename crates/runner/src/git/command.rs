@@ -235,6 +235,7 @@ impl Git {
             .env("GIT_COMMITTER_NAME", "Orchard")
             .env("GIT_COMMITTER_EMAIL", "orchard@localhost")
             .current_dir("/");
+        crate::guard::own::group_only(&mut command);
         let settings = SETTINGS
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
