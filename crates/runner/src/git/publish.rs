@@ -15,13 +15,9 @@ use crate::{
 const SENDING: Duration = Duration::from_secs(300);
 /// GitHub gives no longer ones. A full one can have left something out.
 const PAGE: usize = 100;
-/// How long to wait before each look whether a pull request has what was just pushed.
-const ARRIVES: [Duration; 4] = [
-    Duration::ZERO,
-    Duration::from_secs(1),
-    Duration::from_secs(2),
-    Duration::from_secs(4),
-];
+/// How long to wait before each look whether a pull request has what was just pushed, in the seconds of
+/// [`Upstream::again`].
+const ARRIVES: [u32; 4] = [0, 1, 2, 4];
 
 /// The same makes the same commit, with the same ID.
 #[derive(Debug, Clone)]
@@ -553,7 +549,7 @@ impl Project {
         let pauses = if refused { &ARRIVES[..1] } else { &ARRIVES };
         let mut found = Ok(Found::Nothing);
         for pause in pauses {
-            std::thread::sleep(*pause);
+            std::thread::sleep(one.place.again * *pause);
             found = one.find(true, made);
             match found {
                 Ok(Found::Ours(opened)) => return Ok(opened),
@@ -717,7 +713,7 @@ impl Request {
         };
         let half = |why| Err(Half { got, why });
         for pause in ARRIVES {
-            std::thread::sleep(pause);
+            std::thread::sleep(self.place.again * pause);
             let now = match self.asked(onto) {
                 Ok(now) => now,
                 Err(error) => return half(error.to_string()),

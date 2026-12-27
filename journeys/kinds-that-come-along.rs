@@ -155,7 +155,9 @@ fn a_pull_request_from_its_link_to_the_merge() {
     let artifact = while_github(answers("life", 2), &|| look(&host, &artifact));
     assert_eq!(*field(&artifact, "checks"), "failed");
     assert!(events(&artifact).contains(&"checks_failed"), "{artifact}");
-    // News settles for 30 seconds, which is the entire timeout of host.until.
+    // News settles for 30 seconds, and `act-on-an-artifact` waits for that.
+    place.sql("UPDATE news_waits SET since=since-30000");
+    place.sql("UPDATE artifact_news SET at=at-30000");
     let ended = until("the failed check ends the wait", || {
         let view = host.task(&task);
         let ended = phase(&view, "Implement")["waitsFor"]["ended"].is_string();

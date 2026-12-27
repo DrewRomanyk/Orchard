@@ -7,7 +7,7 @@ use std::{
     fmt,
     io::{Read, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
@@ -16,7 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{ensure, group::Group, is_unsafe};
+use crate::{
+    ensure,
+    group::{Group, by_place},
+    is_unsafe,
+};
 
 const MOST_OUTPUT: usize = 4 * 1024 * 1024;
 const LONGEST_LOG: usize = 64 * 1024;
@@ -140,7 +144,7 @@ impl Call<'_> {
         let (_, path) = path.ok_or("the run sets no PATH")?;
         let path = search_path(path)?;
         let mut group = Group::start(
-            Command::new(&program[0])
+            by_place(&path, &program[0])
                 .args(&program[1..])
                 .current_dir(self.folder)
                 .env_clear()

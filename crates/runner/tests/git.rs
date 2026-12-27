@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use common::{Desk, branch, fingerprint, git, phase};
@@ -17,6 +17,10 @@ use orchard_runner::{
     Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox, Upstream,
     author, park, remove,
 };
+
+/// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
+/// Host wait less.
+const SHOWN_BY: Duration = Duration::from_secs(7);
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
     match result {
@@ -2634,7 +2638,9 @@ fn one_that_somebody_else_opens_counts_once_it_is_there() {
     let maybe = got(Known::Yes, Known::Maybe);
     assert_eq!(project.bring(&there.one, Got::NOTHING, || Ok(())), Ok(None));
 
+    let began = Instant::now();
     let half = ask(nothing, &|| did()).unwrap_err();
+    assert!(began.elapsed() >= SHOWN_BY, "GitHub had too little time");
     assert_eq!(half.got, maybe);
     assert!(half.why.contains("nobody found one"), "{half:?}");
     assert_eq!(ask(nothing, &unsure).unwrap_err().got, maybe);
@@ -3122,8 +3128,10 @@ fn a_later_commit_goes_onto_the_open_pull_request() {
     fs::write(there.path("head"), main.trim()).unwrap();
     for state in ["open", "closed"] {
         fs::write(there.path("state"), state).unwrap();
+        let began = Instant::now();
         let half = (there.desk.project).ask_for(&there.one, Got::NOTHING, || Ok(()));
         let half = half.unwrap_err();
+        assert!(began.elapsed() >= SHOWN_BY, "GitHub had too little time");
         assert_eq!(half.got, got(Known::Yes, Known::Maybe), "{half:?}");
         assert!(half.why.contains("does not show"), "{half:?}");
         assert_eq!(look(false).unwrap().got, half.got);

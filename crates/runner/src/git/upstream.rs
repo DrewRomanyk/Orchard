@@ -15,6 +15,9 @@ use crate::error::{Result, refused};
 /// Orchard's copy has nearly everything already, so this is for a slow network.
 const READING: Duration = Duration::from_secs(60);
 
+/// GitHub can take a moment to show what was sent.
+const AGAIN: Duration = Duration::from_secs(1);
+
 #[derive(Debug, Clone)]
 pub struct Upstream {
     pub(super) host: String,
@@ -23,6 +26,8 @@ pub struct Upstream {
     pub(super) branch: String,
     /// All of it for people.
     pub(super) name: String,
+    /// How long after the first look it is looked again whether what was sent is there.
+    pub(super) again: Duration,
 }
 
 /// It gives git the owner's sign-in for one call. Orchard never sees it.
@@ -78,6 +83,7 @@ impl Upstream {
             address: format!("https://{host}/{repository}.git"),
             branch: branch.into(),
             name: format!("{branch} at {host}/{repository}"),
+            again: AGAIN,
         })
     }
 
@@ -86,6 +92,12 @@ impl Upstream {
         let place = self.address.trim_start_matches("https://");
         let address = repositories.join(place).to_string_lossy().into_owned();
         Self { address, ..self }
+    }
+
+    /// For tests that are not about this pause. `limit` gets the real one.
+    pub fn looked_at_again_after(self, limit: impl Fn(Duration) -> Duration) -> Self {
+        let again = limit(self.again);
+        Self { again, ..self }
     }
 }
 
