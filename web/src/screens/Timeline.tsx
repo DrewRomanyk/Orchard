@@ -28,12 +28,13 @@ function atOf({ key, is, phase }: PhaseStep, asks: Map<string, State>, standing:
 const SAYS: Record<At["is"], string> = { past: "done", now: "now", later: "later", left: "left out", needs: "needs you" };
 
 /** The word at the end of a phase. Nothing for one that did not begin. */
-function wordOf(steps: At[]): string | undefined {
-  if (steps.some(({ is }) => is === "needs")) return "Needs you";
-  // Going on without a step in between is no end, but without the last one nothing ended well.
-  if (steps.at(-1)?.is === "past" && steps.every(({ is }) => is === "past" || is === "left")) return "Done";
-  if (steps.some(({ state }) => state === "working")) return "Working";
-  return steps.some(({ is }) => is === "now") ? "Waiting" : undefined;
+function wordOf(steps: { at: At; step?: PhaseStep }[]): string | undefined {
+  const all = steps.map(({ at }) => at);
+  if (all.some(({ is }) => is === "needs")) return "Needs you";
+  // The owner can go on without a step of the workflow. Without the last one, or with a flag that is gone, nothing ended well.
+  if (all.at(-1)?.is === "past" && steps.every(({ at: { is }, step }) => is === "past" || is === "left" && step?.phase)) return "Done";
+  if (all.some(({ state }) => state === "working")) return "Working";
+  return all.some(({ is }) => is === "now") ? "Waiting" : undefined;
 }
 
 /** The phases that the task has, each with its steps, so that one look says where it stands. Nothing here has to be opened. */
@@ -51,7 +52,7 @@ export function Timeline({ task, phases, accounts, parts }: { task: Task; phases
         // Something in the inbox can be about a flag or a pull request itself, and not about one of these steps.
         const about = { design: undefined, build: "pull-request", rollout: "rollout" }[key];
         const own = about !== undefined && !steps.some((step) => step.key === about) ? asks.get(about) : undefined;
-        const says = wordOf([...all.map(({ at }) => at), ...(own ? [{ is: "needs", state: own } as const] : [])]);
+        const says = wordOf([...all, ...(own ? [{ at: { is: "needs", state: own } } as const] : [])]);
         return (
           <li key={key} className={cn("flex min-w-0 flex-col gap-1.5 rounded-lg border bg-background px-3.5 pt-2.5 pb-3", says ? phaseEdge[says] ?? "border-border" : "border-border")}>
             <div className="flex items-center justify-between gap-2">

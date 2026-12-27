@@ -22,7 +22,7 @@ import { ProjectSettingsPage } from "./screens/ProjectSettings.tsx";
 import { ReviewPage } from "./screens/Review.tsx";
 import { SettingsPage } from "./screens/Settings.tsx";
 import { MadePanel } from "./screens/Shown.tsx";
-import { TaskPage } from "./screens/Task.tsx";
+import { KeepsTask, TaskPage } from "./screens/Task.tsx";
 import { TaskPanel } from "./screens/TaskFacts.tsx";
 import { NewThreadPage, ThreadPage, ThreadPanel, ThreadsPage } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
@@ -119,15 +119,18 @@ export function Pages() {
     const page = withPanel(place.hash);
     const stayed = room && last.current === page;
     last.current = page;
-    if (!instead) seen.current = place.path.join("/");
     return returnToSpot(stayed);
   }, [place]);
+  const task = place.path[0] === "tasks" ? place.path[1] : undefined;
+  // The window can also get narrow while the page is there.
+  useEffect(() => { if (!instead) seen.current = task; });
   // A task that was there stays behind it, unseen. What the owner decides there rests on what they read before they looked something up, and would
   // begin again with a new page. The panel stands first, so that whatever looks for the title finds the one that is seen.
   return (
     <Shell panel={panel}>
+      {task !== undefined && <KeepsTask key={task} id={task} />}
       {instead && <PanelPage key={panel.at} panel={panel} walk={<Walk brief />} />}
-      {(!instead || place.path[0] === "tasks" && seen.current === place.path.join("/")) && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}
+      {(!instead || task !== undefined && seen.current === task) && <Activity mode={instead ? "hidden" : "visible"}>{draw(place)}</Activity>}
     </Shell>
   );
 }

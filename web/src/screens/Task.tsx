@@ -54,6 +54,12 @@ export function TaskPage({ id, params }: { id: string; params: URLSearchParams }
   );
 }
 
+/** Unseen behind a panel, the page itself reads nothing, and a task that nobody reads is forgotten with the next news. */
+export function KeepsTask({ id }: { id: string }) {
+  useRead(paths.read.task(id));
+  return null;
+}
+
 /** What these say, and that a button cannot be used yet, moves the rest of a task. So it begins with them, unless they take longer than this. */
 function useWhole(): boolean {
   const answered = useAnswered([paths.read.inbox, paths.read.projects, paths.read.accounts]);

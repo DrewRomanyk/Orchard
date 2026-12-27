@@ -350,6 +350,9 @@ test("a review belongs to the version that it looked at, and its findings fold o
   build.save.commit = "0c0c0c0c0c0c";
   mock.changed([task.id]);
   await expect(line).toContainText("1 open finding");
+  build.save.at = new Date(Date.parse(build.save.at) + 60_000).toISOString();
+  mock.changed([task.id]);
+  await expect(line, "the work went on after it").toContainText("An earlier version");
   build.save.commit = review.result!.commit;
   delete review.save;
   mock.changed([task.id]);
@@ -419,28 +422,73 @@ test("what the owner wrote is still there after a look at the changes", async ({
   await expect(dock(page).getByRole("button", { name: "Ask for changes" })).toBeEnabled();
 });
 
-test("a result that is replaced while the owner looks at its changes is accepted only after they read that", async ({ page, orchard }) => {
+// The second one reads nothing about the task.
+for (const [what, panel] of [["its changes", undefined], ["the Lead", "lead.prj-orchard"]] as const) {
+  test(`a result that is replaced while the owner looks at ${what} is accepted only after they read that`, async ({ page, orchard }) => {
+    const { result } = plain(orchard);
+    await orchard.open("tasks/t-late");
+    await expect(accepts(page)).toBeVisible();
+    if (panel) {
+      await page.evaluate((to) => { location.hash += `?panel=${to}`; }, panel);
+      await expect(page.getByText("The Lead of Orchard").filter({ visible: true }).first()).toBeVisible();
+    } else {
+      await page.getByRole("link", { name: /^Changes/ }).click();
+      await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");
+    }
+    // On a phone nothing else is there to see or to reach.
+    if (!wide()) {
+      await expect(page.locator("#title")).toHaveText(panel ? "The Lead of Orchard" : "Changes of Build");
+      await expect(page.locator("#main h1").filter({ visible: true })).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "More about this task" })).toHaveCount(0);
+      await expect(dock(page)).toBeHidden();
+    }
+    // The first news after the page went, and then what it brought.
+    orchard.mock.changed(["t-late"]);
+    Object.assign(result, { id: "res-late-next", commit: "5d2c8f7a90b1", summary: "It refuses the save, and says why." });
+    orchard.mock.changed(["t-late"]);
+    await page.waitForTimeout(300);
+    await page.goBack();
+    await expect(await made(page, "Build")).toContainText("It refuses the save, and says why.");
+    await expect(dock(page)).toContainText("commit 5d2c8f7");
+    await expect(accepts(page)).toBeDisabled();
+    await dock(page).getByRole("button", { name: "I read what changed" }).click();
+    await expect(accepts(page)).toBeEnabled();
+    expect(orchard.sent()).toEqual([]);
+  });
+}
+
+test("what was read still counts after the window got narrow beside a panel", async ({ page, orchard }) => {
   const { result } = plain(orchard);
-  await orchard.open("tasks/t-late");
-  await expect(accepts(page)).toBeVisible();
-  await page.getByRole("link", { name: /^Changes/ }).click();
-  await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");
-  // On a phone nothing else is there to see or to reach.
-  if (!wide()) {
-    await expect(page.locator("#title")).toHaveText("Changes of Build");
-    await expect(page.locator("#main h1").filter({ visible: true })).toHaveText("Changes of Build");
-    await expect(page.getByRole("button", { name: "More about this task" })).toHaveCount(0);
-    await expect(dock(page)).toBeHidden();
-  }
-  Object.assign(result, { id: "res-late-next", commit: "5d2c8f7a90b1", summary: "It refuses the save, and says why." });
+  await page.setViewportSize({ width: 700, height: 800 });
+  await orchard.open("tasks/t-late?panel=checks.t-late.t-late-build");
+  await expect(page.locator("#title")).toHaveText("Checks of Build");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(accepts(page)).toBeEnabled();
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(page.locator("#title")).toHaveText("Checks of Build");
+  Object.assign(result, { id: "res-late-next", commit: "5d2c8f7a90b1" });
   orchard.mock.changed(["t-late"]);
-  await page.goBack();
-  await expect(await made(page, "Build")).toContainText("It refuses the save, and says why.");
+  await page.getByRole("button", { name: "Close the panel" }).click();
   await expect(dock(page)).toContainText("commit 5d2c8f7");
   await expect(accepts(page)).toBeDisabled();
-  await dock(page).getByRole("button", { name: "I read what changed" }).click();
+});
+
+test("a button can be used again if Orchard refused while the owner looked at the changes", async ({ page, orchard }) => {
+  plain(orchard);
+  let answer = () => {};
+  const free = new Promise<void>((done) => (answer = done));
+  await page.route("**/phases/t-late-build/result", async (route) => { await free; await route.fulfill({ status: 409, json: { error: "blocked", message: "Not now." } }); });
+  await orchard.open("tasks/t-late");
+  await accepts(page).click();
+  await expect(dock(page)).toContainText("Sending…");
+  await page.getByRole("link", { name: /^Changes/ }).click();
+  await expect(beside(page, "Changes")).toContainText("crates/store/src/saves.rs");
+  const refused = page.waitForResponse("**/phases/t-late-build/result");
+  answer();
+  await refused;
+  await page.goBack();
   await expect(accepts(page)).toBeEnabled();
-  expect(orchard.sent()).toEqual([]);
+  await expect(dock(page)).not.toContainText("Sending…");
 });
 
 test("the bar names the exact step and version, also while the page shows another one", async ({ page, orchard }) => {
@@ -478,6 +526,12 @@ test("a flag that is gone or cannot be read is not done, and what it asks leaves
     await expect(rollout).toContainText(`who-pays${says}`);
     await expect(rollout).not.toContainText("Done");
   }
+  // Another one that is on for everyone changes nothing about that.
+  mock.artifacts.all.set("art-second", { ...structuredClone(flag), id: "art-second", title: "second", state: "known", links: flag.links.map((link) => ({ ...link, id: "link-second" })) });
+  mock.changed(["t-pays"]);
+  await expect(rollout).toContainText("second: ");
+  await expect(rollout).not.toContainText("Done");
+  mock.artifacts.all.delete("art-second");
   Object.assign(flag, { state: "known" });
   flag.actions[0]!.state = "asks";
   mock.changed(["t-pays"]);
