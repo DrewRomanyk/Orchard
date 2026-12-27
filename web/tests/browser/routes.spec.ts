@@ -221,10 +221,10 @@ for (const [where, address, heading] of [
   ["a project", "#/projects/prj-orchard", "Orchard"], ["the accounts", "#/accounts", "Accounts"], ["a new sign-in link", undefined, "Home"],
 ] as const) {
   test(`signing in again opens ${where} and not the task from before`, async ({ page, orchard }) => {
-    // Home itself reads the tasks that wait for the owner, and this one does not.
-    await orchard.open("tasks/t-names");
+    // Lists themselves read the tasks that wait for the owner or that an agent works on, and this one is neither.
+    await orchard.open("tasks/t-logs");
     const title = page.locator("h1");
-    await expect(title).toHaveText("Name branches the same way everywhere");
+    await expect(title).toHaveText("Keep long logs readable");
     const other = await page.context().newPage();
     await other.goto(`${orchard.url}#/settings`);
     await other.getByRole("button", { name: "Sign out" }).click();
@@ -238,7 +238,7 @@ for (const [where, address, heading] of [
     }
     await expect(title).toHaveText(heading);
     expect(page.url()).toBe(orchard.url + (address ?? ""));
-    expect(asked.filter((url) => url.includes("t-names"))).toEqual([]);
+    expect(asked.filter((url) => url.includes("t-logs"))).toEqual([]);
 
     // The page still changes the address by itself in the new session, and Back works.
     await page.goto(`${orchard.url}#/tasks/t-pays`);
