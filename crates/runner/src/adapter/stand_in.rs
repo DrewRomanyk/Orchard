@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::{
     Adapter, Antigravity, Assignment, Availability, Claude, Codex, Conversation, Ending, Exit,
-    Kind, LineKind, LogLine, Reader, Stream, WhyNot, at, check, environment, text,
+    Kind, LineKind, LogLine, Person, Reader, Stream, WhyNot, at, check, environment, text,
 };
 use crate::{error::Result, run::Launch};
 
@@ -38,10 +38,13 @@ impl Adapter for StandIn {
         true
     }
 
-    /// Whoever the file `signed-in` beside the scripts names.
-    fn person(&self) -> Option<String> {
-        let name = std::fs::read_to_string(self.script.with_file_name("signed-in"));
-        Some(name.unwrap_or_else(|_| "nobody".into()))
+    /// Whoever the file `signed-in` beside the scripts names. If it is empty, nobody knows.
+    fn person(&self) -> Person {
+        match std::fs::read_to_string(self.script.with_file_name("signed-in")) {
+            Err(_) => Person::NoMore,
+            Ok(name) if name.is_empty() => Person::Unknown,
+            Ok(name) => Person::Is(name),
+        }
     }
 
     fn model_of(&self, _: &Conversation) -> Option<String> {

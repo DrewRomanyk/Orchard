@@ -10,9 +10,9 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Conversation, Ending, Exit, Failure, Kind,
-    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Reader, Stream, Trouble, WhatIsLeft,
-    WhyNot, answer_in, at, called, check, environment, for_commands, gateway, installed,
-    instructions_stay_inside, is_a_model, is_an_id, left, models,
+    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Person, Reader, Stream, Trouble,
+    WhatIsLeft, WhyNot, answer_in, at, called, check, environment, for_commands, gateway,
+    installed, instructions_stay_inside, is_a_model, is_an_id, left, models,
     probe::{self, Next, Talked},
     started_by, steers, text, whole,
 };
@@ -98,7 +98,6 @@ impl Codex {
     /// thread for any of these questions. `Err` holds what it said instead of an answer.
     fn ask(
         &self,
-        home: Option<&str>,
         stop: &AtomicBool,
         method: &str,
         params: Value,
@@ -107,8 +106,7 @@ impl Codex {
         // It has no switch that leaves out the owner's own setup, so turn off what a run does too.
         args.extend(QUIET.iter().flat_map(|setting| ["--config", setting]));
         args.extend(OFF.iter().flat_map(|feature| ["--disable", feature]));
-        let set: Vec<_> = home.map(|home| ("CODEX_HOME", home)).into_iter().collect();
-        let command = probe::question(&self.program, &args, OWN, &set);
+        let command = probe::question(&self.program, &args, OWN, &[]);
         let about =
             json!({ "name": "orchard", "title": null, "version": env!("CARGO_PKG_VERSION") });
         let hello = json!({ "id": 1, "method": "initialize",
@@ -135,16 +133,11 @@ impl Codex {
     }
 
     /// Like [`Self::ask`], for whoever only needs the answer.
-    fn answer(&self, home: Option<&str>, method: &str, params: Value) -> Option<Value> {
-        match self.ask(home, &AtomicBool::new(false), method, params) {
+    fn answer(&self, method: &str, params: Value) -> Option<Value> {
+        match self.ask(&AtomicBool::new(false), method, params) {
             Ok(Talked::Said(answer)) => answer.ok(),
             _ => None,
         }
-    }
-
-    /// `None` for the owner's own, where the sign-in is too.
-    fn home(&self, conversation: &Conversation) -> Option<String> {
-        self.by_use.as_ref().map(|_| text(&conversation.home))
     }
 
     /// It starts from nothing readable.
@@ -307,22 +300,28 @@ impl Adapter for Codex {
     }
 
     /// `login status` does not say it.
-    fn person(&self) -> Option<String> {
-        if let Some(by_use) = &self.by_use {
-            return Some(by_use.id.clone());
+    fn person(&self) -> Person {
+        if self.by_use.is_some() {
+            return Person::NoMore;
         }
-        let said = self.answer(None, "account/read", json!({ "refreshToken": false }))?;
+        let said = self.answer("account/read", json!({ "refreshToken": false }));
+        let said = said.unwrap_or_default();
         // The same person can have a plan of their own and one of a team.
-        let person = said["userId"].as_str()?;
-        let plan = said["workspaceRouting"]["chatgptAccountId"].as_str()?;
-        Some(format!("{person} {plan}"))
+        let plan = &said["workspaceRouting"]["chatgptAccountId"];
+        match (said["userId"].as_str(), plan.as_str()) {
+            (Some(person), Some(plan)) => Person::Is(format!("{person} {plan}")),
+            _ => Person::Unknown,
+        }
     }
 
     /// Without a model Codex goes on with the one that is its first today, and does not say so.
     fn model_of(&self, conversation: &Conversation) -> Option<String> {
+        if let Some(by_use) = &self.by_use {
+            return Some(by_use.model.clone());
+        }
         let id = conversation.id.as_deref().filter(|id| is_an_id(id))?;
         let about = json!({ "threadId": id, "includeTurns": false });
-        let said = self.answer(self.home(conversation).as_deref(), "thread/read", about)?;
+        let said = self.answer("thread/read", about)?;
         let model = said["thread"]["model"].as_str()?;
         is_a_model(model).then(|| model.to_owned())
     }
@@ -338,7 +337,7 @@ impl Adapter for Codex {
             None => {
                 let about = json!({ "cwd": text(folder), "sourceKinds": ["exec"],
                     "modelProviders": [] });
-                let Some(said) = self.answer(None, "thread/list", about) else {
+                let Some(said) = self.answer("thread/list", about) else {
                     return refused("Codex did not say which conversations it keeps");
                 };
                 let all = said["data"].as_array().into_iter().flatten();
@@ -357,7 +356,7 @@ impl Adapter for Codex {
             }
             // It says the same about one that is gone and one that it could not remove.
             let about = json!({ "threadId": id, "includeTurns": false });
-            let asked = self.ask(None, &AtomicBool::new(false), "thread/read", about);
+            let asked = self.ask(&AtomicBool::new(false), "thread/read", about);
             if !matches!(asked, Ok(Talked::Said(Err(why))) if why.contains("not loaded")) {
                 return refused("Codex did not remove a conversation");
             }
@@ -370,7 +369,7 @@ impl Adapter for Codex {
             let why = "Orchard does not know the limits of an account that is paid by use";
             return Err(WhyNot::definite(why));
         }
-        match self.ask(None, stop, "account/rateLimits/read", Value::Null) {
+        match self.ask(stop, "account/rateLimits/read", Value::Null) {
             Err(_) => Err(WhyNot::no_version(&self.program, "Codex")),
             Ok(Talked::TooSlow) => Err(WhyNot::slow("Codex")),
             Ok(Talked::Said(Ok(limits))) => {

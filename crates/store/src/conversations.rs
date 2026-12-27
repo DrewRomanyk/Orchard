@@ -22,7 +22,7 @@ pub struct Conversation {
     pub account: String,
     /// The tool's own ID for it. `None` as long as the tool did not say it.
     pub session: Option<String>,
-    /// The last model that the tool named in it.
+    /// The model that its tool asked for. If it named only one that answered, it asked for that one.
     pub model: Option<String>,
 }
 
@@ -45,7 +45,8 @@ pub struct WhoGoesOn {
 }
 
 /// The run before this one that got as far as having an agent. One that never did changed nothing.
-const LAST: &str = "SELECT r.*, c.person, c.state='kept' AND c.read_brief=1 AS is_kept,
+const LAST: &str = "SELECT r.*, c.person, c.state='kept' AND c.read_brief=1
+            AND c.session IS NOT NULL AS is_kept,
         c.session, p.redo_after>=r.generation AS begins_anew, w.stopped=1
             AND (r.aside_files IS NOT NULL OR r.process_group IS NULL) AS is_over,
         r.ending='failed' AND r.limited_until IS NULL AND r.conversation<>r.generation
@@ -53,7 +54,7 @@ const LAST: &str = "SELECT r.*, c.person, c.state='kept' AND c.read_brief=1 AS i
                 AND e.generation=r.generation) AS was_stuck,
         (SELECT m.model FROM run_models m JOIN runs o USING(space,phase,generation)
             WHERE o.space=r.space AND o.phase=r.phase AND o.conversation=r.conversation
-            AND m.answered=1 ORDER BY m.generation DESC, m.rowid DESC LIMIT 1) AS had,
+            ORDER BY m.answered, m.generation DESC, m.rowid DESC LIMIT 1) AS had,
         (SELECT coalesce(sum(min(length(l.text),?4)+min(length(coalesce(l.whole,l.step,'')),?4)),0)
             FROM log_lines l JOIN runs o USING(space,phase,generation)
             WHERE o.space=r.space AND o.phase=r.phase AND o.conversation=r.conversation) AS length
@@ -157,7 +158,12 @@ impl Store {
     /// The tool could not go on, and it is certain that its agent did nothing and that nothing of it is
     /// left. So a new one starts in the same run, by the same right. That happens once, because the
     /// run then has a conversation of its own. `None` if anything of this is not so.
-    pub async fn begin_anew(&self, worker: &Worker, now: Now<'_>) -> Result<Option<WhoGoesOn>> {
+    pub async fn begin_anew(
+        &self,
+        worker: &Worker,
+        why: Why,
+        now: Now<'_>,
+    ) -> Result<Option<WhoGoesOn>> {
         let mut tx = self.write().await?;
         let may: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM runs r JOIN workers w USING(space,phase,generation)
@@ -186,9 +192,21 @@ impl Store {
         .bind(worker.generation)
         .execute(&mut *tx)
         .await?;
-        let decided = begin(&mut tx, worker, Agent::New(Why::Stuck), now).await?;
+        let decided = begin(&mut tx, worker, Agent::New(why), now).await?;
         tx.commit().await?;
         Ok(Some(decided))
+    }
+
+    /// Whoever was asked for when this conversation began may be another one by now. So nobody goes on
+    /// with it later.
+    pub async fn person_is_unknown(&self, worker: &Worker) -> Result<()> {
+        let forget = sqlx::query(
+            "UPDATE conversations SET person=NULL WHERE space=?1 AND phase=?2
+            AND began=(SELECT conversation FROM runs WHERE space=?1 AND phase=?2 AND generation=?3)",
+        );
+        let forget = forget.bind(&worker.space).bind(&worker.phase);
+        self.change(forget.bind(worker.generation)).await?;
+        Ok(())
     }
 
     /// The tool said how it calls the conversation of this run. The first name holds.

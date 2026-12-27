@@ -14,8 +14,8 @@ use std::{
 
 use model::in_place_of_a_model;
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, ByUse, Claude, Codex, Conversation, McpCommand, Name, Reader,
-    RunFolder, StandIn, Stream, TokenCommand, Toolbox,
+    Adapter, Antigravity, Assignment, ByUse, Claude, Codex, Conversation, McpCommand, Name, Person,
+    Reader, RunFolder, StandIn, Stream, TokenCommand, Toolbox,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -360,20 +360,33 @@ fn codex_says_who_is_signed_in_and_which_model_a_conversation_had() {
             "workspaceRouting": { "chatgptAccountId": plan } } })
     };
     let person = |answer: &Value| app_server(&place, answer, "exit 1").person();
-    let mine = person(&about("me".into(), "team".into())).unwrap();
-    assert_ne!(mine, person(&about("me".into(), "own".into())).unwrap());
-    assert_ne!(mine, person(&about("you".into(), "team".into())).unwrap());
+    let mine = person(&about("me".into(), "team".into()));
+    assert!(matches!(mine, Person::Is(_)), "{mine:?}");
+    assert_ne!(mine, person(&about("me".into(), "own".into())));
+    assert_ne!(mine, person(&about("you".into(), "team".into())));
     // Signed out, or a later Codex says it in another form.
-    assert_eq!(person(&about(Value::Null, "team".into())), None);
-    assert_eq!(person(&about("me".into(), Value::Null)), None);
-    assert_eq!(person(&json!({ "error": { "message": "no" } })), None);
-    assert_eq!(codex(Some(String::new())).person().as_deref(), Some("test"));
+    assert_eq!(person(&about(Value::Null, "team".into())), Person::Unknown);
+    assert_eq!(person(&about("me".into(), Value::Null)), Person::Unknown);
+    assert_eq!(
+        person(&json!({ "error": { "message": "no" } })),
+        Person::Unknown
+    );
+    assert_eq!(codex(Some(String::new())).person(), Person::NoMore);
 
     let had = |model: Value| {
         let answer = json!({ "result": { "thread": { "id": ONE, "model": model } } });
         app_server(&place, &answer, "exit 1").model_of(&place.kept(Some(ONE), true))
     };
     assert_eq!(had(MODEL.into()).as_deref(), Some(MODEL));
+    // There the owner's list has the names, and not whatever answers behind it.
+    for tool in [
+        &codex(Some(String::new())) as &dyn Adapter,
+        &claude(Some(String::new())),
+    ] {
+        let asks = tool.model_of(&place.kept(Some(ONE), true));
+        assert_eq!(asks.as_deref(), Some(MODEL));
+    }
+    assert_eq!(claude(None).model_of(&place.kept(Some(ONE), true)), None);
     assert_eq!(had(Value::Null), None);
     assert_eq!(had("--last".into()), None);
     let asked = fs::read_to_string(place.calls()).unwrap();
@@ -482,11 +495,10 @@ fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
     let id = reader.conversation().expect("it named its conversation");
     assert!(!reader.did_nothing());
     let kept = place.kept(Some(&id), true);
-    assert_eq!(codex.model_of(&kept).as_deref(), Some(MODEL));
     let before = asked.try_iter().count();
     assert_eq!(before, 2);
 
-    let goes_on = place.assignment(2, "ONLY WHAT IS NEW", Some(kept.clone()));
+    let goes_on = place.assignment(2, "ONLY WHAT IS NEW", Some(kept));
     let (output, mut reader) = run(&codex, &goes_on);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(reader.conversation().as_ref(), Some(&id), "it is the same");
@@ -520,5 +532,4 @@ fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
     };
     assert!(delete().status.success());
     assert!(!delete().status.success(), "it fails also if it is gone");
-    assert_eq!(codex.model_of(&kept), None);
 }

@@ -382,8 +382,8 @@ const REVIEW_OF_OTHERS: &str = "This phase reviews a pull request. Name what you
     not test it.";
 
 const GOES_ON: &str = "You go on in your own conversation. This tells what is new or may have changed \
-    since your last run. The design, the earlier results and the skills are the ones that you read, \
-    so they are left out. If their exact text is gone, call get_brief again: from then on it gives \
+    since your last run. The design and the skills are the ones that you read, so they are \
+    left out. If their exact text is gone, call get_brief again: from then on it gives \
     everything.";
 
 impl Orchard {
@@ -435,7 +435,7 @@ impl Orchard {
     }
 
     /// With `only_news` it leaves out what its agent has in its conversation and what cannot have changed
-    /// since: a new design, or a change of the work before this phase, gives the phase a new agent.
+    /// since: a new design gives the phase a new agent.
     pub(super) async fn write_brief(&self, worker: &Worker, only_news: bool) -> Reply<Brief> {
         let standing = self.standing(worker).await?;
         let (project, task) = match &standing.is_for {
@@ -521,10 +521,8 @@ impl Orchard {
             newer_base: (phase.joined.as_ref())
                 .filter(|joined| !joined.settled)
                 .map(newer::told),
-            earlier: match only_news {
-                true => vec![],
-                false => earlier(&view, position, &snapshot, &accounts),
-            },
+            // Its checks can have ended since.
+            earlier: earlier(&view, position, &snapshot, &accounts),
             taken_up: phase.taken_up.iter().map(show::message).collect(),
             commands: self.programs.told(worker),
             project_files: None,

@@ -33,7 +33,7 @@ use super::{
     Orchard, Reply, SPACE,
     accounts::Tools,
     blocking,
-    conversations::Talk,
+    conversations::{Person, Talk},
     fault,
     held_room::HeldRoom,
     lock, places,
@@ -530,6 +530,15 @@ struct Ready<'a> {
     talk: Option<&'a Talk>,
 }
 
+/// What became of it.
+enum Started {
+    Ended(Ended, Recorded),
+    /// Before its agent started.
+    Stopped,
+    /// Its agent was to go on and did not start, because nobody can say who is signed in now.
+    NobodyKnown,
+}
+
 fn talking(assignment: Assignment, talk: &Talk) -> Assignment {
     Assignment {
         task: if talk.goes_on { GOES_ON } else { WORKER }.into(),
@@ -615,7 +624,7 @@ impl Orchard {
         self.live.remove(&worker);
         self.programs.forget(&worker);
         self.changed();
-        self.forget_conversations().await;
+        self.spawn(|orchard| async move { orchard.forget_conversations().await });
         self.after_run(&worker).await;
     }
 
@@ -728,8 +737,17 @@ impl Orchard {
                 token: &token,
                 talk: talk.as_ref(),
             };
-            let Some((ended, recorded)) = self.start_agent(worker, ready, told).await? else {
-                return Ok(None);
+            let (ended, recorded) = match self.start_agent(worker, ready, told).await? {
+                Started::Ended(ended, recorded) => (ended, recorded),
+                Started::Stopped => return Ok(None),
+                Started::NobodyKnown => {
+                    talk = self.new_agent_for_nobody_known(worker, &adapter).await?;
+                    if talk.is_none() {
+                        return Ok(None);
+                    }
+                    self.changed();
+                    continue;
+                }
             };
             if let Some(tried) = talk.as_ref().filter(|_| !stopped(told))
                 && let Some(new) = (self.new_agent_instead(worker, &adapter, tried, &ended)).await?
@@ -743,13 +761,13 @@ impl Orchard {
         }
     }
 
-    /// Starts one process and stays with it until it ended. `None` if it was stopped before.
+    /// Starts one process and stays with it until it ended.
     async fn start_agent(
         &self,
         worker: &Worker,
         ready: Ready<'_>,
         told: &mut watch::Receiver<Option<Why>>,
-    ) -> Reply<Option<(Ended, Recorded)>> {
+    ) -> Reply<Started> {
         let stopped = |told: &watch::Receiver<Option<Why>>| told.borrow().is_some();
         let Ready {
             account,
@@ -800,19 +818,22 @@ impl Orchard {
         };
         // Dropping the guard ends it. It has started nothing.
         if !self.store.record_process(worker, &process).await? || stopped(told) {
-            return Ok(None);
+            return Ok(Started::Stopped);
         }
         fault::point("process recorded");
         // Preparing can take minutes, and the owner may be signed in another way by now.
         tokio::select! {
             biased;
-            _ = told.wait_for(Option::is_some) => return Ok(None),
+            _ = told.wait_for(Option::is_some) => return Ok(Started::Stopped),
             same = self.is_still_signed_in(account, who.cloned()) => same?,
         }
-        if let Some(talk) = talk
-            && !self.is_same_person(talk, who, adapter).await?
-        {
-            return Err(self.somebody_else(account).await);
+        if let Some(talk) = talk {
+            match self.is_still_there(talk, who, adapter).await? {
+                Person::Same => {}
+                Person::Another => return Err(self.somebody_else(account).await),
+                Person::Unknown if talk.goes_on => return Ok(Started::NobodyKnown),
+                Person::Unknown => self.store.person_is_unknown(worker).await?,
+            }
         }
         fault::point("asked again");
         let last = told.clone();
@@ -822,11 +843,11 @@ impl Orchard {
             (!stopped).then(|| waiting.go(&launch, reader)).transpose()
         };
         let Some((run, events)) = runner(go).await? else {
-            return Ok(None);
+            return Ok(Started::Stopped);
         };
         fault::point("agent runs");
         let ended = self.watch(worker, kind, run, events, told).await?;
-        Ok(Some((ended, recorded)))
+        Ok(Started::Ended(ended, recorded))
     }
 
     pub(super) async fn token_for(&self, account: &str) -> Reply<Token> {

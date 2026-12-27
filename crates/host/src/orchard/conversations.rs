@@ -3,8 +3,8 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use orchard_core::same_agent::Agent;
-use orchard_runner::{Adapter, Conversation, Ended, Ending as Exit, Failure};
+use orchard_core::same_agent::{Agent, Why};
+use orchard_runner::{Adapter, Conversation, Ended, Ending as Exit, Failure, Person as Said};
 use orchard_store::{Conversation as Kept, Now, WhoGoesOn, Worker};
 
 use super::{Orchard, Reply, SPACE, blocking, runner};
@@ -21,6 +21,15 @@ pub(super) struct Talk {
     pub model: Option<String>,
     /// Who was signed in when this was decided, as a hash.
     person: Option<String>,
+}
+
+/// Whether whoever it was decided for is still signed in.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Person {
+    Same,
+    Another,
+    /// The tool did not say it this time.
+    Unknown,
 }
 
 /// A UUID of version 4.
@@ -98,10 +107,34 @@ impl Orchard {
             person: talk.person.as_deref(),
             had: None,
         };
-        let Some(decided) = self.store.begin_anew(worker, now).await? else {
+        self.anew(worker, adapter, Why::Stuck, now).await
+    }
+
+    /// The same for one that did not start, because nobody can say any more who is signed in.
+    pub(super) async fn new_agent_for_nobody_known(
+        &self,
+        worker: &Worker,
+        adapter: &Arc<dyn Adapter>,
+    ) -> Reply<Option<Talk>> {
+        let now = Now {
+            keeps: true,
+            person: None,
+            had: None,
+        };
+        self.anew(worker, adapter, Why::UnknownPerson, now).await
+    }
+
+    async fn anew(
+        &self,
+        worker: &Worker,
+        adapter: &Arc<dyn Adapter>,
+        why: Why,
+        now: Now<'_>,
+    ) -> Reply<Option<Talk>> {
+        let Some(decided) = self.store.begin_anew(worker, why, now).await? else {
             return Ok(None);
         };
-        let person = talk.person.clone();
+        let person = now.person.map(Into::into);
         Ok(Some(self.talk(worker, adapter, decided, person).await?))
     }
 
@@ -138,17 +171,21 @@ impl Orchard {
         }
     }
 
-    /// Whether whoever it was decided for is still signed in.
-    pub(super) async fn is_same_person(
+    /// One that nobody knew then cannot be another one now, and nobody goes on with that conversation.
+    pub(super) async fn is_still_there(
         &self,
         talk: &Talk,
         who: Option<&String>,
         adapter: &Arc<dyn Adapter>,
-    ) -> Reply<bool> {
-        if talk.kept.is_none() {
-            return Ok(true);
+    ) -> Reply<Person> {
+        if talk.kept.is_none() || talk.person.is_none() {
+            return Ok(Person::Same);
         }
-        Ok(self.person(who, adapter).await? == talk.person)
+        Ok(match self.person(who, adapter).await? {
+            None => Person::Unknown,
+            now if now == talk.person => Person::Same,
+            Some(_) => Person::Another,
+        })
     }
 
     /// As a hash. `None` if nobody says it.
@@ -158,8 +195,11 @@ impl Orchard {
         adapter: &Arc<dyn Adapter>,
     ) -> Reply<Option<String>> {
         let adapter = adapter.clone();
-        let more = blocking(move || adapter.person()).await?;
-        Ok((who.is_some() || more.is_some()).then(|| hash(&format!("{who:?} {more:?}"))))
+        Ok(match blocking(move || adapter.person()).await? {
+            Said::Unknown => None,
+            Said::NoMore => who.map(|who| hash(who)),
+            Said::Is(more) => Some(hash(&format!("{who:?} {more}"))),
+        })
     }
 
     /// Whatever tools and Orchard kept of conversations that nobody goes on with. What cannot go now is
@@ -174,6 +214,9 @@ impl Orchard {
             Err(error) => return eprintln!("Finished conversations are not known: {error}"),
         };
         for one in finished {
+            if self.is_closing() {
+                return;
+            }
             let gone = async {
                 self.forget(&one).await?;
                 Ok::<_, crate::types::Refusal>(self.store.conversation_gone(&one).await?)

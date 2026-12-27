@@ -88,13 +88,13 @@ pub trait Adapter: Send + Sync {
     fn takes_an_id(&self) -> bool {
         false
     }
-    /// Who is signed in, asked now, for a tool that knows more of it than [`Availability::who`], and as
-    /// personal as that. `None` if there is no more, or it did not answer. Takes up to half a minute and
-    /// makes no model call.
-    fn person(&self) -> Option<String> {
-        None
+    /// Who is signed in, asked now, for a tool that knows more of it than [`Availability::who`]. Takes up
+    /// to half a minute and makes no model call.
+    fn person(&self) -> Person {
+        Person::NoMore
     }
-    /// The model that this conversation had last, if the tool keeps that. Makes no model call.
+    /// The model to ask for if this conversation goes on and the owner chose none, if the tool keeps
+    /// that. Makes no model call.
     fn model_of(&self, _: &Conversation) -> Option<String> {
         None
     }
@@ -262,6 +262,16 @@ impl Effort {
             Self::High => "high",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Person {
+    /// [`Availability::who`] says all that there is.
+    NoMore,
+    /// It did not answer this time, or in a form that nobody knows.
+    Unknown,
+    /// As personal as [`Availability::who`].
+    Is(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

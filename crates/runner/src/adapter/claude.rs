@@ -356,6 +356,11 @@ impl Adapter for Claude {
         true
     }
 
+    /// A gateway can have names of its own, and the one that answers is not one to ask for there.
+    fn model_of(&self, _: &Conversation) -> Option<String> {
+        self.by_use.as_ref().map(|by_use| by_use.model.clone())
+    }
+
     fn forget(&self, conversation: &Conversation, _: &Path) -> Result<()> {
         // Everything of it is in its own folder.
         let (None, Some(id)) = (&self.by_use, &conversation.id) else {

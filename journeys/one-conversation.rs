@@ -1,6 +1,7 @@
 //! Which agent has a conversation, decided over two connections to one file, as two Hosts would. What
 //! the owner sees of it is in `same-agent`.
 
+#[allow(dead_code)] // Each journey uses its own part of it.
 mod older_store;
 
 use older_store::{Host, done, order};
@@ -288,13 +289,61 @@ async fn only_whoever_worked_goes_on() -> Result<()> {
     Ok(())
 }
 
+/// Without the ID nobody could name it to the tool. And if it is not certain who began it, it is nobody's.
+#[tokio::test]
+async fn a_conversation_without_an_id_or_a_person_is_left() -> Result<()> {
+    for (has_id, expected) in [(false, Why::NotKept), (true, Why::UnknownPerson)] {
+        let hosts = Hosts::open().await?;
+        let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
+        hosts.one.decide_agent(&first, ME).await?.unwrap();
+        if has_id {
+            hosts.one.name_conversation(&first, "talk-1").await?;
+            hosts.one.person_is_unknown(&first).await?;
+        }
+        hosts.one.read_its_brief(&first).await?;
+        hosts.one.name_model(&first, &named("big")).await?;
+        hosts.over(&first, Ending::Stopped).await?;
+        let next = hosts.next(&first).await?;
+        let decided = hosts.one.decide_agent(&next, ME).await?;
+        assert_eq!(why(decided), expected);
+    }
+    Ok(())
+}
+
+/// What answers can be another one for once, or have a name that only its maker knows.
+#[tokio::test]
+async fn the_model_that_was_asked_for_goes_on() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let first = hosts.first().await?;
+    for (model, answered) in [("asked", false), ("stands in", true)] {
+        let model = model.into();
+        hosts
+            .one
+            .name_model(&first, &Named { model, answered })
+            .await?;
+    }
+    hosts.over(&first, Ending::Stopped).await?;
+    let next = hosts.next(&first).await?;
+    let decided = hosts.one.decide_agent(&next, ME).await?.unwrap();
+    assert_eq!(decided.agent, Agent::Same);
+    assert_eq!(
+        decided.conversation.unwrap().model.as_deref(),
+        Some("asked")
+    );
+    Ok(())
+}
+
 /// One right to start, and two agents at most: the one that could not go on, and one new one.
 #[tokio::test]
 async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Result<()> {
     let hosts = Hosts::open().await?;
     let (first, next) = hosts.second().await?;
-    assert_eq!(hosts.one.begin_anew(&first, ME).await?, None);
-    assert_eq!(hosts.one.begin_anew(&next, ME).await?, None, "undecided");
+    assert_eq!(hosts.one.begin_anew(&first, Why::Stuck, ME).await?, None);
+    assert_eq!(
+        hosts.one.begin_anew(&next, Why::Stuck, ME).await?,
+        None,
+        "undecided"
+    );
     hosts.one.decide_agent(&next, ME).await?.unwrap();
     let process = |group| Process {
         group,
@@ -302,8 +351,8 @@ async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Resul
     };
     assert!(hosts.one.record_process(&next, &process(7)).await?);
     let (a, b) = tokio::try_join!(
-        hosts.one.begin_anew(&next, ME),
-        hosts.two.begin_anew(&next, ME)
+        hosts.one.begin_anew(&next, Why::Stuck, ME),
+        hosts.two.begin_anew(&next, Why::Stuck, ME)
     )?;
     assert!(a.is_some() != b.is_some(), "{a:?} {b:?}");
     let new = a.or(b);
@@ -335,7 +384,11 @@ async fn whoever_reached_orchard_or_may_still_run_is_never_replaced() -> Result<
             }
             _ => assert!(hosts.one.end_run(&next, Ending::Stopped, "", None).await?),
         }
-        assert_eq!(hosts.one.begin_anew(&next, ME).await?, None, "{before}");
+        assert_eq!(
+            hosts.one.begin_anew(&next, Why::Stuck, ME).await?,
+            None,
+            "{before}"
+        );
     }
     Ok(())
 }

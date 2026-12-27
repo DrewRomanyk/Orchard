@@ -43,6 +43,7 @@ impl Story {
     fn new(script: &str) -> (Self, Orchard) {
         let place = Place::new();
         place.script("implement", script);
+        fs::write(place.scripts().join("signed-in"), "kim").unwrap();
         let orchard = Orchard::start(&place);
         let project = orchard.add_project_with(&place, &json!([]));
         let task = orchard.add_task(&project, "Quiet hours");
@@ -419,6 +420,82 @@ fn another_person_gets_a_new_agent_also_if_they_come_during_the_start() {
     let (agent, log) = story.after(&orchard, "result");
     assert_eq!(agent, another);
     assert!(log.contains("I remember: run 4\n"), "{log}");
+    orchard.stop();
+}
+
+/// The tool answers most of the time. Without an answer the work goes on, and nobody goes on with what
+/// could be somebody else's conversation.
+#[test]
+fn a_tool_that_does_not_say_who_is_signed_in_costs_the_conversation_and_no_tap() {
+    let (story, orchard) = Story::with_a_result();
+    let signs_in = |name: &str| fs::write(story.place.scripts().join("signed-in"), name).unwrap();
+    story.only_send_back(&orchard);
+    orchard.stop();
+    let (orchard, held) = Orchard::start_and_hold_at(&story.place, "guard waits");
+    let unknown = a_new_one("Orchard cannot tell whether the same person is signed in");
+    // The first of these was to go on, and the second one is new from the beginning.
+    for run in [2, 3] {
+        signs_in("kim");
+        held.on();
+        go_on(&orchard, &story.task, |_| {});
+        held.until_there();
+        signs_in("");
+        held.go_on();
+        let (agent, log) = story.after(&orchard, "result");
+        assert_eq!(agent, unknown);
+        assert_eq!(story.part(&orchard)["run"]["generation"], run);
+        assert!(log.contains(&format!("I remember: run {run}\n")), "{log}");
+        assert_eq!(log.matches("I remember").count(), run - 1, "{log}");
+        story.only_send_back(&orchard);
+    }
+    orchard.stop();
+}
+
+/// The checks of earlier work can end while a later step waits for the owner.
+#[test]
+fn whoever_goes_on_hears_how_a_check_of_earlier_work_ended() {
+    let place = Place::new();
+    place.script("implement", WORKS);
+    place.script("verify", &format!("call get_brief {{}}{ASKS}"));
+    let orchard = Orchard::start(&place);
+    let checks = json!([{ "name": "Hangs", "command": ["sh", "-c", "sleep 600"] }]);
+    let project = orchard.add_project_with(&place, &checks);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, PART);
+    let shown = orchard.until(&task, PART, |part| {
+        part["status"] == "result" && part["checks"][0]["state"] == "running"
+    });
+    let (path, mut accept) = decide(&shown, PART, "accept");
+    accept["despiteChecks"] = true.into();
+    orchard.tap(&path, &accept);
+    orchard.start_phase(&task, "Verify");
+    let asks = orchard.until_status(&task, "Verify", "asks");
+    assert!(
+        orchard
+            .log_text(phase(&asks, "Verify"))
+            .contains("\"state\": \"running\"")
+    );
+
+    let part = phase(&asks, PART);
+    let check = &part["checks"][0];
+    let stop = json!({ "commit": check["commit"], "name": check["name"],
+        "attempt": check["attempt"] });
+    let path = format!("/api/phases/{}/checks/stop", text(&part["id"]));
+    orchard.tap(&path, &stop);
+    let asks = orchard.until_checked(&task, PART);
+    let state = &phase(&asks, PART)["checks"][0]["state"];
+    assert_ne!(state, "running");
+    place.script("verify", "recall\ncall get_brief {}\nsay Ready\nhang");
+    let (path, mut body) = answer(&asks, open_question(&asks));
+    body["continues"] = goes_on(&orchard, &asks, "Verify");
+    orchard.tap(&path, &body);
+    let is_ready = |part: &Value| orchard.log_text(part).contains("Ready");
+    let shown = orchard.until(&task, "Verify", is_ready);
+    let part = phase(&shown, "Verify");
+    assert_eq!(part["run"]["agent"], SAME);
+    let log = orchard.log_text(part);
+    let (_, second) = log.split_once("I remember").unwrap();
+    assert!(second.contains(&format!("\"state\": {state}")), "{second}");
     orchard.stop();
 }
 

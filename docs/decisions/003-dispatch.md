@@ -97,7 +97,7 @@ The rule is in [`core`](../../crates/core/src/beforehand.rs).
 - **It goes on only within its phase,** with the same approved design, account, person and model. The effort can differ. The run before has to be proven over, and the agent must have read its whole assignment. Whatever Orchard does not know means a new agent.
 - **A phase that begins anew gets a new one,** and so does each review. [A maker still reviews nothing of its own](012-who-decides.md#what-makes-a-review-independent).
 - **It ends when it is long.** The limit is a guess and stands in the [rule](../../crates/core/src/same_agent.rs), the one place that decides all of this.
-- **It reads only what is new,** and gets everything again when it asks a second time, because its tool may have shortened the conversation.
+- **It reads only what is new,** and what others made before its step, because their checks can have ended since. It gets everything again when it asks a second time, because its tool may have shortened the conversation.
 - **One new agent may take its place within the same start,** if its tool ended by itself and surely did nothing: no model answered, it never called Orchard, and nothing of it is left. In every other case the run is over, and the next one needs its own start.
 - **What is kept goes with the work:** when the task is finished or dropped, when a new agent takes over, and when its project is deleted. If it cannot be removed, Orchard tries again. After going back to an older Orchard, what lies in the tool's own folder stays there until the tool removes it.
 

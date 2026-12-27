@@ -582,7 +582,7 @@ impl Orchard {
                     looking = Some(self.spawn(look));
                 }
                 self.forget_old_tool_logs().await;
-                self.forget_conversations().await;
+                self.spawn(|orchard| async move { orchard.forget_conversations().await });
                 if let Err(refusal) = self.settle_loose().await {
                     eprintln!(
                         "Unfinished runs could not be looked up: {}",
