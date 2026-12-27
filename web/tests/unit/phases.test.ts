@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { InboxItem, Phase, Project, Task } from "../../src/api/types.ts";
-import { asksAt, isReviewer, phasesOf } from "../../src/ui/phases.ts";
+import type { InboxItem, Phase, Project, Run, Task } from "../../src/api/types.ts";
+import { asksAt, isReviewer, lastOfAgent, phasesOf } from "../../src/ui/phases.ts";
 
 const run = (startedAt: string) => ({ generation: 1, accountId: "a", startedAt });
 const phase = (id: string, status: string, more: object = {}) => ({ id, name: id[0]!.toUpperCase() + id.slice(1), status, ...(["result", "done"].includes(status) && { result: { id: `res-${id}` } }), ...more }) as unknown as Phase;
@@ -44,12 +44,42 @@ test("the rollout has the steps that the flag reports, and without one only what
 });
 
 test("a phase offers the last conversation that is no reviewer's", () => {
-  const talk = (of: Task) => phasesOf(of, undefined).find(({ key }) => key === "build")?.talk?.id;
+  const talk = (of: Task) => phasesOf(of, undefined).find(({ part }) => part === "build")?.talk?.id;
   const work = [phase("implement", "done", { run: run("2026-12-21T09:00:00Z") }), phase("verify", "done", { run: run("2026-12-21T10:00:00Z") }), phase("review", "working", { review: true, run: run("2026-12-21T11:00:00Z") })];
   assert.equal(talk(task(work)), "verify");
   assert.equal(talk(task([phase("implement", "ready")])), undefined);
   assert.equal(isReviewer(task(work), work[2]!), true);
   assert.equal(talk(task(work, { review: {} })), "review", "there the review is the work of the task");
+});
+
+const build = { partOf: "Build", sharesAgent: true };
+const ends = { partOf: "Look back", sharesAgent: true };
+
+test("the workflow says which steps are one phase, and what follows it ends the last one", () => {
+  const work = task([phase("reproduce", "done", build), phase("fix", "working", build), phase("verify", "blocked", { partOf: "Build" }), phase("write", "blocked", ends)]);
+  assert.deepEqual(says(work, github).slice(1), ["Build: Reproduce past, Fix now, Verify later", "Look back: Write later, Your OK later, Pull request later, Merged later"]);
+  const all = phasesOf({ ...work, plan: { ...work.plan, flag: "timer" } } as Task, github);
+  assert.deepEqual(all.map(({ part }) => part), ["design", "build", "build", "rollout"]);
+  assert.equal(new Set(all.map(({ key }) => key)).size, all.length, "each has a key of its own, whatever its name is");
+  assert.deepEqual(says(task([phase("look", "working", { partOf: "Look" })], { onlyReads: true, review: {} })), ["Look: Look now, Your OK later"], "its own name counts, also for a review");
+});
+
+test("a phase has the conversation of its agent, and only the steps of that agent go on in it", () => {
+  const work = [
+    phase("reproduce", "done", { ...build, run: run("2026-12-21T09:00:00Z") }), phase("fix", "done", { ...build, run: run("2026-12-21T10:00:00Z") }),
+    phase("verify", "done", { partOf: "Build", run: run("2026-12-21T11:00:00Z") }), phase("tidy", "ready", build), phase("write", "blocked", ends),
+  ];
+  const of = task(work);
+  assert.deepEqual(phasesOf(of, undefined).map(({ talk }) => talk?.id), [undefined, "fix", undefined]);
+});
+
+test("the run whose agent goes on is the one that the Host names, also an older one of another step", () => {
+  const [first, second] = [{ ...run("2026-12-21T09:00:00Z"), generation: 1 }, { ...run("2026-12-21T10:00:00Z"), generation: 2 }] as [Run, Run];
+  const work = [phase("reproduce", "done", { ...build, run: second, history: [first] }), phase("fix", "stopped", { ...build, run: run("2026-12-21T11:00:00Z") })];
+  const last = (sameAgent?: Phase["sameAgent"]) => lastOfAgent(task(work), { ...work[1]!, ...(sameAgent && { sameAgent }) });
+  assert.deepEqual(last({ phaseId: "reproduce", generation: 1 }), { ...first, model: undefined });
+  assert.deepEqual(last({ phaseId: "reproduce", generation: 2, model: "opus" }), { ...second, model: "opus" });
+  assert.equal(last(), undefined, "a new one begins, whoever worked before");
 });
 
 test("what the inbox names is one step of the timeline", () => {

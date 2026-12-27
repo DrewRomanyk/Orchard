@@ -391,6 +391,13 @@ fn a_read_that_fails_starts_no_try() {
     }
     world.place.rows("ALTER TABLE reached RENAME TO away");
     fs::write(gone, "").unwrap();
+    // The page reads that table too, so it comes back once the end of the run is on record.
+    let over = "SELECT ending FROM runs WHERE ending IS NOT NULL";
+    while world.place.rows(over).is_empty() {
+        assert!(Instant::now() < deadline, "it never ended");
+        thread::sleep(Duration::from_millis(40));
+    }
+    world.place.rows("ALTER TABLE away RENAME TO reached");
     let ended = orchard.until_status(&task, "Implement", "stopped");
     assert_eq!(phase(&ended, "Implement").get("tries"), None, "{ended}");
     stays_with(&orchard, &world, &task, 1);

@@ -180,6 +180,9 @@ pub fn phase() -> Phase {
         result: None,
         delivery: None,
         handoff_blocked: None,
+        part_of: None,
+        shares_agent: None,
+        same_agent: None,
     }
 }
 
@@ -293,6 +296,13 @@ pub fn full_phase() -> Phase {
                 commit: s("abc123"),
                 output: s("1 failed"),
             }),
+        }),
+        part_of: Some(s("Build")),
+        shares_agent: Some(true),
+        same_agent: Some(RunOfTask {
+            phase_id: s("p-0"),
+            generation: 2,
+            model: Some(s("claude-opus-5-6")),
         }),
         taken_up: vec![Message {
             id: s("m-0"),
@@ -1485,6 +1495,8 @@ pub fn pack() -> Pack {
                 proof: s("The cases"),
                 read_only: false,
                 skills: vec![s("review")],
+                part_of: Some(s("Check")),
+                shares_agent: None,
                 review: Some(true),
                 accept: Some(SuggestedAccept {
                     by: SuggestedWho::LeadWhenSure,

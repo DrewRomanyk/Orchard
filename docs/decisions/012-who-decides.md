@@ -33,7 +33,7 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 
 1. **A workflow only suggests,** also one of Orchard's own. Otherwise attaching a folder would give away the right to decide.
 2. **The owner confirms it for a project,** each checkpoint stricter or looser than suggested. Only that list counts.
-3. **It is for exactly what was on screen:** the project, the account of its Lead, and the whole text of the workflow with its skills. If any of it changes, the owner decides again until they give the right anew. So nobody gets a softer review by editing a file.
+3. **It is for exactly what was on screen:** the project, the account of its Lead, and the whole text of the workflow with its skills. If any of it changes, the owner decides again until they give the right anew. So nobody gets a softer review by editing a file. An update of Orchard that changes a ready workflow asks again too, and has no way around it: who does a step is a part of what was confirmed. The tap for the new text ends the setting for the older one, also for tasks that still run with that.
 4. **It is looked up at each decision,** and not kept by the task. So taking it back reaches older tasks too, at once, and also a yes that is on its way. Each setting has a new number, so an old yes never counts under a new one.
 5. **Only the owner changes it.**
 
@@ -97,7 +97,7 @@ The last two rows cannot be changed. Whoever wrote an edit cannot pass it.
 A Lead can always say that it is unsure, but it can also be sure and wrong. So with `lead_when_sure` the Host also looks for signs:
 
 - The result names a gap, or a review of this commit found something or gave no clear word.
-- The Lead answered a question itself in this phase. It would accept what rests on its own reading.
+- The Lead answered a question itself in this phase. It would accept what rests on its own reading. If the same agent does several steps, an answer in one of them counts for all, also after a new agent took over.
 - The change touches a file whose name stands in a check's own command, or one that agents follow, such as `AGENTS.md`.
 - A check changed or ran again after Orchard looked at the change.
 - The Lead cannot read all of the change, or Orchard cannot tell what it touches.

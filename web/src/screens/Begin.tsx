@@ -7,6 +7,7 @@ import { Tick } from "../components/choice.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, More, Output, Quote, When } from "../ui/parts.tsx";
+import { lastOfAgent } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
@@ -255,7 +256,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
       <Waiting phase={phase} title="The next worker gets this first" />
       <DesignWaits view={view} />
-      <AgentLine id={phase.id} accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
+      <AgentLine id={phase.id} accounts={accounts} of={agent} phase={phase} goesOn={lastOfAgent(task, phase)} whyNot={whyNot} />
       {/* The choices ask for all of them. */}
       {account && !agent.open && <AskAgain account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       <Plan task={task} />

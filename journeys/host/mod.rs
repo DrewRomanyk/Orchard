@@ -569,6 +569,7 @@ impl WorkerDesk for Desk {
             newer_base: None,
             earlier: vec![],
             taken_up: vec![],
+            told_before: vec![],
             commands: None,
             project_files: None,
             skills: vec![],
