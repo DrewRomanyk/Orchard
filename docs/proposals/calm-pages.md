@@ -23,7 +23,7 @@ Still in force: `web/AGENTS.md`, the keyboard, the phone, dark, and `useShown` w
 
 ## Home
 
-A field on top: "What should be done?", with the project beside it. Below, **Needs you** as a table. Then **Being worked on**, one line for each task with what it does right now. Last a single line: "The Lead answered 4 questions for you today. Look through them".
+It begins with **Needs you** as a table. What should be done next is asked in a project, or with "New" from anywhere (the owner, 2026-12-26). Then **Being worked on**, one line for each task with what it does right now. Last a single line: "The Lead answered 4 questions for you today. Look through them".
 
 - **Order:** what blocks others, then priority, then the oldest. The owner can choose another one.
 - **In the row:** what is a yes or a choice of two or three is decided there, by the same rules as on its page, if the row has room for all that it rests on. Every result that can be accepted has "Accept" there: the row says in a few words what speaks against it, and then, or if the row cuts the summary, the tap first shows all of that and asks once more. "Open" stands at the end of every row and opens it at the right, so the list stays (the owner, 2026-12-26).
@@ -35,6 +35,7 @@ A field on top: "What should be done?", with the project beside it. Below, **Nee
 One component with three uses, and the choice of view stays:
 
 - **List,** grouped by state, needs-you first, with phase dots, priority, the agent and what it waits for.
+- **What is done is one line,** "12 done", that opens, in the list and among the dependencies. There a done task stays only next to an open one that waited for it. Work to come always shows (the owner, 2026-12-26).
 - **Dependencies,** a drawing from left to right of what waits for what. The same tasks can be reached as a list by the keyboard and by a screen reader.
 - **Board,** a column for each state. Only looking, nothing is dragged.
 
@@ -72,4 +73,4 @@ Tool, model, version: `Claude Code · Opus · newest`. An empty version means th
 
 ## The demo
 
-People, companies and work that could be real, and no word about scripts besides the banner. Agents have their real names. Lists are as long as in real life, and each state above is there from the start.
+People, companies and work that could be real, and no word about scripts besides the chip "Demo" in the bar on top. Agents have their real names. Lists are as long as in real life, and each state above is there from the start.

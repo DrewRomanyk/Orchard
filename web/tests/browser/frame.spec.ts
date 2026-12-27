@@ -82,8 +82,8 @@ test("the Lead opens beside its project, and Back, Escape and its button close i
 test("the Lead says beside its name whether it needs the owner, works or rests, as in the sidebar", async ({ page, orchard }) => {
   const { mock } = orchard;
   const both = async (says: string, title: string) => {
-    await expect(page.locator("#bar-end").getByRole("link", { name: `Lead${says}`, exact: true })).toHaveAttribute("title", title);
-    const beside = (await sidebar(page)).getByRole("link", { name: `Ask the Lead${says}`, exact: true });
+    await expect(page.locator("#bar-end").getByRole("link", { name: new RegExp(`^Lead ?${says}$`) })).toHaveAttribute("title", title);
+    const beside = (await sidebar(page)).getByRole("link", { name: new RegExp(`^Ask the Lead ?${says}$`) });
     await expect(beside).toHaveAttribute("title", title);
     if (phone()) await page.keyboard.press("Escape");
   };

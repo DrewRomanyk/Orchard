@@ -271,11 +271,12 @@ test("each initiative stands under its project with its tasks, and leaves the si
   await expect((await sidebar(page)).locator("[aria-current=page]")).toHaveAttribute("href", "#/initiatives/i-handoff");
   // What is on its way is not done yet.
   mock.task("t-late").stage = "on_its_way";
+  for (const phase of mock.task("t-late").phaseDetails) phase.status = "done";
   mock.changed();
-  await expect(its.getByRole("link", { name: /^Refuse late saves.*, accepted, on its way$/ })).toHaveCount(0);
   await expect(its.locator("button[data-fold]")).toHaveAttribute("title", "1 accepted, on its way, 1 done");
   await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 1 of 3 tasks done");
-  mock.merged("t-late");
+  mock.task("t-late").stage = "done";
+  mock.changed();
   await expect(row).toHaveAccessibleName("Nothing is lost when a worker stops 2 of 3 tasks done");
   // Dropped tasks count for nothing, and nothing is open any more.
   for (const id of ["t-aside", "t-late"]) mock.task(id).stage = "dropped";

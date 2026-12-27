@@ -325,7 +325,7 @@ test("updates say what is new in one line, and never news or only that something
   await expect(row).toContainText("To send: Answer a comment on a line and 1 more thing");
   pull.actions = [];
   orchard.mock.artifacts.changed(pull);
-  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 1 more thing/);
+  await expect(row).toContainText(/Updates: jonas: “One line that never ends\.[^”]*” and 1 more update/);
   await expect(page.getByText(/\bNews\b/i)).toHaveCount(0);
 });
 

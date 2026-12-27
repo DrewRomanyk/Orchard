@@ -168,10 +168,9 @@ test("what was dropped is not called done, and an initiative with nothing to com
   end("k-qr", "done");
   end("k-door", "dropped");
   // Nothing open waits for this one, only another one that is done.
-  mock.task("k-home").followed = ["k-list"];
-  end("k-list", "done");
-  mock.task("k-next").followed = [];
-  mock.task("k-next").waits = [];
+  end("k-group", "done");
+  const course = mock.task("k-course");
+  course.waits = course.waits.filter(({ on }) => on !== "k-group");
   await orchard.open("projects/prj-orchard");
   await page.getByRole("button", { name: /^\d+ done, 1 dropped$/ }).click();
   await expect(row(page, "Open the door with the same code")).toContainText("Dropped");
@@ -189,9 +188,9 @@ test("what was dropped is not called done, and an initiative with nothing to com
   const book = main(page).getByRole("region", { name: "Book in under a minute" });
   // One that something open waited for stays where it stood.
   await expect(book.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Remember the home gym", exact: true }) })).toBeVisible();
-  await expect(book.getByRole("link", { name: "Waiting list for full classes" })).toBeHidden();
+  await expect(book.getByRole("link", { name: "Book for a group of friends" })).toBeHidden();
   await book.getByText("1 done", { exact: true }).click();
-  await expect(book.getByRole("link", { name: "Waiting list for full classes" })).toBeVisible();
+  await expect(book.getByRole("link", { name: "Book for a group of friends" })).toBeVisible();
 });
 
 test("what is done and holds up nothing is only a number among the dependencies", async ({ page, orchard }) => {
@@ -225,9 +224,10 @@ test("the work can be narrowed to one initiative or to none, and Back finds it a
   await orchard.open("work");
   const choice = page.getByRole("button", { name: "Initiative: " });
   await narrow(page, /^Nothing is lost when a worker stops ?Orchard$/);
-  await expect(rows(page)).toHaveCount(3);
   await expect(main(page).getByRole("status").first()).toHaveText("3 tasks");
   await expect(choice).toBeFocused();
+  await page.getByRole("button", { name: "1 done" }).click();
+  await expect(rows(page)).toHaveCount(3);
   // Every view shows the same tasks.
   await page.getByRole("radio", { name: "Board" }).check();
   await expect(rows(page)).toHaveCount(3);
@@ -242,6 +242,7 @@ test("the work can be narrowed to one initiative or to none, and Back finds it a
   // It could once be narrowed to a project, which has its own page.
   await page.goto(`${orchard.url}#/work?project=prj-orchard&initiative=i-handoff&state=needs`);
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?initiative=i-handoff$/);
+  await page.getByRole("button", { name: "1 done" }).click();
   await expect(rows(page)).toHaveCount(3);
   await page.getByRole("link", { name: "Its page" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing is lost when a worker stops");
@@ -268,6 +269,7 @@ test("two initiatives of the same name can be told apart", async ({ page, orchar
   await expect(all).toHaveText(["Every initiative", name, `${name} Complete`, "Without an initiative"]);
   await all.nth(2).click();
   await main(page).getByRole("link", { name: "Show every initiative" }).click();
+  await page.getByRole("button", { name: "1 done" }).click();
   await expect(rows(page)).toHaveCount(9);
 });
 
@@ -293,6 +295,7 @@ test("no task is listed before it is known where, and without the initiatives th
   await expect(page.getByText("Loading the work…")).toBeVisible();
   await expect(rows(page)).toHaveCount(0);
   go();
+  await page.getByRole("button", { name: "1 done" }).click();
   await expect(rows(page)).toHaveCount(10);
 });
 
@@ -675,6 +678,7 @@ test("without the inbox an initiative says why it cannot be shown, and one with 
   for (const id of mock.initiatives[0]!.tasks) mock.task(id).stage = "dropped";
   await page.reload();
   await expect(page.getByRole("main")).toContainText("Everything in it was dropped");
+  await page.getByRole("button", { name: "3 dropped" }).click();
   await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(3);
 });
 
@@ -808,6 +812,7 @@ test("a focused row whose task leaves the initiative hands the focus to the next
   const { mock } = orchard;
   await orchard.open("work?initiative=i-handoff");
   const links = names(main(page));
+  await page.getByRole("button", { name: "1 done" }).click();
   await expect(links).toHaveCount(3);
   const ids = await links.evaluateAll((all) => all.map((one) => one.getAttribute("data-task")!));
   const leave = (id: string) => {
