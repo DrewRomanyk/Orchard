@@ -11,6 +11,7 @@ use sqlx::{Result, SqliteConnection};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    initiatives::takes_no_more,
     leads::{Lead, allow_time, end_overdue, may_act},
     pauses::{For, is_same},
     projects::dispatch,
@@ -32,11 +33,17 @@ pub struct Word<'a> {
     pub says: &'a str,
     /// They hand over this thread with it. The words are the wish, and the thread is only to read.
     pub thread: Option<UpTo<'a>>,
+    /// They want it in this initiative of the project.
+    pub initiative: Option<&'a str>,
 }
 
 impl<'a> From<&'a str> for Word<'a> {
     fn from(says: &'a str) -> Self {
-        Self { says, thread: None }
+        Self {
+            says,
+            thread: None,
+            initiative: None,
+        }
     }
 }
 
@@ -55,6 +62,13 @@ pub struct WithThread {
     pub begins: String,
     /// The owner handed it over up to this message.
     pub newest: i64,
+}
+
+/// The initiative in which the owner wants what they ask of a Lead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WishedIn {
+    pub initiative: String,
+    pub name: String,
 }
 
 /// What the owner saw of the Lead and of the conversation when they wrote.
@@ -90,6 +104,7 @@ pub struct TalkView {
     pub read: Option<ReadAt>,
     /// What the owner handed to the Lead with this.
     pub thread: Option<WithThread>,
+    pub initiative: Option<WishedIn>,
 }
 
 /// What came of a Lead's message to the owner.
@@ -136,7 +151,9 @@ impl Talk {
         let more = match self {
             Self::Lead => {
                 " LEFT JOIN thread_handovers x ON x.message=m.seq
-                LEFT JOIN threads t ON t.space=x.space AND t.phase=x.phase"
+                LEFT JOIN threads t ON t.space=x.space AND t.phase=x.phase
+                LEFT JOIN wished_in g ON g.message=m.seq
+                LEFT JOIN initiatives i ON i.space=g.space AND i.id=g.initiative"
             }
             Self::Thread => {
                 " LEFT JOIN thread_reads f ON f.space=m.space AND f.phase=m.phase
@@ -146,9 +163,9 @@ impl Talk {
         let what = match self {
             Self::Lead => {
                 "NULL, NULL, t.id, x.newest, (SELECT b.says FROM thread_messages b
-                    WHERE b.space=x.space AND b.phase=x.phase ORDER BY b.seq LIMIT 1)"
+                    WHERE b.space=x.space AND b.phase=x.phase ORDER BY b.seq LIMIT 1), i.id, i.name"
             }
-            Self::Thread => "f.branch, f.version, NULL, NULL, NULL",
+            Self::Thread => "f.branch, f.version, NULL, NULL, NULL, NULL, NULL",
         };
         format!(
             "SELECT m.seq, m.written_by, m.says, m.at, CASE
@@ -181,10 +198,12 @@ pub(crate) type Row = (
     Option<String>,
     Option<i64>,
     Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 pub(crate) fn view(row: Row) -> TalkView {
-    let (seq, by, says, at, state, branch, commit, thread, newest, begins) = row;
+    let (seq, by, says, at, state, branch, commit, thread, newest, begins, initiative, name) = row;
     TalkView {
         seq,
         by,
@@ -203,6 +222,7 @@ pub(crate) fn view(row: Row) -> TalkView {
             begins: one_line(&begins).into(),
             newest,
         }),
+        initiative: (initiative.zip(name)).map(|(initiative, name)| WishedIn { initiative, name }),
     }
 }
 
@@ -249,6 +269,7 @@ impl Store {
             .map(|word| word.says.trim())
             .filter(|says| !says.is_empty());
         let thread = word.and_then(|word| word.thread);
+        let initiative = word.and_then(|word| word.initiative);
         let what = json(&(
             ("write-to-lead", project, says, order.account),
             (shown.generation, shown.working, LOOKED, shown.newest),
@@ -256,6 +277,10 @@ impl Store {
         let what = match thread {
             None => what,
             Some(UpTo { thread, newest }) => json(&(what, thread, newest)),
+        };
+        let what = match initiative {
+            None => what,
+            Some(initiative) => json(&(what, "in", initiative)),
         };
         let what = with_pause(what, order.pause);
         let space = tap.space;
@@ -299,7 +324,7 @@ impl Store {
         if !working && !is_same(&mut tx, space, project, order.pause.number).await? {
             return Ok(Refusal::Outdated.into());
         }
-        if says.is_none() && (working || !unanswered || thread.is_some()) {
+        if says.is_none() && (working || !unanswered || thread.is_some() || initiative.is_some()) {
             return Ok(Refusal::NoteNeeded.into());
         }
         let owner = Trigger::OwnerRequest;
@@ -332,6 +357,17 @@ impl Store {
                 && !hand_over(&mut tx, space, message, up_to).await?
             {
                 return Ok(Refusal::Missing.into());
+            }
+            if let Some(initiative) = initiative {
+                if let Some(not) = takes_no_more(&mut tx, space, project, initiative).await? {
+                    return Ok(not.into());
+                }
+                sqlx::query("INSERT INTO wished_in(message,space,initiative) VALUES (?,?,?)")
+                    .bind(message)
+                    .bind(space)
+                    .bind(initiative)
+                    .execute(&mut *tx)
+                    .await?;
             }
         }
         let mut handed = None;

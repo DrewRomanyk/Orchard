@@ -439,6 +439,7 @@ pub fn talk_line(message: store::TalkView) -> TalkLine {
             thread_id: with.thread_id,
             newest: with.newest,
         }),
+        initiative: told.initiative.map(|wished| wished.initiative_id),
     }
 }
 
@@ -461,6 +462,10 @@ pub fn talk(message: store::TalkView) -> LeadMessage {
             thread_id: with.thread,
             begins: with.begins,
             newest: with.newest,
+        }),
+        initiative: message.initiative.map(|wished| WishedIn {
+            initiative_id: wished.initiative,
+            name: wished.name,
         }),
     }
 }

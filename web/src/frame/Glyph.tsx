@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
 import type { Pace, Thread } from "../api/types.ts";
-import { Talk } from "../components/icons.tsx";
+import { Settled, Snoozed, Talk } from "../components/icons.tsx";
 import type { LeadIs, State } from "./state.ts";
 
 // Drawn for Orchard on a field of 16 by 16. The filled amber one needs the owner, whatever for. A ring does not.
@@ -39,11 +39,13 @@ export const Sign = ({ state, children }: { state: State | "complete"; children:
   </span>
 );
 
-/** What waits, what is at work, and a dot for a new answer. The names of the others stay in line. */
-export function ThreadGlyph({ thread: { waits, status, unread } }: { thread: Pick<Thread, "status" | "waits" | "unread"> }) {
-  return waits ? <Glyph state="start" /> : status === "working" ? <Glyph state="working" />
-    : unread ? <span data-unread="" className="m-1 size-2 shrink-0 rounded-full bg-primary" /> : <Talk className="size-4 shrink-0 text-muted-foreground" />;
+/** What waits, what is at work, and a dot for a new answer or what is back from a snooze. The names of the others stay in line. */
+export function ThreadGlyph({ thread: { waits, place, unread, back } }: { thread: Pick<Thread, "place" | "waits" | "unread" | "back"> }) {
+  const Rests = { yours: Talk, working: Talk, snoozed: Snoozed, settled: Settled }[place];
+  return waits ? <Glyph state="start" /> : place === "working" ? <Glyph state="working" />
+    : unread || back ? <NewAnswer /> : <Rests className="size-4 shrink-0 text-muted-foreground" />;
 }
+export const NewAnswer = () => <span data-unread="" className="m-1 size-2 shrink-0 rounded-full bg-primary" />;
 
 const LEAD = { needs: ["start", "needs you"], working: ["working", "working"] } as const;
 
