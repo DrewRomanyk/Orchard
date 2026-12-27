@@ -33,7 +33,7 @@ import { Pays, usePayer } from "./Payer.tsx";
 const PAGE = "mx-auto grid w-full max-w-[calc(var(--col-reading)+2*var(--gutter))] grid-cols-[minmax(0,1fr)] content-start gap-5 px-(--gutter) pt-4 pb-16 font-sans text-base sm:pt-7";
 const HEADING = "font-sans text-xl font-bold tracking-normal";
 /** As high as the window, so that the field stands at its end. */
-export const TALK = "mx-auto flex w-full grow max-w-[calc(var(--col-reading)+2*var(--gutter))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7";
+const TALK = "mx-auto flex w-full grow max-w-[calc(var(--col-reading)+2*var(--gutter))] flex-col bg-background px-(--gutter) pt-4 font-sans text-base sm:pt-7";
 
 export function ThreadsPage() {
   return (

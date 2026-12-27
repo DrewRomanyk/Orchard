@@ -160,6 +160,7 @@ impl Orchard {
             generation: write.generation,
             working: write.working,
             newest: write.newest,
+            mark: 0,
         };
         let order = self.order(&account, 0, 0, &asks);
         let text = write.text.as_deref();
@@ -471,6 +472,8 @@ fn an_agent_gets_the_newest_messages_that_fit_and_every_one_that_waits() {
         state,
         read: None,
         thread: None,
+        about: None,
+        marks: vec![],
     };
     let (answered, waits) = (
         Some(store::TalkState::Answered),

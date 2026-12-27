@@ -8,6 +8,7 @@ import { Dots, SidePanel } from "../components/icons.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
 import { useLines, useWalk } from "../frame/lines.ts";
 import { useWork } from "../frame/Sidebar.tsx";
+import { leadIs } from "../frame/state.ts";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { nextWords, NextWords } from "../frame/Walk.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -17,7 +18,9 @@ import { go, href, withPanel } from "../ui/route.ts";
 import { DoneContext, useChange, useDraft } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { isRunning } from "../ui/words.ts";
+import { leadPanel } from "./about.ts";
 import { Add } from "./Artifacts.tsx";
+import { LeadButton } from "./Ask.tsx";
 import { Move, useBelongs } from "./Belongs.tsx";
 import { StopNow } from "./Begin.tsx";
 import { canStart, Arrange } from "./ByItself.tsx";
@@ -37,10 +40,12 @@ import type { TaskView } from "./Task.tsx";
  * With large text on a small phone there is no room for the second, and it stands in the menu.
  */
 export function TaskBar(of: { task: Task; view: TaskView; phase: Phase | undefined; design: Reads }) {
-  const { task } = of;
+  const { task, view } = of;
+  const work = useWork();
   return (
     <BarEnd>
       <NextDecision id={task.id} />
+      {view.project?.lead && <LeadButton project={task.projectId} is={leadIs(work, task.projectId)} about={{ kind: "task", taskId: task.id }} className="max-sm:hidden" />}
       <PanelLink panel={`task.${task.id}`} aria-label="About this task" title="About this task" className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "text-foreground max-[17rem]:hidden")}><SidePanel /></PanelLink>
       <Menu {...of} />
     </BarEnd>
@@ -139,6 +144,8 @@ function Menu({ task, view, phase, design }: Parameters<typeof TaskBar>[0]) {
             </div>
           ))}
           <DropdownMenuSeparator />
+          {/* A phone has no room for the button. */}
+          {view.project?.lead && <DropdownMenuLink className="hidden max-sm:flex" href={withPanel(location.hash, leadPanel(task.projectId, { kind: "task", taskId: task.id }))}>Ask the Lead</DropdownMenuLink>}
           <DropdownMenuLink className="hidden max-[17rem]:flex" href={withPanel(location.hash, `task.${task.id}`)}>About this task</DropdownMenuLink>
           <DropdownMenuLink href={href(["projects", task.projectId])}>{view.project?.paused ? "The project is paused" : "Pause its project"}</DropdownMenuLink>
         </DropdownMenuContent>

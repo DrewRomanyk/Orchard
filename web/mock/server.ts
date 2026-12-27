@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type * as T from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
+import { aboutSays } from "../src/screens/about.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { seen } from "../src/text/inert.ts";
 import { actsMore, isFinished, withoutOf } from "../src/ui/words.ts";
@@ -12,7 +13,7 @@ import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
 import { evidenceFile } from "./proof.ts";
 import { Threads, type KeptThread } from "./threads.ts";
-import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type World } from "./story.ts";
+import { NEWEST, SIGN_IN, alone, connected, editOf, newTasks, offered, preparedAt, story, untouchedOf, usual, type SaidToLead, type World } from "./story.ts";
 
 const STATUS: Record<T.Refusal["error"], number> = {
   signed_out: 401, forbidden: 403, not_found: 404, invalid: 422, outdated: 409, blocked: 409, busy: 503, failed: 500,
@@ -289,16 +290,49 @@ export class Mock {
   }
 
   /** As the Host's store answers in `talk.rs`. */
-  #talk(projectId: string): T.LeadMessage[] {
+  #talk(projectId: string): SaidToLead[] {
     const talk = this.world.leadTalk.get(projectId) ?? [];
     this.world.leadTalk.set(projectId, talk);
     return talk;
   }
 
   /** The owner's message without the tap that starts the Lead, as after a restart. */
-  leftForLead(projectId: string, text: string, thread?: T.WithThread): void {
+  leftForLead(projectId: string, text: string, thread?: T.WithThread, about?: T.About): void {
     const talk = this.#talk(projectId);
-    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits", ...(thread && { thread }) });
+    talk.push({ n: (talk.at(-1)?.n ?? 0) + 1, from: "owner", by: this.world.owner, at: iso(), text, state: "waits", ...(thread && { thread }), ...(about && { about }) });
+    this.changed([], [projectId]);
+  }
+
+  /** As the Host's store keeps them in `lead_marks.rs`: below the last message, and several changes there are one. */
+  #mark(projectId: string, mark: Pick<T.LeadMark, "what" | "was" | "now" | "ended">): void {
+    const last = this.#talk(projectId).at(-1);
+    if (!last) return;
+    const marks = last.marks ??= [];
+    const before = mark.what === "changed" && marks.at(-1)?.what === "changed" ? marks.pop() : undefined;
+    const { was: _, ...rest } = mark;
+    const was = before ? before.was : mark.was;
+    const ended = mark.ended ?? before?.ended;
+    if (mark.what === "changed" && ended === undefined && JSON.stringify(was) === JSON.stringify(mark.now)) return;
+    marks.push({ ...rest, ...(was && { was }), ...(ended !== undefined && { ended }), n: ++this.#marks, at: iso() });
+  }
+  #marks = 0;
+
+  /** What the owner had on screen of the conversation has to be what is there. */
+  #sameTalk(projectId: string, body: Pick<T.RefreshLead, "generation" | "working" | "newest" | "mark">): void {
+    const { lead } = this.project(projectId);
+    const last = this.#talk(projectId).at(-1);
+    if ((lead?.run?.generation ?? 0) !== body.generation || (lead?.status === "working") !== body.working || (last?.n ?? 0) !== body.newest || last?.marks?.at(-1)?.n !== body.mark)
+      throw outdated("This has changed since the page showed it.");
+  }
+
+  #refreshLead(projectId: string, body: T.RefreshLead): void {
+    const { lead } = this.project(projectId);
+    if (!lead) throw new Refused("blocked", "This project has no Lead.");
+    this.#sameTalk(projectId, body);
+    const last = this.#talk(projectId).at(-1);
+    if (!last || !body.working && last.marks?.some(({ what }) => what === "refreshed")) throw outdated("This has changed since the page showed it.");
+    if (body.working) this.#stopLead(this.project(projectId), { generation: body.generation });
+    this.#mark(projectId, { what: "refreshed", ...(body.working && { ended: body.generation }) });
     this.changed([], [projectId]);
   }
 
@@ -351,8 +385,12 @@ export class Mock {
     if (!lead) throw new Refused("blocked", "This project has no Lead.");
     const talk = this.#talk(projectId);
     const working = lead.status === "working";
-    if ((lead.run?.generation ?? 0) !== body.generation || working !== body.working || (talk.at(-1)?.n ?? 0) !== body.newest || lead.accountId !== body.accountId)
-      throw outdated("This has changed since the page showed it.");
+    this.#sameTalk(projectId, body);
+    if (lead.accountId !== body.accountId) throw outdated("This has changed since the page showed it.");
+    if (body.about) {
+      const task = found(this.world.tasks.find(({ id, projectId: of }) => id === body.about!.taskId && of === projectId));
+      if (aboutSays(task, body.about) !== body.about.says) throw outdated("What your message is about changed.");
+    }
     const waits = talk.filter((one) => one.from === "owner" && one.state !== "answered");
     if (text === undefined && (working || !waits.length)) throw new Refused("invalid", "Write a note, so the next worker knows why.");
     if (!working && lead.isEnding)
@@ -361,7 +399,7 @@ export class Mock {
       const thread = body.thread && this.thread(body.thread.threadId);
       const no = thread && this.threads.handOver(thread, projectId, body.thread!.newest);
       if (no) throw new Refused(...no);
-      this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest });
+      this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest }, body.about);
       if (thread) this.changed([], [], [thread.id]);
     }
     lead.had = 0;
@@ -983,7 +1021,7 @@ export class Mock {
       if (part === "may-create") return this.#mayCreate(id);
       if (part === "feedback") return w.feedback.get(id) ?? [];
       if (part === "lead" && more === "log") return lines(`lead ${id}`, path[4]);
-      if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK);
+      if (part === "lead" && more === "messages") return this.#talk(id).filter(one => one.n < Number(query.get("before") ?? Infinity)).slice(-TALK).map((one) => ({ marks: [], ...one })) satisfies T.LeadMessage[];
       if (part === "lead" && more === "notes") return { of: "now", from: "nothing", to: "now", files: w.leadNotes.get(id) ?? [], more: [] } satisfies T.Changes;
     }
     if (kind === "kinds") return this.artifacts.allKinds();
@@ -1098,9 +1136,9 @@ export class Mock {
       if (!repeat) more === "take-back" ? this.#takeBackAccepts(id, body) : this.#setAccepts(id, body);
       return this.#accepts(id);
     }
-    if (kind === "projects" && part === "lead" && more === "messages") {
-      if (!repeat) this.#writeToLead(id, body);
-      return this.#talk(id).slice(-TALK);
+    if (kind === "projects" && part === "lead" && (more === "messages" || more === "refresh")) {
+      if (!repeat) more === "refresh" ? this.#refreshLead(id, body) : this.#writeToLead(id, body);
+      return this.#talk(id).slice(-TALK).map((one) => ({ marks: [], ...one })) satisfies T.LeadMessage[];
     }
     if (kind === "projects" && part === "lead") {
       const project = this.project(id);
@@ -2535,6 +2573,11 @@ export class Mock {
     if (lead?.accountId !== body.accountId) {
       for (const one of this.accepts.get(project.id) ?? []) if (one.leadAccountId !== undefined) one.endedAt ??= iso();
     }
+    const as = (one: { accountId?: string; asks?: T.Asks } | undefined) => one?.accountId === undefined ? undefined : { accountId: one.accountId, ...(one.asks && { asks: one.asks }) };
+    const stops = lead?.status === "working" && lead.accountId !== body.accountId ? lead.run?.generation : undefined;
+    if (stops !== undefined) this.#stopLead(project, { generation: stops });
+    const [was, now] = [as(lead), as(body)];
+    if (JSON.stringify(was) !== JSON.stringify(now)) this.#mark(project.id, { what: "changed", ...(was && { was }), ...(now && { now }), ...(stops !== undefined && { ended: stops }) });
     if (!body.accountId) delete project.lead;
     else {
       const account = this.#account(body.accountId);

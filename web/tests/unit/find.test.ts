@@ -62,7 +62,7 @@ test("who accepts results is found for the project one is in, and for another on
 test("the Lead is found for the project one is in, and for another one by its name", () => {
   const led = projects.map((project) => ({ ...project, lead: {} })) as Project[];
   const leads = (query: string, target: string) => find(query, { projects: led }, target).find(({ label }) => label === "Leads")?.hits.map((hit) => hit.to);
-  assert.deepEqual(leads("write lead", "o"), ["#/projects/o/lead"]);
-  assert.deepEqual(leads("lead kalender", "o"), ["#/projects/k/lead"]);
+  assert.deepEqual(leads("write lead", "o"), ["#/projects/o?panel=lead.o"]);
+  assert.deepEqual(leads("lead kalender", "o"), ["#/projects/k?panel=lead.k"]);
   assert.equal(find("lead", { projects }, "o").length, 0, "without one there is nothing to write to");
 });

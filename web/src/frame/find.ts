@@ -104,7 +104,7 @@ export function find(query: string, { projects = [], tasks = [], initiatives, th
     ...group("Projects", best(projects, (project) => rank(project.name)).map(({ id, name }) => ({ to: href(["projects", id]), name })), 6),
     ...group("Settings of projects", best(settings, ({ name }) => rank(name, "settings checks branch commands")).map(({ id, name }) => ({ to: href(["projects", id, "settings"]), name: `Settings of ${name}` })), 6),
     ...group("Who accepts results", best(near, ({ name }) => rank(`Who accepts results in ${name}`, "approve decide")).map(({ id, name }) => ({ to: href(["projects", id, "accepts"]), name: `Who accepts results in ${name}` })), 6),
-    ...group("Leads", best(leads, ({ name }) => rank(`The Lead of ${name}`, "write message talk ask")).map(({ id, name }) => ({ to: href(["projects", id, "lead"]), name: `The Lead of ${name}` })), 6),
+    ...group("Leads", best(leads, ({ name }) => rank(`The Lead of ${name}`, "write message talk ask")).map(({ id, name }) => ({ to: href(["projects", id], { panel: `lead.${id}` }), name: `The Lead of ${name}` })), 6),
     ...group("Initiatives", best(initiatives?.value ?? [], (one) => rank(one.name, names.get(one.projectId))).map(({ id, name, projectId }) => {
       const beside = names.get(projectId);
       return { to: href(["initiatives", id]), name, ...(beside !== undefined && { beside }) };

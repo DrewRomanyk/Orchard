@@ -7,6 +7,7 @@ import { cardVariants } from "../components/card.tsx";
 import { Choice } from "../components/choice.tsx";
 import { Ways } from "../frame/Bar.tsx";
 import { Sign } from "../frame/Glyph.tsx";
+import { PanelLink } from "../frame/SidePanel.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
@@ -141,7 +142,7 @@ const share = (n: number, many: number) => (n < many ? `${n} of ${many}` : n ===
 
 function Decided({ list }: { list: Proposal }) {
   return list.state === "accepted" ? <p>Each of these is a task now. Open it to see where it stands.</p>
-    : <p>Nothing of this was created. <a className="text-primary" href={href(["projects", list.projectId, "lead"])}>Tell the Lead what should be different</a>, and it can send a new list.</p>;
+    : <p>Nothing of this was created. <PanelLink className="text-primary" panel={`lead.${list.projectId}`}>Tell the Lead what should be different</PanelLink>, and it can send a new list.</p>;
 }
 
 function Task({ line, list, project, initiative, children }: { line: ProposalLine; list: Proposal; project: Project; initiative: InitiativeSummary | undefined; children: ReactNode }) {
@@ -382,7 +383,7 @@ function Decide({ list, project, accounts, usual, known, wants, begins, later, s
         </>
       )}</More>
       <div className="flex flex-wrap items-start justify-end gap-2">
-        <a className="inline-flex min-h-8 items-center px-2 text-sm text-muted-foreground touch:min-h-touch" href={href(["projects", list.projectId, "lead"])}>Ask the Lead for changes</a>
+        <PanelLink className="inline-flex min-h-8 items-center px-2 text-sm text-muted-foreground touch:min-h-touch" panel={`lead.${list.projectId}`}>Ask the Lead for changes</PanelLink>
         <Decline list={list} draft={choosing.draft} change={declining} off={change.busy && "Off while the list is being accepted."} />
         {wants.length ? <Ways of={WAYS} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{accept}</Ways> : accept}
       </div>

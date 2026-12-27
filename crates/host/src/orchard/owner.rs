@@ -618,6 +618,17 @@ impl Orchard {
         Ok(talk.into_iter().map(show::talk).collect())
     }
 
+    /// The Lead gets exactly the words that the owner read above their message.
+    async fn is_still(&self, project: &str, about: &About) -> Reply<()> {
+        let task = self.full_task(&about.task_id).await?;
+        if task.summary.project_id == project
+            && show::says_about(&task, about).as_ref() == Some(&about.says)
+        {
+            return Ok(());
+        }
+        Err(outdated("What your message is about changed."))
+    }
+
     async fn lead_phase(&self, project: &str) -> Reply<String> {
         let lead = self.project_view(project).await?.lead;
         Ok(lead.ok_or_else(|| nothing_here("Lead"))?.phase)
@@ -1720,6 +1731,29 @@ impl OwnerDesk for Orchard {
         self.full_project(project).await
     }
 
+    async fn refresh_lead(
+        &self,
+        owner: &str,
+        project: &str,
+        refresh: RefreshLead,
+    ) -> Reply<Vec<LeadMessage>> {
+        let _turn = self.owner_turn.lock().await;
+        self.lead_phase(project).await?;
+        let tap = tap(owner, &refresh.request_id);
+        let shown = TalkShown {
+            generation: refresh.generation,
+            working: refresh.working,
+            newest: refresh.newest,
+            mark: refresh.mark.unwrap_or(0),
+        };
+        let done = did(self.store.refresh_lead(tap, project, shown).await?)?;
+        let stopped = done.map(|worker| worker.into_iter().collect());
+        self.end_cut_off(stopped, "refresh recorded", Why::Owner)
+            .await?;
+        self.changed();
+        self.talk_of(project, LogPart::default()).await
+    }
+
     async fn write_to_lead(
         &self,
         owner: &str,
@@ -1731,6 +1765,9 @@ impl OwnerDesk for Orchard {
             fits("The message", text.trim(), LONGEST_MESSAGE)?;
         } else if write.thread.is_some() {
             let why = "Say what the Lead should do with the thread.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        } else if write.about.is_some() {
+            let why = "Say what the Lead should know or do about that.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
         let tap = tap(owner, &write.request_id);
@@ -1749,13 +1786,21 @@ impl OwnerDesk for Orchard {
             fault::point("person compared");
             account
         };
+        if let Some(about) = &write.about
+            && !self.store.was_made(tap).await?
+        {
+            self.is_still(project, about).await?;
+        }
         let base = self.empty_notes(project).await?;
         let shown = TalkShown {
             generation: write.generation,
             working: write.working,
             newest: write.newest,
+            mark: write.mark.unwrap_or(0),
         };
+        let about = write.about.map(show::kept_about);
         let word = write.text.as_deref().map(|says| Word {
+            about: about.as_ref(),
             says,
             thread: write.thread.as_ref().map(|up_to| store::UpTo {
                 thread: &up_to.thread_id,

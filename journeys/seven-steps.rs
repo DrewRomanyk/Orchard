@@ -1098,6 +1098,94 @@ finish
     assert_eq!(run(&orchard)["generation"], 2);
 }
 
+/// The owner opens the Lead from a task. It gets the words that they read above theirs, and no others.
+/// A refresh keeps the conversation for the owner, leaves it out for the next Lead, and starts nothing.
+#[test]
+fn the_lead_gets_what_the_page_showed_and_begins_anew_on_a_tap() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    place.script("implement", ASKS);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let task = orchard.add_task(&project, "Quiet hours");
+    let path = format!("/api/projects/{project}/lead/messages");
+    let title = json!({ "kind": "task", "taskId": task, "says": "Task: Quiet hours" });
+    let write = |says: &str, about: Value, generation: i64, newest: i64, mark: Option<i64>| {
+        let mut body = json!({
+            "text": says, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": generation,
+            "working": false, "newest": newest, "about": about,
+        });
+        if let Some(mark) = mark {
+            body["mark"] = mark.into();
+        }
+        body
+    };
+    for (about, status) in [
+        (
+            json!({ "kind": "task", "taskId": task, "says": "Task: Loud" }),
+            409,
+        ),
+        (
+            json!({ "kind": "task", "taskId": task, "id": "x", "says": "Task: Quiet hours" }),
+            409,
+        ),
+        (
+            json!({ "kind": "result", "taskId": task, "id": "r", "says": "Result of Build: Quiet hours" }),
+            409,
+        ),
+        (
+            json!({ "kind": "task", "taskId": "t-none", "says": "Task: Quiet hours" }),
+            404,
+        ),
+    ] {
+        let refused = orchard.refused(&path, &write("Now?", about, 0, 0, None));
+        assert_eq!(refused.0, status, "{refused:?}");
+    }
+    let mut silent = write("", title.clone(), 0, 0, None);
+    silent.as_object_mut().unwrap().remove("text");
+    assert_eq!(orchard.refused(&path, &silent).0, 400);
+    let runs = || place.number("SELECT count(*) FROM runs").unwrap();
+    assert_eq!(runs(), 0, "a tap that is refused starts nothing");
+
+    let talk = orchard.tap(&path, &write("Now?", title.clone(), 0, 0, None));
+    assert_eq!(talk[0]["about"], title);
+    let lead = lead_at_work(&place);
+    let read = call(&place, &lead, "take_messages", &json!({})).unwrap();
+    assert_eq!(read["conversation"][0]["about"], title);
+    let answer = json!({ "answers": 1, "text": "Yes." });
+    call(&place, &lead, "reply_to_owner", &answer).unwrap();
+
+    let refresh = format!("/api/projects/{project}/lead/refresh");
+    let mut fresh = json!({ "generation": 1, "working": false, "newest": 2 });
+    assert_eq!(orchard.refused(&refresh, &fresh).0, 409, "it is at work");
+    fresh["working"] = true.into();
+    let talk = orchard.tap(&refresh, &fresh);
+    let line = &talk[1]["marks"][0];
+    assert_eq!(
+        (&line["what"], &line["ended"]),
+        (&json!("refreshed"), &json!(1))
+    );
+    let shown = || orchard.get("/api/projects")[0]["lead"].clone();
+    assert_eq!(shown()["status"], "stopped");
+    let began = Instant::now();
+    while shown()["isEnding"] == true {
+        assert!(began.elapsed().as_secs() < 30, "{:#}", shown());
+        sleep(Duration::from_millis(40));
+    }
+    sleep(Duration::from_millis(500));
+    assert_eq!(runs(), 1, "nothing starts before the owner writes");
+
+    let next = write("And now?", Value::Null, 1, 2, line["n"].as_i64());
+    orchard.tap(&path, &next);
+    let lead = lead_in_run(&place, 2);
+    let read = call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let lines = read["conversation"].as_array().unwrap();
+    assert_eq!((lines.len(), &lines[0]["text"]), (1, &json!("And now?")));
+    assert_eq!(read["conversationLeftOut"], 2);
+    assert_eq!(orchard.get(&path).as_array().unwrap().len(), 3);
+}
+
 /// Antigravity asks its servers for tools before its model says anything. If it did not, the model
 /// would go on for minutes and could save nothing.
 #[test]

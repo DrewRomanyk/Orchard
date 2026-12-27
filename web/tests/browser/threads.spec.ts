@@ -542,7 +542,7 @@ test("a message to an agent whose last run is still cleaned up waits, and is not
   const run = { generation: 1, accountId: lead.accountId, startedAt: one.run.startedAt, publication: 0, revision: 0 };
   Object.assign(lead, { status: "stopped", isEnding: true, run });
   mock.changed([], ["prj-pack"]);
-  await orchard.open("projects/prj-pack/lead");
+  await orchard.open("projects/prj-pack?panel=lead.prj-pack");
   const words = page.getByRole("textbox", { name: "Write to the Lead" });
   await words.fill("Is the review skill too long?");
   await expect(late).toBeVisible();

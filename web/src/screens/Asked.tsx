@@ -10,7 +10,9 @@ import { href } from "../ui/route.ts";
 import { useDraft } from "../ui/use.ts";
 import type { At } from "../ui/way.ts";
 import { isRunning, short } from "../ui/words.ts";
+import { canAskAbout } from "./about.ts";
 import { PhaseWaits } from "./Artifact.tsx";
+import { TalkAbout } from "./Ask.tsx";
 import { useAsksThere } from "./AsksThere.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
 import { goesOnWithOlder } from "./facts.ts";
@@ -74,7 +76,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
         return its && <Question key={one.id} request={one} phase={its} view={view} correcting={false} correct={() => undefined} />;
       })}
       {!alone && !dropped && (at === "design" ? <DesignAsks view={view} phase={phase} />
-        : phase && (typeof at !== "string" || at === "ok") ? <PhaseBody key={phase.id} phase={phase} view={view} except={named?.request} result={<ResultAsks phase={phase} />} />
+        : phase && (typeof at !== "string" || at === "ok") ? <PhaseBody key={phase.id} phase={phase} view={view} except={named?.request} result={<ResultAsks phase={phase} view={view} />} />
         : typeof at === "string" && at !== "ok" && <Sent at={at} view={view} looking={looking} look={look} />)}
       {at === "ok" && !alone && <ReviewTextPart task={task} />}
       {above && task.design.edit && !dropped && <p className="note">{goesOnWithOlder(task)} <button type="button" className="link" onClick={() => view.design()}>Read it</button></p>}
@@ -101,7 +103,7 @@ function DesignAsks({ view, phase }: { view: TaskView; phase: Phase | undefined 
 }
 
 /** Which exact result waits. What it says stands with the changes below, and the bar at the bottom decides about it. */
-function ResultAsks({ phase }: { phase: Phase }) {
+function ResultAsks({ phase, view: { task, project, beside } }: { phase: Phase; view: TaskView }) {
   const { result } = phase;
   if (!result || result.decision) return null;
   const lead = result.offer?.with === "lead";
@@ -110,6 +112,7 @@ function ResultAsks({ phase }: { phase: Phase }) {
     <div>
       <p className="font-semibold">{again ? <Inert text={again.says} /> : lead ? <>The Lead is looking at the result of <Inert text={phase.name} /></> : <>The result of <Inert text={phase.name} /> waits for your decision</>}</p>
       <p className="text-muted-foreground">Commit <code>{short(result.commit)}</code>. <Button variant="link" className="h-auto px-0" onClick={() => leadTo(`r-${phase.id}`)}>Read it below</Button></p>
+      {project?.lead && canAskAbout(task, "result") && <TalkAbout project={task.projectId} about={{ kind: "result", taskId: task.id, id: result.id }} beside={beside} />}
     </div>
   );
 }

@@ -14,6 +14,8 @@ import { useWalk } from "./lines.ts";
 export interface Panel {
   /** For the address: another one is another panel. */
   at: string;
+  /** As the address has it, which can say more. */
+  link: string;
   /** What it is called, also while its title still loads. */
   name: string;
   body: ReactNode;
@@ -112,13 +114,14 @@ function useEscape(box?: RefObject<HTMLElement | null>, full = false): void {
 }
 
 /** The focus goes into a panel that the owner opens on a page, and back to where it was. A page that brings one along keeps it. */
-export function usePanelFocus(panel: string | undefined, page: string, room: boolean): void {
-  const last = useRef({ panel, page, room });
+export function usePanelFocus(open: Panel | undefined, page: string, room: boolean): void {
+  const { at: panel, link: address } = open ?? {};
+  const last = useRef({ panel, address, page, room });
   const opener = useRef<{ was: Element | null; at: string }>(undefined);
   const { hash } = usePlace();
   useLayoutEffect(() => {
     const was = last.current;
-    last.current = { panel, page, room };
+    last.current = { panel, address, page, room };
     if (was.panel === panel || was.page !== page || !was.room || !room) return;
     if (panel !== undefined) {
       if (was.panel === undefined) opener.current = { was: document.activeElement, at: hash };
@@ -131,11 +134,11 @@ export function usePanelFocus(panel: string | undefined, page: string, room: boo
     if (now !== document.body && (from || now !== title())) return;
     // Safari gives a link that one taps no focus.
     // After the page loaded again nobody knows what opened it, but what leads to it is there.
-    const at = from?.at ?? withPanel(hash, was.panel);
+    const at = from?.at ?? withPanel(hash, was.address);
     const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === at);
     const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : link ?? instead();
     back?.focus({ preventScroll: true });
-  }, [panel, page, room, hash]);
+  }, [panel, address, page, room, hash]);
 }
 
 /** So much wider with each press of an arrow key. */

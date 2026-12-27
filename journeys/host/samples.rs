@@ -619,7 +619,36 @@ pub fn lead_message(state: Option<TalkState>) -> LeadMessage {
             begins: s("Why is the export slow?"),
             newest: 4,
         }),
+        about: state.is_some().then(|| about(AboutKind::Question)),
+        marks: MarkKind::ALL.iter().map(|what| lead_mark(*what)).collect(),
         state,
+    }
+}
+
+pub fn about(kind: AboutKind) -> About {
+    About {
+        kind,
+        task_id: s("t-1"),
+        id: (kind != AboutKind::Task).then(|| s("q-1")),
+        says: s("Question: Ring louder?"),
+    }
+}
+
+pub fn lead_mark(what: MarkKind) -> LeadMark {
+    let changed = what == MarkKind::Changed;
+    LeadMark {
+        n: 3,
+        at: s(AT),
+        what,
+        was: changed.then(|| Agent {
+            account_id: s("codex"),
+            asks: None,
+        }),
+        now: changed.then(|| Agent {
+            account_id: s("codex"),
+            asks: Some(asks()),
+        }),
+        ended: Some(2),
     }
 }
 
@@ -1878,7 +1907,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2},
-            "generation": 2, "working": false, "newest": 4, "pause": 1}),
+            "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
+            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
+        ),
+        (
+            "RefreshLead",
+            json!({"requestId": "1", "generation": 2, "working": true, "newest": 4, "mark": 3}),
         ),
         (
             "AcceptProposal",

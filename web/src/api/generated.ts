@@ -2126,7 +2126,13 @@ export type LeadMessage = {
   state?: TalkState,
   /** Only for the owner's: the thread that they handed over with it. */
   thread?: WithThread,
+  about?: About,
+  marks: LeadMark[],
 };
+export type AboutKind = 'task' | 'question' | 'result' | 'artifact';
+export type About = { kind: AboutKind, taskId: string, id?: string, says: string };
+export type LeadMark = { n: number, at: string, what: 'refreshed' | 'changed', was?: Agent, now?: Agent, ended?: number };
+export type RefreshLead = { requestId: string, generation: number, working: boolean, newest: number, mark?: number };
 
 /** Who has a result that the owner lets the Lead accept. The owner may decide it in any case. */
 export type LeadOffer = {
@@ -4974,6 +4980,8 @@ export type WriteInThread = {
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
 export type WriteToLead = {
+  about?: About,
+  mark?: number,
   requestId: string,
   /** Left out, the tap only starts the Lead for the messages that have no answer. */
   text?: string,

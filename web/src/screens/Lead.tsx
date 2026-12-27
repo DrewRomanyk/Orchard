@@ -102,7 +102,8 @@ function Notes({ id }: { id: string }) {
   );
 }
 
-function Settings({ project, accounts, close }: { project: Project; accounts: Account[]; close: () => void }) {
+/** Who the Lead is, for the whole project. It stands in the settings, and wherever one writes to the Lead. */
+export function Settings({ project, accounts, close }: { project: Project; accounts: Account[]; close: () => void }) {
   const change = useChange("lead");
   const now = project.lead;
   const [chosen, setChosen] = useState(now?.accountId ?? "");

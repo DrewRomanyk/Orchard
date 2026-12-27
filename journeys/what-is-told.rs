@@ -2593,6 +2593,8 @@ fn delete_it_all(taps: &mut Taps, place: &Place) {
         "initiatives",
         "saves",
         "lead_messages",
+        "lead_abouts",
+        "lead_marks",
         "deletions",
         "artifact_links",
     ] {
@@ -2835,7 +2837,9 @@ finish
     let (path, body) = start(&orchard.task(&id), BUILD);
     taps.tap("POST /api/phases/:id/start", &path, &paused_too(body));
     let task = orchard.until_status(&id, BUILD, "asks");
-    let question = format!("/api/requests/{}", text(&open_question(&task)["id"]));
+    let asked = open_question(&task);
+    let (question_id, ask_words) = (asked["id"].clone(), text(&asked["ask"]).to_owned());
+    let question = format!("/api/requests/{}", text(&question_id));
     let ask = json!({
         "version": 1, "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0, "working": false, "waiting": [],
         "pause": number,
@@ -2846,7 +2850,9 @@ finish
     let path = format!("{project}/lead/messages");
     let write = json!({
         "text": "What is left?", "accountId": STAND_IN, "generation": 1, "working": true,
-        "newest": 0,
+        "newest": 0, "about": {
+            "kind": "question", "taskId": id, "id": question_id, "says": format!("Question: {ask_words}"),
+        },
     });
     taps.tap("POST /api/projects/:id/lead/messages", &path, &write);
     tap_a_thread(&mut taps, &place);
@@ -2856,6 +2862,9 @@ finish
     let stop = json!({ "generation": 1 });
     let path = format!("{project}/lead/stop");
     taps.tap("POST /api/projects/:id/lead/stop", &path, &stop);
+    let path = format!("{project}/lead/refresh");
+    let refresh = json!({ "generation": 1, "working": false, "newest": 1 });
+    taps.tap("POST /api/projects/:id/lead/refresh", &path, &refresh);
     // Together with a yes that the phase goes on, each part of that is what was on screen too.
     let (path, body) = answer_and_go_on(&orchard, &task);
     let continues = paused_too(body["continues"].clone());

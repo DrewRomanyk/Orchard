@@ -841,6 +841,7 @@ async fn the_owner_and_the_lead_write_to_each_other_across_its_runs() -> Result<
         generation,
         working,
         newest,
+        mark: 0,
     };
     assert_eq!(
         done(write(tap(), Some("Which?"), shown(1, true, 2)).await?),
@@ -955,6 +956,7 @@ async fn a_lead_that_wrote_all_it_may_can_finish() -> Result<()> {
         generation: 1,
         working: true,
         newest: 11,
+        mark: 0,
     };
     assert_eq!(done(write("And now?", shown).await?), None);
     store.talk_for_lead(&lead, 9).await?;
@@ -991,6 +993,7 @@ async fn a_pile_of_messages_is_read_in_parts() -> Result<()> {
             generation: n.min(1),
             working: n > 0,
             newest: n,
+            mark: 0,
         };
         let says = (n + 1).to_string();
         let write = store.write_to_lead(
@@ -1013,6 +1016,287 @@ async fn a_pile_of_messages_is_read_in_parts() -> Result<()> {
     let said = store.reply_to_owner(&lead, "c", 20, "So far.").await?;
     assert_eq!(said, LeadSaid::Kept(26));
     assert_eq!(read().await?, ((21..=26).collect(), 20, 0));
+    Ok(())
+}
+
+/// The owner's messages, as a Lead reads them, and the lines across them.
+async fn read_as(desk: &Desk, lead: &Worker) -> Result<(Vec<String>, i64)> {
+    let read = desk.store.talk_for_lead(lead, 20).await?.unwrap();
+    let says = read.lines.into_iter().map(|line| line.says).collect();
+    Ok((says, read.left_out))
+}
+
+/// The next Lead gets nothing of what stands above the line, except what still has no answer. The
+/// owner keeps all of it. Nothing starts, and one at work is stopped only if the owner saw it there.
+#[tokio::test]
+async fn the_owner_lets_the_lead_begin_anew() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (store, project) = (&desk.store, &desk.project);
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let nothing = TalkShown::default();
+    let refused = store.refresh_lead(tap(), project, nothing).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::NoLead));
+    let lead = store.set_lead(tap(), project, Some("codex"), true, None, None);
+    done(lead.await?);
+    let refused = store.refresh_lead(tap(), project, nothing).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::Outdated), "no word yet");
+
+    let write = async |says: &'static str, shown| {
+        let wrote = store.write_to_lead(tap(), project, Some(says.into()), shown, "base", order());
+        wrote.await
+    };
+    let newest = async || -> Result<(i64, Vec<orchard_store::Mark>)> {
+        let last = store.talk_before("home", project, None, 1).await?.remove(0);
+        Ok((last.seq, last.marks))
+    };
+    let first = done(write("Which first?", nothing).await?).unwrap().worker;
+    assert_eq!(read_as(&desk, &first).await?.0, ["Which first?"]);
+    store.reply_to_owner(&first, "c1", 1, "Alarms.").await?;
+    let asked = desk.ask(&desk.ready("Asks").await?).await?;
+    store.lease(&first, order().policy).await?;
+    let at_work = TalkShown {
+        generation: 1,
+        working: true,
+        newest: 2,
+        mark: 0,
+    };
+    done(write("And then?", at_work).await?);
+
+    // Only what was on screen, and one at work only with a word about it.
+    let now = TalkShown {
+        newest: 3,
+        ..at_work
+    };
+    for old in [
+        TalkShown {
+            generation: 2,
+            ..now
+        },
+        TalkShown {
+            working: false,
+            ..now
+        },
+        TalkShown { newest: 2, ..now },
+        TalkShown { mark: 1, ..now },
+    ] {
+        let refused = store.refresh_lead(tap(), project, old).await?;
+        assert_eq!(refused, Tapped::Refused(Refusal::Outdated), "{old:?}");
+    }
+    let stopped = store.refresh_lead(named("fresh"), project, now).await?;
+    assert_eq!(done(stopped).as_ref(), Some(&first));
+    let again = store.refresh_lead(named("fresh"), project, now).await?;
+    assert_eq!(again, Tapped::Repeat(project.clone()));
+    let late = store
+        .reply_to_owner(&first, "c2", 3, "Quiet hours.")
+        .await?;
+    assert_ne!(late, LeadSaid::Kept(4), "it is cut off");
+    // As after Stop: the question is the owner's, and only their tap starts a Lead for the message.
+    let question = store.request("home", &asked).await?.unwrap();
+    assert!(!question.with_lead);
+    store.confirm_stopped(&first).await?;
+    assert_eq!(store.leads_to_start("home").await?, []);
+    let (last, marks) = newest().await?;
+    assert_eq!((last, marks.len(), marks[0].ended), (3, 1, Some(1)));
+    assert_eq!(marks[0].what, orchard_store::MarkKind::Refreshed);
+    assert_eq!(
+        store.talk_before("home", project, None, 9).await?.len(),
+        3,
+        "all of it stays for the owner"
+    );
+
+    // Whoever did not see the line does not know what the Lead gets.
+    let idle = TalkShown {
+        working: false,
+        ..now
+    };
+    let blind = write("Go on.", idle).await?;
+    assert_eq!(blind, Tapped::Refused(Refusal::Outdated));
+    let seen = TalkShown {
+        mark: marks[0].number,
+        ..idle
+    };
+    let refused = store.refresh_lead(tap(), project, seen).await?;
+    let nothing_new = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(refused, nothing_new, "nothing was said since");
+    let second = done(write("Go on.", seen).await?).unwrap().worker;
+    let (says, left_out) = read_as(&desk, &second).await?;
+    assert_eq!(says, ["And then?", "Go on."], "the one without an answer");
+    assert_eq!(left_out, 2);
+    store.reply_to_owner(&second, "c1", 4, "Both.").await?;
+    let ended = Saving {
+        after: 0,
+        files: "notes",
+        note: "",
+        handled: &[],
+    };
+    assert_eq!(store.finish_lead(&second, ended).await?, Progress::Saved(1));
+    store.confirm_stopped(&second).await?;
+
+    // One that rests is only told apart, and the line is no reason to start it.
+    let rests = TalkShown {
+        generation: 2,
+        newest: 5,
+        ..nothing
+    };
+    assert_eq!(done(store.refresh_lead(tap(), project, rests).await?), None);
+    assert_eq!(store.leads_to_start("home").await?, []);
+    let (_, marks) = newest().await?;
+    let seen = TalkShown {
+        mark: marks[0].number,
+        ..rests
+    };
+    let third = done(write("Fresh?", seen).await?).unwrap().worker;
+    assert_eq!(read_as(&desk, &third).await?, (vec!["Fresh?".into()], 5));
+    Ok(())
+}
+
+/// Between two messages one line says whom the owner chose, however often they changed their mind.
+#[tokio::test]
+async fn another_lead_is_one_line_across_the_conversation() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (store, project) = (&desk.store, &desk.project);
+    for account in ["codex", "other"] {
+        if account == "other" {
+            let kind = AccountKind::Codex;
+            store.save_account("home", account, account, kind).await?;
+            let budget = store.set_budget(tap(), account, Budget::NoLimit, Budget::NotSet);
+            done(budget.await?);
+        }
+    }
+    let was = std::cell::RefCell::new(None::<(&str, Asks)>);
+    let choose = async |now: Option<&'static str>, model: Option<&str>, working| -> Result<()> {
+        let asks = Asks {
+            model: model.map(str::to_owned),
+            effort: None,
+        };
+        let before = was.borrow().clone();
+        fn setting<'a>(of: &'a (&'a str, Asks)) -> orchard_store::LeadSetting<'a> {
+            orchard_store::LeadSetting {
+                account: of.0,
+                starts_itself: false,
+                asks: &of.1,
+            }
+        }
+        let next = now.map(|account| (account, asks));
+        let chose = store.choose_lead(
+            tap(),
+            project,
+            next.as_ref().map(setting),
+            before.as_ref().map(setting),
+            working,
+        );
+        done(chose.await?);
+        *was.borrow_mut() = next;
+        Ok(())
+    };
+    let marks = async || -> Result<Vec<(Option<String>, Option<String>, Option<i64>)>> {
+        let last = store.talk_before("home", project, None, 1).await?.remove(0);
+        let name = |lead: Option<orchard_store::MarkedLead>| {
+            lead.map(|lead| lead.account + &lead.model.map_or(String::new(), |m| format!(" {m}")))
+        };
+        let all = last.marks.into_iter();
+        Ok(all
+            .map(|one| (name(one.was), name(one.now), one.ended))
+            .collect())
+    };
+    let is = |was: Option<&str>, now: Option<&str>, ended| {
+        (was.map(str::to_owned), now.map(str::to_owned), ended)
+    };
+    choose(Some("codex"), None, None).await?;
+    choose(Some("other"), None, None).await?;
+    choose(Some("codex"), None, None).await?;
+    let nothing = TalkShown::default();
+    let wrote = store.write_to_lead(
+        tap(),
+        project,
+        Some("Hello".into()),
+        nothing,
+        "base",
+        order(),
+    );
+    let lead = done(wrote.await?).unwrap().worker;
+    assert_eq!(marks().await?, [], "there was nothing to divide");
+
+    choose(Some("codex"), Some("large"), None).await?;
+    assert_eq!(
+        marks().await?,
+        [is(Some("codex"), Some("codex large"), None)]
+    );
+    choose(Some("codex"), None, None).await?;
+    assert_eq!(marks().await?, [], "it is what it was");
+    // It is at work, so another account stops it, and that is said also if they come back.
+    choose(Some("other"), None, Some(1)).await?;
+    choose(None, None, None).await?;
+    assert_eq!(marks().await?, [is(Some("codex"), None, Some(1))]);
+    choose(Some("codex"), None, None).await?;
+    assert_eq!(marks().await?, [is(Some("codex"), Some("codex"), Some(1))]);
+
+    // A tap names the last line that was on screen.
+    store.confirm_stopped(&lead).await?;
+    let blind = TalkShown {
+        generation: 1,
+        newest: 1,
+        ..nothing
+    };
+    let wrote = store.write_to_lead(tap(), project, Some("Go on".into()), blind, "base", order());
+    assert_eq!(wrote.await?, Tapped::Refused(Refusal::Outdated));
+    let last = store.talk_before("home", project, None, 1).await?.remove(0);
+    let seen = TalkShown {
+        mark: last.marks[0].number,
+        ..blind
+    };
+    let wrote = store.write_to_lead(tap(), project, Some("Go on".into()), seen, "base", order());
+    let lead = done(wrote.await?).unwrap().worker;
+    // Another agent goes on with the same conversation.
+    assert_eq!(read_as(&desk, &lead).await?.0, ["Hello", "Go on"]);
+    assert_eq!(marks().await?, []);
+    Ok(())
+}
+
+/// What the owner had before them goes with their words, and only into the project that it is in.
+#[tokio::test]
+async fn a_message_says_what_it_is_about() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (store, project) = (&desk.store, &desk.project);
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let about = |task: &str| orchard_store::MessageAbout {
+        kind: orchard_store::AboutKind::Question,
+        task: task.into(),
+        thing: Some("q1".into()),
+        says: "Question: Ring louder?".into(),
+    };
+    let write = async |tap, says, about: &orchard_store::MessageAbout| {
+        let word = Word {
+            about: Some(about),
+            ..Word::from(says)
+        };
+        let shown = TalkShown::default();
+        let wrote = store.write_to_lead(tap, project, Some(word), shown, "base", order());
+        wrote.await
+    };
+    let gone = about("gone");
+    let refused = write(tap(), "Yes?", &gone).await?;
+    assert_eq!(refused, Tapped::Refused(Refusal::Missing));
+    assert_eq!(store.talk_before("home", project, None, 9).await?, []);
+    let one = about(&desk.ready("Alarms").await?);
+    assert_eq!(
+        write(tap(), " ", &one).await?,
+        Tapped::Refused(Refusal::NoteNeeded)
+    );
+    let lead = done(write(named("w"), "Yes?", &one).await?).unwrap().worker;
+    // The same tap is about the same thing.
+    let other = orchard_store::MessageAbout {
+        says: "Question: Ring?".into(),
+        ..one.clone()
+    };
+    let reused = write(named("w"), "Yes?", &other).await?;
+    assert_eq!(reused, Tapped::Refused(Refusal::Conflict));
+    let read = store.talk_for_lead(&lead, 9).await?.unwrap();
+    assert_eq!(read.lines[0].about.as_ref(), Some(&one));
+    let shown = store.talk_before("home", project, None, 9).await?.remove(0);
+    assert_eq!((shown.says.as_str(), shown.about), ("Yes?", Some(one)));
     Ok(())
 }
 

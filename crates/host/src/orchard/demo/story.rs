@@ -860,11 +860,16 @@ impl Visitor {
                 request_id: Self::tap(),
                 text: Some(text.into()),
                 thread: None,
+                about: None,
                 account_id: LEAD.into(),
                 signed_in: desk.tools.who(LEAD),
                 generation: run.map_or(0, |run| run.generation),
                 working: (lead.as_ref()).is_some_and(|lead| lead.status == LeadStatus::Working),
                 newest: talk.last().map_or(0, |one| one.n),
+                mark: talk
+                    .last()
+                    .and_then(|one| one.marks.last())
+                    .map(|mark| mark.n),
                 pause: None,
             };
             match desk.write_to_lead(&self.owner, project, write).await {

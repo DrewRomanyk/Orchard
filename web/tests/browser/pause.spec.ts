@@ -328,7 +328,7 @@ test("a page from before a pause starts nothing until its owner read about the p
 
 test("the owner still writes to the Lead of a paused project, and the tap says that it knew of the pause", async ({ page, orchard }) => {
   const { mock } = orchard;
-  await orchard.open("projects/prj-pack/lead");
+  await orchard.open("projects/prj-pack?panel=lead.prj-pack");
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is the review skill too long?");
   mock.pause("prj-pack");
   await expect(page.getByText(/project is paused/i)).toBeVisible();
