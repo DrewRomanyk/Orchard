@@ -550,7 +550,9 @@ fn a_trial_that_is_stopped_before_it_begins_never_runs() {
     let mut world = World::new(PLENTY);
     let (at, hold) = Hold::at(&world.place, "check begins");
     world.stop();
-    world.start(&[("ORCHARD_HOLD_AT", &at)]);
+    // Or it would be ended before it says that it began.
+    let limits = format!("{LIMITS}|look at a check=5000");
+    world.start(&[("ORCHARD_HOLD_AT", &at), ("ORCHARD_LIMITS", &limits)]);
     let host = world.host();
     let path = format!("/api/projects/{}/trials", world.project());
     hold.on();

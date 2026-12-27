@@ -427,7 +427,7 @@ impl Orchard {
         let ended = loop {
             tokio::select! {
                 ended = &mut running => break ended,
-                () = sleep(LOOK) => {
+                () = sleep(fault::limit("look at a check", LOOK)) => {
                     was_crowded |= self.is_crowded();
                     if was_crowded || stop.load(Ordering::SeqCst) {
                         ends.store(true, Ordering::SeqCst);
