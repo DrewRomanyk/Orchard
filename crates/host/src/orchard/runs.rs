@@ -1207,12 +1207,6 @@ impl Orchard {
         });
     }
 
-    async fn brief_may_be_gone(&self, worker: &Worker) {
-        if let Err(error) = self.store.brief_may_be_gone(worker).await {
-            eprintln!("That a conversation was shortened was lost: {error}");
-        }
-    }
-
     /// Losing it must not change anything else.
     async fn name_model(&self, worker: &Worker, answered: Answered) {
         let asked = answered.instead_of.map(|model| (model, false));
