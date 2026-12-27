@@ -633,10 +633,14 @@ test("a tool that was only slow can be asked again where the owner needs it, and
   await audit(page);
   await open.press("Escape");
   await expect(card.getByRole("button", { name: /^Ask .* again$/ })).toHaveText(["Ask Codex again"]);
-  mock.slow = 400;
+  let answer = () => undefined as void;
+  const read = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route("**/api/accounts/acc-codex/ask", async (route) => { await read; await route.continue(); });
   mock.toolSays = { available: true, asking: undefined, why: undefined } as object;
   await card.getByRole("button", { name: "Ask Codex again" }).click();
   await expect(card.getByText("Asking Codex. This can take half a minute.")).toBeVisible();
+  await expect(start).toHaveAttribute("aria-disabled", "true");
+  answer();
   await expect(start).toHaveAttribute("aria-disabled", "false");
   await expect(card.getByRole("button", { name: /^Ask/ })).toHaveCount(0);
   await expect(card.getByText(/^Asked at .*: Codex is ready\.$/)).toBeFocused();
@@ -1796,7 +1800,7 @@ test("a project's agent stands beside the next approval, and the design can stil
   expect(task.startsItself).toBeUndefined();
 });
 
-test("what starts by itself says when, can be taken back, and asks for the owner only if it could not", async ({ page, orchard }) => {
+test("what starts by itself says when, and with whom", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.task("t-logs");
   await orchard.open("tasks/t-logs");
@@ -1817,10 +1821,19 @@ test("what starts by itself says when, can be taken back, and asks for the owner
   await expect(itself).not.toContainText("chooses the model");
   task.startsItself!.accountId = "acc-codex";
   mock.changed([task.id]);
+  await expect(page.getByRole("region", { name: "Start Build" }).getByRole("region", { name: "Starts by itself" })).toBeVisible();
+  await audit(page);
+});
+
+test("what starts by itself can be taken back and given again, and asks for the owner only if it could not", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.task("t-logs");
+  task.startsItself = { number: 1, accountId: "acc-codex", phaseIds: ["t-logs-build", "t-logs-review"], by: "Drew", at: new Date().toISOString(), holds: true, tries: 0, triesUsed: 0, says: "" };
+  await orchard.open("tasks/t-logs");
+  const offer = page.getByRole("dialog");
+  const itself = page.getByRole("region", { name: "Starts by itself" });
   const start = page.getByRole("region", { name: "Start Build" });
   await expect(start.getByRole("region", { name: "Starts by itself" })).toBeVisible();
-  await audit(page);
-
   const [codex] = mock.world.accounts;
   Object.assign(codex!, { available: false, why: "Codex is not signed in with ChatGPT." });
   mock.startApproved(task);

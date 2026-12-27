@@ -398,9 +398,17 @@ test("the owner chooses the model of the Lead with its account, and it counts fr
   await page.getByText("What it did and what it may do").click();
   await expect(page.getByRole("region", { name: "Project Lead" })).toContainText("Modelgpt-large, and Codex chooses the effort");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ accountId: "acc-codex", asks: { model: "gpt-large" }, was: { accountId: "acc-codex", startsItself: false } });
+});
 
-  // The same choice is there when the owner comes back, and goes along as what they saw.
-  await change.click();
+test("what the owner chose for the Lead is there when they come back, and goes along as what they saw", async ({ page, orchard }) => {
+  orchard.mock.project("prj-pack").lead = {
+    accountId: "acc-codex", asks: { model: "gpt-large" }, startsItself: false, status: "working", isEnding: false, had: 0, waiting: [],
+    run: { generation: 1, accountId: "acc-codex", startedAt: "2026-12-23T10:00:00Z", publication: 0, revision: 0, ownLogins: false },
+  };
+  await orchard.open("projects/prj-pack/settings");
+  const panel = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
+  const lead = (words: string) => expect(chosen(panel)).toHaveAccessibleName(`Agent for the Lead: ${words}`);
+  await page.getByRole("button", { name: "Change the Lead" }).click();
   await lead("Codex, GPT Large");
   await takes(panel, /^Claude Code/);
   await lead("Claude Code chooses the model");
