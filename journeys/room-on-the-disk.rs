@@ -948,21 +948,37 @@ fn nothing_goes_that_could_be_the_only_copy() {
     git(&copy, &["fsck", "--full", "--strict"]);
 }
 
-/// The owner deletes the branch while Orchard is about to remove the copy that it compared.
+/// Somebody else has the copies just as one was compared. If Orchard waited for its turn, the owner could
+/// delete the branch meanwhile.
 #[test]
-fn a_copy_stays_if_its_last_branch_goes_at_the_last_moment() {
+fn a_copy_that_was_compared_goes_at_once_or_not_at_all() {
     let mut world = World::new(PLENTY);
     world.place.script("thread", ANSWERS);
+    let project = world.project();
     world
         .place
         .git(&["commit", "--quiet", "--no-verify", "--message=Lost"]);
     read_a_folder(&world);
     world.stop();
-    let (at, hold) = Hold::at(&world.place, "read copy compared");
-    hold.on();
+    let (at, hold) = Hold::at(&world.place, "read copy compared|copies held");
     let limits = at_once();
+    hold.on();
     world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
-    hold.until_there();
+    let here = || all(&world.place.path("hold.here"));
+    until("the copy is opened to compare it", || here().len() == 1);
+    let opens = here().remove(0);
+    hold.on();
+    fs::remove_file(&opens).unwrap();
+    until("it is compared", || here().iter().any(|one| *one != opens));
+    let compared = here().remove(0);
+
+    hold.on();
+    let check = json!({ "name": "Trial", "command": ["sh", "-c", "exit 0"] });
+    let path = format!("/api/projects/{project}/trials");
+    (world.host()).tap(&path, &json!({ "check": check, "base": "main" }));
+    until("another one has the copies", || here().len() == 2);
+    fs::remove_file(&compared).unwrap();
+    sleep(Duration::from_millis(500));
     world.place.git(&["reset", "--quiet", "--soft", "HEAD~1"]);
     hold.go_on();
     cleaned();

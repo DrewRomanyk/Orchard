@@ -248,6 +248,7 @@ impl Orchard {
             by_owner: false,
         };
         lock(&self.checks.now).insert(project.id.clone(), now);
+        let ran = check.clone();
         self.changed();
         // The store tells only the tasks with this commit, but the others wait for it.
         self.tell_project(&project.id);
@@ -255,7 +256,7 @@ impl Orchard {
         let running = self.run_while_wanted(on, attempt, check, &stop, room);
         let outcome = running.await;
         // It counts as running until its end is stored, so that a stop meanwhile is not refused.
-        let kept = self.keep_outcome(on, attempt, outcome).await;
+        let kept = self.keep_outcome(on, attempt, &ran, outcome).await;
         lock(&self.checks.now).remove(&project.id);
         let kept = kept?;
         if kept {
@@ -298,6 +299,7 @@ impl Orchard {
         &self,
         on: CheckOn<'_>,
         attempt: i64,
+        ran: &ProjectCheck,
         outcome: Reply<Reply<Outcome>>,
     ) -> Reply<bool> {
         let had_no_room = matches!(outcome, Ok(Ok(Outcome::NoRoom(_))));
@@ -308,11 +310,11 @@ impl Orchard {
             // It is still the next one, and waits for room. Not a third time, or a check that fills the
             // disk by itself would never end.
             let runs_again =
-                had_no_room && !by_owner && !crowded.was_crowded(on.project, on.commit, on.name);
+                had_no_room && !by_owner && !crowded.was_crowded(on.project, on.commit, ran);
             match runs_again {
                 // In the same moment, or a stop would be taken that nobody reads any more.
                 true => _ = now.remove(on.project),
-                false => crowded.is_not_crowded(on.project, on.commit, on.name),
+                false => crowded.is_not_crowded(on.project, on.commit, ran),
             }
             (by_owner, runs_again)
         };

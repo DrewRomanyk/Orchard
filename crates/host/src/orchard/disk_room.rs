@@ -14,7 +14,7 @@ use orchard_core::{
     room::{self, Disk, Kept, Lack},
 };
 use orchard_runner::{Chosen, SAVES_LEAVE, Size, halves, move_away, sweep_unnamed};
-use orchard_store::{Ending, LogKind, Reason, Worker};
+use orchard_store::{Ending, LogKind, ProjectCheck, Reason, Worker};
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::watch,
@@ -44,7 +44,7 @@ pub struct DiskRoom {
     starts: Mutex<HashMap<String, u64>>,
     /// What the checks of a project say while they wait, by the project.
     checks: Mutex<HashMap<String, String>>,
-    /// The checks that ended once because the disk was full, by project, commit and name.
+    /// The checks that ended once because the disk was full, by project, commit and command.
     crowded: Mutex<HashSet<(String, String, String)>>,
     /// How runs ended whose end the database did not take yet.
     ends: Mutex<HashMap<Key, End>>,
@@ -84,13 +84,18 @@ impl DiskRoom {
     }
 
     /// Whether this check already had to end once for lack of room, on the same commit.
-    pub fn was_crowded(&self, project: &str, commit: &str, name: &str) -> bool {
-        !lock(&self.crowded).insert((project.into(), commit.into(), name.into()))
+    pub fn was_crowded(&self, project: &str, commit: &str, check: &ProjectCheck) -> bool {
+        !lock(&self.crowded).insert((project.into(), commit.into(), as_written(check)))
     }
 
-    pub fn is_not_crowded(&self, project: &str, commit: &str, name: &str) {
-        lock(&self.crowded).remove(&(project.into(), commit.into(), name.into()));
+    pub fn is_not_crowded(&self, project: &str, commit: &str, check: &ProjectCheck) {
+        lock(&self.crowded).remove(&(project.into(), commit.into(), as_written(check)));
     }
+}
+
+/// The owner can give another command the same name.
+fn as_written(check: &ProjectCheck) -> String {
+    format!("{check:?}")
 }
 
 /// What came of waiting.
@@ -489,30 +494,25 @@ impl Orchard {
     async fn forget_read_copy(&self, folder: &orchard_store::Folder, copy: &Path) -> Reply<bool> {
         let project = self.open_copy(copy.to_owned(), None).await?;
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
-        // Nobody knows it either if the owner moved the repository or their disk is not there now.
-        let is_all_there = || {
-            let (project, path, git) = (project.clone(), path.clone(), git.clone());
-            blocking(move || {
-                let owners = Chosen {
-                    folder: &path,
-                    confirmed: Some(&git),
-                };
-                matches!(project.is_all_in(owners), Ok(true))
+        let is_there = blocking(move || {
+            project.is_all_in(Chosen {
+                folder: &path,
+                confirmed: Some(&git),
             })
-        };
-        if !is_all_there().await? {
+        });
+        // Also if the owner moved the repository or their disk is not there now.
+        if !matches!(is_there.await?, Ok(true)) {
             return Ok(false);
         }
         fault::point("read copy compared");
-        // Nobody gets this copy as long as this is held.
-        let mut copies = self.copies.lock().await;
+        // Nobody gets this copy as long as this is held. Whoever waited here could be too late: the
+        // owner's git asks nobody. It is looked at again the next time.
+        let Ok(mut copies) = self.copies.try_lock() else {
+            return Ok(false);
+        };
         let used = self.store.folders_used(SPACE).await?;
         let in_use = |one: &orchard_store::FolderUsed| one.folder.git == folder.git && one.in_use;
         if used.iter().any(in_use) || self.was_just_asked(&folder.git) {
-            return Ok(false);
-        }
-        // Once more, because it can have waited long for its turn, and the owner's git asks nobody.
-        if !is_all_there().await? {
             return Ok(false);
         }
         copies.remove(copy);
@@ -608,11 +608,17 @@ mod tests {
     #[test]
     fn a_check_runs_again_once_in_its_own_project() {
         let room = DiskRoom::default();
-        assert!(!room.was_crowded("p1", "c", "Tests"));
-        assert!(!room.was_crowded("p2", "c", "Tests"));
-        assert!(room.was_crowded("p1", "c", "Tests"));
-        room.is_not_crowded("p1", "c", "Tests");
-        assert!(!room.was_crowded("p1", "c", "Tests"));
-        assert!(room.was_crowded("p2", "c", "Tests"));
+        let [check, other] = ["test", "build"].map(|word| ProjectCheck {
+            name: "Tests".into(),
+            command: vec!["pnpm".into(), word.into()],
+            loopback: false,
+        });
+        assert!(!room.was_crowded("p1", "c", &check));
+        assert!(!room.was_crowded("p2", "c", &check));
+        assert!(!room.was_crowded("p1", "c", &other), "replaced meanwhile");
+        assert!(room.was_crowded("p1", "c", &check));
+        room.is_not_crowded("p1", "c", &check);
+        assert!(!room.was_crowded("p1", "c", &check));
+        assert!(room.was_crowded("p2", "c", &check));
     }
 }

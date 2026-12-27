@@ -43,7 +43,7 @@ What Orchard keeps in its data folder:
 - Room is a look and no lock: other programs can fill the disk right after it. So everything also has to end well on a full disk.
 - A Mac can count some room as taken that it would clear for others. Then Orchard waits a little too early.
 - If the owner prepares downloads at the very moment when the old ones go, the command has to run again.
-- Orchard compares a copy that threads read twice, the second time right before it goes. If the owner deletes the last branch and prunes it from their own repository just after that, nobody has it any more. No lock of Orchard's holds the owner's Git.
+- A copy that threads read goes in the moment after it was compared, or not at all this time. If the owner deletes the last branch and prunes it from their own repository in that very moment, nobody has it any more. No lock of Orchard's holds the owner's Git.
 - Whether a check ran once on a full disk already is kept in memory. After a restart it can run once more by itself, like any check that an ended Orchard left.
 - What a run may still end with is kept in memory if the database has no room for it. If Orchard is closed before there is room, the run counts as lost.
 

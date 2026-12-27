@@ -209,13 +209,13 @@ fn noted(notes: &Path) -> Option<Vec<String>> {
     let mut files = Vec::new();
     let mut open = vec![notes.to_owned()];
     while let Some(folder) = open.pop() {
-        for entry in fs::read_dir(folder).ok()? {
+        for entry in fs::read_dir(&folder).ok()? {
             let entry = entry.ok()?;
             let name = entry.file_name().into_string().ok()?;
             match entry.file_type().ok()?.is_dir() {
                 true => open.push(entry.path()),
-                false if name != CLEARED => files.push(name),
-                false => {}
+                false if name == CLEARED && folder == notes => {}
+                false => files.push(name),
             }
         }
     }
@@ -413,6 +413,7 @@ mod tests {
             &["orchard/Cargo.lock", "registry/a"],
             &["orchard/notes.txt", "bun/a"],
             &["orchard/bun.lock", "orchard/by-hand.txt", "bun/a"],
+            &["orchard/bun.lock", "orchard/deep/cleared", "bun/a"],
         ] {
             assert!(!of(stays), "{stays:?}");
         }

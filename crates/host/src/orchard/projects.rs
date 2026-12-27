@@ -390,6 +390,7 @@ impl Orchard {
     pub(super) async fn open_copy(&self, folder: PathBuf, of: Option<&str>) -> Reply<Project> {
         fault::point("copy wanted");
         let mut copies = self.copies.lock().await;
+        fault::point("copies held");
         if let Some(copy) = copies.get(&folder).filter(|_| folder.join("HEAD").exists()) {
             return Ok(copy.clone());
         }
