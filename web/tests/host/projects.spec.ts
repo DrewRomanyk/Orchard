@@ -63,6 +63,7 @@ test("a project gets an emoji and another key, and the old name of its task stil
   await page.goto(`${orchard.url}#/projects/${id}/write`);
   await page.getByLabel("Title").fill("Quiet hours");
   await page.getByLabel("Outcome").fill("Nothing rings at night");
+  await page.getByRole("radio", { name: /^Build a change/ }).check();
   await page.getByRole("button", { name: "Create task" }).click();
   await expect(page.locator("h1")).toHaveText("Quiet hours");
   await expect(page.locator("#main [data-task-name]").first()).toHaveText("BEL-1");
