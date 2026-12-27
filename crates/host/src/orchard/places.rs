@@ -4,6 +4,7 @@
 //! for each run, so nothing of an old run can be taken for a new one's.
 
 use std::{
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -23,6 +24,11 @@ pub fn run_name(worker: &Worker) -> String {
 
 pub fn name(text: &str) -> orchard_runner::Result<Name> {
     Name::new(text)
+}
+
+/// `runs` is [`Places::runs`]. The run's folder there is no plugin's business.
+pub fn mark_in(runs: &Path, run: &OsStr) -> PathBuf {
+    runs.join(run).join("start")
 }
 
 impl Places {
@@ -79,6 +85,12 @@ impl Places {
 
     pub fn runs(&self) -> PathBuf {
         self.private().join("runs")
+    }
+
+    /// There while an agent of this run can have got away from the call that started it, so that nobody
+    /// has a note about it.
+    pub fn start_mark(&self, worker: &Worker) -> PathBuf {
+        mark_in(&self.runs(), run_name(worker).as_ref())
     }
 
     /// What a tool keeps of the conversation that began with this run, unless it keeps that beside the

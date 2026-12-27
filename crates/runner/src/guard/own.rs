@@ -8,7 +8,7 @@
 use std::{
     env,
     ffi::OsStr,
-    fs::File,
+    fs::{self, File},
     io::{self, Read, Write},
     os::fd::AsRawFd,
     os::unix::process::{CommandExt, ExitStatusExt, parent_id},
@@ -95,6 +95,7 @@ pub fn force(child: &Child) {
 
 const REPORT: &str = "ORCHARD_GUARD_REPORT";
 const AFTER: &str = "ORCHARD_GUARD_AFTER";
+const MARK: &str = "ORCHARD_GUARD_MARK";
 
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     crate::group::spawning(command)
@@ -120,6 +121,26 @@ pub(crate) fn leave_detached(command: &mut Command) {
 pub(crate) fn ask_first(command: &mut Command) {
     if HOST.get().is_some() {
         command.env(AFTER, "ask");
+    }
+}
+
+/// Keeps `file` from right before the command starts until its guard has ended all that the command
+/// started. It stays if the guard cannot know that, was ended itself, or let something go on. So whoever
+/// finds it later, also after a restart of the Host, knows that something can have got away.
+pub(crate) fn mark(command: &mut Command, file: &Path) {
+    if HOST.get().is_some() {
+        command.env(MARK, file);
+    }
+}
+
+/// Whether what a command with this [`mark`] started can still run. Nothing outlasts a restart of the
+/// computer.
+pub fn may_be_left(mark: &Path) -> bool {
+    match fs::read_to_string(mark) {
+        Err(error) => error.kind() != io::ErrorKind::NotFound,
+        Ok(began) => {
+            began.is_empty() || crate::group::this_start().map_or(true, |now| now == began)
+        }
     }
 }
 
@@ -192,7 +213,11 @@ fn run() -> io::Result<u8> {
     let keep: Option<i32> = None;
     close_fds::set_fds_cloexec(3, keep.as_slice());
     let mut command = Command::new(args.next().ok_or_else(missing)?);
-    command.env_remove(REPORT).env_remove(AFTER);
+    let mark = env::var_os(MARK).map(PathBuf::from);
+    command
+        .env_remove(REPORT)
+        .env_remove(AFTER)
+        .env_remove(MARK);
     command
         .arg0(args.next().ok_or_else(missing)?)
         .args(args)
@@ -211,7 +236,15 @@ fn run() -> io::Result<u8> {
     if parent_id() != parent || stop.load(Ordering::Relaxed) || force.load(Ordering::Relaxed) {
         return Ok(1);
     }
-    let started = command.spawn();
+    // Without a name for this start of the computer the mark simply holds for longer.
+    let marked = mark.as_ref().map_or(Ok(()), |mark| {
+        fs::write(mark, crate::group::this_start().unwrap_or_default())
+    });
+    let started = marked.and_then(|()| command.spawn());
+    let unmark = || mark.as_ref().map(fs::remove_file);
+    if started.is_err() {
+        unmark();
+    }
     if let Some(pipe) = &mut report {
         let error = started
             .as_ref()
@@ -225,11 +258,15 @@ fn run() -> io::Result<u8> {
     let mut delay = Duration::from_micros(250);
     #[cfg(not(target_os = "linux"))]
     let mut tree = crate::group::Tree::new(std::process::id());
+    #[cfg(not(target_os = "linux"))]
+    let mut found = false;
     while !crate::group::has_ended(child.id())? {
         if parent_id() != parent || force.load(Ordering::Relaxed) {
             #[cfg(not(target_os = "linux"))]
             {
-                let _ = tree.look();
+                // Standing still, it can neither start another one after this look nor end by itself.
+                let _ = kill_process_group(group, Signal::STOP);
+                found = tree.look().is_ok();
                 tree.signal_outside(Signal::KILL);
             }
             break;
@@ -268,6 +305,10 @@ fn run() -> io::Result<u8> {
         {
             thread::sleep(Duration::from_millis(100));
         }
+        // If it had ended by itself before, what it started was nobody's by the time of that look.
+        if found && status.signal() == Some(Signal::KILL.as_raw()) {
+            unmark();
+        }
     }
     // Only Linux gives this process what detached itself. On a Mac nobody can tell any more whose it was
     // once its parent has ended, unless it is still in this session. Finding that takes a list of all
@@ -275,6 +316,7 @@ fn run() -> io::Result<u8> {
     #[cfg(target_os = "linux")]
     if interrupted || refused || after.is_empty() {
         crate::below::finish_children();
+        unmark();
     }
     if let Some(signal) = status.signal() {
         signal_hook::low_level::emulate_default_handler(signal)?;

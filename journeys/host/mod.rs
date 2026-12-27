@@ -308,6 +308,7 @@ impl OwnerDesk for Desk {
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
+        tap accept_lost(AcceptLost) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
         tap let_draft(LetDraft) -> Vec<Reader> = vec![samples::reader()];

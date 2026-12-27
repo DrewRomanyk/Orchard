@@ -2,9 +2,10 @@
 //! `contracts/runner` says. What it answers is a report, and all text in it is untrusted.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt::Display,
     mem::replace,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -13,8 +14,8 @@ use orchard_core::RunFor;
 use orchard_packs::visible;
 use orchard_runner::{
     contract::{
-        Answer, Ask, Because, Bridge, Facts, FullPath, Id, Left, Limit, Look, Looked, Missing,
-        NoAnswer, Request, Run, Runner, Seen, State, Strict,
+        self, Answer, Ask, Because, Bridge, Facts, FullPath, Id, Left, Limit, Look, Looked,
+        Missing, NoAnswer, Request, Run, Runner, Seen, State, Strict,
     },
     plain,
     room::{FULL, Fits, Room},
@@ -29,7 +30,7 @@ use super::{
     Orchard, Reply,
     attached::{NOT_AGREED, Purpose, TAKEN_BACK},
     blocking, fault, lock, places,
-    runs::log_kind,
+    runs::{Key, key, log_kind},
 };
 use crate::types::{Problem, Refusal};
 
@@ -47,13 +48,21 @@ const FIRST_PAUSE: Duration = Duration::from_secs(5);
 const LONGEST_PAUSE: Duration = Duration::from_secs(300);
 
 /// A program that the owner attached. Its files can change, so each call asks anew how to start it.
-pub(super) struct Plugin(Box<dyn Fn(Purpose) -> Result<Bridge, String> + Send + Sync>);
+pub(super) struct Plugin {
+    start: Box<dyn Fn(Purpose) -> Result<Bridge, String> + Send + Sync>,
+    /// See [`places::mark_in`].
+    runs: PathBuf,
+}
 
 impl Ask for Plugin {
     fn ask(&self, request: &Request, limit: &Limit) -> Result<Answer, NoAnswer> {
-        (self.0)(Purpose::of(request))
-            .map_err(NoAnswer::NotStarted)?
-            .ask(request, limit)
+        let mut bridge = (self.start)(Purpose::of(request)).map_err(NoAnswer::NotStarted)?;
+        if let Request::Go(run) = request {
+            // The notes of a run have its name.
+            let name = Path::new(&*run.files).file_name();
+            bridge.mark = name.map(|name| places::mark_in(&self.runs, name));
+        }
+        bridge.ask(request, limit)
     }
 }
 
@@ -65,6 +74,8 @@ pub(super) struct Plugins {
     held: Mutex<HashSet<(String, Worker)>>,
     /// Runs whose plugin said once that nobody can prove their end, each with its account.
     unproven: Mutex<HashSet<(String, Worker)>>,
+    /// Runs that wait until the owner looked for an agent that nobody noted, each with its account.
+    lost: Mutex<BTreeMap<Key, Lost>>,
     /// The owner did something that a run can wait for.
     news: watch::Sender<()>,
 }
@@ -89,9 +100,30 @@ impl Plugins {
         held.iter().map(|(id, _)| id).collect::<HashSet<_>>().len()
     }
 
+    /// The first one of this account.
+    pub(super) fn lost_on(&self, account: &str) -> Option<Lost> {
+        let lost = lock(&self.lost);
+        lost.values().find(|one| one.account == account).cloned()
+    }
+
+    pub(super) fn is_lost(&self, account: &str, worker: &Worker) -> bool {
+        let lost = lock(&self.lost);
+        lost.get(&key(worker))
+            .is_some_and(|one| one.account == account)
+    }
+
     pub(super) fn waits_for_risk(&self, account: &str) -> bool {
         lock(&self.unproven).iter().any(|(one, _)| one == account)
     }
+}
+
+/// A run whose start broke off, so that an agent can have got away before anybody noted it.
+#[derive(Clone)]
+pub(super) struct Lost {
+    pub account: String,
+    pub worker: Worker,
+    /// For the owner, who decides about this one run.
+    pub says: String,
 }
 
 /// Returns whether that is news.
@@ -121,6 +153,9 @@ enum NotYet {
     Left(Left),
     /// It said that nothing is left, and then that the agent works.
     TakenBack,
+    /// It says that nothing is left or in sight, and it cannot know that: the start broke off, and it
+    /// never showed that it has a note of the agent.
+    Lost(String),
 }
 
 impl NotYet {
@@ -133,6 +168,7 @@ impl NotYet {
             Self::NotStarted(_) => "not started",
             Self::Silent(_) => "silent",
             Self::TakenBack => "taken back",
+            Self::Lost(_) => "lost",
             Self::Left(Left::Nothing) => "nothing",
             Self::Left(Left::Something { .. }) => "something",
             Self::Left(Left::Unknown {
@@ -183,6 +219,7 @@ impl NotYet {
                     super::sentence(&said(why))
                 );
             }
+            Self::Lost(says) => return says.clone(),
             Self::Silent(fault) => (
                 format!("The plugin {plugin} gave no answer to a stop."),
                 fault_in_words(fault),
@@ -334,7 +371,10 @@ impl Orchard {
         id: &str,
         start: impl Fn(Purpose) -> Result<Bridge, String> + Send + Sync + 'static,
     ) {
-        let plugin = Arc::new(Strict::new(Plugin(Box::new(start))));
+        let plugin = Arc::new(Strict::new(Plugin {
+            start: Box::new(start),
+            runs: self.places.runs(),
+        }));
         lock(&self.plugins.all).insert(id.into(), plugin);
     }
 
@@ -362,6 +402,8 @@ impl Orchard {
             // After a restart a gap can be said twice. That is harmless.
             ..Tail::default()
         };
+        let mark = self.places.start_mark(worker);
+        let mut can_be_lost = run.let_go && blocking(move || contract::may_be_left(&mark)).await?;
         let mut reasons = Reasons::default();
         let mut pause = fault::limit("stop again", FIRST_PAUSE);
         let mut closing = self.closing.subscribe();
@@ -374,6 +416,8 @@ impl Orchard {
             return Err(closed());
         }
         loop {
+            // Before the stop, because after it there is no agent any more that it could know.
+            can_be_lost = can_be_lost && !self.knows_its_agent(worker, run, &ask).await?;
             let mut left = match self.plugins.get(&run.plugin) {
                 None => NotYet::NotAttached,
                 Some(plugin) => {
@@ -386,6 +430,19 @@ impl Orchard {
                     }
                 }
             };
+            let has_ended = matches!(
+                left,
+                NotYet::Left(
+                    Left::Nothing
+                        | Left::Unknown {
+                            because: Because::Detached,
+                            ..
+                        }
+                )
+            );
+            if can_be_lost && has_ended {
+                left = NotYet::Lost(self.says_lost(worker, &account, &run.plugin).await?);
+            }
             let only_owner = matches!(left, NotYet::NotStarted(_) | NotYet::NotAttached);
             let is_held = run.let_go && only_owner;
             self.is_held(&run.plugin, worker, is_held);
@@ -396,6 +453,10 @@ impl Orchard {
                 }) => {
                     let at = self.store.accepted_risk(worker).await?;
                     at.map(|at| (at, said(why)))
+                }
+                NotYet::Lost(_) => {
+                    let at = self.store.accepted_end(worker).await?;
+                    at.map(|at| (at, String::new()))
                 }
                 _ => None,
             };
@@ -415,7 +476,15 @@ impl Orchard {
                 }
             }
             if is_over || !run.let_go {
-                if let Some((at, why)) = accepted.filter(|_| is_over && run.let_go) {
+                let accepted = accepted.filter(|_| is_over && run.let_go);
+                if let (Some((at, _)), true) = (&accepted, can_be_lost) {
+                    let line = format!(
+                        "Nobody can confirm that the agent of this run has ended. You looked and \
+                         accepted that for this run on {}, so the next worker may start.",
+                        at.get(..10).unwrap_or(at)
+                    );
+                    self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
+                } else if let Some((at, why)) = accepted {
                     self.store.record_unproven_end(worker, &at, &why).await?;
                     let line = format!(
                         "All that the plugin {} saw of this agent has ended, but something could \
@@ -430,7 +499,8 @@ impl Orchard {
                 if let Some(plugin) = self.plugins.get(&run.plugin) {
                     plugin.forget(&ask.run);
                 }
-                if note(&self.plugins.unproven, &account, worker, false) {
+                let had_lost = lock(&self.plugins.lost).remove(&key(worker)).is_some();
+                if note(&self.plugins.unproven, &account, worker, false) || had_lost {
                     self.everything_changed();
                 }
                 return Ok(());
@@ -446,6 +516,70 @@ impl Orchard {
             }
             pause = (pause * 2).min(LONGEST_PAUSE);
         }
+    }
+
+    /// Whether the plugin sees the agent of a start that broke off at work. Then it has a note of it, and
+    /// what it says about its end counts.
+    async fn knows_its_agent(&self, worker: &Worker, run: &PluginRun, ask: &Run) -> Reply<bool> {
+        let Some(plugin) = self.plugins.get(&run.plugin) else {
+            return Ok(false);
+        };
+        let look = Look {
+            run: ask.run.clone(),
+            files: ask.files.clone(),
+            // It confirms no line that is not stored yet.
+            after: run.after.clone().map(own::<Id>).transpose()?,
+            wait: 0.try_into().unwrap_or_else(|_| unreachable!()),
+        };
+        let looked = self.call(LOOK, move |limit| plugin.look(&look, limit));
+        let knows = matches!(looked.await?, Ok(Looked::Seen(seen)) if seen.state.is_at_work());
+        if knows {
+            self.start_is_known(worker).await;
+        }
+        Ok(knows)
+    }
+
+    /// The plugin has a note of the agent, or it started none. If the mark cannot go, the owner is asked
+    /// once more than needed, and nothing worse.
+    pub(super) async fn start_is_known(&self, worker: &Worker) {
+        let mark = self.places.start_mark(worker);
+        let _ = blocking(move || std::fs::remove_file(mark)).await;
+    }
+
+    /// Says it wherever the run is shown, and on the page where the owner can end the wait.
+    async fn says_lost(&self, worker: &Worker, account: &str, plugin: &str) -> Reply<String> {
+        if let Some(lost) = lock(&self.plugins.lost).get(&key(worker)) {
+            return Ok(lost.says.clone());
+        }
+        let standing = self.standing(worker).await?;
+        let of = match self.names(&standing, worker).await? {
+            (task, phase, _) if !task.is_empty() => format!("{phase} of \"{task}\""),
+            (_, name, _) => format!("a {name}"),
+        };
+        let product = self.product_of(plugin);
+        let what = "Nobody can confirm whether the agent of this run has ended, because its start \
+                    broke off before the plugin noted it.";
+        let then = format!(
+            "First look in {product} and in the list of programs of this computer, which is \
+             Activity Monitor on a Mac, whether it still works, and end it there."
+        );
+        let detail = format!(
+            "{what} Nothing else starts beside it. {then} After that, say so on the Agents and plans \
+             page. A restart of this computer ends it too."
+        );
+        self.store.add_to_end(worker, &detail).await?;
+        let lost = Lost {
+            account: account.into(),
+            worker: worker.clone(),
+            says: format!(
+                "The start of {of} broke off before the plugin noted its agent, so nobody can \
+                 confirm whether that agent has ended. {then} If you go on while it works, two agents \
+                 can change the same files."
+            ),
+        };
+        lock(&self.plugins.lost).insert(key(worker), lost);
+        self.everything_changed();
+        Ok(detail)
     }
 
     /// Asks until the plugin confirmed its last line, or for [`LAST_LINES`]. A gap is said.
@@ -483,7 +617,7 @@ impl Orchard {
                 }
             };
             // Whatever it said before, and also if another plugin has taken its place since.
-            if matches!(seen.state, State::Working { .. } | State::Waiting { .. }) {
+            if seen.state.is_at_work() {
                 return Ok(false);
             }
             self.store_seen(worker, tail, &seen).await?;

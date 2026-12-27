@@ -110,6 +110,9 @@ def go():
             sys.exit(3)
         if product["stuck"] == "is silent":
             sys.exit(0)
+        if product["stuck"] == "fails late":
+            note({**notes(), "agent": agent.pid})
+            sys.exit(3)
         if product["stuck"] == "refuses":
             return {"is": "refused", "why": "It has no room"}
         if product["stuck"] == "talks":
@@ -181,6 +184,8 @@ fn phase_line(task: &Value) -> &Value {
     let mut phases = task["phases"].as_array().unwrap().iter();
     phases.find(|one| one["name"] == "Implement").unwrap()
 }
+
+const NOBODY_KNOWS: &str = "Nobody can confirm whether the agent of this run has ended";
 
 const WORKS: &str = r#"
 call get_brief {}
@@ -334,6 +339,56 @@ impl Workshop {
         let number = &self.shown()["risk"]["number"];
         let body = json!({ "accept": accept, "number": number });
         self.host.tap(&path, &body)
+    }
+
+    /// The owner looked for the agent that `shown` is about, and says so.
+    fn looked(&self, shown: &Value) -> (String, Value) {
+        let run = json!({ "phaseId": shown["phaseId"], "generation": shown["generation"] });
+        (
+            format!("/api/accounts/{}/lost", self.account),
+            json!({ "run": run }),
+        )
+    }
+
+    /// Nobody knows how the only agent so far ended, or whether. Orchard says that everywhere, starts no
+    /// other one beside it, and names what the owner can do. Returns what stands beside the account.
+    fn until_lost(&self, task: &str) -> Value {
+        let says = |part: &Value| {
+            let why = part["run"]["detail"].as_str();
+            why.is_some_and(|why| why.contains(NOBODY_KNOWS))
+        };
+        let view = self.host.until(task, "Implement", says);
+        let implement = phase(&view, "Implement");
+        let run = &implement["run"];
+        assert_eq!(
+            (&run["closing"], &run["generation"]),
+            (&json!(true), &json!(1))
+        );
+        let why = text(&run["detail"]);
+        assert_eq!(why.matches(NOBODY_KNOWS).count(), 1, "{why}");
+        assert!(
+            why.contains("First look in Workshop and in the list of programs"),
+            "{why}"
+        );
+        assert!(why.contains("say so on the Agents and plans page"), "{why}");
+        let news = self.asks_about(task).to_string();
+        assert!(news.contains(NOBODY_KNOWS), "{news}");
+        assert!(self.log(task).contains(NOBODY_KNOWS));
+
+        let (path, mut body) = resume(&view, "Implement");
+        self.host.choose(&mut body, &self.account);
+        let (status, why) = self.host.refused(&path, &body);
+        assert_eq!(status, 422, "{why}");
+        assert!(why.contains("has not confirmed yet"), "{why}");
+        assert_eq!(self.starts(), 1);
+        let lost = self.shown()["lost"].clone();
+        let says = text(&lost["says"]);
+        let named = "The start of Implement of \"Quiet hours\" broke off";
+        assert!(
+            says.starts_with(named) && says.contains("First look in Workshop"),
+            "{says}"
+        );
+        lost
     }
 
     fn stop_tap(&self, task: &str) -> (String, Value) {
@@ -1178,6 +1233,10 @@ fn the_owner_stops_it_and_sees_what_it_waits_for() {
     let words = "settle it in Workshop, in the conversation \"Quiet hours: Implement\" (thread-7). \
                  It asks: May I ring at night?";
     assert!(log.contains(words), "{log}");
+    // Nobody asked them to look for this one, so to say that they did gives nothing away.
+    let of = phase(&shop.host.task(&task), "Implement")["id"].clone();
+    let (path, body) = shop.looked(&json!({ "phaseId": of, "generation": 1 }));
+    assert_eq!(shop.host.refused(&path, &body).0, 409);
     let (path, stop) = shop.stop_tap(&task);
     shop.host.tap(&path, &stop);
     let view = shop.host.until_status(&task, "Implement", "stopped");
@@ -1818,24 +1877,171 @@ fn a_start_breaks_off(how: &str) {
     shop.until_said(&task, "cannot see this agent now");
     behaves(&shop.place, &product(false));
     if can_be_lost {
-        // #643: its status claims more than Orchard knows, so nothing here may rely on that.
-        let is_unclear = |part: &Value| {
-            let why = part["run"]["detail"].as_str();
-            why.is_some_and(|why| why.contains("Its start gave no clear answer"))
-        };
-        shop.host.until(&task, "Implement", is_unclear);
-        std::thread::sleep(Duration::from_secs(3));
-        let task = shop.host.task(&task);
-        assert_eq!(phase(&task, "Implement")["run"]["generation"], 1);
-        assert_eq!(shop.starts(), 1);
-        shop.host.stop();
+        until_the_owner_looked(shop, &task, &agent);
         return;
     }
     let view = shop.host.until_status(&task, "Implement", "stopped");
     let why = text(&phase(&view, "Implement")["run"]["detail"]).to_owned();
     assert!(why.contains("Its start gave no clear answer"), "{why}");
+    assert!(!why.contains(NOBODY_KNOWS), "{why}");
     shop.until_clean();
     assert_eq!(shop.starts(), 1);
+    shop.host.stop();
+}
+
+/// The agent of the only start goes on, and no note names it. That holds after a restart too, until the
+/// owner looked and said so. Only then the next one starts.
+fn until_the_owner_looked(mut shop: Workshop, task: &str, agent: &str) {
+    let lost = shop.until_lost(task);
+    shop.host.stop();
+    shop.host = Orchard::start(&shop.place);
+    let confirmed = |one: &Value| one["accounts"][0]["account"].is_string();
+    plugin_when(&shop.host, "confirmed", confirmed);
+    let began = Instant::now();
+    while shop.shown()["lost"] != lost {
+        assert!(began.elapsed().as_secs() < 40, "it is forgotten");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(shop.until_lost(task), lost);
+    assert!(
+        lives(agent),
+        "nobody has ended it, and it is not Orchard's to say so"
+    );
+    assert!(!shop.is_clean());
+    // An older Orchard would take the word of the plugin, so nobody goes back to one before that.
+    let not_stopped = "SELECT phase || '-' || generation FROM workers WHERE stopped=0";
+    assert_eq!(shop.place.rows(not_stopped), ["p3-1"]);
+
+    // Another run than the one that waits.
+    let mut other = lost.clone();
+    other["generation"] = json!(2);
+    let (path, body) = shop.looked(&other);
+    assert_eq!(shop.host.refused(&path, &body).0, 409);
+    assert!(!shop.is_clean());
+
+    let kill = ["-KILL", agent];
+    assert!(Command::new("kill").args(kill).status().unwrap().success());
+    let (path, body) = shop.looked(&lost);
+    shop.host.tap(&path, &body);
+    shop.until_clean();
+    assert!(shop.shown()["lost"].is_null());
+    let ends = "SELECT phase || '-' || generation FROM unproven_ends";
+    assert_eq!(shop.place.rows(ends), ["p3-1"]);
+    shop.until_said(task, "You looked and accepted that for this run on ");
+
+    behaves(&shop.place, &json!({ "proves": "yes" }));
+    shop.place.script("implement", WORKS);
+    let view = shop
+        .host
+        .until(task, "Implement", |part| part["handoffBlocked"].is_null());
+    shop.on_it(resume(&view, "Implement"));
+    let view = shop.host.until_status(task, "Implement", "result");
+    assert_eq!(phase(&view, "Implement")["run"]["generation"], 2);
+    let before = phase(&view, "Implement")["history"][0]["detail"].to_string();
+    assert!(before.contains(NOBODY_KNOWS), "{before}");
+    shop.host.stop();
+}
+
+/// A shop in which the first `go` leaves its agent and fails, and the Host dies right after that. It has
+/// told nobody.
+fn dies_after_a_failed_start(stuck: &str) -> (Workshop, String, Begun) {
+    let product = json!({ "proves": "yes", "stuck": stuck });
+    let mut shop = Workshop::like(&product, "say Hello.\nhang");
+    let project = shop.host.add_project(&shop.place);
+    let task = shop.host.add_task(&project, "Quiet hours");
+    shop.host.stop();
+    shop.host = Orchard::start_and_die_at(&shop.place, Some("agent runs"));
+    plugin_when(&shop.host, "described", |one| !one["accounts"][0].is_null());
+    let (path, mut body) = start(&shop.host.task(&task), "Implement");
+    shop.host.choose(&mut body, &shop.account);
+    let _ = shop.host.try_tap(&path, &body);
+    let agent = begun_only(&shop);
+    shop.host.died();
+    shop.host = Orchard::start(&shop.place);
+    (shop, task, agent)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_host_that_dies_before_it_noted_the_failed_start_does_not_forget_it() {
+    let (shop, task, agent) = dies_after_a_failed_start("fails");
+    until_the_owner_looked(shop, &task, &agent);
+}
+
+/// It noted its agent before it failed. So it can find and end it, and nobody has to be asked.
+#[test]
+fn a_plugin_that_noted_its_agent_before_it_failed_can_prove_the_end() {
+    let (shop, task, agent) = dies_after_a_failed_start("fails late");
+    let view = shop.host.until_status(&task, "Implement", "stopped");
+    shop.until_clean();
+    assert!(!lives(&agent));
+    let run = &phase(&view, "Implement")["run"];
+    assert!(!run["detail"].to_string().contains(NOBODY_KNOWS), "{run:#}");
+    assert!(shop.shown()["lost"].is_null());
+    shop.host.stop();
+}
+
+/// The same while Orchard goes on: it sees the agent at work, and by the end nothing of that is in doubt.
+#[test]
+fn an_agent_that_was_seen_after_its_start_failed_ends_like_any_other() {
+    if !cfg!(target_os = "macos") {
+        return; // The guard ends it there, note or not.
+    }
+    let product = json!({ "proves": "yes", "stuck": "fails late" });
+    let shop = Workshop::like(&product, &format!("wait 8\n{WORKS}"));
+    let task = shop.begin();
+    while !shop.place.path("begun").exists() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    fs::write(shop.place.path("looked"), "").unwrap();
+    let view = shop.host.until_status(&task, "Implement", "result");
+    shop.until_clean();
+    assert!(
+        shop.log(&task)
+            .contains("gave no clear answer to the start")
+    );
+    let run = &phase(&view, "Implement")["run"];
+    assert!(!run.to_string().contains(NOBODY_KNOWS), "{run:#}");
+    shop.host.stop();
+}
+
+/// Nothing outlasts a restart of the computer.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_restart_of_the_computer_ends_an_agent_that_nobody_noted() {
+    let (mut shop, task, _agent) = dies_after_a_failed_start("fails");
+    shop.until_lost(&task);
+    shop.host.stop();
+    let mark = shop.place.data().join("private/runs/p3-1/start");
+    assert!(
+        !fs::read_to_string(&mark).unwrap().is_empty(),
+        "it names this start"
+    );
+    fs::write(&mark, "an earlier start of this computer").unwrap();
+    shop.host = Orchard::start(&shop.place);
+    shop.until_clean();
+    assert!(shop.shown()["lost"].is_null());
+    assert_eq!(shop.starts(), 1);
+    shop.host.stop();
+}
+
+/// What the owner accepted for the account is about programs of an agent that its plugin saw. It covers no
+/// agent that nobody noted, and to have looked for one of those accepts nothing for the account.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_was_accepted_for_the_account_covers_no_agent_that_nobody_noted() {
+    let shop = Workshop::like(&json!({ "proves": "no" }), "say Hello.\nhang");
+    shop.accept_risk(true);
+    behaves(&shop.place, &json!({ "proves": "no", "stuck": "fails" }));
+    let task = shop.begin();
+    drop(begun_only(&shop));
+    let lost = shop.until_lost(&task);
+    let risk = shop.accept_risk(false)["risk"].clone();
+    assert!(risk["acceptedAt"].is_null());
+    let (path, body) = shop.looked(&lost);
+    shop.host.tap(&path, &body);
+    shop.until_clean();
+    assert_eq!(shop.shown()["risk"], risk);
     shop.host.stop();
 }
 

@@ -116,6 +116,11 @@ For one account, or for a plugin with all of its accounts ([issue 356](https://g
 
 - **`prepare` without an answer** is asked up to three times. Then the run ends, and nothing was started.
 - **`go` is asked once.** Without a clear answer Orchard looks whether the agent runs. After two minutes without any sign, the run is closed through `stop`.
+- **A start that broke off can leave an agent that nobody noted** ([issue 643](https://github.com/DrewRomanyk/Orchard/issues/643)). Then the plugin's `nothing` is no proof, because it lost the note that it would need.
+  - **Only the guard of that call knows**, so it says it, with a file in the run's private folder. The file is there from right before the program starts, and the guard removes it once it surely ended everything. The Host removes it after a clear answer, or when a `look` shows the agent at work. If Orchard dies at any moment in between, the file is right. A column would have to guess there, and would ask the owner after each crash during a start.
+  - **It names this start of the computer**, because no agent outlasts a restart.
+  - **The owner looks and says so for this one run**, on the page where they accept `detached`. What they accepted there for the account does not count here, see point 5 below.
+  - **Nobody is asked** after a call over its time limit, after a start that never began, or on Linux unless somebody killed the guard. An agent whose starter had ended before the time limit is not found on a Mac, and Orchard does not notice that.
 - **A plugin that cannot see the agent** ends nothing, and what the agent hands in still counts. After five minutes it needs the owner.
 - **A plugin that changed under a running agent** waits for the owner's yes. Until then nobody sees or stops that agent, and the page says so.
 - **When Orchard closes,** each run gets one `stop` of at most ten seconds. The next Host asks again until the answer is certain.

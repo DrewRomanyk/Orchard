@@ -1844,6 +1844,8 @@ sent! {
         confirmed_at: String,
         /// Present if a run on it can end without a proof that all of it has ended.
         risk: Risk,
+        /// The first run on it that waits until the owner looked for its agent.
+        lost: LostRun,
         /// True if asking the tool again cannot help before Orchard was started again. `why` says
         /// what to do.
         needs_restart: bool,
@@ -1866,6 +1868,15 @@ sent! {
         ;
         /// Since when the owner accepts it for this account. They can take it back.
         accepted_at: String,
+    }
+
+    /// Its start broke off before anybody noted its agent, so nobody can confirm that this one has ended.
+    /// `Risk.accepted_at` never covers that. `AcceptLost` ends the wait of this one run.
+    struct LostRun {
+        phase_id: Id,
+        generation: i64,
+        /// Also what to look at first.
+        says: String,
     }
 
     /// What came of asking a tool now.
@@ -3551,6 +3562,13 @@ received! {
         accept: bool,
         /// `Risk.number` on screen, so an old screen changes nothing.
         number: i64,
+    }
+
+    /// The owner looked for the agent of this one run.
+    struct AcceptLost {
+        request_id: RequestId,
+        /// `Account.lost` on screen.
+        run: SeenWorker,
     }
 
     /// Whether an account that is paid by use may start by itself. A Lead also needs

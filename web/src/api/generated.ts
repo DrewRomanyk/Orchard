@@ -20,6 +20,13 @@ export type AcceptBy = {
   needs: Array<AcceptNeed>,
 };
 
+/** The owner looked for the agent of this one run. */
+export type AcceptLost = {
+  requestId: string,
+  /** `Account.lost` on screen. */
+  run: SeenWorker,
+};
+
 export type AcceptNeed = "checks_passed" | "independent_review";
 
 /** All tasks of the list on screen, or nothing. */
@@ -126,6 +133,8 @@ export type Account = {
   confirmedAt?: string,
   /** Present if a run on it can end without a proof that all of it has ended. */
   risk?: Risk,
+  /** The first run on it that waits until the owner looked for its agent. */
+  lost?: LostRun,
   /**
    * True if asking the tool again cannot help before Orchard was started again. `why` says
    * what to do.
@@ -2289,6 +2298,17 @@ export type LookAtOverride = {
 export type LookedAt = {
   requestId: string,
   questions: Array<string>,
+};
+
+/**
+ * Its start broke off before anybody noted its agent, so nobody can confirm that this one has ended.
+ * `Risk.accepted_at` never covers that. `AcceptLost` ends the wait of this one run.
+ */
+export type LostRun = {
+  phaseId: string,
+  generation: number,
+  /** Also what to look at first. */
+  says: string,
 };
 
 export type MadeBy = {
@@ -5000,11 +5020,12 @@ export type WriteToLead = {
 /** The words of each state, and what holds one. For `known.ts`. */
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
+  AcceptLost: { run: "SeenWorker" },
   AcceptNeed: ["checks_passed", "independent_review"],
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],

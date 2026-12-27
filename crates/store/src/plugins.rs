@@ -570,6 +570,54 @@ impl Store {
             .await
     }
 
+    /// The owner looked for the agent of this one run, whose end nobody can confirm, and gives its place
+    /// away. What they accepted for the account does not count here, and this does not count there.
+    /// `is_lost` is false if the run waits for nothing like that.
+    pub async fn accept_lost(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        worker: &Worker,
+        is_lost: bool,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("lost", account, &worker.phase, worker.generation));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let sql = format!(
+            "INSERT INTO unproven_ends(space,phase,generation,accepted_at,why)
+            SELECT space,phase,generation,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?5
+            FROM workers JOIN runs USING(space,phase,generation)
+            WHERE {OF} AND account=?4 AND stopped=0 AND ?6 ON CONFLICT DO NOTHING"
+        );
+        let accepted = sqlx::query(&sql)
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .bind(account)
+            .bind("Its start broke off before the plugin noted its agent")
+            .bind(is_lost)
+            .execute(&mut *tx)
+            .await?;
+        if accepted.rows_affected() == 0 {
+            return Ok(Refusal::Outdated.into());
+        }
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// When the owner accepted the end of exactly this run, if they did.
+    pub async fn accepted_end(&self, worker: &Worker) -> Result<Option<String>> {
+        sqlx::query_scalar(&format!("SELECT accepted_at FROM unproven_ends WHERE {OF}"))
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .fetch_optional(&self.0)
+            .await
+    }
+
     /// Record that this run's place is given away because of that. `why` is what the plugin said.
     pub async fn record_unproven_end(
         &self,

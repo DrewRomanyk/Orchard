@@ -557,16 +557,22 @@ pub fn this_start() -> io::Result<String> {
     name_in("/proc/sys/kernel/random/boot_id".as_ref())
 }
 
-/// Only a closed room needs it, and there is none.
+/// The same from a Mac.
 #[cfg(not(target_os = "linux"))]
 pub fn this_start() -> io::Result<String> {
-    Err(io::Error::other("this start of the computer has no name"))
+    let mut asked = crate::guard::own::command("/usr/sbin/sysctl");
+    asked.args(["-n", "kern.bootsessionuuid"]).env_clear();
+    let said = listed(&mut asked, Duration::from_secs(10))?;
+    named(&String::from_utf8_lossy(&said.stdout))
+}
+
+#[cfg(target_os = "linux")]
+fn name_in(file: &std::path::Path) -> io::Result<String> {
+    named(&std::fs::read_to_string(file)?)
 }
 
 /// Without a name nobody can say that something is from before.
-#[cfg(target_os = "linux")]
-fn name_in(file: &std::path::Path) -> io::Result<String> {
-    let name = std::fs::read_to_string(file)?;
+fn named(name: &str) -> io::Result<String> {
     let name = name.trim();
     match name.is_empty() {
         true => Err(io::Error::other("this start of the computer has no name")),
