@@ -71,9 +71,9 @@ test("a worker that waits for room on the disk says so with numbers, and asks no
   expect(mock.inbox().filter(({ section }) => section === "needs_you")).toHaveLength(waiting);
 
   await page.goto(`${orchard.url}#/tasks/${phase.taskId}?phase=${phase.id}`);
-  const worker = page.getByRole("region", { name: /^Claude Code at work since/ });
+  const worker = page.getByRole("region", { name: /^Claude Code at work on Review since/ });
   await expect(worker).toContainText(why);
-  await expect(dock(page).getByRole("button", { name: "Stop" })).toBeEnabled();
+  await expect(worker.getByRole("button", { name: "Stop" })).toBeEnabled();
   await audit(page);
 
   mock.noRoom.delete(phase.id);

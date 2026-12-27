@@ -1,5 +1,6 @@
 //! Room on the owner's disk: whoever starts waits for it here, and what nobody needs any more goes.
 //! The numbers are in [`orchard_core::room`], and decision 020 says why it works like this.
+#![cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
 
 use std::{
     collections::{HashMap, HashSet},
