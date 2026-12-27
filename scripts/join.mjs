@@ -365,8 +365,10 @@ function open(name, ...more) {
   const said = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/comments?per_page=100`)).map(one => one.body.replace(HIDDEN, ""));
   const results = Object.values(COMPUTERS).flatMap((one) => {
     const own = said.filter(text => text.startsWith(begins(one, commit)));
-    const { said: put } = own.length > 0 ? {} : resultOn(commit, one);
-    return own.length > 0 ? own : put?.startsWith(begins(one, commit)) ? [put] : [`**${one.name}, ${one.runs}:** no result for ${short(commit)} yet.`];
+    // Where GitHub started it, no comment has it. It is the last word, so it stands last.
+    const { said: put } = resultOn(commit, one);
+    if (put?.startsWith(begins(one, commit)) && !own.includes(put)) own.push(put);
+    return own.length > 0 ? own : [`**${one.name}, ${one.runs}:** no result for ${short(commit)} yet.`];
   });
   const text = [
     `${contains.length} pull requests joined into one commit, so that they are tested once together.`,

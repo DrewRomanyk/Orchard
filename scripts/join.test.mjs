@@ -472,6 +472,17 @@ test("GitHub checks in its own copy, and only the commit that the branch has now
   assert(isMerged());
 });
 
+test("the text of a joint pull request has a failure that GitHub found after somebody's own check passed", { skip: here === "Mac" && "GitHub starts nothing on a Mac" }, () => {
+  const sha = train();
+  works("check", "one");
+  git("checkout", "--quiet", "--detach", sha);
+  write(join(repo, ".git/info/exclude"), "target\n");
+  checkSays(FAILED, 1, PUTS_DOWN({ passed: {}, failed: { "Rust: git": [] }, notRun: ["Rust: lint"] }));
+  assert.equal(run("check", "one", "--here").code, 1);
+  works("open", "one");
+  assert.match(hub().text, /\*\*Linux, the whole, at \w+: passed\.[\s\S]*\*\*Linux, the whole, at \w+: FAILED\./);
+});
+
 test("merge needs a passed result of both computers", () => {
   const sha = train();
   passedOn("Mac", sha);
