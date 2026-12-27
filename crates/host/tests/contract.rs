@@ -800,6 +800,7 @@ const PARTS: &[&str] = &[
     "SuggestedAccept",
     "WorkflowChange",
     "WorkflowPhase",
+    "RunOfTask",
     "SignIn",
     "Stop",
     "StopPreview",

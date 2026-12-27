@@ -60,6 +60,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `one-tap` | The same |
 | `tries-again` | The same |
 | `same-agent` | The same |
+| `one-agent-per-phase` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `merged-is-live` | The same, and Node |
 | `ask-to-open` | The same, and Node |

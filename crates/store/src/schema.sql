@@ -143,6 +143,10 @@ CREATE TABLE IF NOT EXISTS tasks (
 -- the last worker whose saves and results were built on the old work and no longer count. `review`
 -- is 1 if the workflow marks the phase as the independent review. It is 0 for every task from before
 -- a review had to end with a word, so those go on as they were.
+--
+-- What a workflow calls a phase came later, and each row is one step of it. `part_of` is the name of
+-- that phase, or NULL if the workflow is a flat list and for a task from before. All rows of a task
+-- with one `part_of` and `shares_agent` have one agent and one conversation. Any other has its own.
 CREATE TABLE IF NOT EXISTS phases (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -156,6 +160,9 @@ CREATE TABLE IF NOT EXISTS phases (
     skills TEXT NOT NULL CHECK (json_valid(skills)),
     redo_after INTEGER NOT NULL DEFAULT 0,
     review INTEGER NOT NULL DEFAULT 0 CHECK (review IN (0, 1)),
+    part_of TEXT,
+    shares_agent INTEGER NOT NULL DEFAULT 0
+        CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0)),
     PRIMARY KEY (space, id),
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -185,6 +192,15 @@ CREATE TABLE IF NOT EXISTS reviews (
     FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, follows) REFERENCES tasks (space, id)
 ) STRICT;
+
+-- Whose runs can be in one conversation: each row of `phases` with itself, and with every other step of
+-- its task that the agent of the same phase of the workflow does.
+CREATE VIEW IF NOT EXISTS one_agent AS
+SELECT space, id AS phase, id AS step FROM phases
+UNION ALL
+SELECT a.space, a.id, b.id FROM phases a
+JOIN phases b ON b.space = a.space AND b.task = a.task AND b.part_of = a.part_of AND b.id <> a.id
+WHERE a.shares_agent = 1 AND b.shares_agent = 1;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_lead ON phases (space, project) WHERE task IS NULL;
 
@@ -762,6 +778,13 @@ CREATE TABLE IF NOT EXISTS runs (
     -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and for a Lead,
     -- in a thread and before this column.
     conversation INTEGER,
+    -- The row of `phases` whose run that was, if it is not the one of this run. Then the agent of an
+    -- earlier step goes on in this one.
+    conversation_in TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase
+        AND conversation IS NOT NULL AND conversation > 0)),
+    -- Everything about this step surely arrived there. For the step with which a conversation began, its
+    -- `brief` says it.
+    read_step INTEGER NOT NULL DEFAULT 0 CHECK (read_step IN (0, 1)),
     -- Why a new agent took over, in the words of same_agent.rs in core.
     new_agent TEXT,
     PRIMARY KEY (space, phase, generation),

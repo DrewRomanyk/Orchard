@@ -454,7 +454,8 @@ told! {
         /// Orchard sent the work back by itself, and what failed. No person wrote that.
         #[serde(skip_serializing_if = "Option::is_none")]
         returned: Option<String>,
-        /// The agent knows its assignment from its last run, and what is left out here.
+        /// The agent knows its assignment, or that of an earlier step, from its last run, and what is
+        /// left out here.
         #[serde(skip_serializing_if = "Option::is_none")]
         goes_on: Option<String>,
         /// Absent in a thread, which belongs to none.
@@ -491,6 +492,10 @@ told! {
         /// already marked as handled. It is not handed out again.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         taken_up: Vec<Message>,
+        /// What the owner or the Lead said to the agent before this one, in this step or in an earlier one
+        /// that the same agent was to do. Only for one that takes over.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        told_before: Vec<ToldBefore>,
         /// What was tried in this run's sandbox before it started.
         #[serde(skip_serializing_if = "Option::is_none")]
         commands: Option<Commands>,
@@ -503,6 +508,8 @@ told! {
         artifacts: Vec<LinkedOutside>,
         skills: Vec<SkillToRead>,
     }
+
+    struct ToldBefore { phase: String, said: Message, }
 
     struct LinkedOutside {
         id: Id,
@@ -721,13 +728,19 @@ told! {
 
     struct EarlierResult {
         phase: String,
+        /// The agent that reads this handed it in itself, in the same conversation. Then its own words
+        /// are left out.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        yours: Option<bool>,
         by: MadeBy,
         /// Where that phase started. From here to `commit` is what it changed.
         #[serde(skip_serializing_if = "Option::is_none")]
         base_commit: Option<String>,
         commit: String,
-        summary: String,
-        gaps: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        gaps: Option<Vec<String>>,
         /// What its worker claimed about that commit.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         evidence: Vec<Claim>,

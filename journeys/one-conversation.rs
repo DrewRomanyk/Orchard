@@ -17,7 +17,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Asks, Conversation, Ending, LogKind, Named, Now, Order, Process, Reach::HostOnly, Reason,
-    Replaced, Store, Tap, WhoGoesOn, Worker,
+    Replaced, SameAgent, Store, Tap, WhoGoesOn, Worker,
 };
 use sqlx::Result;
 
@@ -64,7 +64,7 @@ impl Hosts {
 
     async fn first(&self) -> Result<Worker> {
         let worker = self.one.start("home", PHASE, HostOnly).await?.unwrap();
-        let decided = self.one.decide_agent(&worker, ME).await?.unwrap();
+        let decided = self.one.decide_agent(&worker, ME, STAYS).await?.unwrap();
         assert_eq!(decided.agent, Agent::First);
         self.works(&worker).await?;
         Ok(worker)
@@ -108,6 +108,14 @@ impl Hosts {
         Ok((first, next))
     }
 
+    async fn whose(&self) -> Result<Option<SameAgent>> {
+        let task = sqlx::query_scalar("SELECT task FROM phases WHERE space='home' AND id=?");
+        let task: String = task.bind(PHASE).fetch_one(&self.raw).await?;
+        let task = self.one.task("home", &task).await?.unwrap();
+        let mut steps = task.phases.into_iter();
+        Ok(steps.find(|step| step.id == PHASE).unwrap().same_agent)
+    }
+
     async fn finished(&self) -> Result<Vec<i64>> {
         let all = self.two.finished_conversations("home").await?;
         Ok(all.into_iter().map(|one| one.began).collect())
@@ -133,8 +141,8 @@ async fn one_run_at_a_time_has_a_conversation() -> Result<()> {
     let hosts = Hosts::open().await?;
     let (_, next) = hosts.second().await?;
     let (a, b) = tokio::try_join!(
-        hosts.one.decide_agent(&next, ME),
-        hosts.two.decide_agent(&next, ME)
+        hosts.one.decide_agent(&next, ME, STAYS),
+        hosts.two.decide_agent(&next, ME, STAYS)
     )?;
     assert!(a.is_some() != b.is_some(), "{a:?} {b:?}");
     let goes_on = a.or(b).unwrap();
@@ -149,18 +157,84 @@ async fn one_run_at_a_time_has_a_conversation() -> Result<()> {
         has_brief: true,
     };
     assert_eq!(goes_on.conversation, Some(its));
-    assert!(hosts.two.goes_on_in_one(&next).await?);
+    assert!(hosts.two.known(&next).await?.unwrap().this_step);
 
     // The next one gets it only after this one is proven over.
     assert!(hosts.one.end_run(&next, Ending::Lost, "", None).await?);
     let blocked = hosts.two.replace(&next, Asker::Owner, policy(), HostOnly);
     let blocked = blocked.await?;
     if let Replaced::By(third, _) = blocked {
-        let decided = hosts.one.decide_agent(&third, ME).await?;
+        let decided = hosts.one.decide_agent(&third, ME, STAYS).await?;
         assert_eq!(why(decided), Why::NotOver);
     }
     // One that is over decides nothing.
-    assert_eq!(hosts.one.decide_agent(&next, ME).await?, None);
+    assert_eq!(hosts.one.decide_agent(&next, ME, STAYS).await?, None);
+    Ok(())
+}
+
+/// The page says it beside Start, by the same rule.
+#[tokio::test]
+async fn whose_agent_goes_on_is_known_before_the_start() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
+    assert_eq!(hosts.whose().await?, None, "nobody is there yet");
+    let same = |model: Option<&str>| {
+        Some(SameAgent {
+            phase: PHASE.into(),
+            generation: 1,
+            model: model.map(Into::into),
+        })
+    };
+    hosts.one.decide_agent(&first, ME, STAYS).await?.unwrap();
+    assert_eq!(hosts.whose().await?, same(None), "it is at work");
+    // Without a word of the tool about what it asks for, only the answers tell, as long as they agree.
+    hosts.one.name_model(&first, &answers("one")).await?;
+    assert_eq!(hosts.whose().await?, same(Some("one")));
+    hosts.one.name_model(&first, &answers("two")).await?;
+    assert_eq!(hosts.whose().await?, same(None));
+    let asked = Named {
+        answered: false,
+        ..answers("asked")
+    };
+    hosts.one.name_model(&first, &asked).await?;
+    assert_eq!(hosts.whose().await?, same(Some("asked")));
+    hosts.works(&first).await?;
+    hosts.over(&first, Ending::Stopped).await?;
+    assert_eq!(hosts.whose().await?, same(Some("big")));
+    hosts.one.person_is_unknown(&first).await?;
+    assert_eq!(hosts.whose().await?, None, "nobody can say who that was");
+
+    // It ended before it read its brief.
+    let hosts = Hosts::open().await?;
+    let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
+    hosts.one.decide_agent(&first, ME, STAYS).await?.unwrap();
+    hosts.over(&first, Ending::Stopped).await?;
+    assert_eq!(hosts.whose().await?, None);
+    Ok(())
+}
+
+/// Another program can keep the data for itself for a while, and Orchard is closed meanwhile.
+#[tokio::test]
+async fn a_run_that_is_to_end_while_it_waits_for_the_data_decides_nothing() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (_, next) = hosts.second().await?;
+    let held = hosts.raw.begin_with("BEGIN IMMEDIATE").await?;
+    let closes = AtomicBool::new(false);
+    let another = Now {
+        person: Some("another"),
+        ..ME
+    };
+    let decides = (hosts.one).decide_agent(&next, another, || closes.load(Ordering::SeqCst));
+    let ends = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        closes.store(true, Ordering::SeqCst);
+        held.rollback().await
+    };
+    let (decided, ended) = tokio::join!(decides, ends);
+    ended?;
+    assert_eq!(decided?, None);
+    let decided = hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
+    assert_eq!(decided.agent, Agent::Same);
     Ok(())
 }
 
@@ -200,7 +274,7 @@ async fn another_account_person_or_model_gets_another_agent() -> Result<()> {
             ..order(policy(), HostOnly)
         };
         let next = hosts.next_with(&first, order).await?;
-        let decided = hosts.two.decide_agent(&next, now).await?.unwrap();
+        let decided = hosts.two.decide_agent(&next, now, STAYS).await?.unwrap();
         match expected {
             None => assert_eq!(decided.agent, Agent::Same),
             Some(why) => {
@@ -254,13 +328,13 @@ async fn a_long_conversation_ends() -> Result<()> {
         hosts.one.log(&first, &lines(most - 1)).await?;
         hosts.over(&first, Ending::Stopped).await?;
         let second = hosts.next(&first).await?;
-        let decided = hosts.one.decide_agent(&second, ME).await?.unwrap();
+        let decided = hosts.one.decide_agent(&second, ME, STAYS).await?.unwrap();
         assert_eq!(decided.agent, Agent::Same);
         hosts.works(&second).await?;
         hosts.one.log(&second, &lines(1 + more)).await?;
         hosts.over(&second, Ending::Stopped).await?;
         let third = hosts.next(&second).await?;
-        let decided = hosts.one.decide_agent(&third, ME).await?.unwrap();
+        let decided = hosts.one.decide_agent(&third, ME, STAYS).await?.unwrap();
         assert_eq!(decided.agent, expected, "{more}");
     }
     Ok(())
@@ -271,12 +345,12 @@ async fn a_long_conversation_ends() -> Result<()> {
 async fn only_whoever_worked_goes_on() -> Result<()> {
     let hosts = Hosts::open().await?;
     let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
-    hosts.one.decide_agent(&first, ME).await?.unwrap();
+    hosts.one.decide_agent(&first, ME, STAYS).await?.unwrap();
     hosts.one.name_conversation(&first, "talk-1").await?;
     hosts.one.conversation_asks_for(&first, "big").await?;
     hosts.over(&first, Ending::Failed).await?;
     let second = hosts.next(&first).await?;
-    let decided = hosts.one.decide_agent(&second, ME).await?;
+    let decided = hosts.one.decide_agent(&second, ME, STAYS).await?;
     assert_eq!(why(decided), Why::NotKept);
     hosts.works(&second).await?;
     hosts.over(&second, Ending::Asked).await?;
@@ -284,17 +358,17 @@ async fn only_whoever_worked_goes_on() -> Result<()> {
     // This one never got as far as an agent, so nothing changed.
     let third = hosts.next(&second).await?;
     hosts.over(&third, Ending::Failed).await?;
-    let decided = hosts.one.decide_agent(&third, ME).await?;
+    let decided = hosts.one.decide_agent(&third, ME, STAYS).await?;
     assert_eq!(decided, None, "it is over");
     let fourth = hosts.next(&third).await?;
-    let decided = hosts.one.decide_agent(&fourth, ME).await?.unwrap();
+    let decided = hosts.one.decide_agent(&fourth, ME, STAYS).await?.unwrap();
     assert_eq!(decided.agent, Agent::Same);
     assert_eq!(decided.conversation.unwrap().began, 2);
 
     // This one was to go on and never got to Orchard. The next one would fail in the same way.
     hosts.over(&fourth, Ending::Failed).await?;
     let fifth = hosts.next(&fourth).await?;
-    let decided = hosts.one.decide_agent(&fifth, ME).await?;
+    let decided = hosts.one.decide_agent(&fifth, ME, STAYS).await?;
     assert_eq!(why(decided), Why::Stuck);
     Ok(())
 }
@@ -304,7 +378,7 @@ async fn only_whoever_worked_goes_on() -> Result<()> {
 async fn nobody_takes_the_place_of_another_in_a_run_that_is_to_end() -> Result<()> {
     let hosts = Hosts::open().await?;
     let (_, next) = hosts.second().await?;
-    hosts.one.decide_agent(&next, ME).await?.unwrap();
+    hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
     let held = hosts.raw.begin_with("BEGIN IMMEDIATE").await?;
     let closes = AtomicBool::new(false);
     let is_to_end = || closes.load(Ordering::SeqCst);
@@ -329,7 +403,7 @@ async fn a_conversation_without_an_id_or_a_person_is_left() -> Result<()> {
     for (has_id, expected) in [(false, Why::NotKept), (true, Why::UnknownPerson)] {
         let hosts = Hosts::open().await?;
         let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
-        hosts.one.decide_agent(&first, ME).await?.unwrap();
+        hosts.one.decide_agent(&first, ME, STAYS).await?.unwrap();
         if has_id {
             hosts.one.name_conversation(&first, "talk-1").await?;
             hosts.one.person_is_unknown(&first).await?;
@@ -338,7 +412,7 @@ async fn a_conversation_without_an_id_or_a_person_is_left() -> Result<()> {
         hosts.one.conversation_asks_for(&first, "big").await?;
         hosts.over(&first, Ending::Stopped).await?;
         let next = hosts.next(&first).await?;
-        let decided = hosts.one.decide_agent(&next, ME).await?;
+        let decided = hosts.one.decide_agent(&next, ME, STAYS).await?;
         assert_eq!(why(decided), expected);
     }
     Ok(())
@@ -351,7 +425,7 @@ async fn only_a_brief_that_surely_arrived_is_known_there() -> Result<()> {
     for (given, arrived) in [(true, false), (true, true), (false, true)] {
         let hosts = Hosts::open().await?;
         let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
-        hosts.one.decide_agent(&first, ME).await?.unwrap();
+        hosts.one.decide_agent(&first, ME, STAYS).await?.unwrap();
         hosts.one.name_conversation(&first, "talk-1").await?;
         hosts.one.conversation_asks_for(&first, "big").await?;
         if given {
@@ -368,7 +442,7 @@ async fn only_a_brief_that_surely_arrived_is_known_there() -> Result<()> {
         // A sweep that read this run before its end was proven comes too late.
         hosts.two.brief_may_be_gone(&first).await?;
         let next = hosts.next(&first).await?;
-        let decided = hosts.one.decide_agent(&next, ME).await?;
+        let decided = hosts.one.decide_agent(&next, ME, STAYS).await?;
         if given {
             let decided = decided.unwrap();
             assert_eq!(decided.agent, Agent::Same);
@@ -377,7 +451,7 @@ async fn only_a_brief_that_surely_arrived_is_known_there() -> Result<()> {
             hosts.one.brief_may_be_gone(&next).await?;
             hosts.over(&next, Ending::Stopped).await?;
             let third = hosts.next(&next).await?;
-            let decided = hosts.one.decide_agent(&third, ME).await?.unwrap();
+            let decided = hosts.one.decide_agent(&third, ME, STAYS).await?.unwrap();
             assert_eq!(decided.agent, Agent::Same);
             assert!(!decided.conversation.unwrap().has_brief);
         } else {
@@ -396,7 +470,7 @@ async fn the_model_that_was_asked_for_goes_on() -> Result<()> {
     hosts.one.conversation_asks_for(&first, "helper").await?;
     hosts.over(&first, Ending::Stopped).await?;
     let next = hosts.next(&first).await?;
-    let decided = hosts.one.decide_agent(&next, ME).await?.unwrap();
+    let decided = hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
     assert_eq!(decided.agent, Agent::Same);
     assert_eq!(decided.conversation.unwrap().model.as_deref(), Some("big"));
     // Nobody goes on without knowing it.
@@ -404,7 +478,7 @@ async fn the_model_that_was_asked_for_goes_on() -> Result<()> {
     let third = hosts.next(&next).await?;
     let unknown = "UPDATE conversations SET model=NULL";
     sqlx::query(unknown).execute(&hosts.raw).await?;
-    let decided = hosts.one.decide_agent(&third, ME).await?;
+    let decided = hosts.one.decide_agent(&third, ME, STAYS).await?;
     assert_eq!(why(decided), Why::UnknownModel);
     Ok(())
 }
@@ -421,7 +495,7 @@ async fn whoever_had_no_connection_can_still_go_on() -> Result<()> {
     ] {
         let hosts = Hosts::open().await?;
         let (_, next) = hosts.second().await?;
-        hosts.one.decide_agent(&next, ME).await?.unwrap();
+        hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
         let end = hosts
             .one
             .end_run_for(&next, Ending::Failed, Some(reason), "", None);
@@ -429,7 +503,7 @@ async fn whoever_had_no_connection_can_still_go_on() -> Result<()> {
         hosts.one.confirm_stopped(&next).await?;
         hosts.one.set_aside(&next, None).await?;
         let third = hosts.next(&next).await?;
-        let decided = hosts.one.decide_agent(&third, ME).await?.unwrap();
+        let decided = hosts.one.decide_agent(&third, ME, STAYS).await?.unwrap();
         assert_eq!(decided.agent, expected, "{reason:?}");
     }
     Ok(())
@@ -449,7 +523,7 @@ async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Resul
         None,
         "undecided"
     );
-    hosts.one.decide_agent(&next, ME).await?.unwrap();
+    hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
     let process = |group| Process {
         group,
         started: "then".into(),
@@ -463,7 +537,7 @@ async fn a_new_agent_starts_once_in_the_place_of_one_that_did_nothing() -> Resul
     let new = a.or(b);
     assert_eq!(new.clone().unwrap().conversation.unwrap().began, 2);
     assert_eq!(why(new), Why::Stuck);
-    assert!(!hosts.one.goes_on_in_one(&next).await?);
+    assert_eq!(hosts.one.known(&next).await?, None);
     // Its process gets the place of the one that is gone, and no other one after that.
     assert!(hosts.one.record_process(&next, &process(8)).await?);
     assert!(!hosts.one.record_process(&next, &process(9)).await?);
@@ -477,7 +551,7 @@ async fn whoever_reached_orchard_or_may_still_run_is_never_replaced() -> Result<
     for before in ["reached", "left", "over"] {
         let hosts = Hosts::open().await?;
         let (_, next) = hosts.second().await?;
-        hosts.one.decide_agent(&next, ME).await?.unwrap();
+        hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
         match before {
             "reached" => {
                 let row = "INSERT INTO reached(space,phase,generation) VALUES ('home','build',2)";
@@ -531,7 +605,8 @@ async fn data_of_number_56_gets_conversations() -> Result<()> {
     let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
     hosts.over(&first, Ending::Stopped).await?;
     let next = hosts.next(&first).await?;
-    let before = "DROP TABLE conversations; ALTER TABLE runs DROP COLUMN conversation;
+    let before = "DROP TABLE conversations; ALTER TABLE runs DROP COLUMN conversation_in;
+        ALTER TABLE runs DROP COLUMN read_step; ALTER TABLE runs DROP COLUMN conversation;
         ALTER TABLE runs DROP COLUMN new_agent; ALTER TABLE deletions DROP COLUMN conversations;
         PRAGMA user_version = 56;";
     sqlx::raw_sql(before).execute(&hosts.raw).await?;
@@ -540,14 +615,237 @@ async fn data_of_number_56_gets_conversations() -> Result<()> {
         .fetch_one(&hosts.raw)
         .await?;
     assert_eq!(version, orchard_store::VERSION);
-    let decided = host.decide_agent(&next, ME).await?;
+    let decided = host.decide_agent(&next, ME, STAYS).await?;
     assert_eq!(why(decided), Why::NotKept);
     host.name_conversation(&next, "talk-1").await?;
     host.read_its_brief(&next).await?;
     host.conversation_asks_for(&next, "big").await?;
     hosts.over(&next, Ending::Stopped).await?;
     let third = hosts.next(&next).await?;
-    let decided = host.decide_agent(&third, ME).await?.unwrap();
+    let decided = host.decide_agent(&third, ME, STAYS).await?.unwrap();
     assert_eq!(decided.agent, Agent::Same);
+    Ok(())
+}
+
+impl Hosts {
+    /// The task of [`PHASE`] gets another step, `fix`, and one agent does both.
+    async fn with_two_steps() -> Result<Self> {
+        let hosts = Self::open().await?;
+        hosts.one.ready("home", PHASE).await?;
+        let steps = "UPDATE phases SET part_of='Build', shares_agent=1;
+            INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
+                part_of,shares_agent)
+            SELECT space,'fix',project,task,2,'Fix','','',0,'[\"implement\"]','Build',1 FROM phases";
+        sqlx::raw_sql(steps).execute(&hosts.raw).await?;
+        Ok(hosts)
+    }
+
+    /// Only such a step goes on without an accepted result, and those are not what these cases are about.
+    async fn without_a_step_before(&self) -> Result<()> {
+        let alone = "UPDATE phases SET position=3 WHERE id='build';
+            UPDATE phases SET position=1 WHERE id='fix'";
+        sqlx::raw_sql(alone).execute(&self.raw).await?;
+        Ok(())
+    }
+
+    /// As the store does it at the owner's tap. What allows one is not what these cases are about.
+    async fn begins_the_next_step(&self) -> Result<Worker> {
+        for start in [
+            "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+                VALUES ('home','fix',1,'active',0,0)",
+            "INSERT INTO runs(space,phase,generation,account,publication,base,started_at)
+                SELECT space,'fix',1,account,publication,base,started_at FROM runs
+                WHERE phase='build' AND generation=1",
+        ] {
+            sqlx::query(start).execute(&self.raw).await?;
+        }
+        Ok(Worker {
+            space: "home".into(),
+            phase: "fix".into(),
+            generation: 1,
+        })
+    }
+}
+
+/// A conversation goes over to the next step as a whole, and what it holds of that step is its own thing.
+#[tokio::test]
+async fn one_conversation_holds_the_steps_of_a_phase() -> Result<()> {
+    let hosts = Hosts::with_two_steps().await?;
+    let first = hosts.first().await?;
+    assert!(
+        hosts.one.last_is_over(&first).await?,
+        "nobody was before it"
+    );
+    hosts
+        .one
+        .end_run(&first, Ending::Finished, "", None)
+        .await?;
+    let next = hosts.begins_the_next_step().await?;
+    assert!(!hosts.two.last_is_over(&next).await?);
+    hosts.one.confirm_stopped(&first).await?;
+    hosts.one.set_aside(&first, None).await?;
+    assert!(hosts.two.last_is_over(&next).await?);
+
+    let decided = hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
+    assert_eq!(decided.agent, Agent::Same);
+    let its = decided.conversation.unwrap();
+    assert_eq!((&*its.phase, its.began), (PHASE, 1));
+    let known = hosts.one.known(&next).await?.unwrap();
+    assert!(!known.this_step, "it never read about it");
+    assert!(known.runs.contains(&(PHASE.into(), 1)));
+    assert!(hosts.finished().await?.is_empty());
+
+    // The first one is over, and nobody who comes now takes the conversation from the second.
+    let again = hosts.next(&first).await?;
+    let decided = hosts.two.decide_agent(&again, ME, STAYS).await?;
+    assert_eq!(why(decided), Why::NotOver);
+    assert!(hosts.finished().await?.is_empty(), "a run is still in it");
+    Ok(())
+}
+
+/// What surely arrived of one step says nothing about another one, and once any of them did, the agent has the
+/// design.
+#[tokio::test]
+async fn a_step_is_known_once_its_brief_surely_arrived() -> Result<()> {
+    for (first_arrived, reaches, arrives) in [
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+        (false, true, false),
+        (false, true, true),
+    ] {
+        let hosts = Hosts::with_two_steps().await?;
+        let first = hosts.first().await?;
+        if !first_arrived {
+            let given = "UPDATE conversations SET brief='given'";
+            sqlx::query(given).execute(&hosts.raw).await?;
+        }
+        hosts.over(&first, Ending::Finished).await?;
+        let next = hosts.begins_the_next_step().await?;
+        let decided = hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
+        assert_eq!(decided.conversation.unwrap().has_brief, first_arrived);
+        let known = hosts.one.known(&next).await?.unwrap();
+        assert!(!known.this_step && !known.began_step);
+
+        if reaches {
+            hosts.one.reach(&next).await?;
+            hosts.one.read_its_brief(&next).await?;
+        }
+        if arrives {
+            hosts.one.brief_arrived(&next).await?;
+        }
+        hosts.over(&next, Ending::Stopped).await?;
+        hosts.without_a_step_before().await?;
+        let last = hosts.next(&next).await?;
+        let decided = hosts.one.decide_agent(&last, ME, STAYS).await?.unwrap();
+        assert_eq!(decided.agent, Agent::Same);
+        let has_brief = decided.conversation.unwrap().has_brief;
+        assert_eq!(has_brief, first_arrived || arrives);
+        let known = hosts.one.known(&last).await?.unwrap();
+        assert_eq!(known.began_step, reaches);
+        assert_eq!(known.this_step, arrives);
+        assert_eq!(known.skills.contains("implement"), arrives);
+        let brief: String = sqlx::query_scalar("SELECT brief FROM conversations")
+            .fetch_one(&hosts.raw)
+            .await?;
+        assert_eq!(brief == "arrived", first_arrived, "only of its own step");
+
+        // Its tool shortens it, and nothing of any step is certain any more.
+        hosts.one.brief_may_be_gone(&last).await?;
+        hosts.over(&last, Ending::Stopped).await?;
+        let after = hosts.next(&last).await?;
+        let decided = hosts.one.decide_agent(&after, ME, STAYS).await?.unwrap();
+        assert_eq!(decided.agent, Agent::Same);
+        assert!(!decided.conversation.unwrap().has_brief);
+    }
+    Ok(())
+}
+
+/// Its tool could not go on with the conversation of the step before. One that did nothing makes room for a
+/// new one, in the same run or in the next.
+#[tokio::test]
+async fn a_step_that_could_not_go_on_gets_a_new_agent() -> Result<()> {
+    for at_once in [true, false] {
+        let hosts = Hosts::with_two_steps().await?;
+        let first = hosts.first().await?;
+        hosts.over(&first, Ending::Finished).await?;
+        let next = hosts.begins_the_next_step().await?;
+        let decided = hosts.one.decide_agent(&next, ME, STAYS).await?.unwrap();
+        assert_eq!(decided.agent, Agent::Same);
+        if at_once {
+            let new = hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?;
+            assert_eq!(new.clone().unwrap().conversation.unwrap().phase, "fix");
+            assert_eq!(why(new), Why::Stuck);
+            assert_eq!(
+                hosts.one.begin_anew(&next, Why::Stuck, ME, STAYS).await?,
+                None
+            );
+            continue;
+        }
+        hosts.over(&next, Ending::Failed).await?;
+        hosts.without_a_step_before().await?;
+        let last = hosts.next(&next).await?;
+        assert_eq!(
+            why(hosts.one.decide_agent(&last, ME, STAYS).await?),
+            Why::Stuck
+        );
+    }
+    Ok(())
+}
+
+/// The table says so itself, whatever a workflow or a program that writes to it says.
+#[tokio::test]
+async fn a_review_shares_its_agent_with_nobody() -> Result<()> {
+    let hosts = Hosts::with_two_steps().await?;
+    for wrong in [
+        "UPDATE phases SET review=1 WHERE id='fix'",
+        "UPDATE phases SET part_of=NULL WHERE id='fix'",
+    ] {
+        assert!(sqlx::query(wrong).execute(&hosts.raw).await.is_err());
+    }
+    let own = "UPDATE phases SET shares_agent=0, review=1 WHERE id='fix'";
+    sqlx::query(own).execute(&hosts.raw).await?;
+    let first = hosts.first().await?;
+    hosts.over(&first, Ending::Finished).await?;
+    let review = hosts.begins_the_next_step().await?;
+    let nowhere = "UPDATE runs SET conversation_in='build' WHERE phase='fix'";
+    assert!(
+        sqlx::query(nowhere).execute(&hosts.raw).await.is_err(),
+        "which one?"
+    );
+    let decided = hosts.one.decide_agent(&review, ME, STAYS).await?.unwrap();
+    assert_eq!(decided.agent, Agent::First);
+    assert_eq!(decided.conversation.unwrap().phase, "fix");
+    assert_eq!(hosts.one.known(&review).await?, None);
+    Ok(())
+}
+
+/// Data of the version before knew no phases of several steps. A task from then keeps an agent for each, and
+/// its conversations go on.
+#[tokio::test]
+async fn data_from_before_phases_keeps_an_agent_for_each_step() -> Result<()> {
+    let hosts = Hosts::open().await?;
+    let (_, next) = hosts.second().await?;
+    let before = format!(
+        "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
+        ALTER TABLE phases DROP COLUMN part_of; ALTER TABLE runs DROP COLUMN conversation_in;
+        ALTER TABLE runs DROP COLUMN read_step; PRAGMA user_version = {};",
+        orchard_store::VERSION - 1
+    );
+    sqlx::raw_sql(&before).execute(&hosts.raw).await?;
+    let place = hosts.dir.path().join("orchard.db");
+    let host = Host::open(&place).await?;
+    let version: i64 = sqlx::query_scalar("PRAGMA user_version")
+        .fetch_one(&hosts.raw)
+        .await?;
+    assert_eq!(version, orchard_store::VERSION);
+    let kept: (Option<String>, bool) =
+        sqlx::query_as("SELECT part_of, shares_agent FROM phases WHERE id='build'")
+            .fetch_one(&hosts.raw)
+            .await?;
+    assert_eq!(kept, (None, false));
+    let decided = host.decide_agent(&next, ME, STAYS).await?.unwrap();
+    assert_eq!(decided.agent, Agent::Same);
+    assert!(decided.conversation.unwrap().has_brief);
     Ok(())
 }

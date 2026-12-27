@@ -1,14 +1,15 @@
 use std::{
+    collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
 };
 
 use orchard_core::document::{PROTECTED, protected_name};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IgnoredAny};
 
 use crate::{
-    Checked, Invalid, Loaded, a_word, an_object, check_format, check_line, check_list, check_name,
-    check_version, distinct, ensure,
+    Checked, Invalid, Loaded, UNKNOWN_FIELD, a_word, an_object, check_format, check_line,
+    check_list, check_name, check_version, distinct, ensure,
     files::{Folder, MISSING},
     load_all, not_null, object, objects, quote, real, same_name, unopened, words,
 };
@@ -18,7 +19,8 @@ const REQUIRED: usize = 3;
 
 const MOST_SKILLS: usize = 64;
 const MOST_WORKFLOWS: usize = 32;
-const MOST_PHASES: usize = 12;
+/// In all phases together.
+const MOST_STEPS: usize = 12;
 
 /// Text that is ready to hand out. Later changes on disk do not reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,14 +52,17 @@ pub struct Workflow {
     pub name: String,
     pub description: String,
     pub design_template: String,
-    /// Who should approve the design. Like [`Phase::accept`], only a suggestion.
+    /// Who should approve the design. Like [`Step::accept`], only a suggestion.
     #[serde(
         default,
         deserialize_with = "an_object",
         skip_serializing_if = "Option::is_none"
     )]
     pub design: Option<Design>,
-    pub phases: Vec<Phase>,
+    /// In the order of the work, whatever phase each belongs to. Tasks from before there were phases
+    /// call it this way too.
+    #[serde(rename = "phases")]
+    pub steps: Vec<Step>,
 }
 
 /// Who says yes or no where work waits for that. See decision 012.
@@ -101,21 +106,36 @@ pub enum Need {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Phase {
+pub struct Step {
     pub name: String,
+    /// The phase that it belongs to. `None` in a workflow that is a flat list, where each step has an
+    /// agent of its own. Only a snapshot has it. A file puts the step inside its phase.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub phase: Option<String>,
+    /// Set to true for a step in the middle of a phase that the agent of the phase must not do.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub own_agent: Option<bool>,
     pub purpose: String,
     pub read_only: bool,
     pub skills: Vec<String>,
-    /// What has to be shown before the phase can end.
+    /// What has to be shown before the step can end.
     pub proof: String,
-    /// The earlier phases whose results its worker gets. `None` means all of them.
+    /// The earlier steps whose results its worker gets. `None` means all of them.
     #[serde(
         default,
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
     pub earlier_results: Option<Vec<String>>,
-    /// Set to true for the independent review of what earlier phases changed.
+    /// Set to true for the independent review of what earlier steps changed.
     #[serde(
         default,
         deserialize_with = "not_null",
@@ -132,6 +152,17 @@ pub struct Phase {
     pub accept: Option<Accept>,
 }
 
+impl Step {
+    pub fn is_review(&self) -> bool {
+        self.review == Some(true)
+    }
+
+    /// True if the agent of its phase does it, in the conversation of that phase.
+    pub fn shares_agent(&self) -> bool {
+        self.phase.is_some() && !self.is_review() && self.own_agent != Some(true)
+    }
+}
+
 /// Everything a task needs from a workflow. Save it with the task and never look at the pack
 /// again, so a new version of the pack cannot change work that has begun.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,7 +171,7 @@ pub struct Snapshot {
     pub pack: String,
     pub pack_version: String,
     pub workflow: Workflow,
-    /// The skills its phases name, with their text.
+    /// The skills its steps name, with their text.
     pub skills: Vec<Skill>,
 }
 
@@ -159,14 +190,30 @@ struct PackFile {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WorkflowFile {
+#[serde(bound = "E: Deserialize<'de>")]
+struct WorkflowFile<E> {
     version: String,
     name: String,
     description: String,
     #[serde(default, deserialize_with = "an_object")]
     design: Option<Design>,
     #[serde(deserialize_with = "objects")]
-    phases: Vec<Phase>,
+    phases: Vec<E>,
+}
+
+/// Only shows which of the two forms an entry has.
+#[derive(Deserialize)]
+struct EitherForm {
+    #[serde(default, deserialize_with = "not_null")]
+    steps: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhaseFile {
+    name: String,
+    #[serde(deserialize_with = "objects")]
+    steps: Vec<Step>,
 }
 
 pub fn load_packs(folders: &[PathBuf]) -> Loaded<Pack> {
@@ -253,8 +300,8 @@ impl Pack {
     pub fn snapshot(&self, workflow: &str) -> Option<Snapshot> {
         let workflow = self.workflows.iter().find(|w| w.id == workflow)?;
         let named = |skill: &&Skill| {
-            let mut phases = workflow.phases.iter();
-            phases.any(|phase| phase.skills.contains(&skill.name))
+            let mut steps = workflow.steps.iter();
+            steps.any(|step| step.skills.contains(&skill.name))
         };
         Some(Snapshot {
             pack: self.name.clone(),
@@ -332,8 +379,7 @@ fn load_workflow(folder: &Folder, pack: &PackFile, name: &str) -> Result<Workflo
         format!("{inside}/workflow.json"),
         format!("{inside}/design.md"),
     );
-    let file: WorkflowFile = object(&folder.text(&recipe)?)
-        .and_then(|file| check_workflow(&file, &pack.skills).map(|()| file))
+    let (file, steps) = read_workflow(&folder.text(&recipe)?, &pack.skills)
         .map_err(|why| folder.invalid(&recipe, why))?;
     let design_template = folder.text(&design)?;
     check_design(&design_template).map_err(|why| folder.invalid(&design, why))?;
@@ -344,24 +390,113 @@ fn load_workflow(folder: &Folder, pack: &PackFile, name: &str) -> Result<Workflo
         description: file.description,
         design_template,
         design: file.design,
-        phases: file.phases,
+        steps,
     })
 }
 
-fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
+/// The file, and the steps of all its phases.
+fn read_workflow(
+    text: &str,
+    skills: &[String],
+) -> Result<(WorkflowFile<EitherForm>, Vec<Step>), String> {
+    let file: WorkflowFile<EitherForm> = object(text)?;
+    let grouped = file.phases.iter().filter(|one| one.steps.is_some()).count();
+    let (steps, places) = match grouped {
+        0 => {
+            let steps = object::<WorkflowFile<Step>>(text)?.phases;
+            steps.iter().try_for_each(not_named)?;
+            // A flat list calls its steps phases, as it always did.
+            let places = (1..=steps.len()).map(|number| format!("phase {number}"));
+            (steps, places.collect())
+        }
+        all if all == file.phases.len() => {
+            in_order(object::<WorkflowFile<PhaseFile>>(text)?.phases)?
+        }
+        _ => {
+            return Err(
+                "phases mixes entries with steps and entries without. Give each its steps, or \
+                        none"
+                    .into(),
+            );
+        }
+    };
+    check_workflow(&file, &steps, &places, skills)?;
+    Ok((file, steps))
+}
+
+/// The steps of all phases, and what the reasons call each.
+fn in_order(phases: Vec<PhaseFile>) -> Result<(Vec<Step>, Vec<String>), String> {
+    let names: Vec<_> = phases.iter().map(|phase| phase.name.clone()).collect();
+    check_list("phases", &names, MOST_STEPS)?;
+    let (mut steps, mut places) = (Vec::new(), Vec::new());
+    for (phase, number) in phases.into_iter().zip(1..) {
+        check_line(&format!("name of phase {number}"), &phase.name, 60)?;
+        check_phase(&phase.steps).map_err(|why| format!("phase {number} {why}"))?;
+        for (step, at) in phase.steps.into_iter().zip(1..) {
+            not_named(&step)?;
+            places.push(format!("step {at} of phase {number}"));
+            steps.push(Step {
+                phase: Some(phase.name.clone()),
+                ..step
+            });
+        }
+    }
+    Ok((steps, places))
+}
+
+/// Only a snapshot says at the step where it belongs.
+fn not_named(step: &Step) -> Checked {
+    ensure(step.phase.is_none(), || format!("{UNKNOWN_FIELD} 'phase'"))
+}
+
+/// Who does a step has to be clear from the file alone.
+fn check_phase(steps: &[Step]) -> Checked {
+    let Some(first) = steps.first() else {
+        return Err("has no steps".into());
+    };
+    ensure(first.own_agent.is_none(), || {
+        "begins with a step that has ownAgent. Its first step begins the agent of the phase anyway"
+            .into()
+    })?;
+    ensure(!first.is_review() || steps.len() == 1, || {
+        "begins with a review, and nobody goes on from a review. Give the review a phase of its own"
+            .into()
+    })?;
+    ensure(
+        !(steps.iter()).any(|step| step.is_review() && step.own_agent.is_some()),
+        || {
+            "has ownAgent on a review. A review always has an agent of its own, so leave it out"
+                .into()
+        },
+    )
+}
+
+fn check_workflow(
+    file: &WorkflowFile<EitherForm>,
+    steps: &[Step],
+    places: &[String],
+    skills: &[String],
+) -> Checked {
     check_version(&file.version)?;
     check_line("name", &file.name, 60)?;
     check_line("description", &file.description, 1024)?;
-    ensure(!file.phases.is_empty(), || "phases is empty".into())?;
-    let names: Vec<_> = file.phases.iter().map(|phase| phase.name.clone()).collect();
-    check_list("phases", &names, MOST_PHASES)?;
-    for (position, phase) in file.phases.iter().enumerate() {
-        check_line("phase name", &phase.name, 60)?;
-        let field = |field| format!("{field} of phase {}", position + 1);
-        check_line(&field("purpose"), &phase.purpose, 2000)?;
-        check_line(&field("proof"), &phase.proof, 1000)?;
-        check_list(&field("skills"), &phase.skills, MOST_SKILLS)?;
-        if let Some(missing) = phase.skills.iter().find(|s| !skills.contains(s)) {
+    ensure(!steps.is_empty(), || "phases is empty".into())?;
+    let names: Vec<_> = steps.iter().map(|step| step.name.clone()).collect();
+    let all = match steps[0].phase {
+        Some(_) => "steps of all phases",
+        None => "phases",
+    };
+    check_list(all, &names, MOST_STEPS)?;
+    // What the agent of the phase has done or was told, by place.
+    let mut known = BTreeSet::new();
+    for (position, step) in steps.iter().enumerate() {
+        let place = &places[position];
+        check_line(&format!("name of {place}"), &step.name, 60)?;
+        let field = |field| format!("{field} of {place}");
+        check_line(&field("purpose"), &step.purpose, 2000)?;
+        check_line(&field("proof"), &step.proof, 1000)?;
+        check_list(&field("skills"), &step.skills, MOST_SKILLS)?;
+        if let Some(missing) = step.skills.iter().find(|s| !skills.contains(s)) {
             let field = field("skills");
             return Err(format!(
                 "{field} holds {}, which this pack does not list",
@@ -369,36 +504,72 @@ fn check_workflow(file: &WorkflowFile, skills: &[String]) -> Checked {
             ));
         }
         let earlier = field("earlierResults");
-        let wanted = phase.earlier_results.as_deref().unwrap_or_default();
-        check_list(&earlier, wanted, MOST_PHASES)?;
+        let wanted = step.earlier_results.as_deref().unwrap_or_default();
+        check_list(&earlier, wanted, MOST_STEPS)?;
         if let Some(missing) = wanted.iter().find(|w| !names[..position].contains(w)) {
             return Err(format!(
-                "{earlier} holds {}, which is not an earlier phase",
-                quote(missing, "")
+                "{earlier} holds {}, which is not an earlier {}",
+                quote(missing, ""),
+                word_for(step)
             ));
         }
-        let changes = |phase: &Phase| !phase.read_only;
-        let last_change = file.phases[..=position].iter().rposition(changes);
-        ensure(phase.review != Some(false), || {
+        let begins = position == 0 || steps[position - 1].phase != step.phase;
+        if begins {
+            known.clear();
+        }
+        if step.shares_agent() {
+            let is_told = |at: &usize| match &step.earlier_results {
+                Some(wanted) => wanted.contains(&names[*at]),
+                None => true,
+            };
+            ensure(known.iter().all(is_told), || {
+                format!(
+                    "{earlier} leaves out a result that the agent of this phase knows already. Name \
+                     it too, or give the step ownAgent"
+                )
+            })?;
+            known.extend((0..position).filter(is_told));
+            known.insert(position);
+        }
+        ensure(step.own_agent != Some(false), || {
+            format!("{} is false. Leave it out", field("ownAgent"))
+        })?;
+        ensure(step.own_agent.is_none() || step.phase.is_some(), || {
+            format!(
+                "{} is only for a step inside a phase. In a flat list each has an agent of its own",
+                field("ownAgent")
+            )
+        })?;
+        let changes = |step: &Step| !step.read_only;
+        let last_change = steps[..=position].iter().rposition(changes);
+        ensure(step.review != Some(false), || {
             format!("{} is false. Leave it out", field("review"))
         })?;
         ensure(
-            phase.review.is_none() || last_change.is_some_and(|at| at < position),
+            step.review.is_none() || last_change.is_some_and(|at| at < position),
             || {
-                let review = field("review");
-                format!("{review} needs a readOnly phase after one that may change files")
+                let (review, kind) = (field("review"), word_for(step));
+                format!("{review} needs a readOnly {kind} after one that may change files")
             },
         )?;
-        if let Some(accept) = &phase.accept {
-            let since = &file.phases[last_change.unwrap_or(0)..=position];
-            check_accept(accept, since.iter().any(|phase| phase.review.is_some()))
-                .map_err(|why| format!("accept of phase {} {why}", position + 1))?;
+        if let Some(accept) = &step.accept {
+            let since = &steps[last_change.unwrap_or(0)..=position];
+            check_accept(accept, since.iter().any(|step| step.review.is_some()))
+                .map_err(|why| format!("accept of {place} {why}"))?;
         }
     }
     Ok(())
 }
 
-/// `reviewed` is true if a phase that is marked as the review came after the last change.
+/// What a reason calls a step, so that the writer of a flat list finds their own word again.
+fn word_for(step: &Step) -> &'static str {
+    match step.phase {
+        Some(_) => "step",
+        None => "phase",
+    }
+}
+
+/// `reviewed` is true if a step that is marked as the review came after the last change.
 fn check_accept(accept: &Accept, reviewed: bool) -> Checked {
     let needs = match (&accept.needs, accept.decides) {
         (None, Decides::Owner) => return Ok(()),
@@ -412,7 +583,7 @@ fn check_accept(accept: &Accept, reviewed: bool) -> Checked {
     ensure(!twice, || "names one of its needs twice".into())?;
     ensure(
         reviewed || !needs.contains(&Need::IndependentReview),
-        || "needs independent_review, but no phase after the last change has review".into(),
+        || "needs independent_review, but nothing after the last change has review".into(),
     )
 }
 

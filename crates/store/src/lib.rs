@@ -70,7 +70,7 @@ pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use contained::Change;
-pub use conversations::{Conversation, Now, WhoGoesOn};
+pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
 pub use copy::{
     NotStopped, copy_data, data_number, end_what_was_allowed, not_stopped, now_on_the_clock,
     on_the_clock,
@@ -666,6 +666,20 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "deletions",
             "conversations",
             "TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(conversations))",
+        ),
+        ("runs", "conversation_in", "TEXT CHECK (conversation_in IS NULL OR (conversation_in <> phase AND conversation IS NOT NULL AND conversation > 0))"),
+        (
+            "runs",
+            "read_step",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (read_step IN (0, 1))",
+        ),
+        // A task from before keeps an agent for each of its steps.
+        ("phases", "part_of", "TEXT"),
+        (
+            "phases",
+            "shares_agent",
+            "INTEGER NOT NULL DEFAULT 0
+                CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
     ] {
         let there: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")

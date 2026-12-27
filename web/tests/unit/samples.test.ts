@@ -42,12 +42,18 @@ const common = {
   [paths.read.initiatives]: sample("host/InitiativeSummary"), [paths.read.artifacts]: [],
 };
 
+/** What the page of a task waits for. */
+const readByTask = (task: Task) => [
+  paths.read.task(task.id), paths.read.projects, paths.read.accounts, paths.read.inbox,
+  ...task.phaseDetails.flatMap(({ run }) => (run ? [paths.read.models(run.accountId)] : [])),
+];
+
 for (const name of tasks) {
   test(`${name} is drawn`, async () => {
     const task = sample(name) as Task;
     for (const phase of task.phaseDetails) {
       const html = await draw("Task", "TaskPage", { id: task.id, params: new URLSearchParams({ phase: phase.id }) },
-        [paths.read.task(task.id), paths.read.projects, paths.read.accounts, paths.read.inbox], { ...common, [paths.read.task(task.id)]: task });
+        readByTask(task), { ...common, [paths.read.task(task.id)]: task });
       assert.match(html, /<h1/);
       assert.match(html, /aria-label="The way of this task"/);
       if (task.stage === "open") assert.match(html, /aria-current="step"/);
@@ -89,7 +95,7 @@ test("a question is said to be the worker's own only while the Lead changed no w
   const [asked] = task.requests;
   const says = async (requests: HelpRequest[]) => {
     const html = await draw("Task", "TaskPage", { id: task.id, params: new URLSearchParams({ phase: asked!.phaseId }) },
-      [paths.read.task(task.id), paths.read.projects, paths.read.accounts, paths.read.inbox], { ...common, [paths.read.task(task.id)]: { ...task, requests } });
+      readByTask(task), { ...common, [paths.read.task(task.id)]: { ...task, requests } });
     assert.ok(html.includes(asked!.ask), "the question is there");
     return /The (Lead|worker) asks/.exec(html)?.[0];
   };
