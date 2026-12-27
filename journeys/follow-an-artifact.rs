@@ -1247,12 +1247,31 @@ async fn data_from_41_keeps_what_was_done_outside() -> Result<()> {
 #[tokio::test]
 async fn data_from_56_learns_what_an_artifact_contains() -> Result<()> {
     let (desk, raw, ids) = merged("c1").await?;
+    // The one that was sent last was merged first, and the repository told so then.
+    let mine = task_of(&desk, "home", "write").await?;
+    desk.ready("home", "read").await?;
+    let other = task_of(&desk, "home", "read").await?;
+    sent(&raw, &other, "s2", 1).await?;
+    merge(&desk, "s2", 1, "c2").await?;
+    for (task, at) in [(&mine, 20), (&other, 10)] {
+        sqlx::query(
+            "INSERT INTO words(space,task,source,name,point,reached,result,at,read_at,proof)
+            VALUES('home',?,'repository','','merged',1,'r1',?,1,'main has it')",
+        )
+        .bind(task)
+        .bind(at)
+        .execute(&raw)
+        .await?;
+    }
     let old = "ALTER TABLE artifacts DROP COLUMN contains;
         ALTER TABLE sendings DROP COLUMN merge; PRAGMA user_version = 56";
     sqlx::raw_sql(old).execute(&raw).await?;
     let host = Host::open(&desk.dir.path().join("orchard.db")).await?;
     let there = host.artifact("home", &ids.artifact).await?.unwrap();
     assert_eq!(there.artifact.contains, None);
+    let order = sqlx::query_scalar("SELECT id FROM sendings ORDER BY merge");
+    let order: Vec<String> = order.fetch_all(&raw).await?;
+    assert_eq!(order, ["s2", "s1"]);
     let look = with(Contains::No);
     assert_eq!(see(&host, "home", &ids.artifact, 2, &look).await?, 0);
     let look = with(Contains::Yes);
@@ -1670,6 +1689,8 @@ async fn a_change_that_a_look_left_out_keeps_its_last_answer() -> Result<()> {
     };
     assert_eq!(order().await?, ["c2", "c3", "c1"]);
     // To see the same merge again makes it no newer one.
+    let other_row = "UPDATE sendings SET as_sent=0 WHERE id='s3'";
+    sqlx::query(other_row).execute(&raw).await?;
     merge(&desk, "s3", 3, "c3").await?;
     assert_eq!(order().await?, ["c2", "c3", "c1"]);
 
@@ -1714,9 +1735,42 @@ async fn a_finished_task_is_looked_at_until_its_change_is_there() -> Result<()> 
     desk.see(&ids, 180 * DAY, &with(Contains::Yes)).await?;
     assert_eq!(looks(181 * DAY).await?, 1, "it can still be taken back");
     assert_eq!(looks(188 * DAY).await?, 0);
+    // A newer merge of it came there too, and a look has no room for the older one.
+    let task = task_of(&desk, "home", "write").await?;
+    sent(&raw, &task, "s2", 2).await?;
+    merge(&desk, "s2", 2, "c2").await?;
+    assert_eq!(looks(188 * DAY).await?, 1);
+    let first_of = async || {
+        let all = desk.changes_for("home", &ids.artifact).await?;
+        Ok::<_, sqlx::Error>(all[0].version.clone())
+    };
+    let newer = |is| Letter {
+        contains: Some(vec![("c2", is)]),
+        ..first()
+    };
+    desk.see(&ids, 188 * DAY, &newer(Contains::No)).await?;
+    assert_eq!(first_of().await?, "c2");
+    assert_eq!(looks(200 * DAY).await?, 1);
+    desk.see(&ids, 200 * DAY, &newer(Contains::Yes)).await?;
+    // It was asked, and nobody can tell now, so its older yes is not enough.
+    let unclear = |is: &str| {
+        let set = "UPDATE artifacts SET contains=json_set(contains,'$[0].is','";
+        format!("{set}{is}')")
+    };
+    sqlx::query(&unclear("cannot_tell")).execute(&raw).await?;
+    assert_eq!(looks(208 * DAY).await?, 1);
+    sqlx::query(&unclear("yes")).execute(&raw).await?;
+    assert_eq!(looks(208 * DAY).await?, 0, "the older one had its yes");
+    // One that never had it gets its turn before those that had.
+    let never = "UPDATE artifacts SET contains=json_set(contains,'$[1].last',json('false'))";
+    sqlx::query(never).execute(&raw).await?;
+    assert_eq!((&*first_of().await?, looks(208 * DAY).await?), ("c1", 1));
+    let had = "UPDATE artifacts SET contains=json_set(contains,'$[1].last',json('true'))";
+    sqlx::query(had).execute(&raw).await?;
+    assert_eq!(looks(208 * DAY).await?, 0);
     // Nobody can read the yes any more, so nobody says it.
     let kind = letters("files");
-    let look = desk.begin_look("home", &ids.artifact, 188 * DAY).await?;
+    let look = desk.begin_look("home", &ids.artifact, 208 * DAY).await?;
     let failed = Seen::Unknown("No answer.", None);
     let kept = desk.keep_look(
         "home",
@@ -1724,7 +1778,7 @@ async fn a_finished_task_is_looked_at_until_its_change_is_there() -> Result<()> 
         look.unwrap(),
         &kind,
         failed,
-        188 * DAY,
+        208 * DAY,
     );
     kept.await?;
     assert_eq!(looks(400 * DAY).await?, 1);

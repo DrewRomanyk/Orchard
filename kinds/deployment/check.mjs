@@ -238,6 +238,14 @@ const TESTS = {
     assert.deepEqual(await answers(github, folder, sha(3)), ["runs", "yes"]);
     github.deploy(sha(4), "FAILURE");
     assert.deepEqual(await answers(github, folder, sha(3)), ["failed", "cannot_tell"]);
+    // The one before the one that was taken back is too old as well.
+    const back = new GitHub();
+    back.deploy(sha(3), "SUCCESS");
+    for (let at = 0; at < 299; at++) back.deploy(sha(1), "QUEUED");
+    const four = back.deploy(sha(4), "SUCCESS");
+    assert.deepEqual(await answers(back, folder, sha(3)), ["runs", "yes"]);
+    back.say(four, "INACTIVE");
+    assert.deepEqual(await answers(back, folder, sha(3), sha(4)), ["unknown", "cannot_tell", "cannot_tell"]);
   },
 
   async "two pages of two moments tell nothing that was never so"(folder) {
@@ -265,6 +273,25 @@ const TESTS = {
     assert.deepEqual(await answers(github, folder, sha(3)), ["failed", "cannot_tell"]);
     github.say(one, "QUEUED");
     assert.deepEqual(await answers(github, folder, sha(3)), ["unknown", "cannot_tell"]);
+    const again = new GitHub();
+    const first = again.deploy(sha(1), "SUCCESS");
+    again.deploy(sha(3), "SUCCESS");
+    for (const state of ["IN_PROGRESS", "FAILURE", "QUEUED", "INACTIVE"]) {
+      again.say(first, state);
+      assert.equal((await answers(again, folder, sha(3)))[1], "cannot_tell", state);
+    }
+    again.deploy(sha(4), "SUCCESS");
+    assert.deepEqual(await answers(again, folder, sha(3)), ["runs", "yes"]);
+    const other = new GitHub();
+    other.deploy(sha(3), "SUCCESS");
+    const job = other.deploy(sha(1));
+    job.task = "deploy:migrations";
+    other.say(job, "QUEUED");
+    assert.deepEqual(await answers(other, folder, sha(3)), ["runs", "yes"]);
+    for (const state of ["IN_PROGRESS", "FAILURE", "QUEUED"]) {
+      other.say(job, state);
+      assert.equal((await answers(other, folder, sha(3)))[1], "cannot_tell", state);
+    }
   },
 
   async "what was there before the one that was taken back"(folder) {
@@ -287,6 +314,13 @@ const TESTS = {
     lost.deploy(sha(3), "INACTIVE");
     lost.say(lost.deploy(sha(4), "SUCCESS"), "INACTIVE");
     assert.deepEqual(await answers(lost, folder, sha(3), sha(4)), ["taken_back", "cannot_tell", "no"]);
+    // GitHub still calls an older one active, and that says nothing about the one between.
+    const kept = new GitHub();
+    const [, between, newest] = [1, 3, 4].map((at) => { const one = kept.deploy(sha(at)); kept.say(one, "SUCCESS", { keeps: true }); return one; });
+    kept.say(between, "INACTIVE");
+    assert.deepEqual(await answers(kept, folder, sha(3)), ["runs", "yes"]);
+    kept.say(newest, "INACTIVE");
+    assert.deepEqual(await answers(kept, folder, sha(3), sha(4)), ["taken_back", "cannot_tell", "no"]);
     // The same commit was there twice, and only the second time was taken back.
     const twice = new GitHub();
     twice.deploy(sha(3), "SUCCESS");
@@ -371,18 +405,18 @@ const FAULTS = [
   ["one that succeeds late does not hide a newer one", "runs.mjs", "if (!(one.created < later.created)) return false;", ""],
   ["one that succeeds late does not hide a newer one", "look.mjs", "if (!without) return", "if (withIt) return"],
   ["one that succeeds late does not hide a newer one", "runs.mjs", " && !active.some(({ success }) => success > one.success)", ""],
-  ["several active ones, of which a later one surely took the place", "runs.mjs", "let runs = left(active)", "let runs = active"],
+  ["several active ones, of which a later one surely took the place", "runs.mjs", ": left(active);", ": active;"],
   ["several active ones, of which a later one surely took the place", "runs.mjs", "every(({ commit }) => commit === top.commit)", "every((one) => one === top)"],
   ["one that is under way, or failed, or says nothing", "runs.mjs", '["open", "silent", "failed", "unclear"].includes(is)', '["open", "silent", "unclear"].includes(is)'],
   ["one that is under way, or failed, or says nothing", "runs.mjs", '["open", "silent", "failed", "unclear"].includes(is)', '["open", "failed", "unclear"].includes(is)'],
   ["one that is under way, or failed, or says nothing", "runs.mjs", '["open", "silent", "failed", "unclear"].includes(is)', '["silent", "failed", "unclear"].includes(is)'],
   ["one that is under way, or failed, or says nothing", "runs.mjs", '["open", "silent", "failed", "unclear"].includes(is)', '["open", "silent", "failed"].includes(is)'],
-  ["one that waits for somebody has changed nothing", "runs.mjs", '.includes(state)) ? "unclear" : "waits"', '.includes(state)) ? "unclear" : "unclear"'],
-  ["one that waits for somebody has changed nothing", "runs.mjs", '["INACTIVE", ...NEVER_BEGAN].includes(state)) ? "waits" : "failed"', '["INACTIVE"].includes(state)) ? "waits" : "failed"'],
-  ["one that succeeded and is deployed anew can be on its way out", "runs.mjs", '.includes(state)) ? "unclear" : "waits"', '.includes(state)) ? "waits" : "waits"'],
+  ["one that waits for somebody has changed nothing", "runs.mjs", 'one.is = waits ? "waits" : isPlain', "one.is = isPlain"],
+  ["one that waits for somebody has changed nothing", "runs.mjs", 'states.every(({ state }) => ["INACTIVE", ...NEVER_BEGAN]', "states.every(({ state }) => NEVER_BEGAN"],
+  ["one that succeeded and is deployed anew can be on its way out", "runs.mjs", ' && states.every(({ state }) => ["INACTIVE", ...NEVER_BEGAN].includes(state));', ";"],
   ["one that succeeded and is deployed anew can be on its way out", "runs.mjs", "return one.said < later.created;", "return true;"],
-  ["old ones that lost their history", "runs.mjs", 'if (cut || states.every(({ state }) => state === "INACTIVE")) return "unclear";', ""],
-  ["old ones that lost their history", "runs.mjs", 'states.find(({ state }) => state !== "INACTIVE")', "states[0]"],
+  ["old ones that lost their history", "runs.mjs", 'cut || states.every(({ state }) => state === "INACTIVE") ? "unclear" : "failed"', '"failed"'],
+  ["old ones that lost their history", "runs.mjs", 'const last = states.find(({ state }) => state !== "INACTIVE")', "const last = states[0]"],
   ["something else than a deployment of this place", "runs.mjs", 'has("unclear").length ? undefined : away', "away"],
   ["something else than a deployment of this place", "runs.mjs", 'task === "deploy" && ', ""],
   ["a commit that GitHub does not know any more", "look.mjs", "if (is === undefined) return", "if (false) return"],
@@ -393,14 +427,17 @@ const FAULTS = [
   ["more than one page of deployments", "look.mjs", "if (hasNextPage && count < MOST)", "if (false)"],
   ["more than one page of deployments", "look.mjs", "isCut: pages.at(-1).deployments.pageInfo.hasNextPage", "isCut: false"],
   ["more than one page of deployments", "look.mjs", "cursors.slice(0, -1)", "cursors"],
-  ["one that is too old to be read can have ended last", "runs.mjs", "isCut && once[0]?.id !== ended", "false"],
-  ["one that is too old to be read can have ended last", "runs.mjs", "isCut && once[0]?.id !== ended", "isCut"],
+  ["one that is too old to be read can have ended last", "runs.mjs", 'isCut && (once[0]?.id !== ended || once[0].is !== "active")', "false"],
+  ["one that is too old to be read can have ended last", "runs.mjs", 'isCut && (once[0]?.id !== ended || once[0].is !== "active")', "isCut"],
+  ["one that is too old to be read can have ended last", "runs.mjs", ' || once[0].is !== "active"', ""],
   ["one that is too old to be read can have ended last", "look.mjs", "if (isHidden) return", "if (false) return"],
   ["one that is too old to be read can have ended last", "runs.mjs", " && !maybe.some(({ id }) => id === ended)", ""],
   ["two pages of two moments tell nothing that was never so", "look.mjs", "if (!isDeepStrictEqual(again, pages.slice(0, -1))) continue;", ""],
-  ["one that failed and waits again can still have left a part", "runs.mjs", 'cut || !states.every(({ state }) => ["INACTIVE", ...NEVER_BEGAN].includes(state)) ? "unclear"', 'cut || success ? "unclear"'],
+  ["one that failed and waits again can still have left a part", "runs.mjs", 'const waits = !cut && states.some(', "const waits = states.length > 0 && NEVER_BEGAN.includes(states[0].state) || states.some("],
+  ["one that failed and waits again can still have left a part", "runs.mjs", 'states.find(({ state }) => state !== "INACTIVE").state === "SUCCESS" ? "withdrawn" : "unclear"', '"withdrawn"'],
   ["what was there before the one that was taken back", "runs.mjs", "!others.some((later) => replaces(later, one))", "one === others[0]"],
   ["what was there before the one that was taken back", "runs.mjs", "[...others, ...lost]", "others"],
+  ["what was there before the one that was taken back", "runs.mjs", "...active, ...before(away, once, deployments)", "...active, ...(active.length ? [] : before(away, once, deployments))"],
   ["a place that is gone, and one that nobody may see", "look.mjs", "if (!node.environment) throw", "if (false) throw"],
   ["a place that is gone, and one that nobody may see", "main.mjs", "unknown: message,", "gone: message,"],
   ["a place that is gone, and one that nobody may see", "look.mjs", "if (node.deployments.nodes.some((one) => !one?.statuses)) throw", "if (false) throw"],

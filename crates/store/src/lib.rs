@@ -193,7 +193,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// too, because the Host copies the data only before it goes to another number. What
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. Whoever is
 /// merged takes the next free number.
-pub const VERSION: i64 = 60;
+pub const VERSION: i64 = 61;
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -416,6 +416,14 @@ impl Store {
         Ok(changed.rows_affected() == 1)
     }
 }
+
+/// The number of each merge, from when Orchard heard of it. If nobody told it, from when it was sent.
+const MERGES_SO_FAR: &str = "UPDATE sendings SET merge=known.number FROM (
+        SELECT s.rowid AS row, row_number() OVER (ORDER BY coalesce(
+            (SELECT max(w.at) FROM words w WHERE w.space=s.space AND w.task=s.task
+                AND w.point='merged' AND w.reached=1), s.at), s.rowid) AS number
+        FROM sendings s WHERE s.merged_as IS NOT NULL) AS known
+    WHERE sendings.rowid=known.row";
 
 /// Bring data from an earlier version up to this one, as a whole or not at all. Data of this
 /// version stays as it is. The error for a newer one is a [`Error::Configuration`] that says
@@ -692,6 +700,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                     "UPDATE artifact_actions SET read=1 WHERE state NOT IN ('asks','running')",
                 )
                 .await?;
+            }
+            if (table, column) == ("sendings", "merge") {
+                // The repository told about each merge once, and that stayed.
+                tx.execute(MERGES_SO_FAR).await?;
             }
             if (table, column) == ("threads_away", "until") {
                 // A run that began after that can have failed without a word, and nobody would see it.

@@ -18,7 +18,9 @@ function read({ databaseId, commitOid, createdAt, task, latestEnvironment, statu
   };
   const cut = statuses.totalCount > states.length;
   const isPlain = task === "deploy" && latestEnvironment?.toLowerCase() === place.toLowerCase();
-  one.is = isPlain ? sort(one, states, cut) : NEVER_BEGAN.includes(now) ? "waits" : "unclear";
+  // One that began once and waits again can have left something there.
+  const waits = !cut && states.some(({ state }) => NEVER_BEGAN.includes(state)) && states.every(({ state }) => ["INACTIVE", ...NEVER_BEGAN].includes(state));
+  one.is = waits ? "waits" : isPlain ? sort(one, states, cut) : "unclear";
   return one;
 }
 
@@ -26,12 +28,10 @@ function sort({ now, success }, states, cut) {
   if (now === undefined) return "silent";
   if (now === "SUCCESS") return "active";
   if (now === "INACTIVE") {
-    if (success) return "withdrawn";
-    if (cut || states.every(({ state }) => state === "INACTIVE")) return "unclear";
-    return states.every(({ state }) => ["INACTIVE", ...NEVER_BEGAN].includes(state)) ? "waits" : "failed";
+    // What it said after its last success can have changed something there.
+    if (success) return states.find(({ state }) => state !== "INACTIVE").state === "SUCCESS" ? "withdrawn" : "unclear";
+    return cut || states.every(({ state }) => state === "INACTIVE") ? "unclear" : "failed";
   }
-  // One that began once and waits again can have left something there.
-  if (NEVER_BEGAN.includes(now)) return cut || !states.every(({ state }) => ["INACTIVE", ...NEVER_BEGAN].includes(state)) ? "unclear" : "waits";
   if (now === "IN_PROGRESS" || now === "PENDING") return "open";
   return now === "FAILURE" || now === "ERROR" ? "failed" : "unclear";
 }
@@ -57,7 +57,8 @@ function before(gone, once, deployments) {
 
 /**
  * `ended` is the ID of the one that ended last of all, and `isCut` says that there are older ones than `all`. One of
- * those can be there only if it ended after the newest success, because each deployment here was created later.
+ * those can be there only if it ended after the newest success, because each deployment here was created later, or if
+ * the newest success is away.
  *
  * `runs` are those that are there now, and nobody knows which one if they differ. `maybe` are others that can have
  * changed something there since. `sure` is false if nobody says that one of `runs` is there.
@@ -65,7 +66,7 @@ function before(gone, once, deployments) {
 export function whatRuns(all, place, isCut, ended) {
   const deployments = all.map((one) => read(one, place));
   const once = deployments.filter(({ is }) => is === "active" || is === "withdrawn").sort(bySuccess);
-  const isHidden = isCut && once[0]?.id !== ended;
+  const isHidden = isCut && (once[0]?.id !== ended || once[0].is !== "active");
   const left = (some) => some.filter((one) => !once.some((later) => replaces(later, one)));
 
   const active = once.filter(({ is }) => is === "active");
@@ -76,9 +77,7 @@ export function whatRuns(all, place, isCut, ended) {
   // Any other success makes it inactive, also one of a mere migration. Then it can still be there.
   const takenBack = has("unclear").length ? undefined : away;
   // Somebody took the newest one away. What was there before may be back, and nobody says so.
-  let runs = left(active);
-  if (takenBack) runs = active.length ? active : before(takenBack, once, deployments);
-  else if (away) runs = [away, ...active];
+  const runs = away ? [...new Set([...(takenBack ? [] : [away]), ...active, ...before(away, once, deployments)])] : left(active);
   const sure = !isHidden && !away && runs.length > 0;
   const top = away ?? runs[0];
   // Without a word about these nobody can name the one that is there.

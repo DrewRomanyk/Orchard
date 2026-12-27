@@ -29,7 +29,7 @@ GitHub has no "this runs now", so everything that could be there counts:
 
 It is a **yes** if one is there for sure and everything that could be there has the change. It is a **no** if nothing of that has it. Everything else is **cannot tell**: a commit that GitHub does not know any more, a history of its own, an account that may not read the code. The time is never a reason.
 
-**A look reads the newest 300 deployments.** An older one can still end after all of them. GitHub names the one that ended last (`latestCompletedDeployment`), so if there are more than 300, there is an answer only while that one is among those read and succeeded. Several pages are read twice, because two pages of two moments could show together what was never so.
+**A look reads the newest 300 deployments.** An older one can still end after all of them. GitHub names the one that ended last (`latestCompletedDeployment`), so if there are more than 300, there is an answer only while that one is among those read, succeeded and was not taken back. Several pages are read twice, because two pages of two moments could show together what was never so.
 
 **What it cannot see:**
 
