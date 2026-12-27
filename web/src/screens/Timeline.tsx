@@ -97,8 +97,10 @@ function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undef
   const account = accounts?.find(({ id }) => id === run.accountId);
   return (
     <PanelLink panel={panelOf("talk", phase)} className={STRIP}>
-      <span className="max-w-full min-w-0 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={accountName(accounts, run.accountId)} />}</span>
-      {isRunning(phase) && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-working" />}
+      <span className="flex max-w-full min-w-0 items-center gap-2">
+        <span className="min-w-0 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={accountName(accounts, run.accountId)} />}</span>
+        {isRunning(phase) && <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-working" />}
+      </span>
       <End>Conversation</End>
     </PanelLink>
   );
