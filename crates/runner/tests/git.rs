@@ -7,7 +7,7 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use common::{Desk, branch, fingerprint, git, phase};
@@ -16,6 +16,10 @@ use orchard_runner::{
     Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox, Upstream,
     author, park, remove,
 };
+
+/// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
+/// Host wait less.
+const SHOWN_BY: Duration = Duration::from_secs(7);
 
 fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
     match result {
@@ -2559,7 +2563,9 @@ fn a_lost_answer_is_looked_for() {
     // It was not opened. The commit is there, and the next try goes on from it.
     let there = There::new();
     there.gh("echo '[]' > all; echo 'gh: Bad (HTTP 502)' >&2; exit 1");
+    let began = Instant::now();
     let half = there.send().unwrap_err();
+    assert!(began.elapsed() >= SHOWN_BY, "GitHub had too little time");
     assert_eq!(half.got, got(Known::Yes, Known::Maybe));
     assert!(half.why.contains("HTTP 502"), "{half:?}");
     // It can still arrive, so an empty look says nothing before some time has passed.
@@ -3121,8 +3127,10 @@ fn a_later_commit_goes_onto_the_open_pull_request() {
     fs::write(there.path("head"), main.trim()).unwrap();
     for state in ["open", "closed"] {
         fs::write(there.path("state"), state).unwrap();
+        let began = Instant::now();
         let half = (there.desk.project).ask_for(&there.one, Got::NOTHING, || Ok(()));
         let half = half.unwrap_err();
+        assert!(began.elapsed() >= SHOWN_BY, "GitHub had too little time");
         assert_eq!(half.got, got(Known::Yes, Known::Maybe), "{half:?}");
         assert!(half.why.contains("does not show"), "{half:?}");
         assert_eq!(look(false).unwrap().got, half.got);

@@ -357,6 +357,9 @@ mod tests {
         assert_eq!(on(&["".into(), at("first")]), None);
         assert_eq!(on(&["bin".into(), at("first")]), None);
         assert_eq!(on(&[at("first"), "bin".into()]), Some(at("first/it")));
+
+        let git = Git::at(dir.path()).command();
+        assert!(Path::new(git.get_program()).is_absolute(), "{git:?}");
     }
 
     #[test]
