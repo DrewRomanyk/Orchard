@@ -11,6 +11,8 @@ const LONGEST_SIDE: i64 = 20_000;
 const MOST_PIXELS: i64 = 40_000_000;
 
 const MOST_COLUMNS: usize = 30;
+/// More than a chart has room for, and a browser takes long to draw them.
+const MOST_DRAWN: usize = 2000;
 
 const TYPES: &str = "PNG, JPEG, WebP, GIF, MP4, WebM, Markdown, CSV, JSON and HTML";
 
@@ -317,6 +319,13 @@ pub fn can_draw(chart: &Chart, file: &Looked) -> Result<(), String> {
         return Err("Only a CSV can have a `chart`.".into());
     }
     let rows = table(text)?;
+    if rows.len() - 1 > MOST_DRAWN {
+        return Err(format!(
+            "A chart can have at most {MOST_DRAWN} rows, and this table has {}. Attach one that \
+             sums them up.",
+            rows.len() - 1
+        ));
+    }
     let column = |name: &str| {
         let all = rows[0].iter().position(|one| one == name);
         all.ok_or_else(|| format!("The table has no column {name:?} for the chart."))

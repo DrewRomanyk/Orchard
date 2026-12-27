@@ -161,6 +161,30 @@ test("whatever a worker writes into it stays text", async ({ page, orchard }) =>
   await audit(page);
 });
 
+test("what cannot be drawn takes only its own place, and the decision stays", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-late-build");
+  const [pair, table, , data] = everyWay(phase.result!.commit);
+  // The Host never sends such a chart. It stands for any fault of ours while something is drawn.
+  phase.evidence = [{ ...table!, chart: { kind: "bar", x: "Saves", y: null as unknown as string[] } }, pair!, data!];
+  await orchard.open("tasks/t-late");
+  await expect(part(page)).toContainText("Orchard cannot show this.");
+  await expect.poll(() => widths(page)).toEqual([1120, 1120]);
+  await expect(dock(page).getByRole("button", { name: "Ask for changes" })).toBeVisible();
+});
+
+test("a table of many rows and data of another form are shown at once", async ({ page, orchard }) => {
+  const [phase] = orchard.mock.phase("t-late-build");
+  const all = everyWay(phase.result!.commit);
+  const table = all.find((one) => one.file?.sort === "table")!, data = all.find((one) => one.file?.sort === "data")!;
+  phase.evidence = [{ ...table, chart: { kind: "bar", x: "a", y: ["b"] } }, data];
+  const deep = `${"[".repeat(120)}${"1,".repeat(50_000)}1${"]".repeat(120)}`;
+  const files: Record<number, string> = { [table.file!.id]: `a,b\n${"1,1\n".repeat(200_000)}`, [data.file!.id]: deep };
+  await page.route(/\/api\/evidence\/\d+$/, (route) => route.fulfill({ contentType: "text/plain; charset=utf-8", body: files[Number(route.request().url().split("/").at(-1))]! }));
+  await orchard.open("tasks/t-late");
+  await expect(part(page).getByRole("img", { name: "b by a" })).toBeVisible();
+  await expect(part(page).locator("pre")).toContainText("[[[[1,1,1");
+});
+
 test("only what was shown of this very commit counts, and something new has to be read first", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [phase] = mock.phase("t-late-build");
@@ -177,7 +201,8 @@ test("only what was shown of this very commit counts, and something new has to b
   await expect(dock(page)).toContainText("the worker’s claims");
   await expect(accept).toHaveAttribute("aria-disabled", "true");
   // What it was accepted by stays, also once a newer commit is there.
-  phase.evidence = [{ ...pair!, current: false }, other];
+  const earlier = { ...table!, claim: "Shown for the result before", current: false, resultId: "r-before" };
+  phase.evidence = [{ ...pair!, current: false, resultId: phase.result!.id }, other, earlier];
   phase.result!.decision = { kind: "accepted", by: "Drew", at: "2026-12-21T09:00:00Z" };
   phase.status = "done";
   mock.changed(["t-late"], []);

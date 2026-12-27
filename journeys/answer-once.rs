@@ -1170,6 +1170,63 @@ async fn one_save_holds_only_so_much_evidence() -> Result<()> {
     Ok(())
 }
 
+/// The next worker goes on from the save of the one before, and can show things of it too.
+#[tokio::test]
+async fn what_is_shown_of_a_save_that_was_taken_over_counts_too() -> Result<()> {
+    let team = Team::open().await?;
+    let phase = &team.phases[0];
+    let first = team.start(phase).await?;
+    team.one.save(&first, saving(0, "c0")).await?;
+    team.stopped(&first, Ending::Failed).await?;
+    let next = team.resume(phase).await?.worker;
+    let shows = async |claim: &str, size| {
+        let file = FileShown {
+            name: "now.mp4".into(),
+            format: "mp4".into(),
+            hash: claim.into(),
+            size,
+            width: None,
+            height: None,
+        };
+        let evidence = NewEvidence {
+            claim,
+            file: Some(&file),
+            ..NewEvidence::default()
+        };
+        team.one.attach(&next, evidence).await
+    };
+    assert_eq!(shows("a", MOST_SHOWN).await?, Attached::Done);
+    assert_eq!(shows("b", 1).await?, Attached::TooLarge);
+    assert!(team.one.shows_file("a").await?);
+    assert!(!team.one.shows_file("b").await?);
+    Ok(())
+}
+
+/// A sent back result keeps what it showed, and the next one with the same commit does not get it.
+#[tokio::test]
+async fn evidence_belongs_to_the_first_result_after_it() -> Result<()> {
+    let team = Team::open().await?;
+    let phase = &team.phases[0];
+    let first = team.start(phase).await?;
+    team.one.save(&first, saving(0, "c0")).await?;
+    let said = |saw| NewEvidence::said("It works", "I ran it", saw);
+    team.one.attach(&first, said("first")).await?;
+    let of = async || -> Result<Vec<Option<String>>> {
+        let evidence = team.phase(phase).await?.evidence.into_iter();
+        Ok(evidence.map(|one| one.result).collect())
+    };
+    assert_eq!(of().await?, [None], "nobody proposed anything yet");
+    let sent_back = team.finish(&first, 1, "c0").await?;
+    assert_eq!(of().await?, [Some(sent_back.clone())]);
+    let no = team.decide(&sent_back, "c0", Verdict::SendBack, "Why?");
+    done(no.await?);
+    let next = team.resume(phase).await?;
+    let accepted = team.finish(&next.worker, next.after, "c0").await?;
+    assert_ne!(accepted, sent_back);
+    assert_eq!(of().await?, [Some(sent_back)]);
+    Ok(())
+}
+
 /// Before 55 evidence was only words, and no result said how to try it.
 #[tokio::test]
 async fn evidence_of_number_54_stays_and_new_one_can_show_a_file() -> Result<()> {

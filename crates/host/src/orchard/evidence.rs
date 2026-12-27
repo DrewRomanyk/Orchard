@@ -1,7 +1,7 @@
 //! What a worker shows of its result. The Host reads each file once and keeps its bytes, so nothing
 //! that happens in the worker's folder later changes what the owner sees.
 
-use std::{fs, io};
+use std::fs;
 
 use orchard_core::RunFor;
 use orchard_store::{Attached, EvidenceView, FileShown, FileView, NewEvidence, Worker as Holder};
@@ -51,6 +51,7 @@ pub(super) fn shown(one: &EvidenceView, panels: &Panels) -> Evidence {
         observed: one.observed.clone(),
         commit: one.commit.clone(),
         current: one.current,
+        result_id: one.result.clone(),
         point: one.point.clone(),
         file: file(&one.file),
         before: file(&one.before),
@@ -98,30 +99,30 @@ impl Orchard {
             }
             _ => None,
         };
-        let evidence = NewEvidence {
-            claim: &new.claim,
-            method: &new.method,
-            observed: &new.observed,
-            point: point.as_deref(),
-            chart: chart.as_deref(),
-            file: file.as_ref().map(|(file, _)| file),
-            before: before.as_ref().map(|(file, _)| file),
-        };
-        let _one = self.attaching.lock().await;
-        let mut written = vec![];
-        for (shown, looked) in [&file, &before].into_iter().flatten() {
-            let (places, hash) = (self.places.clone(), shown.hash.clone());
-            let bytes = looked.bytes.clone();
-            if blocking(move || keep(&places, &hash, &bytes)).await?? {
-                written.push(shown.hash.clone());
+        let (orchard, worker) = (self.clone(), worker.clone());
+        // A worker that hangs up in between would else leave files that nothing names.
+        let work = tokio::spawn(async move {
+            let evidence = NewEvidence {
+                claim: &new.claim,
+                method: &new.method,
+                observed: &new.observed,
+                point: point.as_deref(),
+                chart: chart.as_deref(),
+                file: file.as_ref().map(|(file, _)| file),
+                before: before.as_ref().map(|(file, _)| file),
+            };
+            let _one = orchard.attaching.lock().await;
+            let mut written = vec![];
+            let files = [&file, &before].into_iter().flatten();
+            let attached = (orchard.keep_and_attach(&worker, evidence, files, &mut written)).await;
+            if !matches!(attached, Ok(Attached::Done)) {
+                orchard.forget(written).await;
             }
-        }
-        let attached = self.store.attach(worker, evidence).await?;
-        if attached != Attached::Done {
-            for hash in written {
-                _ = fs::remove_file(self.places.evidence().join(hash));
-            }
-        }
+            attached
+        });
+        let attached = work
+            .await
+            .map_err(|_| refused(Problem::Failed, "Orchard could not finish this."))??;
         match attached {
             Attached::Done => Ok(()),
             Attached::Fenced => Err(super::worker::over()),
@@ -147,6 +148,33 @@ impl Orchard {
                 "The same claim about this save shows something else already, and that stays. Say \
                  in `claim` what is different here.",
             )),
+        }
+    }
+
+    async fn keep_and_attach(
+        &self,
+        worker: &Holder,
+        evidence: NewEvidence<'_>,
+        files: impl Iterator<Item = &(FileShown, Looked)>,
+        written: &mut Vec<String>,
+    ) -> Reply<Attached> {
+        for (shown, looked) in files {
+            let (places, hash) = (self.places.clone(), shown.hash.clone());
+            let bytes = looked.bytes.clone();
+            if blocking(move || keep(&places, &hash, &bytes)).await?? {
+                written.push(shown.hash.clone());
+            }
+        }
+        Ok(self.store.attach(worker, evidence).await?)
+    }
+
+    /// What was written for evidence that did not come about. If nobody can say whether some names
+    /// a file, it stays.
+    async fn forget(&self, written: Vec<String>) {
+        for hash in written {
+            if let Ok(false) = self.store.shows_file(&hash).await {
+                _ = fs::remove_file(self.places.evidence().join(hash));
+            }
         }
     }
 
@@ -232,10 +260,15 @@ fn brief(name: &str) -> String {
 }
 
 /// Whether the file is new.
-fn keep(places: &Places, hash: &str, bytes: &[u8]) -> io::Result<bool> {
+fn keep(places: &Places, hash: &str, bytes: &[u8]) -> Reply<bool> {
     let path = places.evidence().join(hash);
     if fs::read(&path).is_ok_and(|kept| kept == bytes) {
         return Ok(false);
+    }
+    if !orchard_runner::has_room(&places.evidence(), bytes.len() as u64)? {
+        let why = "The disk of this computer is nearly full, so Orchard keeps no more files. Say \
+                   it in your summary.";
+        return Err(refused(Problem::Blocked, why));
     }
     let is_new = !path.exists();
     data::replace(&path, bytes)?;

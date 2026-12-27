@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Component, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "cn";
 import type { Evidence, EvidenceFile } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -57,12 +57,12 @@ function Card({ one, onLarge }: { one: Shows; onLarge: (run?: boolean) => void }
     <li className="flex flex-col overflow-clip rounded-lg border border-border">
       <div className="relative h-58 bg-muted">
         {file.sort === "page" ? (
-          <div className="grid h-full place-content-center"><Button variant="outline" aria-describedby={id} onClick={() => onLarge(true)}>Open the page</Button></div>
+          <BeforeOpening about={id} onOpen={() => onLarge(true)} />
         ) : file.sort === "picture" ? (
           <button type="button" {...open} className="block size-full cursor-zoom-in -outline-offset-2" onClick={() => onLarge()}>
             {one.before ? <Compare now={file} before={one.before} cover /> : <Shown file={file} alt="" className="size-full object-cover object-left-top" />}
           </button>
-        ) : <Inside one={one} />}
+        ) : <Holds key={file.id}><Inside one={one} /></Holds>}
       </div>
       <div className="flex min-h-11 flex-1 items-center gap-2 border-t border-border py-1 pr-1.5 pl-3 text-sm">
         <p id={id} className="line-clamp-2 min-w-0 flex-1" title={plain(claim)}><Inert text={claim} /></p>
@@ -70,6 +70,15 @@ function Card({ one, onLarge }: { one: Shows; onLarge: (run?: boolean) => void }
       </div>
     </li>
   );
+}
+
+/** What cannot be drawn takes only its own place, never the decision beside it. */
+class Holds extends Component<{ children: ReactNode }> {
+  override state = { fell: false };
+  static getDerivedStateFromError() { return { fell: true }; }
+  override render() {
+    return this.state.fell ? <p className="grid size-full place-content-center p-3 text-center text-muted-foreground">Orchard cannot show this.</p> : this.props.children;
+  }
 }
 
 /** What is not a picture, in a card or `large`. */
@@ -157,7 +166,8 @@ function Data({ text, most }: { text: string; most: number }) {
   let value: unknown;
   try { value = JSON.parse(text); } catch { return <Raw text={text} />; }
   const things = Array.isArray(value) && value.length > 0 && value.every(isThing) ? value : isThing(value) ? [value] : undefined;
-  if (!things) return <Raw text={JSON.stringify(value, undefined, 2)} />;
+  // As it is in the file: with a new line for each step inwards, a small file could become a hundred times as large.
+  if (!things) return <Raw text={text} />;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5">
       {things.slice(0, most).map((thing, n) => (
@@ -197,8 +207,8 @@ function Large({ all, one, n, run, onMove, onClose }: { all: Shows[]; one: Shows
             </div>
           ) : file.sort === "page" ? (ran === file.id
             ? <PageFrame address={file.address} name={plain(claim)} />
-            : <div className="grid place-content-center"><Button variant="outline" onClick={() => runs(file.id)}>Open the page</Button></div>
-          ) : raw === file.id ? <RawOf file={file} /> : <Inside one={one} large />}
+            : <BeforeOpening onOpen={() => runs(file.id)} />
+          ) : raw === file.id ? <RawOf file={file} /> : <Holds key={file.id}><Inside one={one} large /></Holds>}
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <div className="grid max-h-28 min-w-0 flex-1 basis-60 gap-0.5 overflow-auto text-sm">
@@ -219,6 +229,14 @@ function Large({ all, one, n, run, onMove, onClose }: { all: Shows[]; one: Shows
     </Dialog>
   );
 }
+
+/** What the frame cannot stop there stands in `contracts/artifact/README.md`. The worker itself can have no network. */
+const BeforeOpening = ({ about, onOpen }: { about?: string; onOpen: () => void }) => (
+  <div className="grid size-full place-content-center justify-items-center gap-2 p-3 text-center">
+    <Button variant="outline" aria-describedby={about} onClick={onOpen}>Open the page</Button>
+    <p className="max-w-80 text-sm text-muted-foreground">An agent wrote it. In Safari a page that is made for it could pass on what it holds.</p>
+  </div>
+);
 
 function RawOf({ file }: { file: EvidenceFile }) {
   const got = useFile(file.id);

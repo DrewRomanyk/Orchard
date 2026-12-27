@@ -271,6 +271,7 @@ pub fn full_phase() -> Phase {
             observed: s("12 passed"),
             commit: s("c1"),
             current: true,
+            result_id: Some(s("r-1")),
             point: Some(s("At night nothing rings.")),
             file: Some(evidence_file(EvidenceSort::Picture)),
             before: Some(evidence_file(EvidenceSort::Page)),

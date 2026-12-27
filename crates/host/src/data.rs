@@ -256,9 +256,14 @@ mod private {
             .create_new(true)
             .mode(0o600)
             .open(&new)?;
-        file.write_all(content.as_ref())?;
-        file.sync_all()?;
-        fs::rename(new, path)
+        let written = (file.write_all(content.as_ref()))
+            .and_then(|()| file.sync_all())
+            .and_then(|()| fs::rename(&new, path));
+        if written.is_err() {
+            // On a full disk what was written so far would only take more of it.
+            _ = fs::remove_file(new);
+        }
+        written
     }
 
     pub fn open_lock(path: &Path) -> io::Result<File> {
@@ -336,6 +341,15 @@ mod tests {
 
     fn mode(path: &Path, mode: u32) {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("kept");
+        fs::create_dir(&path).unwrap();
+        assert!(replace(&path, "Words").is_err());
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
     #[test]

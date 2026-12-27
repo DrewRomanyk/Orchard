@@ -29,7 +29,8 @@
     },
     "method": "cargo test",
     "observed": "12 passed",
-    "point": "At night nothing rings."
+    "point": "At night nothing rings.",
+    "resultId": "r-1"
   },
   {
     "claim": "It works.",

@@ -54,7 +54,7 @@ export function ProofChart({ rows, chart, className }: { rows: string[][]; chart
   const wide = Math.max(0.5, Math.min(24, (band * 0.72 - gap * (series.length - 1)) / series.length));
   const group = wide * series.length + gap * (series.length - 1);
   const leftOf = (n: number, s: number) => x(n) - group / 2 + s * (wide + gap);
-  const longest = Math.min(14, Math.max(...names.map((name) => name.length))) * SIGN + 10;
+  const longest = Math.min(14, names.reduce((most, name) => Math.max(most, name.length), 0)) * SIGN + 10;
   const named = names.reduce<number[]>((all, _, n) => (all.length && x(n) - x(all.at(-1)!) < longest ? all : [...all, n]), []);
   const nearest = (px: number) => places.reduce((best, _, n) => (Math.abs(x(n) - px) < Math.abs(x(best) - px) ? n : best), 0);
   const point = ({ clientX, currentTarget }: { clientX: number; currentTarget: Element }) => look(nearest(clientX - currentTarget.getBoundingClientRect().left));

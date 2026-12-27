@@ -525,6 +525,8 @@ pub struct EvidenceView {
     pub commit: String,
     /// It is about the current save.
     pub current: bool,
+    /// The first result that was proposed with its save.
+    pub result: Option<String>,
 }
 
 /// A file that evidence shows, by its number.
@@ -815,6 +817,12 @@ impl Store {
             .fetch_optional(&self.0)
             .await?;
         row.as_ref().map(FileView::from).transpose()
+    }
+
+    /// Whether any evidence shows a file with these bytes.
+    pub async fn shows_file(&self, hash: &str) -> Result<bool> {
+        let found = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM evidence_files WHERE hash=?)");
+        found.bind(hash).fetch_one(&self.0).await
     }
 
     /// What the owner chose last for the phases of a task: the newest run with a choice of its own,
@@ -1958,7 +1966,9 @@ const CHECKS: &str = "WITH kept AS (SELECT r.phase, c.key AS place, c.value AS i
 
 const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
         SELECT 1 FROM attempt_saves a WHERE a.space=e.space AND a.phase=e.phase
-        AND a.number=e.save) AS current
+        AND a.number=e.save) AS current,
+        (SELECT r.id FROM results r WHERE r.space=e.space AND r.phase=e.phase AND r.save>=e.save
+        ORDER BY r.save, r.generation LIMIT 1) AS result
     FROM evidence e JOIN phase_facts f ON f.space=e.space AND f.phase=e.phase
     JOIN saves s ON s.space=e.space AND s.phase=e.phase AND s.number=e.save
     WHERE e.space=?1 AND f.task=?2 ORDER BY e.id";
@@ -2183,6 +2193,7 @@ impl EvidenceView {
             before: None,
             commit: row.try_get("files")?,
             current: row.try_get("current")?,
+            result: row.try_get("result")?,
         })
     }
 }

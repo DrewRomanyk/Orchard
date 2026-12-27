@@ -1214,6 +1214,8 @@ sent! {
         /// overtaken.
         current: bool,
         ;
+        /// The result that it was made for. Absent until one is proposed.
+        result_id: Id,
         /// The acceptance case that it is about, in the words of the design it was made for.
         point: String,
         file: EvidenceFile,

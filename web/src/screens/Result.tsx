@@ -56,7 +56,7 @@ export function Result({ result, phase, view }: { result: PhaseResult; phase: Ph
         </p>
       )}
       {/* Before anything technical. What an earlier result showed is no proof of this one. */}
-      <Proof evidence={phase.evidence.filter((one) => one.commit === result.commit && (one.current || result.decision))} />
+      <Proof evidence={phase.evidence.filter((one) => one.commit === result.commit && (one.current || (result.decision && one.resultId === result.id)))} />
       <TryIt result={result} phase={phase} view={view} waits={waits} />
       {found.length > 0 && <Findings found={found} phase={phase} commit={result.commit} />}
       {result.gaps.length > 0 && (

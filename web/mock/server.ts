@@ -2870,7 +2870,10 @@ const otherName = (phase: T.Phase) => `${phase.branch!.replace("/", "-")}-${phas
 
 /** What a worker claimed for a result that no longer stands does not count for the next one. */
 function withdraw(phase: T.Phase): void {
-  for (const claim of phase.evidence) claim.current = false;
+  for (const claim of phase.evidence) {
+    if (claim.current && phase.result) claim.resultId = phase.result.id;
+    claim.current = false;
+  }
 }
 
 /** The owner's words are for whoever was on their screen. */

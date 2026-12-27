@@ -35,10 +35,10 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 
 `attach_evidence` takes one file of the worker's folder, and for a picture the one from `before`. The Host reads it once and keeps the bytes with that save, so a file that changes later changes nothing.
 
-- **A file counts only as what it holds.** The end of its name says a type, and the content has to be of that type. An SVG is refused, because it is active content. A page is shown only in the [closed frame of a panel](../artifact/README.md#the-panel), without a network.
+- **A file counts only as what it holds.** The end of its name says a type, and the content has to be of that type. An SVG is refused, because it is active content. A page is shown only in the [closed frame of a panel](../artifact/README.md#the-panel), and only after a tap. The frame has no network, except that in Safari a page made for it [can still send what it holds](../artifact/README.md#the-panel). A worker may have no network of its own, so the page says that beside the button.
 - **No link is followed,** no hard link either, and nothing outside of the folder or in `.git` is read.
 - **`.orchard-proof/` is never saved.** A picture in a save would change the commit that it is a picture of, and all evidence would be outdated.
-- A picture has at most 10 MB, 40 million pixels and 20,000 on a side, a video 30 MB, a page 5 MB, a text 1 MB. A save has at most 50 pieces of evidence, and all files of a run together 200 MB. Orchard never deletes them.
+- A picture has at most 10 MB, 40 million pixels and 20,000 on a side, a video 30 MB, a page 5 MB, a text 1 MB. A save has at most 50 pieces of evidence, and all files of a run together 200 MB, with those of a save that it took over. Orchard never deletes them, and takes none when 2 GB or less would stay free on the disk. A chart has at most 2,000 rows.
 - [tables.json](tables.json) has cases of how a CSV is read. The Host and the page both follow them.
 - What `howToTry` of `finish_phase` says runs nothing. The owner takes it over in the project's settings, see [015](../../docs/decisions/015-try-it.md).
 

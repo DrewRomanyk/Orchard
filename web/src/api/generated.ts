@@ -1300,6 +1300,8 @@ export type Evidence = {
    * overtaken.
    */
   current: boolean,
+  /** The result that it was made for. Absent until one is proposed. */
+  resultId?: string,
   /** The acceptance case that it is about, in the words of the design it was made for. */
   point?: string,
   file?: EvidenceFile,

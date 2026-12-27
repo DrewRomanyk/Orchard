@@ -465,7 +465,7 @@ pub fn read_file(folder: &Path, path: &str, most: u64) -> std::result::Result<Ve
     if !facts.is_file() {
         return Err(NotRead::NotAFile);
     }
-    if std::os::unix::fs::MetadataExt::nlink(&facts) > 1 {
+    if std::os::unix::fs::MetadataExt::nlink(&facts) > 1 || !is_still_named(&file) {
         return Err(NotRead::Link);
     }
     let mut bytes = Vec::new();
@@ -475,6 +475,27 @@ pub fn read_file(folder: &Path, path: &str, most: u64) -> std::result::Result<Ve
         true => Err(NotRead::TooLarge),
         false => Ok(bytes),
     }
+}
+
+/// Whether the name that opened it is still there. Asked after the number of its names was one: then
+/// that one is this. Else a second name of a file elsewhere could be gone by the time they are
+/// counted. A Mac has no such answer, so there only the closed room stands before it.
+#[cfg(target_os = "linux")]
+fn is_still_named(file: &File) -> bool {
+    use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+    let name = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    name.is_ok_and(|name| !name.as_os_str().as_bytes().ends_with(b" (deleted)"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn is_still_named(_: &File) -> bool {
+    true
+}
+
+/// Whether the disk of this folder has so much room and enough besides.
+pub fn has_room(folder: &Path, bytes: u64) -> io::Result<bool> {
+    let disk = rustix::fs::statvfs(folder)?;
+    Ok(disk.f_bavail * disk.f_frsize >= FREE + bytes)
 }
 
 /// Read one step at a time so that no link is ever followed.

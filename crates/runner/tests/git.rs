@@ -638,6 +638,30 @@ fn only_a_plain_file_below_the_folder_is_read() {
     );
 }
 
+/// The worker takes its second name of a file elsewhere away, between the moment the file is opened
+/// and the moment its names are counted. Without the look after that, hundreds of these get through.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_second_name_that_goes_at_once_opens_nothing() {
+    let desk = Desk::new();
+    let secret = desk.root().join("secret.txt");
+    fs::write(&secret, "secret").unwrap();
+    let name = desk.folder.join("now.txt");
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|both| {
+        both.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                fs::hard_link(&secret, &name).unwrap();
+                fs::remove_file(&name).unwrap();
+            }
+        });
+        let read = (0..20_000).filter(|_| read_file(&desk.folder, "now.txt", 9).is_ok());
+        let read = read.count();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(read, 0);
+    });
+}
+
 #[test]
 fn unusual_names_are_saved_and_shown() {
     let names = [

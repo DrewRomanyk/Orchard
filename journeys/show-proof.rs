@@ -32,6 +32,10 @@ struct Shown {
 impl Shown {
     /// What stands in the project once the worker did these steps and proposed its result.
     fn after(steps: &str, finish: &str) -> Self {
+        Self::prepared(steps, finish, |_| {})
+    }
+
+    fn prepared(steps: &str, finish: &str, prepare: impl FnOnce(&Place)) -> Self {
         let place = Place::new();
         place.script("implement", &format!("{SAVED}{steps}{finish}"));
         fs::write(place.scripts().join("before.webp"), BEFORE).unwrap();
@@ -39,6 +43,7 @@ impl Shown {
         let orchard = Orchard::start(&place);
         let project = orchard.add_project_with(&place, &json!([]));
         let task = orchard.add_task(&project, "Quiet hours");
+        prepare(&place);
         orchard.start_phase(&task, BUILD);
         orchard.until_status(&task, BUILD, "result");
         Self {
@@ -175,6 +180,10 @@ const REFUSED: &[(&str, &str)] = &[
         r#""file": "now.webp", "chart": {"kind": "bar", "x": "a", "y": ["b"]}"#,
         "CSV",
     ),
+    (
+        r#""file": "long.csv", "chart": {"kind": "bar", "x": "a", "y": ["b"]}"#,
+        "at most 2000 rows",
+    ),
     (r#""file": "now.webp", "point": 9"#, "has 2 cases"),
     (
         r#""method": "Looked", "observed": "Quiet", "chart": {"kind": "bar", "x": "a", "y": ["b"]}"#,
@@ -202,6 +211,7 @@ write page.png <script>alert(1)</script>
 bring now.webp now.webp
 run node -e fs.writeFileSync('cut.webp',fs.readFileSync('now.webp').subarray(0,20))
 run node -e fs.writeFileSync('large.md','x'.repeat(6e6))
+run node -e fs.writeFileSync('long.csv','a,b\\n'+'1,1\\n'.repeat(2001))
 "
     .to_owned()
         + &calls.collect::<String>();
@@ -220,6 +230,22 @@ run node -e fs.writeFileSync('large.md','x'.repeat(6e6))
     }
     assert_eq!(phase.get("evidence"), Some(&json!([])));
     assert_eq!(shown.kept(), 0, "and Orchard keeps nothing of it");
+}
+
+/// The disk or the database can fail once the bytes are written.
+#[test]
+fn a_file_of_evidence_that_did_not_come_about_goes_again() {
+    let steps = "\
+bring now.webp now.webp
+call attach_evidence {\"claim\": \"It is quiet\", \"file\": \"now.webp\"}
+";
+    let shown = Shown::prepared(steps, FINISH, |place| {
+        let no = "CREATE TRIGGER no_more BEFORE INSERT ON evidence_files
+            BEGIN SELECT raise(ABORT, 'no more'); END";
+        place.rows(no);
+    });
+    assert_eq!(shown.phase().get("evidence"), Some(&json!([])));
+    assert_eq!(shown.kept(), 0);
 }
 
 #[test]

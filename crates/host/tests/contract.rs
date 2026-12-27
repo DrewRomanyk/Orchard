@@ -193,6 +193,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Check", checks().iter().map(json).collect());
     let shown = &full_phase().evidence[0];
     let said = Evidence {
+        result_id: None,
         point: None,
         file: None,
         before: None,
