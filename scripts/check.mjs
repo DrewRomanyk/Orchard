@@ -13,7 +13,7 @@
 //   --joint           several pull requests are joined here, so their own tests are repeated only if that changed them
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { availableParallelism, release } from "node:os";
+import { availableParallelism, constants, release } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -427,7 +427,7 @@ function short(one, said) {
   return `${text}\n\nThis is a part. All of it is in ${file}`;
 }
 
-let stopped = false;
+let stopped;
 function signal(name) {
   for (const { child } of running) {
     try {
@@ -439,7 +439,7 @@ function signal(name) {
 }
 for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(name, () => {
-    stopped = true;
+    stopped = name;
     signal(name);
     setTimeout(() => signal("SIGKILL"), 10_000).unref();
   });
@@ -469,7 +469,8 @@ function end() {
   const wrong = steps.filter(one => one.wrong);
   if (wrong.length > 0) console.log(`\nWrong:\n${wrong.map(one => `  ${one.name}: ${one.wrong}`).join("\n")}`);
   sayLeftOut();
-  process.exitCode = steps.every(one => one.is === "pass") ? 0 : 1;
+  // As a shell says it, so that nobody takes a check that was cut for one that failed.
+  process.exitCode = stopped ? 128 + constants.signals[stopped] : steps.every(one => one.is === "pass") ? 0 : 1;
 }
 
 /** For `join.mjs`, which gives it back with `--after`. */

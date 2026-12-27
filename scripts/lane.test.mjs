@@ -1,7 +1,7 @@
 // node --test scripts/lane.test.mjs
 // What lane.mjs and light do with short jobs, in a home of their own, so never in the lane or the places that others use.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -91,13 +91,15 @@ test("checks of different branches run one after the other, in their order", asy
 });
 
 test("a newer check of a branch replaces the older one, with all that it started, and no other branch", async () => {
-  const other = lane("other", "a", "echo $$ > $HOME/other; sleep 3");
+  const other = lane("other", "a", "echo $$ > $HOME/other; until [ -e $HOME/go ]; do sleep 0.05; done");
   await there("other");
   const waiting = lane("x", "a", "echo ran > $HOME/waiting");
   await until(() => / waits, /.test(waiting.said), "it waits");
   const running = lane("x", "b", "setsid sleep 60 & echo $! > $HOME/left; trap 'exit 0' TERM; echo ran > $HOME/running; while :; do sleep 0.1; done");
   assert.equal(await waiting.ends, 75);
+  assert(lives(other.child.pid), "it does not wait for the one before it");
   assert.match(lastLine(waiting), new RegExp(`x at aaaaaaa: replaced by ${COMMIT.b}`));
+  writeFileSync(file("go"), "");
   assert.equal(await other.ends, 0, other.said);
   await there("running");
   const newest = lane("x", "c", "cat $HOME/left | xargs -I% test ! -e /proc/%");
@@ -123,6 +125,47 @@ test("a check that is killed leaves nothing that runs and no lock", async () => 
   await until(() => !lives(says("left")) && !lives(says("own")), "both are gone");
   const next = lane("y", "b", "true");
   assert.equal(await next.ends, 0, next.said);
+});
+
+test("one that is killed while it waits leaves nobody in the line", async () => {
+  const first = lane("x", "a", "echo ran > $HOME/ran; until [ -e $HOME/go ]; do sleep 0.05; done");
+  await there("ran");
+  const waiting = lane("y", "a", "true");
+  await until(() => / waits, /.test(waiting.said), "it waits");
+  const [lock] = readFileSync(`/proc/${waiting.child.pid}/task/${waiting.child.pid}/children`, "utf8").trim().split(" ");
+  assert.match(readFileSync(`/proc/${lock}/cmdline`, "utf8"), /^flock\0/);
+  waiting.child.kill("SIGKILL");
+  await until(() => !lives(lock), "the end of its lock");
+  assert(lives(first.child.pid));
+});
+
+test("a check ends with whoever holds its input, if it was told to", async () => {
+  const child = spawn(process.execPath, [LANE, "--with-input", "--branch", "x", "--commit", COMMIT.a, "--", "bash", "-c", "echo $$ > $HOME/own; sleep 64"], { env: { ...process.env, HOME: home }, stdio: ["pipe", "ignore", "inherit"] });
+  const ends = new Promise(done => child.on("exit", done));
+  await there("own");
+  child.stdin.destroy();
+  assert.equal(await ends, 76);
+  assert(!lives(says("own")));
+});
+
+test("a check of an ancestor takes the place of no newer one, unless that is gone", async () => {
+  const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.test", "-c", "commit.gpgSign=false", ...args], { cwd: home, encoding: "utf8" }).trim();
+  git("init", "--quiet");
+  const [older, newer] = ["Older", "Newer"].map((text) => {
+    git("commit", "--quiet", "--allow-empty", "--message", text);
+    return git("rev-parse", "HEAD");
+  });
+  const check = (commit, script) => start("env", ["-C", home, process.execPath, LANE, "--branch", "x", "--commit", commit, "--", "bash", "-c", script]);
+  const first = check(newer, "echo ran > $HOME/ran; sleep 64");
+  await there("ran");
+  const late = check(older, "true");
+  assert.equal(await late.ends, 75, late.said);
+  assert.match(lastLine(late), new RegExp(`replaced by ${newer}`));
+  assert(lives(first.child.pid));
+  first.child.kill("SIGKILL");
+  await first.ends;
+  const again = check(older, "true");
+  assert.equal(await again.ends, 0, again.said);
 });
 
 test("a check that somebody stops has no result", async () => {

@@ -1,14 +1,16 @@
 // Runs one whole check at a time on a computer with Linux that agents share, and protects it from them:
 //
-//   node scripts/lane.mjs --branch <name> --commit <sha> -- <command…>
+//   node scripts/lane.mjs --branch <name> --commit <sha> [--with-input] -- <command…>
 //
+// With --with-input it also stops once its input closes, so that it ends with whoever holds that.
 // Its last line says how it ended, and so does its exit code. It needs no terminal, but a systemd that runs for you.
 //   0   passed
 //   75  replaced: somebody started a check of the same branch after this one. That is neither a pass nor a failure.
 //   76  no result: somebody stopped or cut it, or it could not start
 //   and any other is that of the command, which failed
 //
-// Checks of other branches wait in line. A newer one of the same branch stops the older one, also while that waits.
+// Checks of other branches wait in line. A newer one of the same branch stops the older one, also while that waits. The
+// newer one is the one that came later, unless its commit is an ancestor of the other's.
 //
 // The lane has all but the last two processors, which stay free for everybody else. On its own ones
 // others only get what it leaves, because it runs in a systemd scope with a thousand times the weight of what T3 Code
@@ -16,7 +18,7 @@
 // session it makes for itself, so the end finds all of it.
 // Not in the scope is what another service starts, such as `systemd-run` or Docker. No weight holds against what runs
 // outside of your own systemd, and none divides memory or the disk.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, homedir } from "node:os";
@@ -73,7 +75,7 @@ async function end(group) {
   if (!await until(() => inside(group).length === 0, 10)) console.log(`Lane: these did not end, and nothing waits for them:\n${inside(group).map(pid => `  ${named(pid)}`).join("\n")}`);
 }
 
-async function run({ branch, commit, command }) {
+async function run({ branch, commit, withInput, command }) {
   const home = join(homedir(), ".cache/orchard/lane");
   mkdirSync(home, { recursive: true });
   const own = `${process.pid}-${Date.now()}`, from = performance.now();
@@ -89,6 +91,16 @@ async function run({ branch, commit, command }) {
   };
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => stop({ code: NO_RESULT, says: `stopped by ${name}` }));
 
+  if (withInput) process.stdin.on("close", () => stop({ code: NO_RESULT, says: "stopped, because whoever started it is gone" })).on("error", () => {}).resume();
+
+  const there = JSON.parse(read(claim) || "{}");
+  // One that was killed left its claim behind.
+  const isAlive = there.own && read(`/proc/${there.own.split("-")[0]}/cmdline`).includes("lane.mjs");
+  const isOlder = isAlive && there.commit !== commit && spawnSync("git", ["merge-base", "--is-ancestor", commit, there.commit]).status === 0;
+  if (isOlder) {
+    console.log(`Lane: ${what}: replaced by ${there.commit}, which is newer and was there first.`);
+    process.exit(REPLACED);
+  }
   writeFileSync(`${claim}.${own}`, JSON.stringify({ own, commit }));
   renameSync(`${claim}.${own}`, claim);
   const look = () => {
@@ -98,12 +110,14 @@ async function run({ branch, commit, command }) {
   const looks = setInterval(look, 200);
 
   // The lock belongs to `flock`, which ends as soon as this process does, however that happens. So none can stay.
-  const lock = spawn("flock", [join(home, "lane.lock"), "sh", "-c", "echo; read -r _"], { stdio: ["pipe", "pipe", "inherit"], detached: true });
+  // The signal ends it too while it still waits in line.
+  const lock = spawn("setpriv", ["--pdeathsig", "KILL", "flock", join(home, "lane.lock"), "sh", "-c", "echo; read -r _"], { stdio: ["pipe", "pipe", "inherit"], detached: true });
   const gone = new Promise(done => lock.on("error", error => done(error.message)).on("exit", () => done("its lock is gone")));
   gone.then(says => stop({ code: NO_RESULT, says }));
   const waits = setTimeout(() => console.log(`Lane: ${what} waits, because another check runs.`), 1000);
-  await Promise.race([new Promise(done => lock.stdout.once("data", done)), stopped]);
+  const isMine = await Promise.race([new Promise(done => lock.stdout.once("data", () => done(true))), stopped]);
   clearTimeout(waits);
+  if (!isMine) lock.kill("SIGKILL");
 
   let ended;
   if (!why) {
@@ -175,13 +189,15 @@ async function run({ branch, commit, command }) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { values: { branch, commit }, positionals: command } = parseArgs({ allowPositionals: true, options: { branch: { type: "string" }, commit: { type: "string" } } });
+  const { values: { branch, commit, "with-input": withInput }, positionals: command } = parseArgs({ allowPositionals: true, options: { branch: { type: "string" }, commit: { type: "string" }, "with-input": { type: "boolean" } } });
   if (!branch || !/^[0-9a-f]{7,40}$/.test(commit ?? "") || command.length === 0 || process.platform !== "linux") {
-    console.error("Usage, on Linux: node scripts/lane.mjs --branch <name> --commit <sha> -- <command…>");
+    console.error("Usage, on Linux: node scripts/lane.mjs --branch <name> --commit <sha> [--with-input] -- <command…>");
     process.exit(2);
   }
   try {
-    await run({ branch, commit, command });
+    await run({ branch, commit, withInput, command });
+    // An input that is still open would hold it here.
+    process.exit();
   } catch (error) {
     // The guard of the scope and the lock end with this process.
     console.error(error);

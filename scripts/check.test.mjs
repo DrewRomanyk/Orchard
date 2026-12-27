@@ -1,7 +1,7 @@
 // node --test scripts/check.test.mjs
 // What check.mjs would run on each system, and what it makes of how its steps end. It really runs nothing here.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -199,6 +199,19 @@ test("outside of the lane the page tests run alone", () => {
   const first = began.findIndex(line => /^pnpm .* test:browser/.test(line));
   assert(first > 0 && began.slice(0, first).filter(line => line.startsWith("ended: ")).length === first / 2, "all that began before them had ended");
   assert(!began.some(line => /taskset|--workers|\[built\]/.test(line)));
+});
+
+test("a check that somebody stops ends as a shell says it, and not as one that failed", async () => {
+  mkdirSync(join(root, "slow"));
+  const cargo = execFileSync("which", ["cargo"], { encoding: "utf8", env: own }).trim();
+  writeFileSync(join(root, "slow/cargo"), `#!/bin/sh\n[ "$1" = metadata ] && exec "${cargo}" "$@"\ntouch "${root}/slow/began"\nexec sleep 64\n`, { mode: 0o755 });
+  const child = spawn(process.execPath, ["scripts/check.mjs", "--browser"], { cwd: root, env: { ...own, PATH: `${join(root, "slow")}:${own.PATH}` }, stdio: "ignore" });
+  const ends = new Promise(done => child.on("exit", code => done(code)));
+  const began = join(root, "slow/began");
+  while (!existsSync(began)) await new Promise(done => setTimeout(done, 20));
+  child.kill("SIGTERM");
+  assert.equal(await ends, 143);
+  rmSync(join(root, "slow"), { recursive: true });
 });
 
 test("what waited for a step that failed did not run", () => {

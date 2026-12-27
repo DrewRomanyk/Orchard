@@ -167,11 +167,12 @@ async function make(name, ...numbers) {
 function locked(folder, log, command, lane) {
   console.log(lane ? "Runs in the lane, once no other check does. This takes minutes." : "Waits for the lock for heavy jobs, then runs. This takes minutes.");
   // With -o nothing that the command leaves behind can keep the lock.
-  const [first, ...flags] = lane ? [process.execPath, join(root, "scripts/lane.mjs"), "--branch", lane.branch, "--commit", lane.commit, "--"]
+  // The lane has the other end of its input, so it ends with this process, however that ends.
+  const [first, ...flags] = lane ? [process.execPath, join(root, "scripts/lane.mjs"), "--with-input", "--branch", lane.branch, "--commit", lane.commit, "--"]
     : [...(process.platform === "darwin" ? ["lockf", "-k"] : ["flock", "-o"]), join(cache, "heavy.lock")];
-  // Only once it is its turn, because an older check of the same commit can still write there.
-  const child = spawn(first, [...flags, "sh", "-c", `: > "$ORCHARD_JOIN_LOG"; { ${command}; } >> "$ORCHARD_JOIN_LOG" 2>&1`], {
-    cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
+  writeFileSync(log, "");
+  const child = spawn(first, [...flags, "sh", "-c", `{ ${command}; } >> "$ORCHARD_JOIN_LOG" 2>&1`], {
+    cwd: folder, detached: true, stdio: [lane ? "pipe" : "ignore", "inherit", "inherit"],
     env: {
       ...process.env, CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_JOIN_LOG: log,
       // Otherwise each new worktree would look for a browser in its own node_modules, where there is none.
@@ -298,25 +299,27 @@ async function check(name, ...flags) {
   const folder = join(home, name);
   mkdirSync(home, { recursive: true });
   if (!existsSync(folder)) git("worktree", "add", "--quiet", "--detach", folder, commit);
-  const there = (...args) => ask("git", args, { cwd: folder });
 
-  const log = join(home, `${name}-${short(commit)}.log`), written = `${log}.json`, before = `${log}.before.json`;
+  // Of this run alone, because another check of the same commit can begin while this one still reads its own.
+  const log = join(home, `${name}-${short(commit)}-${process.pid}.log`), written = `${log}.json`, before = `${log}.before.json`, end = `${log}.end`;
   console.log(`${branch} is at ${short(commit)}. The log: ${log}`);
   const earlier = flags.includes("--whole") ? undefined : lastResult(commit);
   if (earlier) {
     writeFileSync(before, JSON.stringify(earlier));
     console.log(`Goes on from the result of ${short(earlier.commit)}: only what failed there, and what can differ since. With --whole everything runs.`);
   }
-  // In its turn, because an older check of this branch can still use the folder until then.
-  const code = await locked(folder, log, `rm -f "$ORCHARD_JOIN_LOG.json"; [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && `
+  if (branches()[branch] !== commit) refuse(`${branch} moved on from ${short(commit)} meanwhile. Check it again.`);
+  // All of it in its turn, because before and after that another check of this branch can use the folder.
+  const code = await locked(folder, log, `[ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && `
     + "mise exec -- pnpm --dir web install --frozen-lockfile && "
     + (computer.name === "Linux" ? "mise exec -- pnpm --dir web exec playwright install chromium && " : "")
     + "mise exec -- node scripts/check.mjs --verbose " + computer.flags
-    + ' --write "$ORCHARD_JOIN_LOG.json"' + (earlier ? ' --after "$ORCHARD_JOIN_LOG.before.json"' : ""), computer.name === "Linux" && { branch, commit });
+    + ' --write "$ORCHARD_JOIN_LOG.json"' + (earlier ? ' --after "$ORCHARD_JOIN_LOG.before.json"' : "")
+    + '; code=$?; { git rev-parse HEAD; git status --porcelain; } > "$ORCHARD_JOIN_LOG.end"; exit $code', computer.name === "Linux" && { branch, commit });
   if (code === CHANGED) refuse(`Somebody changed files in ${folder}, so this would not test the commit.`);
   if (code === REPLACED) refuse("A newer check of this branch took its place. Nothing was written down.", REPLACED);
   if (code === NO_RESULT) refuse("It has no result. Nothing was written down.", NO_RESULT);
-  if (there("rev-parse", "HEAD") !== commit || there("status", "--porcelain")) {
+  if (readFileSync(end, "utf8").trim() !== commit) {
     refuse(`The files in ${folder} changed during the check, so its result belongs to no commit. Nothing was written down.`);
   }
 

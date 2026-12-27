@@ -2,7 +2,7 @@
 // What join.mjs does with a repository of its own, and stand-ins for GitHub, the lock and the checks. On Linux the lane is the real one.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -144,6 +144,11 @@ function repair() {
   change(now => now.pulls.find(one => one.number === 9).headRefOid = sha);
   return sha;
 }
+const logOf = (sha, more) => {
+  const folder = join(home, ".cache/orchard/join");
+  const its = readdirSync(folder).filter(name => name.startsWith(`one-${sha.slice(0, 7)}-`) && name.endsWith(`.log${more}`));
+  return readFileSync(join(folder, its.at(-1)), "utf8");
+};
 const typesSay = (text) => write(join(root, "types"), text);
 
 beforeEach(() => {
@@ -350,7 +355,7 @@ test("check goes on from the nearest result of its own kind, and says where the 
   const out = works("check", "one");
   assert.match(out, new RegExp(`Goes on from the result of ${first.slice(0, 7)}`));
   assert.match(readFileSync(join(root, "asked"), "utf8"), /--after \S+\.before\.json/);
-  const given = JSON.parse(readFileSync(join(home, `.cache/orchard/join/one-${second.slice(0, 7)}.log.before.json`), "utf8"));
+  const given = JSON.parse(logOf(second, ".before.json"));
   assert.deepEqual([given.commit, given.notRun], [first, ["Rust: lint"]]);
   assert.match(hub().comments.at(-1).body, new RegExp(`Not run again, because it passed at ${first.slice(0, 7)} .*: Web, 1 files of tests`));
   works("check", "one", "--whole");
@@ -366,7 +371,7 @@ test("check goes on from nothing that nobody can read, and from no step that ran
   const second = repair();
   passedOn(here, second, RUNS[here], { passed: { [second]: ["Contracts"], [first]: ["Web", "Format"] } });
   works("check", "one");
-  const given = JSON.parse(readFileSync(join(home, `.cache/orchard/join/one-${second.slice(0, 7)}.log.before.json`), "utf8"));
+  const given = JSON.parse(logOf(second, ".before.json"));
   assert.deepEqual(given.passed, { [second]: ["Contracts"], [first]: ["Web"] }, "no result says that Format ran there");
 });
 
@@ -399,6 +404,26 @@ test("a check that a newer one replaces, or that something cuts, writes nothing 
   checkSays(PASSED);
   works("check", "one");
   assert.equal(resultOf(0).commit, sha);
+});
+
+test("a pass counts also if another check of the same commit begins before it was read", () => {
+  const sha = train();
+  // An older join.mjs emptied files of this name in its turn, as soon as the lane let this one go.
+  checkSays(PASSED, 0, `${PUTS_DOWN()}\nfor one in "$HOME"/.cache/orchard/join/one-${sha.slice(0, 7)}.log*; do : > "$one"; done`);
+  works("check", "one");
+  assert.equal(hub().statuses[0].state, "success");
+});
+
+test("a check of a branch that moved on meanwhile does not begin", () => {
+  train();
+  const now = atOrigin("train/one");
+  // The push comes while GitHub is asked for the last result.
+  const real = readFileSync(join(root, "bin/gh"), "utf8");
+  write(join(root, "bin/gh-real"), real);
+  chmodSync(join(root, "bin/gh-real"), 0o755);
+  program("gh", `#!/bin/sh\ncd "${repo}" && [ "$(git ls-remote origin refs/heads/train/one | cut -f1)" = ${now} ] && git push --quiet --force origin origin/next:train/one\nexec "${root}/bin/gh-real" "$@"\n`);
+  refuses(/moved on/, "check", "one");
+  assert.deepEqual(hub().statuses, []);
 });
 
 test("merge needs a passed result of both computers", () => {
