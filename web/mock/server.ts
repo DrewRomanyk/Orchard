@@ -872,7 +872,7 @@ export class Mock {
   #left(id: string): T.WhatIsLeft {
     const said = this.left.get(id);
     const none = { limits: [], more: false, reading: false };
-    if (!said) return { ...none, why: "This tool does not say what is left while no run asks." };
+    if (!said) return { ...none, why: "This tool says what is left only while an agent works." };
     return { ...none, ...!said.reading && { readAt: new Date().toISOString() }, ...said };
   }
 
