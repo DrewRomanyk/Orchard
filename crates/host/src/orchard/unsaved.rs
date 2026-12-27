@@ -38,8 +38,8 @@ struct Folder {
     is_unsure: bool,
     /// The data itself says that this folder was kept.
     is_said: bool,
-    /// The data says what became of the edits of this run.
-    is_settled: bool,
+    /// The data says that Git has the edits of this run.
+    is_saved: bool,
 }
 
 /// What one looked for a folder finds, and whether that is unsure.
@@ -86,9 +86,14 @@ impl Folders {
             let moved = moved.filter(|folder| is_of(folder, place));
             for folder in [at(root, place, &run)].into_iter().chain(moved) {
                 if let Some(id) = id_of(&folder)? {
-                    let is_expected = !one.settled || one.kept && place == KEPT;
+                    let is_expected = match place == KEPT {
+                        true => one.kept,
+                        false => !one.settled,
+                    };
                     let mut others = everywhere(&private, &run).into_iter();
-                    let is_unsure = !is_expected || others.any(|other| other != folder);
+                    let is_unsure = !is_expected
+                        || others.any(|other| other != folder)
+                        || !saved_in_git(&private, &reference(&run), one.saved).is_empty();
                     return Ok((Some(id), is_unsure));
                 }
             }
@@ -111,8 +116,10 @@ impl Folders {
             for place in [WORK, KEPT] {
                 let (id, is_unsure) = look(place, one)?;
                 let is_said = one.kept && place == KEPT;
-                // Edits that nobody had looked at can be somewhere else by now.
-                let is_open = place == WORK && is_unsure && !one.settled;
+                // The edits can be somewhere else if nobody had looked at them, and also if an Orchard
+                // looked only after they had gone away, and so found nothing.
+                let is_open =
+                    place == WORK && !(one.kept || one.saved) && (is_unsure || one.settled);
                 if id.is_some() || is_said || is_open {
                     all.push(Folder {
                         place: place.into(),
@@ -120,7 +127,7 @@ impl Folders {
                         id,
                         is_unsure,
                         is_said,
-                        is_settled: one.settled,
+                        is_saved: one.saved,
                     });
                 }
             }
@@ -136,7 +143,7 @@ impl Folders {
                 ("gone", one.id.is_none()),
                 ("unsure", one.is_unsure),
                 ("said", one.is_said),
-                ("settled", one.is_settled),
+                ("saved", one.is_saved),
             ] {
                 if holds {
                     line = format!("{line} {word}");
@@ -156,7 +163,7 @@ impl Folders {
                 number: number.parse().ok()?,
                 made: made.parse().ok()?,
             };
-            let known = ["gone", "unsure", "said", "settled"];
+            let known = ["gone", "unsure", "said", "saved"];
             let is_list = [WORK, KEPT].contains(&place) && rest.iter().all(|w| known.contains(w));
             let has = |word| rest.contains(&word);
             is_list.then(|| Folder {
@@ -165,7 +172,7 @@ impl Folders {
                 id: (!has("gone")).then_some(id),
                 is_unsure: has("unsure"),
                 is_said: has("said"),
-                is_settled: has("settled"),
+                is_saved: has("saved"),
             })
         };
         text.lines().map(folder).collect::<Option<_>>().map(Self)
@@ -219,9 +226,9 @@ impl Folder {
             None => everywhere(&private, &self.run),
         };
         let name = reference(&self.run);
-        let saved = match is_sure || is_it {
+        let saved = match is_sure {
             true => vec![],
-            false => saved_in_git(&private, &name, self.is_settled),
+            false => saved_in_git(&private, &name, self.is_saved),
         };
         // It can be right that nothing is left: its edits were saved in time, or there were none. Of one
         // that was kept that is only sure if it was gone before anybody went back.
@@ -320,14 +327,14 @@ fn reference(run: &str) -> String {
 }
 
 /// The Git copies with such edits that the data of now does not know. A task shows those that it knows.
-fn saved_in_git(private: &Path, name: &str, is_settled: bool) -> Vec<PathBuf> {
+fn saved_in_git(private: &Path, name: &str, is_known: bool) -> Vec<PathBuf> {
     let now = saved_there(private, name);
     let mut newer: Vec<_> = all_newer(private)
         .iter()
         .flat_map(|one| saved_there(&one.join("private"), name))
         .collect();
     newer.retain(|(_, commit)| !now.iter().any(|(_, known)| known == commit));
-    let now = now.into_iter().filter(|_| !is_settled);
+    let now = now.into_iter().filter(|_| !is_known);
     now.chain(newer).map(|(copy, _)| copy).collect()
 }
 

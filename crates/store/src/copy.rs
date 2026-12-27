@@ -103,6 +103,8 @@ pub struct RunThere {
     pub kept: bool,
     /// The data says what became of the edits that it had not saved.
     pub settled: bool,
+    /// They are in Git, and its task shows them.
+    pub saved: bool,
 }
 
 /// Every run in this file, the oldest first.
@@ -118,18 +120,19 @@ pub async fn runs_there(file: &Path) -> Result<Vec<RunThere>> {
         true => {
             "SELECT w.space, w.phase, w.generation, EXISTS (SELECT 1 FROM kept k WHERE
                 k.space=w.space AND k.phase=w.phase AND k.generation=w.generation),
-                r.aside_files IS NOT NULL
+                r.aside_files IS NOT NULL, r.aside_ref IS NOT NULL
             FROM workers w LEFT JOIN runs r USING (space,phase,generation) ORDER BY w.rowid"
         }
         false => {
-            "SELECT w.space, w.phase, w.generation, 0, r.aside_files IS NOT NULL
+            "SELECT w.space, w.phase, w.generation, 0, r.aside_files IS NOT NULL,
+                r.aside_ref IS NOT NULL
             FROM workers w LEFT JOIN runs r USING (space,phase,generation) ORDER BY w.rowid"
         }
     };
-    let rows: Vec<(String, String, i64, bool, bool)> =
-        sqlx::query_as(sql).fetch_all(&mut data).await?;
+    type Row = (String, String, i64, bool, bool, bool);
+    let rows: Vec<Row> = sqlx::query_as(sql).fetch_all(&mut data).await?;
     data.close().await?;
-    let run = |(space, phase, generation, kept, settled)| RunThere {
+    let run = |(space, phase, generation, kept, settled, saved)| RunThere {
         worker: Worker {
             space,
             phase,
@@ -137,6 +140,7 @@ pub async fn runs_there(file: &Path) -> Result<Vec<RunThere>> {
         },
         kept,
         settled,
+        saved,
     };
     Ok(rows.into_iter().map(run).collect())
 }
