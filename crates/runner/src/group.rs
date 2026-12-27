@@ -445,19 +445,33 @@ impl Table {
     pub fn may_be_of(&self, guard: &Recorded) -> io::Result<Vec<Seen>> {
         let since = moment(&guard.started)
             .ok_or_else(|| io::Error::other("the guard's start cannot be read"))?;
+        let mut may = self.others();
+        may.retain(|one| moment(&one.started).is_none_or(|began| began >= since));
+        Ok(may)
+    }
+
+    /// The owner's processes, without this process and what it started.
+    #[cfg(not(target_os = "linux"))]
+    pub fn others(&self) -> Vec<Seen> {
         let own = std::process::id();
         let below = self.below(own);
-        let may = self.0.iter().filter(|(id, p)| {
-            p.tasks > 0
-                && **id != own
-                && moment(&p.started).is_none_or(|began| began >= since)
-                && !below.iter().any(|one| one.id == **id)
-        });
-        let seen = may.map(|(id, p)| Seen {
+        let is_other = |id: u32, p: &Process| {
+            p.tasks > 0 && id != own && !below.iter().any(|one| one.id == id)
+        };
+        let others = self.0.iter().filter(|(id, p)| is_other(**id, p));
+        let seen = others.map(|(id, p)| Seen {
             id: *id,
             started: p.started.clone(),
         });
-        Ok(seen.collect())
+        seen.collect()
+    }
+
+    /// Whether whatever started it has ended, or it is one of the system's own services. Right after such an
+    /// end the parent is gone already, and the system has not named another one yet.
+    #[cfg(not(target_os = "linux"))]
+    pub fn is_orphan(&self, pid: u32) -> bool {
+        let parent = self.0.get(&pid).map(|p| p.parent);
+        parent.is_some_and(|parent| parent == 1 || !self.0.contains_key(&parent))
     }
 
     /// Those of them that still run, and not another one with the same number.

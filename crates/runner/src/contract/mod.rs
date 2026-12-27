@@ -12,7 +12,7 @@ mod strict;
 mod words;
 
 pub use answers::*;
-pub use bridge::{Bridge, may_be_left};
+pub use bridge::{Bridge, StartMark, may_be_left};
 pub use limit::Limit;
 pub use lines::LONGEST_LINE;
 pub(crate) use plan::{is_not_home, stays_out};

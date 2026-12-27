@@ -96,6 +96,22 @@ def go():
     command = [ORCHARD, "stand-in", "--script", PLACE / "scripts" / script,
                "--run", str(len((PLACE / "starts").read_text().split())),
                "--mcp", tools["program"], *tools["args"]]
+    if product.get("agent") == "hides":
+        command = ["/bin/sleep", "600"]  # macOS shows nobody what its own programs have.
+    if product.get("agent") == "hops":
+        # It becomes another process all the time, and each one before has ended.
+        command = [sys.executable, "-c", """
+import os, sys, time
+end = time.time() + 5
+while time.time() < end:
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    time.sleep(0.03)
+with open(sys.argv[1], "w") as hopped:
+    hopped.write(str(os.getpid()))
+time.sleep(600)
+""", PLACE / "hopped"]
     how = {"cwd": place["folder"], "stdin": subprocess.DEVNULL, "stdout": (files / "said").open("w"),
            "stderr": (files / "said").open("a"), "start_new_session": True}
     if product.get("between"):
@@ -1860,6 +1876,49 @@ fn an_agent_whose_start_was_not_over_ends_with_the_host() {
         assert_eq!(shop.starts(), 1);
         shop.host.stop();
     }
+}
+
+/// Its starter is gone, and macOS shows only that some program works in the folder of this run.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_that_hides_from_the_guard_is_not_taken_for_ended() {
+    let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": "hides" });
+    let mut shop = Workshop::like(&product, "hang");
+    let task = shop.begin();
+    let agent = begun_only(&shop);
+    shop.host.stop();
+    shop.host = Orchard::start(&shop.place);
+    shop.until_lost(&task);
+    assert!(lives(&agent) && !shop.is_clean());
+    shop.host.stop();
+}
+
+/// Each look can come too late for one that has started the next one and ended.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_agent_that_becomes_another_process_during_the_look_is_not_forgotten() {
+    let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": "hops" });
+    let mut shop = Workshop::like(&product, "hang");
+    let task = shop.begin();
+    let began = Instant::now();
+    while !shop.place.path("begun").exists() {
+        assert!(began.elapsed().as_secs() < 40, "it never began");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    shop.host.stop();
+    std::thread::sleep(Duration::from_secs(6));
+    let hopped = fs::read_to_string(shop.place.path("hopped")).ok();
+    let agent = hopped.map(|agent| Begun {
+        started: started(&agent),
+        agent,
+    });
+    shop.host = Orchard::start(&shop.place);
+    match agent {
+        None => shop.until_clean(),
+        // Whoever was too quick for every look is still in doubt.
+        Some(_) => _ = shop.until_lost(&task),
+    }
+    shop.host.stop();
 }
 
 /// However the start breaks off, no note names that agent. So it has to end, or the next one would work

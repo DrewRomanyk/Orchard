@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use orchard_runner::Name;
+use orchard_runner::{Name, contract::StartMark};
 use orchard_store::Worker;
 
 #[derive(Clone, Debug)]
@@ -24,11 +24,6 @@ pub fn run_name(worker: &Worker) -> String {
 
 pub fn name(text: &str) -> orchard_runner::Result<Name> {
     Name::new(text)
-}
-
-/// `runs` is [`Places::runs`]. The run's folder there is no plugin's business.
-pub fn mark_in(runs: &Path, run: &OsStr) -> PathBuf {
-    runs.join(run).join("start")
 }
 
 impl Places {
@@ -90,7 +85,15 @@ impl Places {
     /// There while an agent of this run can have got away from the call that started it, so that nobody
     /// has a note about it.
     pub fn start_mark(&self, worker: &Worker) -> PathBuf {
-        mark_in(&self.runs(), run_name(worker).as_ref())
+        self.mark_of(run_name(worker).as_ref()).file
+    }
+
+    /// `run` is a [`run_name`].
+    pub fn mark_of(&self, run: &OsStr) -> StartMark {
+        StartMark {
+            file: self.runs().join(run).join("start"),
+            folder: self.root.join("work").join(run),
+        }
     }
 
     /// What a tool keeps of the conversation that began with this run, unless it keeps that beside the

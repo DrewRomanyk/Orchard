@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fmt::Display,
     mem::replace,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -50,8 +50,7 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(300);
 /// A program that the owner attached. Its files can change, so each call asks anew how to start it.
 pub(super) struct Plugin {
     start: Box<dyn Fn(Purpose) -> Result<Bridge, String> + Send + Sync>,
-    /// See [`places::mark_in`].
-    runs: PathBuf,
+    places: places::Places,
 }
 
 impl Ask for Plugin {
@@ -60,12 +59,12 @@ impl Ask for Plugin {
         if let Request::Go(run) = request {
             // The notes of a run have its name.
             let name = Path::new(&*run.files).file_name();
-            bridge.mark = name.map(|name| places::mark_in(&self.runs, name));
+            bridge.mark = name.map(|name| self.places.mark_of(name));
         }
         let answer = bridge.ask(request, limit)?;
         // It could answer, so what it says about its agent counts from here on.
         if let Some(mark) = bridge.mark {
-            let _ = std::fs::remove_file(mark);
+            let _ = std::fs::remove_file(mark.file);
         }
         Ok(answer)
     }
@@ -378,7 +377,7 @@ impl Orchard {
     ) {
         let plugin = Arc::new(Strict::new(Plugin {
             start: Box::new(start),
-            runs: self.places.runs(),
+            places: self.places.clone(),
         }));
         lock(&self.plugins.all).insert(id.into(), plugin);
     }

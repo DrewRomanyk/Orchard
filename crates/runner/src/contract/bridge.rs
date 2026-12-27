@@ -19,7 +19,7 @@ use rustix::{
 };
 
 use super::{Answer, Ask, LONGEST_LINE, Limit, NoAnswer, Request, rules};
-pub use crate::guard::own::may_be_left;
+pub use crate::guard::own::{StartMark, may_be_left};
 use crate::{group::spawning_heard, text::plain};
 
 /// How long it takes at most to notice that a call was given up or that its program ended.
@@ -48,7 +48,7 @@ pub struct Bridge {
     pub data: PathBuf,
     /// Is there afterwards if something of the call can still run, see [`may_be_left`]. Also after a good
     /// answer, because what goes on then is wanted.
-    pub mark: Option<PathBuf>,
+    pub mark: Option<StartMark>,
 }
 
 impl Ask for Bridge {
