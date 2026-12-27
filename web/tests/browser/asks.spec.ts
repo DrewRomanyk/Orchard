@@ -312,6 +312,7 @@ test("each phase that starts by itself has the model that its own agent begins w
   mock.changed([task.id]);
   await page.reload();
   const again = await more(page, "Let phases start by themselves…");
+  await takes(again, /Claude Code/);
   await expect(again).toContainText("Review starts with Claude Code, Opus 5.6, on your Claude plan.");
   await expect(again.getByText("If it cannot go on, a new agent takes over with Sonnet 5.6.")).toHaveCount(1);
 });
