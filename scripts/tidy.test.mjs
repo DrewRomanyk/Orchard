@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -104,6 +104,33 @@ test("a cache that holds another worktree stays", t => {
   for (const cache of [target, modules]) assert(existsSync(join(cache, "inner/own.txt")));
 });
 
+test("a cache that is a worktree stays, and one whose worktree has moved goes", t => {
+  const { tree, target, modules, git, tidy, dir } = setup(t);
+  const root = join(tree, "node_modules");
+  git(tree, "worktree", "add", "-q", "--detach", root);
+  put(join(root, ".modules.yaml"));
+  git(tree, "worktree", "add", "-q", "--detach", join(target, "inner"));
+  renameSync(join(target, "inner"), join(dir, "moved"));
+  assert.match(tidy("--clear", tree, "--go"), /Keep node_modules holds a worktree/);
+  assert(existsSync(join(root, ".git")) && existsSync(join(dir, "moved/.git")));
+  assert(!existsSync(target) && !existsSync(modules));
+});
+
+test("other capitals do not hide a worktree or a tracked file", t => {
+  const { tree, target, modules, git, tidy } = setup(t);
+  // Only a disk like a Mac's has one folder for both names.
+  if (existsSync(join(tree, "TARGET"))) {
+    git(tree, "worktree", "add", "-q", "--detach", join(tree, "TARGET/inner"));
+    renameSync(modules, join(tree, "web/Node_Modules"));
+    assert.match(tidy("--clear", tree, "--go"), /Keep target holds a worktree\n +Keep web\/node_modules link/);
+    renameSync(join(tree, "web/Node_Modules"), modules);
+  }
+  const blob = execFileSync("git", ["hash-object", "-w", "Cargo.toml"], { cwd: tree, encoding: "utf8" }).trim();
+  git(tree, "update-index", "--add", "--cacheinfo", "100644," + blob + ",web/Node_Modules/own");
+  assert.match(tidy("--clear", tree, "--go"), /Keep web\/node_modules tracked files/);
+  assert(existsSync(modules));
+});
+
 test("unignored and tracked caches stay, and no implicit selection", t => {
   const { tree, target, modules, git, tidy } = setup(t);
   for (const args of [["--go"], ["--all", "--go"], ["--done"], ["--remove", tree], ["--clear", target, "--go"]])
@@ -128,7 +155,7 @@ function startCheck(disks, release, ...flags) {
     cp.execFileSync = (command, args) => {
       if (command !== "df") process.exit(42);
       const free = (args.at(-1) === "/mnt/c" ? disks.c : disks.own) * 2 ** 20;
-      return "Filesystem 1024-blocks Used Available Capacity Mounted on\\na disk 5 6 " + free + " 78% /a 1 2% place\\n";
+      return "Filesystem 1024-blocks Used Available Capacity Mounted on\\na disk 5 6 " + free + " 78% /a place\\n";
     };
     syncBuiltinESMExports();
   `;
@@ -138,7 +165,7 @@ function startCheck(disks, release, ...flags) {
 }
 
 for (const flags of [[], ["--changed"]]) test("disk thresholds for " + (flags[0] ?? "full checks"), () => {
-  for (const gb of [9, 10, 24, 25]) {
+  for (const gb of [-3, 9, 10, 24, 25]) {
     const r = startCheck({ own: gb }, "27.2.0", ...flags);
     assert.equal(r.status, gb < 10 ? 73 : 42, r.stderr);
     assert.equal(r.stderr.split("\n").filter(Boolean).length, gb < 25 ? 1 : 0);

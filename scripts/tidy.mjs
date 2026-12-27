@@ -34,10 +34,12 @@ const caches = {
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
 function keepReason(root, name, markers) {
   const path = join(root, name);
-  if (realpathSync(path) !== path || !stat(path).isDirectory()) return "link or non-directory";
-  if (trees.some(tree => tree.root.startsWith(path + "/"))) return "holds a worktree";
+  // A Mac's disk takes Target for target. Only the native call says how the disk itself spells a path.
+  const real = realpathSync.native(path);
+  if (real !== join(realpathSync.native(root), name) || !stat(path).isDirectory()) return "link or non-directory";
+  if (trees.some(tree => stat(tree.root) && (realpathSync.native(tree.root) + "/").startsWith(real + "/"))) return "holds a worktree";
   if (!markers.every(file => stat(join(path, file))?.isFile())) return "missing cache markers";
-  if (git(root, "ls-files", "--with-tree=HEAD", "--", name)) return "tracked files";
+  if (git(root, "ls-files", "--with-tree=HEAD", "--", ":(icase)" + name)) return "tracked files";
   try { git(root, "check-ignore", "--no-index", "--", name + "/"); }
   catch { return "not ignored"; }
 }
@@ -51,7 +53,7 @@ for (const { root, head, branch } of trees) {
     console.log(root, branch, status);
     if (!head || realpathSync(root) !== root || common(root) !== repo ||
         git(root, "rev-parse", "--show-toplevel").slice(0, -1) !== root) throw Error("unavailable checkout");
-    const free = () => run(root, "df", "-Pk", root).match(/\s(\d+)\s+\d+%\s/)?.[1];
+    const free = () => run(root, "df", "-Pk", root).match(/\s(-?\d+)\s+\d+%\s/)?.[1];
     const before = free();
     let total = 0;
     for (const [name, markers] of Object.entries(caches)) {

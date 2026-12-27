@@ -30,7 +30,7 @@ if (positionals.length > (flags.changed ? 1 : 0)) {
 for (const disk of [cwd, "/mnt/c"]) {
   if (disk !== cwd && !(/microsoft/i.test(release()) && existsSync(disk))) continue;
   // Not Node's statfs: it leaves out the unit that Linux counts in, and said 256 times too much of a folder shared with a container.
-  const free = ask("df", "-Pk", disk).match(/\s(\d+)\s+\d+%\s/)?.[1] / 2 ** 20;
+  const free = ask("df", "-Pk", disk).match(/\s(-?\d+)\s+\d+%\s/)?.[1] / 2 ** 20;
   if (free >= 25) continue;
   const help = disk === cwd ? "Run node scripts/tidy.mjs to see what can go." : "Clearing files in Ubuntu gives nothing back to Windows until its owner compacts the disk of WSL.";
   console.error(`Only ${Math.floor(free)} GB free${disk === cwd ? "" : " on C:"}. ${free < 10 ? "Checks need at least 10 GB." : "Aim for 25 GB."} ${help}`);
