@@ -88,7 +88,7 @@ pub fn of_codex(out: &str) -> Option<Vec<Model>> {
     models.retain(|model| at(model, "/visibility") == "list");
     // The order in which it offers them itself.
     models.sort_by_key(|model| model["priority"].as_i64().unwrap_or(i64::MAX));
-    listed(models.into_iter().map(|model| Model {
+    let mut all = listed(models.into_iter().map(|model| Model {
         name: at(model, "/slug").into(),
         title: at(model, "/display_name").into(),
         stands_for: None,

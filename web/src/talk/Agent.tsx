@@ -9,9 +9,9 @@ import { ToolSign } from "./ToolSign.tsx";
  * An agent, the same everywhere: the sign of its tool, the model and the effort. The account's name is there for a screen
  * reader and as a tooltip, and in sight only if another account has the same tool. `of` is the run or what it is asked for.
  * Without it nobody knows more than the account. `bare` shows only the sign then, where there is no room to say so.
- * `listed` asks the tool for its list, so that the name is the one that a list beside it shows.
+ * `inSentence` reads well after "with". `listed` asks the tool for its list, so that the name is the one that a list beside it shows.
  */
-export function Agent({ account, of, bare = false, listed = false }: { account: Account; of?: Knows | undefined; bare?: boolean; listed?: boolean }) {
+export function Agent({ account, of, bare = false, listed = false, inSentence = false }: { account: Account; of?: Knows | undefined; bare?: boolean; listed?: boolean; inSentence?: boolean }) {
   const accounts = useRead(paths.read.accounts).value;
   const model = of && modelOf(of);
   const simple = account.kind === "stand_in";
@@ -25,7 +25,7 @@ export function Agent({ account, of, bare = false, listed = false }: { account: 
   const named = !unnamed && (twin || simple || (!of && !bare));
   const effort = of?.asks?.effort;
   const says = [
-    ...(model !== undefined ? [inFull(model, list)] : usual ? [realName(usual, list!)] : unnamed ? [`${account.name} ${of.next ? "chooses" : "chose"} the model`] : []),
+    ...(model !== undefined ? [inFull(model, list)] : usual ? [realName(usual, list!)] : unnamed ? [`${account.name}${inSentence ? ", which" : ""} ${of.next ? "chooses" : "chose"} the model`] : []),
     ...(effort ? [effort] : []),
   ].join(" · ");
   return (

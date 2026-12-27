@@ -26,7 +26,7 @@ export const PaidBy = ({ account }: { account: Account }) => (
 export function AgentWords({ account, of = { next: true } }: { account: Account; of?: Knows | undefined }) {
   return (
     <>
-      <Is account={account} of={of} />
+      <Is account={account} of={of} inSentence />
       {account.kind === "stand_in" ? ", which costs nothing"
         : account.plugin === undefined && account.byUse === undefined ? `, on your ${PLANS[account.kind]} plan`
         : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
