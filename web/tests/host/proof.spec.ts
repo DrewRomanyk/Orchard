@@ -34,7 +34,8 @@ test("the owner opens what a worker attached, before and after, and accepts", as
   await expect(step(page, "Implement")).toHaveAccessibleName(/^Implement ?, done$/);
   expect(orchard.sent().find(({ path }) => path.endsWith("/result"))!.body).toMatchObject({ decision: "accept", despiteChecks: true });
 
-  // What it was accepted by stays with it.
+  // What it was accepted by stays with it. The page goes on to the next phase by itself first.
+  await expect(step(page, "Verify")).toHaveAttribute("aria-current", "page");
   await step(page, "Implement").click();
   await expect(shows(page)).toBeVisible();
   await expect.poll(() => widths(page)).toEqual([720, 720]);
