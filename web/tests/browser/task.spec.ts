@@ -216,11 +216,13 @@ test("a phase is done without its last steps, and one whose work was dropped is 
   const phase = (name: string) => page.getByRole("list", { name: "The way of this task" }).locator(":scope > li").filter({ has: page.getByRole("heading", { name, exact: true }) });
   await expect(phase("Build")).toContainText(/^Build\s*Done/);
   await expect(phase("Look back")).not.toContainText("Done");
+  // Here the owner let nothing be: the task ended before the review was there.
+  task.phaseDetails[1]!.status = "ready";
   task.stage = "dropped";
   orchard.mock.changed([task.id]);
   await page.reload();
-  await expect(phase("Look back").getByRole("listitem").first()).toContainText("Left out");
-  await expect(phase("Look back")).not.toContainText("Done");
+  await expect(phase("Build").getByRole("listitem")).toHaveText([/^Implement/, /^Review.*Left out/]);
+  await expect(phase("Build")).not.toContainText("Done");
 });
 
 test("what a line of the result opens stands beside the task, and Back leads to that line", async ({ page, orchard }) => {
