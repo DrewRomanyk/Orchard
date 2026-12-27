@@ -128,7 +128,7 @@ async fn next_of(
         return Ok(Next::Nothing);
     }
     let row = sqlx::query(
-        "SELECT f.generation, f.files, n.reason, p.read_only,
+        "SELECT f.generation, f.files, n.reason, n.signed_in, p.read_only,
         p.read_only=0 AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space
             AND l.task=p.task AND l.position>p.position AND l.read_only=0) AS last_to_change,
         (SELECT r.files FROM results r WHERE r.space=f.space AND r.phase=f.phase
@@ -142,6 +142,10 @@ async fn next_of(
     .bind(phase)
     .fetch_one(&mut *tx)
     .await?;
+    // It ran for somebody else than the yes names, or nobody knows for whom.
+    if row.try_get::<Option<String>, _>("signed_in")? != one.signed_in {
+        return Ok(Next::Nothing);
+    }
     let files: Option<String> = row.try_get("files")?;
     let proposed: Option<String> = row.try_get("proposed")?;
     let reason = row.try_get::<Option<&str>, _>("reason")?;
@@ -184,17 +188,21 @@ async fn next_of(
 }
 
 async fn checks(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Vec<Check>> {
-    let rows: Vec<(String, String, i64, String)> = sqlx::query_as(
-        "SELECT name, state, attempt, output FROM check_states WHERE space=? AND phase=?
+    let rows: Vec<(String, String, i64, String, bool)> = sqlx::query_as(
+        "SELECT name, state, attempt, output, counts FROM check_states WHERE space=? AND phase=?
         ORDER BY place",
     )
     .bind(space)
     .bind(phase)
     .fetch_all(tx)
     .await?;
-    let checks =
-        rows.into_iter().map(
-            |(name, state, attempt, output)| match CheckState::named(&state) {
+    let checks = rows
+        .into_iter()
+        .map(
+            |(name, state, attempt, output, counts)| match CheckState::named(&state) {
+                // Another task ran another command under this name on the same commit. Nothing runs
+                // this one again before the owner says so.
+                _ if !counts => Check::NoAnswer,
                 CheckState::Waiting | CheckState::Running => Check::Open,
                 CheckState::Pass => Check::Passed,
                 CheckState::Fail => Check::Failed(Failed {

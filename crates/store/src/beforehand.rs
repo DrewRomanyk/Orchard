@@ -419,7 +419,8 @@ pub(crate) enum Because<'a> {
 }
 
 /// Ends every yes that this counts for and that still waits for something. It stays ended, also if the
-/// owner changes it back.
+/// owner changes it back. One with a try left can wait again although all its phases are accepted: the
+/// owner can reopen one.
 pub(crate) async fn end_because(
     tx: &mut SqliteConnection,
     space: &str,
@@ -437,9 +438,7 @@ pub(crate) async fn end_because(
         WHERE space=?1 AND ended IS NULL AND {of} AND EXISTS (SELECT 1 FROM beforehand_phases s
             WHERE s.number=beforehand.number AND (NOT EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=s.space AND w.phase=s.phase AND w.generation>s.follows)
-            OR tries>(SELECT count(n) FROM went_on g WHERE g.number=s.number)
-            AND EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=s.space AND f.phase=s.phase
-                AND f.accepted=0 AND f.left_out=0)))"
+            OR tries>(SELECT count(n) FROM went_on g WHERE g.number=s.number)))"
     );
     let end = sqlx::query(&sql).bind(space).bind(word).bind(id);
     end.execute(tx).await?;
@@ -921,6 +920,25 @@ pub(crate) async fn started_on(
     .bind(space)
     .bind(phase)
     .bind(account)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// A run of this worker's phase works for `signed_in`. What was approved for somebody else does not hold
+/// any more, also once that person is back.
+pub(crate) async fn started_for(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    signed_in: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE beforehand SET ended='signed_in' WHERE space=?1 AND ended IS NULL
+        AND signed_in IS NOT ?3 AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(signed_in)
     .execute(tx)
     .await?;
     Ok(())

@@ -577,7 +577,9 @@ fn somebody_else_who_signed_in_ends_the_yes() {
     orchard.until(&task, "Implement", |phase| next(phase).0 == "later");
     held.until_there();
     // The stand-in knows one person only. So the yes was for another one.
-    (world.place).sql("UPDATE beforehand SET signed_in='somebody else'");
+    for whose in ["beforehand", "runs"] {
+        (world.place).sql(&format!("UPDATE {whose} SET signed_in='somebody else'"));
+    }
     held.go_on();
     let shown = orchard.until(&task, "Implement", |phase| {
         checks_ended(phase) && orchard.task(&task)["startsItself"]["holds"] == false
@@ -624,5 +626,89 @@ fn a_yes_from_before_has_no_tries() {
     let mut other = body.clone();
     other["startsItself"]["tries"] = json!(2);
     assert_eq!(orchard.refused(&path, &other).0, 400, "it is another yes");
+    orchard.stop();
+}
+
+/// The owner goes on themselves while another person is signed in. Then what the first one allowed is over,
+/// also when they are back before the check fails.
+#[test]
+fn a_run_for_somebody_else_ends_the_yes_for_good() {
+    let (world, orchard) = world();
+    runs(&world.place, &["crash 3\n".into(), hands_in("one")]);
+    let id = begun(&orchard, &world, 3);
+    orchard.until_status(&id, "Implement", "stopped");
+    let mine = world
+        .place
+        .rows("SELECT signed_in FROM beforehand")
+        .remove(0);
+    (world.place).sql("UPDATE beforehand SET signed_in='somebody else'");
+    orchard.resume(&id, "Implement");
+    orchard.until(&id, "Implement", |phase| phase["run"]["generation"] == 2);
+    let ended = || world.place.rows("SELECT ended FROM beforehand") == ["signed_in"];
+    orchard.until(&id, "Implement", |_| ended());
+    (world.place).sql(&format!("UPDATE beforehand SET signed_in='{mine}'"));
+    let after = orchard.until_checked(&id, "Implement");
+    assert_eq!(phase(&after, "Implement").get("tries"), None);
+    stays_with(&orchard, &world, &id, 2);
+    orchard.stop();
+}
+
+/// The owner took back what the account may spend while everything was accepted. Opening the work again
+/// does not bring that yes back.
+#[test]
+fn a_yes_that_ended_while_its_phase_was_accepted_stays_ended() {
+    let (world, orchard) = world();
+    runs(
+        &world.place,
+        &[
+            hands_in("right"),
+            "call get_brief {}\ncall take_messages {}\nfinish\n".into(),
+        ],
+    );
+    let task = new_task(&orchard, &world.project);
+    let (path, body) = approve(&orchard, &task, &["Implement"], Some(3));
+    orchard.tap(&path, &body);
+    let id = text(&task["id"]);
+    orchard.until_status(id, "Implement", "result");
+    let done = orchard.accept(id, "Implement", false);
+    for (now, was) in [("not_set", "no_limit"), ("no_limit", "not_set")] {
+        let set = json!({ "budget": now, "was": was });
+        orchard.tap("/api/accounts/stand-in/budget", &set);
+    }
+    let implement = phase(&done, "Implement");
+    // The later phases have no save yet.
+    let reopen = json!({
+        "resultId": implement["result"]["id"], "publication": 1, "undoes": [], "closes": [],
+        "saves": [], "note": "Once more.",
+    });
+    let reopened = orchard.tap(
+        &format!("/api/phases/{}/reopen", text(&implement["id"])),
+        &reopen,
+    );
+    assert_ne!(reopened["startsItself"]["holds"], true);
+    orchard.resume(id, "Implement");
+    orchard.until(id, "Implement", |phase| {
+        phase["run"]["generation"] == 2 && phase["status"] == "stopped"
+    });
+    stays_with(&orchard, &world, id, 2);
+    orchard.stop();
+}
+
+/// Two tasks can have one commit and another command under the same name. Then this one waits for nobody
+/// but the owner.
+#[test]
+fn a_check_that_another_command_took_the_place_of_is_for_the_owner() {
+    let (world, orchard) = world();
+    runs(&world.place, &[hands_in("right")]);
+    let task = begun(&orchard, &world, 3);
+    orchard.until_checked(&task, "Implement");
+    (world.place).sql("UPDATE check_commands SET item='[\"Unit tests\",[\"true\"]]'");
+    let shown = orchard.task(&task);
+    let implement = phase(&shown, "Implement");
+    assert_eq!(implement["checks"][0]["state"], "waiting");
+    assert_eq!(implement.get("tries"), None);
+    let needs = needs_you(&orchard, &task);
+    assert_eq!(needs[0]["kind"], "result", "{needs:?}");
+    stays_with(&orchard, &world, &task, 1);
     orchard.stop();
 }

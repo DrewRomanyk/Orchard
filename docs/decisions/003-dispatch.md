@@ -86,11 +86,12 @@ The rule is in [`core`](../../crates/core/src/beforehand.rs).
 | The agent ended without a result or a question | A try of the same phase |
 | The tries are used up, a check failed twice with the same words, or a try changed no file | The owner decides, and reads what failed each time and what each try changed |
 | A limit, a refusal, a sign-in, a stop, a crash, a lost run or a closed Orchard | Nothing. It is no try and says nothing about the work. |
-| A check was stopped or skipped, or nobody knows how it ended | Nothing, as before |
+| A check was stopped or skipped, nobody knows how it ended, or another task ran another command under its name on the same commit | Nothing, as before |
 
 - **Only the last phase that changes files goes back for a check.** An earlier one can leave a failing test on purpose.
 - **“Tried” and “started” are one step.** The [store](../../crates/store/src/tries.rs) works out from the checks, the yes and the earlier tries what is due, does it again in the transaction that makes the worker, and counts there. So a crash neither loses nor doubles a try, and a tap of the owner at the same moment wins or loses as a whole.
 - **It is the same right.** All that ends the yes ends its tries, and they need the same person, budget and checks as every start. The yes now holds as long as a try is left, so the owner can take it back while its last phase works. That run goes on, and nothing comes after it.
+- **It can end while everything is accepted,** because the owner can open a phase again. And a run that works for another person ends it for good, also if the owner tapped that run.
 - **A run that was interrupted belongs to its try.** Whoever continues it uses up no other one.
 - **“Ask for changes” is no try,** and gives one more run after the last one.
 - **What Orchard sends back is no word of the owner.** The brief says that nobody read it, and what a check printed stands there as data.

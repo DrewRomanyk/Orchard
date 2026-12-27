@@ -599,6 +599,7 @@ async fn what_goes_back_by_itself_is_not_for_the_lead() -> Result<()> {
         };
         done(store.start_by_itself(tap(), &task, shown).await?);
         let worker = trial.start(&task, 0).await?;
+        store.runs_for(&worker, "drew").await?;
         trial.end(&worker, &task, &[], Word::Clear).await?;
         trial.check(CheckState::Pass).await?;
         // It passed when Orchard looked, and failed before the Lead had it.

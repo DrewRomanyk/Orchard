@@ -3,6 +3,7 @@ use sqlx::{Result, SqliteConnection, SqlitePool};
 
 use crate::{
     Store,
+    beforehand::started_for,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up},
     plugins::Yes,
@@ -175,7 +176,8 @@ impl From<(LogKind, &str)> for NewLine {
 }
 
 impl Store {
-    /// Whoever is signed in to the tool as it starts, see [`crate::ByItself::signed_in`].
+    /// Whoever is signed in to the tool as it starts, see [`crate::ByItself::signed_in`]. It ends what
+    /// the owner approved for somebody else.
     pub async fn runs_for(&self, worker: &Worker, signed_in: &str) -> Result<()> {
         let run =
             sqlx::query("UPDATE runs SET signed_in=? WHERE space=? AND phase=? AND generation=?")
@@ -183,7 +185,10 @@ impl Store {
                 .bind(&worker.space)
                 .bind(&worker.phase)
                 .bind(worker.generation);
-        self.change(run).await?;
+        let mut tx = self.write().await?;
+        run.execute(&mut *tx).await?;
+        started_for(&mut tx, worker, signed_in).await?;
+        tx.commit().await?;
         Ok(())
     }
 
