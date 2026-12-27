@@ -477,9 +477,9 @@ async fn what_is_over_is_listed_until_it_is_gone() -> Result<()> {
     Ok(())
 }
 
-/// Data of number 55 had none. Its runs go on with a new agent, once.
+/// Data of number 56 had none. Its runs go on with a new agent, once.
 #[tokio::test]
-async fn data_of_number_55_gets_conversations() -> Result<()> {
+async fn data_of_number_56_gets_conversations() -> Result<()> {
     let hosts = Hosts::open().await?;
     let first = hosts.one.start("home", PHASE, HostOnly).await?.unwrap();
     hosts.over(&first, Ending::Stopped).await?;
@@ -487,7 +487,7 @@ async fn data_of_number_55_gets_conversations() -> Result<()> {
     let before = "DROP TABLE conversations; ALTER TABLE runs DROP COLUMN conversation_in;
         ALTER TABLE runs DROP COLUMN read_step; ALTER TABLE runs DROP COLUMN conversation;
         ALTER TABLE runs DROP COLUMN new_agent; ALTER TABLE deletions DROP COLUMN conversations;
-        PRAGMA user_version = 55;";
+        PRAGMA user_version = 56;";
     sqlx::raw_sql(before).execute(&hosts.raw).await?;
     let host = Host::open(&hosts.dir.path().join("orchard.db")).await?;
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")

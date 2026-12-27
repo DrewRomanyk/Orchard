@@ -264,7 +264,7 @@ impl Orchard {
                 // One that cannot go, such as without its tool, keeps no folder here.
                 let mut forgotten = Ok(());
                 for one in &conversations {
-                    forgotten = forgotten.and(self.forget_conversation(one).await);
+                    forgotten = forgotten.and(self.forget_one(one).await);
                 }
                 let folders = self.places.of_project(&project, &runs);
                 let mut open = self.copies.lock().await;
