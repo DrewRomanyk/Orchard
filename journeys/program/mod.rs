@@ -385,7 +385,11 @@ impl Hold {
     }
 
     pub fn on(&self) {
-        fs::write(&self.file, "").unwrap();
+        // In one step, so that nobody finds it empty. And never the same twice, or whoever was let go
+        // could take the next one for their own.
+        let new = self.file.with_extension("new");
+        fs::write(&new, new_id()).unwrap();
+        fs::rename(new, &self.file).unwrap();
     }
 
     pub fn until_there(&self) {
