@@ -343,7 +343,7 @@ test("the Lead can have the whole place of the page, and gives it back with the 
     return;
   }
   await orchard.open("projects/prj-orchard");
-  await page.getByRole("link", { name: "Lead", exact: true }).click();
+  await page.getByRole("link", { name: /^Lead\b/ }).click();
   await expect(field(page)).toBeFocused();
   const beside = await wide(page);
   await page.keyboard.type("Only by day");
