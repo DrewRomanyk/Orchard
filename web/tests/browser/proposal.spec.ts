@@ -336,7 +336,7 @@ test("another usual agent is read first, and the Host refuses a tap that did not
   await expect(changed(page)).toContainText("the agent that it starts with");
   await expect(accept(page)).toHaveAccessibleDescription("Off until you have read what changed.");
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
-  await expect(decide(page)).toContainText(/1 of 3 starts by itself with Codex, Default model, on your ChatGPT plan.*1 of 3 starts by itself with Claude Code, Default model, on your Claude plan/s);
+  await expect(decide(page)).toContainText(/1 of 3 starts by itself with\s+Codex, Default model, on your ChatGPT plan.*1 of 3 starts by itself with\s+Claude Code, Default model, on your Claude plan/s);
   await accept(page).click();
   await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
   expect(lists(orchard).at(-1)!.body).toMatchObject({ starts: [{ key: "format", accountId: "acc-codex" }, { key: "kept", accountId: "acc-claude" }], usual: { agent: { accountId: "acc-claude" } } });

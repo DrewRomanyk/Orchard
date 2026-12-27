@@ -497,7 +497,7 @@ test("write to the Lead at work and at rest, always with the same button", async
   await expect(field).toHaveValue("  Look at the guide too.  \n");
   if (test.info().project.name === "phone") await send!.click();
   else await page.keyboard.press("Enter");
-  await expect(mine.last()).toHaveText("Look at the guide too.Waits in line");
+  await expect(mine.last()).toHaveText(/^Look at the guide too\.Waits in line · \d\d:\d\d$/);
   await expect(field).toHaveValue("");
   await expect(field).toBeFocused();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/lead/messages", body: { text: "Look at the guide too.", accountId: "acc-codex", generation: 4, working: true, newest: 2 } });

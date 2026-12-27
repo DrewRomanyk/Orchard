@@ -1776,7 +1776,7 @@ test("a project's agent stands beside the next approval, and the design can stil
   await orchard.open("tasks/t-guide?show=design");
   const approve = page.getByRole("region", { name: /^Approve r/ });
   await expect(approve).toContainText("Codex, Default model · low, on your ChatGPT plan · Change");
-  await expect(approve.getByText("low effort")).toHaveCount(1);
+  await expect(approve.getByText("· low")).toHaveCount(1);
   await expect(approve.getByRole("radio")).toHaveCount(0);
   await expect(approve.getByRole("checkbox")).toHaveCount(0);
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toHaveAttribute("aria-disabled", "false");

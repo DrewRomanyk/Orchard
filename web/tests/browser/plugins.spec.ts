@@ -382,7 +382,7 @@ test("a list of a plugin that leaves models out helps, and another name still go
   const efforts = chosen.getByRole("radiogroup", { name: "Effort" });
   await efforts.getByRole("radio", { name: "high" }).check();
   await expect(efforts.getByRole("radio", { name: "medium" })).toHaveCount(0);
-  await expect(card).toContainText("Codex through t3-code, gpt-large, high effort. Who pays: The plugin says: your ChatGPT plan, within its limits · Change");
+  await expect(card).toContainText("Codex through t3-code · gpt-large · high. Who pays: The plugin says: your ChatGPT plan, within its limits · Change");
   await audit(page);
   await chosen.getByRole("radio", { name: /Another one/ }).check();
   await chosen.getByLabel("Its name").fill("gpt-older");
@@ -444,6 +444,7 @@ test("what the program in a closed room printed is folded away, and open at once
   const line = page.getByText("Connected as orchard-c8b79fe7");
   await expect(title).toBeVisible();
   await expect(line).toBeHidden();
+  await page.getByRole("log").getByText(/^Worked/).click();
   await expect(page.getByText("The worker ended.", { exact: true })).toBeVisible();
   await title.click();
   await expect(line).toBeVisible();
