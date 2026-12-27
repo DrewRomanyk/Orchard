@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
+import { LOOKS } from "../../src/ui/look.ts";
 
 const css = readFileSync(new URL("../../src/theme.css", import.meta.url), "utf8");
 type Pair = [light: string, dark: string];
 const colors = (text: string) => new Map([...text.matchAll(/--(?:color-)?([\w-]+): (?:light-dark\((#\w{6}), (#\w{6})\)|(#\w{6}))/g)].map(([, name, light, dark, both]) => [name!, [light ?? both!, dark ?? both!] as Pair]));
-const block = (start: string) => colors(css.slice(css.indexOf(start), css.indexOf("}", css.indexOf(start))));
+const block = (start: string) => {
+  const from = css.indexOf(start);
+  assert.notEqual(from, -1, `missing ${start}`);
+  return colors(css.slice(from, css.indexOf("}", from)));
+};
 
 const meaning = block("@theme {");
 const own = block(":root, [data-theme] {");
-const THEMES = { orchard: own, lake: block('[data-theme="lake"] {'), stone: block('[data-theme="stone"] {') };
+const THEMES: Record<string, Map<string, Pair>> = {
+  orchard: own,
+  ...Object.fromEntries(LOOKS.theme.map((name) => [name, block(`[data-theme="${name}"] {`)])),
+};
 
 function light(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -24,12 +32,18 @@ const SURFACES = ["background", "muted", "popover", "hover"];
 const TEXT = ["foreground", "muted-foreground", "primary", "needs", "working", "done", "destructive"];
 const MARKS = ["input"];
 
-test("every theme has all colors, and tints every surface and line", () => {
+test("every theme has all colors, distinct grounds, and tints every surface and line", () => {
   assert.equal(own.size, 11);
+  const declared = [...css.matchAll(/\[data-theme="([^"]+)"\]\s*\{/g)].map(([, name]) => name!);
+  assert.deepEqual(declared, [...LOOKS.theme], "theme.css and look.ts must list the same themes");
   for (const [name, theme] of Object.entries(THEMES)) {
     assert.deepEqual([...theme.keys()], [...own.keys()], name);
     if (theme === own) continue;
     for (const what of ["background", "muted", "hover", "border", "accent", "primary"]) for (const i of [0, 1] as const) assert.notEqual(theme.get(what)![i], own.get(what)![i], `${name} ${what}`);
+  }
+  for (const i of [0, 1] as const) {
+    const grounds = Object.values(THEMES).map((theme) => theme.get("background")![i]);
+    assert.equal(new Set(grounds).size, grounds.length, `every theme keeps a distinct ${i === 0 ? "light" : "dark"} background`);
   }
 });
 
