@@ -86,6 +86,23 @@ test("a later change needs another approval, and what cannot change says why", a
   expect(taps(orchard)).toMatchObject([{ publication: 1, revision: 1, optional: [{ name: "Rollout", on: true }, { name: "Log check", on: false }] }]);
 });
 
+test("another choice for the same design says which open questions it closes", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  const [like] = structuredClone(orchard.mock.request("req-point"));
+  task.requests = [["q-zone", "Which time zone?", 2], ["q-form", "Which form of the date?", 1]].map(([id, ask, version]) =>
+    ({ ...like, id: `${id}`, ask: `${ask}`, version: Number(version), taskId: task.id, phaseId: task.phaseDetails[0]!.id, publication: 1, state: "open" as const }));
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  await box(approve(page), "Rollout").click();
+  await expect(approve(page)).toContainText("Approving closes 2 open questions about r1, without an answer:");
+  await expect(approve(page).getByRole("listitem").filter({ hasText: /^Which / })).toHaveText(["Which time zone?", "Which form of the date?"]);
+  await audit(page);
+  await (await startLater(page)).click();
+  await expect(way(page)).toContainText("Switch it on");
+  expect(taps(orchard)).toMatchObject([{ closes: [{ id: "q-zone", version: 2 }, { id: "q-form", version: 1 }] }]);
+});
+
 test("news about what can be left out stops the tap", async ({ page, orchard }) => {
   usual(orchard);
   const task = optional(orchard.mock);

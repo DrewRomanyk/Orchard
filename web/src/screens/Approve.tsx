@@ -52,7 +52,8 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes),
     // Before the first approval the task has none of its own.
     checks: publication && known?.commands,
-    closes: (edit?.closes ?? []).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
+    // The same revision again has no `edit`, and closes them too.
+    closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task), optional: task.optional,

@@ -5,7 +5,7 @@
 mod desk;
 
 use desk::*;
-use orchard_core::{phase::Status, point::Point, tries::Next, wait::Step};
+use orchard_core::{phase::Status, point::Point, question::State, tries::Next, wait::Step};
 use orchard_store::{
     Advice, Approve, ByItself, CheckOn, CheckState, Chosen, Decide, Finished, Fixed, Handed,
     NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
@@ -289,6 +289,34 @@ async fn a_tap_that_does_not_choose_each_one_approves_nothing() -> Result<()> {
     let refused = approves(&desk, &plain, &chosen(true, true), None).await?;
     assert!(matches!(refused, Tapped::Refused(_)));
     done(approves(&desk, &plain, &[], None).await?);
+    Ok(())
+}
+
+/// Another choice begins the work anew like another design, so it closes what is open, as the page said.
+#[tokio::test]
+async fn another_choice_closes_the_open_questions_that_were_on_screen() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    done(approves(&desk, &task, &chosen(false, false), None).await?);
+    let question = desk.ask(&task).await?;
+    let unseen = approves(&desk, &task, &chosen(true, false), None).await?;
+    assert!(matches!(unseen, Tapped::Refused(_)), "{unseen:?}");
+    assert_eq!(on_and_off(&desk, &task).await?.0, ["Build", "Report"]);
+
+    let view = desk.store.task("home", &task).await?.unwrap();
+    assert!(view.edit.is_none(), "it is the same design");
+    assert_eq!(view.closes, std::slice::from_ref(&question));
+    let choice = chosen(true, false);
+    let seen = Approve {
+        publication: 1,
+        closes: &[(question.clone(), 1)],
+        ..first(&choice)
+    };
+    done(desk.store.approve(tap(), &task, seen).await?);
+    let (on, _) = on_and_off(&desk, &task).await?;
+    assert_eq!(on, ["Build", "Switch it on", "Report"]);
+    let question = desk.store.request("home", &question).await?.unwrap();
+    assert_eq!(question.state, State::Closed);
     Ok(())
 }
 
