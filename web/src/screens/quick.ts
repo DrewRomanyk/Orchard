@@ -1,5 +1,6 @@
 import type { Account, ArtifactSummary, Check, Finding, HelpOption, HelpRequest, Phase, PhaseResult, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
 import { count, steeredSays } from "../ui/words.ts";
+import { askedWith } from "./answer.ts";
 import { olderOf } from "./facts.ts";
 
 // Which decisions can be made in a row of Home. An answer and a list are, if the row can draw every word that they rest on. A
@@ -12,11 +13,14 @@ const WORDS = 320;
 /** So many titles of new tasks stand in a row. */
 export const TITLES = 5;
 
-/** The question with all that belongs to it is short, and so are its answers, at most three. What happens without an answer stands only on its page. */
-export function inRow(request: HelpRequest, task: Pick<Task, "stage" | "design">): boolean {
+/**
+ * The question with all that belongs to it is short, and so are its answers, at most three. What happens without an answer stands only on its page. If it was
+ * asked together with others, the worker goes on with the answers to all of them, and the row would show only this one.
+ */
+export function inRow(request: HelpRequest, task: Pick<Task, "stage" | "design" | "requests">): boolean {
   const { options, state, with: who, original, requestedScope, publication } = request;
   const words = [request.ask, request.situation, request.leadNote, request.ownerBecause, reasoned(request), ...options.map(({ consequence }) => consequence)];
-  return state === "open" && who === "owner" && task.stage !== "dropped" && task.design.publication?.number === publication
+  return state === "open" && who === "owner" && askedWith(request, task).length === 1 && task.stage !== "dropped" && task.design.publication?.number === publication
     && original === undefined && requestedScope === undefined && words.join("").length <= WORDS
     && options.length > 0 && options.length <= 3 && options.every(({ label }) => label.length <= SHORT);
 }

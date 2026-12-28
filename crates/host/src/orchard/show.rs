@@ -2309,22 +2309,21 @@ pub struct More {
 /// Everything that needs the owner. What a paused project would ask is only counted.
 pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More) -> Inbox {
     let mut waits: BTreeMap<Id, WaitsThere> = BTreeMap::new();
-    let mut waits_in = |project: &str, question: bool| {
+    let mut waits_in = |project: &str, questions: Option<i64>| {
         let there = waits.entry(project.into()).or_insert_with(|| WaitsThere {
             project_id: project.into(),
             questions: 0,
             others: 0,
         });
-        if question {
-            there.questions += 1;
-        } else {
-            there.others += 1;
+        match questions {
+            Some(questions) => there.questions += questions,
+            None => there.others += 1,
         }
     };
     let mut may = |project: &str| {
         let may = may_ask(Asks::Project(project), &known.paused);
         if !may {
-            waits_in(project, false);
+            waits_in(project, None);
         }
         may
     };
@@ -2341,7 +2340,8 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         };
         if !may_ask(Asks::Task(task, item.kind), &known.paused) {
             item.section = Section::Paused;
-            waits_in(&task.project, item.kind == InboxKind::Question);
+            let question = item.kind == InboxKind::Question;
+            waits_in(&task.project, question.then(|| item.questions.unwrap_or(1)));
         }
     }
     let weights = Turns::of(known);
@@ -2523,6 +2523,7 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         request_id: None,
         artifact_id: None,
         action_id: None,
+        questions: None,
         why: None,
         step: None,
     }
@@ -2911,11 +2912,18 @@ fn phase_item(
     Some(match phase.status {
         Status::Blocked(_) | Status::Done | Status::LeftOut => return None,
         Status::Asks => {
-            let mut asked = task.requests.iter();
-            let request = asked.find(|r| r.phase == phase.id && r.state == State::Open)?;
+            let asked = task.requests.iter();
+            let open: Vec<_> = asked
+                .filter(|r| r.phase == phase.id && r.state == State::Open)
+                .collect();
+            // What the Lead still looks at hides nothing that waits for the owner.
+            let with_lead = open.iter().all(|r| r.with_lead);
+            let mut its = open.iter().filter(|r| r.with_lead == with_lead);
+            let request = its.next()?;
+            let more = i64::try_from(its.count()).unwrap_or(i64::MAX - 1);
             InboxItem {
                 kind: InboxKind::Question,
-                section: if request.with_lead {
+                section: if with_lead {
                     Section::Waiting
                 } else {
                     Section::NeedsYou
@@ -2923,6 +2931,7 @@ fn phase_item(
                 title: request.worded.wording.ask.clone(),
                 detail: task.title.clone(),
                 request_id: Some(request.id.clone()),
+                questions: (more > 0).then_some(more + 1),
                 at: request.asked_at.clone(),
                 ..base
             }

@@ -936,6 +936,8 @@ received! {
         proposal: Option<Id>,
         /// An unsure one that is tried again, or a request without an answer. The question has to name the risk of doing it twice.
         again_of: Option<Id>,
+        /// The unsuccessful action whose text was brought back for a new attempt.
+        retry_of: Option<Id>,
     }
 
     struct DeclineAction { request_id: RequestId, }

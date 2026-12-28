@@ -544,6 +544,7 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
         operation: "one",
         proposal: None,
         again_of: None,
+        retry_of: None,
     };
     done(store.begin_action(tap(), new, 1).await?);
     let grounds: i64 = sqlx::query_scalar("SELECT count(*) FROM rule_grounds")
