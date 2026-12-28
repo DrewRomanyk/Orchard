@@ -170,7 +170,10 @@ pub(super) fn refused(why: No) -> Refusal {
             "This work is merged, so the phases that it went on without cannot be brought back. \
              What is still to do needs another task.",
         ),
-        No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the brief first."),
+        No::PhaseBlocked(Blocker::NotApproved) => (
+            Problem::Blocked,
+            "What this phase works from is not approved yet. Approve that first.",
+        ),
         No::NoDesign => (
             Problem::Blocked,
             "This is the brief. An agent designs in this task first, or you write the design yourself.",

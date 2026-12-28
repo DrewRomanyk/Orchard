@@ -64,6 +64,10 @@ name = "tries-again"
 path = "../../journeys/tries-again.rs"
 
 [[test]]
+name = "ask-then-design"
+path = "../../journeys/ask-then-design.rs"
+
+[[test]]
 name = "one-agent-per-phase"
 path = "../../journeys/one-agent-per-phase.rs"
 

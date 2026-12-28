@@ -1127,12 +1127,19 @@ pub fn receiver(phase: &Value) -> Value {
     receiver
 }
 
+/// The number of the yes that a worker of this phase works from. An older Orchard knew only approvals.
+fn yes(task: &Value, phase: &Value) -> Value {
+    let yes = phase.get("yes");
+    yes.unwrap_or(&task["design"]["publication"]["number"])
+        .clone()
+}
+
 /// A note as the page sends it, with the approval and the worker on screen.
 pub fn note(task: &Value, name: &str, words: &str) -> (String, Value) {
     let phase = phase(task, name);
     let mut note = receiver(phase);
     note["text"] = words.into();
-    note["publication"] = task["design"]["publication"]["number"].clone();
+    note["publication"] = yes(task, phase);
     (format!("/api/phases/{}/notes", text(&phase["id"])), note)
 }
 
@@ -1142,7 +1149,7 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
     let body = json!({
         "accountId": STAND_IN,
         "signedIn": STAND_IN,
-        "publication": task["design"]["publication"]["number"],
+        "publication": yes(task, phase),
         "plan": task["plan"]["version"],
         "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
         "baseCommit": phase["baseCommit"],

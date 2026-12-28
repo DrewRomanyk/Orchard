@@ -234,10 +234,7 @@ async fn nobody_asks_more_than_five_or_about_no_approval() -> Result<()> {
         with_lead) SELECT space,'other',task,phase,generation+1,2,kind,blocking,content,0
         FROM requests LIMIT 1";
     let refused = sqlx::query(copy).execute(&desk.raw).await.unwrap_err();
-    assert!(
-        refused.to_string().contains("needs an approval"),
-        "{refused}"
-    );
+    assert!(refused.to_string().contains("needs a yes"), "{refused}");
     Ok(())
 }
 

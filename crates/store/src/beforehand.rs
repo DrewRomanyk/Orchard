@@ -678,9 +678,10 @@ pub(crate) async fn add(
     if starts.signed_in.is_none() && kind_named(&kind).says_who() {
         return Ok(Err(Refusal::NobodyNamed));
     }
+    // Without a yes of the owner that it could work from, a step waits for nothing that this can give.
     let open: Vec<(String, i64)> = sqlx::query_as(
         "SELECT phase, coalesce(generation,0) FROM phase_facts
-        WHERE space=? AND task=? AND accepted=0 AND left_out=0",
+        WHERE space=? AND task=? AND accepted=0 AND left_out=0 AND publication>0",
     )
     .bind(space)
     .bind(task)
