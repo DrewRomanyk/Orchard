@@ -397,7 +397,7 @@ function InProject({ project, accepts, flow, words }: Omit<Known, "pack"> & { pr
   if (!project.lead) return "You accept every result, because it has no Lead.";
   if (state === "changed") return "The workflow has changed since you chose, so you accept every result of new tasks. Look at it and choose again.";
   if (state !== "counts") return acceptWords([]);
-  return <><Inert text={acceptWords(setting!.phases.map((one) => ({ ...one, phase: named(words, one.phase) })))} />{accepts.onlyByTap && " But its Lead does not start by itself now, so every result comes to you."}</>;
+  return <><Inert text={acceptWords(setting!.phases, (name) => named(words, name))} />{accepts.onlyByTap && " But its Lead does not start by itself now, so every result comes to you."}</>;
 }
 
 function HowToChange({ pack }: { pack: Pack }) {

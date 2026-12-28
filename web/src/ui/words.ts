@@ -103,10 +103,10 @@ export const checkWord: Record<Check["state"], string> = {
   unknown: "Result unknown",
 };
 
-/** Whose words a pack is made of. */
-/** In quotes that nothing in it can end, or its rest would stand there as Orchard's own words. */
-export const quoted = (text: string): string => `“${text.replace(/["“”„‟«»＂]/g, "'")}”`;
+/** A name in quotes that nothing in it can end, or its rest would stand there as Orchard's own words. It changes what it quotes, so it is not for a text on which the owner decides. */
+export const quoted = (name: string): string => `“${name.replace(/["“”„‟«»＂″❝❞〝〞ˮ]/g, "'")}”`;
 
+/** Whose words a pack is made of. */
 export const packFrom: Record<Pack["from"], string> = {
   orchard: "Comes with Orchard",
   bundle: "From the bundle",

@@ -16,7 +16,7 @@ import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
-import { accountName, needWord, packFrom, suggestionWords } from "../ui/words.ts";
+import { accountName, needWord, packFrom, quoted, suggestionWords } from "../ui/words.ts";
 import { acceptWords, acceptsOf, choiceFor, draftOf, fits, isForLead, placeWords, reviewed, standing, stateOf, suggestedOf, withChoice, type Choice as Chosen, type Draft } from "./acceptDraft.ts";
 import { Compared } from "./DesignView.tsx";
 
@@ -129,9 +129,14 @@ function InPanel({ project: id, workflow }: { project: string; workflow: string 
   );
 }
 
+type Write = ((name: string) => string) | undefined;
+/** These sentences stand outside of any frame, so only quotes tell the names of a stranger from them. */
+const writes = (pack: Pack): Write => (pack.from === "orchard" ? undefined : quoted);
+
 function Flow({ project, accepts, accounts, flow, pack, setting, isOpen, open: set }: Facts & { flow: Workflow; pack: Pack; setting: AcceptSetting | undefined; isOpen: boolean; open: (yes: boolean) => void }) {
   const { lead } = project;
   const state = stateOf(setting, lead);
+  const write = writes(pack);
   const id = headingOf(flow.id);
   const open = (yes: boolean) => {
     set(yes);
@@ -147,20 +152,20 @@ function Flow({ project, accepts, accounts, flow, pack, setting, isOpen, open: s
       <Place id={id} />
       {state === "counts" ? !isOpen && (
         <div className="grid gap-1">
-          <p><Inert text={acceptWords(setting!.phases)} /></p>
+          <p><Inert text={acceptWords(setting!.phases, write)} /></p>
           <p className={QUIET}>You chose this <When at={setting!.at} />, for the Lead on <Inert text={accountName(accounts, setting!.leadAccountId!)} />.</p>
         </div>
-      ) : state === "changed" ? <Changed flow={flow} set={setting!} />
+      ) : state === "changed" ? <Changed {...{ flow, write }} set={setting!} />
         : <>
           {!isOpen && <p>{acceptWords([])}</p>}
-          {state === "ended" && <Ended {...{ accounts, lead, isOpen }} set={setting!} />}
+          {state === "ended" && <Ended {...{ accounts, lead, isOpen, write }} set={setting!} />}
         </>}
-      {isOpen ? <Editor {...{ project, accepts, accounts, flow, setting }} close={() => open(false)} /> : lead && (
+      {isOpen ? <Editor {...{ project, accepts, accounts, flow, setting, write }} close={() => open(false)} /> : lead && (
         <div className="btns">
-          {state === "changed" && fits(flow, setting!) && <Again {...{ project, lead }} set={setting!}>Allow the same for the new text</Again>}
+          {state === "changed" && fits(flow, setting!) && <Again {...{ project, lead, write }} set={setting!}>Allow the same for the new text</Again>}
           {choose}
           {state === "ended" && setting!.since === "same" && fits(flow, setting!) && (
-            <Again {...{ project, lead }} set={setting!}>{setting!.leadAccountId === lead.accountId ? "Allow the same again" : `Allow the same for ${plain(accountName(accounts, lead.accountId))}`}</Again>
+            <Again {...{ project, lead, write }} set={setting!}>{setting!.leadAccountId === lead.accountId ? "Allow the same again" : `Allow the same for ${plain(accountName(accounts, lead.accountId))}`}</Again>
           )}
           {(state === "counts" || state === "changed") && <TakeBack project={project} setting={setting!}>{state === "counts" ? "Take it back" : "Accept everything myself"}</TakeBack>}
         </div>
@@ -170,38 +175,38 @@ function Flow({ project, accepts, accounts, flow, pack, setting, isOpen, open: s
 }
 
 /** The owner chose for another text of the workflow, so it does not count for new tasks. */
-function Changed({ flow, set }: { flow: Workflow; set: AcceptSetting }) {
+function Changed({ flow, set, write }: { flow: Workflow; set: AcceptSetting; write: Write }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <p><b className="font-semibold">The workflow has changed since you chose, so you accept every result of new tasks.</b> A task from before keeps the old text, and there the Lead goes on as you chose. Once you choose for the new text, those tasks come to you too.</p>
       <Changes all={set.changes} />
-      <p>Before: <Inert text={acceptWords(set.phases)} /></p>
-      {!fits(flow, set) && <p>What you chose does not fit the new phases, so you cannot allow the same again.</p>}
+      <p>Before: <Inert text={acceptWords(set.phases, write)} /></p>
+      {!fits(flow, set) && <p>What you chose does not fit the new steps, so you cannot allow the same again.</p>}
     </div>
   );
 }
 
 /** It ended with a tap: the owner took it back, or gave the project another Lead. It never comes back by itself. */
-function Ended({ accounts, lead, set, isOpen }: { accounts: Account[]; lead: Project["lead"]; set: AcceptSetting; isOpen: boolean }) {
+function Ended({ accounts, lead, set, isOpen, write }: { write: Write; accounts: Account[]; lead: Project["lead"]; set: AcceptSetting; isOpen: boolean }) {
   const moved = lead !== undefined && set.leadAccountId !== lead.accountId;
   return <>
     <p className={QUIET}>
       {moved && "The Lead has another account now. "}
-      Before{set.endedAt !== undefined && <> <When at={set.endedAt} /></>}, for the Lead on <Inert text={accountName(accounts, set.leadAccountId ?? "")} />: <Inert text={acceptWords(set.phases)} />
+      Before{set.endedAt !== undefined && <> <When at={set.endedAt} /></>}, for the Lead on <Inert text={accountName(accounts, set.leadAccountId ?? "")} />: <Inert text={acceptWords(set.phases, write)} />
     </p>
     {isOpen && set.since === "changed" && <Changes all={set.changes} />}
   </>;
 }
 
 /** Gives the same as a new right. What it is for is the text that the shown changes lead to. */
-function Again({ project, lead, set, children }: { project: Project; lead: NonNullable<Project["lead"]>; set: AcceptSetting; children: string }) {
+function Again({ project, lead, set, write, children }: { write: Write; project: Project; lead: NonNullable<Project["lead"]>; set: AcceptSetting; children: string }) {
   const id = headingOf(set.workflow);
   const change = useChange(id);
   const shown = useShown({ fingerprint: set.fingerprint, was: { number: set.number, endedAt: set.endedAt }, lead: lead.accountId }, { fingerprint: "the workflow", was: "who accepts its results", lead: "the account of the Lead" });
   return (
     <Act look={set.endedAt === undefined ? "go" : "plain"} about={id} change={change} shown={shown} onAct={(was) => void change.send<WhoAccepts, SetAccepts>(`${paths.project(project.id)}/accepts`, {
       workflow: set.workflow, fingerprint: was.fingerprint!, phases: set.phases, was: seenOf(was.was), leadAccountId: was.lead,
-    }, { say: `Saved. ${acceptWords(set.phases)}`, shows: paths.read.accepts(project.id), focus: id })}>{children}</Act>
+    }, { say: `Saved. ${acceptWords(set.phases, write)}`, shows: paths.read.accepts(project.id), focus: id })}>{children}</Act>
   );
 }
 
@@ -234,7 +239,7 @@ function Gone({ project, setting }: { project: Project; setting: AcceptSetting }
     <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-3 py-5">
       <h2 id={id} tabIndex={-1} className={HEAD}><Inert text={setting.workflow} /></h2>
       <Place id={id} />
-      <p>No pack has this workflow any more. What you chose still counts for tasks from before: <Inert text={acceptWords(setting.phases)} /></p>
+      <p>No pack has this workflow any more. What you chose still counts for tasks from before: <Inert text={acceptWords(setting.phases, quoted)} /></p>
       <div className="btns"><TakeBack project={project} setting={setting}>Take it back</TakeBack></div>
     </section>
   );
@@ -271,7 +276,7 @@ interface Kept {
   draft: Draft;
 }
 
-function Editor({ project, accepts, accounts, flow, setting, close }: Facts & { flow: Workflow; setting: AcceptSetting | undefined; close: () => void }) {
+function Editor({ project, accepts, accounts, flow, setting, write: names, close }: Facts & { write: Write; flow: Workflow; setting: AcceptSetting | undefined; close: () => void }) {
   const { lead } = project;
   const set = setting && standing([setting], lead)[0];
   const key = `accepts ${project.id} ${flow.id}`;
@@ -306,7 +311,7 @@ function Editor({ project, accepts, accounts, flow, setting, close }: Facts & { 
         ))}
       </ol>
       <div className="grid gap-1.5 border-t border-border pt-3">
-        <p className="font-semibold"><Inert text={acceptWords(phases)} /></p>
+        <p className="font-semibold"><Inert text={acceptWords(phases, names)} /></p>
         {any && account !== undefined && <>
           <p className={QUIET}>Only in this project, for exactly this text of the workflow, and for the Lead on <Inert text={account} />. It reads the change on that account. It counts from the next result on.</p>
           <p className={QUIET}>Such a result can start the Lead by itself, as a question can, and both count towards the same limit: 10 times without an action from you.</p>
@@ -316,7 +321,7 @@ function Editor({ project, accepts, accounts, flow, setting, close }: Facts & { 
       <div className="btns">
         <Act look="go" change={change} shown={shown} off={off} onAct={(was) => {
           const phases = acceptsOf(flow, draft, was.hasChecks);
-          const then = { say: `Saved. ${acceptWords(phases)}`, shows: paths.read.accepts(project.id), sent: key, next: close };
+          const then = { say: `Saved. ${acceptWords(phases, names)}`, shows: paths.read.accepts(project.id), sent: key, next: close };
           if (!phases.some(isForLead)) return void change.send<WhoAccepts, TakeBackAccepts>(`${paths.project(project.id)}/accepts/take-back`, { numbers: [was.was!.number] }, then);
           void change.send<WhoAccepts, SetAccepts>(`${paths.project(project.id)}/accepts`, {
             workflow: flow.id, fingerprint: was.fingerprint, phases, ...(was.lead !== undefined && { leadAccountId: was.lead }), ...(was.was && { was: seenOf(was.was) }),

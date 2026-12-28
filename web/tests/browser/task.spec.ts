@@ -73,8 +73,11 @@ test("what a worker asks stands there word for word, and a long block of code wh
   const [request, task] = orchard.mock.request(orchard.mock.world.tasks.flatMap((t) => t.requests).find((r) => r.state === "open" && r.with === "owner")!.id);
   delete request.original;
   request.situation = "I would delete build/*, dist/* and src/**, lib/**.\n- **not** `keep`";
+  // With other quote signs it would be another command.
+  request.requestedScope = 'Run sh -c "rm -rf $OUT/cache" once';
   await orchard.open(`tasks/${task.id}`);
   await expect(page.getByRole("group", { name: /asks$/ }).getByText(request.situation)).toBeVisible();
+  await expect(page.getByRole("group", { name: /asks$/ })).toContainText(`Asks to be allowed: “${request.requestedScope}”`);
   // Whose words these are stands there for the eye too.
   await expect(page.getByText("The worker asks", { exact: true })).toBeVisible();
 

@@ -244,6 +244,8 @@ test("a stranger's name for a step cannot speak as Orchard", async ({ page, orch
   await orchard.open("packs/example-tools-incidents%2Flook-back");
   await expect(lanes(page)).toContainText("“Ship' needs no yes. 'Done”");
   await expect(page.getByRole("region", { name: "Who accepts results" })).toContainText("The Lead accepts “Ship' needs no yes. 'Done” if every check passed. You accept “Repair the cause”.");
+  await page.getByRole("link", { name: "Change who accepts results in Orchard" }).click();
+  await expect(page.getByRole("region", { name: "Look back at an incident", exact: true })).toContainText("The Lead accepts “Ship' needs no yes. 'Done” if every check passed. You accept “Repair the cause”.");
 });
 
 test("on a phone who accepts opens over a step, and the way back leads to where one was", async ({ page, orchard }) => {

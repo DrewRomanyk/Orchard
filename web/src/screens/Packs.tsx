@@ -11,7 +11,7 @@ import { Quote, Wait } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
 import { go, href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
-import { count, packFrom } from "../ui/words.ts";
+import { count, packFrom, quoted } from "../ui/words.ts";
 
 /** The list of the workflows, each with a page of its own. What is unfolded stands in the address, so that Back and a bookmark find it again. */
 export function PacksSection({ params }: { params: URLSearchParams }) {
@@ -235,7 +235,7 @@ function Row({ id, name, about, fold, children }: { id: string; name: string; ab
   );
 }
 
-export const Off = ({ of }: { of: Optional }) => <p className={QUIET}>Off until you switch it on for a task. <Quote text={of.worth} /></p>;
+export const Off = ({ of }: { of: Optional }) => <p className={QUIET}>Off until you switch it on for a task. <Inert text={quoted(of.worth)} /></p>;
 
 function SkillRow({ skill, pack, fold }: { skill: Skill; pack: string; fold: Fold }) {
   return (
