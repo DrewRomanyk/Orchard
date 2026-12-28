@@ -156,9 +156,9 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 | **Take a lighter model** | A new agent goes on from the last save at once, on the same account, with the one model that the owner named there. An approved next step takes its own model again, after the reset. |
 | **Go to a backup account** | The same on another account, with the model chosen for it. It has to be of another company, or paid by use with a budget. Never a second plan of the same company. If it is a Claude plan, it waits for a tap. |
 
-- **A Claude plan has no choice.** It is fixed to "Ask me first", and the page says why. Only the Host decides that. The page shows it.
+- **A Claude plan has no choice,** also not a backup. It is fixed to "Ask me first", and the page says why. Only the Host decides that. The page shows it.
 - **Each of the last three is a consent of its own,** with a number. The tap carries what was on screen: the account, the person, who pays, the model, and the choice from before. An earlier yes to something else does not count for it.
-- **"Ask me first" at the account wins,** and so does a budget that nobody set. Both hold for the account that would go on. The choice never changes either of them.
+- **"Ask me first" at the account wins,** and so does a budget that nobody set. Both count for the account at its limit, and for a backup that would start by itself. The choice never changes either of them.
 - **It ends for good** if the account or the backup gets another company or kind of payment, works for another person, loses its budget or asks first again, or if its tool does not list the model any more. Then it is the first choice again, and the page says why. Going back to an older copy ends it too.
 - **It holds for runs that end at the limit after the tap.** What had ended before waits for the owner, because the page did not name it.
 - **Once for each run.** The store writes the choice down in the same step as the end of the run, and the next run in the same step as the mark that this one is used. So neither a restart, two looks at once, nor a clock that jumps starts it twice.
@@ -167,6 +167,7 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 - **It starts like every other start,** with the same checks, the pause and the budget of that moment. The run before has to be confirmed stopped.
 - **The task says in one line what happens next and when,** and "Ask me instead" there ends it for this run only.
 - **A lighter model says nothing about the first one.** So a run on it that ends well does not end the limit of the account.
+- [One journey](../../journeys/at-a-limit.rs) has each rule in the data, and [another one](../../journeys/after-a-limit.rs) the whole Host, also when it dies in between.
 
 **The company behind the backup gets the work.** It cannot take over the conversation of the first one. So the new agent gets the brief and what was saved, and the page says that before the choice.
 
