@@ -964,6 +964,9 @@ fn nothing_goes_that_could_be_the_only_copy() {
         world.data("kept/p99-1/only-here.txt"),
         world.data("kept/.p99-2.12-0.old/only-here.txt"),
         world.data("private/projects/.p9.git.12-0.old/HEAD"),
+        // Where going back to older data put what runs left.
+        world.data("private/newer-2026-12-26-120000/kept/p99-1/only-here.txt"),
+        world.data("private/newer-2026-12-26-120000/work/.p99-2.12-0.old/only-here.txt"),
         world.data("something/of-the-owner.txt"),
         world.data("work/notes-of-the-owner"),
     ];

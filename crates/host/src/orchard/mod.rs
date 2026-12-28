@@ -60,6 +60,7 @@ mod threads;
 mod through;
 mod tool_logs;
 mod trials;
+mod unsaved;
 mod upstream;
 mod who_may;
 mod worker;
@@ -315,6 +316,7 @@ impl Orchard {
         let copy = before_upgrade::copy(&places, &options.program).await?;
         fault::point("data copied");
         let store = Store::open(&places.database()).await?;
+        fault::point("data opened");
         if let Some(copy) = copy {
             copy.drop_older().await?;
         }
