@@ -694,11 +694,15 @@ fn at_github(desk: &Desk, change: impl Fn(&mut Value)) {
     fs::write(desk.github.join("all"), all.to_string()).unwrap();
 }
 
-/// Orchard asks GitHub at each tap that starts something which waits for a merge.
+/// Orchard asks GitHub, and reads the branch, at each tap that starts something which waits for a merge.
+fn asks_github(orchard: &Orchard, waits: &str) {
+    let (path, body) = start(&orchard.task(waits), "Implement");
+    orchard.try_tap(&path, &body).unwrap();
+}
+
 fn until_seen(orchard: &Orchard, (waits, task): (&str, &str), stands: &str) {
     until("Orchard sees it", || {
-        let (path, body) = start(&orchard.task(waits), "Implement");
-        orchard.try_tap(&path, &body).unwrap();
+        asks_github(orchard, waits);
         orchard.task(task)["pullRequest"]["stands"] == stands
     });
 }
@@ -741,6 +745,7 @@ fn work_that_is_in_no_pull_request_or_nobody_can_find_needs_the_owner() {
     });
     until_seen(&orchard, (&after, &task), "merged");
     until("Orchard looked for it", || {
+        asks_github(&orchard, &after);
         says(&orchard, &task) == ["needs_you to_settle"]
     });
     let inbox = orchard.get("/api/inbox");
