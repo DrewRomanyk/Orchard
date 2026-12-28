@@ -120,7 +120,7 @@ The owner, on 2026-12-27: a flag does not have to wait for all changes of its ta
 
 - **Today** a phase belongs to a task and leaves one commit, a chain of phases ends in one pull request, and flags are artifacts beside it that no step knows.
 - **Words:** what the data calls a phase today, one run of an agent with its result, is a step in this text.
-- **Change:** a workflow stays a list of phases, and a group of them can repeat, once for each change. Each repetition is a *line* with an ID that stays, what it waits for (a line, or a thing outside) and its links to artifacts. The three headings are worked out from that. Outputs and versions are those of #563, step 4. Design, change and rollout are no kinds in the data, because not everyone works that way.
+- **Change:** a workflow stays a list of phases, and a group of them can repeat, once for each change. Each repetition is a *line* with an ID that stays, what it waits for (a line, or a thing outside) and its links to artifacts. The three headings are worked out from that. Outputs and versions are those of pull request 563 of the old repository, step 4. Design, change and rollout are no kinds in the data, because not everyone works that way.
 - **A one-line fix** is one line with its checks, without an empty design or rollout.
 - **A task of today** becomes one line with its phases, so nothing old is lost and no old yes counts for more than before.
 - **What waits for a task** still waits for what it says today, "merged" or "done", or names a line.

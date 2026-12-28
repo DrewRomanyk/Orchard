@@ -32,7 +32,7 @@ The initiative goes along as a fact beside the wish, by its ID. The Host refuses
 
 ## Where a thread stands
 
-Drew chose on 2026-12-27 that all threads stand in the sidebar, above the projects (round two, points 1 and 4). The Host says which of these holds, so it is the same on every device:
+Drew chose on 2026-12-27 that all threads stand in the sidebar, above the projects (round two of `docs/proposals/rethink/agreed.md`, points 1 and 4, on the branch `design/rethink` of the old repository). The Host says which of these holds, so it is the same on every device:
 
 - **The owner's turn:** the agent answered, asked or failed. These come first, without a heading.
 - **Working:** an agent runs.
