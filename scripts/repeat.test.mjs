@@ -293,6 +293,18 @@ test("a new test is repeated first, then one whose own lines differ, and last on
   const [{ page, missed }] = repeatsOfJoining(root, packages(), base, [], [SPEC]);
   assert(["new", "own"].every(name => names(page).includes(name)) && page.length === MOST_REPEATED, page.join(" "));
   assert.deepEqual(names(missed), [`old ${MOST_REPEATED - 2}`, `old ${MOST_REPEATED - 1}`], "and the others have their names");
+  // Also across files, although the small ones come first by themselves.
+  const small = "web/tests/browser/small.spec.ts";
+  git("checkout", "--quiet", "--detach", base);
+  commit(small, `${helper(1)}\n${body("uses", 1)}`);
+  const both = head();
+  commit(small, `${helper(2)}\n${body("uses", 1)}`);
+  commit(SPEC, Array.from({ length: MOST_REPEATED }, (_, at) => body(`new ${at}`, 3)).join("\n"));
+  const second = head();
+  git("checkout", "--quiet", "--detach", both);
+  git("merge", "--quiet", "--no-ff", "--message", "Join", second);
+  const of = Object.fromEntries(repeatsOfJoining(root, packages(), both, [], [small, SPEC]).map(one => [one.file, [one.page.length, one.missed.length]]));
+  assert.deepEqual(of, { [small]: [0, 1], [SPEC]: [1, 0] }, "all of one file have one place");
 });
 
 test("a test that merely moved is not repeated, also into another file, unless something decides there how it runs", () => {

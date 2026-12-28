@@ -581,6 +581,9 @@ test("what takes seconds begins first, and in a quick check the repeats begin la
       assert.match(said, /^So far: the likeliest tests passed\. New and changed ones run several times now\.$/m);
       assert.match(said, /^What ran: the quick check, /m);
     }
+    // The Rust tests end only once a page test repeats, for which the pages' side has the time.
+    const beside = runWith(LANE, [["Rust-the-nearest", "--repeat-each"]], "--quick", first);
+    assert.equal(beside.status, 0, beside.said);
     const { status, said, began } = runWith({}, [["web/scripts/check.mjs", 1]], "--quick", first);
     assert.equal(status, 1);
     assert(began.some(line => line.includes("rust-tests.mjs --at-once")) && !began.some(line => / --times 5 | --repeat-each /.test(line)), "the rest still ran");
@@ -632,6 +635,14 @@ test("a quick check leaves out what finds no time, the guards before all else, a
     const guard = quick(Array(7).fill(1), [["Rust-the-nearest", 0, rust(3)]]);
     assert.equal(guard.status, 0, guard.said);
     assert.match(guard.said, /^ *NO TIME for 1 tests, which the joint check runs: journeys\/ask-to-open\.rs 1$/m);
+
+    // On one side Rust leaves the pages the time they need, and in a divided lane each side has its own.
+    const until = (its, from) => (Number(/ --until (\d+)/.exec(its.began.find(line => line.includes("Rust-the-nearest")))[1]) - from) / 1000;
+    for (const [more, least, most] of [[{}, 200, 275], [LANE, 500, 575]]) {
+      const from = Date.now(), its = quick([1, 1, 1, 1, 1, 1, 300 * workers * (more === LANE ? 6 / 8 : 5 / 8)], [], more), left = until(its, from);
+      assert(left > least && left < most, `${left} s for Rust`);
+      assert(its.began.filter(line => / test:(browser|host) /.test(line)).every(line => line.startsWith("ended: ") || line.endsWith(" [built]")), "one step built the page for all");
+    }
 
     // Playwright can end well without all that was chosen.
     const page = { config: { rootDir: join(root, "web/tests/browser") }, errors: [], suites: [] };
