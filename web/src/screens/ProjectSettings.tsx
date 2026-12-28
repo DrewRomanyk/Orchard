@@ -87,7 +87,8 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
   const unseen = (["general", "work"] as const).filter((one) => one !== group && saves[one]);
   // Back puts the page where it was.
   useEffect(() => {
-    if (at !== null && !cameBack()) focusOn(at);
+    if (cameBack()) return;
+    if (at !== null) focusOn(at);
     // The link that led here can have stood only in the other group.
     else if (document.activeElement === document.body) focusOn("group");
   }, [at, group]);

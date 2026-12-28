@@ -238,6 +238,50 @@ test("a choice for pull requests and pasted checks are marked too, and open agai
   await expect(page.getByLabel("Table with a name")).toBeVisible();
 });
 
+test("what only counted with a choice, or with the repository, is not left behind as begun", async ({ page, orchard }) => {
+  project(orchard).upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
+  await settings(orchard, page, "Connections");
+  const begun = groups(page).getByRole("link", { name: /not saved yet/ });
+  const worker = page.getByRole("radio", { name: "The worker of a task, if it asks for one" });
+  await worker.check();
+  await page.getByRole("checkbox", { name: "Always as a draft" }).uncheck();
+  await expect(begun).toHaveCount(1);
+  await page.getByRole("radio", { name: "Only you" }).check();
+  await expect(begun).toHaveCount(0);
+  await worker.check();
+  await page.getByRole("radio", { name: "GitHub’s program gh" }).check();
+  await expect(begun).toHaveCount(1);
+  await page.getByRole("button", { name: "Stop reading it" }).click();
+  await expect(page.getByText("Not connected. Orchard looks only at your folder.")).toBeVisible();
+  await expect(begun).toHaveCount(0);
+});
+
+test("Back and Forward between groups put the page where it was, also from a second link to the same group", async ({ page, orchard }) => {
+  project(orchard).checks = [];
+  delete project(orchard).upstream;
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 400 });
+  await orchard.open("projects/prj-orchard/settings");
+  await groups(page).getByRole("link", { name: "Work" }).click();
+  await expect(page.getByRole("heading", { name: "Checks", exact: true })).toBeVisible();
+  const link = page.getByRole("region", { name: "Checks", exact: true }).getByRole("link", { name: "Connections" });
+  await link.evaluate((it) => it.scrollIntoView({ block: "center" }));
+  const y = await page.evaluate(() => scrollY);
+  expect(y).toBeGreaterThan(100);
+  await link.click();
+  await expect(groups(page).getByRole("link", { name: "Connections" })).toBeFocused();
+  const moved = () => page.evaluate((y) => Math.abs(scrollY - y), y);
+  await page.goBack();
+  await expect(link).toBeFocused();
+  await expect.poll(moved).toBeLessThanOrEqual(2);
+  await page.goBack();
+  await page.getByLabel("Name", { exact: true }).focus();
+  await page.goForward();
+  await expect(link).toBeInViewport();
+  // A focus that comes late would scroll it away again.
+  await page.waitForTimeout(200);
+  expect(await moved()).toBeLessThanOrEqual(2);
+});
+
 test("a link about one setting opens its group right there", async ({ page, orchard }) => {
   project(orchard).checks = [];
   await orchard.open("projects/prj-orchard/accepts?workflow=flow-build");

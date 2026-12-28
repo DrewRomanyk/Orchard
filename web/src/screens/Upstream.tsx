@@ -20,11 +20,12 @@ export function repositoryOf(typed: string): Pick<UpstreamAt, "host" | "reposito
 
 function useSet(project: Project, change: Change, saved?: () => void) {
   const host = useHost();
-  return (body: Omit<SetUpstream, "requestId">, say: string, sent?: string) =>
+  return (body: Omit<SetUpstream, "requestId">, say: string, sent?: string, gone: string[] = []) =>
     void change.send<Project, SetUpstream>(paths.project(project.id) + "/upstream", body, {
       say, focus: "upstream", ...(sent && { sent }),
       done: (answer) => {
         host.renew(paths.read.projects, (all) => all.map((p) => (p.id === answer.id ? answer : p)));
+        for (const draft of gone) host.setDraft(draft, undefined);
         saved?.();
       },
     });
@@ -64,7 +65,7 @@ function Connected({ project, at, saved }: { project: Project; at: NonNullable<P
         : <p className="text-muted-foreground">{at.readAt ? <>Last read <When at={at.readAt} />.</> : "It is being read."}</p>}
       {can && (can.length > 0 || opens !== undefined) && <WhoOpens project={project} can={can} shown={shown} change={change} set={set} />}
       {can && can.length > 0 && <MayOpen project={project} />}
-      <Act change={change} shown={shown} onAct={(was) => set({ was }, "Orchard does not read it any more")}>Stop reading it</Act>
+      <Act change={change} shown={shown} onAct={(was) => set({ was }, "Orchard does not read it any more", undefined, [opensDraft(project.id), mayOpenDraft(project.id)])}>Stop reading it</Act>
     </>
   );
 }

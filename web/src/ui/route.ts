@@ -68,6 +68,8 @@ interface Entry {
 interface Spot {
   y: number;
   link?: string;
+  /** Which of the links to that place it was. */
+  nth?: number;
   top?: number;
 }
 
@@ -100,9 +102,12 @@ function arrive(): void {
   for (const listener of listeners) listener();
 }
 
+/** Several links of a page can lead to the same place. */
+const linksTo = (to: string) => [...document.querySelectorAll<HTMLAnchorElement>("#main a[href]")].filter((a) => a.getAttribute("href") === to);
+
 function leave(): void {
   const to = link?.isConnected ? link.getAttribute("href") : null;
-  spots.set(entry.key, { y: scrollY, ...(to ? { link: to, top: link!.getBoundingClientRect().top } : {}) });
+  spots.set(entry.key, { y: scrollY, ...(to ? { link: to, nth: linksTo(to).indexOf(link!), top: link!.getBoundingClientRect().top } : {}) });
   link = undefined;
 }
 
@@ -172,7 +177,8 @@ export function returnToSpot(stayed: boolean): (() => void) | undefined {
     // Something on it can still come, and only then there is room to go that far down.
     if (document.documentElement.scrollHeight - innerHeight < spot.y - 1 && goesOn) frame = requestAnimationFrame(look);
     else stop();
-    const row = spot.link && [...document.querySelectorAll<HTMLAnchorElement>("#main a[href]")].find((a) => a.getAttribute("href") === spot.link);
+    const all = spot.link ? linksTo(spot.link) : [];
+    const row = all[spot.nth ?? 0] ?? all[0];
     scrollTo(0, spot.y);
     if (!row) return;
     scrollBy(0, row.getBoundingClientRect().top - spot.top!);

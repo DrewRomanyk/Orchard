@@ -47,7 +47,12 @@ function Form({ project, may, saved: done }: { project: Project; may: MayCreate;
   const change = useChange();
   const { now, choices, why } = may;
   const saved: Chosen = now ? { who: now.who, draft: now.draft, words: now.words } : ME;
-  const choose = (one: Chosen | undefined) => keep(one && same(one, saved) ? undefined : one);
+  // What would be saved counts: with "Only you" the ticks below mean nothing.
+  const asSaved = (one: Chosen) => {
+    const { draft, words } = fitting(choices, one) ?? one;
+    return one.who === saved.who && (one.who === "owner" || same({ draft, words }, { draft: saved.draft, words: saved.words }));
+  };
+  const choose = (one: Chosen | undefined) => keep(one && asSaved(one) ? undefined : one);
   const next = draft ?? saved;
   const wanted = next.who === "owner" ? undefined : fitting(choices, next);
   const shown = useShown({ number: may.number, choices }, { number: "who may open one", choices: "what this allows" });
