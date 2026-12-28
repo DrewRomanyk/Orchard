@@ -1920,6 +1920,8 @@ impl OwnerDesk for Orchard {
                 return Err(refused(store::Refusal::Outdated));
             }
         }
+        let leaves = accept.leaves.iter().flatten().map(String::as_str);
+        let leaves: BTreeSet<_> = leaves.collect();
         let mut chosen = Vec::new();
         for one in &accept.starts {
             let mut lines = view.list.tasks.iter();
@@ -1927,6 +1929,10 @@ impl OwnerDesk for Orchard {
                 let why = "This list has no such task, so nothing of it can start.";
                 return Err(Refusal::new(Problem::Invalid, why));
             };
+            if leaves.contains(&*one.key) {
+                let why = "A task that you leave out cannot start.";
+                return Err(Refusal::new(Problem::Invalid, why));
+            }
             let account = self.account(&one.account_id).await?;
             if !made {
                 self.same_person(&account.id, &one.signed_in)?;
@@ -1970,6 +1976,7 @@ impl OwnerDesk for Orchard {
         let usual = accept.usual.map(|usual| usual.agent.map(asks::agent));
         let screen = Accept {
             number: accept.proposal,
+            leaves: &leaves,
             starts: &starts,
             asks: &asks.collect(),
             accounts: &accounts,

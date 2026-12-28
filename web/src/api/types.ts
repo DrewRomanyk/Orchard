@@ -118,7 +118,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/projects/:id/lead/refresh RefreshLead → LeadMessage[]  The Lead begins anew. Starts nothing
  * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
  * GET    /api/projects/:id/proposals      Proposal[]   The Lead's open lists of new tasks, one for each message, and the last decided ones
- * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks, or none
+ * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks but those that the owner leaves out, or none
  * POST   /api/projects/:id/proposals/decline DeclineProposal → Proposal[]
  * GET    /api/projects/:id/feedback        Feedback[], newest first
  * GET    /api/accounts                     Account[]

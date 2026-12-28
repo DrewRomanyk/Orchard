@@ -281,9 +281,9 @@ export function Missing({ title, why, children }: { title: string; why?: string 
 }
 
 /** What one taps to unfold a `details`. The browser opens and closes it, and a screen reader says which. */
-export function Summary({ className, children }: { className?: string; children: ReactNode }) {
+export function Summary({ id, className, children }: { id?: string; className?: string; children: ReactNode }) {
   return (
-    <summary className={cn("flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-sm font-sans text-base font-semibold hover:underline touch:min-h-touch [&::-webkit-details-marker]:hidden", className)}>
+    <summary id={id} className={cn("flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-sm font-sans text-base font-semibold hover:underline touch:min-h-touch [&::-webkit-details-marker]:hidden", className)}>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-100 [[open]>summary>&]:rotate-90" />
       <span className="min-w-0">{children}</span>
     </summary>
