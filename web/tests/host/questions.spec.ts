@@ -112,7 +112,7 @@ test("an answer that is lost is no second one, and another window's answer stops
   await expect(page.getByRole("alert")).toContainText("it is not known whether this happened");
   orchard.loseAnswers = false;
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible();
-  await expect(card(page, "When does the night begin?")).toContainText("At ten.");
+  expect(answers(orchard), "one tap in each window").toHaveLength(2);
   await page.getByRole("link", { name: "About this task" }).click();
   await expect(page.getByText(/^2 workers so far$/), "it went on once").toBeVisible();
 });

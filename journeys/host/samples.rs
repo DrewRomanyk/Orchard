@@ -1999,7 +1999,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "version": 1, "publication": 1, "wording": 1, "responseId": "a",
             "note": "n", "generation": 1, "working": false, "outdates": "r",
             "continues": {"accountId": "a", "asks": asks(), "signedIn": "m1", "plan": 1, "newest": 2,
-            "without": "“Alarms” is merged, but not here.", "pause": 2, "pace": 1, "startsFrom": "main"}}),
+            "without": "“Alarms” is merged, but not here.", "pause": 2, "pace": 1, "startsFrom": "main"},
+            "more": [{"questionId": "q", "version": 1, "publication": 1, "note": "n"}]}),
+        ),
+        (
+            "MoreAnswer",
+            json!({"questionId": "q", "version": 1, "publication": 1, "wording": 1, "responseId": "a", "note": "n"}),
         ),
         (
             "Continues",

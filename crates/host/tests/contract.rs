@@ -933,6 +933,7 @@ fn the_host_reads_what_the_client_sends() {
             "ResultDecision" => reads::<ResultDecision>(name, &body, required),
             "SendsThen" => reads::<SendsThen>(name, &body, required),
             "Answer" => reads::<Answer>(name, &body, required),
+            "MoreAnswer" => reads::<MoreAnswer>(name, &body, required),
             "Continues" => reads::<Continues>(name, &body, required),
             "Note" => reads::<Note>(name, &body, required),
             "AddBranch" => reads::<AddBranch>(name, &body, required),
