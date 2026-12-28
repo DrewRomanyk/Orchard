@@ -28,7 +28,7 @@ const change = (how) => {
 /** GitHub, as far as merge.mjs asks it. */
 function gitHub(path) {
   const fs = process.getBuiltinModule("node:fs"), now = JSON.parse(fs.readFileSync(path, "utf8")), args = process.argv.slice(2), [group, what] = args;
-  const value = flag => args[args.indexOf(flag) + 1], answer = said => console.log(typeof said === "string" ? said : JSON.stringify(said));
+  const value = flag => args[args.indexOf(flag) + 1], asked = one => Object.fromEntries(value("--json").split(",").map(name => [name, one[name]])), answer = said => console.log(typeof said === "string" ? said : JSON.stringify(said));
   const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
   const [, sha] = /(\w{40})/.exec(what) ?? [];
   if (what.includes("/issues?")) now.issues.forEach(answer);
@@ -43,8 +43,8 @@ function gitHub(path) {
     answer({ state: one.state === "OPEN" ? "open" : "closed", user: { login: "somebody" }, ...one.asked, head: { sha: one.headRefOid, repo: here, ...one.asked?.head }, base: { repo: here, ...one.asked?.base } });
   } else if (what.includes("/collaborators/")) answer({ permission: now.may[/collaborators\/(.+)\/permission$/.exec(what)[1]] ?? "none" });
   else if (group === "api") answer(now.statuses.filter(one => one.sha === sha));
-  else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))));
-  else if (what === "view") answer(now.pulls.find(one => one.number === Number(args[2])));
+  else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))).map(asked));
+  else if (what === "view") answer(asked(now.pulls.find(one => one.number === Number(args[2]))));
   else if (what === "comment") now.said.push(value("--body"));
   else if (what === "merge") {
     const one = now.pulls.find(one => one.number === Number(args[2]));
@@ -277,6 +277,14 @@ test("a pull request that has another open one in it does not take that along", 
   pull({ "b.txt": "b\n" }, { onto: below });
   change(now => now.pulls.push(other));
   refuses(/^#1 has all of #2 in it, /);
+  // Nobody can merge that one here, so it must not hold up others.
+  change(now => now.pulls[1].isCrossRepository = true);
+  works("merge", "1");
+  change((now) => {
+    now.pulls[0].state = "OPEN";
+    now.pulls[1].isCrossRepository = false;
+  });
+  refuses(/^#1 has all of #2 in it, /);
   change(now => now.pulls[1].headRefOid = git("rev-parse", "origin/trunk"));
   works("merge", "1");
 });
@@ -506,13 +514,16 @@ test("the commit that runs or merges is the one that GitHub named with its origi
   assert.deepEqual([ofMac(head).length, ofMac(other).length], [0, 2]);
 });
 
-test("a check gets nothing with which it could be somebody at GitHub", () => {
+test("a check gets only what it needs of the environment, so nothing with which it could be somebody", () => {
   pull();
-  macSays(MACS(), `echo "GH[$GH_TOKEN$GITHUB_TOKEN$GH_ENTERPRISE_TOKEN$GITHUB_ENTERPRISE_TOKEN] $KEPT" > "${root}/env"`);
-  const tokens = Object.fromEntries(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].map(name => [name, "secret"]));
-  const { status, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: { ...env(), ...tokens, KEPT: "kept" }, encoding: "utf8" });
+  macSays(MACS(), `/usr/bin/env > "${root}/env"`);
+  const secret = Object.fromEntries(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "MISE_GITHUB_TOKEN", "NPM_TOKEN", "SSH_AUTH_SOCK", "CLAUDE_CODE_MESSAGING_TOKEN", "ORCHARD_HOST", "SOMETHING_NEW"].map(name => [name, "secret"]));
+  const { status, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: { ...env(), ...secret, CARGO_HOME: "/its/cargo", RUST_TEST_THREADS: "2" }, encoding: "utf8" });
   assert.equal(status, 0, stderr);
-  assert.equal(readFileSync(join(root, "env"), "utf8"), "GH[] kept\n");
+  const got = Object.fromEntries(readFileSync(join(root, "env"), "utf8").trim().split("\n").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+  assert.deepEqual(Object.keys(secret).filter(name => name in got), []);
+  assert(!Object.values(got).includes("secret"));
+  assert.deepEqual([got.HOME, got.CARGO_HOME, got.RUST_TEST_THREADS, got.CARGO_TARGET_DIR], [home, "/its/cargo", "2", join(home, ".cache/orchard/mac/target")]);
 });
 
 test("a Mac's part that somebody stops has no result", async () => {
