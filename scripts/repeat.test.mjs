@@ -190,11 +190,23 @@ test("a text belongs to its test to the last quote, whatever stands in it", () =
     write(SPEC, inPage);
     return [changedRustTests(root, packages(), [head()], "journeys/way.rs").map(one => one.split(" ")[1]), changedPageTests(root, [head()], SPEC).map(one => /"(\w+)"/.exec(inPage.split("\n")[one.split(":")[1] - 1])[1])];
   };
-  for (const [what, from, to] of [["a bracket that moves", '}\n\nsay("done");\n', '\nsay("done");\n}\n'], ["a blank line", "\n\n", "\n"], ["how deep it stands", "say(one)", "  say(one)"], ["what looks like a comment", "say(one);", "say(one);\n// x"]]) {
+  for (const [what, from, to] of [["a bracket that moves", '}\n\nsay("done");\n', '\nsay("done");\n}\n'], ["a blank line", "\n\n", "\n"], ["how deep it stands", "say(one)", "  say(one)"], ["a space at the end", "say(one);", "say(one); "], ["a tab", "say(one)", "\tsay(one)"], ["what looks like a comment", "say(one);", "say(one);\n// x"]]) {
     const next = program.replace(from, to);
     assert.deepEqual(changed(rust(next), page(next)), [["asks", "writes"], ["asks", "writes"]], what);
   }
   assert.deepEqual(changed(rust(program).replace("    run(\"}\n\");\n\n", "    run(\"}\n\");\n"), page(program).replace("  run();\n\n", "  run();\n")), [[], []], "a blank line of the code");
+});
+
+test("a value counts for the tests that name it, wherever it stands and also as the second of its line", () => {
+  const page = (life, second = 1) => `test("one", () => run(1));\nconst LIFE = ${life};\n\ntest("two", async () => {\n  wait(LIFE);\n});\n\nconst A = 1, B: number = ${second};\nlet c, d;\n\ntest("three", async () => {\n  run(\`\n\`);\n});\n\ntest("four", async () => {\n  wait(B, d);\n});\n`;
+  commit(SPEC, page(5));
+  const changed = (text) => {
+    write(SPEC, text);
+    return changedPageTests(root, [head()], SPEC).map(one => /"(\w+)"/.exec(text.split("\n")[one.split(":")[1] - 1])[1]);
+  };
+  assert.deepEqual(changed(page(1)), ["two"]);
+  assert.deepEqual(changed(page(5, 2)), ["four"]);
+  assert.deepEqual(changed(page(5).replace("let c, d;", "let c, d: number;")), ["four"]);
 });
 
 test("what helps the tests of a library counts, however their module is marked, and also without one", () => {

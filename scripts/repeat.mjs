@@ -64,6 +64,17 @@ const linesOf = (file, text) => once(`${file} ${text}`, () => {
   return lines;
 });
 
+const indentOf = line => /^\s*/.exec(line)[0].length;
+/** The last line of what begins at this one: all that stands deeper, and the bracket that closes it. */
+function endOf(lines, at) {
+  const indent = indentOf(lines[at]);
+  let to = at;
+  while (to < lines.length - 1 && (lines[to + 1].trim() === "" || indentOf(lines[to + 1]) > indent)) to++;
+  if (to > at && /^\s*[)\]}]/.test(lines[to + 1] ?? "") && indentOf(lines[to + 1]) === indent) return to + 1;
+  while (lines[to].trim() === "") to--;
+  return to;
+}
+
 /** Each test with its first and last line. One ends at the next line that stands no deeper, as both formatters write it. */
 function testsIn(file, text) {
   const lines = linesOf(file, text), found = [];
@@ -75,9 +86,7 @@ function testsIn(file, text) {
       while (/^\s*(#\[|\/\/)/.test(lines[from - 1] ?? "")) from--;
       if (!TEST.test(lines.slice(from, at).join("\n"))) return;
     }
-    let to = at;
-    if (!/(\}\);|\})$/.test(line) || lines[at + 1] === DEEP) do to++; while (to < lines.length - 1 && (lines[to].trim() === "" || lines[to].startsWith(indent + " ")));
-    found.push({ from, to, line: at + 1, name });
+    found.push({ from, to: endOf(lines, at), line: at + 1, name });
   });
   return found;
 }
@@ -88,7 +97,8 @@ const FOR_TESTS = new RegExp(String.raw`^#\[${OF_TESTS}\]$`);
 const TEST_MODULE = new RegExp(String.raw`^#\[${OF_TESTS}\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod \w+ \{`, "m");
 
 const NAMED = { rs: /^(\s*)(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?fn|const|static) (\w+)/, ts: /^()(?:export )?(?:(?:async )?function\*?|const|let) (\w+)/ };
-const indentOf = line => /^\s*/.exec(line)[0].length;
+/** The names of a declaration that has more of them than its first. */
+const MORE = /,\s*([\w$]+)\s*(?::[^=;]+)?=(?![=>])/g, WITHOUT_VALUE = /^(?:export )?let ([\w$]+(?:, [\w$]+)+)[;:]/;
 
 /** The lines around this one that open a block it stands in, such as a loop or a group of tests. */
 function above(lines, at) {
@@ -105,13 +115,11 @@ function above(lines, at) {
 function namesIn(file, lines) {
   const isRust = file.endsWith(".rs"), found = [];
   lines.forEach((line, at) => {
-    const [, indent, name] = NAMED[isRust ? "rs" : "ts"].exec(line) ?? [];
+    const [, , name] = NAMED[isRust ? "rs" : "ts"].exec(line) ?? [];
     if (name === undefined || above(lines, at).some(up => !/^\s*(pub(\([^)]*\))? )?mod \w+ \{$/.test(lines[up]))) return;
-    let to = at;
-    if (!/[;}]\s*$/.test(line) || lines[at + 1] === DEEP) while (to < lines.length - 1 && (lines[to + 1].trim() === "" || indentOf(lines[to + 1]) > indent.length)) to++;
-    // Its last line stands as deep as its first.
-    if (to > at && /^\s*[)\]}]/.test(lines[to + 1] ?? "") && indentOf(lines[to + 1]) === indent.length) to++;
-    found.push({ from: at, to, name });
+    const to = endOf(lines, at), all = lines.slice(at, to + 1).join("\n");
+    const more = isRust ? [] : [...[...all.matchAll(MORE)].map(([, one]) => one), ...WITHOUT_VALUE.exec(line)?.[1].split(", ") ?? []];
+    for (const one of new Set([name, ...more])) found.push({ from: at, to, name: one });
   });
   return found;
 }
@@ -138,8 +146,8 @@ function bodiesIn(file, text, from) {
   const lines = linesOf(file, text), written = text.split("\n"), quiet = quietIn(file, lines), start = from(text), covered = new Set();
   const tests = testsIn(file, text), named = namesIn(file, lines).filter(one => (one.from >= start || FOR_TESTS.test(lines[one.from - 1])) && !tests.some(test => test.from <= one.from && one.from <= test.to));
   const cover = (from, to) => { for (let at = from; at <= to; at++) covered.add(at); };
-  // How deep a line stands counts too, from the first one on, because it is what a program of Python does.
-  const said = (from, to) => written.slice(from, to + 1).filter((_, at) => lines[from + at].trim() !== "").map(line => `${indentOf(line) - indentOf(written[from])} ${line.trim()}`).join("\n");
+  // How deep a line stands counts too, from the first one on, because it is what a program of Python does. In a text all does.
+  const said = (from, to) => written.slice(from, to + 1).flatMap((line, at) => lines[from + at] === DEEP ? [line] : line.trim() === "" ? [] : [`${indentOf(line) - indentOf(written[from])} ${line.trimStart()}`]).join("\n");
   for (const { from, to } of [...tests, ...named]) cover(from, to);
   const around = tests.map(one => above(lines, one.line - 1));
   for (const at of around.flat()) cover(at, at);
