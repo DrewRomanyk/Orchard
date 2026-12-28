@@ -266,6 +266,10 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "Decide whether a pull request is opened for accepted work. The page has what was proposed.",
             None,
         ),
+        InboxKind::ToOpen => (
+            "Send accepted work to its pull request. The page has what would be sent.",
+            None,
+        ),
         // These need nobody.
         InboxKind::Working | InboxKind::Waiting | InboxKind::LeadAnswered | InboxKind::Done => {
             return None;
@@ -533,6 +537,7 @@ impl Orchard {
             &self.around(None).await?,
             &self.half_sent().await?,
             &self.wishes_for_owner().await?,
+            &self.after_the_yes(&known).await?,
         );
         let talks = self.store.threads(SPACE).await?.into_iter();
         let now = now();
@@ -586,7 +591,15 @@ mod tests {
     #[test]
     fn only_a_worker_or_the_lead_is_quoted() {
         use InboxKind::*;
-        for kind in [Stopped, Continue, ApproveDesign, Start, Branch, PullRequest] {
+        for kind in [
+            Stopped,
+            Continue,
+            ApproveDesign,
+            Start,
+            Branch,
+            PullRequest,
+            ToOpen,
+        ] {
             let (_, said) = asked(&item("t1", kind, Section::NeedsYou), false).unwrap();
             assert_eq!(said, None, "{kind:?}");
         }

@@ -1,5 +1,7 @@
 //! What the owner sent to the place of a project, one pull request for each tap. See decision 014.
 
+use std::collections::BTreeMap;
+
 use orchard_core::point::{self, Point, Reading};
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
@@ -1195,6 +1197,21 @@ impl Store {
         for task in tasks {
             let one = sending(&mut tx, space, &task).await?;
             all.extend(one.map(|one| (task, one)));
+        }
+        Ok(all)
+    }
+
+    /// What was sent last for each of these tasks, if anything was.
+    pub async fn sendings_of(
+        &self,
+        space: &str,
+        tasks: &[&str],
+    ) -> Result<BTreeMap<String, SendingView>> {
+        let mut tx = self.0.begin().await?;
+        let mut all = BTreeMap::new();
+        for task in tasks {
+            let one = sending(&mut tx, space, task).await?;
+            all.extend(one.map(|one| ((*task).to_owned(), one)));
         }
         Ok(all)
     }

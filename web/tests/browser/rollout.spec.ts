@@ -65,11 +65,13 @@ test("an open flag shows its step, and pausing and turning it off are one tap aw
   await expect(flag(page)).toContainText("10% have it");
   await expect(flag(page).getByRole("list", { name: "Steps of who-pays" }).locator("[aria-current=step]")).toContainText("10%");
   await expect(step(page, "10%")).toHaveAttribute("aria-current", "step");
-  await expect(page.getByRole("list", { name: "The way of this task" }).getByRole("listitem").filter({ has: page.getByRole("link", { name: "Rollout", exact: true }) })).toContainText("Working");
+  const card = page.getByRole("list", { name: "The way of this task" }).getByRole("listitem").filter({ has: page.getByRole("link", { name: "Rollout", exact: true }) });
+  await expect(card).toContainText("Working");
   await expect(flag(page)).toContainText("errors.jsonl good up to 0.1, off from 0.2, with 500 measured at least");
   await audit(page);
   await flag(page).getByRole("button", { name: "Pause" }).click();
   await expect(flag(page)).toContainText("You paused it. A crossed limit still turns it off.");
+  await expect(card).not.toContainText("Working");
   await flag(page).getByRole("button", { name: "Go on" }).click();
   await expect(flag(page).getByRole("button", { name: "Pause" })).toBeVisible();
 

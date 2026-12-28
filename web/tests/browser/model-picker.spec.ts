@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-import { audit, chosen, dock, expect, picker, takeRow, test, type Orchard } from "./orchard.ts";
+import { audit, chosen, dock, expect, picker, styled, takeRow, tapRow, test, type Orchard } from "./orchard.ts";
 
 const start = (page: Page) => page.getByRole("region", { name: "Start Build" });
 const opens = async (page: Page) => { await chosen(start(page)).click(); return page.getByRole("dialog", { name: "Agent and model" }); };
@@ -273,15 +273,89 @@ test("the picker stays on its side of the button while it grows and shrinks", as
   expect(await at()).toBe(above);
 });
 
+for (const width of [360, 390]) for (const [where, room, side] of [["in the middle", 324, "below"], ["near the bottom", 250, "below"], ["with little room below it", 200, "above"]] as const)
+  test(`the picker of a button ${where} opens ${side} it and stays there, ${width} pixels wide`, async ({ page, orchard }) => {
+    marks(orchard, "acc-codex gpt-large");
+    orchard.mock.offers.set("acc-codex", Array.from({ length: 30 }, (_, i) => ({ name: i ? `gpt-n${i}` : "gpt-large", efforts: ["low"] })));
+    await page.setViewportSize({ width, height: 844 });
+    await orchard.open("tasks/t-logs");
+    const button = chosen(start(page));
+    // What it keeps from its button and from the edge of the window.
+    const below = async () => { const { y, height } = (await button.boundingBox())!; return 844 - y - height - 12; };
+    await styled(page, "#main { padding-top: 200px; }");
+    await styled(page, `#main { padding-top: ${200 + await below() - room}px; }`);
+    expect(Math.abs(await below() - room)).toBeLessThan(2);
+    // Each side of the button on which a frame draws it, and not only the last one.
+    await page.evaluate(() => {
+      const drawn: string[] = [];
+      Object.assign(window, { drawn });
+      const look = () => {
+        const one = document.querySelector("[role=dialog]"), from = document.querySelector("[aria-haspopup=dialog][aria-expanded=true]");
+        if (one && from) { const seen = new IntersectionObserver((all) => { seen.disconnect(); const [a, b] = [one, from].map((el) => all.find(({ target }) => target === el)!.boundingClientRect); drawn.push(a!.top >= b!.bottom ? "below" : a!.bottom <= b!.top ? "above" : "over it"); }); seen.observe(one); seen.observe(from); }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const open = await opens(page);
+    await expect(row(open, "Codex, gpt-large")).toBeVisible();
+    // As a finger does it. Playwright would scroll the page as well.
+    const down = () => open.locator("[data-scroller]").evaluate((list) => list.scrollTo({ top: list.scrollHeight }));
+    await down();
+    await tapRow(open.getByRole("button", { name: /^All models/ }));
+    await expect(open.getByText("gpt-n1", { exact: true })).toBeAttached();
+    const box = await drawn(open);
+    expect(box.y).toBeGreaterThanOrEqual(8);
+    expect(box.y + box.height).toBeLessThanOrEqual(844 - 8);
+    expect(await below(), "the page did not scroll").toBeCloseTo(room, 0);
+    // The last line can be reached.
+    await down();
+    await expect(open.locator("[data-row]").last()).toBeInViewport({ ratio: 1 });
+    await page.waitForTimeout(300);
+    expect([...new Set(await page.evaluate(() => (window as unknown as { drawn: string[] }).drawn))]).toEqual([side]);
+  });
+
+test("the picker goes to the other side only where the owner leaves it no room", async ({ page, orchard }) => {
+  const width = page.viewportSize()!.width;
+  await page.setViewportSize({ width, height: 844 });
+  await orchard.open("tasks/t-logs");
+  await styled(page, "#main { padding-block: 60rem; }");
+  const button = chosen(start(page));
+  const room = async () => { const { y, height } = (await button.boundingBox())!; return page.viewportSize()!.height - y - height - 12; };
+  const scrolls = async (to: number) => { const by = await room() - to; await page.evaluate((y) => window.scrollBy(0, -y), by); expect(Math.abs(await room() - to)).toBeLessThan(2); };
+  const { height } = (await button.boundingBox())!;
+  await button.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await scrolls(400);
+  const open = await opens(page);
+  await expect(open).toHaveAttribute("data-side", "bottom");
+  await scrolls(260);
+  await page.waitForTimeout(300);
+  await expect(open).toHaveAttribute("data-side", "bottom");
+  await scrolls(200);
+  await expect(open).toHaveAttribute("data-side", "top");
+  // It does not go back as long as it has its room there.
+  await scrolls(844 - height - 24 - 260);
+  await page.waitForTimeout(300);
+  await expect(open).toHaveAttribute("data-side", "top");
+  await scrolls(844 - height - 24 - 200);
+  await expect(open).toHaveAttribute("data-side", "bottom");
+  // A smaller window, as with the keyboard of a phone.
+  await scrolls(400);
+  await page.setViewportSize({ width, height: 844 - 200 });
+  await expect(open).toHaveAttribute("data-side", "top");
+  await page.setViewportSize({ width, height: 844 });
+  await page.waitForTimeout(300);
+  await expect(open).toHaveAttribute("data-side", "top");
+});
+
 test("a picker above its button stays there when its list is folded, although it would fit below by then", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard/settings");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
   const { height } = page.viewportSize()!;
-  // Low enough that the open list only fits above, and the folded one also below.
+  // Low enough that the list opens above, and the folded one also fits below.
   await chosen(page).evaluate((button, y) => {
     button.scrollIntoView({ block: "start" });
     for (let at: Element | null = button; at; at = at.parentElement) at.scrollBy(0, button.getBoundingClientRect().top - y);
-  }, height * 0.58);
+  }, height - (await chosen(page).boundingBox())!.height - 12 - 235);
   const stood = (await chosen(page).boundingBox())!.y;
   await page.mouse.click(60 + (await chosen(page).boundingBox())!.x, stood + 10);
   const open = page.getByRole("dialog", { name: "Agent for new tasks" });

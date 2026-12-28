@@ -12,8 +12,8 @@ export interface PhaseStep {
   /** What of it stands at its end, such as the revision that was approved. */
   says?: string;
   phase?: Phase;
-  /** Orchard opens a flag by it now. */
-  opens?: true;
+  /** For the step that a flag of Orchard is at: whether its time runs. */
+  opens?: boolean;
 }
 
 export interface TaskPhase {
@@ -135,7 +135,7 @@ function scheduled({ rollouts, rolloutPlans }: Task): PhaseStep[] {
   if (moved.length === 0 && rollouts.some(({ state }) => state === "left")) return [];
   const all = moved.length > 0 ? moved : (rolloutPlans?.plans ?? []).map((plan) => ({ ...plan, id: plan.flag, state: undefined }));
   return all.flatMap(({ id, flag, steps, state }) => steps.map(({ share, is }, i): PhaseStep => ({
-    key: `${id}-${i}`, word: all.length > 1 ? `${flag}: ${share}` : share, is: is === "over" ? "past" : is === "now" ? "now" : "later", ...(is === "now" && state === "opens" && { opens: true }),
+    key: `${id}-${i}`, word: all.length > 1 ? `${flag}: ${share}` : share, is: is === "over" ? "past" : is === "now" ? "now" : "later", ...(is === "now" && { opens: state === "opens" }),
   })));
 }
 
@@ -173,7 +173,7 @@ export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem
     const about = task.artifacts.find(({ artifact }) => artifact.id === artifactId)?.artifact;
     return about && (isPull(about) ? "pull-request" : isFlag(about) ? "rollout" : undefined);
   }
-  if (kind === "pull_request" || kind === "wish") return "pull-request";
+  if (kind === "pull_request" || kind === "wish" || kind === "to_open") return "pull-request";
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);
   if ((kind === "result" || kind === "branch") && phase && isLast(task, phase)) return "ok";
   return phase && `phase-${phase.id}`;

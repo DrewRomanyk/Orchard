@@ -12,7 +12,6 @@ import { Conversation } from "../talk/Conversation.tsx";
 import { atBeginning } from "../talk/history.ts";
 import { isWaiting } from "../talk/steps.ts";
 import { Words } from "../talk/Steps.tsx";
-import { plain } from "../text/inert.ts";
 import { Inert, OneLine, Said } from "../text/Text.tsx";
 import { Act, More, Quote, Wait, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
@@ -24,7 +23,7 @@ import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { sentAsks } from "./Asks.tsx";
 import { leadPanel } from "./about.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { ProjectChoice } from "./Choices.tsx";
+import { InitiativeChoice, ProjectChoice } from "./Choices.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { NewInitiativeForm } from "./InitiativeForm.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
@@ -81,7 +80,6 @@ export function TurnPanel({ id }: { id: string }) {
 }
 
 const [PROJECT, INITIATIVE] = ["turn-project", "turn-initiative"];
-const NEW = "+";
 
 function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: ThreadMessage[]; projects: Project[]; initiatives: InitiativeSummary[] }) {
   const accounts = useAccounts().value;
@@ -136,15 +134,9 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
         {project && adds !== "project" && (
           <div className="field">
             <label htmlFor={INITIATIVE}>Initiative</label>
-            <select id={INITIATIVE} value={adds === "initiative" ? NEW : its ?? ""} aria-describedby={over && "turn-over"} onChange={({ target: { value } }) => {
-              if (value === NEW) add("initiative");
-              else pickInitiative(all.find(({ id }) => id === value));
-            }}>
-              <option value="">No initiative</option>
-              {all.filter((one) => one.confirmedAt === undefined || one.id === its).map((one) => <option key={one.id} value={one.id}>{plain(one.name)}</option>)}
-              {initiative && !known && <option value={initiative.id}>{plain(initiative.name)}</option>}
-              <option value={NEW}>+ New initiative…</option>
-            </select>
+            <InitiativeChoice id={INITIATIVE} describedBy={over && "turn-over"} value={its} adding={adds === "initiative"} disabled={locked} className="border border-input text-foreground touch:min-h-touch"
+              initiatives={[...all.filter((one) => one.confirmedAt === undefined || one.id === its), ...(initiative && !known ? [initiative] : [])]}
+              onChange={(id) => pickInitiative(all.find((one) => one.id === id) ?? (id === its ? initiative : undefined))} onNew={() => add("initiative")} />
             {over && <p id="turn-over" role="status" className="text-sm">{over}</p>}
           </div>
         )}
