@@ -33,7 +33,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   // One yes for the design and for its phases. It waits for what is in the way, and nobody taps again.
   const approve = page.getByRole("region", { name: "Approve r1" });
   // It is the only one that can start, so it stands there, and the tap names it.
-  await expect(approve).toContainText("Stand-in, which costs nothing · Change");
+  await expect(approve).toContainText(/Stand-in.*Costs nothing/);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
   await expect(page.getByRole("region", { name: "Starts by itself" })).toContainText("It could not start yet: Decide first what");
   const task = new URL(page.url().replace("#/", "")).pathname;

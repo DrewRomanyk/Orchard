@@ -28,6 +28,7 @@ export const SidePanel = (props: Props) => <Icon {...props}><rect x="2.5" y="3" 
 export const Widen = (props: Props) => <Icon {...props}><path d="M9.5 3H13v3.5M13 3 9 7M6.5 13H3V9.5M3 13l4-4" /></Icon>;
 export const Narrow = (props: Props) => <Icon {...props}><path d="M12.5 7H9V3.5M9 7l4-4M3.5 9H7v3.5M7 9l-4 4" /></Icon>;
 export const Sidebar = (props: Props) => <Icon {...props}><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M6.2 3v10" /></Icon>;
+export const Star = (props: Props) => <Icon {...props}><path d="m8 2.4 1.7 3.6 3.9.5-2.9 2.7.8 3.9L8 11.2l-3.5 1.9.8-3.9-2.9-2.7 3.9-.5z" /></Icon>;
 export const Home = (props: Props) => <Icon {...props}><path d="M2.8 7.6 8 3l5.2 4.6M4.3 6.6v6.2h7.4V6.6" /></Icon>;
 export const List = (props: Props) => <Icon {...props}><path d="M6 4.5h7M6 8h7M6 11.5h7M3 4.5h.1M3 8h.1M3 11.5h.1" /></Icon>;
 export const Folder = (props: Props) => <Icon {...props}><path d="M2.5 12.5v-9h3.7l1.5 1.8h5.8v7.2z" /></Icon>;
@@ -62,7 +63,6 @@ export const Flask = (props: Props) => <Icon {...props}><path d="M6 2.2h4M6.7 2.
 export const Leaf = (props: Props) => <Icon {...props}><path d="M13.5 2.5c.3 6-2 9.7-6 9.7a4 4 0 0 1-4-4c0-4 3.7-5.9 10-5.7zM2.5 13.8C4 10.7 6 8.5 9 6.9" /></Icon>;
 export const Book = (props: Props) => <Icon {...props}><path d="M8 4.2C6.5 3 4.5 2.7 2.3 2.9v9.3c2.2-.2 4.2.1 5.7 1.3 1.5-1.2 3.5-1.5 5.7-1.3V2.9C11.5 2.7 9.5 3 8 4.2zM8 4.2v9.3" /></Icon>;
 export const Wrench = (props: Props) => <Icon {...props}><path d="M13.6 4.7a3.6 3.6 0 0 1-4.8 4.4l-4.4 4.4a1.35 1.35 0 0 1-1.9-1.9l4.4-4.4a3.6 3.6 0 0 1 4.4-4.8L9.2 4.5l.3 2 2 .3z" /></Icon>;
-export const Star = (props: Props) => <Icon {...props}><path d="m8 2 1.85 3.8 4.15.6-3 2.9.7 4.1L8 11.5l-3.7 1.9.7-4.1-3-2.9 4.15-.6z" /></Icon>;
 export const Compass = (props: Props) => <Icon {...props}><circle cx="8" cy="8" r="5.9" /><path d="m10.6 5.4-1.5 3.7-3.7 1.5 1.5-3.7z" /></Icon>;
 export const Heart = (props: Props) => <Icon {...props}><path d="M8 13.3C4.5 11 2.2 8.7 2.2 6.1A3 3 0 0 1 8 5a3 3 0 0 1 5.8 1.1c0 2.6-2.3 4.9-5.8 7.2z" /></Icon>;
 export const Camera = (props: Props) => <Icon {...props}><path d="M2 4.9h2.8l1.2-1.9h4l1.2 1.9H14v7.9H2z" /><circle cx="8" cy="8.7" r="2.2" /></Icon>;

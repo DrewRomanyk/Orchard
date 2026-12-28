@@ -1376,7 +1376,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     );
     place.script("lead", "say Here.\nhang\n");
     let points = "stop recorded|approve recorded|drop recorded|complete recorded|Lead changed|\
-        pause recorded";
+        refresh recorded|pause recorded";
     let (host, fail) = Orchard::start_and_fail_at(&place, points);
     let project = host.add_project_with(&place, &json!([]));
     let agents = || {
@@ -1465,9 +1465,20 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
         "generation": 0, "working": false, "newest": 0 });
     host.tap(&format!("{set}/messages"), &hello);
     until("the Lead works", &|| agents() == 1);
+    let fresh = json!({ "generation": 1, "working": true, "newest": 1 });
+    breaks_off(&format!("{set}/refresh"), &fresh, None);
+    until("it is over", &|| {
+        host.get("/api/projects")[0]["lead"]["isEnding"] != true
+    });
+    let talk = host.get(&format!("{set}/messages"));
+    assert_eq!(talk[0]["marks"].as_array().unwrap().len(), 1);
+    let again = json!({ "text": "Hello again.", "accountId": "stand-in", "signedIn": "stand-in",
+        "generation": 1, "working": false, "newest": 1, "mark": talk[0]["marks"][0]["n"] });
+    host.tap(&format!("{set}/messages"), &again);
+    until("the Lead works again", &|| agents() == 1);
     let was = host.get("/api/projects")[0]["lead"].clone();
     let off = json!({ "startsItself": false, "was": { "accountId": was["accountId"], "startsItself": false },
-        "working": 1 });
+        "working": 2 });
     breaks_off(&set, &off, None);
 
     let (task, shown) = begin("Paused");

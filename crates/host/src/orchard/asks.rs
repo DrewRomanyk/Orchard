@@ -114,6 +114,12 @@ impl Orchard {
     }
 }
 
+/// Whether this is the model that the owner chose. The page sends the full name, because a short one
+/// such as "opus" can stand for another model by the time that something starts.
+fn is_named(model: &OfferedModel, name: &str) -> bool {
+    model.name == name || model.stands_for.as_deref() == Some(name)
+}
+
 /// Why a tool that offers these cannot be asked for this. `listed` if its list has to have the model.
 fn unfit(
     account: &AccountView,
@@ -124,7 +130,7 @@ fn unfit(
     move |offered| {
         let missing = || {
             let name = asks.model.as_ref().filter(|_| listed)?;
-            let there = offered.is_empty() || offered.iter().any(|model| model.name == *name);
+            let there = offered.is_empty() || offered.iter().any(|model| is_named(model, name));
             (!there).then(|| {
                 format!(
                     "{by} does not list the model {name}. You can still try it with a tap on Start."
@@ -152,7 +158,8 @@ fn by_plugin(model: Ability, effort: Ability, asks: &store::Asks) -> Option<Stri
 /// the model.
 fn misfit(offered: &[OfferedModel], asks: &store::Asks) -> Option<String> {
     let word = asks.effort.as_ref()?;
-    let chosen = |model: &&OfferedModel| asks.model.as_ref().is_none_or(|name| *name == model.name);
+    let chosen =
+        |model: &&OfferedModel| (asks.model.as_ref()).is_none_or(|name| is_named(model, name));
     // Without a model it can be any of them.
     let chosen: Vec<_> = offered.iter().filter(chosen).collect();
     let fits =
@@ -219,6 +226,40 @@ mod tests {
         assert_eq!(misfit(&[], &asks("big", "high")), None);
         let gateway = [model("named", None)];
         assert_eq!(misfit(&gateway, &asks("named", "high")), None);
+    }
+
+    #[test]
+    fn a_full_name_counts_only_as_long_as_the_tool_has_that_model() {
+        let account = AccountView {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            kind: orchard_core::AccountKind::Claude,
+            budget: orchard_core::Budget::NoLimit,
+            balanced: false,
+            by_use: None,
+            plugin: None,
+            limit: None,
+        };
+        let offers = |full: &str| {
+            [OfferedModel {
+                name: "opus".into(),
+                title: None,
+                stands_for: Some(full.into()),
+                efforts: Some(vec!["high".into()]),
+                is_default: Some(true),
+            }]
+        };
+        let asked = asks("claude-opus-5", "high");
+        let unfit = unfit(&account, &asked, true);
+        assert_eq!(unfit(&offers("claude-opus-5")), None);
+        // The short name stands for a newer one by now. Nothing takes its place.
+        let why = unfit(&offers("claude-opus-6")).unwrap();
+        assert!(
+            why.contains("does not list the model claude-opus-5"),
+            "{why}"
+        );
+        let wrong = misfit(&offers("claude-opus-5"), &asks("claude-opus-5", "max"));
+        assert!(wrong.unwrap().contains("the effort max"));
     }
 
     #[test]

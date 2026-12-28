@@ -189,6 +189,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let talk = all(TalkState::ALL, |state| json(&lead_message(Some(state))));
     let said = all(TalkState::ALL, |state| json(&thread_message(Some(state))));
     add(
+        "LeadMark",
+        all(MarkKind::ALL, |what| json(&lead_mark(what))),
+    );
+    add("About", all(AboutKind::ALL, |kind| json(&about(kind))));
+    add(
         "ThreadMessage",
         [vec![json(&thread_message(None))], said].concat(),
     );
@@ -361,6 +366,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Models", vec![json(&models()), json(&cut), json(&unknown)]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
+    add("Favorite", vec![json(&favorite())]);
     let unread = WhatIsLeft {
         limits: vec![],
         more: false,
@@ -919,6 +925,7 @@ fn the_host_reads_what_the_client_sends() {
             "RunChecks" => reads::<RunChecks>(name, &body, required),
             "StopCheck" => reads::<StopCheck>(name, &body, required),
             "SeenCheck" => reads::<SeenCheck>(name, &body, required),
+            "RefreshLead" => reads::<RefreshLead>(name, &body, required),
             "WriteToLead" => reads::<WriteToLead>(name, &body, required),
             "AcceptProposal" => reads::<AcceptProposal>(name, &body, required),
             "UsualAgent" => reads::<UsualAgent>(name, &body, required),
@@ -939,6 +946,7 @@ fn the_host_reads_what_the_client_sends() {
             "TakeBackYes" => reads::<TakeBackYes>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
+            "SetFavorite" => reads::<SetFavorite>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),
             "AskTool" => reads::<AskTool>(name, &body, required),
             "SeenInitiative" => reads::<SeenInitiative>(name, &body, required),

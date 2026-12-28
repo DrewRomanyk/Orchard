@@ -147,6 +147,7 @@ fn the_page_has_the_types_of_the_host() {
         artifacts::all(&cfg),
     ]
     .concat();
+    all.push(declared::<About>(&cfg));
     all.push(declared::<CheckCommand>(&cfg));
     all.push(declared::<AcceptBy>(&cfg));
     all.push(declared::<Again>(&cfg));
@@ -201,8 +202,8 @@ const EXACT: u64 = (1 << 53) - 1;
 
 /// Orchard, git or GitHub counts these, one step at a time. With a step in every microsecond that
 /// takes 285 years.
-const COUNTED: &str = "added after approval asks attempt choice commits draft drafts everyHours \
-    files generation had holdsUp id message more n newest news number numbers of onlyHere onto openTasks \
+const COUNTED: &str = "added after approval asks attempt choice commits draft drafts ended everyHours \
+    files generation had holdsUp id mark message more n newest news number numbers of onlyHere onto openTasks \
     others override pace pause plan plugins proposal publication questions reading removed revision rule run save setting \
     steering tasks tries triesUsed unseen version wording wordings working";
 

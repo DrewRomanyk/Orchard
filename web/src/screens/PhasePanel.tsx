@@ -9,7 +9,7 @@ import { isReviewer } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { focusOn, useRead } from "../ui/use.ts";
-import { hasBar, PhaseBody, useNamed } from "./Asked.tsx";
+import { hasBar, PhaseBody, TalkAboutResult, useNamed } from "./Asked.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Question } from "./Question.tsx";
 import { Result } from "./Result.tsx";
@@ -43,7 +43,7 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
     // Whatever was decided, the list stays, and the panel says what came of it.
     open: () => focusOn("title-beside"),
   };
-  const result = phase?.result && <Fragment key={phase.id}><Tried phase={phase} view={view} /><Result result={phase.result} phase={phase} view={view} /></Fragment>;
+  const result = phase?.result && <Fragment key={phase.id}><Tried phase={phase} view={view} /><TalkAboutResult result={phase.result} view={view} /><Result result={phase.result} phase={phase} view={view} /></Fragment>;
   return (
     <div className="@container flex min-h-full flex-col [--gutter:1rem]">
       <PanelTitle name={task.title} end={<a href={address()} aria-label="Open task" title="Open task" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}>{project ? <ProjectName of={project} /> : "Your decision"}</PanelTitle>

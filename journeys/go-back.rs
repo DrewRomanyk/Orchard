@@ -872,3 +872,60 @@ fn going_back_across_both_steps_restores_the_original_rules_and_sendings() {
     assert_eq!(sent(), before);
     assert_eq!(counts(), [""; 0], "it would merge by itself again");
 }
+
+/// Before 61 the owner could mark no model. What they mark is the same in every browser, and goes with the
+/// newer data if they go back.
+#[test]
+fn marked_models_are_kept_and_data_from_before_them_can_be_upgraded_and_restored() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    orchard.stop();
+    place.rows("DROP TABLE favorites");
+    let older = make_older(&place);
+
+    let orchard = Orchard::start(&place);
+    assert_eq!(number(&place), orchard_store::VERSION);
+    assert_eq!(copies(&place), [format!("data-{older}")].into());
+    let marks = || orchard.get("/api/favorites");
+    assert_eq!(marks(), json!([]));
+    let path = format!("/api/accounts/{STAND_IN}/favorite");
+    let set = |id: &str, model: &str, on: bool| json!({"requestId": id, "model": model, "isFavorite": on});
+    let of = |models: &[&str]| -> Value {
+        let one = |model| json!({"accountId": STAND_IN, "model": model});
+        models.iter().map(one).collect()
+    };
+    let (first, second) = (new_id(), new_id());
+    orchard.tap(&path, &set(&first, "opus", true));
+    orchard.tap(&path, &set(&new_id(), "gpt-6-sol", true));
+    let twice = orchard.tap(&path, &set(&new_id(), "opus", true));
+    assert_eq!(twice, of(&["opus", "gpt-6-sol"]), "each once, in order");
+    orchard.tap(&path, &set(&second, "opus", false));
+    // Its answer was lost, so it comes again after the owner took the mark away.
+    assert_eq!(
+        orchard.tap(&path, &set(&first, "opus", true)),
+        of(&["gpt-6-sol"])
+    );
+
+    let (status, why) = orchard.refused(&path, &set(&new_id(), "--model", true));
+    assert_eq!(status, 400, "{why}");
+    let nobody = "/api/accounts/nobody/favorite";
+    assert_eq!(
+        orchard.refused(nobody, &set(&new_id(), "opus", true)).0,
+        404
+    );
+    assert_eq!(marks(), of(&["gpt-6-sol"]));
+    orchard.stop();
+
+    // It is the owner's, and not a browser's: another start of Orchard still has it.
+    let orchard = Orchard::start(&place);
+    assert_eq!(orchard.get("/api/favorites"), of(&["gpt-6-sol"]));
+    orchard.stop();
+
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(number(&place), older);
+    let table = "SELECT count(*) FROM sqlite_master WHERE name = 'favorites'";
+    assert_eq!(place.number(table), Some(0));
+    let orchard = Orchard::start(&place);
+    assert_eq!(orchard.get("/api/favorites"), json!([]));
+    orchard.stop();
+}

@@ -248,6 +248,7 @@ impl OwnerDesk for Desk {
         show initiatives() -> Vec<InitiativeSummary> =
             vec![samples::an_initiative()];
         show accounts() -> Vec<Account> = vec![samples::an_account()];
+        show favorites() -> Vec<Favorite> = vec![samples::favorite()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
         show plugins() -> Plugins = samples::plugins();
@@ -308,6 +309,7 @@ impl OwnerDesk for Desk {
         tap unlink(Unlink) -> Artifact = samples::artifact();
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
         tap set_starts(SetStarts) -> Account = samples::an_account();
+        tap set_favorite(SetFavorite) -> Vec<Favorite> = vec![samples::favorite()];
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap agree_to_plugin(AgreeToPlugin) -> Plugin = samples::plugin();
         tap take_back_reader(TakeBackReader) -> Vec<Reader> = vec![samples::reader()];
@@ -322,6 +324,7 @@ impl OwnerDesk for Desk {
         tap see_thread(SeeThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap put_away(PutAway) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_lead(Stop) -> Project = samples::project(None);
+        tap refresh_lead(RefreshLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];

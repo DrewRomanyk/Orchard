@@ -13,7 +13,7 @@ use sqlx::Result;
 
 /// How data was that nobody had given names.
 const BEFORE: &str = "DROP INDEX one_task_number; ALTER TABLE tasks DROP COLUMN number;
-    DROP TABLE identities; DROP TABLE project_keys; PRAGMA user_version = 59;";
+    DROP TABLE identities; DROP TABLE project_keys; PRAGMA user_version = 62;";
 
 async fn called(store: &Store, name: &str) -> Result<String> {
     let project = NewProject {

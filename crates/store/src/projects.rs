@@ -11,6 +11,7 @@ use crate::{
     checks::{ProjectCheck, expect_checks, keep_accepted},
     commands::{Refusal, Tap, Tapped, Touches},
     identities,
+    lead_marks::{self, MarkedLead},
     leads::{Which, hand_up},
     pauses::{For, pace},
     read::{HowToTry, PaidByUse, ProjectView, UpstreamView, how_to_try, upstream},
@@ -637,6 +638,15 @@ impl Store {
         let Some((before, started_itself, model, effort)) = before else {
             return Ok(Refusal::Missing.into());
         };
+        let marked = |account: &str, asks: &Asks| MarkedLead {
+            account: account.into(),
+            model: asks.model.clone(),
+            effort: asks.effort.clone(),
+        };
+        let (marked_was, marked_now) = (
+            before.as_deref().map(|account| marked(account, &asked)),
+            account.map(|account| marked(account, &asks)),
+        );
         let now: Option<i64> = sqlx::query_scalar(
             "SELECT generation FROM workers JOIN phases p USING(space)
             WHERE space=? AND p.id=phase AND state='active' AND p.project=? AND p.task IS NULL",
@@ -706,6 +716,8 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
+        let ended = fenced.as_ref().map(|(_, generation)| *generation);
+        lead_marks::changed(&mut tx, space, project, marked_was, marked_now, ended).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(fenced.map(|(phase, generation)| Worker {

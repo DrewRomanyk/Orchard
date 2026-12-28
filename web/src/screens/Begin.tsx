@@ -14,8 +14,8 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { checkWord, count, howItEnded, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
 import { AgentLine, useAgent } from "./AgentLine.tsx";
-import { notNamed, sentAsks } from "./Asks.tsx";
-import { AskAgain, askingFirst } from "./AskAgain.tsx";
+import { sentAsks, takesChanged } from "./Asks.tsx";
+import { askingFirst } from "./AskAgain.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import { CheckSign, ToMade } from "./Shown.tsx";
@@ -152,8 +152,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const known = useUsual(view, whyNot, phase);
   const { usual, sure } = known;
   // Whoever goes on in this phase with the same account is asked for the same.
-  const agent = useAgent(`${phase.id} ${last?.generation ?? 0}`, known, last ? undefined : project);
-  const { accountId: chosen, choosing } = agent;
+  const agent = useAgent(`${phase.id} ${last?.generation ?? 0}`, known, last ? undefined : project, accounts, lastOfAgent(task, phase));
+  const { accountId: chosen } = agent;
   const newer = last && phase.newerBase;
   const would = useRead(newer ? paths.read.newerBase(phase.id, newer, phase.save?.number ?? 0) : undefined);
   const [wanted, want] = useState(false);
@@ -171,6 +171,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     kept: last?.kept,
     earlier: handedOn(task, phase),
     agent: last ? undefined : usual,
+    takes: agent.takes,
     waiting: instructions(phase.waiting),
     without: phase.startsWithout?.says,
     accounts: accounts.map(terms),
@@ -186,11 +187,11 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     kept: "the folder that was kept",
     earlier: earlierChanged,
     agent: agentChanged(agent),
+    takes: takesChanged,
     waiting: "what the next worker is told",
     without: (_, now) => (now === undefined ? undefined : "which merged code it may not get"),
     accounts: (was, now) => accountsChanged(was, now, chosen ?? ""),
   });
-  const asking = choosing.of(chosen);
   const account = accounts?.find((a) => a.id === chosen);
   const aside = last?.setAside;
   const verb = last ? "Continue" : "Start";
@@ -202,7 +203,6 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     : !account ? "Choose an agent first."
     : whyNot(account) ? whyNot(account)
     : account.budget === "spent" ? "This account’s budget is used up."
-    : notNamed(asking) ? notNamed(asking)
     : brings && !would.value && !would.refusal ? "Off until it is known what comes in."
     : undefined;
 
@@ -256,9 +256,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
       <Waiting phase={phase} title="The next worker gets this first" />
       <DesignWaits view={view} />
-      <AgentLine id={phase.id} accounts={accounts} of={agent} phase={phase} goesOn={lastOfAgent(task, phase)} whyNot={whyNot} />
-      {/* The choices ask for all of them. */}
-      {account && !agent.open && <AskAgain account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
+      <AgentLine accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
       <Plan task={task} />
       {phase.startsWithout && (
         <p className="note">
@@ -283,8 +281,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       <Decide next={<Follows view={view} />}><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { ...chosenAccount(on), ...sentAsks(asking), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...was.pause };
-        const then = { say: `${on.name} is working on ${phase.name}.${agent.receipt(on.name)}`, shows: paths.read.task(task.id), sent: choosing.draft, next: () => view.open() };
+        const start = { ...chosenAccount(on), ...sentAsks(was.takes), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...was.pause };
+        const then = { say: `${on.name} is working on ${phase.name}.${agent.receipt(on.name)}`, shows: paths.read.task(task.id), sent: agent.draft, next: () => view.open() };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", { ...start, ...(agent.keeps && { keep: true }) }, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
           ...start, save: was.save?.number ?? 0, ...(was.aside ? { setAside: was.aside.ref } : {}),

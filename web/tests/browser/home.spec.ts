@@ -90,8 +90,8 @@ test("a short question is answered in its row, which stays where it is and says 
 });
 
 /** The one line that says who the tap of an answer starts, and who pays. */
-const GOES_ON = "Then Build goes on with Codex, Default model, on your ChatGPT plan, as whoever is signed in there.";
-const ON_PAGE = "Build goes on with Codex, Default model, on your ChatGPT plan.";
+const GOES_ON = "Then Build goes on with Codex, which chooses the model, on your ChatGPT plan, as whoever is signed in there.";
+const ON_PAGE = "Build goes on with Codex, which chooses the model, on your ChatGPT plan.";
 
 test("one tap in the row lets the worker go on, and sends what the page of the question sends", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -216,7 +216,7 @@ test("a tool that never says what is left gets its answer in the row too, once t
   mock.left.delete("acc-codex");
   mock.changed(["t-replay"], ["prj-orchard"]);
   await expect(question.getByRole("button")).toHaveCount(2);
-  await expect(question).toContainText("Then Build goes on with Codex, Default model, on your ChatGPT plan.");
+  await expect(question).toContainText("Then Build goes on with Codex, which chooses the model, on your ChatGPT plan.");
   await expect(question).not.toContainText("does not know");
 });
 
