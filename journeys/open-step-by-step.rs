@@ -1330,6 +1330,31 @@ async fn a_task_with_an_open_flag_does_not_just_end() -> Result<()> {
     Ok(())
 }
 
+/// The place changes with each deployment of anybody, for as long as the flag opens.
+#[tokio::test]
+async fn what_orchard_looks_at_itself_is_no_news_for_the_owner() -> Result<()> {
+    let mut menu = Menu::open().await?;
+    menu.desk.accept_all(&menu.task).await?;
+    let many = async |menu: &Menu| {
+        let all = menu.desk.store.news_for_owner("home").await?;
+        assert!(all.iter().all(|one| one.artifact == menu.place));
+        Ok::<_, sqlx::Error>(all.iter().map(|one| one.many).sum::<i64>())
+    };
+    menu.runs = Contains::No;
+    menu.look_at_place().await?;
+    let before = many(&menu).await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
+    assert_eq!(many(&menu).await?, before, "the change is there");
+    menu.runs = Contains::No;
+    menu.look_at_place().await?;
+    assert_eq!(many(&menu).await?, before + 1, "it was taken back");
+    // Nobody else looks at it any more.
+    done(menu.taps(RolloutTap::Leave).await?);
+    assert_eq!(many(&menu).await?, before + 2);
+    Ok(())
+}
+
 #[tokio::test]
 async fn others_hear_how_far_the_flag_of_a_task_is() -> Result<()> {
     let mut menu = Menu::open().await?;

@@ -59,6 +59,8 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 
 **A yes is for the question that was shown.** The same question gets another ID if something happened in between, such as a second crossed limit or another merge.
 
+**While it opens, the owner hears only what needs them.** Each deployment changes the place, and Orchard looks at that itself. So news of the flag, the place and the numbers asks for the owner only if its kind says that it should wake somebody, such as a deployment that failed.
+
 **Others hear of it.** Orchard says itself how far the flag is, so a task that waits for "on for everyone" goes on, and the task gets the flag's name unless somebody named one before.
 
 ## Nothing twice, nothing skipped
