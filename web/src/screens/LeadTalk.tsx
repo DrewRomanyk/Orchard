@@ -20,6 +20,7 @@ import { NotListed } from "./AgentLine.tsx";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ListsWait } from "./Proposal.tsx";
+import { ToTheLead } from "./ToLead.tsx";
 
 // Where the owner and the Lead of a project write to each other, beside any page. What the Lead writes is a word and decides nothing.
 
@@ -49,7 +50,7 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
                     <>
                       <ListsWait project={id} />
                       {lead ? <Reply project={project} lead={lead} talk={talk} about={about} />
-                        : <p>This project has no Lead. <a className="text-primary" href={href(["projects", id, "settings"])}>Choose one in the project’s settings</a>, and then you can write to it.</p>}
+                        : <First project={project} />}
                     </>
                   } />
                 )}
@@ -63,6 +64,12 @@ export function LeadPanel({ id, about }: { id: string; about: Thing | undefined 
 }
 
 const FIELD = "to-lead";
+
+/** Without a Lead the first words choose it. */
+function First({ project }: { project: Project }) {
+  const written = useWritten(`lead ${project.id}`);
+  return <ToTheLead id={FIELD} where={{ project }} label="Write to the Lead" without="Write your message first." written={written} next={() => focusOn(FIELD)} />;
+}
 
 function Reply({ project, lead, talk, about }: { project: Project; lead: Lead; talk: LeadMessage[]; about: Thing | undefined }) {
   const written = useWritten(`lead ${project.id}`);

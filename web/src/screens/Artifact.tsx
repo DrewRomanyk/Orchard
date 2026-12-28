@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import { together } from "../api/host.ts";
+import { NEW_TASK } from "../api/kept.ts";
 import * as paths from "../api/paths.ts";
 import type { ActsThen as WillAct, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
@@ -14,7 +15,7 @@ import { actionColor, outcomeSaid, requestSaid } from "../ui/asked.ts";
 import { Holds } from "../ui/holds.ts";
 import { allowedBy, alsoOrders, differs, firstFields, howWord, impossible, orderedFields, possible, starts, valueSaid, versionSaid } from "../ui/kinds.ts";
 import { Act, Facts, More, Place, Quote, Summary, Title, Wait, WaitPage, When } from "../ui/parts.tsx";
-import { go, href } from "../ui/route.ts";
+import { go, href, promptAt } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useKeepPlace, useRead, useStatus } from "../ui/use.ts";
 import { actsMore, actsThen, isFinished, list } from "../ui/words.ts";
@@ -24,7 +25,7 @@ import { TalkAbout } from "./Ask.tsx";
 import { CameOf } from "./CameOf.tsx";
 import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
-import { beginForm } from "./NewTask.tsx";
+import { addWords } from "./ToLead.tsx";
 import { ContainsIt } from "./Contains.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
@@ -136,8 +137,8 @@ function Shown({ artifact, kind, task, page }: { artifact: Artifact; kind: Kind 
   const heldPrimary = !movedOrConfirm && unsure.length === 0 && drafts.length === 0;
   const notes = task.phaseDetails.find((phase) => takesNotes(phase, task) && !isFinished(phase));
   const beginTask = () => {
-    beginForm(host, task.projectId, `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n`);
-    go(href(["projects", task.projectId, "write"]));
+    addWords(host, NEW_TASK, `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n`);
+    go(promptAt(task.projectId));
   };
   const ruled = (action: KindAction) => artifact.rules.find((one) => one.action === action.name && one.projectId === task.projectId);
   // What a rule still waits for stays in sight, also while it cannot work.

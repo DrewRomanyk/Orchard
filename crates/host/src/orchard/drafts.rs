@@ -82,9 +82,8 @@ fn mentions(outcome: &str, design: &str) -> Mentions {
     }
 }
 
-fn show(draft: store::DraftView, message: Option<i64>) -> Draft {
+fn show(draft: store::DraftView, given_to: Option<String>) -> Draft {
     Draft {
-        message,
         mentions: mentions(&draft.outcome, &draft.design),
         number: draft.number,
         reader_id: draft.reader,
@@ -94,7 +93,8 @@ fn show(draft: store::DraftView, message: Option<i64>) -> Draft {
         outcome: draft.outcome,
         design: Some(draft.design).filter(|design| !design.is_empty()),
         at: draft.at,
-        goes_at: Some(draft.goes_at).filter(|_| message.is_none()),
+        goes_at: Some(draft.goes_at).filter(|_| given_to.is_none()),
+        given_to,
     }
 }
 
@@ -134,8 +134,8 @@ impl Orchard {
 
     pub(super) async fn show_draft(&self, draft: &str) -> Reply<Draft> {
         let found = self.store.draft(SPACE, numbered(draft)?).await?;
-        let (draft, message) = found.ok_or_else(|| nothing_here("draft"))?;
-        Ok(show(draft, message))
+        let (draft, given_to) = found.ok_or_else(|| nothing_here("draft"))?;
+        Ok(show(draft, given_to))
     }
 
     /// Its text goes also while Orchard runs, and it does not come back if somebody sets the clock back.

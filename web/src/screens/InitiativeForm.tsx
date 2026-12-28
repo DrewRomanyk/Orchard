@@ -12,17 +12,17 @@ import { focusOn, useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
 import { dayOf } from "../ui/words.ts";
 
 /** What the owner says about an initiative. `wantedBy` is empty without a day. */
-interface Aim {
+export interface Aim {
   name: string;
   goal: string;
   reachedWhen: string;
   wantedBy: string;
 }
 
-const EMPTY: Aim = { name: "", goal: "", reachedWhen: "", wantedBy: "" };
+export const EMPTY: Aim = { name: "", goal: "", reachedWhen: "", wantedBy: "" };
 const aimOf = ({ name, goal, reachedWhen, wantedBy = "" }: InitiativeSummary): Aim => ({ name, goal, reachedWhen, wantedBy });
-const trimmed = ({ name, goal, reachedWhen, wantedBy }: Aim): Aim => ({ name: name.trim(), goal: goal.trim(), reachedWhen: reachedWhen.trim(), wantedBy });
-const sent = ({ wantedBy, ...aim }: Aim) => ({ ...aim, ...(wantedBy && { wantedBy }) });
+export const trimmed = ({ name, goal, reachedWhen, wantedBy }: Aim): Aim => ({ name: name.trim(), goal: goal.trim(), reachedWhen: reachedWhen.trim(), wantedBy });
+export const sentAim = ({ wantedBy, ...aim }: Aim) => ({ ...aim, ...(wantedBy && { wantedBy }) });
 
 /** As in `plans.rs` of the Host, which counts the same way. */
 const NAME = 80;
@@ -31,6 +31,9 @@ const over = (what: string, text: string, most: number) => {
   const long = [...text].length;
   return long > most ? `${what} has ${long} characters. At most ${most} are possible.` : undefined;
 };
+/** Why it cannot be made like this. */
+export const wrongAim = (aim: Aim, half: boolean) => missing(trimmed(aim), half);
+
 const missing = ({ name, goal, reachedWhen }: Aim, half: boolean) =>
   !name ? "Give the initiative a name."
   : !goal ? "Write its goal."
@@ -50,7 +53,7 @@ function Page({ to, back, title, name, children }: { to: string; back: ReactNode
   );
 }
 
-function AimFields({ aim, set, half }: { aim: Aim; set: (next: Partial<Aim>) => void; half: (yes: boolean) => void }) {
+export function AimFields({ aim, set, half }: { aim: Aim; set: (next: Partial<Aim>) => void; half: (yes: boolean) => void }) {
   return (
     <>
       <Field label="Name">
@@ -103,7 +106,7 @@ export function NewInitiativeForm({ project, next }: { project: Project; next: (
       <p className="text-muted-foreground">An initiative joins several tasks of this project to one goal. Orchard asks you whether it is complete once nothing in it is open.</p>
       <Fields change={change} unsure={unsure}><AimFields aim={aim} set={set} half={setHalf} /></Fields>
       {unsure && <Unsure at={path} what="initiative" where="the project" />}
-      <Act look="go" change={change} shown={useNothingShown()} off={missing(trimmed(aim), half)} onAct={() => void change.send<Initiative, NewInitiative>(path, sent(trimmed(aim)), {
+      <Act look="go" change={change} shown={useNothingShown()} off={missing(trimmed(aim), half)} onAct={() => void change.send<Initiative, NewInitiative>(path, sentAim(trimmed(aim)), {
         say: "Initiative created. Nothing has started.", sent: key, next,
       })}>Create initiative</Act>
     </>
@@ -147,7 +150,7 @@ function Change({ initiative }: { initiative: Initiative }) {
           <Fields change={change}><AimFields aim={now} set={edit} half={setHalf} /></Fields>
           <div id="save" tabIndex={-1}>
             <Act look="go" change={change} shown={shown} off={outdated ? "First decide what counts, above." : half ? HALF_A_DAY : nothing ? "Nothing is changed." : missing(wanted, half)}
-              onAct={() => void change.send<Initiative, ChangeInitiative>(paths.initiative(id), { version, ...sent(wanted) }, {
+              onAct={() => void change.send<Initiative, ChangeInitiative>(paths.initiative(id), { version, ...sentAim(wanted) }, {
                 say: "Saved", shows: paths.read.initiative(id), sent: key, next: () => go(href(["initiatives", id])),
               })}>Save</Act>
           </div>

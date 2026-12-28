@@ -222,7 +222,7 @@ pub(crate) async fn became(
     Ok(())
 }
 
-const GIVEN: &str = "SELECT d.*, r.name AS tool, d.at AS goes_at, m.seq AS message
+const GIVEN: &str = "SELECT d.*, r.name AS tool, d.at AS goes_at, m.project AS given_to
     FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
     JOIN given_drafts g ON g.draft=d.number JOIN lead_messages m ON m.seq=g.message";
 
@@ -411,12 +411,12 @@ impl Store {
         rows.iter().map(view).collect()
     }
 
-    /// One that waits, or that the owner gave to a Lead, with the number of that message.
+    /// One that waits, or that the owner gave to a Lead, with the project of that Lead.
     pub async fn draft(
         &self,
         space: &str,
         number: i64,
-    ) -> Result<Option<(DraftView, Option<i64>)>> {
+    ) -> Result<Option<(DraftView, Option<String>)>> {
         let mut tx = self.0.begin().await?;
         let given = sqlx::query(&format!("{GIVEN} WHERE d.space=? AND d.number=?"))
             .bind(space)
@@ -424,7 +424,7 @@ impl Store {
             .fetch_optional(&mut *tx)
             .await?;
         if let Some(row) = given {
-            return Ok(Some((view(&row)?, Some(row.try_get("message")?))));
+            return Ok(Some((view(&row)?, Some(row.try_get("given_to")?))));
         }
         let waits = sqlx::query(
             "SELECT d.*, r.name AS tool FROM open_drafts d

@@ -1820,8 +1820,8 @@ sent! {
         /// It is thrown away then, if the owner does not open it before. Absent once they gave it to a
         /// Lead.
         goes_at: String,
-        /// The number of the message to the Lead with which the owner gave it.
-        message: i64,
+        /// The project to whose Lead the owner gave it.
+        given_to: Id,
         /// Absent if the tool wrote none.
         design: String,
     }

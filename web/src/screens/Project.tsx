@@ -18,7 +18,7 @@ import { focusOn, useRead } from "../ui/use.ts";
 import { list } from "../ui/words.ts";
 import { ArchiveArea, NoProject, useArchiving } from "./Archived.tsx";
 import { AskLead, LeadButton, LeadField } from "./Ask.tsx";
-import { WISH } from "./HandOver.tsx";
+import { WISH } from "./ToLead.tsx";
 import { PauseArea, usePausing } from "./Pause.tsx";
 import { PriorityMenu } from "./Priority.tsx";
 import { Page, WorkView } from "./WorkView.tsx";

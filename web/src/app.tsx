@@ -13,7 +13,7 @@ import { wayComes, whereIs } from "./frame/where.ts";
 import { JustArchived } from "./screens/Archived.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
-import { go, href, usePlace } from "./ui/route.ts";
+import { go, NEW, promptAt, usePlace } from "./ui/route.ts";
 import { choose, useClock, useSettings } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
 import { focusOn, HostContext, VoiceContext, useRead, useStatus, useWide, type Voice } from "./ui/use.ts";
@@ -115,10 +115,11 @@ function placeOf([first = "", id, more]: string[]): Here {
   if (["", "home", "inbox", "needs-you", "answers"].includes(first)) return { page: "home" };
   if (first === "tasks") return { page: "tasks", task: id };
   if (first === "initiatives") return { page: "initiatives", initiative: id };
+  if (first === NEW) return { page: "new-task" };
   if (first === "threads") return id === undefined || id === "new" ? { page: "new-thread" } : { page: "thread", thread: id };
   if (first !== "projects") return { page: ["accounts", "packs", "kinds", "connected-tools"].includes(first) ? "settings" : first };
   if (id === undefined) return { page: "settings" };
-  return id === "new" ? { page: "new-project" } : { page: more === "new" || more === "write" ? "new-task" : "projects", project: id };
+  return id === "new" ? { page: "new-project" } : { page: more === "new" ? "new-task" : "projects", project: id };
 }
 
 /** Option and N, or Alt and N, wherever the owner is not typing. On a Mac the letter that arrives is another one. */
@@ -131,7 +132,7 @@ function useNewTaskKey(project: string | undefined, place: string): void {
     return () => { forget(); removeEventListener("pointerdown", forget); };
   }, [place]);
   useEffect(() => {
-    if (project !== undefined && early.current) go(href(["projects", project, "new"]));
+    if (project !== undefined && early.current) go(promptAt(project));
     const press = (event: KeyboardEvent) => {
       early.current = false;
       if (event.code !== "KeyN" || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.repeat) return;
@@ -140,7 +141,7 @@ function useNewTaskKey(project: string | undefined, place: string): void {
       if (document.querySelector("[role=dialog][data-open]")) return;
       event.preventDefault();
       if (project === undefined) early.current = true;
-      else go(href(["projects", project, "new"]));
+      else go(promptAt(project));
     };
     addEventListener("keydown", press);
     return () => removeEventListener("keydown", press);

@@ -293,6 +293,7 @@ function Owner({ message, to: { atWork, run, rewords } }: { message: Line; to: P
         <p><Inert text={message.text} /></p>
         {message.outdated && <p className="text-sm">{OUTDATED}</p>}
         {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
+        {"draft" in message && message.draft && <p className="text-sm">With the draft <a className="text-primary" href={href(["drafts", String(message.draft.number)])}><Inert text={message.draft.title} /></a> of <Inert text={message.draft.tool} /></p>}
         {"initiative" in message && message.initiative && <p className="text-sm">For the initiative <a className="text-primary" href={href(["initiatives", message.initiative.initiativeId])}><Inert text={message.initiative.name} /></a></p>}
       </div>
       <p className="text-sm text-muted-foreground">{waits && <>{fate ? <Became fate={fate} written={message.at} run={run} atWork={atWork} over={rewords?.over} /> : atWork ? "Waits in line" : "Not read yet"} · </>}<Time at={message.at} />{!waits && fate && <> · <Became fate={fate} written={message.at} run={run} atWork={atWork} over={rewords?.over} /></>}</p>

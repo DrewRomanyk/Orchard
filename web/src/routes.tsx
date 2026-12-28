@@ -5,14 +5,14 @@ import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { leadPanel, readLeadPanel } from "./screens/about.ts";
 import { AcceptsPage } from "./screens/Accepts.tsx";
 import { AnswersPage } from "./screens/Answers.tsx";
-import { NewTaskPage } from "./screens/Ask.tsx";
+import { NewTaskPage, ToPrompt } from "./screens/Ask.tsx";
+import { DraftPage } from "./screens/Drafts.tsx";
 import { ToTurn, TurnPanel } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
 import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
 import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
 import { LeadPanel, ToLeadPanel } from "./screens/LeadTalk.tsx";
 import { HomePage } from "./screens/Home.tsx";
-import { WriteTaskPage } from "./screens/NewTask.tsx";
 import { PhasePanel } from "./screens/PhasePanel.tsx";
 import { ProposalPage } from "./screens/Proposal.tsx";
 import { NewProjectPage } from "./screens/NewProject.tsx";
@@ -27,7 +27,7 @@ import { NewThreadPage, ThreadPage, ThreadPanel } from "./screens/Threads.tsx";
 import { WorkPage } from "./screens/Work.tsx";
 import { Missing } from "./ui/parts.tsx";
 import { taskName } from "./ui/identity.ts";
-import { isFull, returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
+import { isFull, NEW, returnToSpot, usePlace, withPanel, type Place } from "./ui/route.ts";
 
 type Names<Path extends string> = Path extends `${infer One}/${infer Rest}` ? Names<One> | Names<Rest> : Path extends `:${infer Name}` ? Name : never;
 type Draw<Name extends string> = (names: Record<Name, string>, query: URLSearchParams) => ReactNode;
@@ -43,14 +43,15 @@ const ROUTES = [
   route("", () => <HomePage />),
   route("inbox", () => <HomePage />),
   route("needs-you", () => <HomePage />),
+  route("new", (_, query) => <NewTaskPage draft={query.get("draft")} />),
   route("answers", () => <AnswersPage />),
   route("work", (_, query) => <WorkPage params={query} />),
   route("projects", () => <SettingsPage section="projects" />),
-  route("projects/new", (_, query) => (query.get("thread") ? <ToTurn thread={query.get("thread")!} adds="project" /> : <NewProjectPage />)),
+  route("projects/new", (_, query) => (query.get("thread") ? <ToTurn thread={query.get("thread")!} project={NEW} /> : <NewProjectPage />)),
   route("projects/:project", ({ project }) => <ProjectPage key={project} id={project} />),
-  route("projects/:project/new", ({ project }, query) => (query.get("draft") !== null ? <WriteTaskPage key={query.get("draft")} projectId={project} draft={query.get("draft")} />
-    : query.get("thread") ? <ToTurn thread={query.get("thread")!} project={project} self /> : <NewTaskPage projectId={project} />)),
-  route("projects/:project/write", ({ project }) => <WriteTaskPage projectId={project} draft={null} />),
+  route("projects/:project/new", ({ project }, query) => (query.get("thread") && query.get("draft") === null ? <ToTurn thread={query.get("thread")!} project={project} /> : <NewTaskPage projectId={project} draft={query.get("draft")} />)),
+  route("projects/:project/write", ({ project }) => <ToPrompt projectId={project} />),
+  route("drafts/:draft", ({ draft }) => <DraftPage key={draft} number={Number(draft)} />),
   route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
   route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
   route("projects/:project/lead", ({ project }) => <ToLeadPanel id={project} />),
@@ -63,7 +64,7 @@ const ROUTES = [
   // All threads stand in the sidebar.
   route("threads", () => <NewThreadPage />),
   route("threads/new", () => <NewThreadPage />),
-  route("threads/:thread/task", ({ thread }, query) => <ToTurn key={thread} thread={thread} self={false} {...(query.get("project") && { project: query.get("project")! })} />),
+  route("threads/:thread/task", ({ thread }, query) => <ToTurn key={thread} thread={thread} project={query.get("project") ?? undefined} />),
   route("threads/:thread", ({ thread }) => <ThreadPage key={thread} id={thread} />),
   route("accounts", () => <SettingsPage section="accounts" />),
   route("connected-tools", () => <SettingsPage section="connected-tools" />),

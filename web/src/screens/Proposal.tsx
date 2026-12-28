@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { AcceptProposal, Account, Agent, DeclineProposal, Id, InitiativeSummary, ListWaits, Project, Proposal, ProposalLine } from "../api/types.ts";
@@ -9,6 +9,7 @@ import { Sign } from "../frame/Glyph.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
 import { Doc, Inert, Said } from "../text/Text.tsx";
 import { Act, Facts, Missing, More, Quote, Title, WaitPage, When } from "../ui/parts.tsx";
+import { compare, condense } from "../ui/lines.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHandsOver, useRead } from "../ui/use.ts";
@@ -17,6 +18,7 @@ import { AgentWords, BeforeStart, MayGo, NotListed } from "./AgentLine.tsx";
 import { sentAsks, type Takes, takesChanged, useAllTakes } from "./Asks.tsx";
 import { useUsualIn, whyNotItself } from "./ByItself.tsx";
 import { accountsChanged, BRANCHES_CHANGED, chosenAccount, pauseChanged, pauseFor, suggestedChanged, terms } from "./facts.ts";
+import { Compared } from "./DesignView.tsx";
 import { FromThread } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
@@ -129,6 +131,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
         {list.tasks.map((line) => (
           <Task key={line.key} line={line} list={list} project={project} initiative={initiatives?.find((one) => one.id === line.initiativeId)}>
+            <FromDraft line={line} list={list} />
             <Design line={line} cut={cut(line)} open={open} showAll={() => setFull({ ...full, [at(line.key)]: true })} />
             {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
             {open && <Starting line={line} accounts={accounts} usual={usual} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setChosen({ ...chosen, [line.key]: next })} />}
@@ -183,6 +186,30 @@ function Task({ line, list, project, initiative, children }: { line: ProposalLin
         )}</More>
       </section>
     </li>
+  );
+}
+
+/**
+ * What became of the draft that the owner gave the Lead for this list. Word for word it needs no second look. If the Lead worded it
+ * anew, what it changed stands open above the decision, so nothing of it is changed in silence.
+ */
+function FromDraft({ line, list: { draft, tasks } }: { line: ProposalLine; list: Proposal }) {
+  const [all, showAll] = useState(false);
+  const before = draft?.design;
+  const anew = draft !== undefined && !tasks.some((one) => one.draft === draft.number);
+  const rows = useMemo(() => (anew && before !== undefined ? condense(compare(before, line.design)) : []), [anew, before, line.design]);
+  if (!draft) return null;
+  const its = <><a className="text-primary" href={href(["drafts", String(draft.number)])}>the draft</a> of <Inert text={draft.tool} /></>;
+  if (line.draft === draft.number) return <p>Its design is {its}, word for word.</p>;
+  if (!anew) return null;
+  if (before === undefined) return <p>The Lead wrote its design, because {its} has none.</p>;
+  return (
+    <div role="group" aria-label="What differs from the draft" className="grid grid-cols-[minmax(0,1fr)] gap-1.5">
+      <h3 className="font-semibold">Its design differs from the draft</h3>
+      <p>The Lead did not take {its} as it is. This is the difference:</p>
+      <Compared rows={all ? rows : rows.slice(0, MOST)} />
+      {!all && rows.length > MOST && <Button variant="outline" className="justify-self-start" onClick={() => showAll(true)}>Show {count(rows.length - MOST, "more line")}</Button>}
+    </div>
   );
 }
 
