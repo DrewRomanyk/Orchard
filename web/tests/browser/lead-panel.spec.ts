@@ -565,7 +565,8 @@ test("a question may only start another Lead by itself after the owner read that
   await expect(asks(page)).toContainText("Every question then comes straight to you.");
   expect(orchard.sent()).toEqual([]);
   await asks(page).getByRole("button", { name: "Save without a Lead" }).click();
-  await expect(page.getByText("This project has no Lead.")).toBeVisible();
+  await expect(page.getByText("Orchard has no Lead yet.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Model for the Lead: Choose a model for the Lead" })).toBeVisible();
   expect(last(orchard).body).not.toHaveProperty("accountId");
 });
 
