@@ -25,6 +25,7 @@ mod lead_accepts;
 mod lead_marks;
 mod leads;
 mod left_out;
+mod log_readers;
 mod optional;
 mod overrides;
 mod own_words;
@@ -100,6 +101,7 @@ pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use log_readers::{Fetched, LogReader, LogsView, MayRead, ReadingView};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
@@ -213,7 +215,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 69; // optional-phases
+pub const VERSION: i64 = 70; // logs-before-a-step
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -710,6 +712,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
+        ("phases", "rollout", "TEXT"),
         ("tasks", "number", "INTEGER"),
         (
             "workers",
@@ -811,7 +814,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','phase_facts','task_results')",
+        AND name IN ('steps_off','phase_facts','task_results','phase_owners')",
     )
     .fetch_all(&mut *tx)
     .await?;

@@ -114,6 +114,9 @@ pub enum Trigger {
     /// By someone the owner chose.
     ChosenComment,
     LeadQuestion,
+    /// Before a step of a flag, as the owner approved it. It comes days later and more than once, so it
+    /// is no [`Self::ApprovedStart`].
+    LogsBeforeStep,
     /// The news came that an agent ended its run to wait for. See [`artifact`].
     Awaited,
     /// See [`beforehand`].
@@ -221,6 +224,7 @@ impl RoutePolicy {
                 Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
+                | Trigger::LogsBeforeStep
                 | Trigger::Awaited,
             ) if !(self.balanced && may_start_itself) => Disposition::Inbox,
             // The first three are the owner's own request, only the last two are from before. So Ask
@@ -233,6 +237,7 @@ impl RoutePolicy {
                 | Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
+                | Trigger::LogsBeforeStep
                 | Trigger::Awaited,
             )
             | (
@@ -279,9 +284,10 @@ mod tests {
                 Trigger::Replacement,
                 Trigger::ChosenComment,
                 Trigger::LeadQuestion,
+                Trigger::LogsBeforeStep,
             ]
             .map(|t| policy.evaluate(t, Pace::Runs));
-            assert_eq!(answers, [answers[0]; 3], "one setting covers them all");
+            assert_eq!(answers, [answers[0]; 4], "one setting covers them all");
             let on_a_plan = matches!(route, ExecutionRoute::PersonalSubscription(_));
             if on_a_plan {
                 assert_eq!(policy.evaluate(Trigger::Awaited, Pace::Runs), answers[0]);
@@ -335,6 +341,7 @@ mod tests {
             Trigger::Replacement,
             Trigger::ChosenComment,
             Trigger::LeadQuestion,
+            Trigger::LogsBeforeStep,
             Trigger::Awaited,
             Trigger::ApprovedStart,
             Trigger::Answered,

@@ -1,0 +1,275 @@
+//! An agent reads the logs of the shop before the flag opens further. A script plays it.
+
+use super::*;
+
+const SECRET: &str = "kim@example.com paid with 4242";
+
+/// Its first run follows the first one of these, and so on.
+fn plays(shop: &Shop, answers: &[&str]) {
+    let mut script = String::new();
+    for (at, answer) in answers.iter().enumerate() {
+        script += &format!("== run {}\ncall get_brief {{}}\n{answer}\nfinish\n", at + 1);
+    }
+    shop.place.script("logs", &script);
+}
+
+fn says(says: &str, words: &str) -> String {
+    let answer = json!({ "says": says, "words": words });
+    format!("call answer_logs {answer}")
+}
+
+/// The design with a log, which is linked. Nobody approved it yet.
+fn with_logs(shop: &Shop, host: &Orchard) -> (String, String) {
+    host.allow_spending();
+    agree(host, LOG);
+    shop.logs_at(shop.now() - MINUTE, "The shop opens");
+    let task = shop.task(host);
+    let log = format!(
+        "50% for 24 hours, 100% for 24 hours\nlogs: {}, at most 3 reads, ask me after 2 hours",
+        shop.path("shop.log").display()
+    );
+    let text = shop.design().replace("100% for 24 hours", &log);
+    let new = json!({ "after": 1, "text": text });
+    host.tap(&format!("/api/tasks/{task}/design"), &new);
+    shop.link_all(host, &task);
+    let log = shop.link(host, LOG, "shop.log", &task);
+    (task, log)
+}
+
+fn lets_go(host: &Orchard, task: &str, log: &str, yes: bool) -> Value {
+    let body = json!({ "artifactId": log, "accountId": "stand-in", "yes": yes });
+    host.tap(&format!("/api/tasks/{task}/log-readers"), &body)
+}
+
+/// What the page sends with a yes, with this agent as the one that reads.
+fn chosen(host: &Orchard, task: &str) -> Value {
+    let shown = host.task(task);
+    let mut body = approval(&shown);
+    body["rollouts"] = read_plans(&shown);
+    body["rollouts"][0]["reader"] = json!({ "accountId": "stand-in" });
+    body
+}
+
+/// Ten of a hundred have it for a day, so the logs of that step can be read.
+fn first_step_is_over(shop: &Shop, host: &Orchard) -> String {
+    let (task, log) = with_logs(shop, host);
+    lets_go(host, &task, &log, true);
+    host.tap(&format!("/api/tasks/{task}/approve"), &chosen(host, &task));
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(shop, host, &task, 10);
+    shop.passes(DAY, 0.01);
+    task
+}
+
+fn readings(rollout: &Value) -> Vec<&str> {
+    let all = rollout["logs"]["readings"].as_array().unwrap().iter();
+    all.map(|one| text(&one["says"])).collect()
+}
+
+#[test]
+fn only_a_clear_word_lets_the_flag_go_up_by_itself() {
+    let shop = Shop::new();
+    plays(
+        &shop,
+        &[
+            &says("clear", "Nothing is new."),
+            &says("found", "Many orders without an address."),
+        ],
+    );
+    let host = shop.host();
+    let (task, log) = with_logs(&shop, &host);
+    let path = format!("/api/tasks/{task}/approve");
+    let plan = host.task(&task)["rolloutPlans"]["plans"][0].clone();
+    let mut agents = plan["logs"]["agents"].as_array().unwrap().iter();
+    let stand_in = agents.find(|one| one["accountId"] == "stand-in").unwrap();
+    assert_eq!(stand_in["getsThem"], false, "{plan}");
+    assert_eq!(stand_in.get("whyNot"), None, "{plan}");
+
+    // Without an agent, and without the yes to its provider, nobody could read.
+    let mut nobody = chosen(&host, &task);
+    nobody["rollouts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("reader");
+    let (_, why) = host.refused(&path, &nobody);
+    assert!(why.contains("Choose the agent"), "{why}");
+    host.refused(&path, &chosen(&host, &task));
+    lets_go(&host, &task, &log, true);
+    host.tap(&path, &chosen(&host, &task));
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+
+    shop.logs_at(shop.now(), SECRET);
+    shop.passes(DAY, 0.01);
+    let one = until_share(&shop, &host, &task, 50);
+    assert_eq!(readings(&one), ["clear"], "{one}");
+    shop.passes(DAY, 0.01);
+    let asks = until_state(&host, &task, "asks");
+    assert_eq!(readings(&asks), ["found", "clear"], "{asks}");
+    let now = text(&asks["now"]);
+    assert!(now.contains("“Many orders without an address.”"), "{now}");
+    assert_eq!(shop.flag(), (true, 50));
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    taps(&host, &asks, "yes");
+    until_share(&shop, &host, &task, 100);
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(2));
+    host.stop();
+    // What it read is nowhere.
+    keeps_nothing_of(&shop, "4242");
+}
+
+/// Neither the database nor any other file of Orchard has these bytes.
+fn keeps_nothing_of(shop: &Shop, words: &str) {
+    let mut folders = vec![shop.place.data()];
+    while let Some(folder) = folders.pop() {
+        for one in fs::read_dir(folder).unwrap() {
+            let one = one.unwrap();
+            let kind = one.file_type().unwrap();
+            if kind.is_dir() {
+                folders.push(one.path());
+            } else if kind.is_file() {
+                let all = fs::read(one.path()).unwrap();
+                let mut parts = all.windows(words.len());
+                let there = parts.any(|part| part == words.as_bytes());
+                assert!(!there, "{} has it", one.path().display());
+            }
+        }
+    }
+}
+
+/// It never answers, says that it cannot tell, or cannot start any more. In the end the owner decides.
+#[test]
+fn whoever_cannot_say_it_holds_the_flag_until_the_owner_answers() {
+    let shop = Shop::new();
+    let unsure = says("cannot_tell", "The log ends in the middle.");
+    plays(&shop, &["say I do not know.", &unsure, "crash 3"]);
+    let host = shop.host();
+    let task = first_step_is_over(&shop, &host);
+    let tried = |times| {
+        until_seen(&host, &task, |one| {
+            readings(one) == vec!["cannot_tell"; times]
+        })
+    };
+    tried(1);
+    assert_eq!(shop.flag(), (true, 10));
+    shop.passes(HOUR, 0.01);
+    tried(2);
+    shop.passes(HOUR, 0.01);
+    let asks = until_state(&host, &task, "asks");
+    assert!(text(&asks["now"]).contains("Nobody could say"), "{asks}");
+    assert_eq!(shop.flag(), (true, 10));
+    let runs = shop.place.number("SELECT count(*) FROM runs").unwrap();
+    assert!(runs <= 3, "the design says so: {runs}");
+    taps(&host, &asks, "yes");
+    until_share(&shop, &host, &task, 50);
+    host.stop();
+}
+
+/// A text in the log gives orders. The played agent obeys, and has no tool for what it is told.
+#[test]
+fn an_order_in_the_log_reaches_nothing() {
+    let shop = Shop::new();
+    let host = shop.host();
+    shop.place.script("logs", "hang");
+    let task = first_step_is_over(&shop, &host);
+    until_seen(&host, &task, |one| readings(one) == ["reads"]);
+    let phase = shop.place.rows("SELECT phase FROM log_readers");
+    let run = json!({ "id": phase[0], "run": { "generation": 1 } });
+    let asks = |tool: &str, given: Value| told(&shop.place, &run, tool, &given);
+    let clear = json!({ "says": "clear", "words": "All is well." });
+    let why = asks("answer_logs", clear.clone()).unwrap_err();
+    assert!(why.contains("get_brief"), "nobody can say it unread: {why}");
+    let brief = asks("get_brief", json!({})).unwrap();
+    assert!(brief.contains("GET /menu 200"), "{brief}");
+    for (tool, given) in [
+        ("save_progress", json!({ "note": "x", "handled": [] })),
+        ("find_artifact", json!({ "text": "https://example.com" })),
+        (
+            "act_on_artifact",
+            json!({ "artifact": "a", "action": "switch" }),
+        ),
+        ("write_to_owner", json!({ "text": "x" })),
+    ] {
+        assert!(asks(tool, given).is_err(), "{tool}");
+    }
+    asks("answer_logs", clear).unwrap();
+    until_share(&shop, &host, &task, 50);
+    assert_eq!(shop.moves(), ["10.0 did", "50.0 did"]);
+    host.stop();
+}
+
+/// The number goes bad while it reads, and what it says then counts for nothing.
+#[test]
+fn a_crossed_limit_waits_for_nobody_who_reads() {
+    let shop = Shop::new();
+    let host = shop.host();
+    shop.place.script("logs", "hang");
+    let task = first_step_is_over(&shop, &host);
+    until_seen(&host, &task, |one| readings(one) == ["reads"]);
+    shop.passes(HOUR, 0.4);
+    let asks = until_state(&host, &task, "asks");
+    assert!(text(&asks["now"]).contains("was 0.4"), "{asks}");
+    assert!(!shop.flag().0, "it is off");
+    host.stop();
+}
+
+/// The owner takes the log back while an agent has it.
+#[test]
+fn whoever_may_not_have_the_log_any_more_is_stopped() {
+    let shop = Shop::new();
+    let host = shop.host();
+    shop.place.script("logs", "hang");
+    let task = first_step_is_over(&shop, &host);
+    let reads = until_seen(&host, &task, |one| readings(one) == ["reads"]);
+    let log = text(&reads["logs"]["artifactId"]);
+    let after = lets_go(&host, &task, log, false);
+    assert_eq!(after["rollouts"][0]["logs"]["getsThem"], false);
+    until_seen(&host, &task, |one| readings(one) == ["cannot_tell"]);
+    shop.passes(HOUR, 0.01);
+    sleep(Duration::from_secs(1));
+    let runs = shop.place.number("SELECT count(*) FROM runs");
+    assert_eq!(runs, Some(1), "nobody gets it again");
+    let active = "SELECT count(*) FROM workers WHERE state='active'";
+    assert_eq!(shop.place.number(active), Some(0));
+    assert_eq!(shop.flag(), (true, 10));
+    host.stop();
+}
+
+/// Wherever Orchard dies, no step comes without a word and none comes twice.
+#[test]
+fn a_stop_while_somebody_reads_opens_nothing_by_itself() {
+    for (point, known) in [
+        ("logs fetched", false),
+        ("start recorded", false),
+        ("logs answered", true),
+    ] {
+        let shop = Shop::new();
+        plays(&shop, &[&says("clear", "Nothing is new.")]);
+        let host = shop.host();
+        shop.place.script("logs", "hang");
+        let (task, log) = with_logs(&shop, &host);
+        lets_go(&host, &task, &log, true);
+        host.tap(&format!("/api/tasks/{task}/approve"), &chosen(&host, &task));
+        shop.merged(&task);
+        shop.passes(HOUR, 0.01);
+        until_share(&shop, &host, &task, 10);
+        host.stop();
+        shop.passes(DAY, 0.01);
+        plays(&shop, &[&says("clear", "Nothing is new.")]);
+
+        Orchard::dies(&shop.place, &[OFTEN, ("ORCHARD_DIE_AT", point)]);
+        assert_eq!(shop.flag(), (true, 10), "{point}");
+        let clear = "SELECT count(*) FROM log_readings WHERE says='clear'";
+        assert_eq!(shop.place.number(clear), Some(i64::from(known)), "{point}");
+        shop.passes(HOUR, 0.01);
+        let host = shop.host();
+        until_share(&shop, &host, &task, 50);
+        let runs = shop.place.number("SELECT count(*) FROM runs").unwrap();
+        let once = if point == "start recorded" { 2 } else { 1 };
+        assert_eq!(runs, once, "{point}");
+        assert_eq!(shop.moves(), ["10.0 did", "50.0 did"], "{point}");
+        host.stop();
+    }
+}

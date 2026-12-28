@@ -201,6 +201,7 @@ impl Orchard {
                 format!("Lead of {}", self.project_view(project).await?.name)
             }
             RunFor::Thread => "Thread".into(),
+            RunFor::Logs { .. } => "Reads the logs".into(),
         };
         let mut assignment = self.assignment(worker, &standing).await?;
         self.live.is_laid_out(worker);

@@ -370,6 +370,7 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
             follow,
             contains: vec![],
             measure: None,
+            logs: None,
         };
         let mut seen = asked(|ask| kind.look(ask, &[asks]).unwrap());
         (
@@ -991,6 +992,7 @@ fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
         follow: vec![],
         contains: vec![],
         measure: None,
+        logs: None,
     };
     let asked = |asks: &dyn Fn(Ask<'_>)| {
         asked(|ask| asks(Ask { env: &env, ..ask }));

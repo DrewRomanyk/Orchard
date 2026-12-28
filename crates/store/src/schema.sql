@@ -206,6 +206,8 @@ CREATE TABLE IF NOT EXISTS phases (
     part_of TEXT,
     shares_agent INTEGER NOT NULL DEFAULT 0
         CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0)),
+    -- Set for whoever reads the logs of this one, which is no step of a task. See `log_readers`.
+    rollout TEXT,
     PRIMARY KEY (space, id),
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -716,6 +718,82 @@ CREATE TABLE IF NOT EXISTS rollout_moves (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_move ON rollout_moves (space, rollout) WHERE closed = 0;
+
+-- Who gets the words of a log in a project. `provider` is the kind of its account, with the mark of its
+-- settings if that is paid by use. It holds for every flag there, until it is taken back.
+CREATE TABLE IF NOT EXISTS logs_go_to (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    space TEXT NOT NULL,
+    project TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    ended_at INTEGER,
+    ended_by TEXT,
+    CHECK ((ended_at IS NULL) = (ended_by IS NULL)),
+    FOREIGN KEY (space, project) REFERENCES projects (space, id),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_logs_go_to ON logs_go_to (space, project, artifact, provider)
+    WHERE ended_at IS NULL;
+
+-- The agent that reads a log before each step of a flag, as the owner approved it. All of its runs are in
+-- `phase`. `waits_since` is since when only the logs keep the flag from going up.
+CREATE TABLE IF NOT EXISTS log_readers (
+    space TEXT NOT NULL,
+    rollout TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    account TEXT NOT NULL,
+    model TEXT,
+    effort TEXT,
+    waits_since INTEGER,
+    PRIMARY KEY (space, rollout),
+    UNIQUE (space, phase),
+    FOREIGN KEY (space, rollout) REFERENCES rollouts (space, id),
+    FOREIGN KEY (space, phase) REFERENCES phases (space, id),
+    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
+) STRICT;
+
+-- Each try to hear what the logs say of one step, which is a share and since when it counts. Without a
+-- `generation` no agent started. Nobody answered yet while `says` is NULL. The logs themselves are
+-- nowhere here.
+CREATE TABLE IF NOT EXISTS log_readings (
+    space TEXT NOT NULL,
+    rollout TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    share REAL NOT NULL,
+    since INTEGER NOT NULL,
+    read_to INTEGER NOT NULL,
+    generation INTEGER,
+    says TEXT CHECK (says IN ('clear', 'found', 'cannot_tell')),
+    words TEXT NOT NULL DEFAULT '',
+    -- Since when it stands like this.
+    at INTEGER NOT NULL,
+    tries INTEGER NOT NULL,
+    PRIMARY KEY (space, rollout, number),
+    CHECK (generation IS NOT NULL OR says = 'cannot_tell'),
+    FOREIGN KEY (space, rollout) REFERENCES log_readers (space, rollout)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_reading_of_a_run ON log_readings (space, rollout, generation);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open_reading ON log_readings (space, rollout) WHERE says IS NULL;
+
+-- An answer counts for one step and its time. Whoever changes these or turns the flag off stops the agent
+-- with that, and the Host ends its process like that of a Lead whose time is up.
+CREATE TRIGGER IF NOT EXISTS logs_of_another_step AFTER UPDATE OF ended, share, since, is_off ON rollouts
+WHEN (new.ended, new.share, new.since, new.is_off) IS NOT (old.ended, old.share, old.since, old.is_off) BEGIN
+    INSERT INTO run_deadlines (space, phase, generation, at)
+        SELECT w.space, w.phase, w.generation, unixepoch() FROM log_readers l
+        JOIN workers w ON w.space = l.space AND w.phase = l.phase AND w.state = 'active'
+        WHERE l.space = new.space AND l.rollout = new.id
+        ON CONFLICT DO UPDATE SET at = min(at, excluded.at);
+    UPDATE workers SET state = 'fenced' WHERE space = new.space AND state = 'active' AND phase =
+        (SELECT phase FROM log_readers WHERE space = new.space AND rollout = new.id);
+END;
 
 -- A draft is for the version that it was written for, and for a task that still has the artifact.
 CREATE TRIGGER IF NOT EXISTS drafts_of_other_version AFTER UPDATE OF version, gone ON artifacts
@@ -1466,7 +1544,7 @@ CREATE TABLE IF NOT EXISTS joined (
 -- `files` are the latest save that counts, and `started_from` is where the work that counts began.
 -- `task_began` is where the first work on the whole task began, whether it still counts or not.
 CREATE VIEW IF NOT EXISTS phase_facts AS
-SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
+SELECT p.space, p.id AS phase, p.project, p.task, p.rollout, p.position, p.redo_after,
     NOT EXISTS (SELECT 1 FROM phases e WHERE e.space = p.space AND e.task = p.task
         AND e.position < p.position
         AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
@@ -1619,6 +1697,22 @@ WHEN (new.ended, new.share, new.is_off, new.next, new.paused, new.is_live)
     INSERT INTO changes (space, project) SELECT space, project FROM tasks WHERE space=new.space AND id=new.task;
 END;
 
+CREATE TRIGGER IF NOT EXISTS log_readings_insert AFTER INSERT ON log_readings BEGIN
+    INSERT INTO changes (space, task) SELECT space, task FROM rollouts WHERE space=new.space AND id=new.rollout;
+END;
+
+CREATE TRIGGER IF NOT EXISTS log_readings_update AFTER UPDATE ON log_readings BEGIN
+    INSERT INTO changes (space, task) SELECT space, task FROM rollouts WHERE space=new.space AND id=new.rollout;
+END;
+
+CREATE TRIGGER IF NOT EXISTS logs_go_to_insert AFTER INSERT ON logs_go_to BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS logs_go_to_update AFTER UPDATE ON logs_go_to BEGIN
+    INSERT INTO changes (space, project) VALUES (new.space, new.project);
+END;
+
 CREATE TRIGGER IF NOT EXISTS projects_settings AFTER UPDATE OF name, base, checks ON projects BEGIN
     INSERT INTO changes (space, project) VALUES (new.space, new.id);
 END;
@@ -1662,11 +1756,13 @@ CREATE TRIGGER IF NOT EXISTS requests_update AFTER UPDATE ON requests BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
--- What happens in a Lead's phase is a change of its project, and in a thread's one of the thread.
+-- What happens in a Lead's phase is a change of its project, in a thread's one of the thread, and
+-- where logs are read one of the flag's task.
 CREATE VIEW IF NOT EXISTS phase_owners AS
-SELECT p.space, p.id AS phase, coalesce(p.task, '') AS task,
-    iif(p.task IS NULL, coalesce(p.project, t.id, ''), '') AS project
-FROM phases p LEFT JOIN threads t ON t.space = p.space AND t.phase = p.id;
+SELECT p.space, p.id AS phase, coalesce(p.task, r.task, '') AS task,
+    iif(coalesce(p.task, r.task) IS NULL, coalesce(p.project, t.id, ''), '') AS project
+FROM phases p LEFT JOIN threads t ON t.space = p.space AND t.phase = p.id
+LEFT JOIN rollouts r ON r.space = p.space AND r.id = p.rollout;
 
 CREATE TRIGGER IF NOT EXISTS workers_insert AFTER INSERT ON workers BEGIN
     INSERT INTO changes (space, project, task) SELECT space, project, task

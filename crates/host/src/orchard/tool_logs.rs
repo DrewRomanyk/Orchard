@@ -16,7 +16,10 @@ use std::{
     time::SystemTime,
 };
 
-use orchard_core::room::{HALF_PACKS, Kept, TOOL_LOGS};
+use orchard_core::{
+    RunFor,
+    room::{HALF_PACKS, Kept, TOOL_LOGS},
+};
 use orchard_runner::tool_log_says_why;
 use orchard_store::{LogKind, Worker};
 use rustix::fs::OFlags;
@@ -43,6 +46,10 @@ const SECRET: [&str; 9] = [
 impl Orchard {
     /// Call it before the run's private folder goes. A log that cannot be kept stops nothing.
     pub(super) async fn keep_tool_log(&self, worker: &Worker) -> Reply<()> {
+        // It can hold what a log says, and nothing of that is kept.
+        if matches!(self.standing(worker).await?.is_for, RunFor::Logs { .. }) {
+            return Ok(());
+        }
         let folder = self.places.tool_logs();
         if self.store.ended_well(worker).await? {
             let worker = worker.clone();

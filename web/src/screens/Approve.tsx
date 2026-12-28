@@ -15,6 +15,7 @@ import { Starting, starting, startingFacts, startingNames, unfinished, useStarti
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
 import { OPTIONAL_CHANGED, Switches } from "./Optional.tsx";
+import { useLogReaders } from "./LogReader.tsx";
 import { isOver, isReady, Plans, readPlans } from "./MovedFlag.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
@@ -37,6 +38,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const plans = !again && revision === task.design.latest.number ? task.rolloutPlans?.plans ?? [] : [];
   const wrong = revision === task.design.latest.number ? task.rolloutPlans?.wrong : undefined;
   const moves = isReady(plans) && !alone;
+  const readers = useLogReaders(task, plans, accounts);
   // Without a yes for it nobody would watch such a flag any more, so the Host refuses that.
   const watched = moves || again ? [] : task.rollouts.filter(({ can }) => can.includes("off"));
   const [switched = {}, setSwitched] = useSwitched(task.id);
@@ -59,7 +61,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task), optional: task.optional,
-    rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
+    rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong, readers: readers.takes,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
@@ -74,7 +76,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED,
-    rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it",
+    rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it", readers: (was, now) => (moves ? readers.news(was, now) : undefined),
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.
   const [taken, setTaken] = useState<CheckCommand[]>();
@@ -86,16 +88,16 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     setTaken(undefined);
   }, [own, read, round]);
   const nothingNew = again && (task.optional ?? []).every((one) => standsAt(one, switched, true) === one.on);
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || nothingNew && "Nothing is switched yet.";
+  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || moves && readers.off || nothingNew && "Nothing is switched yet.";
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-      ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts) }),
+      ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts, was.readers) }),
     }, {
       say: (now) => `Approved r${was.revision}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
-      shows: paths.read.task(task.id), sent: draft, done: () => setSwitched(undefined), next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
+      shows: paths.read.task(task.id), sent: draft, done: () => { setSwitched(undefined); readers.drop(); }, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
     });
   };
   const agent = accounts?.find((a) => a.id === chosen.accountId);
@@ -127,7 +129,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this design:</b> <Inert text={wrong} /></p>}
       {plans.length > 0 && (
         <>
-          <Plans plans={plans} />
+          <Plans task={task} plans={plans} readers={readers} decided={alone} />
           {isReady(plans) ? <Tick checked={!alone} onTick={(yes) => moveAlone(!yes)}>Let Orchard move {plans.length === 1 ? "this flag" : "these flags"} by {plans.length === 1 ? "this schedule" : "these schedules"}</Tick>
             : watched.length === 0 && <p className="text-sm text-muted-foreground">You can approve the design now and say yes to this later, under Rollout.</p>}
         </>

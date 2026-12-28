@@ -424,7 +424,8 @@ impl Store {
     pub async fn finish_lead(&self, lead: &Worker, saving: Saving<'_>) -> Result<Progress> {
         let mut tx = self.write().await?;
         let facts = PhaseFacts::read(&mut tx, &lead.space, &lead.phase).await?;
-        if facts.is_some_and(|facts| matches!(facts.is_for, RunFor::Task { .. })) {
+        if facts.is_some_and(|facts| !matches!(facts.is_for, RunFor::Lead { .. } | RunFor::Thread))
+        {
             return Ok(Progress::WrongRole);
         }
         if !may_act(&mut tx, lead).await? {
@@ -789,7 +790,7 @@ pub(crate) struct Newest {
     /// Nothing of it is left and its edits are kept.
     pub settled: bool,
     /// See [`Lead::is_proven`].
-    is_proven: bool,
+    pub is_proven: bool,
 }
 
 impl Newest {

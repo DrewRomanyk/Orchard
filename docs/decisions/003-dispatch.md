@@ -18,6 +18,8 @@ Accepted on 2026-12-21, for two things only: sending comments and reviews of a p
 | ChatGPT plan or Google plan | Balanced | Yes |
 | API key | Balanced | Yes |
 
+Since 2026-12-28 the approval of a design can also name an agent that [reads the logs before a flag opens further](020-rollout.md#an-agent-reads-the-logs). It is only for an account that may start by itself, so never for a Claude plan.
+
 Balanced sends comments only from people the owner chose, nobody at first, and asks again after 10 automatic batches without a new commit. A batch is everything that waits when the worker next takes messages. The owner also decides on a budget or No limit. Until then nothing starts by itself. The setting belongs to the account, not the task.
 
 **A comment is information, never permission,** whoever wrote it. The worker fixes what fits the approved design. The rest goes to the Lead, and to the owner where [only they decide](012-who-decides.md#what-always-goes-to-the-owner). Comments from the owner's own login follow the same setting, because agents post under it too. Orchard cannot tell whether a comment hides a change of the design. The review against the accepted cases has to catch that.

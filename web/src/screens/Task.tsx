@@ -189,7 +189,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
                 </Part>
               )}
               <Changes view={view} artifacts={artifacts} bar={bar} merges={!dropped && at === "merged"} named={named} asked={typeof at === "string" && at !== "design" && at !== "ok" ? undefined : phase} />
-              {hasRollout(task) && <Rollout task={task} project={project} artifacts={artifacts} />}
+              {hasRollout(task) && <Rollout task={task} project={project} accounts={view.accounts} artifacts={artifacts} />}
               <ArtifactsPart task={task} {...artifacts} />
             </Covered>
           </div>

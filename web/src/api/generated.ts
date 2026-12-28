@@ -2466,6 +2466,50 @@ export type LetMove = {
   rollouts: Array<ReadPlan>,
 };
 
+/**
+ * Whether the provider of models of this account gets the words of this log. The yes counts for every
+ * flag of the project until it is taken back, and an agent that reads it now is stopped with that.
+ */
+export type LetLogsGo = {
+  requestId: string,
+  artifactId: string,
+  accountId: string,
+  yes: boolean,
+};
+
+export type PlanLogs = {
+  artifactId: string,
+  title: string,
+  /** Each account, also one that cannot do it. */
+  agents: Array<LogAgent>,
+};
+
+export type LogAgent = {
+  accountId: string,
+  getsThem: boolean,
+  whyNot?: string,
+};
+
+export type RolloutLogs = {
+  artifactId: string,
+  title: string,
+  accountId: string,
+  used: number,
+  most: number,
+  getsThem: boolean,
+  readings: Array<LogReading>,
+  asks?: Asks,
+};
+
+export type LogsWere = "reads" | "clear" | "found" | "cannot_tell";
+
+export type LogReading = {
+  share: string,
+  says: LogsWere,
+  at: string,
+  words?: string,
+};
+
 /** The owner's right counts for this task again, for what they accept or somebody asks for from now on. */
 export type LetRuleCount = {
   requestId: string,
@@ -3702,6 +3746,7 @@ export type ReadPlan = {
   says: string,
   shown: string,
   before?: string,
+  reader?: Agent,
 };
 
 /**
@@ -3973,6 +4018,7 @@ export type Rollout = {
   since?: string,
   asks?: RolloutAsks,
   notEnough?: string,
+  logs?: RolloutLogs,
 };
 
 export type RolloutAsks = {
@@ -4034,6 +4080,7 @@ export type RolloutPlan = {
   before?: string,
   /** What else has to happen after it is off, if that is not enough. */
   notEnough?: string,
+  logs?: PlanLogs,
 };
 
 export type RolloutPlans = {

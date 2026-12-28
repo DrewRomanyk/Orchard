@@ -1118,13 +1118,13 @@ impl Store {
 
     /// Where a phase belongs.
     pub async fn place(&self, space: &str, phase: &str) -> Result<Option<RunFor>> {
-        let found: Option<(Option<String>, Option<String>)> =
-            sqlx::query_as("SELECT project,task FROM phases WHERE space=? AND id=?")
+        let found =
+            sqlx::query_as("SELECT project,task,rollout FROM phases WHERE space=? AND id=?")
                 .bind(space)
                 .bind(phase)
                 .fetch_optional(&self.0)
                 .await?;
-        Ok(found.map(|(project, task)| is_for(project, task)))
+        Ok(found.map(is_for))
     }
 
     /// Lines after number `after`, oldest first and at most `limit`.

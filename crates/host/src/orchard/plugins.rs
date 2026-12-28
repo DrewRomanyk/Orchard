@@ -397,6 +397,7 @@ impl Orchard {
             RunFor::Task { .. } => "Nothing else starts in this task",
             RunFor::Lead { .. } => "This Lead does not start again",
             RunFor::Thread => "This thread does not go on",
+            RunFor::Logs { .. } => "Nobody else reads these logs",
         };
         let (lines, bytes, is_full) = self.store.log_size(worker, FULL).await?;
         let count = |n: i64| usize::try_from(n).unwrap_or(usize::MAX / 1000);

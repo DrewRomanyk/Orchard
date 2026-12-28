@@ -1,0 +1,448 @@
+//! An agent reads a log before each further step. It can only hold the flag back, whatever becomes of it.
+//! The agent and the log are stand-ins.
+
+use orchard_core::{AccountKind, Budget, RunFor, rollout::Says};
+use orchard_store::{Agent, Asks, Ending, LogReader, Reach, ReadingView, Role, Worker};
+
+use super::*;
+
+const LOG: &str = "logs: shop.log, at most 4 reads, ask me after 2 hours\n";
+
+/// Whom the owner chose, and who reads now.
+pub struct Reading {
+    artifact: String,
+    agent: Agent,
+    /// Why nobody can read the log.
+    why_not: Option<&'static str>,
+    pub reads: Option<Worker>,
+}
+
+impl Reading {
+    pub fn chosen(&self) -> LogReader<'_> {
+        LogReader {
+            artifact: &self.artifact,
+            agent: &self.agent,
+        }
+    }
+
+    pub fn fetched(&self, from: i64, until: i64) -> Fetched<'_> {
+        Fetched {
+            from,
+            until,
+            why_not: self.why_not,
+            policy: order().policy,
+            reach: Reach::HostOnly,
+            base: "nothing",
+        }
+    }
+}
+
+impl Menu {
+    async fn with_logs() -> Result<Self> {
+        let with = block(STEPS).replace("if a number", &format!("{LOG}if a number"));
+        let mut menu = Self::designed(&design(&with)).await?;
+        let log = link(&menu.desk.store, "home", linked("shop.log", &menu.task)).await?;
+        menu.logs = Some(Reading {
+            artifact: log.artifact,
+            agent: Agent {
+                account: "codex".into(),
+                asks: Asks {
+                    model: Some("small".into()),
+                    effort: None,
+                },
+            },
+            why_not: None,
+            reads: None,
+        });
+        Ok(menu)
+    }
+
+    /// Its provider gets the words of the log, or not any more.
+    async fn lets_go(&self, account: &str, yes: bool) -> Result<Tapped<()>> {
+        let log = &self.logs.as_ref().unwrap().artifact;
+        let (store, project) = (&self.desk.store, &self.desk.project);
+        let of = (&**log, account);
+        store.let_logs_go(tap(), project, of, yes, self.now).await
+    }
+
+    /// Ten of a hundred have it, and the time of that step is over.
+    async fn reads() -> Result<Self> {
+        let mut menu = Self::with_logs().await?;
+        done(menu.lets_go("codex", true).await?);
+        done(menu.approve(1, 1, 0, true).await?);
+        menu.merge().await?;
+        menu.runs = Contains::Yes;
+        menu.look_at_place().await?;
+        assert_eq!(menu.tick().await?, watching(0, DAY), "nobody had it before");
+        assert_eq!(menu.agents().await?, 0);
+        assert_eq!(menu.later(DAY).await?, Next::Stands(Why::LogsAreRead));
+        assert_eq!(menu.wrote, [10.0]);
+        Ok(menu)
+    }
+
+    fn reader(&self) -> &Worker {
+        let reads = &self.logs.as_ref().unwrap().reads;
+        reads.as_ref().expect("somebody reads")
+    }
+
+    async fn answers(&self, says: Says, words: &str) -> Result<bool> {
+        let store = &self.desk.store;
+        let kept = store
+            .answer_logs(self.reader(), says, words, self.now)
+            .await?;
+        if kept {
+            self.is_gone().await?;
+        }
+        Ok(kept)
+    }
+
+    /// Nothing of its run is left.
+    async fn is_gone(&self) -> Result<()> {
+        let store = &self.desk.store;
+        assert!(store.confirm_stopped(self.reader()).await?);
+        assert!(store.set_aside(self.reader(), None).await?);
+        Ok(())
+    }
+
+    async fn ends_as(&self, ending: Ending, detail: &str) -> Result<()> {
+        let store = &self.desk.store;
+        assert!(store.end_run(self.reader(), ending, detail, None).await?);
+        self.is_gone().await
+    }
+
+    async fn agents(&self) -> Result<i64> {
+        let all = "SELECT count(*) FROM runs";
+        sqlx::query_scalar(all).fetch_one(&self.desk.raw).await
+    }
+
+    async fn last_reading(&self) -> Result<ReadingView> {
+        let logs = self.view().await?.logs.expect("it has a log");
+        Ok(logs.readings[0].clone())
+    }
+
+    /// Those whose process the Host has to end.
+    async fn to_stop(&self) -> Result<Vec<Worker>> {
+        self.desk.store.hand_up_overdue("home").await
+    }
+}
+
+#[tokio::test]
+async fn a_clear_word_before_each_step_lets_it_go_up() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    let id = menu.view().await?.id;
+    let store = &menu.desk.store;
+    let standing = store.standing(menu.reader()).await?.unwrap();
+    assert_eq!(standing.is_for, RunFor::Logs { rollout: id });
+    assert!(standing.read_only && standing.automatic);
+    assert_eq!(standing.asks.model.as_deref(), Some("small"));
+    assert!(store.admit(menu.reader(), "a hash").await?);
+    let admitted = store.admitted("a hash").await?;
+    assert_eq!(admitted, Some((menu.reader().clone(), Role::Logs)));
+    // Asking again starts nobody else, however often Orchard looks.
+    assert_eq!(menu.later(60_000).await?, Next::Stands(Why::LogsAreRead));
+    assert_eq!(menu.agents().await?, 1);
+
+    assert!(menu.answers(Says::Clear, "Nothing new.").await?);
+    assert_eq!(menu.tick().await?, watching(0, 2 * DAY));
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+    assert!(
+        !menu.answers(Says::Found, "Late.").await?,
+        "it said one word"
+    );
+    assert_eq!(menu.last_reading().await?.words, "Nothing new.");
+    assert_eq!(menu.to_stop().await?, [], "it ended by itself");
+
+    // What it said was about the step before.
+    assert_eq!(menu.later(2 * DAY).await?, Next::Stands(Why::LogsAreRead));
+    assert_eq!(menu.agents().await?, 2);
+    assert!(menu.answers(Says::Clear, "Still nothing.").await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    menu.now += DAY;
+    menu.tick().await?;
+    let ended = menu.view().await?;
+    assert_eq!(ended.ended.unwrap().0, RolloutEnd::Done);
+    assert_eq!(
+        ended.logs.unwrap().used,
+        2,
+        "nobody reads after the last step"
+    );
+    Ok(())
+}
+
+/// What it read is old once the flag waited for something else.
+#[tokio::test]
+async fn a_clear_word_counts_for_an_hour() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::Clear, "Nothing new.").await?);
+    assert_eq!(menu.later(HOUR + 1).await?, Next::Stands(Why::LogsAreRead));
+    assert_eq!(menu.agents().await?, 2);
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_it_found_goes_up_only_with_a_yes() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::Found, "Prices are missing.").await?);
+    let asks = Next::Asks(Ask::LogsFound(50.0));
+    assert_eq!(menu.tick().await?, asks);
+    assert_eq!(menu.later(3 * DAY).await?, asks, "and nobody else is asked");
+    assert_eq!((menu.agents().await?, &*menu.wrote), (1, &[10.0][..]));
+    done(menu.yes(&menu.asked().await?).await?);
+    assert_eq!(menu.tick().await?, watching(0, 2 * DAY));
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+    // The yes was for one step.
+    assert_eq!(menu.later(2 * DAY).await?, Next::Stands(Why::LogsAreRead));
+    Ok(())
+}
+
+/// Whatever keeps the word away, nothing goes up, and the owner hears of it after the time of the design.
+#[tokio::test]
+async fn without_a_word_it_tries_again_and_then_asks() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    let asks_at = menu.now + 2 * HOUR;
+    let nobody_knows = Next::Stands(Why::LogsUnknown(asks_at));
+    assert!(menu.answers(Says::CannotTell, "It ends in a line.").await?);
+    assert_eq!(menu.tick().await?, nobody_knows);
+    assert_eq!(menu.agents().await?, 1, "not again at once");
+
+    assert_eq!(menu.later(60_000).await?, Next::Stands(Why::LogsAreRead));
+    menu.ends_as(Ending::Failed, "The connection failed.")
+        .await?;
+    assert_eq!(menu.tick().await?, nobody_knows);
+    let last = menu.last_reading().await?;
+    assert_eq!(
+        (last.says, &*last.words),
+        (Says::CannotTell, "The connection failed.")
+    );
+
+    // Nobody starts for a log that is not whole.
+    menu.logs.as_mut().unwrap().why_not = Some("A part of the log is missing.");
+    assert_eq!(menu.later(5 * 60_000).await?, nobody_knows);
+    assert_eq!(menu.agents().await?, 2);
+    let last = menu.last_reading().await?.words;
+    assert_eq!(last, "A part of the log is missing.");
+
+    menu.now = asks_at;
+    let asks = Next::Asks(Ask::LogsUnknown(50.0));
+    assert_eq!(menu.tick().await?, asks);
+    assert_eq!(menu.wrote, [10.0]);
+    done(menu.yes(&menu.asked().await?).await?);
+    assert_eq!(menu.tick().await?, watching(0, 2 * DAY));
+    Ok(())
+}
+
+#[tokio::test]
+async fn it_starts_no_more_often_than_the_design_says() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    let asks_at = menu.now + 2 * HOUR;
+    for used in 1..=4 {
+        assert_eq!(menu.agents().await?, used);
+        assert!(menu.answers(Says::CannotTell, "No idea.").await?);
+        menu.later(20 * 60_000).await?;
+    }
+    assert_eq!(menu.agents().await?, 4);
+    assert_eq!(menu.says().await?, Next::Stands(Why::LogsUnknown(asks_at)));
+    menu.now = asks_at;
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::LogsUnknown(50.0)));
+    done(menu.yes(&menu.asked().await?).await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0, 50.0]);
+    // None is left for the next step, so it waits and asks.
+    menu.now += 2 * DAY;
+    assert!(matches!(
+        menu.tick().await?,
+        Next::Stands(Why::LogsUnknown(_))
+    ));
+    assert_eq!(menu.agents().await?, 4);
+    Ok(())
+}
+
+/// The answer of an agent that nobody waits for any more changes nothing, and the Host ends its process.
+#[tokio::test]
+async fn a_limit_that_is_crossed_meanwhile_turns_it_off_and_ends_the_reading() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    menu.worst = 0.4;
+    menu.later(60_000).await?;
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    assert_eq!(menu.to_stop().await?, [menu.reader().clone()]);
+    assert!(!menu.answers(Says::Clear, "Nothing new.").await?);
+    assert_eq!(menu.tick().await?, Next::Asks(Ask::Again(10.0)));
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_after_its_time_does_not_count() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    let earlier = "UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-16 minutes')";
+    sqlx::query(earlier).execute(&menu.desk.raw).await?;
+    assert_eq!(menu.to_stop().await?, [menu.reader().clone()]);
+    assert!(!menu.answers(Says::Clear, "Nothing new.").await?);
+    menu.ends_as(Ending::Stopped, "Its time was up.").await?;
+    assert!(matches!(
+        menu.tick().await?,
+        Next::Stands(Why::LogsUnknown(_))
+    ));
+    assert_eq!(menu.last_reading().await?.words, "Its time was up.");
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// The next one does not begin while something of the last one may still run.
+#[tokio::test]
+async fn only_one_reads_at_a_time() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    let store = &menu.desk.store;
+    let ends = store.end_run(menu.reader(), Ending::Lost, "", None);
+    assert!(ends.await?);
+    menu.tick().await?;
+    assert_eq!(
+        menu.last_reading().await?.words,
+        "It ended without an answer."
+    );
+    menu.later(60_000).await?;
+    assert_eq!(menu.agents().await?, 1);
+    let last = menu.last_reading().await?.words;
+    assert!(last.contains("has not confirmed yet"), "{last}");
+    menu.is_gone().await?;
+    menu.later(5 * 60_000).await?;
+    assert_eq!(menu.agents().await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn whoever_is_cut_off_starts_one_agent() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::CannotTell, "No idea.").await?);
+    menu.tick().await?;
+    menu.now += 60_000;
+    let mut cuts = Cuts::default();
+    for _ in 0..Cuts::TRIES {
+        let turn = menu.view().await?.turn;
+        let flag = menu.look_at_flag().await?;
+        let _ = cut_short(cuts.pauses, menu.decide_after(turn, flag, AtPlace::NotYet)).await;
+        // A call that was cut short may still be committing. What is read after this is final.
+        let writer = menu.desk.raw.begin_with("BEGIN IMMEDIATE").await?;
+        writer.rollback().await?;
+        menu.desk.restart().await?;
+        let logs = menu.view().await?.logs.unwrap();
+        assert_eq!(logs.used, menu.agents().await?, "each has its reading");
+        if logs.used == 2 {
+            break;
+        }
+        cuts.enough(false);
+    }
+    assert!(cuts.made > 0, "nothing was cut short");
+    assert_eq!(menu.agents().await?, 2);
+    // Whoever wrote it down is gone, so nobody launched it. Another one does not begin beside it.
+    assert_eq!(menu.tick().await?, Next::Stands(Why::LogsAreRead));
+    assert_eq!(menu.agents().await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn of_two_hosts_one_starts_the_agent() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::CannotTell, "No idea.").await?);
+    menu.tick().await?;
+    menu.now += 60_000;
+    let turn = menu.view().await?.turn;
+    let flag = menu.look_at_flag().await?;
+    let both = tokio::try_join!(
+        menu.decide_after(turn, flag, AtPlace::NotYet),
+        menu.decide_after(turn, flag, AtPlace::NotYet)
+    )?;
+    let reads = [&both.0, &both.1].map(|one| matches!(one, FlagMove::Reads(_)));
+    assert_ne!(reads[0], reads[1], "{both:?}");
+    assert_eq!(menu.agents().await?, 2);
+    Ok(())
+}
+
+/// Nobody chose for the owner who gets the words of strangers.
+#[tokio::test]
+async fn only_an_agent_that_the_owner_lets_read_may_begin() -> Result<()> {
+    let mut menu = Menu::with_logs().await?;
+    let no = |tapped| matches!(tapped, Tapped::Refused(Refusal::Schedule(_)));
+    assert!(no(menu.approve(1, 1, 0, true).await?), "its provider");
+    // A Claude plan needs a tap for each start, also with that yes.
+    let store = &menu.desk.store;
+    let claude = AccountKind::Claude;
+    store
+        .save_account("home", "claude", "Claude", claude)
+        .await?;
+    let budget = store.set_budget(tap(), "claude", Budget::NoLimit, Budget::NotSet);
+    done(budget.await?);
+    done(menu.lets_go("claude", true).await?);
+    menu.logs.as_mut().unwrap().agent.account = "claude".into();
+    assert!(no(menu.approve(1, 1, 0, true).await?), "it asks first");
+    let log = menu.logs.as_ref().unwrap().artifact.clone();
+    let project = &menu.desk.project;
+    let all = menu.desk.store.may_read_logs("home", project, &log).await?;
+    let all = all
+        .iter()
+        .map(|one| (&*one.account, one.starts_itself, one.gets_them));
+    let all: Vec<_> = all.collect();
+    assert_eq!(all, [("codex", true, false), ("claude", false, true)]);
+
+    menu.logs.as_mut().unwrap().agent.account = "codex".into();
+    done(menu.lets_go("codex", true).await?);
+    // Without somebody who reads, the design is not what the owner approves.
+    let logs = menu.logs.take();
+    let without = menu.approve(1, 1, 0, true).await?;
+    assert_eq!(without, Tapped::Refused(Refusal::Outdated));
+    menu.logs = logs;
+    done(menu.approve(1, 1, 0, true).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_owner_takes_back_who_gets_the_log() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    done(menu.lets_go("codex", false).await?);
+    assert_eq!(menu.to_stop().await?, [menu.reader().clone()]);
+    assert!(!menu.answers(Says::Clear, "Nothing new.").await?);
+    menu.ends_as(Ending::Stopped, "").await?;
+    menu.tick().await?;
+    menu.later(60_000).await?;
+    assert_eq!(menu.agents().await?, 1);
+    let last = menu.last_reading().await?.words;
+    assert!(last.contains("You took back"), "{last}");
+    done(menu.lets_go("codex", true).await?);
+    assert_eq!(
+        menu.later(5 * 60_000).await?,
+        Next::Stands(Why::LogsAreRead)
+    );
+    Ok(())
+}
+
+/// The account can have been set to "Ask me" since.
+#[tokio::test]
+async fn an_account_that_asks_first_now_starts_nobody() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::CannotTell, "No idea.").await?);
+    menu.tick().await?;
+    sqlx::query("UPDATE accounts SET balanced=0")
+        .execute(&menu.desk.raw)
+        .await?;
+    menu.later(60_000).await?;
+    assert_eq!(menu.agents().await?, 1);
+    let last = menu.last_reading().await?.words;
+    assert!(last.contains("may not start by itself"), "{last}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_log_that_is_not_linked_any_more_holds_the_flag() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::Clear, "Nothing new.").await?);
+    let log = menu.logs.as_ref().unwrap().artifact.clone();
+    sqlx::query("DELETE FROM artifact_links WHERE artifact=?")
+        .bind(&log)
+        .execute(&menu.desk.raw)
+        .await?;
+    let held = Next::Stands(Why::Hold(Hold::LinkEnded));
+    assert_eq!(menu.tick().await?, held);
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}

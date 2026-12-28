@@ -3,8 +3,9 @@
 #![allow(dead_code)] // Each journey uses its own part of this.
 
 use std::{
-    fmt::Write,
-    fs,
+    fmt::Write as _,
+    fs::{self, OpenOptions},
+    io::Write as _,
     path::PathBuf,
     thread::sleep,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -17,12 +18,15 @@ use crate::{places::*, program::*};
 
 pub const FLAG: &str = "orchard/flag-file";
 pub const NUMBER: &str = "orchard/number-file";
+pub const LOG: &str = "orchard/log-file";
 pub const MINUTE: i64 = 60_000;
 pub const HOUR: i64 = 60 * MINUTE;
 pub const DAY: i64 = 24 * HOUR;
 pub const OFTEN: (&str, &str) = ("ORCHARD_LIMITS", "look around=200");
 /// How often the made-up shop writes its number down.
 pub const APART: i64 = 5 * MINUTE;
+/// How often it writes into its log, if it has one.
+const LOGS_APART: i64 = 45 * MINUTE;
 
 /// The shop outside of Orchard, and the task that brings its new menu.
 pub struct Shop {
@@ -99,8 +103,19 @@ impl Shop {
             at += APART;
         }
         fs::write(self.path("errors.jsonl"), lines).unwrap();
+        let mut at = now;
+        while self.path("shop.log").exists() && at <= now + by {
+            self.logs_at(at, "GET /menu 200");
+            at += LOGS_APART;
+        }
         let turned = self.turned() + by;
         fs::write(self.place.scripts().join("clock"), turned.to_string()).unwrap();
+    }
+
+    pub fn logs_at(&self, at: i64, words: &str) {
+        let file = OpenOptions::new().create(true).append(true);
+        let mut file = file.clone().open(self.path("shop.log")).unwrap();
+        writeln!(file, "{} {words}", moment(at)).unwrap();
     }
 
     /// Whether it is on, and for how many of a hundred.

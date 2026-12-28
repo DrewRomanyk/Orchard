@@ -306,7 +306,7 @@ impl Orchard {
     }
 
     /// The commit that every run in a thread begins with.
-    async fn no_files(&self) -> Reply<String> {
+    pub(super) async fn no_files(&self) -> Reply<String> {
         let place = self.empty_place().await?;
         let empty = runner(move || place.empty_base()).await?;
         Ok(empty.as_str().into())

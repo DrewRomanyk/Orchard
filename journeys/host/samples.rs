@@ -1899,7 +1899,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "ReadPlan",
-            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]"}),
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
+            "reader": {"accountId": "a", "asks": asks()}}),
+        ),
+        (
+            "LetLogsGo",
+            json!({"requestId": "1", "artifactId": "x", "accountId": "a", "yes": true}),
         ),
         (
             "LetMove",
@@ -2587,6 +2592,45 @@ pub fn rollout_plan() -> RolloutPlan {
         shown: Some(s("k1 k2")),
         before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",2]")),
         not_enough: Some(s("orders that were made have to be sent again")),
+        logs: Some(plan_logs()),
+    }
+}
+
+pub fn plan_logs() -> PlanLogs {
+    PlanLogs {
+        artifact_id: s("a-4"),
+        title: s("shop.log"),
+        agents: vec![log_agent()],
+    }
+}
+
+pub fn log_agent() -> LogAgent {
+    LogAgent {
+        account_id: s("claude"),
+        gets_them: false,
+        why_not: Some(s("It never starts without your tap.")),
+    }
+}
+
+pub fn log_reading(says: LogsWere) -> LogReading {
+    LogReading {
+        share: s("10%"),
+        says,
+        at: s(AT),
+        words: Some(s("Many orders have no address.")),
+    }
+}
+
+pub fn rollout_logs() -> RolloutLogs {
+    RolloutLogs {
+        artifact_id: s("a-4"),
+        title: s("shop.log"),
+        account_id: s("codex"),
+        used: 2,
+        most: 6,
+        gets_them: true,
+        readings: vec![log_reading(LogsWere::Found)],
+        asks: Some(asks()),
     }
 }
 
@@ -2646,6 +2690,7 @@ pub fn rollout(state: RolloutState) -> Rollout {
         since: Some(s(AT)),
         asks: Some(rollout_asks()),
         not_enough: Some(s("orders that were made have to be sent again")),
+        logs: Some(rollout_logs()),
     }
 }
 

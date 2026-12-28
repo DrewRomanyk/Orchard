@@ -221,7 +221,7 @@ An agent can read a log before more people get something. It sees what no number
 - **`whole` says that nothing of that time is missing,** neither at its source nor because the text was longer than `most` bytes. If you do not know it for sure, it is `false`. Orchard then takes it for "cannot tell" and lets nobody go on because of it.
 - **If it is too long, cut it and say `false`.** A longer text makes the whole answer unknown.
 - **Leave `logs` out if nothing is known of that time.** An empty text that is whole says that the log had nothing to say.
-- Strangers can have written any line of it. It goes to nobody but the agent that was asked to read it, and Orchard stores none of it.
+- Strangers can have written any line of it. It goes to nobody but the agent that was asked to read it, and Orchard stores none of it. The answer of that agent is kept, and it can quote a line although it is told not to.
 
 ## A share of the people
 

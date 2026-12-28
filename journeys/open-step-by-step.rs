@@ -8,6 +8,7 @@ mod cuts;
 mod desk;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod outside;
+mod with_logs;
 
 use std::collections::BTreeMap;
 
@@ -23,9 +24,9 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Aim, Allowed, Approve, AtPlace, ByRule, Completing,
-    Dropping, FlagMove, Kept, Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal,
-    RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving, TakingUp, Tapped, ToActFor,
-    Told, Way,
+    Dropping, Fetched, FlagMove, Kept, Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind,
+    Refusal, RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving, TakingUp, Tapped,
+    ToActFor, Told, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -126,6 +127,8 @@ struct Menu {
     is_usable: bool,
     /// Each write to the flag outside, as its share.
     wrote: Vec<f64>,
+    /// Whoever reads a log before each step.
+    logs: Option<with_logs::Reading>,
 }
 
 impl Menu {
@@ -169,6 +172,7 @@ impl Menu {
             digest: DIGEST,
             is_usable: true,
             wrote: vec![],
+            logs: None,
         };
         menu.look_at_flag().await?;
         menu.look_at_place().await?;
@@ -236,6 +240,7 @@ impl Menu {
             flag: &self.flag,
             place: Some(&self.place),
             numbers: std::slice::from_ref(&self.errors),
+            logs: self.logs.as_ref().map(with_logs::Reading::chosen),
             says: SAYS,
             digest: DIGEST,
             name: Some("menu"),
@@ -408,10 +413,17 @@ impl Menu {
     async fn decide_after(&self, turn: i64, flag: i64, place: AtPlace) -> Result<FlagMove> {
         let one = self.view().await?;
         let moved = self.decide_with(turn, flag, place, one.may_be_open).await;
-        match moved? {
-            FlagMove::LookAtNumbers => self.decide_with(turn, flag, place, true).await,
-            moved => Ok(moved),
+        let mut moved = moved?;
+        if moved == FlagMove::LookAtNumbers {
+            moved = self.decide_with(turn, flag, place, true).await?;
         }
+        if let FlagMove::LookAtLogs(from) = moved {
+            let fetched = self.logs.as_ref().unwrap().fetched(from, self.now);
+            moved = self
+                .decide_reading(turn, flag, place, Some(fetched))
+                .await?;
+        }
+        Ok(moved)
     }
 
     async fn decide_with(
@@ -420,6 +432,26 @@ impl Menu {
         flag: i64,
         place: AtPlace,
         measures: bool,
+    ) -> Result<FlagMove> {
+        self.decide_as(turn, flag, place, (measures, None)).await
+    }
+
+    async fn decide_reading(
+        &self,
+        turn: i64,
+        flag: i64,
+        place: AtPlace,
+        logs: Option<Fetched<'_>>,
+    ) -> Result<FlagMove> {
+        self.decide_as(turn, flag, place, (true, logs)).await
+    }
+
+    async fn decide_as(
+        &self,
+        turn: i64,
+        flag: i64,
+        place: AtPlace,
+        (measures, logs): (bool, Option<Fetched<'_>>),
     ) -> Result<FlagMove> {
         let one = self.view().await?;
         let numbers = [self.measured(one.at.read_to)];
@@ -432,6 +464,7 @@ impl Menu {
             flag: self.outside.share.map(|_| flag),
             place,
             measured: measures.then_some(&numbers),
+            logs,
             way: self.is_usable.then_some(Way {
                 share: &share,
                 with: &with,
@@ -496,6 +529,10 @@ impl Menu {
                 FlagMove::Stands => break,
                 FlagMove::Stale | FlagMove::LookAgain => {}
                 FlagMove::LookAtPlace => place = AtPlace::Looked(self.look_at_place().await?),
+                FlagMove::Reads(handed) => {
+                    self.logs.as_mut().unwrap().reads = Some(handed.worker);
+                    break;
+                }
                 moved => {
                     let FlagMove::Now { id, .. } = &moved else {
                         unreachable!()
@@ -577,6 +614,7 @@ fn look(
         contains: has,
         place: None,
         measured: None,
+        logs: None,
     }
 }
 
