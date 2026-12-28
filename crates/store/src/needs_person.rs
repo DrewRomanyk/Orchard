@@ -389,7 +389,8 @@ async fn keep(
     set_rested(tx, &then.starts, false).await?;
     for one in &then.continues {
         if left(&one.phase, format!("run {}", one.generation)) {
-            stays_with_owner(tx, space, one).await?;
+            let why = "The news came. You chose to start this yourself.";
+            stays_with_owner(tx, space, one, why).await?;
         }
     }
     let flags = then.flags.iter();

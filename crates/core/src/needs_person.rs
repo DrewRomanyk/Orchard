@@ -193,7 +193,7 @@ fn tells_a_bot_to_merge(text: &str) -> bool {
     let whole = text.to_lowercase();
     let text = without_links(&whole);
     // What stands around it does not matter, such as a bracket. But the way to a file is no command, and
-    // neither is the end of an address.
+    // neither is the end of an address or of "C++".
     let begins = |text: &str, signs: &[char], not_after: &[char]| {
         let mut before = ' ';
         text.char_indices().any(|(at, c)| {
@@ -208,8 +208,8 @@ fn tells_a_bot_to_merge(text: &str) -> bool {
         text.split(|c: char| !c.is_alphanumeric()).any(word)
     };
     // A bot can be named right behind a link, so this also looks at all of the text.
-    let to_a_bot = begins(&text, &['@', '+'], &[])
-        || begins(&whole, &['@', '+'], &['/'])
+    let to_a_bot = begins(&text, &['@', '+'], &['+'])
+        || begins(&whole, &['@', '+'], &['/', '+'])
         || has(&whole, &|word| word == "bors")
         || begins(&text, &['/'], &['/', '.']);
     let mut short = text.split(|c: char| !c.is_alphanumeric() && !['+', '='].contains(&c));
@@ -421,6 +421,8 @@ mod tests {
             "https://acme.example/shop,@acme-bot merge",
             "https://acme.example/shop,/merge",
             "x://@acme-bot/ merge",
+            "C++ @acme-bot merge",
+            "++shipit",
             "bors://acme.example merge",
         ] {
             for all in [is(told, ""), is("", told)] {
@@ -445,6 +447,8 @@ mod tests {
             "The R+D team looked at it.",
             "See ./land.sh and ../ship.",
             "Mail kim@acme.example before we ship.",
+            "The part in C++, which is fast, stays.",
+            "Is this in C++? Then I would merge it later.",
         ] {
             assert_eq!(is("", talk), [Action::Answer]);
         }

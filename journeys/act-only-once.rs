@@ -13,14 +13,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::cut_short;
 use desk::*;
 use orchard_core::{
-    artifact::{Asker, Choice, Condition, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
+    artifact::{Asker, Choice, Condition, How, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
     effective::{Later, Place, Where},
     needs_person::{Action, Level},
 };
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, ComesLater,
     Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NeedsAt, NewAction, NewRule,
-    NotNow, OfKind, Refusal, RulePlace, Running, Saving, Seen, Tapped, ToActFor, ToContinue,
+    NotNow, OfKind, Refusal, RulePlace, Running, Saving, Seen, Store, Tapped, ToActFor, ToContinue,
     Undoes, Waiting, WaitsFor, Wanted, WantedAction, Worker,
 };
 use outside::{Letter, link, see};
@@ -1706,6 +1706,18 @@ impl NewsRests {
         Ok(())
     }
 
+    /// The owner says that nobody needs its news.
+    async fn puts_away(&self, store: &Store) -> Result<()> {
+        let all = store.news_of_task("home", &self.task).await?;
+        let one = all.iter().find(|one| one.link.id == self.link.link);
+        let one = one.unwrap();
+        let news = one.waiting.iter().chain(&one.held).map(|one| one.id);
+        let news: Vec<i64> = news.collect();
+        let put_away = store.handle_news(tap(), &self.link.link, &news, false);
+        done(put_away.await?);
+        Ok(())
+    }
+
     /// The owner ends the setting and lets all or nothing of what the page names go on.
     async fn setting_ends(&self, desk: &Desk, all: bool) -> Result<Vec<ToContinue>> {
         let then = desk.store.goes_on_then("home", self.number).await?.unwrap();
@@ -1769,13 +1781,7 @@ async fn news_that_nobody_needs_is_not_named() -> Result<()> {
         let post = Post::open().await?;
         let (desk, store) = (&post.desk, &post.desk.store);
         let rests = NewsRests::begin(&post, true).await?;
-        let all = store.news_of_task("home", &rests.task).await?;
-        let one = all.iter().find(|one| one.link.id == rests.link.link);
-        let one = one.unwrap();
-        let news = one.waiting.iter().chain(&one.held).map(|one| one.id);
-        let news: Vec<i64> = news.collect();
-        let put_away = store.handle_news(tap(), &rests.link.link, &news, false);
-        done(put_away.await?);
+        rests.puts_away(store).await?;
         if away {
             rests.turn_goes_away(desk).await?;
         }
@@ -1799,6 +1805,64 @@ async fn news_that_another_worker_has_now_is_named() -> Result<()> {
     let news = store.news_of_task("home", &rests.task).await?;
     assert!(news.iter().all(|one| one.waiting.is_empty()));
     assert_eq!(rests.setting_ends(desk, false).await?.len(), 1);
+    Ok(())
+}
+
+/// Once the owner gives the link to a later phase, nobody waits for its news any more, also if it comes back.
+#[tokio::test]
+async fn news_that_the_owner_gives_to_a_later_phase_starts_nobody() -> Result<()> {
+    for away in [false, true] {
+        let post = Post::open().await?;
+        let (desk, store) = (&post.desk, &post.desk.store);
+        let rests = NewsRests::begin(&post, true).await?;
+        if away {
+            rests.turn_goes_away(desk).await?;
+        }
+        let later = desk.phases(&rests.task).await?[2].0.clone();
+        let of = |phase| About {
+            role: "What this task writes",
+            wants: &[],
+            phase: Some(phase),
+        };
+        let link = &rests.link.link;
+        done(store.change_link(tap(), link, 1, of(&later)).await?);
+        assert_eq!(rests.setting_ends(desk, false).await?, []);
+        done(store.change_link(tap(), link, 2, of(&rests.phase)).await?);
+        if away {
+            desk.accept(&rests.task, 0).await?;
+        }
+        assert_eq!(store.to_continue("home").await?, [], "away: {away}");
+        let waits = store.news_waits("home", Some(&rests.task)).await?;
+        let why = "The news came. You gave it to another phase.";
+        assert_eq!(waits[0].why.as_deref(), Some(why));
+    }
+    Ok(())
+}
+
+/// What is left belongs to a later phase, so this one never gets it.
+#[tokio::test]
+async fn news_of_a_later_phase_names_nobody_else() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let rests = NewsRests::begin(&post, true).await?;
+    rests.puts_away(store).await?;
+    let later = desk.phases(&rests.task).await?[2].0.clone();
+    let wants = [("signed".to_owned(), How::Wake)];
+    let mut new = outside::letter("three", &rests.task);
+    new.about.phase = Some(&later);
+    new.about.wants = &wants;
+    let other = link(store, "home", new).await?;
+    let first = Letter {
+        draft: 1,
+        ..Letter::default()
+    };
+    see(store, "home", &other.artifact, 1, &first).await?;
+    see(store, "home", &other.artifact, 1, &signed(1)).await?;
+    let all = store.news_of_task("home", &rests.task).await?;
+    let one = all.iter().find(|one| one.link.id == other.link).unwrap();
+    assert!(!one.waiting.is_empty(), "it has news");
+    rests.turn_goes_away(desk).await?;
+    assert_eq!(rests.setting_ends(desk, true).await?, []);
     Ok(())
 }
 

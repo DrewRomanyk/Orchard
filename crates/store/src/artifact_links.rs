@@ -783,16 +783,18 @@ async fn why_not(
     }
 }
 
-/// The news came, and the owner chose to let this phase go on themselves.
+/// The news came, and the owner decided something with which this phase does not go on by itself.
 pub(crate) async fn stays_with_owner(
     tx: &mut SqliteConnection,
     space: &str,
     one: &ToContinue,
+    why: &str,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE news_waits SET by_news=0, why='The news came. You chose to start this yourself.'
+        "UPDATE news_waits SET by_news=0, why=?
         WHERE space=? AND phase=? AND generation=? AND by_news=1",
     )
+    .bind(why)
     .bind(space)
     .bind(&one.phase)
     .bind(one.generation)
@@ -819,13 +821,15 @@ async fn holds_back(
 /// Whether there is news that may wake its agent. Words of others that nobody let through start nobody.
 /// And two programs that answer each other cannot go on for ever.
 ///
-/// While the turn of the phase is `away`, its news stands at the phase that has the turn, or with the
-/// worker there, which can give it back.
+/// While the turn of the phase is `away`, its news can stand at one before it, or with the worker there,
+/// which can give it back. What is for a later phase never comes to this one.
 async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: bool) -> Result<bool> {
     let (news, in_a_row): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM link_news n JOIN link_phases l USING(space,link)
             WHERE n.space=?1 AND (l.phase=?2
-                OR ?3 AND l.task=(SELECT task FROM phases WHERE space=?1 AND id=?2))
+                OR ?3 AND l.phase IN (SELECT b.phase FROM phase_facts a
+                    JOIN phase_facts b USING(space,task)
+                    WHERE a.space=?1 AND a.phase=?2 AND b.position<a.position))
             AND (n.state='waiting' OR ?3 AND n.state='given' OR n.state='held'
                 AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))),
         (SELECT count(*) FROM workers w WHERE w.space=?1 AND w.phase=?2 AND w.generation>
@@ -1234,7 +1238,10 @@ pub(crate) async fn link(
     Ok(Linked::New(LinkIds { link: id, artifact }))
 }
 
+/// A phase that rested on its news does not wait for that any more once the link is for a later one, also
+/// if the owner gives it back.
 async fn change(tx: &mut SqliteConnection, space: &str, id: &str, about: About<'_>) -> Result<()> {
+    let rested = resting(tx, space).await?;
     sqlx::query(
         "UPDATE artifact_links SET role=?, wants=?, phase=?, confirmed=1, number=number+1
         WHERE space=? AND id=?",
@@ -1244,8 +1251,15 @@ async fn change(tx: &mut SqliteConnection, space: &str, id: &str, about: About<'
     .bind(about.phase)
     .bind(space)
     .bind(id)
-    .execute(tx)
+    .execute(&mut *tx)
     .await?;
+    let rests = resting(tx, space).await?;
+    for one in rested {
+        if !rests.iter().any(|other| other.phase == one.phase) {
+            let why = "The news came. You gave it to another phase.";
+            stays_with_owner(tx, space, &one, why).await?;
+        }
+    }
     Ok(())
 }
 
