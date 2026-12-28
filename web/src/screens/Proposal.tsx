@@ -181,7 +181,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
           </Task>
         ))}
       </ol>
-      {open && <Decide list={list} draft={draft} chosen={(line) => optionalOf(line, switchedAt(line.key))} project={project} accounts={accounts} usual={usual} known={known} kept={kept} all={all} wants={wants} begins={begins} later={later} setLater={(yes) => setLate(yes ? list.number : undefined)} unread={kept.find(cut)} change={change} />}
+      {open && <Decide list={list} draft={draft} chosen={({ key }) => optionalOf(list.tasks.find((line) => line.key === key)!, switchedAt(key))} project={project} accounts={accounts} usual={usual} known={known} kept={kept} all={all} wants={wants} begins={begins} later={later} setLater={(yes) => setLate(yes ? list.number : undefined)} unread={kept.find(cut)} change={change} />}
     </>
   );
 }

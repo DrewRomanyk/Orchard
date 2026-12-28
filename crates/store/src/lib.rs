@@ -775,15 +775,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW phase_owners").await?;
     }
-    // These did not know of steps that are off.
-    for view in ["phase_facts", "task_results"] {
-        let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?
-            AND sql NOT LIKE '%steps_off%')";
-        if sqlx::query_scalar(old)
+    // Whatever build made these. One that is as the schema has it stays.
+    for view in ["steps_off", "phase_facts", "task_results"] {
+        let made =
+            "SELECT substr(sql,length('CREATE VIEW ')+1) FROM sqlite_master WHERE type='view'
+            AND name=?";
+        let made: Option<String> = sqlx::query_scalar(made)
             .bind(view)
-            .fetch_one(&mut *tx)
-            .await?
-        {
+            .fetch_optional(&mut *tx)
+            .await?;
+        if made.is_some_and(|made| !include_str!("schema.sql").contains(&made)) {
             tx.execute(&*format!("DROP VIEW {view}")).await?;
         }
     }

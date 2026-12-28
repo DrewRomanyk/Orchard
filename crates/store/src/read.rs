@@ -2147,7 +2147,6 @@ const TOLD_BEFORE: &str = concat!(
     said!(),
     "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
     AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
-    AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=?1 AND x.phase=p.id)
     ORDER BY ",
     place!(),
     ") WHERE outdated=0"

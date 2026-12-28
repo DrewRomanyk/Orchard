@@ -5,11 +5,11 @@
 mod desk;
 
 use desk::*;
-use orchard_core::{phase::Status, point::Point, wait::Step};
+use orchard_core::{phase::Status, point::Point, tries::Next, wait::Step};
 use orchard_store::{
-    Advice, Approve, ByItself, Chosen, Decide, Finished, Fixed, Handed, NewPhase, NewSending,
-    NewTask, NewWait, Optional, Order, Part, PauseShown, Published, Saving, Shown, StartsShown,
-    Tapped, Undoes, UpstreamView, Verdict,
+    Advice, Approve, ByItself, CheckOn, CheckState, Chosen, Decide, Finished, Fixed, Handed,
+    NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
+    Published, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView, Verdict,
 };
 use sqlx::Result;
 
@@ -77,6 +77,22 @@ async fn approves_with(
         optional: chosen,
     };
     desk.store.approve(tap, task, shown).await
+}
+
+/// The first approval, with nothing that starts by itself.
+fn first(chosen: &[Chosen]) -> Approve<'_> {
+    Approve {
+        revision: 1,
+        newest: 1,
+        publication: 0,
+        plan: 0,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        optional: chosen,
+    }
 }
 
 /// Its design recommends the rollout and advises against the step in it.
@@ -253,13 +269,14 @@ async fn a_tap_that_does_not_choose_each_one_approves_nothing() -> Result<()> {
     let view = desk.store.task("home", &task).await?.unwrap();
     assert!(view.summary.publication.is_none());
 
-    // One request is for one choice.
+    // One request is for one choice, also if all else that it says is the same.
     let yes = chosen(true, false);
-    done(approves_with(&desk, named("yes"), &task, &yes, None, &[]).await?);
+    done((desk.store.approve(named("yes"), &task, first(&yes))).await?);
     let count = "SELECT count(*) FROM optional_choices WHERE is_on=1";
     for _ in 0..2 {
-        let other =
-            approves_with(&desk, named("yes"), &task, &chosen(true, true), None, &[]).await?;
+        let other = chosen(true, true);
+        let other = desk.store.approve(named("yes"), &task, first(&other));
+        let other = other.await?;
         assert!(matches!(other, Tapped::Refused(_)), "{other:?}");
         let on: i64 = sqlx::query_scalar(count).fetch_one(&desk.raw).await?;
         assert_eq!(on, 1);
@@ -278,11 +295,21 @@ async fn nobody_works_on_what_is_off_whoever_asks_for_it() -> Result<()> {
     let desk = Desk::open().await?;
     let task = task(&desk, "Times").await?;
     let off = id(&desk, &task, "Switch it on").await?;
-    // It cannot be named among what starts by itself.
+    // It cannot be named among what starts by itself, and neither can a step of another task.
     let build = id(&desk, &task, "Build").await?;
     let starts = [(build.clone(), 0), (off.clone(), 0)];
     let refused = approves(&desk, &task, &chosen(false, false), Some(&starts)).await?;
     assert!(matches!(refused, Tapped::Refused(_)), "{refused:?}");
+    let other = desk.task("Other").await?;
+    let starts = [
+        (build.clone(), 0),
+        (desk.phases(&other).await?[0].0.clone(), 0),
+    ];
+    let refused = approves(&desk, &task, &chosen(false, false), Some(&starts)).await?;
+    assert!(matches!(refused, Tapped::Refused(_)), "{refused:?}");
+    let once_more = [(build.clone(), 1)];
+    let refused = approves(&desk, &task, &chosen(false, false), Some(&once_more)).await?;
+    assert!(matches!(refused, Tapped::Refused(_)), "it never ran");
     done(approves(&desk, &task, &chosen(false, false), Some(&starts[..1])).await?);
     let handed = (desk.store.to_start("home").await?).into_iter();
     assert_eq!(handed.map(|one| one.phase).collect::<Vec<_>>(), [build]);
@@ -290,7 +317,6 @@ async fn nobody_works_on_what_is_off_whoever_asks_for_it() -> Result<()> {
     does(&desk, &task, "Build").await?;
     assert!(is_refused(&desk, &task, "Switch it on", 1).await?);
     // The database says so itself, whatever way a worker would come.
-
     let columns =
         "SELECT group_concat(iif(name='phase','?1',name)) FROM pragma_table_info('workers')";
     let columns: String = sqlx::query_scalar(columns).fetch_one(&desk.raw).await?;
@@ -317,6 +343,8 @@ async fn what_is_off_holds_nothing_up() -> Result<()> {
         ..until(&other, Point::Accepted)
     }];
     desk.set(&task, None, &at_what_is_off).await?.unwrap();
+    let says = desk.plan(&task).await?.waits[0].says.clone();
+    assert!(says.unwrap().starts_with("Report waits until"));
 
     does(&desk, &task, "Build").await?;
     let report = || async { Ok::<_, sqlx::Error>(desk.phases(&task).await?[1].1) };
@@ -547,6 +575,87 @@ async fn a_step_that_is_on_again_goes_on_from_its_own_work() -> Result<()> {
     Ok(())
 }
 
+/// What it had while it was on is as old as everything else that comes after a step that is open again.
+#[tokio::test]
+async fn a_step_that_was_off_when_an_earlier_one_was_opened_again_begins_anew() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let (build, _) = begins(&desk, &task, "Build").await?;
+    let built = ends(&desk, &build, "built", true).await?;
+    let (rollout, _) = begins(&desk, &task, "Switch it on").await?;
+    let half = [ends(&desk, &rollout, "half of it", false).await?];
+    let off = chosen(false, false);
+    done(approves_with(&desk, tap(), &task, &off, None, &half).await?);
+    let undoes = Undoes {
+        publication: 2,
+        ..Undoes::default()
+    };
+    done((desk.store.reopen(tap(), &built, undoes, "Again")).await?);
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let (build, _) = begins(&desk, &task, "Build").await?;
+    ends(&desk, &build, "built anew", true).await?;
+    let (_, from) = begins(&desk, &task, "Switch it on").await?;
+    assert_eq!(from, "built anew");
+    Ok(())
+}
+
+/// A failed check goes back only to the last step that changes files, and one that is off changes none.
+#[tokio::test]
+async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let project = NewProject {
+        name: "Checked",
+        repo: "/checked",
+        git: "/checked/.git",
+        base: "main",
+        checks: &[("tests".into(), vec!["check.sh".into()]).into()],
+        how_to_try: None,
+    };
+    desk.project = done(desk.store.create_project(tap(), project).await?);
+    let task = task(&desk, "Times").await?;
+    let reads = "UPDATE phases SET read_only=1 WHERE task=? AND name='Report'";
+    sqlx::query(reads).bind(&task).execute(&desk.raw).await?;
+    let from = desk.starts_from().await?;
+    let build = id(&desk, &task, "Build").await?;
+    let off = chosen(false, false);
+    let shown = Approve {
+        starts: Some(ByItself {
+            account: "codex",
+            phases: &[(build.clone(), 0)],
+            policy: order().policy,
+            signed_in: Some("drew"),
+            before: StartsShown::default(),
+            asks: &orchard_store::Asks::NOTHING,
+            pause: PauseShown::default(),
+            keep: false,
+            starts_from: &from,
+            tries: 1,
+        }),
+        ..first(&off)
+    };
+    done(desk.store.approve(tap(), &task, shown).await?);
+    let says = desk.plan(&task).await?.starts.unwrap().says;
+    assert!(says.contains("If a check of Build fails"), "{says}");
+    let started = (desk.store).start_approved("home", &build, "main", order(), Some("drew"));
+    let handed = started.await?.unwrap();
+    desk.store.runs_for(&handed.worker, "drew").await?;
+    desk.store.lease(&handed.worker, order_policy()).await?;
+    ends(&desk, &handed, "built", false).await?;
+    let on = CheckOn {
+        space: "home",
+        project: &desk.project,
+        commit: "built",
+        name: "tests",
+    };
+    let attempt = desk.store.start_check(on).await?.unwrap();
+    (desk.store.end_check(on, attempt, CheckState::Fail, "no")).await?;
+    let view = desk.store.task("home", &task).await?.unwrap();
+    let next = &view.summary.phases[0].tries.next;
+    assert!(matches!(next, Next::Again(_)), "{next:?}");
+    Ok(())
+}
+
 /// The first step can be off too. Nothing of it stays in what comes next.
 #[tokio::test]
 async fn without_its_first_step_a_task_begins_again_where_it_began() -> Result<()> {
@@ -730,11 +839,13 @@ async fn data_from_before_goes_on_as_it_was() -> Result<()> {
     let old = desk.ready("Old").await?;
     desk.accept(&old, 0).await?;
     let made = whole(&desk.file).await?;
-    // Only that the old views do not name `steps_off` counts here.
+    // Nothing but that the old views are others counts here. An earlier build of this very change made
+    // such ones, and they already named `steps_off`.
     let before = format!(
         "DROP TRIGGER nobody_works_on_what_is_off; DROP VIEW steps_off;
         DROP TABLE optional_choices; DROP TABLE optional_parts;
-        DROP VIEW phase_facts; CREATE VIEW phase_facts AS SELECT 1 AS old;
+        CREATE VIEW steps_off AS SELECT DISTINCT 1 AS space, 1 AS task, 1 AS phase;
+        DROP VIEW phase_facts; CREATE VIEW phase_facts AS SELECT phase FROM steps_off;
         DROP VIEW task_results; CREATE VIEW task_results AS SELECT 1 AS old;
         PRAGMA user_version = {};",
         orchard_store::VERSION - 1

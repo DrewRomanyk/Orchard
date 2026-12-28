@@ -169,11 +169,14 @@ fn with_a_rollout(place: &Place) {
     };
     let mut logs = step("Check the logs", true);
     logs["optional"] = "When a mistake would only show in the logs.".into();
+    // Only this one leaves something out, so it has to be found by its place among all steps.
+    let mut report = step("Write it down", false);
+    report["earlierResults"] = json!(["Implement"]);
     let phases = json!([
         { "name": "Build", "steps": [step("Implement", false)] },
         { "name": "Rollout", "optional": "When members get the change behind a feature flag.",
           "steps": [step("Switch it on", false), logs] },
-        { "name": "Report", "steps": [step("Write it down", true)] },
+        { "name": "Report", "steps": [report] },
     ]);
     let ship = json!({ "version": "1.0.0", "name": "Ship", "description": "Build it and hand it out.",
         "phases": phases });
@@ -272,7 +275,15 @@ fn a_phase_of_my_own_workflow_runs_only_if_i_switched_it_on() {
 
     // The task ends without the step that is off.
     host.start_phase(&id, "Write it down");
-    host.until_status(&id, "Write it down", "result");
+    let done = host.until_status(&id, "Write it down", "result");
+    let report = phase(&done, "Write it down");
+    let told = host.log_text(report);
+    assert!(
+        told.contains("Implement") && !told.contains("Switch it on"),
+        "{told}"
+    );
+    let branch = text(&report["branch"]);
+    assert!(branch.ends_with("-write-it-down"), "{branch}");
     host.accept(&id, "Write it down", true);
     let ended = host.task(&id);
     assert_eq!(ended["stage"], "on_its_way", "{ended:#}");

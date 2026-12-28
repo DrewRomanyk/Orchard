@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { optional } from "../../mock/optional.ts";
+import { optional, PARTS } from "../../mock/optional.ts";
 import { audit, dock, expect, part, test, startLater, type Orchard } from "./orchard.ts";
 
 const approve = (page: Page) => page.getByRole("region", { name: /^Approve r/ });
@@ -110,7 +110,10 @@ test("in a list of the Lead each task has its own switches, and nothing that is 
   await expect(draft.getByRole("checkbox")).toHaveCount(0);
   // The Lead named the phases that start here, and another one that the owner switches on is not among them.
   await expect(format).toContainText(/Only Build and Review start by themselves, with.*Codex/);
+  await kept.getByText("Details", { exact: true }).click();
+  await expect(kept).toContainText("Switch it on may change files");
   await box(kept, "Rollout").click();
+  await expect(kept).not.toContainText("Switch it on");
   await expect(box(format, "Rollout")).toBeChecked();
   await expect(page.getByRole("group", { name: "What changed" })).toHaveCount(0);
   await audit(page);
@@ -140,6 +143,21 @@ test("a task that is left out of the Lead's list says nothing about its phases, 
   const [tap] = taps(orchard) as { leaves: string[]; optional: { key: string }[] }[];
   expect(tap!.leaves).toEqual(["kept"]);
   expect(tap!.optional.map(({ key }) => key)).toEqual(["format"]);
+});
+
+test("a list sends a step as off where the page shows it so, because its phase is off", async ({ page, orchard }) => {
+  usual(orchard);
+  optional(orchard.mock);
+  orchard.mock.parts.of.set(orchard.mock.world.packs[0]!.workflows[0]!.id, PARTS.map((one) => ({ ...one, advice: { on: true, why: "It is worth it." } })));
+  orchard.mock.proposes();
+  await orchard.open("projects/prj-orchard/proposal");
+  const kept = page.getByRole("region", { name: "Name the kept edits in the export", exact: true });
+  await expect(box(kept, "Log check")).toBeChecked();
+  await box(kept, "Rollout").click();
+  await expect(box(kept, "Log check")).not.toBeChecked();
+  await page.getByRole("button", { name: "Accept and start when ready" }).click();
+  await expect(page.getByText("Accepted", { exact: true })).toBeVisible();
+  expect(taps(orchard)).toMatchObject([{ optional: [{ key: "format", chosen: [{ on: true }, { on: true }] }, { key: "kept", chosen: [{ on: false }, { on: false }] }] }]);
 });
 
 test("the page of a workflow says what is off, and when it is worth having", async ({ page, orchard }) => {
