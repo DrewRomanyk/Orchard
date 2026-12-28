@@ -24,7 +24,7 @@ export async function closed(): Promise<void> {
         look.disconnect();
         gone();
       });
-      look.observe(document, { subtree: true, childList: true, attributeFilter: ["data-closed", "style"] });
+      look.observe(document, { subtree: true, childList: true, attributeFilter: ["data-closed"] });
     });
     // Only then has it given the focus back.
     await drawn();

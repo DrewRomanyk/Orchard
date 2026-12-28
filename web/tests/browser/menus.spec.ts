@@ -337,6 +337,49 @@ for (const [where, width, height] of [["in a narrow window", 900, 800], ["on a p
   });
 }
 
+test("a window that gets too narrow for both closes the menu of the page, and a wider one does not bring it back", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await orchard.open("tasks/t-logs?panel=task.t-logs");
+  await menuButton(page).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(page.locator("#more")).toBeHidden();
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await expect(menuButton(page)).toBeVisible();
+  await expect(page.locator(ABOVE)).toHaveCount(0);
+});
+
+test("a picture that was large on a page that a panel hides is gone when the page comes back", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open("tasks/t-late");
+  await hides(page, "task.t-late", async () => {
+    await page.getByRole("button", { name: /^See it large/ }).first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+  await page.keyboard.press("Escape");
+  await expect(menuButton(page)).toBeVisible();
+  await expect(page.locator(ABOVE)).toHaveCount(0);
+});
+
+test("nobody sees a list fade out as its page comes back", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open("tasks/t-logs");
+  await hides(page, "task.t-logs", () => choices(page, WAIT));
+  // Counts the frames that show it, from going back until long after it would have faded out.
+  const frames = await page.evaluate((above) => new Promise<number>((done) => {
+    let [shown, after] = [0, 0];
+    const look = () => {
+      if ([...document.querySelectorAll(above)].some((one) => one.checkVisibility())) shown++;
+      if (document.querySelector("#more")?.checkVisibility()) after++;
+      if (after < 30) requestAnimationFrame(look);
+      else done(shown);
+    };
+    requestAnimationFrame(look);
+    history.back();
+  }), ABOVE);
+  expect(frames).toBe(0);
+});
+
 test("another panel gets the focus and J leads on to the next decision, also if a menu is open on the page behind it", async ({ page, orchard }) => {
   await page.setViewportSize({ width: 900, height: 800 });
   await orchard.open();
