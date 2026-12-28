@@ -13,7 +13,7 @@ import { lastOfAgent } from "../ui/phases.ts";
 import { nextAs } from "../talk/models.ts";
 import { go, href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { useChange, useHost } from "../ui/use.ts";
+import { useChange } from "../ui/use.ts";
 import { askedWord, count, requestWord } from "../ui/words.ts";
 import { AgentWords, BeforeStart, IfNew, NextAgent, NotListed } from "./AgentLine.tsx";
 import { canAskAbout } from "./about.ts";
@@ -58,10 +58,6 @@ export function Questions({ request, phase, view, focus = false, correcting, cor
     next((now) => (now.before ? { round: now.round } : now));
   }, [none]);
   const several = asked.length > 1;
-  // What nobody can answer any more is not kept for the next page either.
-  const host = useHost();
-  const over = asked.filter(({ state, answer }) => state === "closed" || answer?.kind === "decision").flatMap(({ id }) => Object.values(draftsOf(id))).filter((key) => host.draft(key) !== undefined).join("\n");
-  useEffect(() => { if (over) for (const key of over.split("\n")) host.setDraft(key, undefined); }, [host, over]);
   const send = !none && <Send key={round} before={before} reads={(facts) => { read.current = { facts, own: [] }; }} asked={asked} begun={begun} phase={phase} view={view} done={done} leave={(id) => correct(id, false)} />;
   const all = asked.map((one, i) => (
     <Question key={one.id} request={one} {...(several && { nth: i + 1 })} phase={phase} view={view} focus={focus && one.id === request.id} begun={begun.find(({ request: { id } }) => id === one.id)} correcting={correcting.includes(one.id)} correct={(yes) => correct(one.id, yes)} done={() => done(one.id)}>

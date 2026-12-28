@@ -13,6 +13,7 @@ import { hasBar, PhaseBody, TalkAboutResult, useNamed } from "./Asked.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { Questions } from "./Question.tsx";
 import { Result } from "./Result.tsx";
+import { useNoneOver } from "./said.ts";
 import { ToMade } from "./Shown.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Head } from "./TaskHead.tsx";
@@ -36,6 +37,7 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
   const accounts = useAccounts().value;
   const phase = task.phaseDetails.find(({ id }) => id === named.phase);
   const question = useNamed(task, named.question, false);
+  useNoneOver(task);
   const address = (more = {}) => href(["tasks", task.id], { ...named, ...more });
   const view: TaskView = {
     task, project, projectUnread, accounts, beside: true,

@@ -19,6 +19,7 @@ import { useAccounts } from "./Limit.tsx";
 import { arriveAt, leadTo, Part } from "./Part.tsx";
 import { PausedTask } from "./Pause.tsx";
 import { Rollout, ROLLOUT } from "./Rollout.tsx";
+import { useNoneOver } from "./said.ts";
 import { panelOf } from "./Shown.tsx";
 import { TaskBar } from "./TaskBar.tsx";
 import { Head } from "./TaskHead.tsx";
@@ -99,6 +100,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const [draft] = useDraft(`design ${task.id}`);
   const { at, phase, named, leads, made } = placeIn(task, project, params, draft !== undefined);
   const question = useNamed(task, params.get("question"), params.has("correct"));
+  useNoneOver(task);
   // A panel of the frame takes the room beside the task. What stood there comes back when it closes.
   const panel = params.get("panel") ?? undefined;
   const wide = useRoom() && !panel;
