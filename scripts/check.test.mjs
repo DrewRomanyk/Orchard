@@ -244,11 +244,20 @@ test("outside of the lane the page tests run alone", () => {
   assert(first > 0 && began.slice(0, first).filter(line => line.startsWith("ended: ")).length === first / 2, "all that began before them had ended");
   assert(!began.some(line => /taskset|\[built\]/.test(line)));
 });
-test("outside of the lane three quarters of the processors play page tests, and those with a real Host as many as Playwright says", () => {
-  for (const [processors, workers] of [["16", 12], ["10", 8]]) {
-    const began = runWith({ PROCESSORS: processors }, []).began.filter(line => / test:\w+/.test(line) && !line.startsWith("ended: "));
-    assert(began.length > 2);
-    for (const line of began) assert.equal(/ --workers (\d+)/.exec(line)?.[1], line.includes(" test:browser ") ? String(workers) : undefined, line);
+test("page tests have the processors of their side in the lane and three quarters elsewhere, repeats too, and nothing else is told how many", () => {
+  const first = head();
+  for (const kind of ["browser", "host"]) appendFileSync(join(root, `web/tests/${kind}/ask.spec.ts`), '\ntest("one more", async () => {});\n');
+  try {
+    for (const [more, ofPages, withHost] of [[{}, "12"], [{ PROCESSORS: "10" }, "8"], [{ PROCESSORS: "2" }, "2"], [LANE, "6", "4"]]) {
+      for (const args of [[], ["--quick", first]]) {
+        const began = runWith(more, [], ...args).began.filter(line => !line.startsWith("ended: "));
+        for (const line of began) assert.equal(/ --workers (\S+)/.exec(line)?.[1], line.includes(" test:browser ") ? ofPages : / test:\w+ /.test(line) ? withHost : undefined, line);
+        const repeated = kind => began.some(line => line.includes(` test:${kind} `) && line.includes(" --repeat-each "));
+        assert.deepEqual([repeated("browser"), repeated("host")], args.length > 0 ? [true, true] : [false, false], began.join("\n"));
+      }
+    }
+  } finally {
+    git("checkout", "--quiet", ".");
   }
 });
 
