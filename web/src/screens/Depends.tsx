@@ -144,7 +144,7 @@ function short({ task, needs, group }: Shown): string {
   if (task.waitedForBy.length > 0 && group !== "done") return `Blocks ${count(task.waitedForBy.length, "task")}`;
   if (needs) return saysOf(needs, undefined).kind;
   const lines = group === "waiting" ? linesTo(task) : [];
-  return lines.some(({ until }) => until === "flag") ? "Waits for a flag" : lines.some(({ until }) => until === "merge") ? "Waits for a merge" : "";
+  return lines.some(({ until }) => until === "flag") ? "Waiting for a flag" : lines.some(({ until }) => until === "merge") ? "Waiting for a merge" : "";
 }
 
 function Card({ one, tasks }: { one: Shown; tasks: Map<string, TaskSummary> }) {
@@ -157,7 +157,7 @@ function Card({ one, tasks }: { one: Shown; tasks: Map<string, TaskSummary> }) {
         <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, TITLE, quiet && "font-medium text-muted-foreground")}><Inert text={task.title} /></a>
         <Glyph state={state} />
       </div>
-      <p className="sr-only">{GROUPS[group]}.{waits.length > 0 && <Inert text={` Waits for ${list(waits.map((title) => `“${title}”`))}.`} />}</p>
+      <p className="sr-only">{GROUPS[group]}.{waits.length > 0 && <Inert text={` Waiting for ${list(waits.map((title) => `“${title}”`))}.`} />}</p>
       {!quiet && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><span className="truncate"><TaskName of={task} /> {short(one)}</span><Dots one={one} /></div>}
     </div>
   );

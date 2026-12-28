@@ -35,8 +35,11 @@ export function HowOften({ tries, set, ...what }: { tries: number; set: (tries: 
 /** Without a color, because Orchard sent it back by itself and nobody has to do anything about it. */
 const Named = ({ of: { n, of, because } }: { of: Try }) => <>Try {n} of {of}: <Inert text={because} /></>;
 
-/** What Orchard sent back by itself in this phase, and what comes next. Every try stays to be read. */
-export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
+/** The checks that failed on a result that Orchard does not send back any more. What they printed stands with it. */
+export const failsOf = (phase: Phase) => (phase.status === "result" && phase.tries?.next?.is === "owner" ? phase.checks.filter(({ state }) => state === "fail") : []);
+
+/** What Orchard sent back by itself in this phase, and what comes next. Every try stays to be read. `said`: why the owner has it stands above already. */
+export function Tried({ phase, view, said = false }: { phase: Phase; view: TaskView; said?: boolean }) {
   const { task } = view;
   const all = phase.tries?.all ?? [];
   const working = isRunning(phase) && task.stage !== "dropped";
@@ -47,7 +50,7 @@ export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
   return (
     <section aria-label="Tries" className="grid grid-cols-[minmax(0,1fr)] gap-3">
       {now && <p className="font-semibold"><Named of={now} /></p>}
-      {task.stage !== "dropped" && <Next phase={phase} task={task} />}
+      {task.stage !== "dropped" && <Next phase={phase} task={task} said={said} />}
       {all.length > 0 && (
         <ol aria-label="Each try" className="grid list-none grid-cols-[minmax(0,1fr)] gap-4">
           {all.map((one) => <li key={one.generation}><More title={one === now ? "What failed before this try" : <Named of={one} />}>{() => <One of={one} phase={phase} view={view} ended={one !== now} />}</More></li>)}
@@ -58,15 +61,16 @@ export function Tried({ phase, view }: { phase: Phase; view: TaskView }) {
   );
 }
 
-function Next({ phase, task }: { phase: Phase; task: Task }) {
+function Next({ phase, task, said }: { phase: Phase; task: Task; said: boolean }) {
   const next = phase.tries?.next;
   if (!next) return null;
   const yes = task.startsItself?.holds ? task.startsItself : undefined;
   if (next.is === "owner") {
-    const fails = phase.status === "result" ? phase.checks.filter(({ state }) => state === "fail") : [];
+    const fails = failsOf(phase);
+    if (said && fails.length === 0) return null;
     return (
       <div className="note grid grid-cols-[minmax(0,1fr)] gap-2">
-        <p><b className={fails.length > 0 ? "text-destructive" : ""}><Inert text={next.says} /></b> It is yours to decide.</p>
+        {!said && <p><b className={fails.length > 0 ? "text-destructive" : ""}><Inert text={next.says} /></b> It is yours to decide.</p>}
         {fails.length > 0 && <Failures of={fails} />}
       </div>
     );

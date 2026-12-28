@@ -53,6 +53,7 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   branch: "Not in your repository",
   pull_request: "Pull request not finished",
   wish: "Pull request asked for",
+  to_open: "Pull request to open",
   action: "Something to send",
   news: "Updates",
   dropped: "Dropped",

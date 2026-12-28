@@ -282,7 +282,7 @@ test("a check that failed says that and why, and how the older one stands", asyn
   phase.waiting = [ended("m1", "Accessibility", result.commit, "2 fields without a label"), ended("m2", "Links", "77d0e1b4c9aa", "")];
   await orchard.open("tasks/t-late");
   const main = page.getByRole("main");
-  const told = main.locator("section").filter({ has: page.getByRole("heading", { name: "Waiting for the next worker" }) });
+  const told = main.locator("section").filter({ has: page.getByRole("heading", { name: "Only if this result goes back, the next worker gets this" }) });
   await expect(told.getByRole("listitem")).toHaveText([/^Accessibility: failed\s*Output\s*2 fields without a label$/, /^Links: failed, on an older version$/]);
   await audit(page);
   await expect(main).not.toContainText("77d0e1b");
