@@ -12,13 +12,15 @@ import { ProjectName } from "../ui/project.tsx";
 import { useFocusBack } from "../ui/focus.ts";
 import { go, href, swapPanel } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
-import { DoneContext, focusOn, useChange, useRead } from "../ui/use.ts";
+import { DoneContext, focusOn, useChange, useHost, useRead, useSending } from "../ui/use.ts";
 import { aboutSays, leadPanel, type Thing } from "./about.ts";
 import { Settings } from "./Lead.tsx";
-import { NotListed } from "./AgentLine.tsx";
+import { MayGo, NotListed } from "./AgentLine.tsx";
 import { sentAsks } from "./Asks.tsx";
 import { notReady } from "./facts.ts";
 import { toLead, Starts, theLead } from "./LeadRun.tsx";
+import { isListed } from "./picking.ts";
+import { hasLimits } from "./whatIsLeft.ts";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { ListsWait } from "./Proposal.tsx";
@@ -149,30 +151,42 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
   const accounts = useAccounts().value;
   const account = accounts?.find((one) => one.id === lead.accountId);
   const change = useChange(who);
+  const host = useHost();
   // What the owner took from the list and did not agree to yet. Null is nobody.
   const [asked, ask] = useState<Agent | null>();
   const now: Agent = { accountId: lead.accountId, ...sentAsks(lead) };
+  const path = `${paths.project(project.id)}/lead`;
+  // Also while the question below is on its way, because nothing may be taken from the list meanwhile.
+  const saving = useSending(path);
+  const offered = useRead(now.asks && account && hasLimits(account) && (account.available || account.limit !== undefined) ? paths.read.models(account.id) : undefined).value;
+  // The Host starts nothing by itself with what the tool does not list. So whatever is taken in its place lets questions start it again.
+  const wakes = lead.startsItself && !isListed(now.asks ?? {}, offered);
   const later = (next: Agent | null) => { ask(next); focusOn(question); };
   const pick = (next: Agent) => {
-    // Saving also lets one start by itself again that questions skip by now.
-    if (next.accountId !== lead.accountId || lead.startsItself && lead.detail) return later(next);
+    if (saving) return undefined;
+    if (same(next, now)) return ask(undefined);
+    if (next.accountId !== lead.accountId || wakes) return later(next);
     ask(undefined);
-    if (change.busy || same(next, now)) return undefined;
-    return void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, {
+    return void change.send<Project, SetLead>(path, {
       accountId: next.accountId, startsItself: lead.startsItself, ...sentAsks(next), was: { ...now, startsItself: lead.startsItself },
       ...(lead.status === "working" && lead.run && { working: lead.run.generation }),
-    }, { say: lead.status === "working" ? "Lead saved. The one at work goes on with what it has." : "Lead saved" });
+    }, { say: lead.status === "working" ? "Lead saved. The one at work goes on with what it has." : "Lead saved",
+      // Else a tap back would look like what is there already.
+      done: (answer) => { host.renew(paths.read.projects, (all) => all.map((one) => (one.id === answer.id ? answer : one))); },
+    });
   };
   return (
     <>
       <Tool account={account}>
         {accounts ? (
-          <ModelPicker id={who} quiet setting called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
+          <ModelPicker id={who} quiet setting saves disabled={saving} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
             others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: false, onPick: () => later(null) }]}>
             {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
-            <p className="text-muted-foreground">{lead.startsItself ? "It is set to start by itself when a worker asks." : "It starts only when you tap."} <a className="text-primary" href={href(["projects", project.id, "settings"])}>Change that in the project’s settings</a>.</p>
+            {account && lead.startsItself && lead.asks?.model !== undefined && <MayGo name={account.name} />}
+            <p className="text-muted-foreground">{!lead.startsItself ? "It starts only when you tap." : account && (account.starts === "ask" || account.budget === "not_set") ? "It is set to start by itself when a worker asks, but its account does not allow that yet." : "It is set to start by itself when a worker asks."} <a className="text-primary" href={href(["projects", project.id, "settings"])}>Change that in the project’s settings</a>.</p>
           </ModelPicker>
         ) : <span>The accounts have not loaded.</span>}
+        {saving && <span>Saving…</span>}
         {account && lead.status !== "working" && <NotListed brief account={account} asks={lead.asks} />}
       </Tool>
       {project.paused && <Note of="pause">The project is paused.</Note>}

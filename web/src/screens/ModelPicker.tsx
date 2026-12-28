@@ -45,7 +45,7 @@ interface Picking {
  * The one place to choose a model, with its account and its effort. It opens at its button, over the page. The Host asks the
  * tools only once it is open, and nothing here starts anything or gives a right.
  */
-export function ModelPicker({ id, called = "Agent and model", none = "Choose a model", setting = false, disabled = false, quiet = false, ...picking }: Picking & {
+export function ModelPicker({ id, called = "Agent and model", none = "Choose a model", setting = false, saves = false, disabled = false, quiet = false, ...picking }: Picking & {
   id?: string;
   /** What is chosen here, for a screen reader, where a page has several of these. */
   called?: string;
@@ -53,6 +53,8 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
   none?: string;
   /** The tap sends the choice as it is. So without a model it stays one where the tool chooses at each start. */
   setting?: boolean;
+  /** A tap is saved at once, on an effort too. So the list closes, and nothing is tapped while that is on its way. */
+  saves?: boolean;
   disabled?: boolean;
   /** Without a frame, for the line below a field. */
   quiet?: boolean;
@@ -77,7 +79,7 @@ export function ModelPicker({ id, called = "Agent and model", none = "Choose a m
         // A finger that opens it wants to see the list, and the keyboard of a phone would cover it.
         first={(by) => (by === "touch" ? null : field.current)}>
         <h2 className="sr-only">{called}</h2>
-        <Inside {...picking} field={field} onPick={closing(onPick)} onEffort={onPick} {...(others && { others: others.map((one) => ({ ...one, onPick: closing(one.onPick) })) })} />
+        <Inside {...picking} field={field} onPick={closing(onPick)} onEffort={saves ? closing(onPick) : onPick} {...(others && { others: others.map((one) => ({ ...one, onPick: closing(one.onPick) })) })} />
       </PopoverContent>
     </Popover>
   );

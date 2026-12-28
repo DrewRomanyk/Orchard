@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { asksFor, audit, chosen, effortOf, expect, picker, sidebar, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { asksFor, audit, chosen, expect, picker, sidebar, takes, tapRow, test, type Orchard } from "./orchard.ts";
 
 // The Lead answers in the panel that every page shares: what a message is about, and how it begins a fresh conversation.
 
@@ -365,8 +365,9 @@ test("another model of the same plan is taken with one tap, and what may start b
     await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large");
     await expect(chosen(page)).toBeFocused();
     await expect(asks(page)).toHaveCount(0);
-    // An effort of it too, without closing the list.
-    await effortOf(page, "low");
+    // An effort of it too.
+    await tapRow((await picker(page)).getByRole("radio", { name: "low" }));
+    await expect(page.getByRole("dialog", { name: "Who answers" })).toHaveCount(0);
     await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large · low");
     // What it is already sends nothing.
     await asksFor(page, "GPT Large");
@@ -378,20 +379,44 @@ test("another model of the same plan is taken with one tap, and what may start b
   }
 });
 
-test("a Lead that questions skip by now is asked about first, because saving lets them start it again", async ({ page, orchard }) => {
-  const { mock } = orchard;
+for (const [what, asked] of [["model", { model: "gpt-old" }], ["effort", { model: "gpt-large", effort: "gone" }]] as const) {
+  test(`a Lead whose ${what} is not listed any more is asked about first, because a listed one lets questions start it again`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    rests(orchard);
+    Object.assign(mock.project("prj-orchard").lead!, { startsItself: true, asks: asked });
+    await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+    await asksFor(page, "GPT Small");
+    await expect(asks(page)).toContainText("a worker’s question may start the Lead on Codex without asking you");
+    expect(orchard.sent()).toEqual([]);
+    // The owner can take that right away with the same tap.
+    await asks(page).getByRole("checkbox", { name: /may start the Lead/ }).uncheck();
+    await asks(page).getByRole("button", { name: "Save this Lead" }).click();
+    await expect(asks(page)).toHaveCount(0);
+    expect(last(orchard)).toMatchObject({ path: LEAD, body: { accountId: "acc-codex", startsItself: false, asks: { model: "gpt-small" }, was: { startsItself: true } } });
+    // Nothing starts by itself now, so nothing is asked.
+    await asksFor(page, "GPT Large");
+    await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large");
+    await expect(asks(page)).toHaveCount(0);
+  });
+}
+
+test("while a model is saved the page says so and takes no other one", async ({ page, orchard }) => {
   rests(orchard);
-  const lead = mock.project("prj-orchard").lead!;
-  Object.assign(lead, { startsItself: true, detail: "It started ten times without you." });
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  let go = () => {};
+  const may = new Promise<void>((done) => (go = done));
+  await page.route(`**${LEAD}`, async (route) => { await may; await route.continue(); });
   await asksFor(page, "GPT Large");
-  await expect(asks(page)).toContainText("a worker’s question may start the Lead on Codex without asking you");
-  expect(orchard.sent()).toEqual([]);
-  // The owner can take that right away with the same tap.
-  await asks(page).getByRole("checkbox", { name: /may start the Lead/ }).uncheck();
-  await asks(page).getByRole("button", { name: "Save this Lead" }).click();
-  await expect(asks(page)).toHaveCount(0);
-  expect(last(orchard)).toMatchObject({ path: LEAD, body: { accountId: "acc-codex", startsItself: false, asks: { model: "gpt-large" }, was: { startsItself: true } } });
+  await expect(page.getByText("Saving…").filter({ visible: true })).toBeVisible();
+  await expect(chosen(page)).toHaveAttribute("aria-disabled", "true");
+  // Until the answer is here, the button says who it is.
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex chooses the model");
+  go();
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large");
+  await expect(page.getByText("Saving…")).toHaveCount(0);
+  await takes(page, "Codex");
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex chooses the model");
+  expect(orchard.sent()).toHaveLength(2);
 });
 
 test("a question may only start another Lead by itself after the owner read that, and none is asked about too", async ({ page, orchard }) => {
