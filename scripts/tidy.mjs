@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { ORIGINS, TRUNK } from "./trunk.mjs";
 
 const { values: { clear, go }, positionals } = parseArgs({
   options: { clear: { type: "string", multiple: true }, go: { type: "boolean" } }, allowPositionals: true,
@@ -25,7 +26,7 @@ const trees = git(".", "worktree", "list", "--porcelain", "-z").split("\0\0").fi
 });
 const selected = new Set([...(clear ?? []), ...positionals].map(path => resolve(path)));
 for (const path of selected) if (!trees.some(tree => tree.root === path)) throw Error("Not a listed worktree: " + path);
-const base = ["origin/next", "next"].find(ref => git(".", "branch", "-a", "--list", ref).trim());
+const base = [ORIGINS, TRUNK].find(ref => git(".", "branch", "-a", "--list", ref).trim());
 const caches = {
   target: ["CACHEDIR.TAG", ".rustc_info.json"],
   node_modules: [".modules.yaml"],

@@ -125,6 +125,7 @@ test("with an end what somebody named first comes first, what finds no time is n
   const often = until(0.9, "--times", "3");
   assert.deepEqual([often.order, often.late.length], [["short", "short", "short"], 4]);
   assert.deepEqual(until(-1).order, []);
+  assert.deepEqual(until(-1, "--always", "1").order, ["short"], "what the change touched runs anyway");
   const { untried } = until(60, "--only", `${source("one")} only_elsewhere`);
   assert.deepEqual([until(60).untried, untried], [[], [{ source: source("one"), name: "only_elsewhere" }]], "one that this computer does not run by itself");
 });
