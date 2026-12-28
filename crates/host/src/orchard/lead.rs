@@ -48,6 +48,18 @@ impl Orchard {
     }
 
     async fn try_wake_lead(&self, project: &str) -> Reply<()> {
+        let starts_itself = |lead: LeadView| lead.starts_itself;
+        let room = match self
+            .project_view(project)
+            .await?
+            .lead
+            .is_some_and(starts_itself)
+        {
+            // The store says no in any case.
+            false => None,
+            // Before its tool, and before the store counts a start. It is tried again once there is room.
+            true => Some(self.disk_for_start(project).await?),
+        };
         let (lead, ready, offered, _turn) = loop {
             let Some(asked) = self.project_view(project).await?.lead else {
                 return Ok(());
@@ -85,7 +97,7 @@ impl Orchard {
         let started = (self.store).start_lead(SPACE, project, &base, policy, reach);
         if let LeadStarted::New(handed) = started.await? {
             fault::point("lead started");
-            self.launch(handed.worker, account.id, who);
+            self.launch_with(handed.worker, account.id, who, room);
         }
         Ok(())
     }

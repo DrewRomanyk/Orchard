@@ -23,6 +23,7 @@ pub mod question;
 mod random;
 pub mod request;
 pub mod review;
+pub mod room;
 mod run_for;
 pub mod same_agent;
 pub mod stack;

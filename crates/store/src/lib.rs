@@ -73,8 +73,8 @@ pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use conversations::{Conversation, Known, Now, SameAgent, WhoGoesOn};
 pub use copy::{
-    NotStopped, copy_data, data_number, end_what_was_allowed, not_stopped, now_on_the_clock,
-    on_the_clock,
+    NotStopped, RunThere, copy_data, data_number, end_what_was_allowed, not_stopped,
+    now_on_the_clock, on_the_clock, runs_there,
 };
 pub use drafts::{DraftView, Left, MOST_DRAFTS, NewDraft};
 pub use drops::{Dropping, TakingUp};
@@ -124,8 +124,8 @@ pub use talk::{
 };
 pub use tasks::{Approve, Began, NewPhase, NewTask, Published};
 pub use threads::{
-    Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, HandedTo,
-    NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
+    Away, Became, CameFrom, FOR_LEAD as LONGEST_FOR_LEAD, Finds, Folder, FolderRead, FolderUsed,
+    HandedTo, NewFolder, Place as ThreadPlace, ReadAt, ThreadView,
 };
 pub use tries::{TriesView, TryView};
 pub use waits::{Impossible, NewWait, Plan, Planned};

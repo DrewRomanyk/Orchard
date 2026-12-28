@@ -1,0 +1,60 @@
+# 020 · Room on the disk
+
+[Issue 573](https://github.com/DrewRomanyk/Orchard/issues/573), 2026-12-27. The owner saw one run leave 22 GB of build output. Orchard never fills the disk of its owner, and never ends work badly because there is no room. The numbers and the reason for each stand in [`room.rs`](../../crates/core/src/room.rs).
+
+What Orchard keeps in its data folder:
+
+| What | How large | When it goes | What is lost with it |
+|---|---|---|---|
+| Work folder, scratch, readable copy and notes of a run | A checkout with its history, and all that was built in it | Once the run ended and its edits are saved. If that fails, Orchard tries again every minute | What the project ignores. Also what an agent put aside in that folder's own Git, by a stash or on another branch, and what lies in another folder named `.git` that Git does not take for a repository ([#648](https://github.com/DrewRomanyk/Orchard/issues/648)) |
+| Folders of checks and tries | The same, and on Linux the downloads once more | When they end, or when the next Orchard starts | Nothing of Orchard's. What the owner puts into such a folder of Orchard's goes too ([#649](https://github.com/DrewRomanyk/Orchard/issues/649)) |
+| Looks at pull requests | 200 MB each | After an hour, or if all of them take more than 1 GB | One has to look again |
+| What tools wrote about bad ends | 512 KB each | After 7 days, or over 50 MB | Clues |
+| Copies of folders that threads read | The history of a repository | After 30 days, or over a fiftieth of the disk (1 to 10 GB) | A minute, when a thread reads that folder again |
+| Downloads that the owner prepared | Any | After 60 days, or over a twentieth of the disk (3 to 30 GB) | The owner runs the command again |
+| Halves of what a crash interrupted | Any | When the next Orchard starts, and each hour | Nothing |
+| A project's private copy, the Lead's notes, the edits of threads | Commits, saves and unsaved edits | Only with the project | It can be the only copy |
+| Kept folders | Any | Never. Going back to older data [leaves those that it means in their place](#going-back) | The only copy |
+| What an agent's tool keeps, so that [the same agent goes on](003-dispatch.md#the-same-agent-goes-on) | A long conversation, a few MB | When its task is finished or dropped, a new agent takes over, or its project is deleted | Nobody goes on with it any more |
+| Conversation, logs and evidence | 4 MB of output and 200 MB of evidence for a run | Never | The record |
+| The copies from before an update | Up to three | As before, by the update itself | The way back |
+| What `go-back` moved into a `newer-` folder | Any | Never | What the runs of the newer Orchard left can be the only copy |
+
+**What goes**
+
+- **It stays if anything is uncertain.** A copy that threads read goes only if branches or tags of the owner's repository hold every one of its commits. One that merely lies there can go with the next `git gc`, and one that only a branch of a server holds with the next `git fetch --prune`. Downloads go only if nothing is there but what a noted command of Orchard's put there, because only then the settings say how to have them again. A whole file of evidence that no row names stays too.
+- **A short answer is no answer.** Git leaves out a pack or a folder that it cannot read, and still says that all went well. So before a copy goes, Orchard lets Git read all of it, and an empty list counts as uncertain. In the same way a folder that Git could not open keeps the work folder, and on a Mac a list of processes in which Orchard itself is missing counts as none.
+- **Age and size, the longest unused first.** What was used within a day (copies) or two weeks (downloads) stays also over the size.
+- **Nothing behind a link is removed.** If one of Orchard's own folders was replaced by a link, it says so and removes nothing there.
+- **Everything is moved to a name of its own first and removed then.** So a crash leaves the whole or a half with that name, and no name of a half fits anything else. Two Orchards on one computer have two data folders, and none looks outside of its own.
+- **When the disk is full, Orchard does not clear more than usual.** It would take away what the owner needs next, for a problem that is seldom Orchard's.
+
+**What waits**
+
+- **A start needs its own folder and what has to stay free,** which is a twentieth of the disk, between 4 and 10 GB. Its own folder is taken for twice the project's private copy. What it will build nobody knows, and the free part is there for that.
+- **A start that the owner tapped is a run that waits,** at one door for all runs, before anything of it is made. It has its rights from the tap, so it passes no second time through [the rules of a start](003-dispatch.md), and Stop ends it like any other. A small file says that it waits, so it goes on after a restart instead of counting as lost.
+- **A start that nobody tapped asks for room before the store,** so its yes, its tries and the Lead's starts are not used up. The task says why, as for every other reason.
+- **Checks, trials and pages to try wait too.** What the owner stands in front of, such as a look at a pull request, is refused with the numbers instead.
+- **An agent at work is never ended for lack of room,** because its work is worth more than what that frees. Below 1 GB, checks and tried pages end, as they can run again. A check does that once by itself. The second time its result is unknown, or one that fills the disk by itself would never end.
+- **A start goes back to wait only until it is decided whether the same agent goes on,** because that is decided once for each run. If the disk fills up after that, the start has failed and says so.
+- **An end that the disk may have caused says so,** starts no other try, and names what is saved.
+- **Unsaved edits that Git has no room for wait in their folder** instead of being kept for the owner, who could do nothing with them.
+
+<a id="going-back"></a>**Going back to older data**
+
+- **A copy notes which folders its data means,** by their number on the disk and when they were made, because a run after going back gets the same name as another one had. The folders themselves are not copied: they can be large, and the disk may be full. So going back needs no room for them.
+- **They all go away with the newer data first, and those of the copy come back then,** from whichever `newer-` folder has them. So nothing lands on something that is there, and a crash leaves each of them in one place, with the list beside it.
+- **What cannot be told is named and not guessed:** a copy without the list whose name fits several folders, a folder that is gone, and edits that an Orchard saved into a Git copy which the older data does not know. Only a folder with the noted number, or the only one that fits, comes with the command that puts it back.
+
+**A case that has to fail.** A thread read a branch, and the owner deleted it since. Its copy is over every limit and stays, because it may have the last of those commits.
+
+**Accepted**
+
+- Room is a look and no lock: other programs can fill the disk right after it. So everything also has to end well on a full disk.
+- A Mac can count some room as taken that it would clear for others. Then Orchard waits a little too early.
+- If the owner prepares downloads at the very moment when the old ones go, the command has to run again.
+- A copy that threads read goes in the moment after it was compared, or not at all this time. If the owner deletes the last branch and prunes it from their own repository in that very moment, nobody has it any more. No lock of Orchard's holds the owner's Git.
+- Whether a check ran once on a full disk already is kept in memory. After a restart it can run once more by itself, like any check that an ended Orchard left.
+- What a run may still end with is kept in memory if the database has no room for it. If Orchard is closed before there is room, the run counts as lost.
+
+**Left out:** a page that shows and changes this. Settings gets a design of its own first.

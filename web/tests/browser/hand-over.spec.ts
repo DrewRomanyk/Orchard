@@ -395,7 +395,14 @@ test("older messages of the thread beside the form come in by themselves, and wh
   if (!beside) await panel(page).getByText("Read the thread here").click();
   else {
     await page.getByText("Thought 150", { exact: true }).hover();
+    // A turn of the wheel glides on. At the upper edge nobody sees it, and it would go further as soon as the older ones give it room.
+    await page.evaluate(() => {
+      const glides = (is: boolean) => () => { document.documentElement.dataset["glides"] = String(is); };
+      document.addEventListener("scroll", glides(true), true);
+      document.addEventListener("scrollend", glides(false), true);
+    });
     await expect(async () => { await page.mouse.wheel(0, -2000); await expect(thought).toBeInViewport({ timeout: 100 }); }).toPass();
+    await expect(page.locator("html")).toHaveAttribute("data-glides", "false");
   }
   const read = await top(thought);
   go();

@@ -675,6 +675,9 @@ sent! {
         ;
         /// Present while a worker is at work and Orchard cannot see it.
         unseen: Unseen,
+        /// Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
+        /// with the numbers. It begins by itself, and Stop ends the wait.
+        no_room: String,
     }
 
     /// The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
@@ -1324,7 +1327,8 @@ sent! {
         ;
         /// Since when it runs. Absent for one that waits or has ended.
         started_at: String,
-        /// The end of its output, bounded. Inert text from the worker's own code.
+        /// The end of its output, bounded. Inert text from the worker's own code. While it waits for room
+        /// on the disk, Orchard's own sentence about that.
         output: String,
     }
 

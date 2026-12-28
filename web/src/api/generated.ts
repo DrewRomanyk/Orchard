@@ -980,7 +980,10 @@ export type Check = {
   attempt: number,
   /** Since when it runs. Absent for one that waits or has ended. */
   startedAt?: string,
-  /** The end of its output, bounded. Inert text from the worker's own code. */
+  /**
+   * The end of its output, bounded. Inert text from the worker's own code. While it waits for room
+   * on the disk, Orchard's own sentence about that.
+   */
   output?: string,
 };
 
@@ -2829,6 +2832,11 @@ export type PhaseLine = {
   status: PhaseStatus,
   /** Present while a worker is at work and Orchard cannot see it. */
   unseen?: Unseen,
+  /**
+   * Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
+   * with the numbers. It begins by itself, and Stop ends the wait.
+   */
+  noRoom?: string,
 };
 
 export type PhaseResult = {

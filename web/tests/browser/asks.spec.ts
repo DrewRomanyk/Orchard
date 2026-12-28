@@ -15,6 +15,9 @@ async function loadsANewerPage(page: Page, { mock }: { mock: Mock }) {
   await expect(page.locator("html[data-build=newer]")).toHaveCount(1);
 }
 
+/** Where the Lead answers: beside the page, or in its place on a phone. */
+const theLead = (page: Page) => (test.info().project.name === "phone" ? page.getByRole("main") : page.getByRole("complementary", { name: "The Lead" }));
+
 test("the owner chooses the model and the effort of a start, and the page always says what is chosen", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const card = start(page);
@@ -274,7 +277,7 @@ test("where the tap sends no model the page says that the tool chooses, and name
   mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true }]);
   mock.project("prj-orchard").agent = { accountId: "acc-codex" };
   await orchard.open("projects/prj-orchard/lead");
-  await expect(page.getByRole("complementary", { name: "The Lead" }).getByRole("button", { name: /^Who answers: / })).toHaveAccessibleName("Who answers: Codex chooses the model (now GPT Large)");
+  await expect(theLead(page).getByRole("button", { name: /^Who answers: / })).toHaveAccessibleName("Who answers: Codex chooses the model (now GPT Large)");
   // A setting without a model stays one, until the owner takes a line.
   await orchard.open("projects/prj-orchard/settings");
   await page.getByRole("button", { name: "Change the agent for new tasks" }).click();
@@ -317,7 +320,7 @@ test("a start of the Lead, an answer, and a tap at a usage limit say too that th
   mock.project("prj-pack").lead!.asks = { model: "claude-opus-4" };
   mock.phase("t-drafts-build")[0].run!.asks = { model: "gpt-old" };
   await orchard.open("projects/prj-orchard/lead");
-  await expect(page.getByRole("complementary", { name: "The Lead" })).toContainText("Codex does not list gpt-old now.");
+  await expect(theLead(page)).toContainText("Codex does not list gpt-old now.");
   await orchard.open("tasks/t-replay");
   await expect(page.getByText("Codex does not list gpt-older now. So nothing starts by itself with it.")).toBeVisible();
   // What the tap on this one starts is the Lead of its project.

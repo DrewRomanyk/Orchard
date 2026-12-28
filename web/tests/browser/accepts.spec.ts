@@ -115,6 +115,8 @@ test("a Lead that the owner saved themselves is no news on the next page, howeve
   give(orchard);
   await orchard.open("projects/prj-orchard");
   await leadOn(page, orchard, "Stand-in", true);
+  // What this test holds back below must not be the news of this first save.
+  await expect(page.getByRole("region", { name: "Project Lead" })).toContainText(/^Project LeadStand-in\./);
   let hear = () => {};
   const late = new Promise<void>((done) => (hear = done));
   await page.route("**/api/projects", async (route) => { await late; await route.continue(); });

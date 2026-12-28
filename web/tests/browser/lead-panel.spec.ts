@@ -171,6 +171,8 @@ test("words that did not arrive keep what they were about, wherever one takes th
   // From the field below the page they lead to the panel, which shows it.
   await lost();
   await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  // The page says once more that no answer came, and that covers no field.
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
   await page.getByRole("button", { name: "Change it" }).click();
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=lead\.prj-orchard\.task\.t-late$/);
   await expect(chip(page)).toHaveText(`About ${LATE}`);
@@ -242,9 +244,28 @@ test("a Lead at work is only refreshed after the owner said yes to stopping it",
   const ask = page.getByRole("dialog", { name: "Stop the Lead and begin a fresh conversation?" });
   await expect(ask).toContainText("The Lead is at work.");
   await audit(page);
-  await ask.getByRole("button", { name: "Keep it at work" }).click();
+  // It hangs on its button, and nothing in the middle of the page takes the rest away.
+  const [button, menu] = [await refresh(page).boundingBox(), await ask.boundingBox()];
+  expect(menu!.y - (button!.y + button!.height)).toBeLessThan(10);
+  const ways = [
+    () => ask.getByRole("button", { name: "Keep it at work" }).click(),
+    () => page.keyboard.press("Escape"),
+    () => page.mouse.click(menu!.x + 20, menu!.y + menu!.height + 20),
+  ];
+  for (const [n, keep] of ways.entries()) {
+    if (n) await refresh(page).click();
+    await expect(ask).toBeVisible();
+    await keep();
+    await expect(ask).toHaveCount(0);
+    await expect(refresh(page)).toBeFocused();
+    await expect(talk(page)).toBeVisible();
+  }
+  // Whoever goes on writing beside it stays in their field.
+  await refresh(page).click();
+  await expect(ask).toBeVisible();
+  await field(page).click();
   await expect(ask).toHaveCount(0);
-  await expect(refresh(page)).toBeFocused();
+  await expect(field(page)).toBeFocused();
   expect(orchard.sent()).toEqual([]);
   expect(lead().status).toBe("working");
   await refresh(page).click();
@@ -293,8 +314,17 @@ test("the owner chooses another Lead where they write to it, and a line says fro
   rests(orchard);
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await field(page).fill("Begin with the logs.");
-  await page.getByRole("button", { name: /^Who answers: Codex/ }).click();
+  const who = page.getByRole("button", { name: /^Who answers: Codex/ });
   const window = page.getByRole("dialog", { name: /^(Who answers|Change the Lead)$/ });
+  // Escape or a click beside it closes it, and the button has the focus again.
+  for (const close of [() => page.keyboard.press("Escape"), () => talk(page).click({ position: { x: 2, y: 2 } })]) {
+    await who.click();
+    await expect(window).toBeVisible();
+    await close();
+    await expect(window).toHaveCount(0);
+    await expect(who).toBeFocused();
+  }
+  await who.click();
   await window.getByRole("button", { name: "Change the Lead" }).click();
   // What opens inside it closes alone.
   await chosen(window).click();

@@ -260,6 +260,54 @@ finish
         assert_eq!(orchard.get("/api/previews"), json!([]));
     }
 
+    /// The disk is played by a file, in millions of bytes.
+    #[test]
+    fn it_waits_for_room_and_ends_when_there_is_none_left() {
+        let place = Place::new();
+        place.script("implement", FINISH);
+        let disk = place.path("disk");
+        let free = |millions: u64| {
+            let new = disk.with_extension("new");
+            fs::write(&new, format!("{millions} 500000")).unwrap();
+            fs::rename(new, &disk).unwrap();
+        };
+        free(200_000);
+        let limits = format!("{LIMITS}|look for room=100");
+        let more = [
+            ("ORCHARD_DISK", disk.to_str().unwrap()),
+            ("ORCHARD_LIMITS", &limits),
+        ];
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        let orchard = Orchard::start_with(&program, &place, &more);
+        let shown = Shown::on(place, orchard, serve(&["127.0.0.1"]));
+        free(5_000);
+        shown.tap();
+        let says = "The disk has 5 GB free, and this needs 10.1 GB, so it runs by itself once there \
+                    is room.";
+        shown.until_printed(says);
+        shown.stop();
+        assert_eq!(shown.until("ended", 30)["why"], "You stopped it.");
+        assert!(
+            !shown.place.data().join("checks").exists(),
+            "nothing of it was made"
+        );
+
+        shown.tap();
+        shown.until_printed(says);
+        free(400);
+        shown.until_printed(&says.replace("has 5 GB", "has 0.4 GB"));
+        free(200_000);
+        let open = shown.until("open", 60);
+        assert!(!open.to_string().contains("GB free"), "{open:#}");
+        assert!(page(&open, "/").contains("Nothing rings."));
+        free(400);
+        let why = shown.why();
+        assert!(
+            why.starts_with("Orchard stopped it, because the disk"),
+            "{why}"
+        );
+    }
+
     #[test]
     fn an_orchard_that_is_killed_leaves_nothing_of_it() {
         let shown = Shown::new(serve(&["127.0.0.1"]));

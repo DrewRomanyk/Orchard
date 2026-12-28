@@ -18,7 +18,8 @@ export async function here(platform: string, start: () => Promise<{ close: () =>
     const lines = String((error as Error).message).split("\n").map((line) => line.replace(/[╔═╗║╚╝]/g, "").trim());
     const why = lines.find((line) => /missing|cannot open|not found|no such/i.test(line)) ?? lines.find(Boolean) ?? "it gave no reason";
     return {
-      args: ["--project", "chrome"],
+      // In one word, or Playwright takes the names of files behind it for projects too.
+      args: ["--project=chrome"],
       leftOut: `${NOT_TRIED}Safari's engine, because WebKit does not start on this computer: ${why} To get what it needs, with the rights of root: mise exec -- pnpm --dir web exec playwright install-deps webkit`,
     };
   }

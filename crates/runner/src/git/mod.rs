@@ -4,6 +4,7 @@ pub(crate) mod command;
 mod files;
 mod folder;
 pub mod incoming;
+mod leftovers;
 mod newer;
 mod owner;
 mod plain;
@@ -22,9 +23,11 @@ use std::{
 };
 
 pub use changes::{Becomes, ChangedName, Changes, FileChange};
-pub use files::{LeftOut, Misplaced, Named, NotRead, Reason, has_room, read_file};
+use files::EDITS_LEAVE;
+pub use files::{LeftOut, Misplaced, Named, NotRead, Reason, SAVES_LEAVE, has_room, read_file};
 pub(crate) use folder::empty_repository;
 pub use folder::{move_away, park, remove, remove_what_moved};
+pub use leftovers::{Half as Leftover, Size, halves, sweep_unnamed};
 pub use newer::{Apart, Joined, WouldJoin};
 pub use owner::{Chosen, Repository};
 pub use publish::{
@@ -168,7 +171,7 @@ impl Project {
     pub fn write_save(&self, folder: &Path, last: &Commit, note: &str) -> Result<Written> {
         // First, because looking at the files already stores them.
         self.may_save_again(last)?;
-        let now = self.snapshot(folder, last)?;
+        let now = self.snapshot(folder, last, SAVES_LEAVE)?;
         let commit = if now.tree == self.tree(last)? {
             last.clone()
         } else {
@@ -229,7 +232,7 @@ impl Project {
     /// replaces edits kept earlier: a later version is added on top of them.
     pub fn set_aside(&self, folder: &Path, last: &Commit, phase: &Name, run: u64) -> Result<Aside> {
         let reference = aside_reference(phase, run);
-        let now = self.snapshot(folder, last)?;
+        let now = self.snapshot(folder, last, EDITS_LEAVE)?;
         let before = self.at(&reference)?;
         let saved = now.tree == self.tree(last)?;
         let commit = match before {
@@ -250,6 +253,11 @@ impl Project {
 
     pub fn aside(&self, phase: &Name, run: u64) -> Result<Option<Commit>> {
         self.at(&aside_reference(phase, run))
+    }
+
+    /// What this copy takes of the disk.
+    pub fn size(&self) -> Result<Size> {
+        Ok(Size::of(&self.dir)?)
     }
 
     fn git(&self) -> Git {
