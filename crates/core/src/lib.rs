@@ -14,6 +14,7 @@ pub mod loose_words;
 pub mod may_create;
 pub mod moment;
 pub mod own_work;
+pub mod pace;
 pub mod phase;
 pub mod point;
 pub mod priority;

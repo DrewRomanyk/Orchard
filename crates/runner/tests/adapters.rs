@@ -2167,7 +2167,8 @@ fn a_tool_says_what_is_left() {
     };
     let shown = |tool: &dyn Adapter| match tool.what_is_left(&AtomicBool::new(false)) {
         Ok(found) => {
-            let one = |one: LeftOf| format!("{} {} {:?}", one.name, one.left, one.resets);
+            let one =
+                |one: LeftOf| format!("{} {} {:?} {:?}", one.name, one.left, one.lasts, one.resets);
             Ok(found.limits.into_iter().map(one).collect::<Vec<_>>())
         }
         Err(why) => Err((why.text, why.passing)),
@@ -2189,7 +2190,7 @@ fn a_tool_says_what_is_left() {
     let command = json!({ "name": "usage", "data": { "groups": groups } });
     let answer = json!({ "status": "SUCCESS", "command": command });
     let says = format!("echo '{answer}'");
-    let weekly = "Weekly 11 Some(1800000000)".to_owned();
+    let weekly = "Weekly 11 Some(10080) Some(1800000000)".to_owned();
     assert_eq!(antigravity(&says), Ok(vec![weekly]));
     // It starts no server that would go on afterwards.
     let args = "--no-server --settings {\"sharedServer\":\"off\"} usage --json\n";
@@ -2232,7 +2233,7 @@ fn a_tool_says_what_is_left() {
     };
     let window = json!({ "usedPercent": 30, "windowDurationMins": 300, "resetsAt": 1_800_000_000 });
     let answer = json!({ "id": 2, "result": { "rateLimits": { "primary": window } } });
-    let hours = "Five hours 70 Some(1800000000)".to_owned();
+    let hours = "Five hours 70 Some(300) Some(1800000000)".to_owned();
     assert_eq!(codex(&talks(&answer.to_string())), Ok(vec![hours]));
     let args = fs::read_to_string(&asked).unwrap();
     let begins = "app-server --listen stdio:// --config check_for_update_on_startup=false \
@@ -2279,7 +2280,7 @@ fn a_tool_says_what_is_left() {
         by_use: None,
     };
     assert_eq!(shown(&gone), Err(("Codex is not installed".into(), false)));
-    let why = "This tool does not say what is left while no run asks";
+    let why = "This tool says what is left only while an agent works";
     assert_eq!(shown(&claude()), Err((why.into(), false)));
 }
 

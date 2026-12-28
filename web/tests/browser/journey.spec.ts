@@ -441,6 +441,52 @@ test("reopen a finished phase, and the later one waits", async ({ page, orchard 
   expect(orchard.sent()[0]!.body.undoes).toEqual([undone]);
 });
 
+test("each accepted step can be reopened from the ordinary address of its task, also with the keyboard", async ({ page, orchard }) => {
+  const [review] = orchard.mock.phase("t-index-review");
+  const undone = review.result!.id;
+  await orchard.open("tasks/t-index");
+  const menu = page.getByRole("button", { name: "More about this task" });
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: /^Reopen / })).toHaveText(["Reopen Build…", "Reopen Review…"]);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  await menu.press("Enter");
+  const build = page.getByRole("menuitem", { name: "Reopen Build…" });
+  await expect(async () => {
+    await page.keyboard.press("ArrowDown");
+    await expect(build).toBeFocused({ timeout: 50 });
+  }).toPass({ intervals: [0] });
+  await page.keyboard.press("Enter");
+  const window = page.getByRole("dialog", { name: "Reopen Build?" });
+  await expect(window.getByText(/^This undoes what you accepted: Review at [0-9a-f]{7}\./)).toBeVisible();
+  await window.getByLabel("What should change?").fill("Add the new journey.");
+  await window.getByRole("button", { name: "Reopen Build" }).click();
+  await expect(window).toHaveCount(0);
+  expect(orchard.sent()[0]).toMatchObject({ path: "/api/phases/t-index-build/reopen", body: { undoes: [undone] } });
+  // What nobody accepted has nothing to reopen.
+  await menu.click();
+  await expect(page.getByRole("menuitem", { name: /^Drop / })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /^Reopen / })).toHaveCount(0);
+});
+
+test("the question whether to reopen a step stays about that step when another one is accepted meanwhile", async ({ page, orchard }) => {
+  const [review, task] = orchard.mock.phase("t-index-review");
+  const { decision } = review.result!;
+  review.status = "result";
+  delete review.result!.decision;
+  task.stage = "open";
+  await orchard.open("tasks/t-index");
+  const window = await more(page, "Reopen Build…");
+  await window.getByLabel("What should change?").fill("Add the new journey.");
+  await expect(window.getByText("This undoes what you accepted:")).toHaveCount(0);
+  Object.assign(review, { status: "done", result: { ...review.result!, decision } });
+  orchard.mock.changed(["t-index"]);
+  await expect(window.getByText(/^This undoes what you accepted: Review at/)).toBeVisible();
+  await expect(window.getByRole("heading", { name: "Reopen Build?" })).toBeVisible();
+  await expect(window.getByLabel("What should change?")).toHaveValue("Add the new journey.");
+});
+
 test("checks can run again on the same commit", async ({ page, orchard }) => {
   await orchard.open("tasks/t-late?show=checks");
   await page.getByRole("button", { name: "Run the checks again" }).click();
