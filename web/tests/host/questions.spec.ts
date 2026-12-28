@@ -2,6 +2,9 @@ import type { Page } from "@playwright/test";
 import { audit, dock, needsYou } from "../browser/orchard.ts";
 import { expect, test, toApprove, type Orchard } from "./orchard.ts";
 
+// Two workers one after the other, which takes a full computer more than a minute.
+test.describe.configure({ timeout: 120_000 });
+
 const one = (ask: string, situation: string, more: object = {}) => ({ kind: "clarification", goal: "Know how it rings", situation, ask, blocking: true, safeDefault: "It rings as before.", ...more });
 const CLOCK = one("Which clock counts?", "People travel.", {
   options: [{ label: "The phone's", consequence: "It follows them." }, { label: "The one at home", consequence: "It stays." }], recommendation: "The phone's",
