@@ -116,6 +116,13 @@ For one account, or for a plugin with all of its accounts ([issue 356](https://g
 
 - **`prepare` without an answer** is asked up to three times. Then the run ends, and nothing was started.
 - **`go` is asked once.** Without a clear answer Orchard looks whether the agent runs. After two minutes without any sign, the run is closed through `stop`.
+- **A start that broke off can leave an agent that nobody noted** ([issue 643](https://github.com/DrewRomanyk/Orchard/issues/643)). Then the plugin's `nothing` is no proof, because it can have lost the note that it would need.
+  - **Only the guard of that call knows**, so it says it, with a file in the run's private folder. The file is there from right before the program starts, and the guard removes it once it surely ended everything. The Host removes it after a clear answer, or when a `look` shows the agent at work. If Orchard dies at any moment in between, the file still stands wherever something can be left. A column would have to guess there, and would ask the owner after each crash during a start.
+  - **It names this start of the computer**, because no agent outlasts a restart.
+  - **The owner looks and says so for this one run**, on the page where they accept `detached`. What they accepted there for the account does not count here, see point 5 below.
+  - **Nobody is asked** after a call over its time limit, after a start that never began, or on Linux unless somebody killed the guard. T3 Code's plugin starts short helpers and no agent, so a slow computer alone does not lead to that question.
+  - **A Mac finds an agent whose starter is gone by a variable** that each `go` gets anew, as Orchard finds [what hides of its own workers](../../crates/runner/src/hidden.rs). Programs of macOS and those that change their title hide it. If one of those lost its parent and works in the folder of the run, the owner is asked. If it works elsewhere, Orchard does not notice it. macOS also keeps the number of each process's first parent, which would be sure, but reading it takes `unsafe` code, which this workspace forbids.
+  - **Seldom one question too many:** a plugin that did note its agent, but showed it to nobody before the end.
 - **A plugin that cannot see the agent** ends nothing, and what the agent hands in still counts. After five minutes it needs the owner.
 - **A plugin that changed under a running agent** waits for the owner's yes. Until then nobody sees or stops that agent, and the page says so.
 - **When Orchard closes,** each run gets one `stop` of at most ten seconds. The next Host asks again until the answer is certain.

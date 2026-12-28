@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Page } from "@playwright/test";
-import { about, addProject, sidebar, takes, turning, turnIntoTask } from "../browser/orchard.ts";
+import { about, addInitiative, addProject, initiativeChoice, sidebar, takes, turning, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 const withStandIn = (page: Page) => takes(page, /^Stand-in/);
@@ -128,12 +128,12 @@ test("a thread becomes a task: a new project, its first Lead, the Lead's list an
   await expect(page.getByRole("heading", { name: "Bells has no Lead yet" })).toBeVisible();
   await takes(panel, /^Stand-in/);
   await page.getByRole("button", { name: "Make it the Lead" }).click();
-  await panel.getByRole("combobox", { name: "Initiative" }).selectOption({ label: "+ New initiative…" });
+  await addInitiative(page);
   await panel.getByRole("textbox", { name: "Name" }).fill("A fast export");
   await panel.getByRole("textbox", { name: "Goal" }).fill("Nobody waits for it.");
   await panel.getByRole("textbox", { name: "Reached when" }).fill("It takes a second.");
   await panel.getByRole("button", { name: "Create initiative" }).click();
-  await expect(panel.locator("#turn-initiative option:checked")).toHaveText("A fast export");
+  await expect(initiativeChoice(page)).toHaveAccessibleName("Initiative: A fast export");
 
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], thread, design: { text: "# Cache it", accept: false } }] };
   orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);

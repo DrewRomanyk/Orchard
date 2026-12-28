@@ -57,6 +57,12 @@ An agent that has nothing to do ends its run and says which news it waits for, b
 
 A wait always ends: with news, after its deadline, or because nobody can look any more. The page says which it was.
 
+## Merged is not live
+
+A deployment has to say whether it contains a certain merge. No field can, because a field says one thing to everybody, and that depends on who asks. A comparison of the version that runs with the merge would be wrong too: one deployment carries several merges, and only the history knows which.
+
+**So Orchard names the changes in the look, and the kind answers for each** ([the format](../../contracts/artifact/README.md#whether-it-contains-a-change)). It is a part of the look and no question of its own, because an answer between two readings would belong to neither. Orchard knows the merges and nothing of deployments, and a release or a package can answer the same question. “Cannot tell” is an answer: a guess would open something for people who do not have it yet.
+
 ## An action that nobody is sure about
 
 A program can die after it merged and before it said so. Orchard then says `unsure` and never tries again by itself. A kind can offer a question that proves whether it happened. Without proof the owner looks and decides. A second try names the risk of doing it twice.

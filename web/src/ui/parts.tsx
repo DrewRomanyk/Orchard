@@ -5,6 +5,7 @@ import type { Check, Command } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
+import { firstFailure } from "./failure.ts";
 import { useCopy } from "./copy.ts";
 import { arrive, isUnheard } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
@@ -358,20 +359,27 @@ export function ToCopy({ text, what }: { text: string; what: string }) {
 }
 
 /**
- * What a check or a program printed. The Host keeps the last 8,000 characters, so a long one opens at its end,
- * where a failure stands. Without a result it begins with why, so then it opens at its start.
+ * What a check or a program printed. The Host keeps the last 8,000 characters. One that failed opens at the first line that says
+ * so, or else at its end like one that passed. Without a result it begins with why, so then it opens at its start.
  * `live` is what a program printed that still runs. It is open and follows its end, unless the owner reads further up.
  */
 export function Output({ text, state, live = false }: { text: string; state: Check["state"]; live?: boolean }) {
   const box = useRef<HTMLPreElement>(null);
   const follows = useRef(true);
   const ended = state === "pass" || state === "fail";
+  const failure = useRef<HTMLSpanElement>(null);
+  const from = state === "fail" ? firstFailure(text) : undefined;
+  const toPlace = () => {
+    const [pre, line] = [box.current, failure.current?.getClientRects()[0]];
+    if (pre && line) pre.scrollTop += line.top - pre.getBoundingClientRect().top - 2 * line.height;
+    else toEnd();
+  };
   const toEnd = () => { if ((ended || (live && follows.current)) && box.current) box.current.scrollTop = box.current.scrollHeight; };
-  useEffect(toEnd, [text, ended, live]);
+  useEffect(toPlace, [text, ended, live]);
   return (
-    <details className="w-full" open={live || ["fail", "cancelled", "unknown"].includes(state)} onToggle={toEnd}>
+    <details className="w-full" open={live || ["fail", "cancelled", "unknown"].includes(state)} onToggle={toPlace}>
       <Summary>{(ended || live) && text.length > 7000 ? "The end of its output" : "Output"}</Summary>
-      <pre ref={box} onScroll={({ currentTarget: at }) => { follows.current = at.scrollTop + at.clientHeight >= at.scrollHeight - 8; }}><Inert text={text} /></pre>
+      <pre ref={box} onScroll={({ currentTarget: at }) => { follows.current = at.scrollTop + at.clientHeight >= at.scrollHeight - 8; }}>{from === undefined ? <Inert text={text} /> : <><Inert text={text.slice(0, from)} /><span ref={failure}><Inert text={text.slice(from)} /></span></>}</pre>
     </details>
   );
 }

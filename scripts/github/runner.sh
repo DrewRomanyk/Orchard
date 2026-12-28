@@ -4,6 +4,14 @@
 #   scripts/github/runner.sh install    also brings a new version of the service and of before-job.sh, and ends a check that runs
 #   scripts/github/runner.sh remove     stops it, signs it off at GitHub and deletes its folder
 #
+# Without a sign-in to GitHub on this computer, after either word: --token-from-input. Then a computer that has one asks
+# for the token, which is good for an hour and for nothing but this, and gives it to the input:
+#
+#   gh api -X POST repos/<repository>/actions/runners/registration-token --jq .token | ssh <computer> <folder>/scripts/github/runner.sh install --token-from-input
+#
+# For `remove` that is remove-token. All runners have the same label, so whichever is free takes the next check. Each needs
+# a name of its own at GitHub, which is the one of its computer.
+#
 # To stop it for now: systemctl --user disable --now orchard-checks. To go on: systemctl --user enable --now orchard-checks
 set -euo pipefail
 repository=DrewRomanyk/Orchard
@@ -17,11 +25,28 @@ home=$HOME/.local/share/orchard-checks
 units=$HOME/.config/systemd/user
 
 # Straight from GitHub into the one program that needs it, so that no list of processes and no file has it.
-token() { gh api -X POST "repos/$repository/actions/runners/$1-token" --jq .token; }
+token() {
+  if [ -z "$given" ]; then gh api -X POST "repos/$repository/actions/runners/$1-token" --jq .token; else printf %s "$given"; fi
+}
+# Whoever is not signed in finds a private repository as little as one that is not there, as in before-job.sh.
+is_private() {
+  if [ -z "$given" ]; then [ "$(gh api "repos/$repository" --jq .private)" = true ]
+  else [ "$(curl -q -s -o /dev/null -m 20 -w '%{http_code}' "https://github.com/$repository")" = 404 ]; fi
+}
+
+given=
+case ${2:-} in
+"") ;;
+--token-from-input)
+  IFS= read -r given || true
+  [[ $given =~ ^[A-Za-z0-9_-]+$ ]] || { echo "The input has no token." >&2; exit 1; }
+  ;;
+*) set -- ;;
+esac
 
 case ${1:-} in
 install)
-  [ "$(gh api "repos/$repository" --jq .private)" = true ] || { echo "$repository is not private, so no runner belongs here." >&2; exit 1; }
+  is_private || { echo "Nobody can tell that $repository is private, so no runner belongs here." >&2; exit 1; }
   mkdir -p "$home/runner" "$units"
   if [ ! -x "$home/runner/run.sh" ]; then
     file=$(mktemp)
@@ -34,7 +59,7 @@ install)
   install -m 644 "$here/orchard-checks.service" "$units/orchard-checks.service"
   if [ ! -f "$home/runner/.runner" ]; then
     (cd "$home/runner" && ACTIONS_RUNNER_INPUT_TOKEN=$(token registration) ./config.sh --unattended --url "https://github.com/$repository" \
-      --name athena --no-default-labels --labels "$label" --work "$home/work")
+      --name "$(uname -n)" --no-default-labels --labels "$label" --work "$home/work")
   fi
   systemctl --user daemon-reload
   systemctl --user enable orchard-checks
@@ -48,7 +73,7 @@ remove)
   systemctl --user daemon-reload
   ;;
 *)
-  echo "Usage: scripts/github/runner.sh install | remove" >&2
+  echo "Usage: scripts/github/runner.sh install | remove [--token-from-input]" >&2
   exit 2
   ;;
 esac
