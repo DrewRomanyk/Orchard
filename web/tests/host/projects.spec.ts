@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { pick } from "../browser/orchard.ts";
+import { newTask, pick } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 // A project against the real Host, from its folder to its end: chosen, archived, brought back, and deleted.
@@ -60,12 +60,7 @@ test("a project gets an emoji and another key, and the old name of its task stil
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.locator("h1")).toHaveText("Bells");
   const id = /projects\/([^/?]+)/.exec(page.url())![1]!;
-  await page.goto(`${orchard.url}#/projects/${id}/write`);
-  await page.getByLabel("Title").fill("Quiet hours");
-  await page.getByLabel("Outcome").fill("Nothing rings at night");
-  await page.getByRole("radio", { name: /^Build a change/ }).check();
-  await page.getByRole("button", { name: "Create task" }).click();
-  await expect(page.locator("h1")).toHaveText("Quiet hours");
+  await newTask(page, id, { title: "Quiet hours", outcome: "Nothing rings at night", workflow: "Build a change" });
   await expect(page.locator("#main [data-task-name]").first()).toHaveText("BEL-1");
 
   await page.goto(`${orchard.url}#/projects/${id}/settings`);
@@ -101,7 +96,7 @@ test("the settings offer the branches of the folder, and a project without a Lea
   await expect(page.locator("h1")).toHaveText("Bells");
   const id = /projects\/([^/?]+)/.exec(page.url())![1]!;
   await page.goto(`${orchard.url}#/projects/${id}?panel=lead.${id}`);
-  await expect(page.getByText("This project has no Lead.")).toBeVisible();
+  await expect(page.getByText("Bells has no Lead yet.")).toBeVisible();
   await expect(page.getByText("Orchard has no such Lead.")).toHaveCount(0);
   expect(wrong).toEqual([]);
 });

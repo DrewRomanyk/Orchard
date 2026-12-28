@@ -1,9 +1,9 @@
-import { type MouseEvent, useEffect, useRef } from "react";
+import type { MouseEvent } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact, Task, TaskArtifact } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { ChevronRight, Close, Plus } from "../components/icons.tsx";
+import { ChevronRight, Plus } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -12,9 +12,9 @@ import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { hasOwnPart } from "../ui/phases.ts";
 import { href, openPanel } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
+import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
-import { actsChanged, ActsThen, ArtifactView, FieldValue, KindIcon } from "./Artifact.tsx";
+import { actsChanged, ActsThen, FieldValue, KindIcon } from "./Artifact.tsx";
 
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.
 
@@ -88,21 +88,6 @@ function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: b
         : unseen > 0 && <span className="shrink-0 rounded-full bg-working-soft px-2 py-0.5 text-xs font-semibold text-working">{count(unseen, "update")}</span>}
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
     </li>
-  );
-}
-
-/** Beside the task, styled to match the frame's side panel. */
-export function BesideArtifact({ task, id, close }: { task: Task; id: string; close: () => void }) {
-  const top = useRef<HTMLDivElement>(null);
-  useEffect(() => { top.current?.scrollTo(0, 0); }, [id]);
-  return (
-    <aside aria-labelledby="beside" className="sticky top-(--over,0px) flex h-[calc(100dvh-var(--over,0px))] min-w-0 flex-col border-l border-border bg-background font-sans">
-      <div className="flex min-h-(--bar) items-center justify-between gap-2 border-b border-border pr-3 pl-5">
-        <h2 id="beside" tabIndex={-1} className="text-base font-semibold">Artifact</h2>
-        <Button variant="ghost" size="icon" aria-label="Close what is beside the task" onClick={close}><Close /></Button>
-      </div>
-      <div ref={top} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4 pb-14"><ArtifactView key={id} id={id} task={task} /></div>
-    </aside>
   );
 }
 
@@ -201,7 +186,7 @@ function AddIt({ one, task, role, open }: { one: FoundArtifact; task: Task; role
       {!value && refusal && <p className="note"><Inert text={refusal.message} /></p>}
       <ActsThen of={value?.byItself ?? []} />
       <Act change={change} shown={shown} look="go" off={!role.trim() && "Say what it is here."} late="Orchard reads it for the first time…" onAct={(was) => void change.send<Artifact, LinkArtifact>(paths.artifacts, { ...was, taskId: task.id, role: role.trim(), wants: [] }, {
-        say: `“${one.title}” is on this task`, sent: `add-artifact ${task.id}`, next: ({ id }) => { open(id); focusOn("beside"); },
+        say: `“${one.title}” is on this task`, sent: `add-artifact ${task.id}`, next: ({ id }) => open(id),
       })}>Add it to this task</Act>
     </>
   );

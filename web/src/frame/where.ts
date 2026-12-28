@@ -1,5 +1,5 @@
 import type { Kind, Project } from "../api/types.ts";
-import { href, NEEDS_YOU } from "../ui/route.ts";
+import { href, NEEDS_YOU, NEW, promptAt } from "../ui/route.ts";
 import type { Work } from "./Sidebar.tsx";
 
 /** One step on the way to a page. The last one is the page itself. `own` are Orchard's words, all others are somebody's text. */
@@ -19,7 +19,7 @@ const SETTINGS = own("Settings", href(["settings"]));
 const OF_SETTINGS: Record<string, string> = { accounts: "Agents and plans", packs: "Workflows", kinds: "Artifact types", "connected-tools": "Connected tools" };
 /** Those whose address begins with it. */
 const IN_SETTINGS: Record<string, string> = { appearance: "Appearance", notifications: "Notifications", projects: "Projects" };
-const OF_PROJECT: Record<string, string> = { new: "New task", write: "New task", review: "Review a pull request", "new-initiative": "New initiative", lead: "The Lead", proposal: "New tasks from the Lead", settings: "Settings", accepts: "Who accepts results" };
+const OF_PROJECT: Record<string, string> = { new: "New task", review: "Review a pull request", "new-initiative": "New initiative", lead: "The Lead", proposal: "New tasks from the Lead", settings: "Settings", accepts: "Who accepts results" };
 
 type Known = Pick<Work, "projects" | "tasks" | "threads" | "initiatives">;
 
@@ -51,6 +51,7 @@ export function whereIs([first = "", id, more]: string[], { projects, tasks, thr
     return id === undefined || id === "new" ? [own("New thread", href(["threads", "new"]))]
       : (threads ?? []).filter((one) => one.id === id).map((one): Step => ({ name: one.begins, to: href(["threads", one.id]) }));
   }
+  if (first === NEW) return [own("New task", promptAt(NEW))];
   if (first === "projects") {
     const all = own("Projects", href(["projects"]));
     if (id === undefined) return [all];
