@@ -11,6 +11,7 @@ const talk = (page: Page) => page.getByRole("log", { name: "What you and the Lea
 const chips = (part: Page | Locator) => part.locator("[data-chip]");
 const chip = (part: Page | Locator, name: string | RegExp) => chips(part).getByRole("link", { name });
 const menu = (page: Page) => page.getByRole("menu");
+const asksFirst = (page: Page) => page.getByRole("dialog", { name: "Open this outside of Orchard?" });
 const entry = (page: Page, name: string) => menu(page).getByRole("menuitem", { name, exact: true });
 const noMenu = async (page: Page) => {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -73,8 +74,17 @@ test("a tap opens the thing beside the page, and what Orchard cannot show leads 
   const last = await leadSays(page, orchard, `${PULL}\n\n${PLACE}\n\n${orchard.url}#/tasks/t-late`, false);
   const outside = chip(last, /^Deployment/);
   await expect(outside).toHaveAttribute("href", PLACE);
-  await expect(outside).toHaveAttribute("target", "_blank");
-  await expect(outside).toHaveAttribute("rel", "noopener noreferrer");
+  // An address outside is a stranger's, so nothing opens before the owner read the whole of it, whichever way they tap.
+  const tabs: unknown[] = [];
+  page.context().on("page", (tab) => tabs.push(tab));
+  for (const how of phone() ? [{}] : [{}, { button: "middle" }, { modifiers: ["ControlOrMeta"] }] as const) {
+    await outside.click(how as object);
+    await expect(asksFirst(page)).toContainText(PLACE);
+    await expect(asksFirst(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("rel", "noopener noreferrer");
+    await page.keyboard.press("Escape");
+    await expect(asksFirst(page)).toHaveCount(0);
+  }
+  expect(tabs).toEqual([]);
   await chip(last, /^Pull request #482/).click();
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=artifact\.t-pays\.art-pull$/);
   await page.goBack();
@@ -124,12 +134,18 @@ test("the menu of a chip opens it here or outside, and copies its address", asyn
   const last = await leadSays(page, orchard, `Look at ${PULL}`);
   const pull = chip(last, /^Pull request/);
   await openMenu(page, pull);
-  await expect(menu(page).getByRole("menuitem")).toHaveText(["Open in the panel", "Open outside", "Copy link"]);
-  await expect(entry(page, "Open outside")).toHaveAttribute("href", PULL);
+  await expect(menu(page).getByRole("menuitem")).toHaveText(["Open in the panel", "Open outside…", "Copy link"]);
   await audit(page);
   await tapRow(entry(page, "Copy link"));
   await expect(menu(page)).toHaveCount(0);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(PULL);
+  await openMenu(page, pull);
+  await tapRow(entry(page, "Open outside…"));
+  await expect(asksFirst(page)).toContainText(PULL);
+  await expect(asksFirst(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", PULL);
+  await audit(page);
+  await page.keyboard.press("Escape");
+  await expect(asksFirst(page)).toHaveCount(0);
   await openMenu(page, pull);
   await tapRow(entry(page, "Open in the panel"));
   await expect(page).toHaveURL(/panel=artifact\.t-pays\.art-pull$/);

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ArtifactSummary } from "../../src/api/types.ts";
+import type { ArtifactField, ArtifactSummary } from "../../src/api/types.ts";
 import { addresses } from "../../src/text/inert.ts";
 import { artifactAt, besideTask, inOneLine, keyOf, ofArtifact, ofThread, ownAt, ticketOf } from "../../src/ui/chips.ts";
 
 const PULL = "https://github.example/orchard/orchard/pull/482";
-const field = (name: string, value: string | boolean, more = {}) => ({ name, title: name, type: typeof value === "boolean" ? "boolean" : "text", value, ...more });
-const thing = (more: Partial<ArtifactSummary> & { fields?: unknown[] } = {}): ArtifactSummary =>
+const field = (name: string, value: string | boolean): ArtifactField => ({ name, title: name, type: typeof value === "boolean" ? "yes_no" : "text", value });
+const thing = (more: Partial<ArtifactSummary> = {}): ArtifactSummary =>
   ({ id: "a1", kindId: "k", kind: "Pull request", icon: "pull_request", title: "Show who pays", link: PULL, state: "known", fields: [field("state", "open"), field("draft", false)], links: [{ id: "l", taskId: "t1", confirmed: true }], ...more }) as unknown as ArtifactSummary;
-const ticket = (more: Partial<ArtifactSummary> & { fields?: unknown[] } = {}) =>
+const ticket = (more: Partial<ArtifactSummary> = {}) =>
   thing({ kind: "Jira issue", icon: "ticket", title: "WEB-142: Members call", link: "https://team.example/browse/WEB-142", fields: [field("key", "WEB-142"), field("status", "In review")], ...more });
 
 test("an address in a text is found with what its author called it, and the rest stays as it was", () => {
@@ -51,7 +51,7 @@ test("a task or a thread counts only at this Orchard and only by its own page", 
 test("a chip says what Orchard read, with the state before a title that could look like one", () => {
   assert.deepEqual(ofArtifact(thing({ title: "Merged, approved" })), { thing: "Pull request", name: "#482", title: "Merged, approved", state: { word: "Open", tone: "working" }, address: PULL });
   assert.equal(inOneLine(ofArtifact(thing({ title: "Merged, approved" }))), "Pull request #482, Open: Merged, approved");
-  const state = (...fields: unknown[]) => ofArtifact(thing({ fields })).state;
+  const state = (...fields: ArtifactField[]) => ofArtifact(thing({ fields })).state;
   assert.deepEqual(state(field("state", "open"), field("draft", true)), { word: "Draft" });
   assert.deepEqual(state(field("state", "merged")), { word: "Merged", tone: "good" });
   assert.deepEqual(state(field("state", "closed")), { word: "Closed", tone: "bad" });

@@ -15,6 +15,7 @@ import { useRead, useSay } from "../ui/use.ts";
 import { ArchiveArea, useArchiving } from "./Archived.tsx";
 import { leadPanel } from "./about.ts";
 import { addressOf } from "./Chip.tsx";
+import { OpenLink } from "./OpenLink.tsx";
 import { AT_WORK, Until, usePutAway } from "./Threads.tsx";
 
 // The one menu of a task, a thread, a project and a chip. It allows nothing: each entry is something that the page does elsewhere,
@@ -197,13 +198,17 @@ function KnownProject({ project, ...has }: Has & { project: Project }) {
 function OfArtifact({ of, ...has }: Has & { of: string }) {
   const [taskId, id] = readOf(of);
   const one: ArtifactSummary | undefined = useRead(paths.read.artifacts).value?.find((one) => one.id === id);
+  const [asks, ask] = useState(false);
   if (!one) return null;
-  const words = ofArtifact(one), { address } = words;
+  const words = ofArtifact(one), { address } = words, { from } = has.at;
   return (
-    <Menu {...has} name={inOneLine(words)}>
-      {taskId && <PanelItem panel={`artifact.${of}`}>Open in the panel</PanelItem>}
-      {address !== undefined && <DropdownMenuLink href={address} target="_blank" rel="noopener noreferrer">Open outside</DropdownMenuLink>}
-      {address !== undefined ? <><DropdownMenuSeparator /><CopyLink address={address} close={() => has.setOpen(false)} /></> : <p className="px-2 py-1 text-xs text-muted-foreground">It has no address outside.</p>}
-    </Menu>
+    <>
+      <Menu {...has} name={inOneLine(words)}>
+        {taskId && <PanelItem panel={`artifact.${of}`}>Open in the panel</PanelItem>}
+        {address !== undefined && <DropdownMenuItem onClick={() => ask(true)}>Open outside…</DropdownMenuItem>}
+        {address !== undefined ? <><DropdownMenuSeparator /><CopyLink address={address} close={() => has.setOpen(false)} /></> : <p className="px-2 py-1 text-xs text-muted-foreground">It has no address outside.</p>}
+      </Menu>
+      <OpenLink url={asks ? address : undefined} close={() => ask(false)} instead={() => (from.isConnected ? from : null)} />
+    </>
   );
 }

@@ -14,6 +14,7 @@ import { href, usePlace } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { stateWord, threadWord } from "../ui/words.ts";
 import { KindIcon } from "./Artifact.tsx";
+import { LinkOutside } from "./OpenLink.tsx";
 
 // A thing that Orchard knows, in a few words that lead to it. All of it is what Orchard read before: nothing is asked because of a
 // chip, and what somebody wrote beside an address is never part of it. Chips for people, dates and documents would each be one more
@@ -48,7 +49,7 @@ function Chip({ of, about, panel, to, icon, sign, brief = false, untitled = brie
     <span data-chip="" className={cn("inline-block max-w-full whitespace-nowrap align-middle", !brief && "touch:my-2.5", className)}>
       {panel !== undefined ? <PanelLink {...all} panel={panel}>{body}</PanelLink>
         : to !== undefined ? <a {...all} href={to}>{body}</a>
-        : address !== undefined ? <a {...all} href={address} target="_blank" rel="noopener noreferrer">{body}</a> : body}
+        : address !== undefined ? <LinkOutside {...all} url={address}>{body}</LinkOutside> : body}
       <MoreAbout about={about} name={says} className="relative size-6 align-middle touch:after:absolute touch:after:-inset-y-2.5 touch:after:-right-2.5 touch:after:-left-0" />
     </span>
   );
